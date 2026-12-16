@@ -91,7 +91,6 @@ function record(id: string, title: string, ageDays: number): ThreadRecord {
       tags: [],
       lastActivityTs: now - ageDays * DAY_MS,
     },
-    cache: { eventCount: 0, relationSnapshotComplete: false, tailLoaded: false },
   };
 }
 

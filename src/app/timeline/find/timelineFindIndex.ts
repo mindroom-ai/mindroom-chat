@@ -22,12 +22,14 @@ import {
 } from '../../messages/agent-run/replyDom';
 import { stripTrailingRunErrorText } from '../../messages/agent-run/runErrorHtml';
 import { parseToolBlockMarker, takeLeadingToolRefs } from '../../messages/agent-run/toolRefDom';
+import { projectChronologicalMessageDom } from '../../messages/html/chronologicalMessageDom';
+import { hasRoomMention } from '../../messages/html/roomMentions';
 import { getRenderableLongTextSource } from '../../messages/content/renderableLongText';
 import { withTextBodyHtmlFallback } from '../../messages/content/textBodyHtmlFallback';
 import { visibleAttachmentFilename } from '../../messages/content/MsgTypeRenderers';
 import { getFormattedMessageBody, getMediaCaption } from '../../messages/content/bodyUrls';
 import { inlineWhiteSpace } from '../../rich-text/parseHtml';
-import { sanitizeCustomHtml } from '../../rich-text/sanitize';
+import { sanitizeCustomHtml, type SanitizeCustomHtmlOptions } from '../../rich-text/sanitize';
 import { createFindText, findPreservesWhitespace, isFindBlock } from './timelineFindText';
 
 export type TimelineFindField = 'sender' | 'body' | 'caption' | 'transcript';
@@ -41,7 +43,10 @@ export type TimelineFindEntry = {
   event: MatrixEvent;
   timelineSet?: EventTimelineSet;
   senderName?: string;
+  historicalActivityBody?: string;
   voiceTranscript?: string;
+  chronologicalRoom?: boolean;
+  sanitizeOptions?: Pick<SanitizeCustomHtmlOptions, 'additionalAllowedUriSchemes'>;
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
@@ -103,7 +108,8 @@ const projectHtmlText = (
   return projection.text();
 };
 
-const parseFindHtml = (html: string) => parseRenderedHtml(sanitizeCustomHtml(html), {});
+const parseFindHtml = (html: string, options?: TimelineFindEntry['sanitizeOptions']) =>
+  parseRenderedHtml(sanitizeCustomHtml(html, options), {});
 
 export const visibleHtmlText = (html: string): string =>
   cachedVisibleBodyText(`p:${html}`, () => projectHtmlText(parseFindHtml(html)));
@@ -112,32 +118,35 @@ const visibleBodyText = (
   display: Record<string, unknown>,
   content: Record<string, unknown>,
   event: MatrixEvent,
-  agentReply: boolean
+  agentReply: boolean,
+  chronological: boolean,
+  sanitizeOptions: TimelineFindEntry['sanitizeOptions']
 ): string => {
   const html = getFormattedMessageBody(display);
   const runError = agentReply ? (getAiRunInfo(display) ?? getAiRunInfo(content))?.error : undefined;
-  if (!html) {
-    const body = trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
-    return runError ? stripTrailingRunErrorText(body, runError).body : body;
-  }
-  if (!agentReply) return visibleHtmlText(html);
-  const question = readInteractiveQuestion(content, event.getOriginalContent());
+  const body = trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
+  if (!html) return runError ? stripTrailingRunErrorText(body, runError).body : body;
+  if (!agentReply && !chronological) return visibleHtmlText(html);
+  const question = agentReply
+    ? readInteractiveQuestion(content, event.getOriginalContent())
+    : undefined;
+  const mentionBody = chronological && hasRoomMention(display) ? body : undefined;
+  const schemes = chronological ? sanitizeOptions?.additionalAllowedUriSchemes : undefined;
   const project = () => {
-    const plan = prepareAgentReplyDom({
-      canonicalDom: parseFindHtml(html),
-      runErrorEnabled: true,
-      runError,
-      question,
-    });
+    const canonicalDom = parseFindHtml(html, { additionalAllowedUriSchemes: schemes });
+    const plan = agentReply
+      ? prepareAgentReplyDom({ canonicalDom, runErrorEnabled: true, runError, question })
+      : undefined;
+    if (plan?.bodyEmpty) return '';
+    const nodes = plan?.nodes ?? canonicalDom;
     // Only inline slots show question text. The appended fallback card is controls-only.
-    return plan.bodyEmpty ? '' : projectHtmlText(plan.nodes, { questionText: question?.text });
+    return projectHtmlText(
+      chronological ? projectChronologicalMessageDom(nodes, mentionBody) : nodes,
+      agentReply ? { questionText: question?.text } : undefined
+    );
   };
-  if (!runError && !question) {
-    // A NUL in raw HTML must not be mistaken for the metadata separator.
-    return html.includes('\0') ? project() : cachedVisibleBodyText(`a:${html}`, project);
-  }
   return cachedVisibleBodyText(
-    `a:${JSON.stringify([runError ?? null, question ?? null])}\0${html}`,
+    `body:${JSON.stringify([chronological, agentReply, mentionBody, runError, question, schemes])}\0${html}`,
     project
   );
 };
@@ -146,7 +155,8 @@ export function extractSearchableFields(
   entry: TimelineFindEntry,
   mx?: MatrixClient
 ): SearchableField[] {
-  const { event, timelineSet, senderName, voiceTranscript } = entry;
+  const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom, sanitizeOptions } =
+    entry;
   if (
     event.isRedacted() ||
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
@@ -155,6 +165,8 @@ export function extractSearchableFields(
   )
     return [];
 
+  if (entry.historicalActivityBody !== undefined)
+    return [{ field: 'body', text: entry.historicalActivityBody }];
   const content = getLatestMessageContent(
     event,
     getEditedEvent(event.getId() ?? '', event, timelineSet)
@@ -186,7 +198,14 @@ export function extractSearchableFields(
       : fromAgent && isText
         ? withTextBodyHtmlFallback(content, fromAgent)
         : content;
-    const body = visibleBodyText(display, content, event, fromAgent && (!!sidecar || isText));
+    const body = visibleBodyText(
+      display,
+      content,
+      event,
+      fromAgent && (!!sidecar || isText),
+      !!chronologicalRoom && (!!sidecar || isText),
+      sanitizeOptions
+    );
     if (!sidecar && isMedia) {
       add('body', visibleAttachmentFilename(content));
       if (getMediaCaption(content)) add('caption', body);

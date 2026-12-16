@@ -50,14 +50,25 @@ const roomFence = (lease: CacheStoreWriteLease, roomId: string) => {
   const key = roomLeaseKey(lease.sessionId, roomId);
   const current = roomFences.get(key);
   if (current && !current.discarded && isCacheStoreWriteLeaseCurrent(current.lease)) return current;
-  const next = { lease, removed: new Set<string>(), version: 0, discarded: false };
+  // A mounted reader can span a discard or write lease replacement. Its room revision
+  // must not go backwards even though the old tombstones no longer apply.
+  const next = {
+    lease,
+    removed: new Set<string>(),
+    version: current?.version ?? 0,
+    discarded: false,
+  };
   if (isCacheStoreWriteLeaseCurrent(lease)) roomFences.set(key, next);
   return next;
 };
-const versions = new Map<string, number>();
 const subscribers = new Map<string, Set<() => void>>();
-export const getAllThreadsRevision = (sessionId: string) =>
-  `${getCacheStoreRevocationVersion(sessionId)}:${versions.get(sessionId) ?? 0}`;
+export const getAllThreadsRevision = (sessionId: string, roomIds: Iterable<string>) => {
+  let roomRevision = 0;
+  // Each room revision only increases. For a fixed room set its sum detects any change.
+  for (const id of roomIds)
+    roomRevision += roomFences.get(roomLeaseKey(sessionId, id))?.version ?? 0;
+  return `${getCacheStoreRevocationVersion(sessionId)}:${roomRevision}`;
+};
 export const subscribeAllThreadsInvalidation = (sessionId: string, notify: () => void) => {
   const listeners = subscribers.get(sessionId) ?? new Set<() => void>();
   subscribers.set(sessionId, listeners);
@@ -75,10 +86,8 @@ export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) =
   return { ...lease, roomId, fence, version: fence.version };
 };
 
-const notifyInvalidation = (sessionId: string) => {
-  versions.set(sessionId, (versions.get(sessionId) ?? 0) + 1);
+const notifyInvalidation = (sessionId: string) =>
   subscribers.get(sessionId)?.forEach((notify) => notify());
-};
 
 type Lease = ReturnType<typeof captureAllThreadsWriteLease>;
 export const isAllThreadsWriteLeaseCurrent = (lease: Lease) =>
@@ -89,7 +98,9 @@ const roomRange = (roomId: string) =>
 
 /** Leaving a room invalidates its reopen facts, not the user's other offline data. */
 export const discardAllThreadsRoom = async (sessionId: string, roomId: string) => {
-  captureAllThreadsWriteLease(sessionId, roomId).fence.discarded = true;
+  const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
+  fence.discarded = true;
+  fence.version++;
   // Queue before notifying readers. Unlike a save, a removal must survive engine shutdown.
   const removal = openCacheStore(sessionId).then((db) => {
     if (!db) return;
@@ -389,8 +400,8 @@ export const loadAllThreadsCheckpoint = async (
       return;
     }
     if (!leases.size) return;
-    let size = Math.ceil(limit / leases.size);
-    const fill = async (lease: Lease, start: IDBValidKey) => {
+    const initialSize = Math.ceil(limit / leases.size);
+    const fill = async (lease: Lease, start: IDBValidKey, size: number) => {
       const range = IDBKeyRange.bound(start, [lease.roomId, ''], true, true);
       const rows = await requestResult<Row[]>(index.getAll(range, size));
       if (!rows.length) return;
@@ -418,9 +429,18 @@ export const loadAllThreadsCheckpoint = async (
       streams.splice(lo, 0, stream);
     };
     await Promise.all(
-      Array.from(leases.values(), (lease) => fill(lease, startKey(lease.roomId, query.after)))
+      Array.from(leases.values(), (lease) =>
+        fill(lease, startKey(lease.roomId, query.after), initialSize)
+      )
     );
-    size = Math.ceil(limit / Math.max(1, streams.length));
+    const refillSize = Math.ceil(limit / Math.max(1, streams.length));
+    // Share only the slots not already buffered, and only among full first pages.
+    const skewSize = query.global
+      ? Math.ceil(
+          (limit - streams.reduce((total, { rows }) => total + rows.length, 0)) /
+            Math.max(1, streams.filter(({ more }) => more).length)
+        )
+      : refillSize;
     // Anchors may also be recent. Allow a second window for duplicates and stale rows,
     // but never scan an arbitrarily large room full of tombstones on reopen.
     let budget = limit * 2;
@@ -438,8 +458,9 @@ export const loadAllThreadsCheckpoint = async (
       next = { roomId, id, activity: -negativeActivity };
       if (stream.i < stream.rows.length) insert(stream);
       else if (stream.more && needed) {
+        const size = Math.max(refillSize, Math.min(skewSize, needed, budget));
         // eslint-disable-next-line no-await-in-loop
-        await fill(stream.lease, startKey(roomId, next));
+        await fill(stream.lease, startKey(roomId, next), size);
       } else if (!streams.length && !stream.more) next = undefined;
     }
   };

@@ -8,6 +8,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
+import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import {
   CHROMIUM_WITH_SCROLLBARS,
@@ -387,6 +388,16 @@ test.describe.serial('Space Threads overview', () => {
         'data-space-composer-active-target',
         webRoomId
       );
+      const singleDestination = page
+        .locator('[data-composer-header]')
+        .getByText('Post to:', { exact: true });
+      await expect(singleDestination).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 800 });
+      await expect(singleDestination).toBeHidden();
+      await expect(
+        page.getByRole('button', { name: 'Post to web-client', exact: true })
+      ).toBeVisible();
+      await page.setViewportSize({ width: 1280, height: 800 });
       await saveShot(page, 'after-space-threads-only.png');
 
       // Navigating out of All threads and back preserves the selected room.
@@ -567,11 +578,17 @@ test.describe.serial('Space Threads overview', () => {
       ]);
       expect(threadsBox!.y).toBeCloseTo(overviewBox!.y);
       expect(Math.min(threadsBox!.height, overviewBox!.height)).toBeGreaterThanOrEqual(44);
+      await expect(allThreads).toHaveAttribute('aria-current', 'page');
+      await expect(allThreads.locator('..')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await phone.page.evaluate(() => document.fonts.ready.then(() => undefined));
       for (const [link, label] of [
         [allThreads, 'All threads'],
         [overview, 'Overview'],
       ] as const) {
+        const row = (await link.locator('..').boundingBox())!;
+        const target = (await link.boundingBox())!;
+        expect.soft(row.height, `"${label}" paints at room-row height`).toBeCloseTo(36);
+        expect(row.y + row.height / 2).toBeCloseTo(target.y + target.height / 2);
         const lines = await link.getByText(label, { exact: true }).evaluate((text) => {
           const range = document.createRange();
           range.selectNodeContents(text);
@@ -579,14 +596,18 @@ test.describe.serial('Space Threads overview', () => {
         });
         expect.soft(lines, `"${label}" fits on one line at 320px`).toBe(1);
       }
-      await overview.tap();
+      // Tap the real link just inside its top edge, outside the shorter painted row.
+      await overview.tap({ position: { x: overviewBox!.width / 2, y: 1 } });
       await expect(phone.page).toHaveURL(/\/lobby\/?$/);
+      await phone.page.locator('#phone-nav-menu-button').tap();
+      await expect(overview).toHaveAttribute('aria-current', 'page');
+      await expect(overview.locator('..')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     } finally {
       await phone.context.close();
     }
   });
 
-  test('keeps three phone-width shortcuts readable with two very long room names', async ({
+  test('keeps the picker and three avatar shortcuts in one row at 320px and 390px', async ({
     browser,
   }) => {
     const { user } = workspace;
@@ -601,6 +622,18 @@ test.describe.serial('Space Threads overview', () => {
       names.map(async (name) => {
         const roomId = await createPrivateRoom(HOMESERVER, user.accessToken, { name });
         await addRoomToSpace(HOMESERVER, user.accessToken, spaceId, roomId);
+        if (name === names[0]) {
+          await sendStateEvent(
+            HOMESERVER,
+            user.accessToken,
+            roomId,
+            'io.mindroom.thread_mode',
+            '',
+            {
+              mode: 'thread',
+            }
+          );
+        }
       })
     );
     const { page, context } = await openInContext(
@@ -612,7 +645,8 @@ test.describe.serial('Space Threads overview', () => {
     try {
       await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
       const composer = page.locator('[data-space-composer]');
-      await composer.locator('[data-space-composer-picker] button').tap();
+      const picker = composer.locator('[data-space-composer-picker] button');
+      await picker.tap();
       for (const name of [names[1], names[2]]) {
         const row = page.getByRole('menuitemradio', { name, exact: true });
         expect(
@@ -630,29 +664,156 @@ test.describe.serial('Space Threads overview', () => {
       }
       await page.getByRole('menuitemradio', { name: names[0], exact: true }).tap();
       const shortcuts = composer.getByRole('group', { name: 'Recent' });
+      const buttons = shortcuts.getByRole('button');
+      const clock = shortcuts.locator(':scope > [aria-hidden="true"] > svg');
+      const postTo = composer.getByText('Post to:', { exact: true });
+      const header = composer.locator('[data-composer-header]');
+      const selectedName = picker.getByText(names[0], { exact: true });
+      const selectedNameEms = () =>
+        selectedName.evaluate(
+          (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize)
+        );
+      const placeholder = composer.locator('[data-slate-placeholder]');
+      const expectOneRow = async (avatarSize = 28) => {
+        await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+        await expect(buttons).toHaveCount(3);
+        const pickerBox = (await picker.boundingBox())!;
+        const bar = (await header.boundingBox())!;
+        let previousRight = pickerBox.x + pickerBox.width;
+        for (const button of await buttons.all()) {
+          const box = (await button.boundingBox())!;
+          expect(
+            Math.abs(box.y + box.height / 2 - (pickerBox.y + pickerBox.height / 2)),
+            'the picker and shortcuts share one row'
+          ).toBeLessThan(1);
+          expect(box.x).toBeGreaterThanOrEqual(previousRight);
+          previousRight = box.x + box.width;
+          expect(previousRight).toBeLessThanOrEqual(bar.x + bar.width);
+          expect([box.width, box.height]).toEqual([44, 44]);
+          const tile = button.locator(':scope > [aria-hidden="true"] > :first-child');
+          await expect(tile).toBeVisible();
+          const tileBox = (await tile.boundingBox())!;
+          expect(Math.min(tileBox.width, tileBox.height)).toBeGreaterThanOrEqual(avatarSize);
+          expect(tileBox.x).toBeGreaterThanOrEqual(box.x);
+          expect(tileBox.y).toBeGreaterThanOrEqual(box.y);
+          expect(tileBox.x + tileBox.width).toBeLessThanOrEqual(box.x + box.width);
+          expect(tileBox.y + tileBox.height).toBeLessThanOrEqual(box.y + box.height);
+        }
+      };
+      const expectBalancedInsets = async (width: number) => {
+        const card = (await header.locator('..').boundingBox())!;
+        const tile = (await buttons
+          .first()
+          .locator(':scope > [aria-hidden="true"] > :first-child')
+          .boundingBox())!;
+        const actions = (await composer
+          .getByRole('button', { name: 'More actions' })
+          .boundingBox())!;
+        const top = tile.y - card.y;
+        const bottom = card.y + card.height - actions.y - actions.height;
+        expect
+          .soft(Math.abs(top - bottom), `visible insets at ${width}px (${top}px / ${bottom}px)`)
+          .toBeLessThanOrEqual(2);
+      };
+      await expectOneRow();
+      // The picker extends touch reach beyond its visible border box.
+      expect(
+        await picker.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return [-21.5, 21.5].every((dy) =>
+            el.contains(document.elementFromPoint(x + width / 2, y + height / 2 + dy))
+          );
+        })
+      ).toBe(true);
+      await expectBalancedInsets(320);
       for (const name of names.slice(1)) {
         const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
-        await expect(button).toBeVisible();
-        expect(
-          await button.evaluate((el, short) => {
-            const row = el.parentElement!.getBoundingClientRect();
-            const buttonRect = el.getBoundingClientRect();
-            const tile = el.firstElementChild!.getBoundingClientRect();
-            const label = el.lastElementChild!;
-            return (
-              buttonRect.top === row.top &&
-              buttonRect.height >= 44 &&
-              buttonRect.left >= row.left &&
-              buttonRect.right <= row.right &&
-              tile.left >= buttonRect.left &&
-              tile.right <= buttonRect.right &&
-              label.clientWidth >= 20 &&
-              (!short || label.clientWidth >= label.scrollWidth)
-            );
-          }, name === 'Lab'),
-          `the shortcut for ${name} fits in one row with a 44px tap target`
-        ).toBe(true);
+        await expect(button).toHaveAttribute('title', name);
+        await expect(button.getByText(name, { exact: true })).toBeHidden();
+        await expect(button.getByText(name.charAt(0), { exact: true })).toBeVisible();
       }
+      await expect(postTo).toBeHidden();
+      await expect(shortcuts.getByText('Recent', { exact: true })).toBeHidden();
+      await expect(clock).toBeVisible();
+      expect(await selectedName.evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(24);
+      await shortcuts.getByRole('button', { name: `Post to ${names[1]}`, exact: true }).tap();
+      await expect(picker).toHaveAccessibleName(`Post to ${names[1]}`);
+      await expect(placeholder).toHaveText('Send a message...');
+      await shortcuts.getByRole('button', { name: `Post to ${names[0]}`, exact: true }).tap();
+      await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+
+      await page.setViewportSize({ width: 390, height: 700 });
+      await expect(postTo).toBeHidden();
+      await expect(shortcuts.getByText('Recent', { exact: true })).toBeHidden();
+      await expect(clock).toBeVisible();
+      await expect(placeholder).toHaveText('New thread…');
+      await expectOneRow();
+      await expectBalancedInsets(390);
+
+      await page.setViewportSize({ width: 320, height: 700 });
+      // Page Zoom scales the root font size without changing the viewport.
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = '150%';
+      });
+      expect(
+        await selectedNameEms(),
+        'the selected room has space for text, not just an ellipsis, at 150% Page Zoom'
+      ).toBeGreaterThanOrEqual(2);
+      await expect(clock).toBeHidden();
+      // The button's inner bounds can cap the enlarged tile before it reaches its rem size.
+      await expectOneRow(36);
+
+      // Leave room below the enlarged headers and filters so only width hides shortcuts.
+      await page.setViewportSize({ width: 480, height: 960 });
+      // A 24px browser default at 150% Page Zoom also makes the inline 20px tile exceed 44px.
+      await page.evaluate(() => document.documentElement.style.setProperty('font-size', '36px'));
+      await expectOneRow(36);
+      expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
+
+      await page.setViewportSize({ width: 320, height: 960 });
+      await expect(shortcuts).toBeHidden();
+      expect((await picker.boundingBox())!.y - (await header.boundingBox())!.y).toBeCloseTo(18);
+      await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+      expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('keeps the locked phone destination caption while sending', async ({ browser }) => {
+    const { user } = workspace;
+    const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Studio' });
+    const roomId = await createPrivateRoom(HOMESERVER, user.accessToken, { name: 'Notes' });
+    await addRoomToSpace(HOMESERVER, user.accessToken, spaceId, roomId);
+    // Room mode leaves the editor visible during a send instead of opening the pending thread.
+    await sendStateEvent(HOMESERVER, user.accessToken, roomId, 'io.mindroom.thread_mode', '', {
+      mode: 'room',
+    });
+
+    const { context, page } = await openInContext(browser, PHONE, 'dark-theme', user);
+    try {
+      // Hold the media request until the context closes so the send stays cancellable.
+      await page.route('**/_matrix/media/*/upload**', () => undefined);
+      await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
+      const composer = page.locator('[data-space-composer]');
+      const header = composer.locator('[data-composer-header]');
+      const picker = header.getByRole('button', { name: 'Post to Notes', exact: true });
+      const caption = header.getByText('Post to:', { exact: true });
+      await expect(picker).toBeVisible();
+      await expect(caption).toBeHidden();
+
+      await attachFiles(page, composer, 'notes.txt');
+      await composer.getByRole('button', { name: 'Send message', exact: true }).tap();
+      await expect(picker).toHaveCount(0);
+      await expect(header.getByText('Notes', { exact: true })).toBeVisible();
+      await expect(caption).toBeVisible();
+
+      await composer
+        .locator('[data-pending-submission]')
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .tap();
+      await expect(picker).toBeVisible();
+      await expect(caption).toBeHidden();
     } finally {
       await context.close();
     }

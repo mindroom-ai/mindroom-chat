@@ -8,15 +8,18 @@ import {
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { roomHaveUnread } from './room';
 import { isMainTimelineMessageUnread } from './mainTimelineRead';
 import { keepUnthreadedReceiptEvents } from './receiptReadTs';
+import { clearThreadReceiptTargets } from './threadReceiptTargets';
 
 // The room list's dot and the unread thread filter answer one question for a message in the main
 // timeline, usually a thread root: has the reader seen it?
 const ME = '@me:example.org';
 const AGENT = '@agent:example.org';
+
+afterEach(() => clearThreadReceiptTargets(ME));
 
 const message = (eventId: string, ts: number, sender: string, threadRootId?: string) =>
   new MatrixEvent({
@@ -133,7 +136,7 @@ describe('main timeline read state', () => {
     // Tuwunel v1.9.4-mindroom.31 on: a receipt reads up to the event it names, not to when the
     // server took it.
     const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
-    keepUnthreadedReceiptEvents(mx);
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
     const room = new Room('!room:example.org', mx, ME);
     mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
     const first = message('$m1', 1000, AGENT);
@@ -174,7 +177,7 @@ describe('main timeline read state', () => {
     try {
       const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-      keepUnthreadedReceiptEvents(mx);
+      onTestFinished(keepUnthreadedReceiptEvents(mx));
       const room = new Room('!room:example.org', mx, ME);
       mx.store.storeRoom(room);
       mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);

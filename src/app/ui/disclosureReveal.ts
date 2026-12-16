@@ -293,7 +293,7 @@ const readTargets = (src: TargetsSource): readonly HTMLElement[] =>
 
 /**
  * Schedules a clamped reveal when `open` becomes true after an explicit user action calls the
- * returned `armReveal` function. Initial mount, remounts, expand-all and collapse never scroll.
+ * returned `armReveal` function. Initial mount, remounts, and collapse never scroll.
  */
 export const useRevealOnOpen = (
   open: boolean,

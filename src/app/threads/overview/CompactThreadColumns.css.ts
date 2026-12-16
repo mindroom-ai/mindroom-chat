@@ -1,5 +1,6 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import { PingDot } from './WorkflowBucketChrome.css';
@@ -14,14 +15,6 @@ import {
 const focusRing = {
   outline: `2px solid ${color.Primary.Main}`,
   outlineOffset: '-2px',
-};
-
-const hoverSurface = {
-  '@media': {
-    '(hover: hover)': {
-      selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
-    },
-  },
 };
 
 export const Board = style({
@@ -51,7 +44,7 @@ export const Column = style({
   flex: `1 1 ${toRem(COMPACT_OPEN_COLUMN_BASIS_PX)}`,
   minInlineSize: toRem(COMPACT_OPEN_COLUMN_MIN_WIDTH_PX),
   minBlockSize: 0,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.panel,
   border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
   backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 45%, transparent)`,
   color: color.SurfaceVariant.OnContainer,
@@ -234,37 +227,29 @@ globalStyle(`${ColumnHeader}:has(${UnreadDot}) ${PingDot}`, {
 });
 
 export const ColumnBody = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: config.space.S100,
-  flex: '1 1 auto',
+  flex: '1 1 0px',
   minBlockSize: 0,
   minInlineSize: 0,
   overflowY: 'auto',
   overflowX: 'hidden',
-  padding: config.space.S200,
+  overflowAnchor: 'none',
   isolation: 'isolate',
 });
 
-export const EmptyColumnMessage = style({ overflowWrap: 'anywhere' });
+export const EmptyColumnMessage = style({
+  overflowWrap: 'anywhere',
+  padding: config.space.S200,
+});
 
-export const ShowMoreButton = style([
-  DefaultReset,
-  hoverSurface,
-  {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    inlineSize: '100%',
-    paddingBlock: config.space.S200,
-    paddingInline: config.space.S300,
-    borderRadius: config.radii.R300,
-    border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-    backgroundColor: color.SurfaceVariant.Container,
-    color: color.SurfaceVariant.OnContainer,
-    cursor: 'pointer',
-    transition: transition(['background-color'], motion.duration.Normal),
-    selectors: { '&:focus-visible': focusRing },
-  },
-]);
+export const ColumnExtent = style({ position: 'relative', overflow: 'clip' });
+
+export const CardTile = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S100,
+  // Fit the card's outer focus ring inside the clipped extent, without widening the card.
+  paddingInline: config.space.S200,
+});
+
+// A Tab into a scrolled column enters its logical first or last card, not its overscan.
+export const TabBoundary = style({ position: 'absolute', inlineSize: 1, blockSize: 1, opacity: 0 });

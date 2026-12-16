@@ -1,5 +1,6 @@
-import React, {
-  ReactNode,
+import {
+  type MouseEvent,
+  type ReactNode,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -12,57 +13,23 @@ import { useTranslation } from 'react-i18next';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { countCacheProbe } from '../event-store/cache/cacheProbe';
 import {
-  ExpandAllInitContext,
   ManualExpansionStateContext,
   rememberManualExpansionState,
 } from '../messages/manualExpansionState';
 import { useFindReveal } from '../messages/findReveal';
+import { MESSAGE_COLLAPSED_MAX_HEIGHT_EM } from '../messages/layout/config';
 import * as css from './CollapsibleMessage.css';
 
-const MAX_HEIGHT = '11em';
+const MAX_HEIGHT = `${MESSAGE_COLLAPSED_MAX_HEIGHT_EM}em`;
 /** How far up from its bottom a folded message fades out, in em (the mask in its CSS). */
 const FADE_EM = 4;
 /** What keeps its own click in a folded message's faded lines. */
 const OWN_CLICK = 'a, button, input, select, textarea, summary, [role="button"], [role="link"]';
 
-const ExpansionLayoutChangeContext = React.createContext<(() => void) | undefined>(undefined);
-
-export function CollapsibleMessageStateProvider({
-  children,
-  expandAllInit,
-  manualExpansionState,
-  onExpansionLayoutChange,
-}: {
-  children: ReactNode;
-  expandAllInit: boolean | undefined;
-  manualExpansionState: Map<string, boolean>;
-  onExpansionLayoutChange?: () => void;
-}) {
-  return (
-    <ManualExpansionStateContext.Provider value={manualExpansionState}>
-      <ExpansionLayoutChangeContext.Provider value={onExpansionLayoutChange}>
-        <ExpandAllInitContext.Provider value={expandAllInit}>
-          {children}
-        </ExpandAllInitContext.Provider>
-      </ExpansionLayoutChangeContext.Provider>
-    </ManualExpansionStateContext.Provider>
-  );
-}
-
 const getCollapsedMaxHeight = (el: HTMLDivElement): number | undefined => {
-  if (MAX_HEIGHT.endsWith('px')) {
-    const pixelHeight = Number.parseFloat(MAX_HEIGHT);
-    return Number.isFinite(pixelHeight) ? pixelHeight : undefined;
-  }
-
-  if (!MAX_HEIGHT.endsWith('em') || typeof globalThis.getComputedStyle !== 'function') {
-    return undefined;
-  }
-
+  if (typeof globalThis.getComputedStyle !== 'function') return undefined;
   const fontSize = Number.parseFloat(globalThis.getComputedStyle(el).fontSize);
-  if (!Number.isFinite(fontSize)) return undefined;
-
-  return Number.parseFloat(MAX_HEIGHT) * fontSize;
+  return Number.isFinite(fontSize) ? MESSAGE_COLLAPSED_MAX_HEIGHT_EM * fontSize : undefined;
 };
 
 /**
@@ -158,14 +125,12 @@ export function CollapsibleMessage({
   const { t } = useTranslation();
   const isExempt = collapseMode === 'always-expanded';
   const contentRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const measurementKeyRef = useRef(measurementKey);
   const previousMeasurementKeyRef = useRef(measurementKey);
   const contentId = useId();
   const initialExpandConsumedRef = useRef(onInitialExpandConsumed);
   const previousCollapseModeRef = useRef<CollapsibleMessageCollapseMode | undefined>(undefined);
-  const expandAllInit = useContext(ExpandAllInitContext);
-  const onExpansionLayoutChange = useContext(ExpansionLayoutChangeContext);
-  const previousExpandAllInitRef = useRef(expandAllInit);
   const manualExpansionState = useContext(ManualExpansionStateContext);
   const [overflowing, setOverflowing] = useState(() => {
     // forceOverflowing is a prop-driven override (lazily-hydrated
@@ -185,18 +150,13 @@ export function CollapsibleMessage({
     setOverflowing(verdict);
   }, []);
   const [expanded, setExpanded] = useState(() => {
-    // Live-expand-once rows must mount expanded even under an active
-    // collapse-all override; the mount effect would correct this anyway, but
-    // only after paint (a visible collapsed flash on virtualized mounts).
+    // Live-expand-once rows mount expanded to avoid a collapsed flash.
     if (collapseMode === 'initially-expanded') {
       return true;
     }
     if (!isExempt && expansionKey !== undefined) {
       const remembered = manualExpansionState?.get(expansionKey);
       if (remembered !== undefined) return remembered;
-    }
-    if (!isExempt && expandAllInit !== undefined) {
-      return expandAllInit;
     }
     return collapseMode !== 'default';
   });
@@ -226,7 +186,6 @@ export function CollapsibleMessage({
   }, [expanded, forceOverflowing, isExempt, measurementKey]);
   const hasRenderFunctionChildren = typeof children === 'function';
   const effectiveExpanded = isExempt || expanded;
-  const previousEffectiveExpandedRef = useRef(effectiveExpanded);
   const [loadFullContent, setLoadFullContent] = useState(
     () =>
       !hasRenderFunctionChildren || effectiveExpanded || typeof IntersectionObserver === 'undefined'
@@ -259,20 +218,6 @@ export function CollapsibleMessage({
     }
     previousCollapseModeRef.current = collapseMode;
   }, [collapseMode]);
-
-  useEffect(() => {
-    if (previousExpandAllInitRef.current === expandAllInit) return;
-    previousExpandAllInitRef.current = expandAllInit;
-    if (isExempt || collapseMode === 'initially-expanded' || expandAllInit === undefined) return;
-    if (expansionKey !== undefined && manualExpansionState?.has(expansionKey)) return;
-    setExpanded(expandAllInit);
-  }, [collapseMode, expandAllInit, expansionKey, isExempt, manualExpansionState]);
-
-  useLayoutEffect(() => {
-    if (previousEffectiveExpandedRef.current === effectiveExpanded) return;
-    previousEffectiveExpandedRef.current = effectiveExpanded;
-    onExpansionLayoutChange?.();
-  }, [effectiveExpanded, onExpansionLayoutChange]);
 
   // Full long-text sidecars should load before the user expands a visible
   // row, but not for virtualizer overscan rows that never enter the viewport.
@@ -372,24 +317,22 @@ export function CollapsibleMessage({
 
   // A click on the faded lines of a folded message unfolds it, unless it lands on a link or
   // button there or ends a text selection.
-  const handleFadeClick = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      const content = contentRef.current;
-      // React passes on clicks from the message's portals too, such as an image viewer's.
-      if (!content || !event.currentTarget.contains(event.target as Node)) return;
-      const ownControl = (event.target as Element).closest(OWN_CLICK);
-      if (ownControl && event.currentTarget.contains(ownControl)) return;
-      if (globalThis.getSelection?.()?.isCollapsed === false) return;
-      const fontSize = Number.parseFloat(globalThis.getComputedStyle(content).fontSize);
-      if (event.clientY < content.getBoundingClientRect().bottom - FADE_EM * fontSize) return;
-      event.preventDefault();
-      setManualExpanded(true);
-    },
-    [setManualExpanded]
-  );
+  const handleFadeClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const content = contentRef.current;
+    // React passes on clicks from the message's portals too, such as an image viewer's.
+    if (!content || !event.currentTarget.contains(event.target as Node)) return;
+    const ownControl = (event.target as Element).closest(OWN_CLICK);
+    if (ownControl && event.currentTarget.contains(ownControl)) return;
+    if (globalThis.getSelection?.()?.isCollapsed === false) return;
+    const fontSize = Number.parseFloat(globalThis.getComputedStyle(content).fontSize);
+    if (event.clientY < content.getBoundingClientRect().bottom - FADE_EM * fontSize) return;
+    event.preventDefault();
+    // Use the disclosure control's activation path without moving focus.
+    toggleRef.current?.click();
+  }, []);
 
   const handleCollapseClick = useCallback(
-    (e: React.MouseEvent) => {
+    (e: MouseEvent) => {
       e.stopPropagation();
       setManualExpanded(false);
     },
@@ -431,9 +374,11 @@ export function CollapsibleMessage({
           className={expanded ? css.CollapsibleStickyFooter : css.CollapsibleFooter}
         >
           <button
+            ref={toggleRef}
             type="button"
             className={css.CollapsiblePill}
             aria-label={toggleLabel}
+            data-message-disclosure-toggle=""
             aria-expanded={expanded}
             aria-controls={contentId}
             onClick={expanded ? handleCollapseClick : handleExpandClick}

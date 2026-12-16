@@ -22,7 +22,7 @@ import {
   onSyncedEditForgotten,
   type EditTargetOwner,
 } from '../../matrix/client/syncedEdits';
-import { receiptEventsVersion } from '../../matrix/receiptReadTs';
+import { onReceiptProofHydrated, receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { changedThreadIds, receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import {
@@ -54,7 +54,8 @@ export type ThreadSignalsReader = {
     entry: ThreadSignalsEntry,
     userId: string,
     now: number,
-    local?: LocalThreadSignalEvents
+    local?: LocalThreadSignalEvents,
+    sdkHighlightCount?: number
   ) => ThreadSignals;
   /** Forgets every thread whose index key `keep` does not hold. */
   prune: (keep: ReadonlySet<string>) => void;
@@ -73,7 +74,7 @@ export const createThreadSignalsReader = (
 ): ThreadSignalsReader => {
   const cache = new Map<string, CachedThread>();
   return {
-    read: (room, entry, userId, now, local) => {
+    read: (room, entry, userId, now, local, sdkHighlightCount) => {
       const bundle = entry.threadBundle;
       const resolvedTs = entry.isResolved ? (entry.resolvedTs ?? Infinity) : undefined;
       const readSignals = () => {
@@ -83,7 +84,8 @@ export const createThreadSignalsReader = (
           userId,
           now,
           resolvedTs,
-          (local || bundle) && { ...local, threadBundle: bundle, repliesRead: !entry.isUnread }
+          (local || bundle) && { ...local, threadBundle: bundle, repliesRead: !entry.isUnread },
+          sdkHighlightCount
         );
         // A question asks whoever the agent talks with, not a viewer outside the thread.
         const { pendingQuestion: _theirs, ...others } = read;
@@ -109,10 +111,14 @@ export const createThreadSignalsReader = (
         // An event a receipt names that the room came to hold or lost: the receipt reads up to it.
         receiptEventsVersion(room),
         // The user's first receipt in a thread, or one older than the others, changes how every
-        // thread of the room is read (`getThreadEventReadUpTo`).
+        // thread of the room is read (`exactThreadReceiptState`).
         room.getOldestThreadedReceiptTs(),
         // The server's count of the thread's mentions, which a sync changes with no event.
-        room.getThreadUnreadNotificationCount(entry.threadRootId, NotificationCountType.Highlight),
+        sdkHighlightCount ??
+          room.getThreadUnreadNotificationCount(
+            entry.threadRootId,
+            NotificationCountType.Highlight
+          ),
         sdkRoot?.getId?.() ?? '',
         replyToEvent?.getId?.() ?? '',
         replyToEvent?.replacingEvent?.()?.getId?.() ?? replyToEvent?.replacingEventId?.() ?? '',
@@ -240,6 +246,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       if (threadIds) threadIds.forEach((threadId) => mark(room.roomId, threadId, true));
       else mark(room.roomId, undefined, true);
     });
+    onReceiptProofHydrated(mx, (roomId) => mark(roomId, undefined, true));
     // The kept edit a thread's signals read of a message is gone, and no event tells of it. Every
     // client shares the store of kept edits, where this listener would keep its client in memory:
     // it stops when the client is closed. The listeners above are the client's own.

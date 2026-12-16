@@ -20,4 +20,4 @@ export const parseRoomThreadMode = (content: unknown): RoomThreadMode | undefine
 
 /** The thread mode the room's current state names, if any. */
 export const getRoomThreadMode = (room: Room | null | undefined): RoomThreadMode | undefined =>
-  parseRoomThreadMode(room?.currentState.getStateEvents(ROOM_THREAD_MODE_EVENT, '')?.getContent());
+  parseRoomThreadMode(room?.currentState?.getStateEvents(ROOM_THREAD_MODE_EVENT, '')?.getContent());

@@ -9,7 +9,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import {
-  ExpandAllInitContext,
   ManualExpansionStateContext,
   hasOpenReplyDisclosure,
   rememberManualExpansionState,
@@ -41,24 +40,23 @@ type FinishedWorkFoldProps = {
   /** The reply as it renders unfolded. */
   whole: ReactNode;
   /**
-   * The reply split after its last tool call once it finished long, with an answer there;
+   * The finished reply split between its work and answer;
    * undefined while it streams or when it may not fold, and it then renders whole.
    */
   folded?: {
-    /** The work: reasoning, tool calls and the text between them. */
+    /** The work: reasoning, tool calls, compactions and the text between them. */
     work: ReactNode;
-    /** What follows the last tool call: the answer, shown folded or not. */
+    /** The answer, shown folded or not. */
     answer: ReactNode;
   };
 };
 
 /**
  * A finished agent reply, its work folded into one `Worked for 2m 13s` row above its answer,
- * when it shows text or media before its last call. Until it may fold, the reply renders whole,
- * as it would without this component, which stays in its tree so its state lasts while it
- * streams.
+ * when it shows text or media before its last call, or repeated compactions. Otherwise it renders
+ * whole, as it would without this component, which stays in its tree while the reply streams.
  * Clicking the row shows the work in place. The choice survives virtualization remounts through
- * the timeline's manual expansion state, and the row follows the timeline's expand all.
+ * the timeline's manual expansion state.
  */
 export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: FinishedWorkFoldProps) {
   const { t } = useTranslation();
@@ -67,19 +65,17 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
   const [toolsShown] = useToolCallsShown(message?.roomId, message?.threadId);
   const scope = replyDisclosureScope(message?.roomId, message?.eventId);
   const manualExpansionState = useContext(ManualExpansionStateContext);
-  const expandAllInit = useContext(ExpandAllInitContext);
   const isFolded = Boolean(folded);
   const [open, setOpen] = useState(() => {
     const saved = manualExpansionState?.get(foldKey);
     // Ignore a streaming scroll-out snapshot (`true`) when remounting while still streaming.
     if (saved !== undefined && (isFolded || saved === false)) return saved;
-    return expandAllInit ?? false;
+    return false;
   });
   const [wasFolded, setWasFolded] = useState(isFolded);
   const persistAutoOpenRef = useRef(false);
   const toolsShownRef = useRef(toolsShown);
   toolsShownRef.current = toolsShown;
-  const previousExpandAllInitRef = useRef(expandAllInit);
   // While the work slides open or folds back; folding, it stays mounted until it has folded.
   const [moving, setMoving] = useState<'opening' | 'closing'>();
   // Each click sheds a ring off the clock: the count keys it, so a new one starts at once.
@@ -138,16 +134,6 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
     }
   }, [foldKey, manualExpansionState, open]);
 
-  // As CollapsibleMessage: expand all opens the work and collapse all folds it, unless the reader
-  // chose for this reply since.
-  useEffect(() => {
-    if (previousExpandAllInitRef.current === expandAllInit) return;
-    previousExpandAllInitRef.current = expandAllInit;
-    if (expandAllInit === undefined || manualExpansionState?.has(foldKey)) return;
-    setOpen(expandAllInit);
-    setMoving(undefined);
-  }, [expandAllInit, foldKey, manualExpansionState]);
-
   useFindReveal(message?.eventId, 'finished-work', isFolded, () => {
     if (open) return;
     if (manualExpansionState) rememberManualExpansionState(manualExpansionState, foldKey, true);
@@ -186,6 +172,7 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
           type="button"
           className={`${reasoningCss.Toggle} ${css.Row}`}
           data-work-fold=""
+          data-message-disclosure-toggle=""
           aria-expanded={open}
           onClick={toggle}
         >

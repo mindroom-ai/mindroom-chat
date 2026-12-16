@@ -25,6 +25,7 @@ import { TourRenderer } from '../tour/TourRenderer';
 import { ClientInitStorageAtom } from './ClientInitStorageAtom';
 import { ClientNonUIFeatures } from './ClientNonUIFeatures';
 import { ModeratorGrantErrorNotice } from '../members/invite/ModeratorGrantErrorNotice';
+import { ForgetRoomNotice } from '../rooms/ForgetRoomNotice';
 import { DictationSendErrorNotice } from '../composer/dictation/DictationSendErrorNotice';
 import { ThreadIgnoreUndoNotice } from '../threads/ignore/ThreadIgnoreUndoNotice';
 import { ThreadResolveUndoNotice } from '../threads/tags/ThreadResolveUndoNotice';
@@ -34,6 +35,7 @@ import { MacAppOffer } from './MacAppOffer';
 import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
 import { PluginAccountSlot } from '../plugins/PluginAccountSlot';
 import { SkipToContent } from './SkipToContent';
+import { PersonalCodexAvailability } from '../computer/PersonalCodexAvailability';
 import { desktopBridge } from '../lib/nativeShell';
 
 const MeetingCaptureOwner = lazy(() => import('../calls/transcription/MeetingCaptureOwner'));
@@ -81,7 +83,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
           )}
           <PluginAccountSlot reportFailure={reportBoundaryError} />
           <SkipToContent />
-          {children}
+          <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
           <SettingsModalRenderer />
           <DesktopAccessModalRenderer />
           <IncomingPairInviteModal />
@@ -97,6 +99,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
           <TourOffer />
           <ContextualTipNotice />
           <ModeratorGrantErrorNotice />
+          <ForgetRoomNotice />
           <DictationSendErrorNotice />
           <ThreadIgnoreUndoNotice />
           <ThreadResolveUndoNotice />

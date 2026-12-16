@@ -4,6 +4,7 @@ import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAtomValue, useStore } from 'jotai';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useResolvedRoomIdOrAlias } from '../navigation/useResolvedRoomIdOrAlias';
+import { useRoomExitTarget } from '../navigation/useRoomExit';
 import { IsDirectRoomProvider, RoomProvider } from '../matrix/hooks/useRoom';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
@@ -15,11 +16,17 @@ import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import { canRenderRoutedRoom, shouldDeferRoomRouteFallback } from '../navigation/routeVisibility';
+import { ContainerColor } from '../ui/styles/ContainerColor.css';
 
 /** Shown while a room or space alias in the URL resolves to its room ID. */
 export function RouteResolving() {
   return (
-    <Box grow="Yes" alignItems="Center" justifyContent="Center">
+    <Box
+      className={ContainerColor({ variant: 'Background' })}
+      grow="Yes"
+      alignItems="Center"
+      justifyContent="Center"
+    >
       <Spinner variant="Secondary" size="400" />
     </Box>
   );
@@ -41,7 +48,7 @@ export function RoomRoute({
   const { roomIdOrAlias = '', eventId } = useRoomRouteParams();
   const [searchParams] = useSearchParams();
   const { viaServers, threadId } = getRoomSearchParams(searchParams);
-  const { roomId, isResolvingAlias } = useResolvedRoomIdOrAlias(roomIdOrAlias);
+  const { roomId, serverRoomId, isResolvingAlias } = useResolvedRoomIdOrAlias(roomIdOrAlias);
   const { hasCompletedInitialSync } = useClientStartupContext();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const directs = useAtomValue(mDirectAtom);
@@ -55,6 +62,7 @@ export function RoomRoute({
     routedRoomIds: joinedRoomIds,
   });
   const showsRoom = !!joined && !space;
+  useRoomExitTarget(showsRoom && !redirectToCanonical ? serverRoomId : undefined);
   const { key } = useLocation();
   const store = useStore();
   useLayoutEffect(() => {

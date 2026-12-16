@@ -1,23 +1,76 @@
 // @vitest-environment jsdom
-import { useCallback, useEffect, useReducer, useRef } from 'react';
-import { flushSync } from 'react-dom';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { fireEvent, within } from '@testing-library/react';
+import parse from 'html-react-parser';
+import {
+  useCallback,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApprovalDecisionControls } from '../approvals/ApprovalDecisionControls';
+import * as attachments from '../event-store/cache/attachmentRepository';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
+import { RunErrorCard } from '../messages/agent-run/RunErrorCard';
+import { PasteInlinePreview } from '../messages/content/PasteInlinePreview';
+import { VoiceAudioContent } from '../messages/content/VoiceAudioContent';
+import { voiceAudioPlayback } from '../messages/content/voice/voiceAudioPlayback';
+import { InlineImage } from '../messages/html/InlineImage';
+import { getReactCustomHtmlParser } from '../messages/html/react-custom-html-parser';
+import { LiveReplyStore } from '../messages/live/liveReplyStore';
+import { PreviewPlayer } from '../messages/url-preview/UrlPreviewMedia';
+import { WorkflowQuestionCard } from '../messages/workflow-run/WorkflowQuestionCard';
+import { FootnoteItem, FootnoteLink, FootnoteScopeProvider } from '../rich-text/Footnote';
+import { ScrollableTable } from '../rich-text/ScrollableTable';
+import { deferred } from '../threads/open/test-utils/deferred';
+import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
+import { TodoPokeMarker } from '../messages/TodoPokeMarker';
+import { useMenuBehaviour } from '../ui/glass/menuBehaviour';
+import { Video } from '../ui/media/Media';
+import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
+import { RowInteractionScope, useRowInteraction } from '../ui/rowInteraction';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
-import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
-import { useReaderGestureNotification, useThreadOpenedAtLatest } from './roomTimelineScroll';
+import { useReaderGestureNotification } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import {
+  useTimelineNavReceipts,
+  useTimelineScrollSetup,
+  type TimelineEnvironment,
+} from './TimelineViewport';
+import { CollapsibleMessage } from './CollapsibleMessage';
+import { TurnBreak } from './TurnBreak';
+import {
+  openingThreadNeedsRows,
+  THREAD_REVEAL_AFTER_MS,
+  useThreadOpeningReveal,
+} from './useThreadOpeningReveal';
+import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
+import {
   appendMeasuredRow,
+  domRect,
   scrollGeometry,
   scrollInternals,
   stubUserAgent,
   visualTopOf,
 } from './test-utils/virtualizerScrollFixture';
+import { useThreadPrependViewport } from './useThreadPrependViewport';
+import {
+  contentResizeEntries,
+  ingestLiveFrame,
+  stubResizeObserver,
+} from './test-utils/liveEndFixture';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 
 const ROW_HEIGHT = 100;
@@ -30,7 +83,6 @@ const IPHONE_UA =
 const DESKTOP_CHROME_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
-const STUB_KEYS = ['$root', '$latest'];
 const PAGE_ONE = Array.from({ length: 29 }, (_, i) => `$page-1-${i}`);
 
 const dragTouchTo = (el: HTMLElement, top: number) => {
@@ -81,6 +133,43 @@ const noTargets: ThreadTargetCommands = {
   wakeRetry: () => undefined,
 };
 
+const deferredNewestRepair = (index = 49) => {
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  const room = new Room('!room:example.org', mx, '@reader:example.org');
+  const reply = new MatrixEvent({
+    type: 'm.room.message',
+    event_id: `$m-${index}`,
+    sender: '@agent:example.org',
+    origin_server_ts: 1000,
+    content: { msgtype: 'm.text', body: 'Thinking...' },
+  });
+  const body = 'The completed reply has more to read.';
+  const edit = new MatrixEvent({
+    ...reply.event,
+    event_id: '$edit',
+    origin_server_ts: 2000,
+    content: {
+      msgtype: 'm.text',
+      body: `* ${body}`,
+      'm.new_content': { msgtype: 'm.text', body },
+      'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
+    },
+  });
+  const fetch = deferred<Awaited<ReturnType<typeof mx.relations>>>();
+  vi.spyOn(mx, 'relations').mockReturnValue(fetch.promise);
+  return {
+    mx,
+    room,
+    threadEvents: [reply],
+    index,
+    async complete() {
+      fetch.resolve({ originalEvent: reply, events: [edit], nextBatch: null, prevBatch: null });
+      await wait(0);
+      expect(reply.getContent().body).toBe(body);
+    },
+  };
+};
+
 describe('thread end-anchoring delegates bottom-following to the thread pin hooks', () => {
   let dispose: (() => void) | undefined;
   const origUA = navigator.userAgent;
@@ -91,6 +180,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     dispose?.();
     dispose = undefined;
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     stubUserAgent(origUA, origPlatform, origTouchPoints);
     document.body.replaceChildren();
   });
@@ -98,24 +189,51 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   const mountThread = async (
     initialScrollTop?: number,
     opensAtLatest = false,
-    coldStub = false
+    coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner',
+    reader?:
+      | 'root-link'
+      | 'link'
+      | 'editor'
+      | 'media-editor'
+      | 'summary'
+      | 'default-details'
+      | 'show-full'
+      | 'fade'
+      | 'todo'
+      | 'turn-break'
+      | 'run-error'
+      | ReactElement,
+    repair?: ReturnType<typeof deferredNewestRepair>,
+    liveReplies?: LiveReplyStore
   ) => {
+    const readerName = typeof reader === 'string' ? reader : undefined;
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
     reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
 
     const mounted: {
       virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
+      prepend?: ReturnType<typeof useThreadPrependViewport>;
+      clearReaderChoice?: () => void;
+      hasReaderChoice?: () => boolean;
     } = {};
     let renderedListHeight = 0;
+    let extraContentHeight = 0;
     let nextRefCommit: (() => void) | undefined;
 
     const {
       element: scrollElement,
       scrollTo,
       writes,
-    } = scrollGeometry(() => HEADER_PX + renderedListHeight + COMPOSER_PX, VIEWPORT_HEIGHT);
+    } = scrollGeometry(
+      () => HEADER_PX + renderedListHeight + COMPOSER_PX + extraContentHeight,
+      VIEWPORT_HEIGHT
+    );
     scrollElement.scrollTop = initialScrollTop ?? 0;
+    const controlRect = (node: HTMLElement | null, start: number) => {
+      if (node)
+        node.getBoundingClientRect = () => domRect(HEADER_PX + start - scrollElement.scrollTop, 20);
+    };
 
     const root = createRoot(scrollElement);
     dispose = () => {
@@ -125,40 +243,61 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
     const bottomFollow = createBottomFollowOwner(() => pins.current.count);
-    const initialKeys = coldStub
-      ? STUB_KEYS
-      : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
+    const paginateBack = vi.fn(async () => undefined);
+    const paginatable = coldStub === 'hidden' || coldStub === 'visible';
+    const empty = coldStub === 'empty' || coldStub === 'spinner';
+    const defaultVisit = '$thread-1';
+    const rootKey = reader === 'root-link' ? defaultVisit : '$root';
+    const initialKeys = empty
+      ? []
+      : paginatable
+        ? [rootKey, '$latest']
+        : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
     let firstRows: number[] | undefined;
 
-    function ThreadHarness({ keys, openPending }: { keys: string[]; openPending: boolean }) {
+    const pendingTargets = { current: noTargets };
+    const repairSource = repair ?? deferredNewestRepair();
+    const repairThreadId = { current: defaultVisit };
+    const readerKey = repair || reader === 'run-error' ? '$m-49' : '$latest';
+    function ThreadHarness({ keys, visit }: { keys: string[]; visit: string }) {
       const scrollRef = useRef<HTMLDivElement | null>(scrollElement);
       const alive = useCallback(() => true, []);
       const getScrollElement = useCallback(() => scrollElement, []);
-      const backController = useThreadBackPaginationController();
-      const readerScrolledRef = useViewScopedFlag('!room:example.org|$thread-1');
+      const readerScrolledRef = useViewScopedFlag(visit);
       const [, forceRender] = useReducer((v: number) => v + 1, 0);
-      const opened = useThreadOpenedAtLatest('!room:example.org|$thread-1', openPending);
-      const { startOpen } = opened;
-      useEffect(() => startOpen(), [startOpen]);
+      useLayoutEffect(() => {
+        bottomFollow.commitThreadVisit(visit, true);
+      }, [visit]);
 
+      const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
+      const itemCount = keys.length + Number(showLoadingSpinner);
       const controller = useTimelineScrollLedgerController({
         estimateSize: () => ROW_HEIGHT,
-        getItemKey: (index) => keys[index] ?? index,
+        getItemKey: (index) => (showLoadingSpinner ? 'load-older' : (keys[index] ?? index)),
         getScrollElement,
-        itemCount: keys.length,
+        itemCount,
         roomId: '!room:example.org',
-        threadId: '$thread-1',
+        threadId: visit,
         opensAtLatest,
-        anchorSkipLeading: coldStub ? 1 : 0,
+        threadOpeningVisit: visit,
+        editingRowKey: readerName?.endsWith('editor') ? readerKey : undefined,
+        suspendThreadHistoryAnchor: false,
+        anchorSkipLeading: paginatable || showLoadingSpinner ? 1 : 0,
         bottomFollow,
       });
       mounted.virtualizer = controller.virtualizer;
+      mounted.clearReaderChoice = () => controller.recordReaderChoice(null);
+      mounted.hasReaderChoice = controller.hasThreadReaderChoice;
+      mounted.prepend = useThreadPrependViewport({
+        scrollRef,
+        bottomFollow,
+        virtualizer: controller.virtualizer,
+      });
       renderedListHeight = controller.virtualizer.getTotalSize();
       const rows = controller.virtualizer.getVirtualItems();
       if (rows.length) firstRows ??= rows.map((row) => row.index);
 
       const onReaderGesture = useReaderGestureNotification({
-        backController,
         readerScrolledRef,
         onFirstGesture: forceRender,
       });
@@ -175,7 +314,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         bottomFollow,
         atBottomAnchorRef: { current: null },
         focusScrollResetToken: '!room:example.org',
-        threadTargets: noTargets,
+        threadTargets: pendingTargets.current,
         pendingThreadOpenTick: 0,
         retryPagination: () => undefined,
         roomId: '!room:example.org',
@@ -187,36 +326,73 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         setAtBottom: () => undefined,
         setFocusItem: () => undefined,
         suppressFocusPaginationRef: { current: false },
-        isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
-        requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
         threadEventIndexMapRef: { current: new Map(keys.map((id, i) => [id, i])) },
-        threadEventsLength: keys.length,
         threadFilteredEvents: [],
         threadFilteredEventsRef: { current: [] },
-        threadId: '$thread-1',
-        threadInitialRenderMode: 'live',
-        threadLatestOpenPending: opened.latestOpenPending,
-        threadOpenedAtLatest: opened.openedAtLatest,
-        threadUserScrolled: readerScrolledRef.current.value,
+        threadId: visit,
         threadTimelineTick: 0,
         timelineAtLiveEnd: true,
-        readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
-        registerLiveEndPin: controller.registerLiveEndPin,
       });
 
-      useTimelineLiveEnd({
+      useThreadAutoPaginateBack({
+        scrollElement,
+        virtualizerRef: useRef(controller.virtualizer),
+        threadId: '$thread-1',
+        paginatingBack: showLoadingSpinner,
+        showLoadOlder: paginatable || showLoadingSpinner,
+        hasUserScrollIntent: readerScrolledRef.current.value,
+        paginateBack,
+      });
+      const hiddenByReveal = useThreadOpeningReveal({
+        viewKey: '!room:example.org|$thread-1',
+        opensAtLatest: empty,
+        rows: keys.map((event_id) => new MatrixEvent({ event_id })),
+        scrollRef,
+        readerTookOver: () => !bottomFollow.isOpeningThread(visit),
+      });
+      const hideRows = coldStub === 'hidden' || hiddenByReveal;
+      const followRepairedEdits = useTimelineLiveEnd({
         bottomFollow,
-        surface: readerScrolledRef.current.value ? 'thread' : undefined,
-        itemCount: keys.length,
+        surface: 'thread',
+        threadOpening: {
+          visit,
+          hasRows: keys.length > 0,
+          scrollThreadToEnd,
+          setAtBottom: () => undefined,
+        },
+        readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
+        recordReaderChoice: controller.recordReaderChoice,
+        hasThreadReaderChoice: controller.hasThreadReaderChoice,
+        itemCount,
         virtualizer: controller.virtualizer,
-        opensAtLatest: true,
         roomId: '!room:example.org',
         scrollElement,
         scrollToBottomRef: pins,
-        committedView: '!room:example.org|$thread-1|threaded',
+        atLiveEndRef: useRef(true),
+        contentRef: controller.virtualInnerRef,
+        liveReplies,
+        matchesReply: (id) => id === (paginatable ? '$latest' : '$m-49'),
+        committedView: visit,
         focusItem: undefined,
         onReaderGesture,
+        openingWheelNeedsRange:
+          opensAtLatest && openingThreadNeedsRows(hideRows, keys.length, empty),
         registerLiveEndPin: controller.registerLiveEndPin,
+      });
+
+      useThreadEditBackfillController({
+        ...repairSource,
+        threadId: repair ? visit : undefined,
+        threadIdRef: repairThreadId,
+        threadTailLoaded: true,
+        editResetEpoch: 0,
+        readEditResetEpoch: () => 0,
+        beginThreadCacheWrite: () => () => undefined,
+        notifyThreadEventsChanged: () => undefined,
+        onEditsApplied: () => {
+          followRepairedEdits();
+          controller.virtualizer.resizeItem(repairSource.index, ROW_HEIGHT + 200);
+        },
       });
 
       return (
@@ -229,30 +405,93 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
               fn();
             }
           }}
-          style={{ height: renderedListHeight }}
-        />
+          style={{ height: renderedListHeight, visibility: hideRows ? 'hidden' : undefined }}
+        >
+          {reader &&
+            rows.map((row) => (
+              <div
+                key={row.key}
+                data-index={row.index}
+                data-message-id={reader === 'turn-break' ? undefined : row.key}
+              >
+                {row.key === (reader === 'root-link' ? visit : readerKey) &&
+                  (typeof reader !== 'string' ? (
+                    <RowInteractionScope begin={controller.beginRowInteraction} rowKey={row.key}>
+                      {reader}
+                    </RowInteractionScope>
+                  ) : reader === 'turn-break' ? (
+                    <>
+                      <div
+                        ref={(tile) =>
+                          controlRect(tile?.querySelector('button') ?? null, row.start)
+                        }
+                      >
+                        <TurnBreak count={3} open={false} onToggle={() => undefined} />
+                      </div>
+                      <div data-message-id={row.key}>Reply after the folded messages</div>
+                    </>
+                  ) : reader === 'summary' || reader === 'default-details' ? (
+                    <details>
+                      {reader === 'summary' && <summary>Show details</summary>}
+                      <span>Example details</span>
+                    </details>
+                  ) : reader === 'run-error' ? (
+                    <RunErrorCard
+                      error={{
+                        kind: 'runtime_error',
+                        title: 'Example error',
+                        summary: 'The run stopped.',
+                        detail: 'An example technical detail.',
+                        retryable: false,
+                      }}
+                    />
+                  ) : reader === 'todo' ? (
+                    <TodoPokeMarker
+                      poke={{
+                        items: [{ id: 'example-task', title: 'Read follow-up', priority: 'low' }],
+                        totalCount: 1,
+                        rawBody: '',
+                      }}
+                    />
+                  ) : reader === 'show-full' || reader === 'fade' ? (
+                    <CollapsibleMessage forceOverflowing>Example folded reply</CollapsibleMessage>
+                  ) : !reader.endsWith('editor') ? (
+                    <a href="#sample" ref={(node) => controlRect(node, row.start)}>
+                      Example link
+                    </a>
+                  ) : (
+                    <div
+                      contentEditable
+                      data-editable-name={
+                        reader === 'editor' ? 'MessageEditor' : 'MediaMessageEditor'
+                      }
+                      ref={(node) => controlRect(node, row.start)}
+                    />
+                  ))}
+              </div>
+            ))}
+        </div>
       );
     }
 
     let currentKeys = initialKeys;
-    const render = (keys = currentKeys, openPending = false, onRefCommit?: () => void) => {
+    let currentVisit = defaultVisit;
+    const render = (keys = currentKeys, onRefCommit?: () => void, visit = currentVisit) => {
       currentKeys = keys;
+      currentVisit = visit;
       nextRefCommit = onRefCommit;
-      flushSync(() => root.render(<ThreadHarness keys={keys} openPending={openPending} />));
+      flushSync(() => root.render(<ThreadHarness keys={keys} visit={visit} />));
     };
-    render(initialKeys, true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    render(initialKeys, true);
-    render(initialKeys, false);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    render();
+    await wait(0);
     if (initialScrollTop !== undefined) {
-      scrollElement.dispatchEvent(new Event('pointerdown'));
+      scrollElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' }));
       scrollElement.scrollTop = initialScrollTop;
       scrollElement.dispatchEvent(new Event('scroll'));
-      render(initialKeys, false);
+      render();
     } else if (!coldStub) {
       scrollElement.dispatchEvent(new Event('scroll'));
-      render(initialKeys, false);
+      render();
     }
 
     return {
@@ -261,9 +500,30 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       writes,
       pins,
       bottomFollow,
+      paginateBack,
       initialKeys,
       firstRows,
       render,
+      clearReaderChoice: () => mounted.clearReaderChoice?.(),
+      hasReaderChoice: () => mounted.hasReaderChoice?.(),
+      growContent: (px: number) => {
+        extraContentHeight += px;
+      },
+      acceptPage: () => mounted.prepend?.onAccepted(),
+      target: (eventId: string) => {
+        pendingTargets.current = {
+          ...noTargets,
+          getPending: () => ({
+            requestId: 1,
+            eventId,
+            threadId: currentVisit,
+            attempts: 0,
+            highlight: false,
+          }),
+        };
+        render();
+        pendingTargets.current = noTargets;
+      },
       getVirtualizer: () => {
         if (!mounted.virtualizer) throw new Error('Virtualizer never mounted');
         return mounted.virtualizer;
@@ -284,12 +544,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const { scrollElement, getVirtualizer, render, scrollTo, writes } = await mountThread(
         undefined,
         false,
-        true
+        'visible'
       );
       const v = getVirtualizer();
       expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
       expect(scrollInternals(v)._trailing).toBe(0);
-      if (takeover) scrollElement.dispatchEvent(new Event('pointerdown'));
+      if (takeover)
+        scrollElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' }));
       scrollTo.mockClear();
 
       render(['$root', ...PAGE_ONE, '$latest']);
@@ -302,11 +563,801 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
+  it.each([
+    ['pointer press', true, new Event('pointerdown', { bubbles: true })],
+    ['touch tap', true, new Event('touchstart', { bubbles: true })],
+    ['Enter', true, new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })],
+    ['Space on the button', true, new KeyboardEvent('keydown', { bubbles: true, key: ' ' })],
+    ['Escape', true, new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })],
+    ['wheel', false, new WheelEvent('wheel', { bubbles: true, deltaY: -3 })],
+    ['touch move', false, new Event('touchmove', { bubbles: true })],
+    ['PageUp', false, new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' })],
+    [
+      'Shift+Tab without message focus',
+      true,
+      new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true }),
+    ],
+  ])('opens after %s in the sticky header (keep opening pin: %s)', async (_, keepPin, event) => {
+    const { scrollElement, render } = await mountThread(undefined, true, 'visible');
+    const header = document.createElement('div');
+    header.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+    const button = document.createElement('button');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    button.append(icon);
+    header.append(button);
+    scrollElement.append(header);
+
+    const target = event.type === 'pointerdown' ? icon : button;
+    target.dispatchEvent(event);
+    if (event.type === 'touchstart') {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      button.dispatchEvent(new Event('touchend', { bubbles: true }));
+    }
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    expect(bottom).toBeGreaterThan(0);
+    if (event.type === 'touchstart') {
+      await Promise.resolve();
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    }
+    expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
+  });
+
+  it.each(['root-link', 'link', 'editor', 'media-editor', 'turn-break'] as const)(
+    'preserves the focused %s and its visible tile through hydration',
+    async (reader) => {
+      const { scrollElement, initialKeys, render, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        reader
+      );
+      const sibling = document.createElement('button');
+      if (reader === 'root-link') {
+        const header = document.createElement('header');
+        header.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+        header.append(sibling);
+        scrollElement.prepend(header);
+      } else document.body.append(sibling);
+      sibling.focus();
+      const control = scrollElement.querySelector<HTMLElement>(
+        reader === 'turn-break'
+          ? '[data-turn-break] button'
+          : reader.endsWith('editor')
+            ? '[contenteditable]'
+            : 'a'
+      )!;
+      if (!reader.endsWith('editor')) {
+        sibling.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            bubbles: true,
+            key: 'Tab',
+            shiftKey: reader === 'link' || reader === 'turn-break',
+          })
+        );
+      } else {
+        // The pencil and ArrowUp take over via onStartEdit before the inline editor receives focus.
+        bottomFollow.disarm();
+      }
+      control.focus(); // jsdom does not perform the browser's default focus navigation.
+      expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+      expect(document.activeElement).toBe(control);
+      const top = control.getBoundingClientRect().top;
+      expect(top).toBeLessThan(VIEWPORT_HEIGHT);
+
+      const tail = reader === 'turn-break' ? ['$later-1', '$later-2', '$later-3'] : [];
+      render([
+        initialKeys[0]!,
+        ...PAGE_ONE,
+        ...PAGE_ONE.map((key) => `${key}-older`),
+        '$latest',
+        ...tail,
+      ]);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+      expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
+      expect(document.activeElement).toBe(control);
+      expect(control.isConnected).toBe(true);
+      // The last reply can only be anchored as far as the new bottom; the root need not move.
+      expect(control.getBoundingClientRect().top).toBe(
+        reader === 'root-link' || reader === 'turn-break'
+          ? top
+          : Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
+      );
+    }
+  );
+
+  it.each(['mouse', 'touch', 'auto-focus'] as const)(
+    'keeps a local draft in the chosen reply through hydration (%s)',
+    async (focus) => {
+      const roomId = '!room:example.org';
+      const userId = '@reader:example.org';
+      const mx = createClient({ baseUrl: 'https://example.org', userId });
+      mx.store.storeRoom(new Room(roomId, mx, userId));
+      const approval = parseToolApprovalContent('io.mindroom.tool_approval', {
+        approval_id: 'sample',
+        tool_name: 'invite',
+        agent_name: 'assistant',
+        arguments: {},
+        status: 'pending',
+        requested_at: '2026-09-12T12:00:00Z',
+        expires_at: '2999-09-12T12:00:00Z',
+        approver_user_id: userId,
+      })!;
+      const { scrollElement, render, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        focus === 'auto-focus' ? (
+          <ApprovalDecisionControls
+            record={{
+              eventId: '$latest',
+              sender: '@agent:example.org',
+              wireStatus: 'pending',
+              approval,
+            }}
+            userId={userId}
+            now={Date.parse('2026-12-15')}
+            action={undefined}
+            submit={async () => undefined}
+          />
+        ) : (
+          <MatrixClientProvider value={mx}>
+            <WorkflowQuestionCard
+              roomId={roomId}
+              eventId="$latest"
+              question={{
+                run: 'sample',
+                node: 'ask',
+                questionId: 'question',
+                requester: userId,
+                text: 'What next?',
+                options: [],
+                freeText: true,
+                status: 'open',
+                answer: null,
+              }}
+            />
+          </MatrixClientProvider>
+        )
+      );
+      if (focus === 'auto-focus') {
+        flushSync(() => scrollElement.querySelector<HTMLButtonElement>('button')!.click());
+      }
+      const input = scrollElement.querySelector('input')!;
+      if (focus !== 'auto-focus') {
+        input.dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: focus })
+        );
+        input.focus(); // jsdom does not perform the pointer's default focus.
+        input.dispatchEvent(
+          new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: focus })
+        );
+      }
+      expect(document.activeElement).toBe(input);
+      fireEvent.keyDown(input, { key: 'd' });
+      fireEvent.change(input, { target: { value: 'draft answer' } });
+      render(['$root', ...PAGE_ONE, '$latest', ...PAGE_ONE.map((id) => `${id}-later`)]);
+      scrollElement.dispatchEvent(new Event('scroll'));
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe('draft answer');
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+    }
+  );
+
+  it.each(['paste', 'spoiler click', 'spoiler Enter'] as const)(
+    'keeps a reader at the in-place %s reveal rather than following hydration',
+    async (choice) => {
+      const client = createClient({ baseUrl: 'https://example.org' });
+      if (choice === 'paste') {
+        vi.spyOn(attachments, 'downloadCachedAttachment').mockReturnValue(deferred<Blob>().promise);
+      }
+      const { scrollElement, render, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <MatrixClientProvider value={client}>
+          {choice === 'paste' ? (
+            <PasteInlinePreview
+              autoPreview={false}
+              chars={100}
+              match={{
+                event: new MatrixEvent({}),
+                attachment: {
+                  id: 'paste',
+                  chars: 100,
+                  size: 100,
+                  fileName: 'sample.txt',
+                  mimeType: 'text/plain',
+                  mxcUri: 'mxc://example.org/sample',
+                },
+              }}
+            />
+          ) : (
+            parse(
+              '<span data-mx-spoiler="Hidden"><strong>Example</strong></span>',
+              getReactCustomHtmlParser(client, undefined, { linkifyOpts: {} })
+            )
+          )}
+        </MatrixClientProvider>
+      );
+      const reply = scrollElement.querySelector<HTMLElement>('[data-message-id="$latest"]')!;
+      const control = (
+        choice === 'paste'
+          ? Array.from(reply.querySelectorAll('button')).find(
+              (button) => button.textContent === 'Load preview'
+            )
+          : reply.querySelector<HTMLElement>('[role="button"]')
+      )!;
+      if (choice === 'spoiler Enter') {
+        control.focus();
+        fireEvent.keyDown(control, { key: 'Enter' });
+      } else {
+        const target = choice === 'paste' ? control : control.querySelector('strong')!;
+        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+        target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+        await Promise.resolve();
+        flushSync(() => target.click());
+      }
+      if (choice === 'paste') expect(reply.querySelector('[aria-busy="true"]')).not.toBeNull();
+      else expect(control.hasAttribute('role')).toBe(false);
+      render(['$root', ...PAGE_ONE, '$latest', ...PAGE_ONE.map((id) => `${id}-later`)]);
+      scrollElement.dispatchEvent(new Event('scroll'));
+      expect(reply.isConnected).toBe(true);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+    }
+  );
+
+  it.each(['reference', 'backref', 'missing', 'prevented'] as const)(
+    'keeps the visible footnote destination only after a successful %s activation',
+    async (action) => {
+      const chosen = action === 'reference' || action === 'backref';
+      const { scrollElement, render, bottomFollow, getVirtualizer } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <FootnoteScopeProvider>
+          <FootnoteLink
+            footnoteId="fnref1"
+            href={action === 'missing' ? '#fn2' : '#fn1'}
+            onClick={action === 'prevented' ? (event) => event.preventDefault() : undefined}
+          >
+            Citation
+          </FootnoteLink>
+          <ol>
+            <FootnoteItem footnoteId="fn1">
+              Definition{' '}
+              <FootnoteLink href="#fnref1" backref>
+                Return
+              </FootnoteLink>
+            </FootnoteItem>
+          </ol>
+        </FootnoteScopeProvider>
+      );
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const reply = scrollElement.querySelector<HTMLElement>('[data-message-id="$latest"]')!;
+      const [reference, backref] = reply.querySelectorAll('a');
+      const target = action === 'backref' ? reference! : reply.querySelector('li')!;
+      const source = action === 'backref' ? backref! : reference!;
+      // The link and target are already visible, so block:nearest does not move the scroller.
+      const scrollIntoView = vi.fn();
+      Object.defineProperty(target, 'scrollIntoView', { value: scrollIntoView });
+      source.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      source.focus();
+      source.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await Promise.resolve();
+      source.click();
+      expect(scrollIntoView).toHaveBeenCalledTimes(chosen ? 1 : 0);
+      expect(document.activeElement).toBe(chosen ? target : source);
+      expect(scrollElement.scrollTop).toBe(0);
+
+      render(['$root', ...PAGE_ONE, '$latest', ...PAGE_ONE.map((id) => `${id}-later`)]);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      scrollElement.dispatchEvent(new Event('scroll'));
+      if (chosen) {
+        const tile = getVirtualizer().measurementsCache.find((row) => row.key === '$latest')!;
+        const top = HEADER_PX + tile.start - scrollElement.scrollTop;
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(top).toBeLessThan(VIEWPORT_HEIGHT);
+        expect(target.isConnected).toBe(true);
+        expect(document.activeElement).toBe(target);
+      } else {
+        expect(scrollElement.scrollTop).toBe(
+          scrollElement.scrollHeight - scrollElement.clientHeight
+        );
+      }
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(!chosen);
+    }
+  );
+
+  it('keeps the phone table in view when Read by row makes the same reply taller', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(700);
+    const { scrollElement, render, getVirtualizer, bottomFollow } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      <ScreenSizeProvider value={ScreenSize.Mobile}>
+        <ScrollableTable readRows={() => ({ headers: ['Month'], rows: [['April']] })}>
+          <tbody>
+            <tr>
+              <td>April</td>
+            </tr>
+          </tbody>
+        </ScrollableTable>
+      </ScreenSizeProvider>
+    );
+    const reply = within(scrollElement);
+    const press = async (name: string) => {
+      const button = reply.getByRole('button', { name });
+      fireEvent.pointerDown(button, { pointerId: 1 });
+      fireEvent.pointerUp(button, { pointerId: 1 });
+      await Promise.resolve();
+      flushSync(() => button.click());
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    };
+
+    await press('Show table'); // Pressing the already-selected chip is not a reading choice.
+    expect(reply.getByRole('table')).toBeTruthy();
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+
+    await press('Read by row');
+    expect(reply.getByRole('listitem').textContent).toBe('MonthApril');
+    // Model the taller layout of the reply already on screen. No events were added.
+    getVirtualizer().resizeItem(1, ROW_HEIGHT + 720);
+    render();
+    expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBeGreaterThan(500);
+    expect(scrollElement.scrollTop).toBe(0);
+  });
+
+  it('keeps a playing inline URL preview in view when the rest of the thread arrives', async () => {
+    const client = createClient({ baseUrl: 'https://example.org' });
+    const { scrollElement, render } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      <MatrixClientProvider value={client}>
+        <PreviewPlayer
+          player={{ url: 'https://example.org/watch', embed: 'https://example.org/embed' }}
+          title="Example video"
+          className="example-preview"
+        />
+      </MatrixClientProvider>
+    );
+    const play = within(scrollElement).getByRole('button', { name: 'Play video' });
+    fireEvent.pointerDown(play, { pointerId: 1 });
+    fireEvent.pointerUp(play, { pointerId: 1 });
+    await Promise.resolve();
+    flushSync(() => play.click());
+    expect(scrollElement.querySelector('iframe')?.title).toBe('Example video');
+
+    render(['$root', '$latest', ...PAGE_ONE]);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(scrollElement.scrollTop).toBe(0);
+    expect(scrollElement.querySelector('iframe')?.title).toBe('Example video');
+  });
+
+  it.each(['play', 'seeking'] as const)(
+    'keeps the preloaded native player in view after %s',
+    async (action) => {
+      const { scrollElement, render, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <>
+          <Video controls src="blob:preloaded" title="Preloaded video" />
+          <Video controls autoPlay src="blob:preview" title="Autoplay preview" />
+        </>
+      );
+      const video = scrollElement.querySelector('video:not([autoplay])')!;
+      fireEvent.loadedData(video);
+      fireEvent.play(scrollElement.querySelector('video[autoplay]')!);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+      fireEvent[action](video);
+
+      render(['$root', '$latest', ...PAGE_ONE]);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(scrollElement.scrollTop).toBe(0);
+      expect(video.isConnected).toBe(true);
+    }
+  );
+
+  it('keeps voice playback controls in view when the rest of the thread arrives', async () => {
+    const client = createClient({ baseUrl: 'https://example.org' });
+    const startPlayback = vi
+      .spyOn(voiceAudioPlayback, 'togglePlay')
+      .mockImplementation(() => undefined);
+    const { scrollElement, render } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      <MatrixClientProvider value={client}>
+        <VoiceAudioContent
+          mimeType="audio/ogg"
+          url="mxc://example.org/voice"
+          info={{ duration: 1000 }}
+        />
+      </MatrixClientProvider>
+    );
+    const play = within(scrollElement).getByRole('button', { name: 'Play voice message' });
+    fireEvent.pointerDown(play, { pointerId: 1 });
+    fireEvent.pointerUp(play, { pointerId: 1 });
+    await Promise.resolve();
+    flushSync(() => play.click());
+    expect(startPlayback).toHaveBeenCalledOnce();
+
+    render(['$root', '$latest', ...PAGE_ONE]);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(scrollElement.scrollTop).toBe(0);
+    expect(play.isConnected).toBe(true);
+  });
+
+  it('keeps an inline image viewer and its return focus through hydration', async () => {
+    const client = createClient({ baseUrl: 'https://example.org' });
+    const { scrollElement, render } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      <InlineImage client={client} mxcUri="mxc://example/photo" src="blob:photo" alt="Notebook" />
+    );
+    const opener = within(scrollElement).getByRole('button', { name: 'Notebook' });
+    const image = within(opener).getByRole('img', { name: 'Notebook' });
+    fireEvent.pointerDown(image, { pointerId: 1 });
+    opener.focus();
+    fireEvent.pointerUp(image, { pointerId: 1 });
+    await Promise.resolve();
+    flushSync(() => image.click());
+    const dialog = within(document.body).getByRole('dialog', { name: 'Notebook' });
+    await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    render(['$root', '$latest', ...PAGE_ONE]);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    scrollElement.dispatchEvent(new Event('scroll'));
+    expect(dialog.isConnected).toBe(true);
+    expect(scrollElement.scrollTop).toBe(0);
+
+    flushSync(() => fireEvent.keyDown(document.activeElement!, { key: 'Escape' }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(dialog.isConnected).toBe(false);
+  });
+
+  it.each(['summary', 'default-details', 'show-full', 'fade', 'todo'] as const)(
+    'keeps the chosen %s reply visible when older history lands after the root',
+    async (choice) => {
+      const { scrollElement, render, getVirtualizer, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        choice
+      );
+      const target = scrollElement.querySelector<HTMLElement>(
+        choice === 'summary'
+          ? 'summary'
+          : choice === 'default-details'
+            ? 'details'
+            : choice === 'fade'
+              ? '[data-expanded]'
+              : 'button'
+      )!;
+      if (choice === 'fade') {
+        target.style.fontSize = '16px';
+        setRect(target, HEADER_PX + ROW_HEIGHT, ROW_HEIGHT);
+      }
+      // The real todo marker starts expanded. Close it before exercising the open action.
+      if (choice === 'todo') flushSync(() => target.click());
+      target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await Promise.resolve();
+      flushSync(() => {
+        if (choice === 'fade') {
+          target.dispatchEvent(
+            new MouseEvent('click', {
+              bubbles: true,
+              cancelable: true,
+              clientY: HEADER_PX + 2 * ROW_HEIGHT - 5,
+            })
+          );
+        } else {
+          target.click();
+          // jsdom has no UA summary node. Match the retargeted click and its native default.
+          if (target instanceof HTMLDetailsElement) target.open = true;
+        }
+      });
+      expect(
+        scrollElement.querySelector('details[open], [data-expanded="true"], [data-todo-poke-list]')
+      ).not.toBeNull();
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+
+      render(['$root', ...PAGE_ONE, '$latest']);
+      const reply = getVirtualizer().measurementsCache.at(-1)!;
+      expect(reply.key).toBe('$latest');
+      expect(HEADER_PX + reply.start - scrollElement.scrollTop).toBeLessThan(VIEWPORT_HEIGHT);
+    }
+  );
+
+  it.each([
+    'unregistered dialog trigger',
+    'mention profile',
+    'unmarked popup inside a disclosure',
+    'open details body',
+  ] as const)('continues opening after activating a neutral %s inside a reply', async (choice) => {
+    const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible');
+    const inner = scrollElement.firstElementChild as HTMLElement;
+    const message = appendMeasuredRow(inner, 1, ROW_HEIGHT);
+    message.dataset.messageId = '$latest';
+    if (choice === 'unmarked popup inside a disclosure') message.dataset.messageDisclosure = '';
+    const details =
+      choice === 'open details body' && message.appendChild(document.createElement('details'));
+    if (details) details.open = true;
+    const control = (details || message).appendChild(
+      document.createElement(details ? 'span' : choice === 'mention profile' ? 'a' : 'button')
+    );
+    if (choice === 'mention profile') control.setAttribute('href', '#profile');
+    else if (!details) {
+      if (choice === 'unregistered dialog trigger') control.setAttribute('aria-haspopup', 'dialog');
+      control.setAttribute('aria-expanded', 'false');
+    }
+    const open = vi.fn((event: Event) => {
+      if (choice === 'mention profile') event.preventDefault();
+      else control.setAttribute('aria-expanded', 'true');
+    });
+    control.addEventListener('click', open);
+    control.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    render(['$root', ...PAGE_ONE, '$latest']);
+    expect(scrollElement.scrollTop).toBe(0);
+    control.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    await Promise.resolve();
+    control.click();
+    expect(open).toHaveBeenCalledOnce();
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+  });
+
+  it.each(['dismiss', 'edit'] as const)(
+    'keeps the preview reply visible through an actions menu and its dialog (%s)',
+    async (action) => {
+      function Actions() {
+        const [step, setStep] = useState<'menu' | 'dialog' | 'edit'>();
+        useRowInteraction(step === 'menu');
+        useRowInteraction(step === 'dialog');
+        return (
+          <>
+            <button onClick={() => setStep('menu')}>More options</button>
+            {step === 'menu' && <button onClick={() => setStep('dialog')}>Open details</button>}
+            {step === 'dialog' && (
+              <button onClick={() => setStep(action === 'edit' ? 'edit' : undefined)}>
+                Close details
+              </button>
+            )}
+            {step === 'edit' && <input aria-label="Edit reply" ref={(node) => node?.focus()} />}
+          </>
+        );
+      }
+      const { scrollElement, render, initialKeys, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <Actions />
+      );
+      const row = scrollElement.querySelector('[data-message-id="$latest"]');
+      const click = (name: string) =>
+        flushSync(() => fireEvent.click(within(scrollElement).getByRole('button', { name })));
+      click('More options');
+      render([...initialKeys, ...PAGE_ONE]);
+      expect(scrollElement.scrollTop).toBe(0);
+      expect(row?.isConnected).toBe(true);
+
+      click('Open details');
+      expect(scrollElement.scrollTop).toBe(0);
+      click('Close details');
+      if (action === 'edit') {
+        expect(document.activeElement).toBe(within(scrollElement).getByRole('textbox'));
+      }
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+      expect(scrollElement.scrollTop).toBe(0);
+      expect(row?.isConnected).toBe(true);
+    }
+  );
+
+  it('waits through a stationary press on blank space and opens at latest on release', async () => {
+    const { scrollElement, render, scrollTo, writes } = await mountThread(
+      undefined,
+      true,
+      'visible'
+    );
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    // This part of the viewport is outside both the sticky header and the measured rows.
+    scrollElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    scrollTo.mockClear();
+    render(['$root', ...PAGE_ONE, '$latest']);
+    expect(writes()).toEqual([]);
+
+    scrollElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    scrollElement.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    expect(scrollElement.scrollTop).toBeGreaterThan(0);
+  });
+
+  it.each([{ button: 2 }, { button: 0, ctrlKey: true }])(
+    'continues opening after a native context press with no pointerup (%j)',
+    async (press) => {
+      const { scrollElement, render } = await mountThread(undefined, true, 'visible', 'link');
+      const link = within(scrollElement).getByRole('link');
+      fireEvent.pointerDown(link, { ...press, pointerType: 'mouse', pointerId: 1 });
+      fireEvent.contextMenu(link, press);
+      // The browser handles a link's context menu without delivering a pointerup to the page.
+      render(['$root', ...PAGE_ONE, '$latest']);
+      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+      expect(scrollElement.scrollTop).toBeGreaterThan(0);
+    }
+  );
+
+  it('does not pull back after a native scrollbar drag on the viewport', async () => {
+    const { scrollElement, initialKeys, render, writes, scrollTo } = await mountThread();
+    scrollElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    const readerTop = scrollElement.scrollTop - 180;
+    scrollElement.scrollTop = readerTop;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    scrollElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    scrollTo.mockClear();
+    render([...initialKeys, '$newer']);
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(writes()).toEqual([]);
+    expect(scrollElement.scrollTop).toBe(readerTop);
+  });
+
+  it.each([false, true])(
+    'holds a bare press through hydration with a collapsed caret (composer previously focused: %s)',
+    async (withComposer) => {
+      const { scrollElement, render, scrollTo, writes } = await mountThread(
+        undefined,
+        true,
+        'visible'
+      );
+      const inner = scrollElement.firstElementChild;
+      if (!(inner instanceof HTMLElement)) throw new Error('Virtual inner element never mounted');
+      const reply = appendMeasuredRow(inner, 1, ROW_HEIGHT);
+      reply.dataset.messageId = '$latest';
+      reply.textContent = 'Example reply text';
+      const composer = document.createElement('textarea');
+      document.body.append(composer);
+      if (withComposer) composer.focus();
+      reply.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      if (withComposer) composer.blur();
+      document.getSelection()!.collapse(reply.firstChild, 0);
+      scrollTo.mockClear();
+
+      render(['$root', ...PAGE_ONE, '$latest']);
+      expect(writes()).toEqual([]);
+      expect(scrollElement.scrollTop).toBe(0);
+
+      document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    }
+  );
+
+  it('does not treat pointer focus of a reply link as keyboard takeover', async () => {
+    const { scrollElement, bottomFollow, render } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      'link'
+    );
+    const link = scrollElement.querySelector('a')!;
+    link.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    link.focus();
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+    render(['$root', ...PAGE_ONE, '$latest']);
+    expect(scrollElement.scrollTop).toBe(0);
+    link.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+  });
+
+  it('keeps the opening pin after a wheel over hidden rows with no scroll range', async () => {
+    const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, 'hidden');
+    const wheelDown = () =>
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    wheelDown();
+
+    const keys = ['$root', ...PAGE_ONE, '$latest'];
+    render(keys);
+    const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    expect(bottom).toBeGreaterThan(0);
+    expect(scrollElement.scrollTop).toBe(bottom);
+
+    // The same wheel hands off to the reader once the list can scroll, even at the clamp.
+    const cancelScroll = vi.spyOn(getVirtualizer(), 'cancelScroll');
+    wheelDown();
+    expect(cancelScroll).toHaveBeenCalledTimes(1);
+    getVirtualizer().resizeItem(keys.length - 1, ROW_HEIGHT + 200);
+    render();
+    expect(scrollElement.scrollTop).toBe(bottom);
+  });
+
+  it('pages older replies on wheel over visible rows even with no scroll range', async () => {
+    const { scrollElement, paginateBack, render } = await mountThread(undefined, true, 'visible');
+    const wheelUp = () =>
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -3 }));
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    wheelUp();
+    render(); // Commit the reader's first gesture before the next wheel checks for older rows.
+    wheelUp();
+    expect(paginateBack).toHaveBeenCalled();
+  });
+
+  it.each(['empty', 'spinner'] as const)(
+    'keeps the opening pin after the reveal timer expires on a loading pane (%s)',
+    async (stub) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, stub);
+      const inner = scrollElement.firstElementChild as HTMLElement;
+      flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1));
+      expect(inner.style.visibility).toBe('hidden');
+      flushSync(() => vi.advanceTimersByTime(1));
+      expect(inner.style.visibility).toBe('');
+      expect(getVirtualizer().options.count).toBe(stub === 'spinner' ? 1 : 0);
+      expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
+
+      render(['$root', ...PAGE_ONE, '$latest']);
+      const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+      expect(bottom).toBeGreaterThan(0);
+      expect(scrollElement.scrollTop).toBe(bottom);
+    }
+  );
+
   it('starts a long warm thread with the newest virtual rows, before the opening pin', async () => {
     const { firstRows, initialKeys } = await mountThread(undefined, true);
     expect(firstRows?.at(-1)).toBe(initialKeys.length - 1);
     expect(firstRows?.[0]).toBeGreaterThan(100);
   });
+
+  it.each([false, true])(
+    'places a preview after the first-paint hold only if opening still owns it (target: %s)',
+    async (targetDuringHold) => {
+      const { scrollElement, scrollTo, render, target } = await mountThread(0);
+      const preview = Array.from({ length: 12 }, (_, index) => `$preview-${index}`);
+      const hydrated = [...preview, ...PAGE_ONE, '$latest'];
+      render(preview, undefined, '$thread-2');
+      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+      expect(scrollElement.scrollTop).toBeGreaterThan(0);
+      scrollElement.dispatchEvent(new Event('scroll'));
+
+      render([]); // The session holds its first paint after the SDK preview committed.
+      expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+      scrollElement.scrollTop = 0; // The browser clamps the emptied viewport without input.
+      scrollElement.dispatchEvent(new Event('scroll'));
+      if (targetDuringHold) target(preview[0]!);
+      scrollTo.mockClear();
+
+      render(hydrated);
+      if (targetDuringHold) {
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(scrollElement.scrollTop).toBe(0);
+      } else {
+        expect(scrollElement.scrollTop).toBe(
+          scrollElement.scrollHeight - scrollElement.clientHeight
+        );
+      }
+    }
+  );
 
   it('does not pull a reader 120px above the real bottom when the last reply grows by 200px', async () => {
     const readerTop = REAL_BOTTOM - 120;
@@ -319,22 +1370,646 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(4520);
   });
 
-  it('follows a growing last reply while the opening pin is active', async () => {
-    const { scrollElement, getVirtualizer, render } = await mountThread();
-    expect(scrollElement.scrollTop).toBe(4640);
+  it.each([false, true])(
+    'follows repair growth at the true edge only while opening (selected: %s)',
+    async (selected) => {
+      const { scrollElement, getVirtualizer, render, bottomFollow } = await mountThread();
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+      const selection = document.getSelection()!;
+      if (selected) {
+        const inner = scrollElement.firstElementChild as HTMLElement;
+        const message = appendMeasuredRow(inner, 48, ROW_HEIGHT);
+        message.dataset.messageId = '$m-48';
+        message.textContent = 'Keep reading this reply';
+        selection.selectAllChildren(message);
+        document.dispatchEvent(new Event('selectionchange'));
+      }
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(!selected);
+
+      getVirtualizer().resizeItem(49, ROW_HEIGHT + 200);
+      render();
+
+      expect(scrollElement.scrollTop).toBe(selected ? REAL_BOTTOM : REAL_BOTTOM + 200);
+      if (selected) expect(selection.toString()).toBe('Keep reading this reply');
+      selection.removeAllRanges();
+    }
+  );
+
+  it.each(['edge', 'history', 'selection', 'disclosure', 'editor'] as const)(
+    'qualifies a delayed repair from the current reader position (%s)',
+    async (position) => {
+      const repair = deferredNewestRepair();
+      const { scrollElement, render, bottomFollow } = await mountThread(
+        undefined,
+        false,
+        undefined,
+        position === 'disclosure' ? 'run-error' : position === 'editor' ? 'editor' : undefined,
+        repair
+      );
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 }));
+      scrollElement.scrollTop = REAL_BOTTOM - 120;
+      scrollElement.dispatchEvent(new Event('scroll'));
+      render();
+      if (position !== 'history') {
+        scrollElement.scrollTop = REAL_BOTTOM;
+        scrollElement.dispatchEvent(new Event('scroll'));
+        render();
+      }
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+      const selection = document.getSelection()!;
+      if (position === 'selection') {
+        const inner = scrollElement.firstElementChild as HTMLElement;
+        const message = appendMeasuredRow(inner, 48, ROW_HEIGHT);
+        message.textContent = 'Keep this selection in view';
+        selection.selectAllChildren(message);
+      } else if (position === 'disclosure') {
+        const toggle = scrollElement.querySelector<HTMLButtonElement>(
+          '[data-message-disclosure-toggle]'
+        )!;
+        flushSync(() => toggle.click());
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      }
+      const top = scrollElement.scrollTop;
+      await repair.complete();
+      render();
+      expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBe(REAL_BOTTOM + 200);
+      expect(scrollElement.scrollTop).toBe(position === 'edge' ? REAL_BOTTOM + 200 : top);
+      selection.removeAllRanges();
+    }
+  );
+
+  it.each(['Enter', ' ', 'Tab'])(
+    'does not follow row growth after post-open %j in a disclosure',
+    async (key) => {
+      const { scrollElement, pins, getVirtualizer, render } = await mountThread(
+        undefined,
+        false,
+        undefined,
+        'run-error'
+      );
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -20 }));
+      // Match the ordinary durable-edit request, without arming opening or own-send intent.
+      pins.current = { count: pins.current.count + 1, smooth: false, followGrowth: true };
+      render();
+      const virtualizer = getVirtualizer();
+      virtualizer.resizeItem(49, ROW_HEIGHT + 100);
+      render();
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 100);
+
+      const toggle = scrollElement.querySelector<HTMLButtonElement>(
+        '[data-message-disclosure-toggle]'
+      )!;
+      const from =
+        key === 'Tab' ? document.body.appendChild(document.createElement('button')) : toggle;
+      from.focus();
+      from.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }));
+      if (key === 'Tab') toggle.focus();
+      virtualizer.resizeItem(49, ROW_HEIGHT + 200);
+      render();
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 100);
+
+      if (key !== 'Tab') {
+        // jsdom does not synthesize the button's native keyboard click.
+        flushSync(() => toggle.click());
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        virtualizer.resizeItem(49, ROW_HEIGHT + 300);
+        render();
+        expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 100);
+      }
+    }
+  );
+
+  it('catches up to the real end after a bare message press spanning row growth', async () => {
+    const { scrollElement, scrollTo, getVirtualizer, render } = await mountThread();
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+    const message = appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
+    message.dataset.messageId = '$m-49';
+    message.textContent = 'Newest example reply';
+    message.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    scrollTo.mockClear();
 
     getVirtualizer().resizeItem(49, ROW_HEIGHT + 200);
     render();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
 
-    expect(scrollElement.scrollTop).toBe(4840);
+    document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 200);
   });
+
+  const openWithOlderBoundary = async () => {
+    const thread = await mountThread();
+    const { scrollElement, initialKeys, render } = thread;
+    render(['$load-older', ...initialKeys]);
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + ROW_HEIGHT);
+    scrollElement.dispatchEvent(new Event('scroll'));
+    return thread;
+  };
+
+  it('opens at latest before any scroll event when hydration removes the older boundary and extends the tail', async () => {
+    const { scrollElement, initialKeys, render, scrollTo, writes, bottomFollow } =
+      await openWithOlderBoundary();
+    scrollTo.mockClear();
+
+    render([...initialKeys, '$newer-1', '$newer-2']);
+
+    // The core first preserves the row across the leading tile removal. Its write is owned.
+    expect(writes()[0]).toBe(REAL_BOTTOM);
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 2 * ROW_HEIGHT);
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+  });
+
+  it('respects real scrollTop movement during hydration before its scroll event arrives', async () => {
+    const { scrollElement, initialKeys, render, scrollTo, bottomFollow } = await mountThread();
+    const readerTop = REAL_BOTTOM - 120;
+    scrollTo.mockClear();
+
+    render([...initialKeys, '$newer-1'], () => {
+      scrollElement.scrollTop = readerTop;
+    });
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(scrollElement.scrollTop).toBe(readerTop);
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+  });
+
+  it('catches up after a bare press when hydration removes the older boundary and extends the tail', async () => {
+    const { scrollElement, initialKeys, render } = await openWithOlderBoundary();
+
+    const message = appendMeasuredRow(scrollElement, initialKeys.length, ROW_HEIGHT);
+    message.dataset.messageId = initialKeys.at(-1)!;
+    message.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+
+    render([...initialKeys, '$newer-1', '$newer-2']);
+    // The core preserves the visible row when the boundary above it disappears.
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+    scrollElement.dispatchEvent(new Event('scroll'));
+
+    document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 2 * ROW_HEIGHT);
+  });
+
+  it.each(['selection', 'native scroll', 'target'] as const)(
+    'does not catch up after %s supersedes opening during a press',
+    async (takeover) => {
+      const { scrollElement, getVirtualizer, render, target } = await mountThread();
+      const message = appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
+      message.dataset.messageId = '$m-49';
+      message.textContent = 'Newest example reply';
+      message.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      getVirtualizer().resizeItem(49, ROW_HEIGHT + 200);
+      render();
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+
+      if (takeover === 'selection') document.getSelection()?.selectAllChildren(message);
+      if (takeover === 'native scroll') scrollElement.scrollTop -= 180; // Scroll event not delivered yet.
+      if (takeover === 'target') target('$m-49');
+      const readerTop = scrollElement.scrollTop;
+      document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+      render();
+      expect(scrollElement.scrollTop).toBe(readerTop);
+      document.getSelection()?.removeAllRanges();
+    }
+  );
+
+  it.each([
+    { dual: false, move: false, header: false },
+    { dual: true, move: false, header: false },
+    { dual: true, move: true, header: false },
+    { dual: true, move: false, header: true },
+  ])(
+    'checks touch contact at native rest (TouchEvents: $dual, movement: $move, header: $header)',
+    async ({ dual, move, header }) => {
+      const { scrollElement, getVirtualizer, render } = await mountThread();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const v = getVirtualizer();
+      let atRest = false;
+      Object.defineProperty(v, '_canWriteScroll', { value: () => atRest, configurable: true });
+      const origin = header
+        ? scrollElement.appendChild(document.createElement('button'))
+        : appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
+      if (header) origin.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+      else origin.dataset.messageId = '$m-49';
+      const pointer = (type: string) =>
+        new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'touch' });
+      origin.dispatchEvent(pointer('pointerdown'));
+      if (dual) origin.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      v.resizeItem(49, ROW_HEIGHT + 200);
+      render();
+      document.body.dispatchEvent(pointer('pointerup'));
+      await Promise.resolve();
+      if (dual) {
+        vi.advanceTimersByTime(300);
+        expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+        origin.dispatchEvent(new Event('touchend', { bubbles: true }));
+        await Promise.resolve();
+      }
+      expect(readVirtualizerHoldOffset(v)).toBe(0);
+      if (move) scrollElement.scrollTop -= 180; // Momentum advances after release without a scroll event.
+      const topAtRelease = scrollElement.scrollTop;
+      vi.advanceTimersByTime(300);
+      expect(scrollElement.scrollTop).toBe(topAtRelease);
+      atRest = true;
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+      expect(scrollElement.scrollTop).toBe(move ? topAtRelease : REAL_BOTTOM + 200);
+    }
+  );
+
+  it.each([
+    { opening: true, moved: false },
+    { opening: true, moved: true },
+    { opening: false, moved: false },
+  ])(
+    'follows fresh growth only without reader motion (opening: $opening, moved: $moved)',
+    async ({ opening, moved }) => {
+      stubUserAgent(IPHONE_UA, 'iPhone', 5);
+      const ro = stubResizeObserver();
+      const stream = new LiveReplyStore();
+      const { scrollElement, scrollTo, getVirtualizer, render, bottomFollow } = await mountThread(
+        undefined,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        stream
+      );
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const v = getVirtualizer();
+      const content = scrollElement.firstElementChild as HTMLElement;
+      const report = () => ro.resize(contentResizeEntries(content, scrollElement.scrollHeight));
+      const grow = (seq: number, reply: string) => {
+        ingestLiveFrame(stream, '!room:example.org', seq, reply);
+        v.resizeItem(49, ROW_HEIGHT + 120 * (seq + 1));
+        render();
+        report();
+      };
+      if (!opening) bottomFollow.disarm();
+      report();
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(opening);
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+      const touches = [{ identifier: 1 } as Touch];
+      content.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches }));
+      content.dispatchEvent(new TouchEvent('touchmove', { bubbles: true, touches }));
+      expect(canWriteScroll(v)).toBe(false);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+      scrollTo.mockClear();
+      grow(0, '$m-49');
+      expect(scrollTo).not.toHaveBeenCalled();
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+
+      if (moved) scrollElement.scrollTop -= 180;
+      const readerTop = scrollElement.scrollTop;
+      scrollElement.dispatchEvent(new Event('scroll'));
+      content.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: touches }));
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(canWriteScroll(v)).toBe(true);
+      expect(scrollTo).not.toHaveBeenCalled();
+      ingestLiveFrame(stream, '!room:example.org', 1, '$unrelated');
+      report();
+      expect(scrollElement.scrollTop).toBe(readerTop);
+      grow(1, '$m-49');
+      expect(scrollElement.scrollTop).toBe(moved ? readerTop : REAL_BOTTOM + 240);
+      stream.clear();
+    }
+  );
+
+  it('does not recover a disclosure reader choice after visiting another thread', async () => {
+    const { scrollElement, render, initialKeys, hasReaderChoice } = await mountThread(
+      undefined,
+      false,
+      undefined,
+      'run-error'
+    );
+    const toggle = scrollElement.querySelector<HTMLButtonElement>(
+      '[data-message-disclosure-toggle]'
+    )!;
+    flushSync(() => toggle.click());
+    expect(hasReaderChoice()).toBe(true);
+    render(initialKeys, undefined, '$thread-2');
+    expect(hasReaderChoice()).toBe(false);
+    render(initialKeys, undefined, '$thread-1');
+    expect(hasReaderChoice()).toBe(false);
+  });
+
+  it.each([
+    [48, 'Tab'],
+    [48, 'ArrowDown'],
+    [48, 'Escape'],
+    [49, 'Tab'],
+  ] as const)('anchors the opener through repair (row %s, %s)', async (index, key) => {
+    function Actions() {
+      const [open, setOpen] = useState(false);
+      useRowInteraction(open);
+      const closeOnEscape = (event: { key: string }) => {
+        if (event.key === 'Escape') setOpen(false);
+      };
+      const menu = useMenuBehaviour<HTMLDivElement>(
+        open ? 'menu' : undefined,
+        undefined,
+        closeOnEscape
+      );
+      return (
+        <>
+          <button onClick={() => setOpen(true)} onKeyDown={closeOnEscape}>
+            More options
+          </button>
+          {open &&
+            createPortal(
+              <div role="menu" {...menu}>
+                <button role="menuitem">Reply</button>
+              </div>,
+              document.body
+            )}
+        </>
+      );
+    }
+    const repair = deferredNewestRepair(index);
+    const { scrollElement, getVirtualizer, render, hasReaderChoice } = await mountThread(
+      undefined,
+      false,
+      undefined,
+      <Actions />,
+      repair
+    );
+    const virtualizer = getVirtualizer();
+    const inner = scrollElement.firstElementChild as HTMLElement;
+    scrollElement.getBoundingClientRect = () => domRect(0, VIEWPORT_HEIGHT);
+    inner.getBoundingClientRect = () =>
+      domRect(HEADER_PX - scrollElement.scrollTop, virtualizer.getTotalSize());
+    render();
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+    const opener = within(scrollElement).getByRole('button', { name: 'More options' });
+    for (const i of new Set([index, 49])) {
+      const row = inner.querySelector<HTMLElement>(`[data-index="${i}"]`)!;
+      setRect(row, HEADER_PX + i * ROW_HEIGHT - REAL_BOTTOM, ROW_HEIGHT);
+      virtualizer.measureElement(row);
+    }
+    opener.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    opener.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    opener.focus();
+    flushSync(() => opener.click());
+    const item = within(document.body).getByRole('menuitem', { name: 'Reply' });
+    flushSync(() => fireEvent.keyDown(opener, { key }));
+    if (key !== 'Escape') {
+      if (key === 'Tab') item.focus(); // The browser's native Tab destination is in the portal.
+      expect(document.activeElement).toBe(item);
+      flushSync(() => fireEvent.keyDown(item, { key: 'Escape' }));
+    }
+    expect(item.isConnected).toBe(false);
+    if (key === 'Escape')
+      opener.blur(); // Direct dismissal need not restore focus to hold the row.
+    else opener.focus();
+    expect(hasReaderChoice()).toBe(true);
+    const y = visualTopOf(virtualizer, scrollElement, 49);
+    await repair.complete();
+    render();
+    expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBe(REAL_BOTTOM + 200);
+    expect(visualTopOf(virtualizer, scrollElement, 49)).toBe(y);
+    expect(document.activeElement).toBe(key === 'Escape' ? document.body : opener);
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + (index < 49 ? 200 : 0));
+  });
+
+  it.each(['fresh', 'stale', 'grew while open'] as const)(
+    'follows only fresh edge growth after Escape closes a row menu (%s)',
+    async (scenario) => {
+      function Actions() {
+        const [open, setOpen] = useState(false);
+        useRowInteraction(open);
+        return (
+          <>
+            <button onClick={() => setOpen(true)}>More options</button>
+            {open &&
+              createPortal(
+                <button
+                  onKeyDown={(evt) => {
+                    if (evt.key === 'Escape') setOpen(false);
+                  }}
+                >
+                  Reply
+                </button>,
+                document.body
+              )}
+          </>
+        );
+      }
+      const ro = stubResizeObserver();
+      const stream = new LiveReplyStore();
+      const { scrollElement, growContent } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <Actions />,
+        undefined,
+        stream
+      );
+      const opener = within(scrollElement).getByRole('button', { name: 'More options' });
+      const content = scrollElement.firstElementChild as HTMLElement;
+      const report = () => ro.resize(contentResizeEntries(content, scrollElement.scrollHeight));
+      const frame = (seq: number) => ingestLiveFrame(stream, '!room:example.org', seq, '$latest');
+      report();
+      opener.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      opener.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      flushSync(() => opener.click());
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+      if (scenario !== 'fresh') frame(0);
+      if (scenario === 'grew while open') {
+        growContent(240);
+        report();
+        expect(scrollElement.scrollTop).toBe(0);
+      }
+      const entry = within(document.body).getByRole('button', { name: 'Reply' });
+      entry.focus();
+      flushSync(() => fireEvent.keyDown(entry, { key: 'Escape' }));
+      expect(entry.isConnected).toBe(false);
+      if (scenario !== 'stale') frame(1);
+      growContent(240);
+      report();
+      expect(scrollElement.scrollTop).toBe(
+        scenario === 'fresh' ? scrollElement.scrollHeight - scrollElement.clientHeight : 0
+      );
+      if (scenario === 'fresh') expect(scrollElement.scrollTop).toBeGreaterThan(0);
+    }
+  );
+
+  it.each(['live frames', 'edit repair'])('follows %s after Jump to Latest', async (growth) => {
+    const ro = stubResizeObserver();
+    const stream = new LiveReplyStore();
+    const repair = growth === 'edit repair' ? deferredNewestRepair() : undefined;
+    const {
+      bottomFollow,
+      scrollElement,
+      getVirtualizer,
+      pins,
+      render,
+      growContent,
+      clearReaderChoice,
+    } = await mountThread(undefined, false, undefined, 'run-error', repair, stream);
+    const { mx, room } = repair ?? deferredNewestRepair();
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const scrollRef = { current: scrollElement };
+    function Jump() {
+      const scroll = useTimelineScrollSetup({
+        threadViewport: true,
+        scrollRef,
+        scrollToBottomRef: pins,
+      });
+      const { handleJumpToLatestTap } = useTimelineNavReceipts(
+        {
+          mx,
+          filters: {},
+          settings: { hideActivity: false },
+          navigateRoomThread: vi.fn(),
+        } as unknown as TimelineEnvironment,
+        room,
+        { ...scroll, bottomFollow },
+        () => undefined,
+        {
+          atBottom: false,
+          atBottomRef: { current: false },
+          atLiveEndRef: { current: true },
+          threadId: '$thread-1',
+          clearHoldOffset: () => undefined,
+          clearReaderChoice,
+          handleOpenEvent: () => undefined,
+          setAtBottom: () => render(),
+          timelineAtLiveEnd: true,
+        }
+      );
+      return (
+        <button type="button" onClick={handleJumpToLatestTap}>
+          Jump to Latest
+        </button>
+      );
+    }
+    const content = scrollElement.firstElementChild as HTMLElement;
+    const report = () => ro.resize(contentResizeEntries(content, scrollElement.scrollHeight));
+    const grow = (seq: number) => {
+      ingestLiveFrame(stream, room.roomId, seq, '$m-49');
+      getVirtualizer().resizeItem(49, ROW_HEIGHT + 60 * (seq + 1));
+      render();
+      report();
+    };
+    try {
+      report();
+      const toggle = content.querySelector<HTMLButtonElement>('[data-message-disclosure-toggle]')!;
+      flushSync(() => toggle.click());
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      grow(0);
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+
+      flushSync(() => root.render(<Jump />));
+      flushSync(() => host.querySelector('button')!.click());
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 60);
+      grow(1);
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 120);
+      expect(bottomFollow.isArmed()).toBe(false);
+      if (repair) {
+        scrollElement.dispatchEvent(new Event('scroll'));
+        render();
+        // The virtualizer's own scroll-to-end command can outlast the live pin.
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+        stream.clear();
+        await repair.complete();
+        render();
+        expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBe(REAL_BOTTOM + 200);
+        expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 200);
+        return;
+      }
+      for (const seq of [2, 3, 4]) {
+        // A content ResizeObserver report need not coincide with a virtualizer row adjustment.
+        ingestLiveFrame(stream, room.roomId, seq, '$m-49');
+        const end = REAL_BOTTOM + 60 * (seq + 1);
+        growContent(60);
+        report();
+        expect(scrollElement.scrollTop).toBe(end);
+        scrollElement.dispatchEvent(new Event('scroll'));
+      }
+    } finally {
+      flushSync(() => root.unmount());
+      stream.clear();
+    }
+  });
+
+  it('keeps the visibly selected reply, not the shared root, when a short preview gains older rows', async () => {
+    const { scrollElement, bottomFollow, render, getVirtualizer } = await mountThread(
+      undefined,
+      true,
+      'visible'
+    );
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    const inner = scrollElement.firstElementChild;
+    if (!(inner instanceof HTMLElement)) throw new Error('Virtual inner element never mounted');
+    const selected = appendMeasuredRow(inner, 1, ROW_HEIGHT);
+    selected.dataset.messageId = '$latest';
+    selected.textContent = 'Select this example reply';
+    const selection = document.getSelection()!;
+    selection.setBaseAndExtent(selected.firstChild!, 0, selected.firstChild!, 11);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    const reply = getVirtualizer().measurementsCache.at(-1)!;
+    expect(reply.key).toBe('$latest');
+    expect(HEADER_PX + reply.start - scrollElement.scrollTop).toBeLessThan(VIEWPORT_HEIGHT);
+    expect(selection.toString()).toBe('Select this');
+    selection.removeAllRanges();
+  });
+
+  it.each([false, true])(
+    'only an accepted Load Older click supersedes opening (accepted: %s)',
+    async (accepted) => {
+      const { scrollElement, initialKeys, render, acceptPage, bottomFollow } = await mountThread();
+      const inner = scrollElement.firstElementChild!;
+      const loadOlder = inner.appendChild(document.createElement('button'));
+      loadOlder.textContent = 'Load older';
+      const onClick = vi.fn(() => {
+        if (accepted) acceptPage();
+      });
+      loadOlder.addEventListener('click', onClick);
+      loadOlder.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      loadOlder.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await Promise.resolve(); // A real click can be dispatched after the pointerup microtasks.
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+      loadOlder.click();
+      expect(onClick).toHaveBeenCalledOnce();
+
+      render([...initialKeys, '$growth']);
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+      expect(scrollElement.scrollTop).toBe(accepted ? REAL_BOTTOM : REAL_BOTTOM + ROW_HEIGHT);
+    }
+  );
 
   it('unfolds a visible row in place at the bottom after a click releases the pin', async () => {
     const { scrollElement, getVirtualizer, render } = await mountThread();
     expect(scrollElement.scrollTop).toBe(4640);
 
-    // Clicking a visible tool block fires pointerdown and releases the bottom pin.
-    scrollElement.dispatchEvent(new Event('pointerdown'));
+    const inner = scrollElement.firstElementChild as HTMLElement;
+    const message = appendMeasuredRow(inner, 49, ROW_HEIGHT);
+    message.dataset.messageId = '$m-49';
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    message.append(details);
+    details.append(summary);
+    summary.click();
     render();
 
     getVirtualizer().resizeItem(49, ROW_HEIGHT + 200);
@@ -345,7 +2020,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
   it('follows live-reply growth while latest-row pin holds, then unfolds in place after a click', async () => {
     const { scrollElement, pins, getVirtualizer, render, bottomFollow } = await mountThread();
-    scrollElement.dispatchEvent(new Event('pointerdown'));
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -20 }));
     render();
 
     // A qualifying own send activates the latest-row pin.
@@ -361,8 +2036,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     // A pre-commit pin goes stale when the reader takes over from an active pin.
     pins.current = { count: pins.current.count + 1, smooth: false };
     const cancelScroll = vi.spyOn(getVirtualizer(), 'cancelScroll');
-    // Clicking a visible row releases the pin; subsequent expansion unfolds in place.
-    scrollElement.dispatchEvent(new Event('pointerdown'));
+    // The disclosure consumes the active live-follow pin before the expansion is measured.
+    const message = appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
+    message.dataset.messageId = '$m-49';
+    const summary = message.appendChild(document.createElement('summary'));
+    summary.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    summary.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    summary.click();
     expect(bottomFollow.shouldApply(pins.current.count)).toBe(false);
     render();
     getVirtualizer().resizeItem(49, ROW_HEIGHT + 400);
@@ -387,7 +2067,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const v = getVirtualizer();
     // Release the opening pin, expand penultimate row 48 to 720px (row 49 is 80px), and position
     // row 48 at viewport y = 120px (scrollTop = 4800, document y = HEADER_PX + 4800 = 4920).
-    scrollElement.dispatchEvent(new Event('pointerdown'));
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -20 }));
     v.resizeItem(48, 720);
     v.resizeItem(49, 80);
     render();
@@ -628,7 +2308,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     scrollElement.scrollTop = 280;
     const rowNode = appendMeasuredRow(scrollElement, 2, ROW_HEIGHT + 50);
     const prepended = [...Array.from({ length: 10 }, (_, i) => `$older-${i}`), ...initialKeys];
-    render(prepended, false, () => v.measureElement(rowNode));
+    render(prepended, () => v.measureElement(rowNode));
     expect(scrollElement.scrollTop).toBe(1330);
   });
 

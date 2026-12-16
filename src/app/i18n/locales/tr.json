@@ -2870,12 +2870,6 @@
         "jumpToMessage": "Mesaja git",
         "message": "Mesaj"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> oda adını değiştirdi",
         "changedRoomTopic": "<sender>{{sender}}</sender> oda konusunu değiştirdi",
@@ -2944,7 +2938,6 @@
     "canvas": {
       "panelLabel": "Etkileşimli panel",
       "fromAgent": "Etkileşimli panel · {{agent}}",
-      "expand": "Paneli genişlet",
       "close": "Paneli kapat",
       "resize": "Paneli yeniden boyutlandır",
       "updated": "{{agent}} bu paneli güncelledi.",

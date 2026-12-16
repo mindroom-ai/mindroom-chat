@@ -40,7 +40,12 @@ function CopyLinkAction({
     : t('mindroomUi.messages.messageCopyActions.copyLink');
   const icon = failed ? Icons.Warning : Icons.Link;
   return attachmentName === undefined ? (
-    <MenuEntry label={label} icon={icon} critical={failed} onSelect={() => void handleCopy()} />
+    <MenuEntry
+      label={label}
+      icon={icon}
+      critical={failed}
+      onSelect={(event) => void handleCopy(event.currentTarget)}
+    />
   ) : (
     <IconButton
       size="300"
@@ -73,14 +78,14 @@ export function MessageCopyLinkItem({
 export const hasAttachmentLink = (owner?: EventAttachmentOwner): owner is EventAttachmentOwner =>
   !!owner && !owner.redacted && isConfirmedMatrixEventId(owner.eventId);
 
-/** Copy the link to the original attachment event, not the file URL or an edit. */
-export function AttachmentCopyLinkButton({
+/** Permalink to the original attachment event; a named icon button, or a row in a viewer menu. */
+export function AttachmentCopyLink({
   owner,
   name,
-}: {
-  owner?: EventAttachmentOwner;
-  name: string;
-}) {
+  onClose,
+}: { owner?: EventAttachmentOwner } & (
+  { name: string; onClose?: never } | { name?: never; onClose: () => void }
+)) {
   const client = useMatrixClient();
   if (!hasAttachmentLink(owner)) return null;
   return (
@@ -90,6 +95,7 @@ export function AttachmentCopyLinkButton({
       eventId={owner.eventId}
       getRoom={() => client.getRoom(owner.roomId)}
       attachmentName={name}
+      onClose={onClose}
     />
   );
 }

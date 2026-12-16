@@ -77,13 +77,26 @@ if (refusedUnsandboxed) {
 }
 
 if (!refusedUnsandboxed) {
+  const enabledFeatures = app.commandLine.getSwitchValue('enable-features');
   // Keep opaque sandboxed frames out of the main frame's HTTP cache.
   app.commandLine.appendSwitch(
     'enable-features',
-    [app.commandLine.getSwitchValue('enable-features'), 'SplitCacheByNetworkIsolationKey']
-      .filter(Boolean)
-      .join(',')
+    [enabledFeatures, 'SplitCacheByNetworkIsolationKey'].filter(Boolean).join(',')
   );
+
+  if (process.platform === 'darwin') {
+    // Avoid scroll flashes until Electron ships the fix for crbug.com/524030512.
+    const feature = 'VSyncAlignedPresentationForScrolling';
+    const disabledFeatures = app.commandLine.getSwitchValue('disable-features');
+    const hasFeature = (list: string): boolean =>
+      list.split(',').some((name) => name.trim() === feature);
+    if (!hasFeature(enabledFeatures) && !hasFeature(disabledFeatures)) {
+      app.commandLine.appendSwitch(
+        'disable-features',
+        [disabledFeatures, feature].filter(Boolean).join(',')
+      );
+    }
+  }
 
   registerBundleScheme();
 }

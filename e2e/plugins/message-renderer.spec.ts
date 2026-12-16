@@ -237,7 +237,9 @@ test("an agent's reply renders through the plugin, a person's message as the app
     await expect(reply.locator('[data-example-plugin]')).toHaveText(`From config: ${GREETING}`);
     await expect(reply).not.toContainText(AGENT_BODY);
     await shot(page, 'plugin');
-    await expect(row(page, data.personMessageId).locator('[data-example-plugin]')).toHaveCount(0);
+    const person = row(page, data.personMessageId);
+    await expect(person.locator('[data-example-plugin]')).toHaveCount(0);
+    await expect(person.locator('[data-find-searchable="body"]')).toHaveCSS('opacity', '1');
   }));
 
 test('?plugins=off shows the reply as the app renders it', ({ browser }) =>
@@ -362,9 +364,28 @@ test("the plugin's pages open from their links, with the rail and filling the wi
 }) =>
   onBuild(browser, {}, async (page, data) => {
     await signIn(page, data);
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'settings',
+        JSON.stringify({
+          themeId: 'green-theme',
+          useSystemTheme: false,
+          applyThemeToConversations: false,
+          conversationAppearance: 'light',
+        })
+      );
+    });
+    const expectReadingColors = async (heading: string) => {
+      await expect(page.getByRole('main')).toHaveCSS('background-color', 'rgb(248, 248, 248)');
+      await expect(page.getByRole('heading', { name: heading })).toHaveCSS(
+        'color',
+        'rgb(29, 28, 29)'
+      );
+    };
     await page.goto('/p/example/');
     await expect(examplePage(page)).toBeVisible({ timeout: 30_000 });
-    await expect(rail(page)).toBeVisible();
+    await expect(rail(page)).toHaveAttribute('data-theme-kind', 'dark');
+    await expectReadingColors('Example page');
     await shot(page, 'plugin-page');
     const toWindow = page.getByRole('link', { name: 'Fill the window' });
     await expect(toWindow).toHaveAttribute('href', '/p/example/window');
@@ -372,6 +393,7 @@ test("the plugin's pages open from their links, with the rail and filling the wi
     await expect(windowPage(page)).toBeVisible({ timeout: 30_000 });
     await expect(page).toHaveURL(/\/p\/example\/window$/);
     await expect(rail(page)).toHaveCount(0);
+    await expectReadingColors('Example window page');
     await shot(page, 'plugin-page-window');
     await page.getByRole('link', { name: 'Back to the rail' }).click();
     await expect(examplePage(page)).toBeVisible({ timeout: 30_000 });

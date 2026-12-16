@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 import {
@@ -107,32 +108,6 @@ const openFixture = async (
   return { composer, editor, fixture, user };
 };
 
-const attachFiles = async (
-  page: Page,
-  composer: Locator,
-  firstName: string,
-  ...moreNames: string[]
-) => {
-  const chooser = page.waitForEvent('filechooser');
-  const more = composer.getByRole('button', { name: 'More actions', exact: true });
-  if (await more.isVisible()) {
-    await more.click();
-    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
-  } else {
-    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
-  }
-  await (
-    await chooser
-  ).setFiles(
-    [firstName, ...moreNames].map((name) => ({
-      name,
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Example file contents.'),
-    }))
-  );
-  await expect(composer.getByText(firstName, { exact: true })).toBeVisible();
-};
-
 const queueUpload = async (
   page: Page,
   composer: Locator,
@@ -195,6 +170,58 @@ for (const back of [false, true]) {
     await expect(pane).toHaveCount(0);
   });
 }
+
+test.describe('phone queued upload cancellation', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('one tap on queued Cancel after Back restores the draft', async ({ page }) => {
+    const { releaseUpload, sends, editor, composer } = await start(page, 'phone_cancel_after_back');
+    try {
+      const pane = page.locator('[data-pending-submission="pane"]');
+      await expect(pane.getByRole('heading', { name: 'Starting thread' })).toBeVisible();
+      await pane.getByRole('button', { name: 'Back', exact: true }).tap();
+      await expect(pane).toHaveCount(0);
+      const row = composer.locator('[data-pending-submission="row"]');
+      await expect(row).toContainText(caption);
+      const collapsed = composer.locator('[data-composer-expanded]');
+      await expect(collapsed).toHaveAttribute('data-composer-expanded', 'false');
+      const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      await cancel.tap();
+      await expect(row).toHaveCount(0);
+      await expect(editor).toHaveText(caption);
+      await expect(composer.getByText(file, { exact: true })).toBeVisible();
+      expect(sends).toEqual([]);
+    } finally {
+      releaseUpload('ok');
+    }
+  });
+});
+
+test('All Threads pending uploads stay below the expanded toolbar on a short phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openFixture(page, 'all_threads_phone');
+  await page.goto('/threads/');
+  const bar = page.locator('[data-room-thread-overview]');
+  await bar.getByRole('button', { name: 'Search threads', exact: true }).click();
+  const composer = page.locator('[data-space-composer]');
+  const editor = composer.locator('[contenteditable="true"]');
+  const { releaseUpload } = await queueUpload(page, composer, editor, 'another-note.txt');
+  const pane = composer.locator('[data-pending-submission="pane"]');
+  await expect(pane).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 270 });
+  await expect
+    .poll(async () => {
+      const { y, height } = (await bar.boundingBox())!;
+      return (await composer.boundingBox())!.y - (y + height);
+    })
+    .toBeGreaterThanOrEqual(-1);
+  await pane.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(pane).toBeHidden();
+  releaseUpload('ok');
+});
 
 test('upload failure restores the draft; media Retry uploads but only a new Send delivers', async ({
   page,
@@ -320,8 +347,8 @@ for (const phone of [false, true]) {
     await expect(boardToggle).toHaveAttribute('aria-expanded', 'true');
     if (phone) {
       await editor.focus();
-      // Both cards' controls fit, but the long staged list still needs its own scrollport.
-      await page.setViewportSize({ width: 390, height: 440 });
+      // Leave room for the timeline and both headers. The long staged list still scrolls.
+      await page.setViewportSize({ width: 390, height: 640 });
       const list = board.locator(':scope > div');
       await expect
         .poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight))
@@ -401,16 +428,15 @@ test.describe('touch jobs dock', () => {
   });
 });
 
-test('both upload panels stay reachable above a short phone keyboard', async ({
-  page,
-  context,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+const checkUploadPanelsAboveKeyboard = async (
+  page: Page,
+  context: BrowserContext,
+  coarse: boolean
+) => {
   await standInVisualViewport(context);
-  const { composer, editor } = await openFixture(page, 'phone_keyboard', {
-    inThread: true,
-    populated: true,
-  });
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(coarse);
+  const label = coarse ? 'phone_keyboard_touch' : 'phone_keyboard';
+  const { composer, editor } = await openFixture(page, label, { inThread: true, populated: true });
   const moreNames = Array.from({ length: 7 }, (_, i) => `example-appendix-${i + 1}.txt`);
   const { releaseUpload, sends } = await queueUpload(page, composer, editor, ...moreNames);
   const row = composer.locator('[data-pending-submission="row"]');
@@ -423,18 +449,70 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   const removeAll = board.getByRole('button', { name: 'Remove All', exact: true });
   const removeFile = board.getByRole('button', { name: 'Cancel Upload', exact: true }).first();
   const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+  const thread = page.getByTestId('thread-column');
+  const scroll = thread.locator('[data-thread-header-scroller]');
+  const jump = thread.getByRole('button', { name: 'Jump to Latest', exact: true });
+  await scroll.evaluate((el) => {
+    el.scrollTop -= 500;
+  });
+  await expect(jump).toBeVisible();
 
+  const keyboardHeight = () =>
+    page.locator('#root').evaluate((root) => root.getBoundingClientRect().height);
+  const banner = thread.locator('[data-thread-header]');
+  const stackLocator = composer.locator('[data-room-upload-stack]');
+  const keyboardWithTimeline = 460;
   await editor.focus();
-  await page.evaluate(() => window.__setKeyboardViewport?.(310, 0, 'resize'));
+  await page.evaluate(
+    (height) => window.__setKeyboardViewport?.(height, 0, 'resize'),
+    keyboardWithTimeline
+  );
+  await expect.poll(keyboardHeight).toBe(keyboardWithTimeline);
   await expect
-    .poll(() => page.locator('#root').evaluate((root) => root.getBoundingClientRect().height))
-    .toBe(310);
+    .poll(async () => {
+      const [header, control] = await Promise.all([banner.boundingBox(), jump.boundingBox()]);
+      return header && control ? control.y - (header.y + header.height) : -Infinity;
+    })
+    .toBeGreaterThanOrEqual(0);
+  await jump.click({ timeout: 5_000 });
+  // Jump can release editor focus. Read the latest row with the keyboard taking space again.
+  await editor.focus();
+  await expect.poll(keyboardHeight).toBe(keyboardWithTimeline);
+  await expect
+    .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThan(2);
+  const last = scroll
+    .getByText('Example handover reply 10', { exact: true })
+    .locator('xpath=ancestor::*[@data-message-id][1]');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () => {
+      const [header, reply, files] = await Promise.all([
+        banner.boundingBox(),
+        last.boundingBox(),
+        stackLocator.boundingBox(),
+      ]);
+      return header && reply && files
+        ? Math.max(header.y + header.height - reply.y, reply.y + reply.height - files.y)
+        : Infinity;
+    })
+    .toBeLessThanOrEqual(0);
+  expect(
+    await last.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })
+  ).toBe(true);
+  await expect(row).toContainText(caption);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  await page.evaluate(() => window.__setKeyboardViewport?.(310, 0, 'resize'));
+  await expect.poll(keyboardHeight).toBe(310);
   expect(page.viewportSize()?.height).toBe(844);
 
-  const thread = page.getByTestId('thread-column');
   const [header, stack, jobs, cancelBox] = await Promise.all([
     thread.locator('[data-room-header]').boundingBox(),
-    row.locator('..').boundingBox(),
+    stackLocator.boundingBox(),
     thread.locator('[data-jobs-bar]').boundingBox(),
     cancel.boundingBox(),
   ]);
@@ -455,7 +533,7 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await progress.scrollIntoViewIfNeeded();
   await expect(progress).toBeInViewport({ ratio: 1 });
   await expect(editor).toBeFocused();
-  await shot(page, 'queued-row-phone-keyboard');
+  await shot(page, coarse ? 'queued-row-phone-keyboard-touch' : 'queued-row-phone-keyboard');
 
   // At the end of the pending list, the next wheel gesture must scroll the outer stack.
   const pendingList = row.locator(':scope > div');
@@ -474,13 +552,26 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await page.mouse.wheel(0, toggleBox.y - stack.y + (toggleBox.height - stack.height) / 2);
   await expect(toggle).toBeInViewport({ ratio: 1 });
   await expect(removeAll).toBeInViewport({ ratio: 1 });
+  // Wheel over the header to reach the end of the outer stack, not the end of the file list.
+  const stackScrollRange = await stackLocator.evaluate((el) => el.scrollHeight - el.clientHeight);
   await removeAll.hover();
-  await page.mouse.wheel(0, 150);
+  await page.mouse.wheel(0, stackScrollRange);
+  await expect
+    .poll(() => stackLocator.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThanOrEqual(1);
   await expect(removeFile).toBeInViewport({ ratio: 1 });
-  await removeFile.click();
+  const removeSize = await removeFile.boundingBox();
+  const targetSize = coarse ? 44 : 36;
+  expect(removeSize?.width ?? 0).toBeGreaterThanOrEqual(targetSize);
+  expect(removeSize?.height ?? 0).toBeGreaterThanOrEqual(targetSize);
+  await expect(editor).toBeFocused();
+  await expect.poll(keyboardHeight).toBe(310);
+  if (coarse) await removeFile.tap();
+  else await removeFile.click();
   await expect(board.getByText(discarded, { exact: true })).toHaveCount(0);
   await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveCount(1);
-  await page.mouse.wheel(0, -150);
+
+  await page.mouse.wheel(0, -stackScrollRange);
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await cancel.click();
   await expect(row).toHaveCount(0);
@@ -488,7 +579,16 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await expect(composer.getByText(staged, { exact: true })).toBeVisible();
   releaseUpload('ok');
   expect(sends).toEqual([]);
-});
+};
+
+for (const coarse of [false, true]) {
+  test.describe(coarse ? 'coarse pointer' : 'standard pointer', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: coarse });
+
+    test('both upload panels stay reachable above a short phone keyboard', ({ page, context }) =>
+      checkUploadPanelsAboveKeyboard(page, context, coarse));
+  });
+}
 
 test('leaving a thread destroys its board but the queued batch still sends', async ({ page }) => {
   const { releaseUpload, sends, composer } = await start(page, 'leave', true);

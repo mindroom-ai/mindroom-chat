@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "Hilos vinculados",
+    "count": "Hilos vinculados ({{count}})",
+    "choose": "Vincular un hilo…",
+    "link": "Vincular hilo",
+    "unlink": "Desvincular hilo",
+    "untitled": "Hilo sin título",
+    "paste": "O pega el enlace a un hilo",
+    "invalid": "Elige otro hilo en una sala que puedas usar.",
+    "failed": "No se pudo completar la acción. Inténtalo de nuevo."
+  },
+  "options": {
+    "themeName": {
+      "custom": "Personalizado"
+    }
+  },
   "threadFilter": {
     "layout": "Diseño de hilos",
     "list": "Lista",
@@ -234,7 +250,8 @@
       "close": "Cerrar",
       "previous": "Imagen anterior",
       "next": "Imagen siguiente",
-      "wheelZoomHint": "{{key}} + desplazar para hacer zoom"
+      "controls": "Controles de imagen",
+      "fit": "Ajustar imagen"
     },
     "inviteUserPrompt": {
       "invited": "Se invitó a {{user}}.",
@@ -347,7 +364,12 @@
     "leaveRoomPrompt": {
       "close": "Cerrar",
       "forget": "Olvidar esta sala",
-      "forgetDescription": "También la quita de tu cuenta, con su historial. Podrás volver a unirte más tarde si la sala lo permite."
+      "forgetDescription": "Quita esta sala y su historial de tu cuenta. No borra los mensajes para nadie más.",
+      "personalDescription": "Solo tu cuenta saldrá de esta sala. Los demás miembros permanecerán en ella.",
+      "listingRemains": "Si la sala figura bajo otra sala, seguirá apareciendo en esa lista.",
+      "leaveAndForget": "Salir y olvidar",
+      "partialFailure": "Saliste de la sala, pero no se pudo olvidar.",
+      "retryForget": "Volver a intentar olvidar"
     },
     "memberFilters": {
       "label": "Mostrar miembros"
@@ -362,7 +384,11 @@
     },
     "roomCard": {
       "forget": "Olvidar sala",
-      "banned": "Tienes vetada la entrada a esta sala."
+      "banned": "Tienes vetada la entrada a esta sala.",
+      "unavailableTitle": "Sala no disponible",
+      "unavailableDescription": "Quizá la sala sea privada, ya no exista o no se haya podido cargar su información. Puedes intentarlo de nuevo o volver atrás.",
+      "unnamedRoom": "Sala",
+      "forgetFailed": "No se pudo olvidar esta sala. Puedes intentarlo de nuevo."
     },
     "userRoomProfile": {
       "editProfile": "Editar perfil"
@@ -617,6 +643,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema del espacio de trabajo",
+        "conversations": "Conversaciones",
+        "applyThemeToConversations": "Aplicar el tema a las conversaciones",
+        "applyThemeDescription": "Usa los colores del espacio de trabajo en toda la aplicación, incluidas las conversaciones.",
+        "conversationAppearance": "Aspecto de las conversaciones"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Paquete personal",
@@ -646,6 +679,7 @@
       },
       "sidebar": {
         "title": "Barra lateral",
+        "tabUnavailable": "No disponible por el momento.",
         "navigation": "Navegación",
         "direct": "Mostrar Mensajes directos en la barra lateral",
         "directDescription": "Los mensajes directos en su propia pestaña lateral. Si lo ocultas, ábrelos desde Inicio o desde el menú ⋮ de Inicio.",
@@ -1070,7 +1104,10 @@
       "newSubRoom": "Nueva subsala",
       "description": "Los miembros de {{name}} pueden unirse, y los agentes de {{name}} se unen por sí solos.",
       "noPermission": "No puedes cambiar las salas que figuran bajo {{name}}",
-      "takeOff": "Quitar de {{name}}"
+      "takeOff": "Quitar de {{name}}",
+      "removeDescription": "Esto quita la sala de la lista para todos. La sala no se elimina y las personas que están en ella se quedan. Los agentes que se unieron automáticamente pueden salir.",
+      "removeFailed": "No se pudo quitar la sala de la lista. Puedes intentarlo de nuevo.",
+      "removeListing": "Quitar"
     },
     "quickCapture": {
       "title": "Captura rápida",
@@ -1863,6 +1900,16 @@
       "messageReactionActions": {
         "reactionFailed": "No se pudo cambiar tu reacción. Inténtalo de nuevo."
       },
+      "historicalActivity": "Actividad histórica",
+      "pinHistory": {
+        "pinnedBy": "{{name}} fijó un mensaje",
+        "pinned": "Se fijó un mensaje",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Mensaje de {{author}}",
+        "loading": "Cargando mensaje…",
+        "unavailable": "Mensaje no disponible",
+        "pinListUpdated": "Se actualizaron los mensajes fijados"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Ir al mensaje de {{name}}"
       },
@@ -2092,6 +2139,7 @@
         "profileChanges_other": "{{count}} cambios de perfil"
       },
       "questionCard": {
+        "recommended": "Recomendada",
         "title": "Pregunta",
         "waiting": "Te espera",
         "answered": "Respondido",
@@ -2278,6 +2326,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Vista compacta",
+        "useRoomDefault": "Usar la vista predeterminada de la sala",
         "threadFiltersActive": "Filtros de hilos (activos)",
         "mindroomSettings": "Ajustes de MindRoom"
       },
@@ -2302,8 +2351,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> quitó el tema"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Expandir todos los mensajes largos",
-        "collapseAllLong": "Contraer todos los mensajes largos",
         "showFullMessage": "Mostrar mensaje completo"
       },
       "compactRoomEmptyState": {
@@ -2355,6 +2402,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Reanudado",
+      "jobAge": "Edad de la tarea",
+      "turnElapsed": "Este turno",
+      "previousModel": "Modelo visto antes: {{model}}",
+      "requestedModel": "Modelo solicitado inicialmente: {{model}}",
       "serviceRunning": "Servicio en ejecución",
       "serviceRunningFor": "Servicio en ejecución: {{tool}}",
       "serviceCount_one": "{{count}} servicio",
@@ -2649,6 +2701,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Usar el modelo de la sala",
+        "currentChoiceUnknown": "Aún no se sabe qué modelo usa este hilo.",
         "effort": "Esfuerzo",
         "effortFor": "Esfuerzo de {{model}}",
         "effortLevel": "Esfuerzo: {{level}}",
@@ -2710,6 +2764,33 @@
         "kept": "Tu borrador se mantiene tal cual. Copia la solicitud para añadirla tú.",
         "copied": "Solicitud copiada. Pégala en tu borrador."
       }
+    },
+    "personalCodex": {
+      "title": "Mis cuentas de Codex",
+      "organizationUsage": "Uso de la organización",
+      "description": "Actividad de MindRoom etiquetada para cada conexión durante los últimos siete días. Las estimaciones a precios de API no son facturas. Las lecturas de cuota se actualizan con el uso de Codex y pueden incluir otras aplicaciones.",
+      "server": "Servidor",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Actualizar mis cuentas de Codex",
+      "loading": "Comprobando tus cuentas de Codex…",
+      "pending": "El informe de actividad aún se está preparando. La cuota puede aparecer antes. Puedes actualizar de nuevo.",
+      "unavailable": "El informe personal no está disponible en este servidor.",
+      "empty": "No se han notificado conexiones personales de Codex.",
+      "defaultConnection": "Conexión predeterminada",
+      "notReported": "Sin datos",
+      "apiEstimate": "Estimación de API: {{cost}}",
+      "partial": "Datos parciales",
+      "asOf": "Actividad al {{time}} UTC",
+      "observed": "Cuota observada el {{time}} UTC",
+      "expired": "Ha vencido un período de cuota. A la espera de una nueva lectura.",
+      "details": "Detalles de actividad y cuota",
+      "daily": "Actividad diaria (UTC)",
+      "history": "Lecturas de cuota (UTC)",
+      "primary": "Período principal",
+      "secondary": "Período secundario",
+      "used": "{{percent}} usado",
+      "pace": "Al ritmo reciente, se podría usar un {{percent}} hasta el restablecimiento.",
+      "paceExhausted": "Al ritmo reciente, la cuota podría agotarse antes del restablecimiento."
     },
     "usage": {
       "title": "Uso y límites",
@@ -2851,6 +2932,7 @@
       "settingDescription": "Mantén pulsado Enviar para elegir en un solo mensaje."
     },
     "replyInThread": "Responder en el hilo…",
+    "newThread": "Nuevo hilo…",
     "newThreadIn": "Nuevo hilo en {{room}}…",
     "newThreadWith": "Nuevo hilo con {{name}}…",
     "aiEdit": {
@@ -2993,6 +3075,7 @@
   "shortcuts": {
     "help": {
       "title": "Atajos de teclado",
+      "search": "Buscar atajos de teclado",
       "close": "Cerrar",
       "hintsSwitch": "Mostrar pistas de atajos al mantener {{key}}"
     },
@@ -3033,6 +3116,7 @@
       "nextThread": "Enfocar el hilo siguiente",
       "openThread": "Ir a los hilos y luego abrir el enfocado",
       "openThreadBeside": "Abrir el hilo enfocado en una segunda columna",
+      "answerRecommendedQuestion": "Elegir la respuesta recomendada",
       "leaveThread": "Salir del hilo abierto y luego de los hilos",
       "resolveThread": "Resolver o reabrir el hilo abierto o enfocado",
       "undoResolve": "Deshacer la resolución del hilo",
@@ -3080,6 +3164,10 @@
     "close": "Cerrar el hilo",
     "resizeSecond": "Cambiar el tamaño del segundo hilo",
     "second": "Segundo hilo",
+    "keepOnSide": "Mantener al lado",
+    "swapSides": "Intercambiar lados",
+    "expandSide": "Expandir",
+    "restoreSide": "Abrir hilo lateral: {{name}}",
     "dropSecond": "Suelta para abrir en la segunda columna",
     "newUnknown": "Nuevo",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3482,7 +3570,6 @@
     "collapseColumn": "Contraer {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Plegar",
-    "showMoreInColumn": "Mostrar {{count}} más",
     "live": {
       "title": "Hilos activos",
       "resize": "Cambiar el tamaño de Hilos activos",

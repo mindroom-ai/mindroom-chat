@@ -2856,12 +2856,6 @@
         "jumpToMessage": "Lompat ke pesan",
         "message": "Pesan"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> mengubah nama ruang",
         "changedRoomTopic": "<sender>{{sender}}</sender> mengubah topik ruang",
@@ -2930,7 +2924,6 @@
     "canvas": {
       "panelLabel": "Panel interaktif",
       "fromAgent": "Panel interaktif dari {{agent}}",
-      "expand": "Perluas panel",
       "close": "Tutup panel",
       "resize": "Ubah ukuran panel",
       "updated": "{{agent}} memperbarui panel ini.",

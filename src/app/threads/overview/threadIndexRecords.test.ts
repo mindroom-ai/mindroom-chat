@@ -119,7 +119,13 @@ describe('buildThreadIndexRecordMaps', () => {
               },
               messageCount: 3,
               activity: 2000,
-              coverage: { eventCount: 3, relationSnapshotComplete: true, tailLoaded: true },
+              coverage: {
+                eventCount: 3,
+                oldestTs: 1000,
+                newestTs: 2000,
+                relationSnapshotComplete: true,
+                tailLoaded: true,
+              },
             },
           ],
         ]),
@@ -159,11 +165,7 @@ describe('buildThreadIndexRecordMaps', () => {
         tags: ['bug'],
         scheduledTaskCount: 1,
       },
-      cache: {
-        eventCount: 3,
-        relationSnapshotComplete: true,
-        tailLoaded: true,
-      },
+      eventBounds: { oldestTs: 1000, newestTs: 2000 },
     });
     expect(records.compactThreadRecordMap.get('$root')).toMatchObject({
       absoluteIndex: 7,
@@ -176,11 +178,7 @@ describe('buildThreadIndexRecordMaps', () => {
         tags: ['bug'],
         scheduledTaskCount: 1,
       },
-      cache: {
-        eventCount: 3,
-        relationSnapshotComplete: true,
-        tailLoaded: true,
-      },
+      eventBounds: { oldestTs: 1000, newestTs: 2000 },
     });
   });
 

@@ -9,8 +9,90 @@ import {
 } from '../helpers/glassVisual';
 import { DARK_THEME_NAMES, LIGHT_THEME_NAMES } from '../../src/app/preferences/themeNames';
 import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
+import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 
 const THEME_NAMES = [...LIGHT_THEME_NAMES, ...DARK_THEME_NAMES];
+
+test.describe('phone approvals', () => {
+  test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
+
+  test('wrapped approval actions keep their full hit height without competing for taps @webkit', async ({
+    page,
+  }) => {
+    await page.goto('/e2e/fixtures/glass-surfaces.html?messages');
+    const approval = page.getByTestId('approval');
+    await approval.scrollIntoViewIfNeeded();
+    const toggle = approval.getByRole('button', { name: /^Show all arguments/ });
+    const deny = approval.getByRole('button', { name: 'Deny', exact: true });
+    const buttons = toggle
+      .or(deny)
+      .or(approval.getByRole('button', { name: 'Approve', exact: true }));
+    const toggleBox = (await toggle.boundingBox())!;
+    expect((await deny.boundingBox())!.y - toggleBox.y - toggleBox.height).toBe(12);
+    await expectNoCompetingHits(buttons);
+    expect(
+      await buttons.evaluateAll((nodes) =>
+        nodes.map((node) => getComputedStyle(node, '::after').height)
+      )
+    ).toEqual(['44px', '44px', '44px']);
+    expect(await measureHitAreas(page, buttons)).toEqual({ checked: 3, misses: [] });
+
+    await deny.tap();
+    const reason = approval.getByRole('textbox');
+    await expect(reason).toBeFocused();
+    await expect(reason).toHaveCSS('height', '44px');
+    await expectNoCompetingHits(approval.getByRole('button').or(reason));
+  });
+});
+
+test('a short filename fits in both sent and staged rows on desktop @webkit', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto('/e2e/fixtures/glass-surfaces.html?controls');
+  for (const id of ['attachment', 'upload']) {
+    const suffix = page
+      .getByTestId(id)
+      .getByTitle('a.xlsx', { exact: true })
+      .getByText('.xlsx', { exact: true });
+    await expect(suffix).toBeVisible();
+    await expect.poll(() => suffix.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+});
+
+test('the staged file divider starts at the filename @webkit', async ({ page }) => {
+  await page.goto('/e2e/fixtures/glass-surfaces.html?controls');
+  const name = page.getByTestId('upload').getByTitle('a.xlsx', { exact: true });
+  await expect(name).toBeVisible();
+  const { border, delta } = await name.evaluate((el) => {
+    const row = el.parentElement?.parentElement?.parentElement;
+    if (!row) throw new Error('Expected a staged file row');
+    const divider = getComputedStyle(row, '::before');
+    return {
+      border: divider.borderBlockStartStyle,
+      delta:
+        row.getBoundingClientRect().left +
+        parseFloat(divider.insetInlineStart) -
+        el.getBoundingClientRect().left,
+    };
+  });
+  expect(border).toBe('solid');
+  expect(delta).toBeCloseTo(0, 0);
+});
+
+test('a long filename truncates its stem but keeps the compound suffix on phones @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/e2e/fixtures/glass-surfaces.html?controls');
+  const name = page.getByTestId('upload').getByTitle(/\.json\.zip$/);
+  const stem = name.getByText(/^ridge-survey/);
+  const suffix = name.getByText('.json.zip', { exact: true });
+  await expect(stem).toBeVisible();
+  await expect(suffix).toBeVisible();
+  await expect
+    .poll(() => stem.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeGreaterThan(0);
+  await expect.poll(() => suffix.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
 
 for (const theme of ['light', 'dark']) {
   test(`chat controls and attachment shells have top and bottom rim highlights in ${theme}`, async ({
@@ -20,7 +102,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto(`/e2e/fixtures/glass-surfaces.html?controls&theme=${theme}`);
     await page.evaluate(() => Promise.all([...document.fonts].map((font) => font.load())));
     const surfaces = [
-      ...['recording', 'attachment', 'paste', 'upload', 'upload-error'].map((id) =>
+      ...['recording', 'attachment', 'paste', 'upload'].map((id) =>
         page.getByTestId(id).locator(':scope > *')
       ),
       page.getByTestId('link'),
@@ -63,7 +145,7 @@ for (const theme of ['light', 'dark']) {
       ).toBe('none');
     }
     const outlined = [
-      ...['attachment', 'upload', 'upload-error', 'recording'].map((id) =>
+      ...['attachment', 'upload', 'recording'].map((id) =>
         page.getByTestId(id).locator(':scope > *')
       ),
       page.getByTestId('link'),

@@ -2870,12 +2870,6 @@
         "jumpToMessage": "Naar bericht gaan",
         "message": "Bericht"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> heeft de kamernaam gewijzigd",
         "changedRoomTopic": "<sender>{{sender}}</sender> heeft het kameronderwerp gewijzigd",
@@ -2944,7 +2938,6 @@
     "canvas": {
       "panelLabel": "Interactief paneel",
       "fromAgent": "Interactief paneel van {{agent}}",
-      "expand": "Paneel uitklappen",
       "close": "Paneel sluiten",
       "resize": "Paneel vergroten of verkleinen",
       "updated": "{{agent}} heeft dit paneel bijgewerkt.",

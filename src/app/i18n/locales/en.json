@@ -2870,12 +2870,6 @@
         "jumpToMessage": "Jump to message",
         "message": "Message"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> changed room name",
         "changedRoomTopic": "<sender>{{sender}}</sender> changed room topic",
@@ -2944,7 +2938,6 @@
     "canvas": {
       "panelLabel": "Canvas panel",
       "fromAgent": "Interactive panel from {{agent}}",
-      "expand": "Expand canvas",
       "close": "Close canvas",
       "resize": "Resize canvas",
       "updated": "{{agent}} updated this panel.",

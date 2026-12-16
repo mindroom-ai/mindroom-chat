@@ -1,20 +1,31 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
-import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, EventType, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bindHomeserverReachability,
   createHomeserverReachability,
 } from '../../matrix/client/homeserverReachability';
-import { stubCompactLayout, tickFrames } from '../overview/compactBlocks.test.shared';
+import {
+  stubColumnLayout,
+  stubCompactLayout,
+  stubVisibleCompactCard,
+  tickFrames,
+} from '../overview/compactBlocks.test.shared';
+import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
+import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import {
   effectiveIgnoredThreadsAtom,
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
+import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
+import { runShortcut } from '../../shortcuts/useShortcut';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
+import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
@@ -83,7 +94,14 @@ const bandAndCardOrder = (container: HTMLElement) =>
 const pendingRestore = { firstReadPending: true, countPending: true, isSettled: false };
 const settledRestore = { firstReadPending: false, countPending: false, isSettled: true };
 
+function RecordHistory() {
+  useHistoryStackRecorder(ME);
+  return null;
+}
+
+let restoreColumns: () => void;
 beforeEach(() => {
+  restoreColumns = stubColumnLayout();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
@@ -91,6 +109,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  restoreColumns();
   resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -98,6 +117,83 @@ afterEach(() => {
 });
 
 describe('AllThreadsList', () => {
+  it.each([
+    { settled: true, wheel: false, restore: false },
+    { settled: false, wheel: false, restore: true },
+    { settled: false, wheel: true, restore: false },
+  ])('bounds a missing keyboard return (settled: $settled, wheel: $wheel)', (testCase) => {
+    const { settled, wheel, restore } = testCase;
+    vi.useFakeTimers();
+    stubCompactLayout({ viewAttr: 'data-space-threads-list' });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const origin = makeEntry(ROOM_A, '$origin', 'Origin card', NOW);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/threads/room', key: 'open-thread' }]}>
+        <RecordHistory />
+      </MemoryRouter>
+    ).unmount();
+    requestOverviewCardReturn(mx, '/threads/', origin.key);
+    const view = renderAllThreadsList({
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME)],
+      entries: [origin],
+      initialPath: '/threads/',
+      props: { scrollMemoryKey: 'all-threads', entryKeys: [], isSettled: settled },
+    });
+    if (wheel) fireEvent.wheel(view.container.querySelector('[data-space-threads-list]')!);
+    view.rerenderProps({ entryKeys: [origin.key], isSettled: true });
+    const card = screen.getByRole('button', { name: /^Open thread: Origin card/ });
+    stubVisibleCompactCard(card);
+    tickFrames(12);
+    expect(document.activeElement).toBe(restore ? card : document.body);
+  });
+
+  it('keeps warm Back placement when the checkpoint starts reporting the viewport', () => {
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const entries = Array.from({ length: 6 }, (_, i) =>
+      makeEntry(ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
+    );
+    const scrollMemoryKey = '!space:example.org';
+    const saved = {
+      scrollTop: 150,
+      anchors: [{ key: entries[1]!.key, offset: -50 }],
+    };
+    const scrollMemory = new Map([[scrollMemoryKey, saved]]);
+    const path = `/${encodeURIComponent(scrollMemoryKey)}/threads`;
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/threads/room', key: 'open-thread' }]}>
+        <RecordHistory />
+      </MemoryRouter>
+    ).unmount();
+    requestOverviewCardReturn(mx, path, entries[1]!.key);
+    const { container, rerenderProps, unmount } = renderAllThreadsList({
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME)],
+      entries,
+      initialPath: path,
+      props: { scrollMemory, scrollMemoryKey, onViewport: undefined },
+    });
+    tickFrames(12);
+    const list = container.querySelector('[data-space-threads-list]');
+    expect(layout.scrollTop).toBe(saved.scrollTop);
+
+    const onViewport = vi.fn();
+    rerenderProps({ onViewport });
+    tickFrames(12);
+    expect(container.querySelector('[data-space-threads-list]')).toBe(list);
+    expect(onViewport).not.toHaveBeenCalledWith(expect.anything(), true);
+    expect(layout.scrollTop).toBe(saved.scrollTop);
+    // A spurious departure would overwrite the saved position even with no checkpoint callback.
+    expect(scrollMemory.get(scrollMemoryKey)).toBe(saved);
+
+    unmount();
+    const departure = scrollMemory.get(scrollMemoryKey);
+    expect(departure).toMatchObject({ scrollTop: saved.scrollTop });
+    expect(onViewport).toHaveBeenLastCalledWith(departure, true);
+  });
+
   it('shows the filtered Needs you hint but gives a truly empty list to the notice', () => {
     const done = makeEntry(ROOM_A, '$done', 'Done thread', NOW, { isResolved: true });
     const { container, rerenderProps } = renderList([done], {
@@ -390,7 +486,7 @@ describe('AllThreadsList', () => {
     const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
     const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);
     const c = makeEntry(ROOM_A, '$other', 'Untouched card', NOW - 2000);
-    const { container, rerenderProps, shellOf } = renderList([a, b, c], {
+    const { container, mx, rerenderProps, shellOf } = renderList([a, b, c], {
       sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }],
     });
     const cards = () => [...container.querySelectorAll('[data-scroll-anchor]')];
@@ -399,7 +495,8 @@ describe('AllThreadsList', () => {
     const leave = () => fireEvent.pointerLeave(shellOf(ROOM_A, '$shared'), pointer);
     hover();
     const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
-    act(() => setPendingThreadTag(ROOM_B, '$shared', 'resolved', resolved));
+    const roomB = mx.getRoom(ROOM_B)!;
+    act(() => setPendingThreadTag(roomB, '$shared', 'resolved', resolved));
     // The pending tag renders before the cross-room index publishes the new sections.
     expect(cards()).toEqual([
       shellOf(ROOM_A, '$shared'),
@@ -429,7 +526,10 @@ describe('AllThreadsList', () => {
     const afterRelease = ['needsYou', '$other', '$shared', 'done', '$shared'];
     expect(bandAndCardOrder(container)).toEqual(afterRelease);
     hover();
-    act(() => settlePendingThreadTags(ROOM_B, '$shared', { tags: { resolved } }));
+    act(() => settlePendingThreadTags(roomB, '$shared', { tags: { resolved } }));
+    // A late local change from an old Room with the exact same IDs is not ours.
+    const outgoing = new Room(ROOM_B, mx, ME);
+    act(() => setPendingThreadTag(outgoing, '$shared', 'resolved', null));
     // Another client reopens the same thread while a background reply raises A.
     rerenderProps({ sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }] });
     expect(bandAndCardOrder(container)).toEqual(afterRelease);
@@ -444,7 +544,7 @@ describe('AllThreadsList', () => {
   it('moves a locally resolved card through Needs you to Done during the same hover', () => {
     const job = makeEntry(ROOM_A, '$job', 'Working card', NOW, { isStreaming: true });
     const other = makeEntry(ROOM_B, '$other', 'Other card', NOW - 1000);
-    const { container, rerenderProps, shellOf } = renderList([job, other], {
+    const { container, mx, rerenderProps, shellOf } = renderList([job, other], {
       sections: [
         { id: 'needsYou', rootIds: [other.key] },
         { id: 'working', rootIds: [job.key] },
@@ -457,7 +557,7 @@ describe('AllThreadsList', () => {
 
     // Resolve renders against the last published sections before the index coalesces Done.
     const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
-    act(() => setPendingThreadTag(ROOM_A, job.threadRootId, 'resolved', resolved));
+    act(() => setPendingThreadTag(mx.getRoom(ROOM_A)!, job.threadRootId, 'resolved', resolved));
     expect(order()).toEqual(['needsYou', '$job', '$other', 'working']);
     rerenderProps({
       sections: [
@@ -540,7 +640,209 @@ describe('AllThreadsList', () => {
     act(() => b!.focus());
     fireEvent.keyDown(b!, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(a);
+    act(() => b!.focus());
+    stubVisibleCompactCard(b!);
+    if (columns) {
+      const board = b!.closest('[data-compact-columns-board]')!;
+      const rect = vi.spyOn(board, 'getBoundingClientRect');
+      rect.mockReturnValue(new DOMRect(300, 0, 300, 300));
+      expect(runShortcut('previousThread', new KeyboardEvent('keydown'))).toBe(false);
+      expect(document.activeElement).toBe(b);
+      rect.mockReturnValue(new DOMRect(0, 0, 300, 300));
+    }
+    expect(runShortcut('previousThread', new KeyboardEvent('keydown'))).toBe(true);
+    expect(document.activeElement).toBe(a);
   });
+
+  it('advances only when the focused primary card can be resolved', async () => {
+    const a = makeEntry(ROOM_A, '$shared', 'First card', NOW, { replyCount: 0 });
+    const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000, { replyCount: 0 });
+    const view = renderList([a, b], { appWide: true, checkpointRestored: true });
+    const loadRoot = (room: Room) =>
+      room.getUnfilteredTimelineSet().addLiveEvent(
+        new MatrixEvent({
+          type: EventType.RoomMessage,
+          event_id: '$shared',
+          room_id: room.roomId,
+          sender: ME,
+          origin_server_ts: NOW,
+          content: { msgtype: 'm.text', body: 'Standalone thread root' },
+        }),
+        { addToState: false }
+      );
+    const roomA = view.roomsById.get(ROOM_A)!.room;
+    loadRoot(roomA);
+    roomA.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomPowerLevels,
+        state_key: '',
+        room_id: ROOM_A,
+        content: { state_default: 50, users_default: 0 },
+      }),
+    ]);
+    const roomB = view.roomsById.get(ROOM_B)!.room;
+    roomB.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomCreate,
+        state_key: '',
+        sender: ME,
+        room_id: ROOM_B,
+        content: { room_version: '11', creator: ME },
+      }),
+    ]);
+    view.rerenderProps({ metaVersion: 2 });
+    const send = vi.spyOn(view.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$resolved' });
+    const resolve = () => runShortcut('resolveThread', new KeyboardEvent('keydown'));
+    const buttonOf = (roomId: string) =>
+      view.shellOf(roomId, '$shared').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
+    stubVisibleCompactCard(buttonOf(ROOM_A));
+    stubVisibleCompactCard(buttonOf(ROOM_B));
+    buttonOf(ROOM_A).focus();
+    expect(resolve()).toBe(true); // The root is loaded, but the user has no permission in A.
+    expect(document.activeElement).toBe(buttonOf(ROOM_A));
+    const shell = view.shellOf(ROOM_B, '$shared');
+    const menuButton = shell.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
+    stubVisibleCompactCard(menuButton);
+    menuButton.focus();
+    expect(resolve()).toBe(false);
+    buttonOf(ROOM_B).focus();
+    shell.setAttribute('inert', '');
+    expect(resolve()).toBe(false);
+    shell.removeAttribute('inert');
+
+    // B has permission but the checkpoint card's root isn't in its SDK room yet.
+    expect(roomB.findEventById('$shared')).toBeUndefined();
+    await act(async () => {
+      expect(resolve()).toBe(true);
+    });
+    expect(document.activeElement).toBe(buttonOf(ROOM_B));
+    expect(send).not.toHaveBeenCalled();
+
+    act(() => loadRoot(roomB));
+    await act(async () => {
+      expect(resolve()).toBe(true);
+      expect(document.activeElement).toBe(buttonOf(ROOM_A));
+      buttonOf(ROOM_B).focus();
+      expect(resolve()).toBe(true);
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      ROOM_B,
+      MINDROOM_THREAD_TAGS_EVENT,
+      expect.objectContaining({ set_by: ME }),
+      JSON.stringify(['$shared', 'resolved'])
+    );
+  });
+
+  it.each([false, true])(
+    'waits for the cached card root before resolving (done: %s)',
+    async (done) => {
+      const entry = makeEntry(ROOM_B, '$cached', 'Cached thread', NOW, {
+        isResolved: done,
+        replyCount: 0,
+      });
+      const { mx, shellOf } = renderList([entry], { appWide: true, checkpointRestored: true });
+      const room = mx.getRoom(ROOM_B)!;
+      mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          type: EventType.RoomCreate,
+          state_key: '',
+          sender: ME,
+          room_id: ROOM_B,
+          content: { room_version: '11', creator: ME },
+        }),
+      ]);
+      const send = vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+      const shell = shellOf(ROOM_B, '$cached');
+      const quickResolve = () =>
+        shell.querySelector<HTMLButtonElement>('[data-compact-thread-resolve]');
+      const track = shell.querySelector('[data-compact-card-swipe="track"]')!;
+      vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 100));
+      const pointer = (type: string, clientX: number) =>
+        fireEvent(
+          track,
+          Object.assign(new MouseEvent(type, { bubbles: true, clientX }), {
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+          })
+        );
+      const revealTray = () => {
+        fireEvent.touchStart(track, { touches: [{ clientX: 400, clientY: 0, identifier: 1 }] });
+        pointer('pointerdown', 400);
+        pointer('pointermove', 380);
+        pointer('pointermove', 320);
+        expect(shell.querySelector('[data-compact-card-swipe-action="ignore"]')).not.toBeNull();
+        return shell.querySelector('[data-compact-card-swipe-action="resolve"]');
+      };
+
+      expect(room.findEventById('$cached')).toBeUndefined();
+      expect.soft(quickResolve()).toBeNull();
+      expect.soft(revealTray()).toBeNull();
+      pointer('pointercancel', 320);
+
+      const root = new MatrixEvent({
+        type: EventType.RoomMessage,
+        event_id: '$cached',
+        room_id: ROOM_B,
+        sender: ME,
+        origin_server_ts: NOW,
+        content: { msgtype: 'm.text', body: 'Cached thread' },
+      });
+      if (done) {
+        room.createThread('$cached', undefined, [], false, true);
+        const unrelated = room.createThread('$other', undefined, [], false, true);
+        const readVersion = getThreadSignalChangeReader(mx);
+        const version = readVersion(ROOM_B);
+        const find = vi.spyOn(room, 'findEventById');
+        // The first SDK Thread.Update for a different root should touch neither
+        // this card nor the workflow/checkpoint reader.
+        act(() =>
+          unrelated.adoptCachedRoot(new MatrixEvent({ ...root.event, event_id: '$other' }))
+        );
+        expect(find).not.toHaveBeenCalledWith('$cached');
+        expect(readVersion(ROOM_B)).toBe(version);
+        act(() => adoptCachedThreadRoot(room, root));
+        expect(room.getKnownEvent('$cached')).toBeUndefined();
+        expect(readVersion(ROOM_B)).toBe(version);
+      } else {
+        act(() => {
+          room.addKnownEvent(root);
+        });
+        expect(quickResolve()?.disabled).toBe(false);
+        expect(revealTray()?.textContent).toBe('Resolve');
+        pointer('pointercancel', 320);
+        act(() => {
+          room.forgetKnownEvent('$cached');
+        });
+        expect(quickResolve()).toBeNull();
+        expect(revealTray()).toBeNull();
+        pointer('pointercancel', 320);
+        act(() => room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false }));
+      }
+      const trayResolve = revealTray();
+      expect(trayResolve?.textContent).toBe(done ? 'Reopen thread' : 'Resolve');
+      if (done) {
+        await act(async () => {
+          pointer('pointermove', 120);
+          pointer('pointerup', 120);
+        });
+      } else {
+        pointer('pointercancel', 320);
+        const quick = quickResolve();
+        expect(quick?.disabled).toBe(false);
+        await act(async () => {
+          fireEvent.click(quick!);
+        });
+      }
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        ROOM_B,
+        MINDROOM_THREAD_TAGS_EVENT,
+        done ? {} : expect.objectContaining({ set_by: ME }),
+        JSON.stringify(['$cached', 'resolved'])
+      );
+    }
+  );
 
   it('bands List only when timeBands is enabled and never reorders pinned cards', () => {
     const today = makeEntry(ROOM_B, '$today', 'Today thread', NOW);

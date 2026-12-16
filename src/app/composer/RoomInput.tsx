@@ -4,7 +4,6 @@ import React, {
   Ref,
   RefObject,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useLayoutEffect,
@@ -18,6 +17,7 @@ import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
 import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
@@ -37,6 +37,7 @@ import { type EmojiBoardTab } from '../emoji/board/EmojiBoard';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
+import { composerGutter } from '../ui/styles/RoomOverlay.css';
 import { ComposerForkDraft } from './RoomInput.css';
 import {
   getAudioMsgContent,
@@ -60,13 +61,14 @@ import {
   homeAskDestinationAtomFamily,
   type IReplyDraft,
   keepReplyDraft,
+  parseSpaceThreadsDraftKey,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
   composerReplyDraftAtom,
 } from './roomInputDrafts';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { ConversationViewContext, useConversationHidden } from '../navigation/conversationView';
+import { useConversationDraftView, useConversationHidden } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
@@ -196,7 +198,7 @@ export type RoomInputProps = {
 };
 
 // The composer card lines up with the approval and typing bars above it.
-const COMPOSER_STYLE: React.CSSProperties = { marginInline: config.space.S400 };
+const COMPOSER_STYLE: React.CSSProperties = { marginInline: composerGutter };
 
 // Shown over the composer while files are dragged in; it never takes the drop itself. Built
 // on first use, so the theme tokens are read once the app has loaded them.
@@ -205,7 +207,7 @@ const dropZoneStyle = (): React.CSSProperties => ({
   color: color.Primary.OnContainer,
   backgroundColor: color.Primary.Container,
   border: `${config.borderWidth.B400} dashed ${color.Primary.Main}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.field,
   padding: config.space.S400,
   marginBlockEnd: config.space.S200,
 });
@@ -316,7 +318,7 @@ export function RoomInput({
   const draftKey = deferredDraft || draftThreadId ? textKey : undefined;
   // Another view of the room (a plugin's thread view) has a reply of its own. Fork and staged
   // drafts take none: a room's timeline reply stays with that room's own composer.
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const viewReplyDraft = useAtomValue(composerReplyDraftAtom(roomId, view));
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
   // The placeholder says where sent text goes: into the thread it joins, or, from the timeline, a
@@ -333,6 +335,7 @@ export function RoomInput({
     roomThreadMode === 'thread';
   const roomName = revealDirectionControls(useRoomName(room) || t('composer.roomFallback'));
   const direct = useAtomValue(mDirectAtom).has(roomId);
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   let placeholder = t('composer.placeholder');
   if (forkFrom) {
     placeholder =
@@ -342,9 +345,12 @@ export function RoomInput({
   } else if (hasExplicitThreadContext(threadId, replyDraft, threadingEnabled))
     placeholder = t('composer.replyInThread');
   else if (newThread)
-    placeholder = direct
-      ? t('composer.newThreadWith', { name: roomName })
-      : t('composer.newThreadIn', { room: roomName });
+    placeholder =
+      phone && top && stagedDraftKey && parseSpaceThreadsDraftKey(stagedDraftKey) !== undefined
+        ? t('composer.newThread')
+        : direct
+          ? t('composer.newThreadWith', { name: roomName })
+          : t('composer.newThreadIn', { room: roomName });
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
   // Typing in Home's ask field tells no room: the room it would go to is not open.
   const sendTypingStatus = useTypingStatusUpdater(mx, roomId, hideActivity || !!ask);
@@ -384,9 +390,6 @@ export function RoomInput({
     [pollDestination]
   );
   useEffect(() => setPollRequest(null), [pollDestination]);
-  // A phone row keeps voice and Send beside the text; Attach, Formatting and Emoji move into a
-  // "More actions" menu, so the text gets their width.
-  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   // A thread's model button starts the row, on phones too: its provider's logo, and a menu.
   const modelPicker = (
     <ThreadModelPicker
@@ -478,6 +481,8 @@ export function RoomInput({
     draftKey,
     editor,
     isMarkdown,
+    linkSchemes,
+    parseCommands,
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,
@@ -1189,8 +1194,6 @@ export function RoomInput({
   const recorder = voiceActive
     ? voice.renderRecorder(() => void handleSend(undefined, false, { voiceOnly: true }))
     : null;
-  // Two rows, text over controls; a phone shows one row until the user writes (`isComposerExpanded`).
-  // Only a phone's composer follows focus; elsewhere it always shows two rows.
   const focus = useComposerFocus(phone);
   const { setRoot } = focus;
   const setComposerRef = useCallback(
@@ -1305,6 +1308,25 @@ export function RoomInput({
     pendingUpload && pendingThread?.selected !== pendingUpload ? (
       <PendingSubmissionPane pending={pendingUpload} inline={deferredDraft} />
     ) : null;
+  // In the owning pane, a draft or pending send takes precedence even if focus left the editor.
+  const questionShortcutBusy =
+    !!ask ||
+    !!forkFrom ||
+    conversationHidden ||
+    !empty ||
+    !composerEmpty ||
+    attachments.access.snapshot().staged.length > 0 ||
+    !!replyDraft ||
+    dictation.active ||
+    dictation.blocksSubmit ||
+    waitingForRoot ||
+    submitPending ||
+    !!pendingUpload ||
+    sessions.joinedSendPending ||
+    boardOpen ||
+    autocompleteMenuOpen ||
+    !!aiEdit.panel ||
+    formattingOpen;
   const aiSelection = !aiEdit.panel && aiEdit.selection;
   return (
     <div
@@ -1313,6 +1335,9 @@ export function RoomInput({
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
+      data-question-composer={
+        questionShortcutBusy ? 'busy' : enterForNewline || mobileOrTablet() ? 'send' : 'idle'
+      }
       data-fork-draft-composer={forkFrom ? 'true' : undefined}
       // Only a press on the expanded composer holds it open (`isComposerExpanded`).
       onPointerDown={phone && expanded ? focus.onPointerDown : undefined}
@@ -1339,14 +1364,12 @@ export function RoomInput({
           {attachments.board}
         </>
       ) : (
-        (pendingRow || attachments.board) && (
-          <Box className={uploadCss.UploadBoardBase}>
-            <Box className={uploadCss.UploadBoardContainer}>
-              {pendingRow}
-              {attachments.board}
-            </Box>
+        <Box className={uploadCss.UploadBoardBase}>
+          <Box className={uploadCss.UploadBoardContainer} data-room-upload-stack="">
+            {pendingRow}
+            {attachments.board}
           </Box>
-        )
+        </Box>
       )}
       {/* After the panels' anchor, so they float above the drop hint, not over it. */}
       {attachments.dropZoneVisible && (
@@ -1459,6 +1482,7 @@ export function RoomInput({
           ask ? (
             ask.pickers
           ) : phone ? (
+            // Attach, Formatting and Emoji share a menu to leave room for text, voice and Send.
             <>
               {modelPicker}
               <ComposerActionsMenu

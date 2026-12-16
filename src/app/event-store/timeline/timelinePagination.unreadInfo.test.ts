@@ -67,6 +67,22 @@ describe('getRoomUnreadInfo', () => {
     expect(getRoomUnreadInfo(makeRoom(['$1', '$2'], undefined))).toBeUndefined();
   });
 
+  it.each(['io.mindroom.thread.link', 'm.room.encrypted'])(
+    'does not show a New messages divider for a trailing %s reference',
+    (type) => {
+      const marker = new MatrixEvent({
+        event_id: '$link',
+        sender: '@writer:x',
+        type,
+        content: {
+          'io.mindroom.suppress_push': true,
+          'm.relates_to': { rel_type: 'm.reference', event_id: '$read' },
+        },
+      });
+      expect(getRoomUnreadInfo(makeRoom(['$read'], '$read', [], marker), true)).toBeUndefined();
+    }
+  );
+
   it.each(['io.mindroom.scheduled.run', 'm.room.encrypted'])(
     'does not add a New messages marker for a trailing %s silent audit after my message',
     (type) => {

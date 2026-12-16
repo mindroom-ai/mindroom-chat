@@ -41,13 +41,14 @@ import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
+import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
   room: Room;
   roomTimelineSet: EventTimelineSet;
   threadTimelineSet?: EventTimelineSet;
-  threadId?: string;
+  threadId: string;
   thread: Thread | null;
   threadInitialCacheHydrated: boolean;
   threadInitialSdkLoaded?: boolean;
@@ -75,6 +76,11 @@ type ThreadFallbackState = {
 
 const EMPTY_THREAD_EVENTS: MatrixEvent[] = [];
 const NO_IGNORED_USERS = new Set<string>();
+
+// SDK timelines can seed quiet references that look like missing-key messages.
+// Keep them out of ordinary rows; the separate audit projection still adds silent runs.
+const isThreadRowSideband = (event: MatrixEvent, room: Room | undefined) =>
+  isThreadLinkMarker(event) || isSilentScheduledEvent(event, room);
 
 const indexEvents = (events: MatrixEvent[], indexes = new Map<string, number>()) => {
   events.forEach((event, index) => {
@@ -126,7 +132,7 @@ const buildThreadEvents = ({
     threadInitialCacheHydrated || threadInitialSdkLoaded || isLocalEchoEventId(threadId);
 
   const addThreadEvent = (mEvent?: MatrixEvent | null, requireThreadMatch = true) => {
-    if (!mEvent || isSilentScheduledEvent(mEvent, room)) return;
+    if (!mEvent || isThreadRowSideband(mEvent, room)) return;
     const eventId = mEvent.getId();
     if (!eventId) return;
     if (requireThreadMatch && eventId !== threadId && !eventBelongsToThread(mEvent, threadId))
@@ -165,7 +171,7 @@ const buildThreadEvents = ({
       const roomId = mEvent.getRoomId();
       const owner =
         roomId && roomId !== room.roomId ? (room.client?.getRoom?.(roomId) ?? undefined) : room;
-      if (isSilentScheduledEvent(mEvent, owner)) continue;
+      if (isThreadRowSideband(mEvent, owner)) continue;
       const eventId = mEvent.getId();
       if (!eventId || ownIds.has(eventId) || prefixIds.has(eventId)) continue;
       prefixIds.add(eventId);
@@ -225,7 +231,7 @@ export const useThreadRenderState = ({
   forkPointIndex: number | undefined;
   threadInitialRenderMode: ThreadInitialRenderMode;
   setSupplementalThreadEvents: (expectedThreadId: string, events: MatrixEvent[]) => void;
-  resetThreadRenderState: (nextThreadId?: string) => void;
+  resetThreadRenderState: (nextThreadId: string) => void;
   /** The thread's rows as they show once nothing holds them, read now (no render needed). */
   getThreadRenderEvents: (expectedThreadId: string) => MatrixEvent[];
 } => {
@@ -362,7 +368,7 @@ export const useThreadRenderState = ({
     [openThreadIdRef, room]
   );
 
-  const resetThreadRenderState = useCallback((nextThreadId?: string) => {
+  const resetThreadRenderState = useCallback((nextThreadId: string) => {
     if (
       !fallbackThreadEventsRef.current.events.length &&
       !threadSupplementalRelationIdsRef.current.relationEventIds.size
@@ -383,8 +389,6 @@ export const useThreadRenderState = ({
   }, []);
 
   useEffect(() => {
-    if (!threadId) return undefined;
-
     const handleLocalEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (
       mEvent,
       eventRoom
@@ -406,12 +410,10 @@ export const useThreadRenderState = ({
     };
   }, [room, setSupplementalThreadEvents, threadId]);
 
-  const fallbackEvents = useMemo(() => {
-    if (!threadId || fallbackThreadEventsState.threadId !== threadId) {
-      return EMPTY_THREAD_EVENTS;
-    }
-    return fallbackThreadEventsState.events;
-  }, [fallbackThreadEventsState.events, fallbackThreadEventsState.threadId, threadId]);
+  const fallbackEvents =
+    fallbackThreadEventsState.threadId === threadId
+      ? fallbackThreadEventsState.events
+      : EMPTY_THREAD_EVENTS;
 
   const sdkEvents = useMemo(() => {
     void threadEventRefreshTick;
@@ -419,7 +421,7 @@ export const useThreadRenderState = ({
     return thread ? getThreadTimelineEvents(thread) : EMPTY_THREAD_EVENTS;
   }, [thread, threadEventRefreshTick, timelineRevision]);
   const loadedReplyCount = useMemo(
-    () => (threadId ? countLoadedThreadReplies(threadId, fallbackEvents, sdkEvents) : 0),
+    () => countLoadedThreadReplies(threadId, fallbackEvents, sdkEvents),
     [fallbackEvents, sdkEvents, threadId]
   );
   const sdkEventsRef = useLatestRef(sdkEvents);
@@ -458,7 +460,7 @@ export const useThreadRenderState = ({
     initialRenderMode: threadInitialRenderMode,
   } = useMemo(() => {
     void trustVersion;
-    if (!threadId || threadFirstPaintHeld) {
+    if (threadFirstPaintHeld) {
       return {
         events: EMPTY_THREAD_EVENTS,
         ownEvents: EMPTY_THREAD_EVENTS,
@@ -466,7 +468,7 @@ export const useThreadRenderState = ({
         forkPointIndex: undefined,
         prefixLength: 0,
         ownIndexMap: new Map<string, number>(),
-        initialRenderMode: threadFirstPaintHeld ? ('loading' as const) : ('live' as const),
+        initialRenderMode: 'loading' as const,
       };
     }
 
@@ -500,7 +502,7 @@ export const useThreadRenderState = ({
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
   const audits = useMemo(
     () =>
-      threadId && events.length > 0 && runs.length > 0
+      events.length > 0 && runs.length > 0
         ? projectThreadSilentRuns(events, runs, threadId, forkEnd, ignoredUsersSet, room)
         : undefined,
     [events, forkEnd, ignoredUsersSet, room, runs, threadId]
@@ -522,7 +524,7 @@ export const useThreadRenderState = ({
   const handleThreadNewReply = useCallback(
     (mEvent: MatrixEvent, inTimelineReplay?: boolean) => {
       // History replay already reached the render port in one synchronous Timeline batch.
-      if (!threadId || inTimelineReplay) return;
+      if (inTimelineReplay) return;
       setSupplementalThreadEvents(threadId, [mEvent]);
     },
     [setSupplementalThreadEvents, threadId]

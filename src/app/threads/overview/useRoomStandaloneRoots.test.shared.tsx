@@ -123,7 +123,6 @@ export const openThread = (room: Room, mx: MatrixClient, threadId: string, onBoo
     onBootstrap,
     debugTraceId: undefined,
     isMounted: () => true,
-    pinThreadToBottomOnOpen: vi.fn(),
     persistThreadEventCache: vi.fn(),
     setSupplementalThreadEvents: vi.fn(),
     shouldScrollToLatestOnOpen: false,

@@ -4,6 +4,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { isThreadIgnoredIn } from '../event-store/threads/threadIgnoreLookup';
 import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { onReceiptProofHydrated } from '../matrix/receiptReadTs';
 import { allInvitesAtom } from '../matrix/state/inviteList';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { useMinuteClock } from '../lib/hooks/useMinuteClock';
@@ -58,8 +59,10 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
       if (receiptThreadIds(receipt, userId)?.length !== 0) refreshReceipts();
     };
     mx.on(RoomEvent.Receipt, onReceipt);
+    const stopReceiptProof = onReceiptProofHydrated(mx, () => refreshReceipts());
     return () => {
       mx.removeListener(RoomEvent.Receipt, onReceipt);
+      stopReceiptProof();
     };
   }, [mx, userId]);
 

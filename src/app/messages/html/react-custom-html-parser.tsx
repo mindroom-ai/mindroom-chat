@@ -29,6 +29,7 @@ import * as taskListCss from '../../rich-text/TaskList.css';
 import * as disclosureCss from './RevealDetails.css';
 import { renderCustomHtmlElement } from './customHtmlRenderers';
 import { InlineImage } from './InlineImage';
+import { renderRoomMentions } from './roomMentions';
 import { MermaidBlock } from './MermaidBlock';
 import { renderTextWithMatrixMath } from '../../rich-text/matrixMath';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
@@ -157,10 +158,17 @@ export const renderTextWithLatex = (
     linkifyOpts?: LinkifyOpts;
     highlightRegex?: RegExp;
     keyPrefix?: string;
+    roomMention?: boolean;
   }
 ): ReactNode => {
   const shown = revealDirectionControls(text);
-  const render = () => renderTextWithMatrixMath(shown, { ...params, renderStyledText });
+  const { roomMention } = params;
+  const render = () =>
+    renderTextWithMatrixMath(shown, {
+      ...params,
+      renderStyledText,
+      renderProse: roomMention ? renderRoomMentions : undefined,
+    });
   // Only text with a dollar sign can hold math, which typesets once KaTeX has loaded.
   return shown.includes('$') ? <WithKatex render={render} /> : render();
 };
@@ -575,13 +583,16 @@ function Spoiler({ reason, children }: { reason?: string; children: ReactNode })
   };
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
     if (revealed || (event.key !== 'Enter' && event.key !== ' ')) return;
-    reveal(event);
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.click();
   };
   return (
     <span
       data-mx-spoiler={reason ?? ''}
       className={css.Spoiler({ active: revealed })}
       role={revealed ? undefined : 'button'}
+      data-message-disclosure-toggle={revealed ? undefined : ''}
       tabIndex={revealed ? undefined : 0}
       aria-pressed={!revealed}
       aria-label={revealed ? undefined : reason || t('sharedUi.imageContent.spoiler')}
@@ -692,11 +703,33 @@ const renderCustomElement = (
     renderCustomHtmlElement(name, attribs, children, options, domNode)
   );
 
+const skipHtmlSpace = (node: ChildNode | null, step: 'prev' | 'next'): ChildNode | null => {
+  while (node && isText(node) && /^[\t\n\f\r ]*$/.test(node.data)) node = node[step];
+  return node;
+};
+
+/** Mark a run of bare breaks at its first break, but leave inline hard breaks alone. */
+const isInterParagraphBreak = (node: Element, marked: WeakSet<ChildNode>): boolean => {
+  if (node.parent && isTag(node.parent)) return false;
+  const prev = skipHtmlSpace(node.prev, 'prev');
+  if (prev && isTag(prev) && prev.name === 'p') {
+    const breaks = [node];
+    let next = skipHtmlSpace(node.next, 'next');
+    while (next && isTag(next) && next.name === 'br') {
+      breaks.push(next);
+      next = skipHtmlSpace(next.next, 'next');
+    }
+    if (next && isTag(next) && next.name === 'p') breaks.forEach((br) => marked.add(br));
+  }
+  return marked.has(node);
+};
+
 export const getReactCustomHtmlParser = (
   mx: MatrixClient,
   roomId: string | undefined,
   params: ReactCustomHtmlParserParams
 ): HTMLReactParserOptions => {
+  const interParagraphBreaks = new WeakSet<ChildNode>();
   const baseOptions: HTMLReactParserOptions = {
     replace(
       this: (HTMLReactParserOptions & { childrenOptions?: HTMLReactParserOptions }) | undefined,
@@ -750,6 +783,10 @@ export const getReactCustomHtmlParser = (
       }
 
       switch (name) {
+        case 'br':
+          return isInterParagraphBreak(domNode, interParagraphBreaks) ? (
+            <br {...props} data-inter-paragraph-break="" />
+          ) : undefined;
         case 'p':
           return (
             <p {...props} className={classNames(css.Paragraph, css.MarginSpaced, props.className)}>

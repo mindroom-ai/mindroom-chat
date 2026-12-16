@@ -692,7 +692,6 @@ vi.mock('../../rich-text/CustomHtml.css', () => ({
 }));
 
 vi.mock('../RoomTimeline.css', () => ({
-  ExpandAllToggle: 'ExpandAllToggle',
   ForkDraftPrefixRow: 'ForkDraftPrefixRow',
   FloatingAction: 'FloatingAction',
   JumpToLatestButton: 'JumpToLatestButton',
@@ -700,6 +699,8 @@ vi.mock('../RoomTimeline.css', () => ({
   JumpToLatestLabel: 'JumpToLatestLabel',
   TimelineFloat: () => 'TimelineFloat',
   VirtualGeometry: 'VirtualGeometry',
+  ChronologicalRows: 'ChronologicalRows',
+  RoomDayDivider: 'RoomDayDivider',
 }));
 
 vi.mock('../TimelineMinimap.css', () => ({
@@ -733,6 +734,8 @@ vi.mock('../../matrix/room', async (importOriginal) => ({
   canEditEvent: () => false,
   decryptAllTimelineEvent: vi.fn(),
   getEditedEvent: (_eventId: string, event: { __editedEvent?: unknown }) => event.__editedEvent,
+  collectMessageEdits: (await importOriginal<typeof import('../../matrix/room')>())
+    .collectMessageEdits,
   getEditStreamFinishTs: (edit: { getTs: () => number }) => edit.getTs(),
   getEventReactions: (
     timelineSet?: {
@@ -848,8 +851,6 @@ vi.mock('../CollapsibleMessage', async () => {
   const ReactImport = await import('react');
 
   return {
-    // The real provider adds context, not a DOM parent for the rows.
-    CollapsibleMessageStateProvider: ({ children }: { children: React.ReactNode }) => children,
     CollapsibleMessage: ({
       children,
       collapseMode = 'default',
@@ -886,7 +887,8 @@ vi.mock('../../notifications/readReceipts', () => ({
   markThreadAsRead: vi.fn(),
 }));
 
-vi.mock('../../lib/dom', () => ({
+vi.mock('../../lib/dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/dom')>()),
   editableActiveElement: () => null,
   scrollToBottom: vi.fn(),
 }));
@@ -1033,20 +1035,6 @@ vi.mock('../../event-store/threads/threadUtils', async (importOriginal) => ({
         event.getId() !== event.threadRootId &&
         event.getType?.() !== 'com.mindroom.thread.tag'
     );
-  },
-  getLatestRenderableVisibleThreadReplyEvent: (
-    replyEvents: Array<{
-      getContent?: () => Record<string, unknown> | undefined;
-      getType?(): string | undefined;
-    }>
-  ) => {
-    for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
-      const body = replyEvents[i]!.getContent?.()?.body;
-      if (typeof body === 'string' && body.trim().length > 0) {
-        return replyEvents[i];
-      }
-    }
-    return undefined;
   },
   hasLoadedThreadReplyEvents: (
     thread:
@@ -1429,7 +1417,7 @@ const makeEvent = (
   const localTimestamp =
     typeof unsigned.age === 'number' ? Date.now() - unsigned.age : (opts.ts ?? 0);
   return {
-    event: { event_id: eventId, origin_server_ts: opts.ts ?? 0 },
+    event: { event_id: eventId, origin_server_ts: opts.ts ?? 0, content: opts.content },
     isThreadRoot: opts.isThreadRoot ?? false,
     threadRootId: opts.threadRootId,
     getAssociatedId: () => opts.associatedId,
@@ -2053,6 +2041,7 @@ export {
   flushAsyncWork,
   getClickableByText,
   getRenderedEventIds,
+  ignoredUsersMock,
   getThreadOpenSeedSnapshot,
   harnessSyncEngine,
   isMembershipChangedMock,

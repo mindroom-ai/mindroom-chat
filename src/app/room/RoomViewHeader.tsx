@@ -9,11 +9,9 @@ import {
   type ReactElement,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { FocusTrap } from 'focus-trap-react';
 import { useAtomValue, useStore } from 'jotai';
 import classNames from 'classnames';
-import type { Room } from 'matrix-js-sdk';
 import { Avatar, Badge, Box, Icons, Text, config, toRem } from 'folds';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
@@ -37,11 +35,10 @@ import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import { useSetting } from '../preferences/useSetting';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { settingsAtom } from '../preferences/settings';
-import { getCanonicalAliasOrRoomId, mxcUrlToHttp } from '../matrix/matrix';
+import { mxcUrlToHttp } from '../matrix/matrix';
 import { nameInitials } from '../lib/common';
 import { getDirectPartnerId } from '../matrix/room';
 import { useParentRooms } from '../matrix/state/subRooms';
-import { getDirectPath, getHomePath, getSpacePath } from '../routes/pathUtils';
 import { RoomPinMenu } from '../messages/pins/RoomPinMenu';
 import { subagentConversation, useRoomSubagentCounts } from '../messages/live/subagentRunStore';
 import { SubagentsIcon } from '../subagents/SubagentsIcon';
@@ -65,7 +62,7 @@ import type { PluginHeaderAction } from '../plugins/headerActions';
 import type { SidePanel } from '../plugins/sidePanels';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
-import type { RoomViewMode } from '../navigation/roomViewMode';
+import { roomThreadFilterBarHidden } from '../navigation/roomViewMode';
 import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { useRoomCommands, type RoomCommand } from '../navigation/roomCommands';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -75,7 +72,8 @@ import {
   type ThreadFilterState,
 } from '../event-store/threads/roomThreadOverviewModel';
 import { listedThreadFilterState } from '../event-store/timeline/roomTimelineViewState';
-import { RoomActionsMenu, useRoomActionDialog } from './RoomActionsMenu';
+import { RoomActionsMenu } from './RoomActionsMenu';
+import { useRoomActionDialog } from './useRoomActionDialog';
 import { sendCancelScheduledTask } from './roomScheduleActions';
 import { CompactViewIcon } from './CompactViewIcon';
 import {
@@ -91,7 +89,8 @@ import * as css from './RoomViewHeaderLayout.css';
 
 export type RoomViewHeaderProps = {
   hasMindroomAgents?: boolean;
-  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'>;
+  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'> &
+    Partial<Pick<ReturnType<typeof useRoomViewMode>, 'availableViewModes' | 'storedViewMode'>>;
   joinRequestCount?: number;
   /** The open thread, if any: the room's view switch does not apply inside a thread. */
   threadId?: string;
@@ -102,6 +101,8 @@ export type RoomViewHeaderProps = {
   openThreadId?: string;
   /** The room's thread filters: the filter button marks them while their bar is hidden. */
   threadFilterState?: ThreadFilterState;
+  /** Present while Find has temporarily shown the room's hidden filter bar. */
+  onDismissFilterBarReveal?: () => void;
   threadSections?: boolean;
   openPoll?: () => void;
   computerAvailable?: boolean;
@@ -189,36 +190,15 @@ const cornerDot = (marker: `data-${string}`, variant: 'Primary' | 'Success' = 'P
 const openedFromRow = (opener?: HTMLButtonElement) =>
   opener?.isConnected === true && !opener.hasAttribute('data-room-more-options');
 
-/** The room's list, which the room menu's Leave goes to once the room is left. */
-const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): string => {
-  if (spacePathId) return getSpacePath(spacePathId);
-  return isDirect ? getDirectPath() : getHomePath();
-};
-
-/**
- * The room's view and its Compact and Threads switch: Compact shows threads as cards, Threads the
- * room's roots with a chip for each thread. Classic stays a stored choice (or Jump to Time); from
- * it the switch goes to Compact.
- */
-const useViewSwitch = (
-  room: Room,
-  hasMindroomAgents: boolean | undefined,
-  viewOverride: RoomViewHeaderProps['viewOverride']
-) => {
-  const stored = useRoomViewMode(room.roomId, hasMindroomAgents);
-  const { availableViewModes } = stored;
-  const { viewMode, setViewMode } = viewOverride ?? stored;
-  const fullMode: RoomViewMode | undefined = availableViewModes.includes('threaded')
-    ? 'threaded'
-    : availableViewModes.find((mode) => mode !== 'compact');
-  if (!availableViewModes.includes('compact') || fullMode === undefined) {
-    return { viewMode, viewSwitch: undefined };
-  }
-  const compact = viewMode === 'compact';
-  return {
-    viewMode,
-    viewSwitch: { compact, toggle: () => setViewMode(compact ? fullMode : 'compact') },
-  };
+const useHeaderRoomView = (roomId: string, viewOverride: RoomViewHeaderProps['viewOverride']) => {
+  const supplied = viewOverride?.availableViewModes !== undefined;
+  const fallback = useRoomViewMode(roomId, {
+    viewOverride: supplied ? viewOverride.viewMode : undefined,
+  });
+  const availableViewModes = viewOverride?.availableViewModes ?? fallback.availableViewModes;
+  const storedViewMode = supplied ? viewOverride.storedViewMode : fallback.storedViewMode;
+  const { viewMode, setViewMode } = viewOverride ?? fallback;
+  return { viewMode, setViewMode, availableViewModes, storedViewMode };
 };
 
 /**
@@ -235,6 +215,7 @@ export function RoomViewHeader({
   threadId,
   openThreadId = threadId,
   threadFilterState,
+  onDismissFilterBarReveal,
   threadSections: grouped = false,
   openPoll,
   computerAvailable,
@@ -265,14 +246,19 @@ export function RoomViewHeader({
     fixedPluginSlots
   );
   const mx = useMatrixClient();
-  const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents, viewOverride);
-  const [filterBarHidden, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
-  const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
-  const hasFilterBar =
-    !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));
-  const defaults = createDefaultRoomThreadFilterState(
-    viewMode === 'compact' ? 'compact' : 'threads'
+  const { viewMode, setViewMode, availableViewModes, storedViewMode } = useHeaderRoomView(
+    room.roomId,
+    viewOverride
   );
+  const compact = viewMode === 'compact';
+  const canSwitchView = !threadId && availableViewModes.includes('compact');
+  const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
+  const savedHidden = roomThreadFilterBarHidden(viewMode, hideFilterBar);
+  const dismissReveal = savedHidden ? onDismissFilterBarReveal : undefined;
+  const filterBarHidden = savedHidden && !dismissReveal;
+  const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
+  const hasFilterBar = !threadId && (compact || (viewMode === 'threaded' && !!hasMindroomAgents));
+  const defaults = createDefaultRoomThreadFilterState(compact ? 'compact' : 'threads');
   const hiddenFiltersActive =
     hasFilterBar &&
     filterBarHidden &&
@@ -281,7 +267,6 @@ export function RoomViewHeader({
       listedThreadFilterState(threadFilterState, grouped),
       listedThreadFilterState(defaults, grouped)
     );
-  const navigate = useNavigate();
   const { navigateRoomThread } = useRoomNavigate();
   const pinnedCount = useRoomPinnedEvents(room).length;
   const authenticatedMedia = useMediaAuthentication();
@@ -292,15 +277,12 @@ export function RoomViewHeader({
   const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
   const canManageSchedules = Boolean(hasMindroomAgents && canSendMessages && !tombstone);
 
-  // Spaces and direct chats are addressed like their links: by canonical alias when there is one.
   const space = useSpaceOptionally();
-  const spacePathId = space ? getCanonicalAliasOrRoomId(mx, space.roomId) : undefined;
   const direct = useIsDirectRoom();
   // A sub-room of a chat room the client has (useParentRooms: listed by it and, once joined,
   // naming it back as parent), also while the room list shows it on its own because that room is
   // hidden: the header describes the room, not where a list puts it.
   const subRoom = useParentRooms(room).length > 0;
-  const sectionPath = sectionPathOf(spacePathId, direct);
   // Not while a side panel in the conversation's place hides this header: its Members shortcut
   // waits.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
@@ -485,16 +467,28 @@ export function RoomViewHeader({
       ? t('roomTriggers.openActiveLabel', { total: activeTriggerCount })
       : t('roomTriggers.openOffLabel', { total: triggerCount });
   const listed: (RoomHeaderEntry | false | undefined)[] = [
-    viewSwitch &&
-      !threadId && {
-        id: 'viewSwitch',
-        label: t('mindroomUi.threads.mindroomRoomViewHeader.compactView'),
-        icon: CompactViewIcon,
-        placement: 'auto',
-        pressed: viewSwitch.compact,
-        active: viewSwitch.compact,
-        run: viewSwitch.toggle,
-        marker: 'data-room-view-switch',
+    // Classic is a stored choice or reached through Jump to Time.
+    canSwitchView && {
+      id: 'viewSwitch',
+      label: t('mindroomUi.threads.mindroomRoomViewHeader.compactView'),
+      icon: CompactViewIcon,
+      placement: 'auto',
+      pressed: compact,
+      active: compact,
+      run: () => setViewMode(compact ? 'threaded' : 'compact'),
+      marker: 'data-room-view-switch',
+    },
+    canSwitchView &&
+      storedViewMode !== undefined && {
+        id: 'resetView',
+        label: t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault'),
+        icon: Icons.Reload,
+        placement: 'menu',
+        marker: 'data-use-room-default',
+        run: (opener) => {
+          setViewMode(undefined);
+          if (opener) restoreFocusAfterDismiss(opener);
+        },
       },
     hasFilterBar && {
       id: 'filterBar',
@@ -505,7 +499,7 @@ export function RoomViewHeader({
       placement: 'auto',
       // Not tinted: the bar itself shows whether it is on; the dot marks hidden filters.
       pressed: !filterBarHidden,
-      run: () => setFilterBarHidden(!filterBarHidden),
+      run: dismissReveal ?? (() => setFilterBarHidden(!filterBarHidden)),
       badge: hiddenFiltersActive && cornerDot('data-hidden-filters-dot'),
       marker: 'data-thread-filter-bar-toggle',
     },
@@ -869,7 +863,6 @@ export function RoomViewHeader({
               submenuSide="Left"
               close={menu.close}
               showDialog={showDialog}
-              onLeft={() => void navigate(sectionPath)}
               roomEntries={roomEntries}
             />
           </FocusTrap>

@@ -1,3 +1,4 @@
+import { ManualExpansionStateContext } from '../../messages/manualExpansionState';
 import React from 'react';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,7 @@ import {
   createControlledRoomTimelineHarness,
   flushAsyncWork,
   getClickableByText,
+  messageContentMock,
   getRenderedEventIds,
   isScrollNearBottomMock,
   isTimelineAtLiveEndMock,
@@ -491,6 +493,17 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     ]) as unknown as typeof scroll.el.querySelectorAll;
 
     const threadReturnPlaceRef: { current: RoomRowsPlace | undefined } = { current: undefined };
+    function ExpansionProbe() {
+      return React.createElement('span', {
+        'data-testid': 'expansion-probe',
+        expansionMap: React.useContext(ManualExpansionStateContext),
+      });
+    }
+    messageContentMock.render = (id) => id === '$plain' && React.createElement(ExpansionProbe);
+    const readExpansionMap = () =>
+      renderer!.root.findByProps({ 'data-testid': 'expansion-probe' }).props.expansionMap as
+        Map<string, boolean> | undefined;
+
     const viewModeControl: ViewModeControl = {};
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
@@ -511,22 +524,9 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     // Initial mount with unread info opens at the unread marker (align: 'start'), not pinned to latest (align: 'end').
     expect(hasAlignPin('end')).toBe(false);
 
-    // Toggle Expand All on and record a per-message manual override.
-    const findExpansionProvider = () =>
-      renderer!.root.find(
-        (node) =>
-          typeof node.props.expandAllInit === 'boolean' &&
-          node.props.manualExpansionState instanceof Map
-      );
-    expect(findExpansionProvider().props.expandAllInit).toBe(false);
-    await act(async () => {
-      getClickableByText(renderer!, '[+all]').props.onClick({ preventDefault: vi.fn() });
-      await flushAsyncWork();
-    });
-    const beforeSwitchProvider = findExpansionProvider();
-    expect(beforeSwitchProvider.props.expandAllInit).toBe(true);
-    const manualMap = beforeSwitchProvider.props.manualExpansionState as Map<string, boolean>;
-    manualMap.set('$plain', false);
+    const manualMap = readExpansionMap();
+    expect(manualMap).toBeDefined();
+    manualMap!.set('$plain', true);
 
     // Switch Threads (scrolled up) -> Compact.
     await act(async () => {
@@ -540,7 +540,7 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     scrollToItemMock.mockClear();
 
     // Switch Compact -> Threads: must pin to latest (even with unread!), never jump back to $root,
-    // and preserve both expandAll and the manual per-message expansion choice.
+    // and preserve the manual per-message expansion choice.
     await act(async () => {
       viewModeControl.setViewMode!('threaded');
       await flushAsyncWork();
@@ -548,12 +548,8 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     expect(threadReturnPlaceRef.current).toBeUndefined();
     expect(scrollToItemMock).not.toHaveBeenCalled();
     expect(hasAlignPin('end')).toBe(true);
-    const afterSwitchProvider = findExpansionProvider();
-    expect(afterSwitchProvider.props.expandAllInit).toBe(true);
-    expect(afterSwitchProvider.props.manualExpansionState).toBe(manualMap);
-    expect(
-      (afterSwitchProvider.props.manualExpansionState as Map<string, boolean>).get('$plain')
-    ).toBe(false);
+    expect(readExpansionMap()).toBe(manualMap);
+    expect(readExpansionMap()?.get('$plain')).toBe(true);
 
     // Real RoomSurface unmount (e.g. opening a thread while scrolled up) still saves return place.
     await act(async () => {

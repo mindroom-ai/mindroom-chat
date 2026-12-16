@@ -45,34 +45,6 @@ export const UnreadSlot = style({
   },
 });
 
-/** Quiet unread dot for Home space sections (>= 3:1 contrast across all 23 palettes). */
-export const QuietUnreadDot = style({
-  display: 'block',
-  width: toRem(5),
-  height: toRem(5),
-  borderRadius: config.radii.Pill,
-  backgroundColor: 'color-mix(in srgb, currentColor 72%, transparent)',
-  '@media': {
-    '(forced-colors: active)': {
-      border: '2px solid CanvasText',
-    },
-  },
-});
-
-/** Clean accent dot for Home space sections with mentions or highlights (no outer ring). */
-export const QuietHighlightDot = style({
-  display: 'block',
-  width: toRem(6),
-  height: toRem(6),
-  borderRadius: config.radii.Pill,
-  backgroundColor: color.Primary.Main,
-  '@media': {
-    '(forced-colors: active)': {
-      border: '2px solid Highlight',
-    },
-  },
-});
-
 /**
  * Collapsible heading button: uses full row width at rest, reserves inline-end space when hover
  * overlay actions appear (or empty `+` is shown), and caps coarse-pointer vertical hit expansion

@@ -333,6 +333,28 @@ describe('native poll row estimation', () => {
 });
 
 describe('formatted HTML body estimation', () => {
+  it('omits extra blank lines only for top-level paragraph breaks in open threads', () => {
+    const thread = { ...FINE, compactRhythm: true };
+    const paragraphs = ev({ content: html('<p>one</p>\n<p>two</p>') });
+    const breaks = ev({ content: html('<p>one</p><br>\n<br/><br><p>two</p>') });
+    const roomHeight = continuedH(paragraphs) + 2 * 22;
+
+    // The same event must be priced correctly when moving from room to thread and back.
+    expect(continuedH(breaks)).toBe(roomHeight);
+    expect(continuedH(breaks, thread)).toBe(continuedH(paragraphs, thread));
+    expect(continuedH(breaks)).toBe(roomHeight);
+    expect(continuedH(breaks, { ...FINE, chronologicalRoom: true })).toBe(roomHeight - 4);
+
+    const withAttributes = ev({ content: html('<p>one</p><br><br><br class="x"><p>two</p>') });
+    expect(continuedH(withAttributes)).toBe(roomHeight - 22);
+    expect(continuedH(withAttributes, thread)).toBe(continuedH(paragraphs, thread));
+
+    const inline = ev({ content: html('<p>one<br><br>two</p>') });
+    expect(continuedH(inline, thread)).toBe(4 + 3 * 22);
+    const nested = ev({ content: html('<blockquote><p>one</p><br><br><p>two</p></blockquote>') });
+    expect(continuedH(nested, thread)).toBe(continuedH(nested) - 4);
+  });
+
   it('falls back to plain body for empty HTML and prices inline HTML from visible text (not URLs)', () => {
     expect(continuedH(agentEv('$plain', text('plain')))).toBe(8 + 22);
     expect(continuedH(agentEv('$empty-html', html('   ', 'plain')))).toBe(8 + 22);
@@ -395,7 +417,53 @@ describe('formatted HTML body estimation', () => {
 });
 
 describe('message row estimation', () => {
-  it('handles plain text, edits, reactions, human 9-line fold vs full agent replies, and media', () => {
+  it.each([
+    [7, 154],
+    [8, 176],
+    [9, 176],
+  ] as const)(
+    'estimates a %i-line human message in both room and thread history',
+    (lines, bodyPx) => {
+      const message = ev({ content: text(seq(lines, (i) => `line ${i + 1}`)) });
+      // The body is capped by 11em at the default 16px font. The toggle overlays it.
+      expect(roomH(message, sameGroupAbove(message))).toBe(8 + bodyPx);
+      expect(continuedH(message)).toBe(8 + bodyPx);
+    }
+  );
+
+  it.each([8, 9])('prices %i saturated lines at the current fold, even on cache hits', (lines) => {
+    const message = ev({ content: text(seq(lines, (i) => `line ${i + 1}`)) });
+    for (const foldedBodyPx of [176, 220, 132, 176]) {
+      const layout = { ...FINE, foldedBodyPx };
+      expect(continuedH(message, layout)).toBe(8 + foldedBodyPx);
+    }
+  });
+
+  it('does not enlarge unsaturated text or agent replies with the fold', () => {
+    const layout = { ...FINE, foldedBodyPx: 220 };
+    expect(continuedH(ev({ content: text(seq(7, () => 'line')) }), layout)).toBe(8 + 154);
+    expect(continuedH(agentEv('$long', text(seq(12, () => 'line'))), layout)).toBe(8 + 264);
+  });
+
+  it('prices only the closed canvas receipt, but prices an edited body that no longer validates', () => {
+    const above = ev({ id: '$canvas', ts: BASE_TS - 1_000 });
+    const content = buildCanvasResponseContent(
+      { eventId: '$canvas', revisionEventId: '$canvas', agentUserId: AGENT, agentName: 'Guide' },
+      { data: { answer: 'line '.repeat(200) }, label: 'Saved' }
+    );
+    const message = ev({ content });
+    const full = { manualExpanded: true, wrapChars: 38 };
+    expect(roomH(message, above, full)).toBe(8 + 22);
+    expect(roomH(message, above)).toBe(8 + 22);
+
+    const body = seq(12, (i) => `ordinary line ${i + 1}`);
+    message.makeReplaced(
+      editEv('$edit', '$e', { ...content, body, format: undefined, formatted_body: undefined })
+    );
+    expect(roomH(message, above, full)).toBe(8 + 12 * 22);
+  });
+
+  it('handles plain text, edits, reactions, folded human vs full agent replies, and media', () => {
     const short = ev({ id: '$short', content: text('hello') });
     expect(continuedH(short)).toBe(8 + 22);
     expect(threadH(short, undefined, { compact: true })).toBe(6 + 22);
@@ -405,16 +473,16 @@ describe('message row estimation', () => {
     expect(threadH(editEv('$ed', '$e', text('a')))).toBe(0);
     expect(threadH(rx('$rx', '$e', '👍'))).toBe(0);
 
-    expect(continuedH(ev({ id: '$long-human', content: text('x'.repeat(2000)) }))).toBe(8 + 9 * 22);
+    expect(continuedH(ev({ id: '$long-human', content: text('x'.repeat(2000)) }))).toBe(8 + 176);
     const twenty = seq(20, (i) => `line ${i + 1}`);
-    expect(continuedH(ev({ content: text(twenty) }))).toBe(8 + 9 * 22);
+    expect(continuedH(ev({ content: text(twenty) }))).toBe(8 + 176);
     expect(continuedH(agentEv('$a20', text(twenty)))).toBe(8 + 20 * 22);
     const foreignAgent = ev({
       id: '$foreign-agent',
       sender: '@mindroom_dev:elsewhere.org',
       content: text(twenty),
     });
-    expect(continuedH(foreignAgent)).toBe(8 + 9 * 22);
+    expect(continuedH(foreignAgent)).toBe(8 + 176);
 
     const sixtyFive = seq(65, (i) => `Step ${i + 1}: verify Service X`);
     expect(continuedH(agentEv('$a65', text(sixtyFive)))).toBe(8 + 65 * 22);
@@ -461,16 +529,18 @@ describe('message row estimation', () => {
     expect(continuedH(agentEv('$a60', sixty))).toBe(8 + 60 * 22);
 
     const longCode = html(`<pre><code>${seq(30, (n) => `line ${n}`)}</code></pre>`);
-    expect(continuedH(ev({ content: longCode }))).toBe(8 + 9 * 22);
+    expect(continuedH(ev({ content: longCode }))).toBe(8 + 176);
     expect(continuedH(agentEv('$ac', longCode))).toBe(8 + 36 + 270);
 
     const img = ev({ content: { msgtype: 'm.image', body: 'a.png', info: { w: 800, h: 400 } } });
+    const thumbnail = { msgtype: 'm.image', info: { w: 20, h: 20 } };
     const thumb = ev({
       id: '$t',
-      content: { msgtype: 'm.image', body: '1\n2\n3\n4\n5\n6', info: { w: 20, h: 20 } },
+      content: { ...thumbnail, body: '1\n2\n3\n4\n5\n6' },
     });
     expect(continuedH(img)).toBe(8 + 200);
     expect(continuedH(thumb)).toBe(8 + 6 * 22);
+    expect(continuedH(ev({ content: { ...thumbnail, body: twenty } }))).toBe(8 + 9 * 22);
   });
 
   it.each([
@@ -547,7 +617,7 @@ describe('message row estimation', () => {
     ).toBe(8 + 28 + 22 + 60);
   });
 
-  it('folds finished work even with showToolCalls and opens pre-tool checklist only on expandAll', () => {
+  it('folds finished work even when tool calls are shown', () => {
     const checklist = seq(
       40,
       (i) => `<li>Check ${i + 1}: verify Service X shard ${i + 1}</li>`,
@@ -569,9 +639,6 @@ describe('message row estimation', () => {
       8 + 28 + 22 + 38
     );
     expect(threadH(reply, undefined, SHOW_TOOLS)).toBe(8 + 28 + 22 + 38);
-    expect(threadH(reply, undefined, { compact: false, expandAll: true })).toBeGreaterThan(
-      8 + 40 * 22 + 38
-    );
   });
 
   it('prices Reasoning, standalone ToolCallsFold cog, and consecutive vs separated visible tool runs', () => {
@@ -749,7 +816,7 @@ describe('row estimate reuse and edit awareness', () => {
 
     const twelve = seq(12, (i) => `line ${i + 1}`);
     reply.makeReplaced(editEv('$edit', '$e', text(twelve)));
-    expect(continuedH(reply)).toBe(8 + 9 * 22);
+    expect(continuedH(reply)).toBe(8 + 176);
 
     reply.getContent()[THREAD_SUMMARY_METADATA_KEY] = true;
     expect(continuedH(reply)).toBe(8 + 12 * 22);
@@ -840,11 +907,14 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
     );
     expect(threadH(agentShort, first, FINE)).toBe(94);
     expect(threadH(agentShort, first, COARSE)).toBe(114);
+    expect(threadH(agentShort, first, { ...COARSE, compactRhythm: true })).toBe(102);
 
     const nextDay = ev({ id: '$next-day', ts: BASE_TS + 24 * 60 * MIN });
     expect(threadH(nextDay, first, COARSE)).toBe(90 + 34);
+    expect(threadH(nextDay, first, { ...COARSE, compactRhythm: true })).toBe(78 + 34);
     expect(threadH(nextDay, first, { compact: true, coarsePointer: true })).toBe(6 + 22 + 34);
     expect(roomH(nextDay, first)).toBe(68 + 34);
+    expect(roomH(first, undefined, { chronologicalRoom: true })).toBe(60);
     expect(roomH(first, undefined, { threadBadge: true })).toBe(68 + 31);
   });
 
@@ -1068,10 +1138,10 @@ describe('cached URL preview estimates', () => {
       const message = ev({ content: sidecar });
       const warm = { ...opts, longTextCacheOwner };
       const expandedPx = 8 + Math.min(lines * 22 + 258, 240 * 22);
-      expect(continuedH(message, warm)).toBe(8 + 9 * 22);
-      expect(continuedH(message, { ...warm, expandAll: true })).toBe(expandedPx);
+      expect(continuedH(message, warm)).toBe(8 + 176);
+      expect(continuedH(message, { ...warm, manualExpanded: true })).toBe(expandedPx);
       expect(continuedH(agentEv('$sidecar', sidecar), warm)).toBe(expandedPx);
-      expect(continuedH(ev({ content: hydrated }), opts)).toBe(8 + 9 * 22 + 258);
+      expect(continuedH(ev({ content: hydrated }), opts)).toBe(8 + 176 + 258);
       expect(continuedH(agentEv('$ordinary', hydrated), opts)).toBe(8 + lines * 22 + 258);
     }
   );
@@ -1110,7 +1180,7 @@ describe('cached URL preview estimates', () => {
     const { cache, opts } = setup();
     await cache(guide, banner);
     const folded = ev({ content: text(`${guide}\n${seq(20, (i) => `line ${i + 1}`)}`) });
-    expect(continuedH(folded, opts)).toBe(8 + 9 * 22 + 258);
+    expect(continuedH(folded, opts)).toBe(8 + 176 + 258);
     const streaming = agentEv(
       '$streaming',
       text(guide, { 'io.mindroom.stream_status': 'streaming' })

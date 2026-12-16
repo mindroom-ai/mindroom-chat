@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "Linked threads",
+    "count": "Linked threads ({{count}})",
+    "choose": "Link a thread…",
+    "link": "Link thread",
+    "unlink": "Unlink thread",
+    "untitled": "Untitled thread",
+    "paste": "Or paste a thread link",
+    "invalid": "Choose a different thread in a room you can use.",
+    "failed": "Could not complete the action. Try again."
+  },
+  "options": {
+    "themeName": {
+      "custom": "Custom"
+    }
+  },
   "threadFilter": {
     "layout": "Thread layout",
     "list": "List",
@@ -229,7 +245,8 @@
       "close": "Close",
       "previous": "Previous image",
       "next": "Next image",
-      "wheelZoomHint": "{{key}} + scroll to zoom"
+      "controls": "Image controls",
+      "fit": "Fit image"
     },
     "inviteUserPrompt": {
       "invited": "Invited {{user}}.",
@@ -338,7 +355,12 @@
     "leaveRoomPrompt": {
       "close": "Close",
       "forget": "Forget this room",
-      "forgetDescription": "Also remove it from your account, history included. You can join again later if the room lets you."
+      "forgetDescription": "Remove this room and its history from your account. This does not erase messages for anyone else.",
+      "personalDescription": "Leave this room for your account only. Other members stay in the room.",
+      "listingRemains": "If the room is listed under another room, that listing stays in place.",
+      "leaveAndForget": "Leave and forget",
+      "partialFailure": "You left the room, but it was not forgotten.",
+      "retryForget": "Retry forget"
     },
     "memberFilters": {
       "label": "Show members"
@@ -353,7 +375,11 @@
     },
     "roomCard": {
       "forget": "Forget Room",
-      "banned": "You are banned from this room."
+      "banned": "You are banned from this room.",
+      "unavailableTitle": "Room unavailable",
+      "unavailableDescription": "This room may be private, may no longer exist, or its information could not be loaded. You can try again or go back.",
+      "unnamedRoom": "Room",
+      "forgetFailed": "Could not forget this room. You can try again."
     },
     "userRoomProfile": {
       "editProfile": "Edit Profile"
@@ -603,6 +629,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Workspace theme",
+        "conversations": "Conversations",
+        "applyThemeToConversations": "Apply theme to conversations",
+        "applyThemeDescription": "Use the workspace palette throughout the app, including conversations.",
+        "conversationAppearance": "Conversation appearance"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Personal Pack",
@@ -631,6 +664,7 @@
       },
       "sidebar": {
         "title": "Sidebar",
+        "tabUnavailable": "Currently unavailable.",
         "navigation": "Navigation",
         "direct": "Show Direct Messages in the sidebar",
         "directDescription": "Direct messages in their own rail tab. When hidden, open them from Home or the ⋮ menu in Home.",
@@ -1050,7 +1084,10 @@
       "newSubRoom": "New Sub-room",
       "description": "Members of {{name}} can join it, and the agents in {{name}} join it on their own.",
       "noPermission": "You can't change the rooms listed under {{name}}",
-      "takeOff": "Remove from {{name}}"
+      "takeOff": "Remove from {{name}}",
+      "removeDescription": "This removes the listing for everyone. The room is not deleted, and people stay in it. Agents that joined automatically may leave.",
+      "removeFailed": "Could not remove the listing. You can try again.",
+      "removeListing": "Remove"
     },
     "quickCapture": {
       "title": "Quick Capture",
@@ -1833,6 +1870,16 @@
       "messageReactionActions": {
         "reactionFailed": "Couldn't change your reaction. Try again."
       },
+      "historicalActivity": "Historical activity",
+      "pinHistory": {
+        "pinnedBy": "{{name}} pinned a message",
+        "pinned": "A message was pinned",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Message from {{author}}",
+        "loading": "Loading message…",
+        "unavailable": "Message unavailable",
+        "pinListUpdated": "Pinned messages updated"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Jump to message from {{name}}"
       },
@@ -2044,6 +2091,7 @@
         "profileChanges_other": "{{count}} profile changes"
       },
       "questionCard": {
+        "recommended": "Recommended",
         "title": "Question",
         "waiting": "Waiting for you",
         "answered": "Answered",
@@ -2224,6 +2272,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Compact view",
+        "useRoomDefault": "Use room default",
         "threadFiltersActive": "Thread filters (active)",
         "mindroomSettings": "MindRoom Settings"
       },
@@ -2248,8 +2297,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> removed the topic"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Expand all long messages",
-        "collapseAllLong": "Collapse all long messages",
         "showFullMessage": "Show full message"
       },
       "compactRoomEmptyState": {
@@ -2297,6 +2344,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Resumed",
+      "jobAge": "Job age",
+      "turnElapsed": "This turn",
+      "previousModel": "Model seen earlier: {{model}}",
+      "requestedModel": "Originally requested model: {{model}}",
       "serviceRunning": "Service running",
       "serviceRunningFor": "Service running: {{tool}}",
       "serviceCount_one": "{{count}} service",
@@ -2558,6 +2610,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Use room model",
+        "currentChoiceUnknown": "This thread’s current model is not known yet.",
         "effort": "Effort",
         "effortFor": "Effort for {{model}}",
         "effortLevel": "Effort: {{level}}",
@@ -2619,6 +2673,33 @@
         "kept": "Your draft was kept as it is. Copy the request to add it yourself.",
         "copied": "Request copied. Paste it into your draft."
       }
+    },
+    "personalCodex": {
+      "title": "My Codex accounts",
+      "organizationUsage": "Organization usage",
+      "description": "MindRoom activity tagged to each connection, over a rolling seven days. API-price estimates are not bills. Quota readings update with Codex use and can include other apps.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Refresh my Codex accounts",
+      "loading": "Checking your Codex accounts…",
+      "pending": "The activity report is still being prepared. Quota can appear first. You can refresh again.",
+      "unavailable": "The personal report is unavailable on this server.",
+      "empty": "No personal Codex connections were reported.",
+      "defaultConnection": "Default connection",
+      "notReported": "Not reported",
+      "apiEstimate": "API estimate: {{cost}}",
+      "partial": "Partial data",
+      "asOf": "Activity as of {{time}} UTC",
+      "observed": "Quota observed {{time}} UTC",
+      "expired": "A quota window has expired. Waiting for a new reading.",
+      "details": "Activity and quota details",
+      "daily": "Daily activity (UTC)",
+      "history": "Quota readings (UTC)",
+      "primary": "Primary window",
+      "secondary": "Secondary window",
+      "used": "{{percent}} used",
+      "pace": "At the recent pace, about {{percent}} could be used by reset.",
+      "paceExhausted": "At the recent pace, quota could run out before reset."
     },
     "usage": {
       "title": "Usage & Limits",
@@ -2758,6 +2839,7 @@
       "settingDescription": "Hold Send to choose for one message."
     },
     "replyInThread": "Reply in thread…",
+    "newThread": "New thread…",
     "newThreadIn": "New thread in {{room}}…",
     "newThreadWith": "New thread with {{name}}…",
     "aiEdit": {
@@ -2898,6 +2980,7 @@
   "shortcuts": {
     "help": {
       "title": "Keyboard shortcuts",
+      "search": "Search shortcuts",
       "close": "Close",
       "hintsSwitch": "Show shortcut hints while holding {{key}}"
     },
@@ -2938,6 +3021,7 @@
       "nextThread": "Focus the next thread",
       "openThread": "Go to the threads, then open the focused one",
       "openThreadBeside": "Open the focused thread in a second column",
+      "answerRecommendedQuestion": "Choose the recommended answer",
       "leaveThread": "Leave the open thread, then the threads",
       "resolveThread": "Resolve or reopen the open or focused thread",
       "undoResolve": "Undo thread resolve",
@@ -2983,6 +3067,10 @@
     "close": "Close thread",
     "resizeSecond": "Resize second thread",
     "second": "Second thread",
+    "keepOnSide": "Keep on the side",
+    "swapSides": "Swap sides",
+    "expandSide": "Expand",
+    "restoreSide": "Open side thread: {{name}}",
     "dropSecond": "Drop to open in second column",
     "newUnknown": "New",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3371,7 +3459,6 @@
     "collapseColumn": "Collapse {{section}} ({{count}})",
     "expandColumn": "Expand {{section}} ({{count}})",
     "foldColumn": "Fold",
-    "showMoreInColumn": "Show {{count}} more",
     "live": {
       "title": "Live threads",
       "resize": "Resize Live threads",

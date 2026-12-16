@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { buildLoginPath } from '../env';
-import { matrixFetch } from '../helpers/matrix';
+import { matrixFetch, sendStateEvent } from '../helpers/matrix';
 import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -19,14 +19,25 @@ const SHOTS = process.env.SIDEBAR_SHOTS;
 type Account = { username: string; roomId: string };
 
 /** A new account with two rooms; the first one is the one the spec opens. */
-const setUp = async (name: string): Promise<Account> => {
+const setUp = async (name: string, withSubRoom = false): Promise<Account> => {
   const username = `sidebar_${name}_${Date.now().toString(36)}`;
   const session = await matrixFetch<{ access_token: string }>(HOMESERVER, '/register', {
     method: 'POST',
     body: JSON.stringify({ username, password: PASSWORD, auth: { type: 'm.login.dummy' } }),
   });
   const roomId = await createRoom(HOMESERVER, session.access_token, { name: 'Agent canvas' });
-  await createRoom(HOMESERVER, session.access_token, { name: 'Launch plans' });
+  const parent = await createRoom(HOMESERVER, session.access_token, { name: 'Launch plans' });
+  if (withSubRoom) {
+    const child = await createRoom(HOMESERVER, session.access_token, { name: 'Milestones' });
+    const state = sendStateEvent.bind(null, HOMESERVER, session.access_token);
+    const via = [new URL(HOMESERVER).host];
+    await state(parent, 'm.space.child', child, { via });
+    await state(child, 'm.space.parent', parent, { via, canonical: true });
+    await state(child, 'm.room.join_rules', '', {
+      join_rule: 'restricted',
+      allow: [{ type: 'm.room_membership', room_id: parent }],
+    });
+  }
   return { username, roomId };
 };
 
@@ -227,6 +238,59 @@ for (const direction of ['ltr', 'rtl'] as const) {
       }
     });
 
+    test('room branches align with siblings and keep a trailing toggle', async ({ page }) => {
+      test.slow();
+      await openRoom(page, await setUp(`branch_${direction}`, true));
+      const row = roomRow(page, 'Launch plans');
+      const parent = row.getByRole('link');
+      const peer = roomRow(page, 'Agent canvas').getByText('Agent canvas', { exact: true });
+      const child = pageNav(page).getByRole('link', { name: 'Milestones', exact: true });
+      const toggle = row.locator(':scope > a + [data-shown] + button[aria-expanded]');
+      await expect(child).toBeVisible();
+      const start = direction === 'ltr' ? 'left' : 'right';
+      const parentStart = (await box(parent.getByText('Launch plans')))[start];
+      expect(parentStart).toBeCloseTo((await box(peer))[start], 0);
+      expect((await box(child.getByText('Milestones')))[start]).toBeCloseTo(
+        parentStart + (direction === 'ltr' ? 10 : -10),
+        0
+      );
+
+      const rest = await box(toggle);
+      expect(rest.height).toBe(32);
+      const options = row.locator('[data-shown] button');
+      await row.hover();
+      await options.hover();
+      expect(await box(toggle)).toEqual(rest);
+      const trigger = await box(options);
+      expect(direction === 'ltr' ? trigger.right : -trigger.left).toBeLessThanOrEqual(
+        direction === 'ltr' ? rest.left : -rest.right
+      );
+      await parent.focus();
+      await page.keyboard.press('Tab');
+      await expect(options).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(toggle).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(child).toBeHidden();
+      await expect(parent).not.toHaveAttribute('aria-current', 'page');
+
+      await options.click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      const panel = await box(menu);
+      const disclosure = await box(toggle);
+      expect(
+        direction === 'ltr' ? panel.left - disclosure.right : disclosure.left - panel.right,
+        'the open options menu clears the toggle'
+      ).toBeGreaterThanOrEqual(0);
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+
+      await parent.click();
+      await expect(parent).toHaveAttribute('aria-current', 'page');
+    });
+
     test('row options fade and slide in on hover and leave the same way', async ({ page }) => {
       test.slow();
       await openRoom(page, await setUp(`options_${direction}`));
@@ -292,7 +356,7 @@ for (const direction of ['ltr', 'rtl'] as const) {
 
       // An open menu keeps it shown after the pointer and focus leave.
       await button.click();
-      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await expect(button).toHaveAttribute('aria-expanded', 'true');
       await page.mouse.move(900, 450);
       await settle(page);
       await expect(options).toHaveAttribute('data-shown', 'true');

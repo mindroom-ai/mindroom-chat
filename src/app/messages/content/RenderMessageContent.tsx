@@ -95,7 +95,7 @@ type RenderMessageContentProps = BodyOptions & {
   /** Sent time, which link previews are requested for. */
   ts: number;
   edited?: boolean;
-  workflowCardUpdatedAt?: number;
+  contentRevisionTs?: number;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */
@@ -104,6 +104,8 @@ type RenderMessageContentProps = BodyOptions & {
   autoPreview?: boolean;
   /** A member of a complete attachment send has no individual message menu. */
   groupedAttachment?: boolean;
+  /** Ordinary files in a run already have a shared surface. */
+  withinFileGroup?: boolean;
   attachmentEdit?: MatrixEvent;
   /** Present for a cropped album tile; nonzero only on the last visible tile. */
   albumMore?: number;
@@ -115,6 +117,8 @@ type RenderMessageContentProps = BodyOptions & {
   outlineAttachment?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
+  /** A timeline row can route the recommended-answer shortcut. */
+  recommendationShortcut?: boolean;
   /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
   passive?: boolean;
   passiveApprovals?: ToolCallMessage['passiveApprovals'];
@@ -150,11 +154,12 @@ function CoreMessageContent({
   displayName,
   ts,
   edited,
-  workflowCardUpdatedAt,
+  contentRevisionTs,
   content,
   mediaAutoLoad,
   autoPreview,
   groupedAttachment,
+  withinFileGroup,
   owner,
   fallbackActions,
   albumMore,
@@ -169,6 +174,7 @@ function CoreMessageContent({
   failedSend,
   hydrateLongText,
   readOnly,
+  recommendationShortcut,
   passive,
   passiveApprovals,
   disableRunErrorUi,
@@ -260,7 +266,7 @@ function CoreMessageContent({
     msgType,
     ts,
     edited: showEdited,
-    workflowCardUpdatedAt,
+    contentRevisionTs,
     content,
     pluginFormattedBody,
     pendingSend,
@@ -272,6 +278,7 @@ function CoreMessageContent({
     wrapTextBody,
     hydrateLongText,
     readOnly,
+    recommendationShortcut,
     passive,
     disableRunErrorUi,
   });
@@ -319,10 +326,12 @@ function CoreMessageContent({
     );
   };
 
-  const renderFile = (auto = false) => (
+  const renderFile = ({ autoPreview: auto = false, compact = false } = {}) => (
     <MFile
       content={content}
       outlined={outlineAttachment}
+      compact={compact}
+      withinFileGroup={compact && withinFileGroup}
       renderFileContent={({ size, ...file }, renderRow) => {
         const actions = <AttachmentActions {...file} filename={file.body} owner={owner} />;
         if (isTextPreviewableFile(file.body, file.mimeType)) {
@@ -465,7 +474,10 @@ function CoreMessageContent({
         />
       );
     case MsgType.File:
-      return withCaption(renderFile(Boolean(autoPreview) && !outlineAttachment), wrapFileCaption);
+      return withCaption(
+        renderFile({ autoPreview: Boolean(autoPreview) && !outlineAttachment, compact: true }),
+        wrapFileCaption
+      );
     case MsgType.Location:
       return <MLocation content={content} />;
     default:

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRef, type ComponentProps, type ReactNode } from 'react';
+import { type ComponentProps, type ReactNode } from 'react';
 import {
   createClient,
   EventStatus,
@@ -49,6 +49,8 @@ import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { attachmentSendRows } from '../attachmentSendRows';
+
+vi.mock('../../messages/edit/MessageEditor', () => ({ MessageEditor: () => null }));
 
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('../../threads/fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
@@ -239,7 +241,6 @@ const mountFeature = async (
   const { renderTimelineTiles } = await import('../roomTimelineRows');
   const room = options?.room ?? (makeRoom({ liveEvents: [] }) as unknown as Room);
   const editor = createEditor();
-  const scrollRef = createRef<HTMLDivElement>();
   let feature!: ReturnType<typeof useTimelineMessageFeature>;
   const data = {
     threadRecordMap: new Map(),
@@ -266,7 +267,6 @@ const mountFeature = async (
       forkTargetRoom: options?.forkTargetRoom,
       editor,
       threadId,
-      scrollRef,
       showThreadRepliesInRoom: false,
       messageLayout: MessageLayout.Compact,
       messageSpacing: '400',
@@ -315,7 +315,7 @@ const mountFeature = async (
 
 let ReplyBody: typeof RenderMessageContent;
 importBeforeTests(async () => {
-  // This suite checks the real expand-once and bulk effects together.
+  // This suite checks the real expand-once behavior.
   vi.doUnmock('../CollapsibleMessage');
   // The seam tests opt in to the real reply body and its disclosures.
   vi.doUnmock('../../messages/content/MsgTypeRenderers');
@@ -822,9 +822,11 @@ describe('timeline message feature', () => {
     expect(messages.map((message) => !!message.props.reactions)).toEqual([true, true, false]);
     expect(messages.map((message) => message.props.highlight)).toEqual([true, true, true]);
     await act(() => messages[0]!.props.onEditId('$0'));
-    expect(renderer.root.findByProps({ 'data-message-id': '$0' }).props.edit).toBe(true);
-    expect(messages[1]!.props.edit).toBeUndefined();
-    expect(messages[2]!.props.edit).toBeUndefined();
+    expect(renderer.root.findByProps({ 'data-message-id': '$0' }).props.editDraft?.status).toBe(
+      'editing'
+    );
+    expect(messages[1]!.props.editDraft).toBeUndefined();
+    expect(messages[2]!.props.editDraft).toBeUndefined();
   });
 
   it('gives message content its event ID so tool calls can find their approval cards', async () => {
@@ -911,22 +913,7 @@ describe('timeline message feature', () => {
     ).toEqual([true, false, false]);
   });
 
-  it("gives a thread the usual fold baseline, whatever the room's expand-all", async () => {
-    const baseline = (renderer: ReturnType<typeof create>) =>
-      renderer.root.findAll((node) => node.props.expandAllInit !== undefined)[0]?.props
-        .expandAllInit;
-    const inRoom = await mountFeature([]);
-    act(() => inRoom.feature().toggleExpandAll());
-    expect(baseline(inRoom.renderer)).toBe(true);
-
-    // A thread has no toggle to fold them again.
-    const inThread = await mountFeature([], '$root');
-    act(() => inThread.feature().toggleExpandAll());
-    expect(inThread.feature().expandAll).toBe(true);
-    expect(baseline(inThread.renderer)).toBe(false);
-  });
-
-  it('collapses a memoized live row after repeated expand-once marks', async () => {
+  it('consumes each expand-once mark for a memoized live row', async () => {
     const event = makeEvent('$live', {
       sender: '@reader:example.org',
       content: { msgtype: 'm.text', body: 'A line of text\n'.repeat(30) },
@@ -950,7 +937,6 @@ describe('timeline message feature', () => {
     update();
     expect(fold().props.onInitialExpandConsumed).toBe(consume);
 
-    act(() => feature().toggleExpandAll());
     act(() => feature().markLiveExpansionCandidate('$live'));
     expect(fold().props.collapseMode).toBe('initially-expanded');
     expect(expanded()).toBe(true);
@@ -960,13 +946,58 @@ describe('timeline message feature', () => {
     expect(fold().props.collapseMode).toBe('default');
     act(() => feature().markLiveExpansionCandidate('$live'));
     expect(fold().props.collapseMode).toBe('initially-expanded');
-    act(() => feature().toggleExpandAll());
+    tilePlacement.start = 300;
+    update();
     expect(fold().props.collapseMode).toBe('default');
-    expect(expanded()).toBe(false);
+    expect(expanded()).toBe(true);
   });
 
-  it.each(['@reader:example.org', '@mindroom_helper:example.org'])(
-    'uses ordinary folding and live expansion for a grouped caption from %s',
+  it('shares one surface only across consecutive ordinary files in a send', async () => {
+    const names = ['tracks.zip', 'map.pdf', 'notes.txt', 'markers.xlsx', 'readme.docx'];
+    const members = names.map(
+      (name, index) =>
+        makeEvent(`$file${index}`, {
+          content: { msgtype: 'm.file', body: name, url: `mxc://example.org/${index}` },
+        }) as unknown as MatrixEvent
+    );
+    const [anchor, ...rest] = members;
+    const unrelated = makeEvent('$unrelated', {
+      content: { msgtype: 'm.file', body: 'unrelated.zip', url: 'mxc://example.org/other' },
+    }) as unknown as MatrixEvent;
+    const { renderer } = await mountFeature(
+      [rowFor(anchor!), rowFor(unrelated, 1)],
+      undefined,
+      undefined,
+      {
+        attachmentSends: {
+          byAnchor: new Map([['$file0', { anchor: anchor!, caption: undefined, members }]]),
+          hiddenEventIds: new Set(rest.map((event) => event.getId()!)),
+          anchorByTail: new Map([['$file4', '$file0']]),
+        },
+      }
+    );
+    const surfaces = renderer.root.findAll(
+      (node) => node.type === 'div' && 'data-attachment-file-group' in node.props
+    );
+    expect(
+      surfaces.map((surface) =>
+        surface
+          .findAllByType(RenderMessageContent)
+          .filter((body) => body.props.withinFileGroup)
+          .map((body) => body.props.eventId)
+      )
+    ).toEqual([
+      ['$file0', '$file1'],
+      ['$file3', '$file4'],
+    ]);
+    expect(renderedContent(renderer).map((body) => body.props.eventId)).toEqual([
+      ...members.map((event) => event.getId()),
+      '$unrelated',
+    ]);
+  });
+
+  it.each(['@alice:example.org', '@mindroom_helper:example.org'])(
+    'folds grouped captions and wires the draft for the owned caption (%s)',
     async (sender) => {
       const anchor = makeEvent('$file', {
         sender,
@@ -998,6 +1029,19 @@ describe('timeline message feature', () => {
       expect(fold().props.collapseMode).toBe('initially-expanded');
       expect(feature().isLiveExpansionCandidate('$caption')).toBe(false);
       update();
+      expect(fold().props.collapseMode).toBe('default');
+
+      const { Message } = await import('../../messages/Message');
+      const { MessageEditor } = await import('../../messages/edit/MessageEditor');
+      const row = () => renderer.root.findByType(Message);
+      // Exercise the draft handoff, not the edit action in the mocked row.
+      await act(() => row().props.onEditId('$caption'));
+      const editor = renderer.root.findByType(MessageEditor);
+      expect(editor.props.mEvent).toBe(caption);
+      expect(editor.props.draft).toBeDefined();
+      expect(editor.props.draft).toBe(row().props.editDraft);
+      await act(() => editor.props.draft.onDone());
+      expect(renderer.root.findAllByType(MessageEditor)).toHaveLength(0);
       expect(fold().props.collapseMode).toBe('default');
     }
   );

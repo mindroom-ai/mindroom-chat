@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "Utas tertaut",
+    "count": "Utas tertaut ({{count}})",
+    "choose": "Tautkan utas…",
+    "link": "Tautkan utas",
+    "unlink": "Putuskan tautan utas",
+    "untitled": "Utas tanpa judul",
+    "paste": "Atau tempel tautan utas",
+    "invalid": "Pilih utas lain di ruang yang dapat Anda gunakan.",
+    "failed": "Tindakan tidak dapat diselesaikan. Coba lagi."
+  },
+  "options": {
+    "themeName": {
+      "custom": "Kustom"
+    }
+  },
   "threadFilter": {
     "layout": "Tata letak utas",
     "list": "Daftar",
@@ -224,7 +240,8 @@
       "close": "Tutup",
       "previous": "Gambar sebelumnya",
       "next": "Gambar berikutnya",
-      "wheelZoomHint": "{{key}} + gulir untuk memperbesar"
+      "controls": "Kontrol gambar",
+      "fit": "Sesuaikan gambar"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} telah diundang.",
@@ -329,7 +346,12 @@
     "leaveRoomPrompt": {
       "close": "Tutup",
       "forget": "Lupakan ruang ini",
-      "forgetDescription": "Juga menghapusnya dari akun Anda, termasuk riwayatnya. Anda bisa bergabung lagi nanti jika ruang mengizinkan."
+      "forgetDescription": "Hapus ruang dan riwayatnya dari akun Anda. Pesan untuk orang lain tidak akan dihapus.",
+      "personalDescription": "Hanya akun Anda yang keluar dari ruang ini. Anggota lainnya tetap berada di ruang ini.",
+      "listingRemains": "Jika ruang ini tercantum di bawah ruang lain, entri tersebut tetap ada.",
+      "leaveAndForget": "Keluar dan lupakan",
+      "partialFailure": "Anda telah keluar dari ruang ini, tetapi ruang tidak dapat dilupakan.",
+      "retryForget": "Coba lupakan lagi"
     },
     "memberFilters": {
       "label": "Tampilkan anggota"
@@ -344,7 +366,11 @@
     },
     "roomCard": {
       "forget": "Lupakan ruang",
-      "banned": "Anda dilarang masuk ke ruang ini."
+      "banned": "Anda dilarang masuk ke ruang ini.",
+      "unavailableTitle": "Ruang tidak tersedia",
+      "unavailableDescription": "Ruang ini mungkin bersifat privat, sudah tidak ada, atau informasinya gagal dimuat. Anda dapat mencoba lagi atau kembali.",
+      "unnamedRoom": "Ruang",
+      "forgetFailed": "Ruang ini tidak dapat dilupakan. Anda dapat mencoba lagi."
     },
     "userRoomProfile": {
       "editProfile": "Edit profil"
@@ -589,6 +615,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema ruang kerja",
+        "conversations": "Percakapan",
+        "applyThemeToConversations": "Terapkan tema pada percakapan",
+        "applyThemeDescription": "Gunakan palet ruang kerja di seluruh aplikasi, termasuk percakapan.",
+        "conversationAppearance": "Tampilan percakapan"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Paket pribadi",
@@ -616,6 +649,7 @@
       },
       "sidebar": {
         "title": "Bilah sisi",
+        "tabUnavailable": "Saat ini tidak tersedia.",
         "navigation": "Navigasi",
         "direct": "Tampilkan Pesan langsung di bilah sisi",
         "directDescription": "Pesan langsung di tab bilah sisinya sendiri. Saat disembunyikan, buka dari Beranda atau menu ⋮ di Beranda.",
@@ -1030,7 +1064,10 @@
       "newSubRoom": "Subruang Baru",
       "description": "Anggota {{name}} dapat bergabung, dan agen di {{name}} bergabung dengan sendirinya.",
       "noPermission": "Anda tidak dapat mengubah ruang yang tercantum di bawah {{name}}",
-      "takeOff": "Hapus dari {{name}}"
+      "takeOff": "Hapus dari {{name}}",
+      "removeDescription": "Ini menghapus ruang dari daftar untuk semua orang. Ruang tidak dihapus, dan orang-orang tetap berada di dalamnya. Agen yang bergabung secara otomatis mungkin keluar.",
+      "removeFailed": "Ruang tidak dapat dihapus dari daftar. Anda dapat mencoba lagi.",
+      "removeListing": "Hapus"
     },
     "quickCapture": {
       "title": "Tangkapan Cepat",
@@ -1803,6 +1840,16 @@
       "messageReactionActions": {
         "reactionFailed": "Reaksi Anda tidak dapat diubah. Coba lagi."
       },
+      "historicalActivity": "Aktivitas historis",
+      "pinHistory": {
+        "pinnedBy": "{{name}} menyematkan pesan",
+        "pinned": "Sebuah pesan disematkan",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Pesan dari {{author}}",
+        "loading": "Memuat pesan…",
+        "unavailable": "Pesan tidak tersedia",
+        "pinListUpdated": "Pesan yang disematkan diperbarui"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Lompat ke pesan dari {{name}}"
       },
@@ -1996,6 +2043,7 @@
         "profileChanges_other": "{{count}} perubahan profil"
       },
       "questionCard": {
+        "recommended": "Disarankan",
         "title": "Pertanyaan",
         "waiting": "Menunggu Anda",
         "answered": "Dijawab",
@@ -2170,6 +2218,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Tampilan ringkas",
+        "useRoomDefault": "Gunakan tampilan bawaan ruangan",
         "threadFiltersActive": "Filter utas (aktif)",
         "mindroomSettings": "Pengaturan MindRoom"
       },
@@ -2194,8 +2243,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> menghapus topik"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Bentangkan semua pesan panjang",
-        "collapseAllLong": "Ciutkan semua pesan panjang",
         "showFullMessage": "Tampilkan pesan lengkap"
       },
       "compactRoomEmptyState": {
@@ -2239,6 +2286,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Dilanjutkan",
+      "jobAge": "Umur tugas",
+      "turnElapsed": "Giliran ini",
+      "previousModel": "Model yang pernah terlihat: {{model}}",
+      "requestedModel": "Model yang awalnya diminta: {{model}}",
       "serviceRunning": "Layanan berjalan",
       "serviceRunningFor": "Layanan berjalan: {{tool}}",
       "serviceCount_other": "{{count}} layanan",
@@ -2467,6 +2519,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Gunakan model ruangan",
+        "currentChoiceUnknown": "Model yang sedang digunakan di utas ini belum diketahui.",
         "effort": "Upaya",
         "effortFor": "Upaya untuk {{model}}",
         "effortLevel": "Upaya: {{level}}",
@@ -2528,6 +2582,33 @@
         "kept": "Draf Anda tetap seperti semula. Salin permintaan untuk menambahkannya sendiri.",
         "copied": "Permintaan disalin. Tempelkan ke draf Anda."
       }
+    },
+    "personalCodex": {
+      "title": "Akun Codex saya",
+      "organizationUsage": "Penggunaan organisasi",
+      "description": "Aktivitas MindRoom yang ditandai untuk setiap koneksi selama tujuh hari terakhir. Perkiraan berdasarkan harga API bukan tagihan. Pembacaan kuota diperbarui saat Codex digunakan dan dapat mencakup aplikasi lain.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Muat ulang akun Codex saya",
+      "loading": "Memeriksa akun Codex Anda…",
+      "pending": "Laporan aktivitas masih disiapkan. Kuota mungkin muncul lebih dulu. Anda dapat memuat ulang lagi.",
+      "unavailable": "Laporan pribadi tidak tersedia di server ini.",
+      "empty": "Tidak ada koneksi Codex pribadi yang dilaporkan.",
+      "defaultConnection": "Koneksi bawaan",
+      "notReported": "Tidak dilaporkan",
+      "apiEstimate": "Perkiraan API: {{cost}}",
+      "partial": "Data sebagian",
+      "asOf": "Aktivitas per {{time}} UTC",
+      "observed": "Kuota tercatat pada {{time}} UTC",
+      "expired": "Periode kuota telah berakhir. Menunggu pembacaan baru.",
+      "details": "Rincian aktivitas dan kuota",
+      "daily": "Aktivitas harian (UTC)",
+      "history": "Pembacaan kuota (UTC)",
+      "primary": "Periode utama",
+      "secondary": "Periode sekunder",
+      "used": "{{percent}} terpakai",
+      "pace": "Dengan laju terkini, sekitar {{percent}} dapat terpakai sebelum pengaturan ulang.",
+      "paceExhausted": "Dengan laju terkini, kuota dapat habis sebelum pengaturan ulang."
     },
     "usage": {
       "title": "Penggunaan & Batas",
@@ -2665,6 +2746,7 @@
       "settingDescription": "Tahan Kirim untuk memilih bagi satu pesan."
     },
     "replyInThread": "Balas di utas…",
+    "newThread": "Utas baru…",
     "newThreadIn": "Utas baru di {{room}}…",
     "newThreadWith": "Utas baru dengan {{name}}…",
     "aiEdit": {
@@ -2803,6 +2885,7 @@
   "shortcuts": {
     "help": {
       "title": "Pintasan keyboard",
+      "search": "Cari pintasan keyboard",
       "close": "Tutup",
       "hintsSwitch": "Tampilkan petunjuk pintasan saat menahan {{key}}"
     },
@@ -2843,6 +2926,7 @@
       "nextThread": "Fokus ke utas berikutnya",
       "openThread": "Ke daftar utas, lalu buka utas yang difokuskan",
       "openThreadBeside": "Buka utas yang difokuskan di kolom kedua",
+      "answerRecommendedQuestion": "Pilih jawaban yang disarankan",
       "leaveThread": "Keluar dari utas yang terbuka, lalu dari daftar utas",
       "resolveThread": "Selesaikan atau buka kembali utas yang terbuka atau difokuskan",
       "undoResolve": "Urungkan penyelesaian utas",
@@ -2886,6 +2970,10 @@
     "close": "Tutup utas",
     "resizeSecond": "Ubah ukuran utas kedua",
     "second": "Utas kedua",
+    "keepOnSide": "Pertahankan di samping",
+    "swapSides": "Tukar posisi",
+    "expandSide": "Perluas",
+    "restoreSide": "Buka utas samping: {{name}}",
     "dropSecond": "Lepas untuk membuka di kolom kedua",
     "newUnknown": "Baru",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3260,7 +3348,6 @@
     "collapseColumn": "Ciutkan {{section}} ({{count}})",
     "expandColumn": "Luaskan {{section}} ({{count}})",
     "foldColumn": "Lipat",
-    "showMoreInColumn": "Tampilkan {{count}} lainnya",
     "live": {
       "title": "Utas aktif",
       "resize": "Ubah ukuran panel utas aktif",

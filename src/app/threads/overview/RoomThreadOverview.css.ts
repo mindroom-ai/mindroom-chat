@@ -1,5 +1,6 @@
 import { createContainer, createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { menuSurface } from '../../ui/glass/Surface.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
@@ -13,6 +14,9 @@ import { touchTarget } from '../../ui/styles/touchTarget';
 
 export const PHONE_BAR = '(max-width: 26rem)';
 const overviewWidth = createContainer();
+const toolbarPadding = config.space.S200;
+// Match the visible button corners at the padding plus the outer hairline.
+const overviewRadius = `calc(${corner.control} + ${toolbarPadding} + ${config.borderWidth.B300})`;
 
 export const Overview = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
@@ -23,17 +27,23 @@ export const Overview = style([
     margin: `${config.space.S200} ${config.space.S300}`,
     // Leave room for the quick toggles and split Clear without shrinking their touch targets.
     '@media': {
-      [PHONE_BAR]: { marginInline: config.space.S100, paddingInline: config.space.S100 },
+      [PHONE_BAR]: { marginInline: config.space.S100 },
       // Let the toolbar query its width without changing the container its controls use.
       '(pointer: fine)': { containerName: overviewWidth, containerType: 'inline-size' },
     },
     position: 'relative',
     minWidth: 0,
-    borderRadius: config.radii.R500,
-    padding: config.space.S200,
+    borderRadius: overviewRadius,
+    padding: toolbarPadding,
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`, // room-light.png: a line outside the glass rim
   },
 ]);
+
+export const ConversationOverview = style({
+  selectors: {
+    '&&': { marginBlock: config.space.S100 },
+  },
+});
 
 const NARROW_BAR_WIDTH = '40rem';
 /** At this toolbar width, layout options and toggles fold to their icons. */
@@ -63,6 +73,8 @@ export const ToolbarHeader = style({
   '@media': {
     [PHONE_BAR]: { vars: { [toolbarGap]: config.space.S100 } },
     '(pointer: coarse)': { rowGap: config.space.S300 },
+    // A 28px tight-tablet control reaches 8px above and below its row.
+    '(pointer: coarse) and (width > 26rem)': { rowGap: config.space.S400 },
   },
   // Keep the labeled controls together beside the members drawer without reducing touch reach.
   '@container': { [COMPACT_GAP_BAR]: { vars: { [toolbarGap]: config.space.S100 } } },
@@ -151,7 +163,7 @@ export const ToggleButton = style([
     minWidth: TOOLBAR_CONTROL_SIZE,
     padding: 0,
     boxSizing: 'border-box',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.control,
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
     backgroundColor: color.SurfaceVariant.Container,
     color: color.SurfaceVariant.OnContainer,
@@ -186,7 +198,7 @@ export const SortButton = style([
     minWidth: TOOLBAR_CONTROL_SIZE,
     paddingInline: config.space.S200,
     boxSizing: 'border-box',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.control,
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
     backgroundColor: color.SurfaceVariant.Container,
     color: color.SurfaceVariant.OnContainer,
@@ -262,7 +274,7 @@ export const FilterButtonBase = style({
   height: TOOLBAR_CONTROL_SIZE,
   paddingInline: config.space.S200,
   boxSizing: 'border-box',
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
   backgroundColor: color.SurfaceVariant.Container,
   color: color.SurfaceVariant.OnContainer,
@@ -296,10 +308,21 @@ export const FilterButtonBase = style({
 export const FilterButton = style([
   FilterButtonBase,
   touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
+  {
+    '@container': {
+      '(max-width: 304px)': {
+        // A 320px phone has 294px after the gutters and insets. Keep room for Search
+        // by tightening only the wide, unsplit Filters button.
+        selectors: {
+          '&[data-filters-button]': { paddingInline: config.space.S100, minInlineSize: '44px' },
+        },
+      },
+    },
+  },
 ]);
 
 export const SplitFilterContainer = style({
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
   backgroundColor: color.Primary.Container,
   color: color.Primary.OnContainer,
@@ -313,12 +336,15 @@ export const SplitFilterShrink = style({
   maxInlineSize: 'max-content',
 });
 
+export const splitInnerRadius = `calc(${corner.control} - ${config.borderWidth.B300})`;
 export const SplitFilterButton = style([
   FilterButtonBase,
   touchTarget('0px', '', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
     height: SPLIT_CONTROL_SIZE,
     border: 'none',
+    borderStartStartRadius: splitInnerRadius,
+    borderEndStartRadius: splitInnerRadius,
     borderStartEndRadius: 0,
     borderEndEndRadius: 0,
     backgroundColor: 'transparent',
@@ -359,9 +385,10 @@ export const BoundedPopover = style({
 });
 
 const PHONE_SEARCH_SIZE = toRem(36);
+const SEARCH_HIT_OUTSET = `clamp(0px, (44px - ${TOOLBAR_CONTROL_SIZE}) / 2, ${toRem(8)})`;
 export const InfoButton = style([
   touchTarget('0px', '', { blockReach: toRem(8) }),
-  touchTarget(toRem(6), '[aria-expanded="false"]', { blockReach: toRem(8) }),
+  touchTarget(TOOLBAR_BLOCK_REACH, '[aria-expanded="false"]', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
     display: 'inline-grid',
     placeItems: 'center',
@@ -370,7 +397,7 @@ export const InfoButton = style([
     blockSize: TOOLBAR_CONTROL_SIZE,
     minInlineSize: TOOLBAR_CONTROL_SIZE,
     border: `${config.borderWidth.B300} solid transparent`,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.control,
     backgroundColor: 'transparent',
     color: color.SurfaceVariant.OnContainer,
     cursor: 'pointer',
@@ -379,13 +406,14 @@ export const InfoButton = style([
     transition: transition(['background-color'], motion.duration.Normal),
     '@container': {
       [TIGHT_BAR]: {
-        selectors: {
-          '&&[aria-expanded="false"]::after': { insetInline: `calc(-1 * ${TOOLBAR_HALF_GAP})` },
-        },
-        // Reserve the trailing hit area even when a saved-view pill fills the row.
         '@media': {
           '(pointer: coarse)': {
-            selectors: { '&[aria-expanded="false"]': { marginInlineEnd: TOOLBAR_HALF_GAP } },
+            selectors: {
+              // The preceding control can claim half the gap; reserve the rest of Search's reach.
+              '&[aria-expanded="false"]': {
+                marginInlineStart: `max(0px, ${SEARCH_HIT_OUTSET} - ${TOOLBAR_HALF_GAP})`,
+              },
+            },
           },
         },
       },
@@ -393,10 +421,11 @@ export const InfoButton = style([
     '@media': {
       '(pointer: coarse)': {
         selectors: {
+          // Keep the whole target inside the trailing edge even when a saved view fills the row.
+          '&[aria-expanded="false"]': { marginInlineEnd: SEARCH_HIT_OUTSET },
           '&[aria-expanded="true"]': {
             inlineSize: PHONE_SEARCH_SIZE,
             blockSize: PHONE_SEARCH_SIZE,
-            borderRadius: toRem(10),
           },
         },
       },
@@ -448,7 +477,7 @@ export const InfoCleanupAction = style([
     gap: config.space.S100,
     padding: config.space.S100,
     border: 0,
-    borderRadius: config.radii.R300,
+    borderRadius: corner.control,
     backgroundColor: 'transparent',
     color: 'inherit',
     textAlign: 'start',

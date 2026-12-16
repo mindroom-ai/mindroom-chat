@@ -37,6 +37,13 @@ const makeEvent = ({
   ts?: number;
 }): MatrixEvent =>
   ({
+    event: {
+      event_id: eventId,
+      origin_server_ts: ts,
+      content: threadRootId
+        ? { 'm.relates_to': { rel_type: 'm.thread', event_id: threadRootId } }
+        : {},
+    },
     getId: () => eventId,
     threadRootId,
     getSender: () => sender,
@@ -415,7 +422,6 @@ describe('buildThreadRecord', () => {
         foldedAttachmentReplies: 2,
         status: { replyCount: 5 },
         presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
-        cache: { expectedReplyCount: 5 },
       });
     }
     expect(thread.length).toBe(5);
@@ -442,7 +448,6 @@ describe('buildThreadRecord', () => {
       foldedAttachmentReplies: 1,
       status: { replyCount: 5 },
       presentation: { latestReplyPreviewText: 'Last', messageCount: 5 },
-      cache: { expectedReplyCount: 5 },
     });
     reaction.makeRedacted(new MatrixEvent({ type: 'm.room.redaction' }), sdkRoom);
     expect(buildThreadRecord(options)).toMatchObject({
@@ -663,7 +668,6 @@ describe('buildThreadRecord', () => {
     expect(record).toMatchObject({
       foldedAttachmentReplies: 1,
       status: { replyCount: 3 },
-      cache: { expectedReplyCount: 3 },
       presentation: { messageCount: 3, latestReplyPreviewText: 'Newer reply' },
     });
     expect(thread.length).toBe(3);
@@ -873,14 +877,7 @@ describe('buildThreadRecord', () => {
         cronDescription: 'At 09:00',
         tags: ['followup'],
       },
-      cache: {
-        eventCount: 2,
-        oldestTs: 2000,
-        newestTs: 3000,
-        relationSnapshotComplete: false,
-        tailLoaded: false,
-        expectedReplyCount: 99,
-      },
+      eventBounds: { oldestTs: 2000, newestTs: 3000 },
     });
   });
 
@@ -909,7 +906,10 @@ describe('buildThreadRecord', () => {
         lastReply: () => latestReply,
         getEventReadUpTo: vi.fn(() => latestReply.getId()),
         getLastUnthreadedReceiptFor: vi.fn(() => undefined),
-        getReadReceiptForUserId: vi.fn(() => null),
+        getReadReceiptForUserId: () => ({
+          eventId: '$reply',
+          data: { ts: 5000, thread_id: '$root' },
+        }),
         getUnfilteredTimelineSet: () => ({
           getLiveTimeline: () => ({
             getEvents: () => [rootEvent, latestReply],
@@ -1013,14 +1013,7 @@ describe('buildThreadRecord', () => {
         isResolved: true,
         tags: ['canonical'],
       },
-      cache: {
-        eventCount: 1,
-        oldestTs: 2000,
-        newestTs: 2000,
-        relationSnapshotComplete: false,
-        tailLoaded: false,
-        expectedReplyCount: 1,
-      },
+      eventBounds: { oldestTs: 2000, newestTs: 2000 },
     });
   });
 
@@ -1033,39 +1026,35 @@ describe('buildThreadRecord', () => {
     });
     const room = makeRoom({ rootEvent });
 
+    const history: ThreadHistory = {
+      root: {
+        eventId: '$root',
+        edit: { eventId: '$edit', ts: 2000 },
+        text: 'Cached root preview',
+      },
+      reply: {
+        eventId: '$reply',
+        senderId: '@cached:server',
+        ts: 9000,
+        text: 'Cached latest reply',
+      },
+      messageCount: 3,
+      activity: 9000,
+      coverage: {
+        eventCount: 3,
+        oldestTs: 1000,
+        newestTs: 9000,
+        backwardToken: null,
+        relationSnapshotComplete: true,
+        tailLoaded: true,
+        expectedReplyCount: 3,
+      },
+    };
     const records = buildThreadRecordMap({
       room,
       threadRootIds: ['$root'],
       threadRootEventMap: new Map([['$root', rootEvent]]),
-      historyMap: new Map([
-        [
-          '$root',
-          {
-            root: {
-              eventId: '$root',
-              edit: { eventId: '$edit', ts: 2000 },
-              text: 'Cached root preview',
-            },
-            reply: {
-              eventId: '$reply',
-              senderId: '@cached:server',
-              ts: 9000,
-              text: 'Cached latest reply',
-            },
-            messageCount: 3,
-            activity: 9000,
-            coverage: {
-              eventCount: 3,
-              oldestTs: 1000,
-              newestTs: 9000,
-              backwardToken: null,
-              relationSnapshotComplete: true,
-              tailLoaded: true,
-              expectedReplyCount: 3,
-            },
-          },
-        ],
-      ]),
+      historyMap: new Map([['$root', history]]),
       threadResolutionMap: new Map([
         [
           '$root',
@@ -1098,16 +1087,13 @@ describe('buildThreadRecord', () => {
         lastActivityTs: 9000,
         tags: ['direct'],
       },
-      cache: {
-        eventCount: 3,
-        oldestTs: 1000,
-        newestTs: 9000,
-        backwardToken: null,
-        relationSnapshotComplete: true,
-        tailLoaded: true,
-        expectedReplyCount: 3,
-      },
+      eventBounds: { oldestTs: 1000, newestTs: 9000 },
     });
+
+    const eventBounds = { oldestTs: 2000 };
+    expect(
+      buildThreadRecord({ room, threadRootId: '$root', history, eventBounds }).eventBounds
+    ).toStrictEqual(eventBounds);
   });
 
   it('carries snoozedUntilTs and snoozedAtTs from the tag, without listing it as a tag', () => {

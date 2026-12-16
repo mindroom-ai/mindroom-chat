@@ -22,11 +22,10 @@ const MAX_CONCURRENT_THREAD_EDIT_REPAIRS = 4;
 
 export const useThreadEditBackfillController = ({
   eventId,
-  forceTimelineUpdate,
+  onEditsApplied,
   mx,
   beginThreadCacheWrite,
   room,
-  requestBottomPinAfterEdit,
   notifyThreadEventsChanged,
   editResetEpoch,
   readEditResetEpoch,
@@ -36,11 +35,10 @@ export const useThreadEditBackfillController = ({
   threadTailLoaded,
 }: {
   eventId?: string;
-  forceTimelineUpdate: () => void;
+  onEditsApplied: () => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
-  requestBottomPinAfterEdit: () => void;
   notifyThreadEventsChanged: () => void;
   editResetEpoch: number;
   readEditResetEpoch: () => number;
@@ -284,7 +282,6 @@ export const useThreadEditBackfillController = ({
           threadId,
           updatedCount,
         });
-        requestBottomPinAfterEdit();
         persistThreadEventCache(
           threadId,
           threadEvents,
@@ -292,7 +289,7 @@ export const useThreadEditBackfillController = ({
           firstThreadTimeline?.getBackwardPaginationTokenForCache(),
           threadTailLoaded
         );
-        forceTimelineUpdate();
+        onEditsApplied();
         notifyThreadEventsChanged();
       } else {
         logEditDebug('threadBackfill:noUpdate', {
@@ -311,11 +308,10 @@ export const useThreadEditBackfillController = ({
   }, [
     approvalRepairOwned,
     eventId,
-    forceTimelineUpdate,
+    onEditsApplied,
     mx,
     beginThreadCacheWrite,
     room,
-    requestBottomPinAfterEdit,
     slotRevision,
     notifyThreadEventsChanged,
     editResetEpoch,

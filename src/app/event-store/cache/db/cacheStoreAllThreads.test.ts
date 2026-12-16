@@ -116,7 +116,8 @@ describe('All threads checkpoint', () => {
       columns: {
         left: -72,
         panels: [
-          { id: 'needsYou', top: 910, limit: 80, note: GATE },
+          { id: 'needsYou', top: 910, limit: 80, row: { index: 14, offset: -12, note: GATE } },
+          { id: 'done', top: 30, row: { index: 2.5, offset: 0 } },
           { id: GATE, top: 1 },
         ],
       },
@@ -128,7 +129,13 @@ describe('All threads checkpoint', () => {
     expect((await load(GARDEN)).location).toEqual({
       scrollTop: 0,
       anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -8 }],
-      columns: { left: -72, panels: [{ id: 'needsYou', top: 910, limit: 80 }] },
+      columns: {
+        left: -72,
+        panels: [
+          { id: 'needsYou', top: 910, limit: 80, row: { index: 14, offset: -12 } },
+          { id: 'done', top: 30 },
+        ],
+      },
     });
     expect(
       JSON.stringify(await readMetaRecord(SESSION, ALL_THREADS_LOCATION_ROOM, SCOPE))
@@ -580,6 +587,108 @@ it('merges only eligible streams, keeping deep anchors distinct and older tied r
   expect(getAll).toHaveBeenCalledExactlyOnceWith(expect.any(IDBKeyRange), 2);
   const older = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 2, after: page.next });
   expect(older.facts.get(ORCHARD)?.map((f) => f.id)).toEqual(['$c', '$d']);
+});
+
+it.each([false, true])('bounds skewed global refills (full stale rooms: %s)', async (stale) => {
+  const quiet = Array.from({ length: 10 }, (_, i) => `!quiet${i}:example.org`);
+  const rooms = [ORCHARD, GARDEN, ...quiet];
+  const limit = 48;
+  const quietRows = stale ? 5 : 1;
+  const count = stale ? 2 * limit - quietRows * quiet.length : limit;
+  const hot = Array.from({ length: limit + 1 }, (_, i) => ({
+    ...pointerFact(`$hot${i}`, false),
+    activity: 100 - i,
+  }));
+  const tie = { ...pointerFact('$tie', false), activity: hot[count - 1]!.activity };
+  await Promise.all([
+    save(ORCHARD, ...hot),
+    save(GARDEN, tie),
+    ...quiet.map((roomId) =>
+      updateMetaRecord(SESSION, roomId, SCOPE, (_, store) => {
+        for (let i = 0; i < quietRows; i++) {
+          const id = `$old${i}`;
+          replaceFact(store, roomId, undefined, {
+            ...pointerFact(id, false),
+            activity: stale ? 200 : 10,
+          });
+          if (stale) store.put({ metaKey: buildRedactedRelationMetaKey(roomId, id) });
+        }
+      })
+    ),
+  ]);
+  const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const page = await loadAllThreadsCheckpoint(SESSION, rooms, { global: true, limit });
+  const reads = getAll.mock.calls.map(([, size]) => size);
+  expect([...page.facts]).toEqual([
+    [ORCHARD, hot.slice(0, count - 1)],
+    [GARDEN, [tie]],
+  ]);
+  expect(page.next).toEqual({ roomId: GARDEN, id: tie.id, activity: tie.activity });
+  const older = await loadAllThreadsCheckpoint(SESSION, rooms, {
+    global: true,
+    limit: 1,
+    after: page.next,
+  });
+  expect([...older.facts]).toEqual([[ORCHARD, [hot[count - 1]]]]);
+  expect(reads.slice(0, rooms.length)).toEqual(rooms.map(() => 4));
+  // Full first pages, even when stale, only need to match main's fixed-size refills.
+  const maxRefills = stale ? quiet.length + Math.floor((count - 1) / 4) : 4;
+  expect(reads.length - rooms.length).toBeLessThanOrEqual(maxRefills);
+});
+
+it.each([0, 8])(
+  'bounds interleaved global refills with %i rooms running out early',
+  async (quietCount) => {
+    const quiet = Array.from({ length: quietCount }, (_, i) => `!quiet${i}:example.org`);
+    const deep = Array.from({ length: 4 }, (_, i) => `!deep${i}:example.org`);
+    const rooms = [...quiet, ...deep];
+    const pageSize = 4;
+    const limit = pageSize * rooms.length;
+    const rows = Array.from({ length: limit }, (_, i) => ({
+      ...pointerFact(`$root${i}`, false),
+      activity: 100 - i,
+    }));
+    const newer = rows.slice(0, pageSize).map((row) => ({ ...row, activity: row.activity + 100 }));
+    const tail = { ...pointerFact('$tail', false), activity: 20 };
+    await Promise.all([
+      ...quiet.map((roomId) => save(roomId, ...newer, tail)),
+      ...deep.map((roomId) => save(roomId, ...rows)),
+    ]);
+    const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+    const page = await loadAllThreadsCheckpoint(SESSION, rooms, { global: true, limit });
+    expect([...page.facts]).toEqual([
+      ...quiet.map((roomId) => [roomId, newer]),
+      ...deep.map((roomId) => [roomId, rows.slice(0, pageSize)]),
+    ]);
+    const fetched = getAll.mock.results.reduce(
+      (sum, read) => sum + (read.type === 'return' ? read.value.result.length : 0),
+      0
+    );
+    // Main fetches the first pages, one old tail per quiet room, and all but one deep refill.
+    expect(fetched).toBeLessThanOrEqual(limit + quietCount + (deep.length - 1) * pageSize);
+  }
+);
+
+it('keeps one small refill when newer short pages nearly fill the global limit', async () => {
+  const quiet = Array.from({ length: 9 }, (_, i) => `!quiet${i}:example.org`);
+  const rooms = [ORCHARD, ...quiet];
+  const limit = 100;
+  const firstSize = limit / rooms.length;
+  const hot = Array.from({ length: limit }, (_, i) => ({
+    ...pointerFact(`$hot${i}`, false),
+    activity: (i < firstSize ? 300 : 100) - i,
+  }));
+  const newer = hot.slice(0, firstSize - 1).map((row, i) => ({ ...row, activity: 200 - i }));
+  await Promise.all([save(ORCHARD, ...hot), ...quiet.map((roomId) => save(roomId, ...newer))]);
+  const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const page = await loadAllThreadsCheckpoint(SESSION, rooms, { global: true, limit });
+  expect([...page.facts]).toEqual([
+    [ORCHARD, hot.slice(0, limit - quiet.length * newer.length)],
+    ...quiet.map((roomId) => [roomId, newer]),
+  ]);
+  // Main fetches 91 initial rows and one 10-row refill for the 9 unbuffered rows.
+  expect(getAll).toHaveBeenCalledTimes(quiet.length + 2);
+  expect(getAll.mock.lastCall?.[1]).toBeLessThanOrEqual(firstSize);
 });
 
 it('checks only the dirty key, returns the winner, and scrubs only indexed owners', async () => {

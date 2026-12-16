@@ -1,4 +1,4 @@
-import { globalStyle, keyframes, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import { PageSurface } from '../page/floatingCards.css';
 
@@ -91,6 +91,9 @@ export const Handle = style({
   },
 });
 
+export const panelPillAccent = createVar();
+const pillAccent = fallbackVar(panelPillAccent, color.Primary.Main);
+
 // Flat panels keep a subtle full-height divider at rest and brighten in Primary.Main on hover,
 // focus, active or drag; floating cards reshape this into an inset vertical pill.
 globalStyle(`${Handle} [data-panel-handle-pill]`, {
@@ -110,7 +113,7 @@ globalStyle(`${Handle} [data-panel-handle-pill]`, {
 
 globalStyle(
   `${Handle}:is(:hover, :focus-visible, :active) [data-panel-handle-pill], ${Panel}[data-dragging] > ${Handle} [data-panel-handle-pill]`,
-  { backgroundColor: color.Primary.Main }
+  { backgroundColor: pillAccent }
 );
 
 // Dragging past maxWidth or below minWidth stretches the solid accent pill monotonically with
@@ -121,8 +124,8 @@ const chargingPillStyle = (progressVar: string) => ({
   inlineSize: `calc(var(--mr-pill-base-width, 2px) + (4.5px - var(--mr-pill-base-width, 2px)) * var(${progressVar}, 0))`,
   blockSize: `calc(var(--mr-pill-base-height, 100%) + (var(--mr-pill-target-height, 100%) - var(--mr-pill-base-height, 100%)) * var(${progressVar}, 0))`,
   borderRadius: 'var(--mr-pill-radius, 0px)',
-  backgroundColor: color.Primary.Main,
-  boxShadow: `0 0 10px color-mix(in srgb, ${color.Primary.Main} 45%, transparent)`,
+  backgroundColor: pillAccent,
+  boxShadow: `0 0 10px color-mix(in srgb, ${pillAccent} 45%, transparent)`,
   opacity: 1,
   transition: 'opacity 140ms ease, box-shadow 140ms ease',
   '@media': {

@@ -2,7 +2,8 @@ import { MatrixEvent, NotificationCountType, Room } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { canSubmitApprovalDecision } from '../../approvals/approvalActions';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
-import { getThreadReadState, isReplyUnread } from '../../event-store/threads/roomThreadList';
+import { exactThreadReceiptState, isAfterThreadReceipt } from '../../matrix/receiptReadTs';
+import { getThreadReadState } from '../../event-store/threads/roomThreadList';
 import {
   resolveThreadPreview,
   type ThreadPreviewLocalization,
@@ -12,7 +13,7 @@ import {
   type ThreadBundleEvidence,
 } from '../../event-store/threads/threadBundledPreviews';
 import {
-  collectThreadReceiptEdits,
+  collectThreadReceiptEvents,
   getFinishingEdit,
   getThreadReplyActivityTs,
 } from '../../event-store/threads/streamFinish';
@@ -377,7 +378,8 @@ export const readThreadSignals = (
   userId: string,
   now = Date.now(),
   resolvedTs?: number,
-  local?: LocalThreadSignalEvents & { repliesRead?: boolean }
+  local?: LocalThreadSignalEvents & { repliesRead?: boolean },
+  sdkHighlightCount?: number
 ): ThreadSignals => {
   const { thread, all, rootRevision, rootSender, replies, detached } = threadEvents(
     room,
@@ -393,8 +395,13 @@ export const readThreadSignals = (
   const shown = replies.map((event) => shownOf(room, event, thread));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
-  const edits = collectThreadReceiptEdits(shown);
-  const readState = getThreadReadState(thread, userId, undefined, edits, local?.reply && detached);
+  const receiptEvents = collectThreadReceiptEvents(shown);
+  const readState = thread
+    ? getThreadReadState(thread, userId, undefined, receiptEvents, local?.reply && detached)
+    : detached &&
+      exactThreadReceiptState(room, userId, rootId, {
+        knownEvents: [detached, ...receiptEvents.values()],
+      });
   const recent = shown.slice(-SIGNAL_EVENT_LIMIT);
   const floor = recent[0]?.event.getTs() ?? Infinity;
   const lateFinishes = shown
@@ -412,9 +419,11 @@ export const readThreadSignals = (
   const isUnread = ({ event, finish }: Shown) => {
     // The projection checks new finishes on the preview, not on a waiting-only question.
     const projected = event === detached && (!finish || local?.reply);
-    if (!thread || (projected && readState?.readUpToTs === undefined))
+    // Without a live thread, receipts can clear checkpoint unread, not reopen a read card.
+    if (!thread && local?.repliesRead === true) return false;
+    if (projected && readState?.readUpToTs === undefined)
       return local?.repliesRead !== true && event.getSender() !== userId;
-    return isReplyUnread(thread, userId, event, readState);
+    return event.getSender() !== userId && isAfterThreadReceipt(readState, event, finish);
   };
   const unread = counted.filter(isUnread);
   const newest = newestReply(counted);
@@ -518,7 +527,9 @@ export const readThreadSignals = (
       ? root
       : undefined);
   const mentionedMe =
-    !!mention || room.getThreadUnreadNotificationCount(rootId, NotificationCountType.Highlight) > 0;
+    !!mention ||
+    (sdkHighlightCount ??
+      room.getThreadUnreadNotificationCount(rootId, NotificationCountType.Highlight)) > 0;
   const mentionedBy = mention?.getSender();
 
   const automation =

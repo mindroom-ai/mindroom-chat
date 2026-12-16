@@ -1551,12 +1551,6 @@
         "threadStarted": "থ্রেড শুরু হয়েছে",
         "waitingOnResponse": "প্রতিক্রিয়ার অপেক্ষায়"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-সব]",
-          "all2": "[+সব]"
-        }
-      },
       "mindroomCallChatView": {
         "chat": "চ্যাট",
         "close": "বন্ধ করুন"
@@ -1715,7 +1709,6 @@
     "canvas": {
       "panelLabel": "ইন্টারঅ্যাকটিভ প্যানেল",
       "fromAgent": "{{agent}}-এর ইন্টারঅ্যাকটিভ প্যানেল",
-      "expand": "প্যানেল বড় করুন",
       "close": "প্যানেল বন্ধ করুন",
       "resize": "প্যানেলের আকার পরিবর্তন করুন",
       "updated": "{{agent}} এই প্যানেলটি আপডেট করেছে।",

@@ -32,6 +32,7 @@ import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { StateEvent } from '../matrix/types/room';
 import {
   ConversationViewContext,
+  ConversationDraftViewContext,
   composerStateKey,
   useShownConversationView,
 } from '../navigation/conversationView';
@@ -47,8 +48,10 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { PaneCollapsedContext, usePaneCollapsed } from '../lib/hooks/usePaneCollapsed';
 import { ComposerNotice, ConversationLayout } from './ConversationLayout';
 import { useLocalEchoRoot } from './useLocalEchoRoot';
-import { CrossRoomForkDraftBanner } from '../threads/fork/CrossRoomForkDraftBanner';
 
+import { useAppThreadDraft } from './threadHandoff';
+
+const NO_DROPS = { current: null };
 const NO_SUMMARIES: ReadonlyMap<string, ThreadSummaryInfo> = new Map();
 const ignore = () => undefined;
 const BACKGROUND_JOB_CANCEL_EVENT = 'io.mindroom.background_job_cancel';
@@ -78,7 +81,6 @@ export function ThreadView({
   threadId,
   eventId,
   forkAt,
-  onExitCrossRoomFork,
   header,
   autoFocus = false,
   hidden = false,
@@ -86,10 +88,13 @@ export function ThreadView({
   bottomNotice = false,
   hasMindroomAgents: roomHasMindroomAgents,
   onThreadLoadError,
+  onThreadHistoryUnavailable,
+  loadingRoot = false,
   onUnmount,
   focusRef,
   onPollOpenerChange,
   fileDropContainerRef,
+  appOwned = false,
   findEnabled = true,
   findPanePriority,
   roomHeader,
@@ -103,8 +108,6 @@ export function ThreadView({
   eventId?: string;
   /** A fork draft's fork point, a message of the thread (`?forkAt=`). */
   forkAt?: string;
-  /** Back action for the default cross-room draft banner when `header` is omitted. */
-  onExitCrossRoomFork?: () => void;
   header?: ReactNode;
   autoFocus?: boolean;
   hidden?: boolean;
@@ -114,12 +117,17 @@ export function ThreadView({
   bottomNotice?: boolean;
   hasMindroomAgents?: boolean;
   onThreadLoadError?: (threadId: string) => void;
+  onThreadHistoryUnavailable?: () => void;
+  /** A restored side pick has not loaded its root yet. Do not compose or read as that thread. */
+  loadingRoot?: boolean;
   onUnmount?: (threadId: string) => void;
   /** Holds, while it is mounted, the function that takes the focus to its composer. */
   focusRef?: MutableRefObject<(() => void) | undefined>;
   onPollOpenerChange?: RoomInputProps['onPollOpenerChange'];
   /** The element whose dropped files its composer takes, in place of the view. */
   fileDropContainerRef?: RefObject<HTMLElement | null>;
+  /** Only the app's main and kept slots share handoff state. Plugin views keep their own drafts. */
+  appOwned?: boolean;
   findEnabled?: boolean;
   findPanePriority?: number;
   /** The room's header, over the thread as over the room's messages, given its element. */
@@ -148,7 +156,7 @@ export function ThreadView({
   const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
   const myUserId = client.getSafeUserId();
   const canMessage = permissions.event('m.room.message', myUserId);
-  const composerShown = !tombstone && canMessage;
+  const composerShown = !tombstone && canMessage && !loadingRoot;
   // Cancelling a background job sends an event, so it takes that event's power level.
   const canCancelJobs = permissions.event(BACKGROUND_JOB_CANCEL_EVENT, myUserId);
   const localRoot = useLocalEchoRoot(room, isCrossRoomDraft ? undefined : threadId);
@@ -162,9 +170,14 @@ export function ThreadView({
   // A cross-room fork draft still registers its view so its composer and menus stay active,
   // without claiming that `threadId` belongs to `roomId`.
   const folded = usePanelFrame()?.layout === 'folded';
-  const outOfSight = folded || hidden;
+  const outOfSight = folded || hidden || loadingRoot;
   const parentCollapsed = usePaneCollapsed();
   const { roomId } = room;
+  const draft = useAppThreadDraft(client, room, threadId, appOwned && !sourceRoom && !forkAt);
+  const paneRef = fileDropContainerRef ?? viewRef;
+  const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
+  const composerInteractive = paneAvailable && !loadingRoot;
+  const dropTarget = composerInteractive ? paneRef : NO_DROPS;
   useShownConversationView(
     !outOfSight,
     view,
@@ -230,96 +243,89 @@ export function ThreadView({
   const previousThreadId = useRef<string>(undefined);
   const autoFocusRef = useLatestRef(autoFocus);
   useEffect(() => {
+    if (loadingRoot) return;
     const previous = previousThreadId.current;
     previousThreadId.current = threadId;
     const rootConfirmed =
       isLocalEchoEventId(previous) && resolveCanonicalThreadRootId(room, previous) === threadId;
     if (autoFocusRef.current && !rootConfirmed) focusConversation();
-  }, [autoFocusRef, focusConversation, room, threadId]);
+  }, [autoFocusRef, focusConversation, loadingRoot, room, threadId]);
   // A fork draft opens to its composer.
   const forkKey = forkFrom && `${forkFrom.roomId ?? ''}\n${forkFrom.threadId}\n${forkFrom.eventId}`;
   useEffect(() => {
     if (forkKey) focusConversation();
   }, [focusConversation, forkKey]);
 
-  const resolvedHeader =
-    header ??
-    (forkFrom ? (
-      <CrossRoomForkDraftBanner
-        sourceRoom={readRoom}
-        targetRoom={room}
-        canCompose={composerShown}
-        onBack={isCrossRoomDraft ? onExitCrossRoomFork : undefined}
-      />
-    ) : undefined);
-
   return (
     <PaneCollapsedContext.Provider value={folded || parentCollapsed}>
       <ConversationViewContext value={view}>
-        <PowerLevelsContextProvider value={targetPowerLevels}>
-          <MessageLinkCards roomId={readRoom.roomId}>
-            <ConversationLayout
-              room={room}
-              threadId={isCrossRoomDraft ? undefined : threadId}
-              areaRef={viewRef}
-              header={roomHeader}
-              timeline={
-                <PowerLevelsContextProvider value={readPowerLevels}>
-                  <RoomTimeline
-                    room={readRoom}
-                    findEnabled={findEnabled && !hidden && !passive && !folded && !parentCollapsed}
-                    findPaneRef={fileDropContainerRef ?? viewRef}
-                    findPanePriority={findPanePriority}
-                    threadId={threadId}
-                    eventId={isCrossRoomDraft ? draftForkAt : eventId}
-                    forkAt={draftForkAt}
-                    forkTargetRoom={isCrossRoomDraft ? room : undefined}
-                    canCompose={composerShown}
-                    threadHeader={resolvedHeader}
-                    threadHeaderGapAbove={!roomHeader}
-                    onThreadLoadError={onThreadLoadError}
-                    viewMode="threaded"
-                    hasMindroomAgents={hasMindroomAgents}
-                    editor={editor}
-                    summaryMap={isCrossRoomDraft ? NO_SUMMARIES : summaryMap}
-                    onStoreThreadSummary={isCrossRoomDraft ? ignore : onStoreThreadSummary}
-                    threadFilterState={DIRECT_ROOM_TIMELINE_FILTER_STATE}
-                  />
-                </PowerLevelsContextProvider>
-              }
-              focusConversation={focusConversation}
-              canCancelJobs={canCancelJobs}
-              readOnly={!!forkFrom}
-              passive={passive}
-              bottomNotice={bottomNotice && !outOfSight}
-              notice={
-                <ComposerNotice
-                  room={room}
-                  failedRoot={failedRoot}
-                  tombstone={tombstone}
-                  canMessage={canMessage}
-                />
-              }
-              composer={
-                composerShown && (
-                  <RoomInput
+        <ConversationDraftViewContext value={draft?.view}>
+          <PowerLevelsContextProvider value={targetPowerLevels}>
+            <MessageLinkCards roomId={readRoom.roomId}>
+              <ConversationLayout
+                room={room}
+                threadId={isCrossRoomDraft ? undefined : threadId}
+                areaRef={viewRef}
+                keyboardActive={composerInteractive}
+                header={roomHeader}
+                timeline={
+                  <PowerLevelsContextProvider value={readPowerLevels}>
+                    <RoomTimeline
+                      room={readRoom}
+                      findEnabled={findEnabled && paneAvailable}
+                      findPaneRef={paneRef}
+                      findPanePriority={findPanePriority}
+                      threadId={threadId}
+                      threadReadingMemory={draft?.reading}
+                      eventId={isCrossRoomDraft ? draftForkAt : eventId}
+                      forkAt={draftForkAt}
+                      forkTargetRoom={isCrossRoomDraft ? room : undefined}
+                      canCompose={composerShown}
+                      threadHeader={header}
+                      threadHeaderGapAbove={!roomHeader}
+                      onThreadLoadError={onThreadLoadError}
+                      onThreadHistoryUnavailable={onThreadHistoryUnavailable}
+                      viewMode="threaded"
+                      hasMindroomAgents={hasMindroomAgents}
+                      editor={editor}
+                      summaryMap={isCrossRoomDraft ? NO_SUMMARIES : summaryMap}
+                      onStoreThreadSummary={isCrossRoomDraft ? ignore : onStoreThreadSummary}
+                      threadFilterState={DIRECT_ROOM_TIMELINE_FILTER_STATE}
+                    />
+                  </PowerLevelsContextProvider>
+                }
+                focusConversation={focusConversation}
+                canCancelJobs={canCancelJobs}
+                readOnly={!!forkFrom}
+                passive={passive}
+                bottomNotice={bottomNotice && !outOfSight}
+                notice={
+                  <ComposerNotice
                     room={room}
-                    roomId={roomId}
-                    threadId={forkFrom ? undefined : threadId}
-                    forkFrom={forkFrom}
-                    onRoomMessageSent={forkFrom ? openFork : undefined}
-                    pauseModelDiscovery={passive}
-                    onPollOpenerChange={
-                      !outOfSight && !passive && !parentCollapsed ? onPollOpenerChange : undefined
-                    }
-                    editor={editor}
-                    fileDropContainerRef={fileDropContainerRef ?? viewRef}
+                    failedRoot={failedRoot}
+                    tombstone={tombstone}
+                    canMessage={canMessage}
                   />
-                )
-              }
-            />
-          </MessageLinkCards>
-        </PowerLevelsContextProvider>
+                }
+                composer={
+                  composerShown && (
+                    <RoomInput
+                      room={room}
+                      roomId={roomId}
+                      threadId={forkFrom ? undefined : threadId}
+                      forkFrom={forkFrom}
+                      onRoomMessageSent={forkFrom ? openFork : undefined}
+                      pauseModelDiscovery={passive}
+                      onPollOpenerChange={composerInteractive ? onPollOpenerChange : undefined}
+                      editor={editor}
+                      fileDropContainerRef={dropTarget}
+                    />
+                  )
+                }
+              />
+            </MessageLinkCards>
+          </PowerLevelsContextProvider>
+        </ConversationDraftViewContext>
       </ConversationViewContext>
     </PaneCollapsedContext.Provider>
   );

@@ -1,23 +1,29 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 
-// A file is a glass card in the conversation, like paste attachments and link previews.
 export const FileCard = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
   {
     minInlineSize: 0,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.composer,
     color: color.SurfaceVariant.OnContainer,
   },
 ]);
+
+export const CompactFileCard = style({
+  inlineSize: 'fit-content',
+  maxInlineSize: 'min(100%, 29rem)',
+});
 
 export const FileRow = style({
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
   justifyContent: 'flex-end',
-  gap: config.space.S300,
+  columnGap: config.space.S200,
+  rowGap: config.space.S100,
   paddingBlock: config.space.S200,
   paddingInline: `${config.space.S300} ${config.space.S200}`,
 });
@@ -25,15 +31,31 @@ export const FileRow = style({
 export const FileIdentity = style({
   display: 'flex',
   alignItems: 'center',
-  gap: config.space.S300,
-  flex: '1 1 auto',
+  gap: toRem(10),
+  // Keep a readable name alongside the whole action cluster; only exceptionally narrow rows wrap.
+  flex: '1 1 6rem',
   minInlineSize: 0,
+});
+
+export const FileInfo = style({
+  minInlineSize: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  rowGap: toRem(2),
+});
+
+// The whole group moves together if a narrow pane or Page Zoom leaves too little room.
+globalStyle(`${FileRow} [data-file-actions]`, { maxInlineSize: '100%', flexWrap: 'wrap' });
+globalStyle(`${FileRow} [data-file-actions] > button`, {
+  minInlineSize: toRem(36),
+  minBlockSize: toRem(36),
+  '@media': { '(pointer: coarse)': { minInlineSize: toRem(44), minBlockSize: toRem(44) } },
 });
 
 export const FilePreview = style({
   overflow: 'hidden',
-  borderEndStartRadius: config.radii.R400,
-  borderEndEndRadius: config.radii.R400,
+  borderEndStartRadius: corner.composer,
+  borderEndEndRadius: corner.composer,
 });
 
 export const FilePreviewLoading = style({
@@ -46,30 +68,3 @@ export const FilePreviewLoading = style({
 
 // Pinned and search previews outline their file card; the line stays when glass is off.
 export const FileRowOutlined = glassOutline;
-
-export const FileTile = style({
-  display: 'grid',
-  flex: '0 0 auto',
-  inlineSize: toRem(36),
-  blockSize: toRem(44),
-  borderRadius: config.radii.R300,
-  color: color.Primary.OnContainer,
-  background: color.Primary.Container,
-  placeItems: 'end center',
-  paddingBlockEnd: toRem(6),
-  fontSize: toRem(11),
-  fontWeight: config.fontWeight.W700,
-  letterSpacing: '0.02em',
-});
-
-export const FileInfo = style({
-  minInlineSize: 0,
-  flex: '1 1 auto',
-  display: 'flex',
-  flexDirection: 'column',
-  rowGap: toRem(2),
-});
-
-export const FileName = style({
-  fontWeight: config.fontWeight.W600,
-});

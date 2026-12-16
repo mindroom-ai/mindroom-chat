@@ -27,6 +27,7 @@ export function CanvasUpdateNotice({
         size="300"
         variant="Secondary"
         onClick={host.loadUpdate}
+        data-message-disclosure-toggle={inline ? '' : undefined}
         fill="Soft"
         outlined
         radii="300"

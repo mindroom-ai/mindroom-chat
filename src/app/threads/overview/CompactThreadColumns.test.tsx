@@ -8,8 +8,6 @@ import {
   COMPACT_COLLAPSED_RAIL_WIDTH_PX,
   COMPACT_COLUMNS_MIN_WIDTH_PX,
   COMPACT_COLUMN_GAP_PX,
-  COMPACT_COLUMN_INITIAL_CARDS,
-  getVisibleColumnCardIds,
   mergeVisibleSectionOrder,
 } from './compactColumnsLayout';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -18,8 +16,9 @@ import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
 import { CompactThreadColumns, type CompactThreadColumnsProps } from './CompactThreadColumns';
 import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
-import { useCompactColumnsBoard } from './useCompactColumnsBoard';
-import { COLUMN_FLIP_DURATION_MS, columnFlip } from './CompactThreadColumns.css';
+import { seedCompactColumnsPosition, useCompactColumnsBoard } from './useCompactColumnsBoard';
+import { COLUMN_FLIP_DURATION_MS, CardTile, columnFlip } from './CompactThreadColumns.css';
+import { stubColumnLayout } from './compactBlocks.test.shared';
 
 let language = 'en';
 vi.mock('react-i18next', () => ({
@@ -119,13 +118,16 @@ const touchEvent = (type: string, target: EventTarget, clientX: number, clientY:
   });
 };
 
+let restoreLayout: () => void;
 beforeEach(() => {
+  restoreLayout = stubColumnLayout();
   stubMatchMedia(false);
   vi.mocked(useCompactCardSwipeList).mockClear();
 });
 
 afterEach(() => {
   cleanup();
+  restoreLayout();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -143,27 +145,6 @@ describe('compactColumnsLayout helpers', () => {
 });
 
 describe('CompactThreadColumns', () => {
-  it('omits the Show more count until the catalogue is ready', () => {
-    const onShowMore = vi.fn();
-    const board = (countPending: boolean) => (
-      <CompactThreadColumns
-        sections={SECTIONS}
-        folded={[]}
-        columnLimits={new Map([['needsYou', 1]])}
-        countPending={countPending}
-        onShowMore={onShowMore}
-        onToggleFold={vi.fn()}
-        onReorder={vi.fn()}
-        renderCard={() => null}
-      />
-    );
-    const { getByRole, rerender } = render(board(true));
-    fireEvent.click(getByRole('button', { name: 'threadsPage.showMore' }));
-    expect(onShowMore).toHaveBeenCalledWith('needsYou');
-    rerender(board(false));
-    expect(getByRole('button', { name: 'threadNav.showMoreInColumn:1' })).toBeTruthy();
-  });
-
   it('keeps empty Needs you in the board, supports both drag surfaces, and restores its hint on expand', async () => {
     const onReorder = vi.fn();
     const onToggleFold = vi.fn();
@@ -242,39 +223,38 @@ describe('CompactThreadColumns', () => {
     expect(grip?.style.height).toBe('0.75rem');
   });
 
-  it('reveals a band only when its first card is rendered, and only in Needs you', () => {
+  it('places each time band immediately before its card in Needs you only', () => {
     const sections: CompactThreadSection[] = [
       { id: 'needsYou', rootIds: ['$pin', '$new', '$old'] },
       { id: 'working', rootIds: ['$job'] },
     ];
-    function Board({ limit }: { limit: number }) {
-      return (
-        <CompactThreadColumns
-          sections={sections}
-          folded={[]}
-          columnLimits={new Map([['needsYou', limit]])}
-          bandBeforeId={
-            new Map([
-              ['$new', 'today'],
-              ['$old', 'older'],
-              ['$job', 'older'],
-            ])
-          }
-          onToggleFold={() => {}}
-          onReorder={() => {}}
-          renderCard={(id) => <div data-test-card={id}>{id}</div>}
-        />
-      );
-    }
-    const { container, rerender } = render(<Board limit={2} />);
-    const ordered = () =>
+    const { container } = render(
+      <CompactThreadColumns
+        sections={sections}
+        folded={[]}
+        bandBeforeId={
+          new Map([
+            ['$new', 'today'],
+            ['$old', 'older'],
+            ['$job', 'older'],
+          ])
+        }
+        onToggleFold={vi.fn()}
+        onReorder={vi.fn()}
+        renderCard={(id) => <div data-test-card={id}>{id}</div>}
+      />
+    );
+    expect(
       Array.from(
         container.querySelectorAll<HTMLElement>('[data-time-band], [data-test-card]'),
         (node) => node.dataset.timeBand ?? node.dataset.testCard
-      );
-    expect(ordered()).toEqual(['$pin', 'today', '$new', '$job']);
-    rerender(<Board limit={3} />);
-    expect(ordered()).toEqual(['$pin', 'today', '$new', 'older', '$old', '$job']);
+      )
+    ).toEqual(['$pin', 'today', '$new', 'older', '$old', '$job']);
+    expect(
+      container
+        .querySelector('[data-time-band="older"]')
+        ?.nextElementSibling?.getAttribute('data-test-card')
+    ).toBe('$old');
   });
 
   it('shares the same upright animated count and glyph between header and collapsed rail', () => {
@@ -390,6 +370,7 @@ describe('CompactThreadColumns', () => {
         observe(target: Element) {
           if (target.hasAttribute('data-compact-columns-board')) resizeBoard = this.callback;
         }
+        unobserve() {}
         disconnect() {}
       }
     );
@@ -459,74 +440,140 @@ describe('CompactThreadColumns', () => {
     }
   });
 
-  it('reports new limits on a fixed board and restores its scroll and limits by scope', async () => {
-    const manyIds = Array.from({ length: 95 }, (_, index) => `$item-${index}`);
-    const bigSections: CompactThreadSection[] = [
-      { id: 'needsYou', rootIds: manyIds },
-      { id: 'done', rootIds: ['$done-0'] },
-    ];
-    expect(getVisibleColumnCardIds(bigSections, ['done'])).toHaveLength(
-      COMPACT_COLUMN_INITIAL_CARDS
-    );
+  const mediumHeight = 720;
+  const mediumScreenRows = Math.ceil(mediumHeight / (86 + 4));
+  // One screen each way, plus a viewport that can intersect one extra partial row.
+  const mediumMaxTiles = 3 * mediumScreenRows + 1;
+  it.each([
+    [9, -480, 'measured', 376, 39],
+    [9, 480, 'measured', 376, 39],
+    [16, -720, 'measured', mediumHeight, mediumMaxTiles],
+    [16, 720, 'measured', mediumHeight, mediumMaxTiles],
+    [16, -720, 'estimated', mediumHeight, mediumMaxTiles],
+    [16, 720, 'estimated', mediumHeight, mediumMaxTiles],
+    [16, -800, 'estimated', 800, 31],
+    [16, 800, 'estimated', 800, 31],
+    [24, -600, 'measured', 540, 15],
+    [24, 600, 'measured', 540, 15],
+  ])('%spx rem covers a %spx flick before scroll (%s)', (rem, delta, sizing, height, maxTiles) => {
+    const zoomedOut = rem === 9;
+    restoreLayout();
+    restoreLayout = stubColumnLayout(height);
+    const html = document.documentElement;
+    const fontSize = html.style.fontSize;
+    html.style.fontSize = `${rem}px`;
+    const scale = rem / 16;
+    const gap = 4 * scale;
+    const tileHeight = (index: number) => {
+      if (!zoomedOut) return 86 * scale;
+      return index === 84 || index === 105 ? 0 : 36 + (index % 3) * 8;
+    };
+    const bounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const body = this.closest<HTMLElement>('[data-compact-column-body]');
+      if (!body || !this.classList.contains(CardTile)) return bounds.call(this);
+      const top = Number.parseFloat(this.style.top) - body.scrollTop;
+      return new DOMRect(0, top, 320, tileHeight(Number(this.dataset.index)));
+    });
+    const ids = Array.from({ length: 400 }, (_, i) => `$item-${i}`);
+    let offset = 8 * scale;
+    const measurements = ids.map((key, index) => {
+      const size = tileHeight(index);
+      const start = offset;
+      offset += size + gap;
+      return { index, key, start, end: start + size, size, lane: 0 };
+    });
+    // With uniform cards, align the edge in the flick direction with a card edge.
+    const { start, end } = measurements[100]!;
+    const alignedTop = delta < 0 ? start : end - height;
+    const initialTop = zoomedOut ? 4_200 : alignedTop;
+    const cached = sizing === 'measured' ? measurements : undefined;
+    try {
+      const { container } = render(
+        <CompactThreadColumns
+          sections={[{ id: 'done', rootIds: ids }]}
+          folded={[]}
+          positions={new Map([['done', { top: initialTop, rem, measurements: cached }]])}
+          onToggleFold={vi.fn()}
+          onReorder={vi.fn()}
+          renderCard={(id) => (tileHeight(ids.indexOf(id)) ? <div>{id}</div> : null)}
+        />
+      );
+      const body = container.querySelector<HTMLElement>('[data-compact-column-body]')!;
+      body.scrollTop = initialTop;
+      fireEvent.scroll(body);
+      const tiles = [...body.querySelectorAll<HTMLElement>(`.${CardTile}`)];
+      expect(tiles.length).toBeLessThanOrEqual(maxTiles);
 
-    let ioCallback: IntersectionObserverCallback | undefined;
+      // Move the native viewport without delivering a scroll event or running an animation frame.
+      body.scrollTop += delta;
+      let edge = 0;
+      for (const tile of tiles) {
+        const { top, bottom } = tile.getBoundingClientRect();
+        if (bottom <= 0 || top >= body.clientHeight || bottom === top) continue;
+        expect(top - edge).toBeLessThanOrEqual(2 * gap); // Up to two gaps around a zero-height tile.
+        edge = bottom;
+      }
+      expect(edge).toBeGreaterThanOrEqual(body.clientHeight - 2 * gap);
+    } finally {
+      cleanup();
+      html.style.fontSize = fontSize;
+    }
+  });
+
+  it('reports visible anchors and restores the window by scope, including an old checkpoint', async () => {
+    const manyIds = Array.from({ length: 1200 }, (_, index) => `$item-${index}`);
+    const sections: CompactThreadSection[] = [{ id: 'needsYou', rootIds: manyIds }];
     vi.stubGlobal(
-      'IntersectionObserver',
+      'ResizeObserver',
       class {
-        constructor(callback: IntersectionObserverCallback) {
-          ioCallback = callback;
-        }
         observe() {}
         unobserve() {}
         disconnect() {}
       }
     );
-
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        disconnect() {}
-      }
-    );
+    const bounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const body = this.closest<HTMLElement>('[data-compact-column-body]');
+      const tile = this.closest<HTMLElement>(`.${CardTile}`);
+      if (body && tile)
+        return new DOMRect(0, Number.parseFloat(tile.style.top) - body.scrollTop, 320, 86);
+      if (body || this.hasAttribute('data-compact-columns-board'))
+        return new DOMRect(0, 0, 320, 500);
+      return bounds.call(this);
+    });
     const onViewport = vi.fn();
-    function ControlledBoard({
-      scrollMemory,
-      scopeKey = '!room:test',
-    }: {
-      scrollMemory?: ScrollAnchorMemory;
-      scopeKey?: string;
-    }) {
+    const scrollMemory: ScrollAnchorMemory = new Map();
+    const folded: CompactThreadSectionId[] = [];
+    function Board({ scopeKey = 'room' }: { scopeKey?: string }) {
       const viewRef = useRef<HTMLDivElement>(null);
-      const fallbackMemory = useRef<ScrollAnchorMemory>(new Map());
       const board = useCompactColumnsBoard({
         viewRef,
         scopeKey,
-        scrollMemory: scrollMemory ?? fallbackMemory.current,
-        sections: bigSections,
-        folded: ['done'],
+        scrollMemory,
+        sections,
+        folded,
         onViewport,
       });
       return (
         <div ref={viewRef} data-compact-room-view="true">
           <CompactThreadColumns
             dir="rtl"
+            scopeKey={scopeKey}
             boardRef={board.boardRef}
-            sections={bigSections}
-            folded={['done']}
-            columnLimits={board.limits}
-            scrollTops={board.scrollTops}
-            onShowMore={board.showMore}
+            sections={sections}
+            folded={folded}
+            positions={board.positions}
+            placers={board.placers}
+            onWindowLayout={board.onWindowLayout}
             onToggleFold={vi.fn()}
             onReorder={vi.fn()}
             renderCard={(id) => (
-              <button
-                key={id}
-                type="button"
-                data-test-card={id}
-                data-thread-root-id={id}
-                data-scroll-anchor={id}
-              >
+              <button type="button" data-thread-root-id={id} data-scroll-anchor={id}>
                 {id}
               </button>
             )}
@@ -534,75 +581,53 @@ describe('CompactThreadColumns', () => {
         </div>
       );
     }
-
-    const scrollMemory: ScrollAnchorMemory = new Map();
-    const { container, unmount } = render(<ControlledBoard scrollMemory={scrollMemory} />);
-    const boardEl = (root: HTMLElement) =>
-      root.querySelector<HTMLElement>('[data-compact-columns-board]')!;
-    const columnBody = (root: HTMLElement) =>
-      root.querySelector<HTMLElement>('[data-compact-column-body="needsYou"]')!;
-    expect(container.querySelectorAll('[data-test-card]')).toHaveLength(40);
-    const moreBtn = container.querySelector<HTMLButtonElement>(
-      '[data-compact-column-show-more="needsYou"]'
-    );
-    expect(moreBtn?.textContent).toContain(':55');
-
-    bindDynamicColumnRects(container);
-    await waitFor(() => expect(onViewport).toHaveBeenCalledOnce());
-    onViewport.mockClear();
-    fireEvent.click(moreBtn!);
+    expect(
+      seedCompactColumnsPosition(scrollMemory, 'room', {
+        left: -48,
+        panels: [{ id: 'needsYou', top: 90_000, limit: 40 }],
+      })
+    ).toBe(true);
+    const { container, rerender, unmount } = render(<Board />);
+    const body = () => container.querySelector<HTMLElement>('[data-compact-column-body]')!;
+    const board = () => container.querySelector<HTMLElement>('[data-compact-columns-board]')!;
+    const cards = () => body().querySelectorAll<HTMLElement>('[data-thread-root-id]');
+    expect(body().scrollHeight).toBeGreaterThan(100_000);
+    expect(body().scrollTop).toBe(90_000);
+    expect(board().scrollLeft).toBe(-48);
+    const mounted = [...cards()].map((card) => card.dataset.threadRootId);
+    expect(mounted).toContain('$item-1001');
+    expect(mounted.length).toBeLessThan(24);
     await waitFor(() =>
-      expect(onViewport).toHaveBeenCalledExactlyOnceWith(
+      expect(onViewport).toHaveBeenCalledWith(
         expect.objectContaining({
-          columns: { left: 0, panels: [{ id: 'needsYou', top: 0, limit: 80 }] },
-          anchors: expect.arrayContaining([{ key: '$item-79', offset: 0 }]),
+          columns: {
+            left: -48,
+            panels: [{ id: 'needsYou', top: 90_000, row: { index: 999, offset: -82 } }],
+          },
+          anchors: expect.arrayContaining([{ key: '$item-1001', offset: 98 }]),
         }),
         false
       )
     );
-    expect(container.querySelectorAll('[data-test-card]')).toHaveLength(80);
 
-    act(() => {
-      ioCallback?.(
-        [{ isIntersecting: true } as IntersectionObserverEntry],
-        {} as IntersectionObserver
-      );
-    });
-    expect(container.querySelectorAll('[data-test-card]')).toHaveLength(95);
-    expect(container.querySelector('[data-compact-column-show-more="needsYou"]')).toBeNull();
-    boardEl(container).scrollLeft = -48;
-    fireEvent.scroll(boardEl(container));
-    columnBody(container).scrollTop = 500;
-    fireEvent.scroll(columnBody(container));
-    unmount();
-
-    const restored = render(<ControlledBoard scrollMemory={scrollMemory} />);
-    const restoredBoard = boardEl(restored.container);
-    expect(restoredBoard.scrollLeft).toBe(-48);
-    expect(columnBody(restored.container).scrollTop).toBe(500);
-    expect(restored.container.querySelectorAll('[data-test-card]')).toHaveLength(95);
-    restored.rerender(<ControlledBoard scrollMemory={scrollMemory} scopeKey="!room:test:8448" />);
-    expect(restoredBoard.scrollLeft).toBe(0);
-    expect(columnBody(restored.container).scrollTop).toBe(0);
-    expect(restored.container.querySelectorAll('[data-test-card]')).toHaveLength(40);
-    fireEvent.scroll(restoredBoard);
-    restored.rerender(<ControlledBoard scrollMemory={scrollMemory} />);
-    expect(restoredBoard.scrollLeft).toBe(-48);
-    expect(columnBody(restored.container).scrollTop).toBe(500);
-    expect(restored.container.querySelectorAll('[data-test-card]')).toHaveLength(95);
-    restored.rerender(<ControlledBoard scrollMemory={scrollMemory} scopeKey="!room:test:8448" />);
-    expect(restoredBoard.scrollLeft).toBe(0);
-    restored.unmount();
-
-    // Fresh mount: pressing End from card 0 expands past 40 and focuses card #94.
-    const fresh = render(<ControlledBoard />);
-    expect(fresh.container.querySelectorAll('[data-test-card]')).toHaveLength(40);
-    const first = fresh.container.querySelector<HTMLButtonElement>('[data-test-card="$item-0"]')!;
-    first.focus();
+    board().scrollLeft = -72;
+    fireEvent.scroll(board());
+    rerender(<Board scopeKey="other" />);
+    expect(body().scrollTop).toBe(0);
+    expect(board().scrollLeft).toBe(0);
+    expect(cards()[0]?.dataset.threadRootId).toBe('$item-0');
+    const first = cards()[0]!;
+    act(() => first.focus());
     fireEvent.keyDown(first, { key: 'End' });
-    const last = fresh.container.querySelector<HTMLButtonElement>('[data-test-card="$item-94"]');
-    expect(last).not.toBeNull();
-    expect(document.activeElement).toBe(last);
+    fireEvent.scroll(body());
+    expect(document.activeElement?.getAttribute('data-thread-root-id')).toBe('$item-1199');
+    expect(cards().length).toBeLessThan(24);
+
+    rerender(<Board />);
+    expect(body().scrollTop).toBe(90_000);
+    expect(board().scrollLeft).toBe(-72);
+    expect([...cards()].map((card) => card.dataset.threadRootId)).toEqual(mounted);
+    unmount();
   });
 
   it('reorders via @dnd-kit mouse drag and grip-only touch drag, merges fullOrder, and ignores sub-threshold clicks', async () => {

@@ -18,7 +18,13 @@ export function TurnBreak({ count, open, onToggle }: TurnBreakProps) {
   return (
     <div className={css.TurnBreak} data-turn-break>
       <span className={css.Line} />
-      <button type="button" className={css.Pill} aria-expanded={open} onClick={onToggle}>
+      <button
+        type="button"
+        className={css.Pill}
+        data-message-disclosure-toggle=""
+        aria-expanded={open}
+        onClick={onToggle}
+      >
         {open ? (
           t('mindroomUi.messages.turnFold.hide', { count })
         ) : (

@@ -1,12 +1,18 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { navItemMinBlockSize } from '../../ui/nav/NavItem.css';
 import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../ListNavigation.css';
 
 export const roomNotchInset = createVar();
-export const roomLeadingInset = createVar();
+export const roomRowSpacingVar = createVar();
+export const roomRowSpacing = fallbackVar(roomRowSpacingVar, config.space.S200);
+export const roomGlyphSize = toRem(20);
+const disclosureWidth = createVar();
+
 const resting = `${ListNavigation} &`;
 const selected = `${resting}[data-selected=true]`;
 export const RoomRow = style({
+  vars: { [disclosureWidth]: toRem(24) },
   selectors: {
     [resting]: { borderRadius: toRem(8) },
     [selected]: { backgroundColor: roomFill },
@@ -15,7 +21,7 @@ export const RoomRow = style({
       content: '""',
       position: 'absolute',
       insetInlineStart: fallbackVar(roomNotchInset, '0px'),
-      insetBlock: toRem(9),
+      insetBlock: `calc(${navItemMinBlockSize} / 4)`,
       inlineSize: toRem(2),
       borderRadius: config.radii.Pill,
       backgroundColor: fallbackVar(roomNotch, 'transparent'),
@@ -23,6 +29,7 @@ export const RoomRow = style({
     },
   },
   '@media': {
+    '(pointer: coarse)': { vars: { [disclosureWidth]: '44px' } },
     '(forced-colors: active)': {
       selectors: {
         [`${selected}::before`]: { forcedColorAdjust: 'none' },
@@ -39,17 +46,44 @@ globalStyle(`${ListNavigation} ${RoomRow} > a:focus-visible`, {
 export const RoomGlyph = style({
   selectors: {
     [`${ListNavigation} &&`]: {
-      inlineSize: toRem(20),
-      blockSize: toRem(20),
+      inlineSize: roomGlyphSize,
+      blockSize: roomGlyphSize,
       borderRadius: toRem(6),
       flexShrink: 0,
     },
   },
 });
+export const RoomDisclosure = style({
+  selectors: {
+    [`${RoomRow} &&`]: {
+      position: 'relative',
+      alignSelf: 'stretch',
+      justifyContent: 'center',
+      flex: 'none',
+      inlineSize: disclosureWidth,
+      padding: 0,
+      borderRadius: toRem(6),
+    },
+    '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
+  },
+  '@media': {
+    '(pointer: coarse)': {
+      // The built-in category hit slop must not reach the link or adjacent rows.
+      selectors: { [`${RoomRow} &&[aria-expanded]::after`]: { insetBlock: 0, insetInline: 0 } },
+    },
+  },
+});
+// Leave room for the options' slide towards the disclosure without crossing its hit area.
+globalStyle(`${RoomRow}:has(> ${RoomDisclosure}) > [data-shown]`, {
+  insetInlineEnd: `calc(${disclosureWidth} + ${toRem(6)})`,
+});
 export const RoomContent = style({
   selectors: {
-    [`${ListNavigation} &&`]: {
-      paddingInlineStart: fallbackVar(roomLeadingInset, config.space.S200),
+    [`${ListNavigation} &&`]: { paddingInline: roomRowSpacing, gap: roomRowSpacing },
+    // The toggle supplies the end space. Leave the rest of the link to the name and its marks.
+    [`${RoomRow}:has(> ${RoomDisclosure}) &&`]: { paddingInlineEnd: 0 },
+    [`${RoomRow}:has(> ${RoomDisclosure}):has(> [data-shown=true]) &&`]: {
+      paddingInlineEnd: toRem(6),
     },
   },
 });
@@ -65,11 +99,6 @@ globalStyle(`${ListNavigation} ${RoomRow}[data-selected=true] ${RoomLabel}`, {
   color: 'inherit',
   opacity: 1,
   fontWeight: 600,
-});
-
-export const SubRoomBranch = style({
-  paddingInlineStart: config.space.S400,
-  vars: { [roomNotchInset]: '0px' },
 });
 
 /** Wraps a row avatar so an optional corner badge (such as an active-run dot) can sit over it. */

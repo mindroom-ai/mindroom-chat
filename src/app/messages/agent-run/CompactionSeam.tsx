@@ -2,6 +2,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -255,8 +256,10 @@ const cardRows = (c: ReplyCompaction, state: SeamState, context: RowContext): Ro
 export function CompactionSeam({ compaction, interrupted = false }: CompactionSeamProps) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
-  const { open, triggerRef, cardRef, show, toggle, pin, hover, onFocusLeave } =
-    useAnchoredCard(HOVER_CLOSE_DELAY_MS);
+  const { open, triggerRef, cardRef, show, toggle, pin, hover, onFocusLeave } = useAnchoredCard(
+    HOVER_CLOSE_DELAY_MS,
+    true
+  );
   const cardId = useId();
   const seamRef = useRef<HTMLDivElement>(null);
   const state = seamState(compaction, interrupted);
@@ -270,10 +273,10 @@ export function CompactionSeam({ compaction, interrupted = false }: CompactionSe
   const elapsed =
     state === 'running' && seconds !== undefined ? t(`${KEY}.elapsed`, { n: seconds }) : undefined;
 
-  // A card the keyboard pinned takes focus once it shows (the frame loop hands it a new anchor
-  // then), so its keys scroll it; Escape gives focus back to the row.
+  // Hand focus to a keyboard-pinned card as it commits, so its keys scroll it. A passive
+  // effect from the preceding focus or hover commit could clear the request after the click.
   const focusCard = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open?.mode !== 'pinned') {
       focusCard.current = false;
       return;

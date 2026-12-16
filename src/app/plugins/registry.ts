@@ -4,6 +4,7 @@ import { isRecord } from '../lib/isRecord';
 import { registerCallTranscriptActions, type CallTranscriptAction } from './callTranscriptActions';
 import { isHeaderAction, type HeaderAction } from './headerActions';
 import { isConversationCover, type ConversationCover } from './conversationCovers';
+import type { HistoricalActivityEvent } from './historicalActivity';
 import type { MessageBodyFormatter } from './messageBodyFormatters';
 import { isMessageLink, type MessageLink } from './messageLinks';
 import type { MessageRenderer } from './messageRenderers';
@@ -40,6 +41,8 @@ export type ClientPlugin = {
   relatedAttachmentKeys?: readonly string[];
   messageRenderers?: readonly MessageRenderer[];
   messageBodyFormatters?: readonly MessageBodyFormatter[];
+  /** Pure, synchronous opt-in to the host's historical activity notice (SDK 87). */
+  matchHistoricalActivity?: (event: HistoricalActivityEvent) => boolean;
   pages?: readonly PluginPage[];
   railTabs?: readonly PluginRailTab[];
   /** Deletes what the plugin keeps for `userId` outside its storage (`pluginStorage.ts`). */
@@ -70,6 +73,7 @@ export type RegisteredPlugin = {
   readonly relatedAttachmentKeys?: readonly string[];
   readonly messageRenderers: readonly MessageRenderer[];
   readonly messageBodyFormatters: readonly MessageBodyFormatter[];
+  readonly matchHistoricalActivity?: ClientPlugin['matchHistoricalActivity'];
   readonly pages: readonly PluginPage[];
   readonly railTabs: readonly PluginRailTab[];
   readonly forgetAccount?: ClientPlugin['forgetAccount'];
@@ -126,6 +130,7 @@ const register = ({
   const trimmedDescription = optionalText(description);
   const attachmentKeys = isRecord(plugin) ? plugin.relatedAttachmentKeys : undefined;
   const renderers = isRecord(plugin) ? plugin.messageRenderers : undefined;
+  const matchHistoricalActivity = isRecord(plugin) ? plugin.matchHistoricalActivity : undefined;
   const formatters = isRecord(plugin) ? plugin.messageBodyFormatters : undefined;
   const pages = isRecord(plugin) ? plugin.pages : undefined;
   const tabs = isRecord(plugin) ? plugin.railTabs : undefined;
@@ -161,6 +166,10 @@ const register = ({
     messageBodyFormatters: Object.freeze(
       Array.isArray(formatters) ? formatters.filter(isMessageBodyFormatter) : []
     ),
+    matchHistoricalActivity:
+      typeof matchHistoricalActivity === 'function'
+        ? (matchHistoricalActivity as ClientPlugin['matchHistoricalActivity'])
+        : undefined,
     pages: Object.freeze(
       Array.isArray(pages)
         ? pages.filter(

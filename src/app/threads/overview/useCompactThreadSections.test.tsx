@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixEvent, NotificationCountType, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, NotificationCountType, Room, RoomEvent } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,12 @@ import {
 } from '../../event-store/threads/threadTags';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threads/types';
+import { getThreadUnread } from '../../event-store/threads/roomThreadList';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import {
+  clearThreadReceiptTargets,
+  rememberThreadReceiptTargets,
+} from '../../matrix/threadReceiptTargets';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import {
   crossRoomThreadIndexAtom,
@@ -46,7 +52,6 @@ const record = (rootId: string, status: Partial<ThreadStatusSnapshot> = {}): Thr
     roomId: ROOM_ID,
     threadRootId: rootId,
     status: { isStreaming: false, isResolved: false, scheduledTaskCount: 0, tags: [], ...status },
-    cache: {},
   }) as unknown as ThreadRecord;
 
 const recordsOf = (...items: ThreadRecord[]) =>
@@ -124,6 +129,98 @@ describe('useCompactThreadSections', () => {
     expect(renders[0]?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'quiet', rootIds: [rootId] }]);
     // The signal reader is mocked; this checks only fallback entry construction.
     expect(findEventById).not.toHaveBeenCalled();
+  });
+
+  it('never puts a warm-replayed thread in Needs you when its receipt names a detached edit', async () => {
+    const userId = '@me:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    mx.threadSupportPending = new Promise(() => {});
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const room = new Room(ROOM_ID, mx, userId);
+    mx.store.storeRoom(room);
+    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+    const stop = keepUnthreadedReceiptEvents(mx);
+    const root = new MatrixEvent({
+      event_id: '$root',
+      room_id: ROOM_ID,
+      sender: userId,
+      type: 'm.room.message',
+      origin_server_ts: 10,
+      content: { msgtype: 'm.text', body: 'Plans' },
+    });
+    const reply = new MatrixEvent({
+      ...root.event,
+      event_id: '$reply',
+      sender: '@writer:example.org',
+      origin_server_ts: 30,
+      content: {
+        ...root.event.content,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
+    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    const thread = room.createThread('$root', root, [reply], false);
+    await vi.waitFor(() => expect(thread.findEventById('$reply')).toBe(reply));
+    const receipt = {
+      type: 'm.receipt',
+      content: {
+        '$detached-edit': {
+          'm.read': {
+            [userId]: {
+              ts: 1000,
+              thread_id: '$root',
+            },
+          },
+        },
+      },
+    };
+    rememberThreadReceiptTargets(userId, ROOM_ID, [
+      {
+        threadId: '$root',
+        raw: {
+          ...reply.event,
+          event_id: '$detached-edit',
+          origin_server_ts: 40,
+          content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' } },
+        },
+        find: (id) => (id === '$reply' ? reply.event : undefined),
+      },
+    ]);
+    room.addReceipt(new MatrixEvent(receipt));
+    const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent');
+    const store = createStore();
+    const renders: ReturnType<typeof useCompactThreadSections>[] = [];
+    try {
+      renderHook(
+        () => {
+          const snapshot = useCompactThreadSections({
+            room,
+            now: NOW + QUIET_AFTER_MS,
+            threadRootIds: ['$root'],
+            pinnedRootIds: [],
+            threadRecordMap: recordsOf(
+              record('$root', {
+                lastActivityTs: 30,
+                replyCount: 1,
+                isUnread: getThreadUnread(thread, userId),
+              })
+            ),
+          });
+          renders.push(snapshot);
+          return snapshot;
+        },
+        { wrapper: wrapperOf(store) }
+      );
+      expect(room.findEventById('$detached-edit')).toBeUndefined();
+      expect(renders.length).toBeGreaterThan(0);
+      for (const render of renders) {
+        expect(render?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'quiet', rootIds: ['$root'] }]);
+      }
+      expect(fetchEvent).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      clearThreadReceiptTargets(userId);
+    }
   });
 
   it('keeps an old thread with replies in Needs you if neither the room nor the index has it', () => {

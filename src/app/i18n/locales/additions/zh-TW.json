@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "關聯討論串",
+    "count": "關聯討論串（{{count}}）",
+    "choose": "關聯討論串…",
+    "link": "建立關聯",
+    "unlink": "解除討論串連結",
+    "untitled": "無標題討論串",
+    "paste": "或貼上討論串連結",
+    "invalid": "請選擇可使用的聊天室中的另一個討論串。",
+    "failed": "無法完成操作，請再試一次。"
+  },
+  "options": {
+    "themeName": {
+      "custom": "自訂"
+    }
+  },
   "threadFilter": {
     "layout": "討論串版面",
     "list": "清單",
@@ -224,7 +240,8 @@
       "close": "關閉",
       "previous": "上一張圖片",
       "next": "下一張圖片",
-      "wheelZoomHint": "{{key}} + 捲動以縮放"
+      "controls": "圖片控制項",
+      "fit": "符合畫面大小"
     },
     "inviteUserPrompt": {
       "invited": "已邀請 {{user}}。",
@@ -329,7 +346,12 @@
     "leaveRoomPrompt": {
       "close": "關閉",
       "forget": "忘記這個房間",
-      "forgetDescription": "同時將它從您的帳戶中移除，包括聊天記錄。如果房間允許，您之後仍可重新加入。"
+      "forgetDescription": "從你的帳號中移除此聊天室及其歷史紀錄。這不會為其他任何人刪除訊息。",
+      "personalDescription": "只有你的帳號會離開此聊天室，其他成員仍會留在聊天室中。",
+      "listingRemains": "若此聊天室列在另一聊天室下，該清單項目會保留。",
+      "leaveAndForget": "離開並忘記",
+      "partialFailure": "你已離開聊天室，但無法忘記它。",
+      "retryForget": "重試忘記"
     },
     "memberFilters": {
       "label": "顯示成員"
@@ -344,7 +366,11 @@
     },
     "roomCard": {
       "forget": "忘記房間",
-      "banned": "你已被禁止進入此房間。"
+      "banned": "你已被禁止進入此房間。",
+      "unavailableTitle": "無法使用此聊天室",
+      "unavailableDescription": "此聊天室可能是私人聊天室、已不存在，或無法載入其資訊。你可以重試或返回。",
+      "unnamedRoom": "聊天室",
+      "forgetFailed": "無法忘記此聊天室。你可以重試。"
     },
     "userRoomProfile": {
       "editProfile": "編輯個人資料"
@@ -589,6 +615,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "工作區主題",
+        "conversations": "對話",
+        "applyThemeToConversations": "將主題套用至對話",
+        "applyThemeDescription": "在整個應用程式中使用工作區配色，包括對話。",
+        "conversationAppearance": "對話外觀"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "個人包",
@@ -616,6 +649,7 @@
       },
       "sidebar": {
         "title": "側邊欄",
+        "tabUnavailable": "目前無法使用。",
         "navigation": "導覽",
         "direct": "在側邊欄顯示私訊",
         "directDescription": "在側邊欄單獨的分頁中顯示私訊。隱藏後，可從首頁或首頁的 ⋮ 選單開啟。",
@@ -1030,7 +1064,10 @@
       "newSubRoom": "新增子房間",
       "description": "{{name}} 的成員可以加入，{{name}} 中的代理程式會自行加入。",
       "noPermission": "您無法變更 {{name}} 下列出的房間",
-      "takeOff": "從 {{name}} 移除"
+      "takeOff": "從 {{name}} 移除",
+      "removeDescription": "這會從所有人的清單中移除此聊天室。聊天室不會被刪除，使用者仍會留在聊天室裡。自動加入的代理程式可能會離開。",
+      "removeFailed": "無法移除此清單項目。你可以重試。",
+      "removeListing": "移除"
     },
     "quickCapture": {
       "title": "快速擷取",
@@ -1803,6 +1840,16 @@
       "messageReactionActions": {
         "reactionFailed": "無法變更你的反應，請再試一次。"
       },
+      "historicalActivity": "歷史活動",
+      "pinHistory": {
+        "pinnedBy": "{{name}} 釘選了一則訊息",
+        "pinned": "一則訊息已釘選",
+        "previewBy": "{{author}}：{{preview}}",
+        "messageBy": "來自 {{author}} 的訊息",
+        "loading": "正在載入訊息…",
+        "unavailable": "無法取得訊息",
+        "pinListUpdated": "已更新釘選訊息"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "跳至 {{name}} 的訊息"
       },
@@ -1996,6 +2043,7 @@
         "profileChanges_other": "{{count}} 次個人資料變更"
       },
       "questionCard": {
+        "recommended": "推薦",
         "title": "問題",
         "waiting": "等你回答",
         "answered": "已回答",
@@ -2170,6 +2218,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "緊湊檢視",
+        "useRoomDefault": "使用房間預設檢視",
         "threadFiltersActive": "討論串篩選器（已啟用）",
         "mindroomSettings": "MindRoom 設定"
       },
@@ -2194,8 +2243,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> 移除了主題"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "展開所有長訊息",
-        "collapseAllLong": "收合所有長訊息",
         "showFullMessage": "顯示完整訊息"
       },
       "compactRoomEmptyState": {
@@ -2239,6 +2286,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "已繼續",
+      "jobAge": "工作歷時",
+      "turnElapsed": "本輪",
+      "previousModel": "先前出現過的模型：{{model}}",
+      "requestedModel": "最初請求的模型：{{model}}",
       "serviceRunning": "服務執行中",
       "serviceRunningFor": "服務執行中：{{tool}}",
       "serviceCount_other": "{{count}} 個服務",
@@ -2467,6 +2519,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "使用房間模型",
+        "currentChoiceUnknown": "這個討論串目前使用的模型尚未確認。",
         "effort": "推理強度",
         "effortFor": "{{model}} 的推理強度",
         "effortLevel": "推理強度：{{level}}",
@@ -2528,6 +2582,33 @@
         "kept": "您的草稿保持原樣。複製請求後自行加入。",
         "copied": "請求已複製。請貼到您的草稿中。"
       }
+    },
+    "personalCodex": {
+      "title": "我的 Codex 帳戶",
+      "organizationUsage": "組織用量",
+      "description": "各連線標記的近七天 MindRoom 活動。依 API 定價估算的金額不是帳單。配額讀數會隨 Codex 使用而更新，可能包含其他應用程式的用量。",
+      "server": "伺服器",
+      "matrixServer": "{{agent}}（Matrix）",
+      "refresh": "重新整理我的 Codex 帳戶",
+      "loading": "正在檢查你的 Codex 帳戶…",
+      "pending": "活動報告仍在準備中，配額可能先顯示。你可以再重新整理。",
+      "unavailable": "這部伺服器無法提供個人報告。",
+      "empty": "未回報個人 Codex 連線。",
+      "defaultConnection": "預設連線",
+      "notReported": "未回報",
+      "apiEstimate": "API 費用估算：{{cost}}",
+      "partial": "部分資料",
+      "asOf": "活動截至 {{time}} UTC",
+      "observed": "配額記錄於 {{time}} UTC",
+      "expired": "一個配額週期已結束，正在等待新的讀數。",
+      "details": "活動與配額詳細資料",
+      "daily": "每日活動（UTC）",
+      "history": "配額讀數（UTC）",
+      "primary": "主要週期",
+      "secondary": "次要週期",
+      "used": "已使用 {{percent}}",
+      "pace": "依最近的速度，重設時可能會使用約 {{percent}}。",
+      "paceExhausted": "依最近的速度，配額可能在重設前用完。"
     },
     "usage": {
       "title": "用量與限制",
@@ -2665,6 +2746,7 @@
       "settingDescription": "長按傳送可為單則訊息另選方式。"
     },
     "replyInThread": "在討論串中回覆…",
+    "newThread": "新討論串…",
     "newThreadIn": "在 {{room}} 中建立新討論串…",
     "newThreadWith": "與 {{name}} 建立新討論串…",
     "aiEdit": {
@@ -2803,6 +2885,7 @@
   "shortcuts": {
     "help": {
       "title": "鍵盤快速鍵",
+      "search": "搜尋鍵盤快速鍵",
       "close": "關閉",
       "hintsSwitch": "按住 {{key}} 時顯示快速鍵提示"
     },
@@ -2843,6 +2926,7 @@
       "nextThread": "選取下一個討論串",
       "openThread": "前往討論串列表，再開啟選取的討論串",
       "openThreadBeside": "在第二欄開啟選取的討論串",
+      "answerRecommendedQuestion": "選擇推薦答案",
       "leaveThread": "離開目前的討論串，再離開討論串列表",
       "resolveThread": "解決或重新開啟目前或選取的討論串",
       "undoResolve": "撤銷討論串的已解決標記",
@@ -2886,6 +2970,10 @@
     "close": "關閉討論串",
     "resizeSecond": "調整第二個討論串大小",
     "second": "第二個討論串",
+    "keepOnSide": "保留在側邊",
+    "swapSides": "交換位置",
+    "expandSide": "展開",
+    "restoreSide": "開啟側邊討論串：{{name}}",
     "dropSecond": "放開以在第二欄開啟",
     "newUnknown": "新訊息",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3260,7 +3348,6 @@
     "collapseColumn": "摺疊{{section}} ({{count}})",
     "expandColumn": "展開{{section}} ({{count}})",
     "foldColumn": "摺疊",
-    "showMoreInColumn": "再顯示 {{count}} 項",
     "live": {
       "title": "活躍討論串",
       "resize": "調整活躍討論串面板大小",

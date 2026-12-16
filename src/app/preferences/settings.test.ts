@@ -1,17 +1,23 @@
 import { readFileSync } from 'node:fs';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 let storageValue: string | null = null;
 
 beforeAll(() => {
   globalThis.localStorage = {
-    getItem: () => storageValue,
-    setItem: () => undefined,
+    getItem: (key) => (key === 'settings' ? storageValue : null),
+    setItem: (key, value) => {
+      if (key === 'settings') storageValue = value;
+    },
     removeItem: () => undefined,
     clear: () => undefined,
     length: 0,
     key: () => null,
   };
+});
+
+afterEach(() => {
+  storageValue = null;
 });
 
 describe('settings ownership', () => {
@@ -35,6 +41,35 @@ describe('getSettings', () => {
     expect(getSettings().useSystemTheme).toBe(true);
 
     storageValue = null;
+  });
+
+  it.each([
+    [{ useSystemTheme: true, pageZoom: 90 }, undefined],
+    [{ useSystemTheme: false }, true],
+    [{ themeId: 'green-theme' }, true],
+    [{ lightThemeId: 'silver-theme', darkThemeId: 'green-theme' }, true],
+    [{ themeId: 'green-theme', applyThemeToConversations: false }, false],
+    [{ themeId: 'green-theme', applyThemeToConversations: null }, undefined],
+    [{ themeId: 'green-theme', applyThemeToConversations: 'false' }, undefined],
+  ] as const)('migrates stored %j to apply theme to conversations = %s', async (raw, expected) => {
+    const { getSettings } = await import('./settings');
+    storageValue = JSON.stringify(raw);
+    expect(getSettings().applyThemeToConversations).toBe(expected);
+    expect(storageValue).toBe(JSON.stringify(raw));
+  });
+
+  it('keeps conversation defaults unset through unrelated writes and a new workspace pick', async () => {
+    const { getSettings, setSettings } = await import('./settings');
+    setSettings({ ...getSettings(), pageZoom: 90 });
+    expect(JSON.parse(storageValue ?? '{}')).toHaveProperty('applyThemeToConversations', null);
+    expect(JSON.parse(storageValue ?? '{}')).not.toHaveProperty('conversationAppearance');
+    setSettings({ ...getSettings(), themeId: 'green-theme', useSystemTheme: false });
+    expect(getSettings()).toMatchObject({
+      themeId: 'green-theme',
+      useSystemTheme: false,
+      applyThemeToConversations: undefined,
+      conversationAppearance: undefined,
+    });
   });
 
   it('turns the voice key on until the person switches it off', async () => {
@@ -65,6 +100,24 @@ describe('getSettings', () => {
       expect(getSettings().autoZipLargeFiles).toBe(expected);
     }
     storageValue = null;
+  });
+
+  it.each([false, true, undefined])('keeps a stored hideThreadFilterBar of %s', async (hidden) => {
+    const { getSettings, setSettings } = await import('./settings');
+    storageValue = JSON.stringify({ hideThreadFilterBar: hidden });
+
+    const settings = getSettings();
+    expect(settings.hideThreadFilterBar).toBe(hidden);
+    expect(setSettings({ ...settings, pageZoom: 90 })).toBe(true);
+    if (hidden === undefined) expect(storageValue).not.toContain('"hideThreadFilterBar"');
+    else expect(JSON.parse(storageValue ?? '{}')).toHaveProperty('hideThreadFilterBar', hidden);
+    expect(getSettings().hideThreadFilterBar).toBe(hidden);
+  });
+
+  it.each([false, true])('round-trips a new filter bar choice of %s', async (hidden) => {
+    const { DEFAULT_SETTINGS, getSettings, setSettings } = await import('./settings');
+    expect(setSettings({ ...DEFAULT_SETTINGS, hideThreadFilterBar: hidden })).toBe(true);
+    expect(getSettings().hideThreadFilterBar).toBe(hidden);
   });
 
   it('sends with Auto while an agent replies, as a message without a mode does, unless a known mode is stored', async () => {

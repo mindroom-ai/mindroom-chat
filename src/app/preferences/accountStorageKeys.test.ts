@@ -28,6 +28,7 @@ it('builds the keys under the names the app has always used', () => {
     'mindroom.workflowRun.width:@alice:example.org',
     'mindroom.attachments.width:@alice:example.org',
     'mindroom.secondThread:@alice:example.org',
+    'mindroom.secondThread.overview:@alice:example.org',
     'mindroom.secondThread.width:@alice:example.org',
     'mindroom_client_model_catalogs::@alice:example.org',
     'mindroom_client_command_catalogs::@alice:example.org',

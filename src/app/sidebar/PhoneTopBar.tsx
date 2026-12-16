@@ -1,3 +1,4 @@
+import { useWorkspaceThemeProps } from '../theme/useTheme';
 import { useId, useState, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { useAtom, useAtomValue } from 'jotai';
@@ -81,7 +82,7 @@ function ActivityBell() {
       <IconButton
         className={css.BarControl}
         size="400"
-        radii="Pill"
+        radii="400"
         variant="Background"
         aria-label={label}
         aria-haspopup="dialog"
@@ -154,9 +155,10 @@ function PhoneReturnToCall() {
  * bell, the account and the way back to a call running out of view.
  */
 export function PhoneTopBar() {
+  const workspace = useWorkspaceThemeProps(css.PhoneChrome);
   const shown = useRailButtons();
   return (
-    <div className={css.PhoneChrome} data-phone-top-bar>
+    <div {...workspace} data-phone-top-bar>
       <div className={css.PhoneTopBar}>
         <MenuButton />
         {hasCustomTitlebar() ? (

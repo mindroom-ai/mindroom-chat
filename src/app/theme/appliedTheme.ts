@@ -1,15 +1,18 @@
-import { applyThemeToDom, type ResolvedTheme } from './themeBootstrap';
+import { applyThemeToDom } from './themeBootstrap';
 import { notifyAppliedTheme, subscribeAppliedTheme } from './appliedThemeListeners';
+import type { ThemePalette } from './themePalette';
 import type { Theme } from './useTheme';
 
+let appliedPalette: ThemePalette | undefined;
+
+export const getAppliedThemePalette = (): ThemePalette | undefined => appliedPalette;
+
 /** Applies the theme, marks the root with its kind and name, then notifies subscribers. */
-export const applyAppTheme = (theme: Theme | ResolvedTheme): void => {
+export const applyAppTheme = (theme: Theme): void => {
   applyThemeToDom(theme);
-  const kind = 'themeKind' in theme ? theme.themeKind : theme.kind;
-  const name = 'themeName' in theme ? theme.themeName : theme.name;
-  document.documentElement.dataset.themeKind = kind;
-  document.documentElement.dataset.themeName = name;
-  notifyAppliedTheme(kind);
+  document.documentElement.dataset.themeName = theme.name;
+  appliedPalette = theme.themePalette;
+  notifyAppliedTheme(theme.kind);
 };
 
 export { subscribeAppliedTheme };

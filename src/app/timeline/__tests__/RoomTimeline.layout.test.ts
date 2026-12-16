@@ -15,6 +15,25 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
+const pinRows = vi.hoisted(() => ({ leading: false }));
+
+vi.mock('../usePinHistoryRows', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../usePinHistoryRows')>();
+  return {
+    ...actual,
+    usePinHistoryRows: (options: Parameters<typeof actual.usePinHistoryRows>[0]) => {
+      const rows = actual.usePinHistoryRows(options);
+      return {
+        ...rows,
+        renderAfterRoomRow: (id?: string) =>
+          id === undefined && pinRows.leading
+            ? [React.createElement('button', { key: 'pin', 'data-testid': 'leading-pin' })]
+            : rows.renderAfterRoomRow(id),
+      };
+    },
+  };
+});
+
 const findTimelineContentBox = (renderer: ReturnType<typeof create>) => {
   const matches = renderer.root.findAll(
     (node) => node.type === 'div' && node.props.style?.minHeight === '100%'
@@ -166,39 +185,44 @@ describe('RoomTimeline layout', () => {
     }
   });
 
-  it('renders the room intro before [+all] inside item 0, and keeps [+all] in item 0 mid-history', async () => {
+  it('reserves a leading virtual tile only for the room intro or leading pins', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
-    const { ExpandAllLine } = await import('../RoomTimelineOverlays');
-    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-    const readOrder = (renderer: ReturnType<typeof create>) =>
-      renderer.root
-        .findAll((node) => node.type === roomIntroType || node.type === ExpandAllLine)
-        .map((node) => (node.type === roomIntroType ? 'intro' : 'toggle'));
-
-    // At the start of an oldest-first room (no back token): intro and toggle render together in item 0.
-    const roomAtStart = makeRoom({ liveEvents: [makeEvent('$m1')] });
+    const { ROOM_INTRO_KEY } = await import('../roomTimelineRows');
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    const roomAtStart = makeRoom({ liveEvents: [makeEvent('$first')] });
+    const roomMidHistory = makeRoom({
+      liveTimeline: makeTimeline([makeEvent('$later')], { backwardToken: 'tok-back' }),
+    });
     let renderer: ReturnType<typeof create> | undefined;
+    const keys = () => {
+      const options = roomTimelineVirtualizerState.lastOptions!;
+      return Array.from({ length: options.count }, (_, index) => options.getItemKey?.(index));
+    };
     try {
       await act(async () => {
-        renderer = create(React.createElement(ControlledRoomTimeline, { room: roomAtStart }));
+        renderer = create(React.createElement(Harness, { room: roomAtStart }));
         await flushAsyncWork(1);
       });
-      expect(readOrder(renderer!)).toEqual(['intro', 'toggle']);
-      const virtualInner = renderer!.root.findByProps({ 'data-testid': 'room-virtual-inner' });
-      expect(virtualInner.findAllByType(ExpandAllLine)).toHaveLength(1);
+      const inner = () => renderer!.root.findByProps({ 'data-testid': 'room-virtual-inner' });
+      expect(inner().findAllByType(roomIntroType)).toHaveLength(1);
+      expect(keys()).toEqual([ROOM_INTRO_KEY, '$first']);
 
-      // Mid-history (no intro yet): [+all] stays inside item 0 with the same stable leading key.
-      const roomMidHistory = makeRoom({
-        liveTimeline: makeTimeline([makeEvent('$m2')], { backwardToken: 'tok-back' }),
-      });
       await act(async () => {
-        renderer!.update(React.createElement(ControlledRoomTimeline, { room: roomMidHistory }));
+        renderer!.update(React.createElement(Harness, { room: roomMidHistory }));
         await flushAsyncWork(1);
       });
-      expect(readOrder(renderer!)).toEqual(['toggle']);
-      const virtualInnerMid = renderer!.root.findByProps({ 'data-testid': 'room-virtual-inner' });
-      expect(virtualInnerMid.findAllByType(ExpandAllLine)).toHaveLength(1);
+      expect(inner().findAllByType(roomIntroType)).toHaveLength(0);
+      expect(keys()).toEqual(['$later']);
+
+      pinRows.leading = true;
+      await act(async () => {
+        renderer!.update(React.createElement(Harness, { room: roomMidHistory }));
+        await flushAsyncWork(1);
+      });
+      expect(inner().findAllByProps({ 'data-testid': 'leading-pin' })).toHaveLength(1);
+      expect(keys()).toEqual([ROOM_INTRO_KEY, '$later']);
     } finally {
+      pinRows.leading = false;
       act(() => renderer?.unmount());
     }
   });

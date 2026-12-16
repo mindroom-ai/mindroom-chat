@@ -1,6 +1,6 @@
 import { useCompactHistoryAtEnd } from '../overview/useCompactHistoryAtEnd';
 import { useThreadListFind } from '../overview/useThreadListFind';
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
@@ -17,6 +17,7 @@ import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed'
 import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
+import { footerInset } from '../../ui/styles/RoomOverlay.css';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
 import type { CompactThreadLayout } from '../overview/compactRoomSections';
 import { isNeedsYouEmptyFiltered } from '../overview/compactThreadSections';
@@ -27,6 +28,7 @@ import { AllThreadsList } from './AllThreadsList';
 import { ScopeRoomFilter } from './ScopeRoomFilter';
 import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
+import { useAllThreadsCardReturn } from './useAllThreadsCardReturn';
 import { useAllThreadsController } from './useAllThreadsController';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
@@ -93,6 +95,44 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     checkpoint,
   } = useAllThreadsController(scope, needsYouOutside);
   const pageRef = useRef<HTMLDivElement>(null);
+  const onViewport = useAllThreadsCardReturn({
+    hostRef: pageRef,
+    ids: displayKeys,
+    settled: isSettled,
+    enabled: !paused,
+    onViewport: checkpoint.onViewport,
+  });
+  const showComposer = !outsideView && (rooms.length > 0 || scopeActive || hasDraft);
+  const watchFooter = useCallback(
+    (anchor: HTMLSpanElement | null) => {
+      const area = anchor?.parentElement;
+      if (!area) return undefined;
+      // The footer's DOM is already in place before the following list restores its scroll.
+      const dock = showComposer
+        ? area.querySelector<HTMLElement>(':scope > [data-space-composer]')
+        : null;
+      const property = '--room-footer-height';
+      if (!dock) {
+        area.style.removeProperty(property);
+        return undefined;
+      }
+      const measure = () => {
+        const height = dock.offsetHeight;
+        if (!height) return;
+        const value = `${height}px`;
+        if (area.style.getPropertyValue(property) !== value) {
+          area.style.setProperty(property, value);
+        }
+      };
+      measure();
+      const observer =
+        typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+      observer?.observe(dock, { box: 'border-box' });
+      // Leave the inset in place until the departing list has saved its scroll.
+      return () => observer?.disconnect();
+    },
+    [showComposer]
+  );
   useCompactHistoryAtEnd({
     enabled: scope.kind === 'space' && !paused && !outsideView,
     roomId: scopeKey,
@@ -245,6 +285,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           </FilterBarSlot>
         )}
 
+        <span ref={watchFooter} hidden />
         <AllThreadsList
           key={checkpoint.coldPosition ? 'cold-position' : scopeKey}
           findListRef={find.listRef}
@@ -283,17 +324,18 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           cachedRoots={checkpoint.roots}
           checkpointRestored={checkpoint.restored}
           firstReadPending={checkpoint.firstReadPending}
-          onViewport={checkpoint.onViewport}
+          onViewport={onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}
         />
 
-        {!outsideView && (rooms.length > 0 || scopeActive || hasDraft) && (
+        {showComposer && (
           <>
             {!passive && (
-              <div className={css.ComposerNoticeAnchor}>
-                <NoticeSlot place="composer" insetBlockEnd={config.space.S300} />
-              </div>
+              <NoticeSlot
+                place="composer"
+                insetBlockEnd={`calc(${footerInset} + ${config.space.S300})`}
+              />
             )}
             <AllThreadsComposer
               scope={scope}

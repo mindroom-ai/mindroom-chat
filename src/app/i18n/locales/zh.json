@@ -2856,12 +2856,6 @@
         "jumpToMessage": "跳转至消息",
         "message": "消息"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> 更改了房间名称",
         "changedRoomTopic": "<sender>{{sender}}</sender> 更改了房间主题",
@@ -2930,7 +2924,6 @@
     "canvas": {
       "panelLabel": "交互式面板",
       "fromAgent": "来自 {{agent}} 的交互式面板",
-      "expand": "展开面板",
       "close": "关闭面板",
       "resize": "调整面板大小",
       "updated": "{{agent}} 更新了此面板。",

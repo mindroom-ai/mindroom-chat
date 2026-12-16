@@ -11,6 +11,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
+import { UNSAFE_LocationContext } from 'react-router-dom';
 import {
   RelationType,
   type EventTimeline,
@@ -363,6 +364,7 @@ export const useRoomEventOpenController = (opts: {
             const retryScrollToMountedTarget = () => {
               const cur = optsRef.current;
               if (!cur.alive() || threadJumpGenerationRef.current !== generation) return;
+              if (context?.isCurrentRoute?.() === false) return;
               const retryTarget = getEventElementById(cur.scrollRef.current, evtId);
               if (retryTarget) {
                 cur.scrollToElement(retryTarget, { behavior, align: 'center', stopInView });
@@ -388,7 +390,7 @@ export const useRoomEventOpenController = (opts: {
       const activeFoldedRows = o.foldedRowsRef ? o.foldedRowsRef.current : o.foldedRows;
       const foldedRow = threadId ? undefined : activeFoldedRows?.get(evtId);
       if (foldedRow !== undefined) {
-        // Loaded, inside a closed fold: the focus keeps its run unfolded from the next render on.
+        // Loaded, inside a closed fold: the focus keeps its position outside the fold on rerender.
         setFocusItem({ eventId: evtId, index: foldedRow, scrollTo: true, highlight });
         onScroll?.(true);
         return;
@@ -426,6 +428,7 @@ export const useRoomEventOpenController = (opts: {
         const [err, threadEventTimeline] = await to(
           mx.getEventTimeline(currentThreadTimelineSet, evtId)
         );
+        if (context?.isCurrentRoute?.() === false) return;
         if (err || !threadEventTimeline) {
           onScroll?.(false);
           return;
@@ -516,6 +519,9 @@ export const useRoomEventRouteOpenController = ({
 }) => {
   const openRoomEventRouteRef = useLatestRef(openRoomEventRoute);
   const setInRoomEventRoute = useContext(InRoomEventRouteContext);
+  const location = useContext(UNSAFE_LocationContext)?.location;
+  // A pin can replace a thread permalink with itself to jump to the reply again.
+  const threadEntryKey = threadId ? location?.key : undefined;
 
   useEffect(() => {
     if (!eventId) return;
@@ -541,6 +547,7 @@ export const useRoomEventRouteOpenController = ({
     roomId,
     roomOverviewOrderActive,
     setInRoomEventRoute,
+    threadEntryKey,
     threadId,
   ]);
 };

@@ -36,7 +36,6 @@ const record = (id: string, count = 1000): ThreadRecord => ({
   roomId: '!room:server',
   threadRootId: id,
   absoluteIndex: 0,
-  cache: { eventCount: 0, relationSnapshotComplete: false, tailLoaded: false },
   presentation: {
     summaryInfo: undefined,
     summaryText: undefined,
@@ -188,7 +187,7 @@ describe('compact card formatting work', () => {
     const getMembers = vi.spyOn(room, 'getMembers');
     const rebuilt = [record('$a'), record('$b')];
     rebuilt[0]!.absoluteIndex = 10;
-    rebuilt[0]!.cache.eventCount = 500;
+    rebuilt[0]!.eventBounds = { newestTs: 500 };
     room.currentState.setStateEvents([]);
     harness.update(rebuilt);
     expect(harness.models).toBe(original);

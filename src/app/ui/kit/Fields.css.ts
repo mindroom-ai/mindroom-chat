@@ -1,6 +1,7 @@
 import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { DARK_THEMES } from '../../preferences/themeNames';
+import { corner } from '../styles/corners';
+import { inDarkTheme } from '../../preferences/themeNames';
 import { touchTarget } from '../styles/touchTarget';
 
 const mutedText = `color-mix(in srgb, ${color.Surface.OnContainer} 62%, transparent)`;
@@ -64,7 +65,7 @@ export const Inset = style([
     color: 'inherit',
     selectors: {
       '&&': {
-        borderRadius: toRem(10),
+        borderRadius: corner.field,
         paddingInline: textFieldInset,
         font: 'inherit',
         fontSize: toRem(13),
@@ -195,7 +196,7 @@ export const ClearButton = style([
     flexShrink: 0,
     inlineSize: toRem(22),
     blockSize: toRem(22),
-    borderRadius: config.radii.Pill,
+    borderRadius: corner.control,
     border: 0,
     padding: 0,
     color: mutedText,
@@ -218,7 +219,7 @@ export const Area = style({
 });
 export const NativeScheme = style({
   colorScheme: 'light',
-  selectors: { [`${DARK_THEMES} &`]: { colorScheme: 'dark' } },
+  selectors: { [inDarkTheme('&')]: { colorScheme: 'dark' } },
 });
 export const SelectFrame = style({ display: 'grid', position: 'relative', minInlineSize: 0 });
 export const Native = style({

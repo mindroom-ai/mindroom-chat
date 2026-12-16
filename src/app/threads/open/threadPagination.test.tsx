@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,6 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useThreadPagination } from './useThreadPagination';
 import { createBottomFollowOwner, requestBottomPin } from '../../timeline/bottomFollowOwner';
 import { useThreadPrependViewport } from '../../timeline/useThreadPrependViewport';
-import { useThreadBackPaginationController } from '../../timeline/threadBackPaginationController';
 import { loadThreadCachedPaginationSnapshot } from '../../event-store/cache/eventRepository';
 import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import { useThreadSession } from './useThreadSession';
@@ -48,7 +47,7 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
   const bottomFollow = createBottomFollowOwner(() => pins.current.count);
   const cancelScroll = vi.fn();
   const virtualizer = { cancelScroll };
-  let back!: ReturnType<typeof useThreadBackPaginationController>;
+  let committedVisit: string;
   const persist = vi.fn(() => {
     order.push('persist');
   });
@@ -65,7 +64,6 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
       }),
       getEvents: vi.fn(() => []),
     },
-    viewport: { resetForOpen: vi.fn(), resetAfterLeave: vi.fn(), requestLatestPin: vi.fn() },
   };
   const thread = {
     events: [new MatrixEvent({ event_id: '$root' })],
@@ -85,19 +83,21 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
     const currentRoom = roomId === room.roomId ? room : otherRoom;
     const route = { roomId, threadId, eventId };
     const session = useThreadSession(route);
-    const controller = useThreadBackPaginationController();
-    back = controller;
     const openRuntime = useMemo<ThreadOpenRuntime>(
       () => ({
         ...runtime,
         room: currentRoom,
-        viewport: { ...runtime.viewport, resetForOpen: controller.reset },
       }),
-      [controller, currentRoom]
+      [currentRoom]
     );
+    const visit = JSON.stringify([roomId, threadId, eventId, undefined]);
+    useLayoutEffect(() => {
+      committedVisit = visit;
+      bottomFollow.commitThreadVisit(visit, !eventId);
+    }, [visit, eventId]);
     useThreadOpenLifecycleController({ route, commands: session.commands, runtime: openRuntime });
     const scrollRef = useRef(scrollRoot);
-    const viewport = useThreadPrependViewport({ controller, scrollRef, bottomFollow, virtualizer });
+    const viewport = useThreadPrependViewport({ scrollRef, bottomFollow, virtualizer });
     const pagination = useThreadPagination(session.commands, route, {
       mx,
       room: currentRoom,
@@ -127,7 +127,7 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
   rerender('$a');
   return {
     current: () => result,
-    back,
+    isOpening: () => bottomFollow.isOpeningThread(committedVisit),
     pins,
     bottomFollow,
     cancelScroll,
@@ -611,6 +611,7 @@ describe('pagination boundaries and commit ordering', () => {
       old = f.current().paginateBack();
     });
     f.rerender('$a', '!other:example.org');
+    expect(f.isOpening()).toBe(true);
     await act(async () => {
       next = f.current().paginateBack();
     });
@@ -633,7 +634,9 @@ describe('pagination boundaries and commit ordering', () => {
   });
   it('keeps same-thread pagination across event-target-only opens', async () => {
     const cached = deferred<Page>();
+    const quiet = deferred<void>();
     vi.mocked(loadThreadCachedPaginationSnapshot).mockReturnValueOnce(cached.promise);
+    vi.mocked(waitForScrollQuiescence).mockReturnValueOnce(quiet.promise);
     const f = fixture();
     let request!: Promise<void>;
     act(() => {
@@ -641,11 +644,17 @@ describe('pagination boundaries and commit ordering', () => {
     });
     const lease = f.current().commands.captureLease()!;
     f.rerender('$a', f.room.roomId, '$target');
+    expect(f.isOpening()).toBe(false);
     expect(f.current().commands.isCurrent(lease)).toBe(true);
     expect(f.current().isPending()).toBe(true);
     const cachedPage = page('$cached');
     await act(async () => {
       cached.resolve(cachedPage);
+    });
+    expect(waitForScrollQuiescence).toHaveBeenCalledExactlyOnceWith(scrollRoot);
+    expect(f.runtime.render.append).not.toHaveBeenCalled();
+    await act(async () => {
+      quiet.resolve();
       await request;
     });
     expect(f.runtime.render.append).toHaveBeenCalledWith('$a', cachedPage.events);
@@ -757,7 +766,7 @@ describe('pagination boundaries and commit ordering', () => {
     vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValue(cached);
     const f = fixture();
     f.order.length = 0;
-    f.bottomFollow.arm();
+    expect(f.isOpening()).toBe(true);
     requestBottomPin(f.pins, true);
     const pin = f.pins.current.count;
     vi.mocked(waitForScrollQuiescence).mockImplementation(() => {
@@ -770,7 +779,7 @@ describe('pagination boundaries and commit ordering', () => {
       expect(f.current().isPending()).toBe(true);
       expect(f.bottomFollow.isArmed()).toBe(false);
       expect(f.bottomFollow.shouldApply(pin)).toBe(false);
-      expect(f.back.requestOpenBottomPin(f.pins)).toBe(false);
+      expect(f.isOpening()).toBe(false);
       expect(f.cancelScroll).toHaveBeenCalledTimes(1);
     });
     expect(f.order).toEqual(['wait']);
@@ -780,7 +789,7 @@ describe('pagination boundaries and commit ordering', () => {
       await request;
     });
     expect(f.current().isPending()).toBe(false);
-    expect(f.back.requestOpenBottomPin(f.pins)).toBe(false);
+    expect(f.isOpening()).toBe(false);
     expect(f.current().timelineRevision).toBe(1);
     expect(f.order).toEqual(['wait', 'append', 'publish']);
     expect(vi.mocked(f.runtime.render.append).mock.calls[0]![1]).toBe(cached.events);

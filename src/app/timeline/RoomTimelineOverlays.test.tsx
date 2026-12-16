@@ -9,7 +9,6 @@ import {
 } from './RoomTimelineOverlays';
 
 vi.mock('./RoomTimeline.css', () => ({
-  ExpandAllToggle: 'ExpandAllToggle',
   FloatingAction: 'FloatingAction',
   JumpToLatestButton: 'JumpToLatestButton',
   JumpToLatestFloat: 'JumpToLatestFloat',

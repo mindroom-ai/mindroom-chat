@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, type RefObject
 import { flushSync } from 'react-dom';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
+import { subscribeAppliedTheme } from '../../theme/appliedThemeListeners';
 import { scrollAnchorPaddingDelta, type ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { CompactBlockGroup } from './compactBlockGroups';
+import { compactFlickBuffer } from './compactFlickBuffer';
 
 const BLOCK_CARDS = 12;
 const BUFFER_BLOCKS = 1;
@@ -32,6 +34,7 @@ type Geometry = {
   heights: Map<string, number>;
   fresh: Set<string>;
   visible: string[];
+  viewportHeight: number;
   gap: number;
   metrics?: string;
   styleCache?: StyleCache;
@@ -74,7 +77,13 @@ export function useCompactBlocks(options: Options) {
   const paused = usePanePaused();
   const target = peekTarget ?? options.target;
   const state = useMemo(() => {
-    const empty: Geometry = { heights: new Map(), fresh: new Set(), visible: [], gap: 0 };
+    const empty: Geometry = {
+      heights: new Map(),
+      fresh: new Set(),
+      visible: [],
+      viewportHeight: 0,
+      gap: 0,
+    };
     return {
       geometry: rooms.get(memory)?.get(roomId) ?? empty,
       saved: memory.get(roomId),
@@ -187,7 +196,41 @@ export function useCompactBlocks(options: Options) {
     wanted.push(slot);
     for (const id of blocks[slot]!) room -= (heights.get(id) ?? 0) + gap;
   }
-  const near = (slot: number) => wanted.some((at) => Math.abs(slot - at) <= BUFFER_BLOCKS);
+  const bufferedIds = (height: number) => {
+    if (small) return new Set<string>();
+    const core = new Set(wanted);
+    const band = new Set([...core].flatMap((slot) => blocks[slot]!));
+    // Buffer each run independently. Keep the adjacent discovery block, but never use extra
+    // overscan to discover unknown heights or remeasure a dirty offscreen prefix.
+    for (const edge of core) {
+      for (const step of [-1, 1]) {
+        let remaining = compactFlickBuffer(height);
+        for (let slot = edge + step; blocks[slot] && !core.has(slot); slot += step) {
+          const block = blocks[slot]!;
+          if (slot === edge + step) for (const id of block) band.add(id);
+          if (remaining <= 0) break;
+          for (
+            let row = step < 0 ? block.length - 1 : 0;
+            remaining > 0 && block[row];
+            row += step
+          ) {
+            const id = block[row]!;
+            const size = heights.get(id);
+            if (size === undefined ? drawn(id) : !fresh.has(id)) {
+              remaining = 0;
+              break;
+            }
+            // Blank and zero-height cards have no spacer and contribute no scroll extent.
+            if (!size) continue;
+            band.add(id);
+            remaining -= size + geometry.gap;
+          }
+        }
+      }
+    }
+    return band;
+  };
+  const windowIds = bufferedIds(geometry.viewportHeight);
   // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
   // Refresh occupied heights at the top, or measure the shells as they enter the window.
   let probe = -1;
@@ -206,11 +249,11 @@ export function useCompactBlocks(options: Options) {
   const projectedGroups = grouped.map(({ group, start, end }) => {
     const rows: CompactBlockRow[] = [];
     for (let slot = start; slot < end; slot += 1) {
-      // A band's cards mount with or without a height: only cards outside wait for the probe.
-      const inBand = small || near(slot) || (state.allowProbe && slot === probe);
+      // Unknown cards outside the active window wait for their discovery probe.
+      const inProbe = state.allowProbe && slot === probe;
       for (const id of blocks[slot]!) {
         const height = heights.get(id);
-        if (inBand || retained.has(id)) {
+        if (small || inProbe || windowIds.has(id) || retained.has(id)) {
           projectedIds.push(id);
           rows.push(id);
         } else if (height) {
@@ -320,6 +363,7 @@ export function useCompactBlocks(options: Options) {
       schedule();
     };
     fonts?.addEventListener('loadingdone', fontsChanged);
+    const unsubscribeTheme = subscribeAppliedTheme(fontsChanged);
     const track = (event: Event) => {
       const { type, target } = event;
       if (/down|wheel/.test(type)) state.input += 1; // What the reader scrolls with.
@@ -344,6 +388,7 @@ export function useCompactBlocks(options: Options) {
       observer?.disconnect();
       HEARD.forEach((event) => window.removeEventListener(event, track, true));
       fonts?.removeEventListener('loadingdone', fontsChanged);
+      unsubscribeTheme();
       cancelAnimationFrame(frame);
       view.removeEventListener('scroll', scroll);
     };
@@ -394,7 +439,7 @@ export function useCompactBlocks(options: Options) {
     let snapshot: LayoutSnapshot | undefined;
     let savedAnchorTop: number | undefined;
     let firstUnknownTop: number | undefined;
-    const scanLayout = (inputs: string, styleKey: string, width: number, fontRevision: number) => {
+    const scanLayout = (inputs: string, styleKey: string, width: number, fontKey: string) => {
       let styleCache = geometry.styleCache;
       if (!styleCache || styleCache.key !== styleKey) {
         const style = getComputedStyle(content);
@@ -407,7 +452,7 @@ export function useCompactBlocks(options: Options) {
         geometry.styleCache = styleCache;
       }
       const measuredGap = styleCache.gap;
-      const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}|${fontRevision}`;
+      const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}|${fontKey}`;
       let changed = metrics !== geometry.metrics;
       if (changed) fresh.clear();
       const { top } = view.getBoundingClientRect();
@@ -498,9 +543,11 @@ export function useCompactBlocks(options: Options) {
         const { width, height } = content.getBoundingClientRect();
         const clientHeight = view.clientHeight;
         const fontRevision = readFontRevision();
-        const inputs = `${width}|${height}|${clientHeight}|${fontRevision}`;
+        const inputs = `${width}|${height}|${clientHeight}`;
         const root = document.documentElement;
-        const styleKey = `${fontRevision}|${root.style.fontSize}|${root.className}|${content.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
+        // Mono can change a code block's wrap without changing the list's computed family.
+        const fontKey = `${fontRevision}|${root.style.getPropertyValue('--font-body')}|${root.style.getPropertyValue('--font-mono')}`;
+        const styleKey = `${fontKey}|${root.style.fontSize}|${root.className}|${content.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
         const valid = snapshot?.inputs === inputs && snapshot.styleKey === styleKey;
         // ResizeObserver also reports size changes the commit just measured, including probes.
         if (reason === 'check' && valid) return false;
@@ -511,7 +558,12 @@ export function useCompactBlocks(options: Options) {
         }
         let discovered = false;
         if (reason === 'scroll' && valid) measuredTop = view.scrollTop;
-        else discovered = scanLayout(inputs, styleKey, width, fontRevision);
+        else {
+          discovered = scanLayout(inputs, styleKey, width, fontKey);
+          geometry.viewportHeight = clientHeight;
+          const next = bufferedIds(clientHeight);
+          discovered ||= next.size !== windowIds.size || [...next].some((id) => !windowIds.has(id));
+        }
         const changed = layout(clientHeight, discovered);
         pending ||= changed;
         return changed;

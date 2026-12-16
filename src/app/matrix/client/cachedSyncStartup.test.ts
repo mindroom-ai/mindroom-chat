@@ -4,6 +4,7 @@ import {
   createClient,
   EventType,
   MatrixEvent,
+  ReceiptType,
   RelationType,
   SyncState,
   type IEvent,
@@ -13,7 +14,11 @@ import { IndexedDBStore } from 'matrix-js-sdk/lib/store/indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { writeCachedSpecVersions } from '../cachedSpecVersions';
+import { MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { startClient } from './clientSyncPolicy';
+import { markClientClosed } from './closeClient';
+import { keepEveryReceiptInSavedSync } from './savedSyncReceipts';
+import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 
 vi.mock('../../diagnostics/deepTrace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../diagnostics/deepTrace')>()),
@@ -72,7 +77,11 @@ describe('cached Matrix startup', () => {
   });
 
   afterEach(async () => {
-    clients.splice(0).forEach((client) => client.stopClient());
+    clients.splice(0).forEach((client) => {
+      markClientClosed(client);
+      client.stopClient();
+    });
+    clearThreadReceiptTargets(USER_ID);
     await Promise.all(stores.splice(0).map((store) => store.destroy()));
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -94,7 +103,11 @@ describe('cached Matrix startup', () => {
     return client;
   };
 
-  const restoreCachedRoom = async (events: IEvent[], replayFailure?: Error) => {
+  const restoreCachedRoom = async (
+    events: IEvent[],
+    replayFailure?: Error,
+    ephemeral: object[] = []
+  ) => {
     const request = vi.fn<typeof fetch>(
       () =>
         new Promise(() => {
@@ -117,6 +130,7 @@ describe('cached Matrix startup', () => {
               ],
             },
             timeline: { events, prev_batch: 'older-position', limited: false },
+            ephemeral: { events: ephemeral },
           },
         },
       },
@@ -240,6 +254,65 @@ describe('cached Matrix startup', () => {
       ).toEqual([
         expect.objectContaining({ event: expect.objectContaining({ event_id: '$reaction' }) }),
       ]);
+    }
+  );
+
+  it('learns receipt targets on cached startup without saving the sync again', async () => {
+    keepEveryReceiptInSavedSync();
+    const reply = {
+      ...event('$target', {
+        msgtype: 'm.text',
+        body: 'Thread reply',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      }),
+      sender: '@bob:example',
+    };
+    const { client } = await restoreCachedRoom([olderMessage, reply], undefined, [
+      {
+        type: EventType.Receipt,
+        content: { $target: { [ReceiptType.Read]: { [USER_ID]: { ts: 30, thread_id: '$root' } } } },
+      },
+    ]);
+    const save = vi.spyOn(client.store, 'save');
+    await vi.waitFor(() => expect(client.getSyncState()).toBe(SyncState.Prepared));
+    expect(getThreadReceiptTargetTs(USER_ID, ROOM_ID, '$root', '$target')).toBe(1);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each([MINDROOM_THREAD_LINK, EventType.RoomMessageEncrypted])(
+    'reaches live PREPARED past an orphan %s marker without fetching its root',
+    async (type) => {
+      const marker = {
+        ...event('$marker', {
+          ...(type === MINDROOM_THREAD_LINK
+            ? { v: 1, op: 'link', id: 'a'.repeat(64) }
+            : { ciphertext: 'opaque' }),
+          'io.mindroom.suppress_push': true,
+          'm.relates_to': { rel_type: RelationType.Reference, event_id: '$older' },
+        }),
+        type,
+      };
+      const stall = new Promise<Response>(() => {});
+      const request = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.includes('/pushrules')) return Response.json({ global: {} });
+        if (url.pathname.endsWith('/filter')) return Response.json({ filter_id: 'filter' });
+        if (!url.pathname.endsWith('/sync') || url.searchParams.has('since')) return stall;
+        return Response.json({
+          next_batch: 'live',
+          rooms: { join: { [ROOM_ID]: { timeline: { events: [marker, recentMessage] } } } },
+        });
+      });
+      const client = await createStoredClient(request);
+      const received: (string | undefined)[] = [];
+      const states: SyncState[] = [];
+      client.on(ClientEvent.Event, (e) => received.push(e.getId()));
+      client.on(ClientEvent.Sync, (state) => states.push(state));
+      await startClient(client);
+
+      await vi.waitFor(() => expect(states).toContain(SyncState.Prepared));
+      expect(received).toEqual(['$marker', '$recent']);
+      expect(request.mock.calls.some(([input]) => String(input).includes('/event/'))).toBe(false);
     }
   );
 

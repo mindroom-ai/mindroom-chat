@@ -14,9 +14,9 @@ import type {
   ScrollToElement,
   ScrollToItem,
 } from './useVirtualPaginator';
-import type { ThreadBackPaginationController } from './threadBackPaginationController';
-import { useViewScopedFlag, type ViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import {
+  isAtLatestEdge,
   isScrollNearBottom,
   TIMELINE_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -137,6 +137,64 @@ const readRoomRowsPlace = (
   return place;
 };
 
+export type ThreadReadingPlace = { eventId: string; offset: number };
+export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => void };
+
+/** A handoff target is read once per conversation view. A permalink or Latest supersedes it. */
+export const useInitialThreadReadingPlace = (
+  viewKey: string,
+  eventId: string | undefined,
+  memory: ThreadReadingMemory | undefined
+) => {
+  const [place, setPlace] = useViewScopedState(viewKey, () =>
+    eventId ? undefined : memory?.place
+  );
+  if (eventId && place) setPlace(undefined);
+  return [eventId ? undefined : place, useCallback(() => setPlace(undefined), [setPlace])] as const;
+};
+
+/** Sample event-relative geometry, not scroll pixels, while the thread actually has a viewport. */
+export const useThreadReadingPlace = (
+  memory: ThreadReadingMemory | undefined,
+  scrollElement: HTMLElement | null,
+  suspended: boolean,
+  atLiveEndRef: MutableRefObject<boolean>
+) => {
+  useLayoutEffect(() => {
+    if (!memory || !scrollElement || suspended) return undefined;
+    const capture = () => {
+      const view = scrollElement.getBoundingClientRect();
+      if (!view.height) return;
+      if (atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
+        memory.place = undefined;
+        return;
+      }
+      const top = view.top + readScrollPadding(scrollElement).top;
+      for (const row of scrollElement.querySelectorAll<HTMLElement>('[data-message-id]')) {
+        const eventId = row.dataset.messageId;
+        if (!eventId?.startsWith('$')) continue;
+        const box = row.getBoundingClientRect();
+        if (box.bottom > top && box.top < view.bottom) {
+          memory.place = { eventId, offset: box.top - top };
+          return;
+        }
+      }
+    };
+    let capturedForMove = false;
+    const forMove = () => {
+      capture();
+      capturedForMove = true;
+    };
+    memory.capture = forMove;
+    scrollElement.addEventListener('scroll', capture, { passive: true });
+    return () => {
+      if (!capturedForMove) capture();
+      if (memory.capture === forMove) memory.capture = undefined;
+      scrollElement.removeEventListener('scroll', capture);
+    };
+  }, [atLiveEndRef, memory, scrollElement, suspended]);
+};
+
 /**
  * The place of the room's rows while a thread opened over them is open, so the way back shows
  * them where the reader left them, as Compact's cards do, rather than at the newest row. Opening
@@ -212,45 +270,17 @@ export const useFlickStop = (getScrollElement: () => HTMLElement | null): (() =>
 
 /** Records reader intent after live-end follow has been released. */
 export const useReaderGestureNotification = ({
-  backController,
   readerScrolledRef,
   onFirstGesture,
 }: {
-  backController?: ThreadBackPaginationController;
   readerScrolledRef: MutableRefObject<ViewScopedFlag>;
   onFirstGesture: () => void;
 }) =>
   useCallback(() => {
-    backController?.suppressOpenBottomPin();
     if (readerScrolledRef.current.value) return;
     readerScrolledRef.current.value = true;
     onFirstGesture();
-  }, [backController, onFirstGesture, readerScrolledRef]);
-
-/**
- * Whether the open thread opened at its newest row, where its opening pin then holds it until the
- * reader scrolls (`useRoomFocusScrollController`), and whether that open is still pending
- * (`startOpen` names the view the session opens). A render that shows the open pending counts,
- * and so does the open's own request for the newest row (`pinnedAtLatest`): a switch to a thread
- * the client holds can end its open before any render shows it pending, and the newest rows that
- * measure taller after its pin then stayed below the view until the next pin request. The render
- * that switches views starts over.
- */
-export const useThreadOpenedAtLatest = (viewKey: string, latestPending: boolean) => {
-  const viewKeyRef = useLatestRef(viewKey);
-  const openedViewKeyRef = useRef<string>(undefined);
-  const openedAtLatestRef = useViewScopedFlag(viewKey);
-  const startOpen = useCallback(() => {
-    openedViewKeyRef.current = viewKeyRef.current;
-  }, [viewKeyRef]);
-  const pinnedAtLatest = useCallback(() => {
-    openedAtLatestRef.current.value = true;
-  }, [openedAtLatestRef]);
-  const latestOpenPending = latestPending && openedViewKeyRef.current === viewKey;
-  if (latestOpenPending) openedAtLatestRef.current.value = true;
-  const openedAtLatest = openedAtLatestRef.current.value;
-  return { latestOpenPending, openedAtLatest, startOpen, pinnedAtLatest };
-};
+  }, [onFirstGesture, readerScrolledRef]);
 
 /** How many frames a far jump goes on aligning its row while the rows around it mount and measure. */
 const FAR_JUMP_MAX_FRAMES = 45;
@@ -477,12 +507,12 @@ export const useTimelineRowJumps = (o: {
     ]
   );
   const scrollThreadEventIntoView = useCallback(
-    (targetEventId: string) => {
+    (targetEventId: string, align: 'start' | 'center' = 'center') => {
       const index = threadEventIndexMapRef?.current.get(targetEventId);
       if (index === undefined) return false;
       jumped();
       virtualizerRef.current.scrollToIndex(index + (threadLeadingOffsetRef?.current ?? 0), {
-        align: 'center',
+        align,
       });
       return true;
     },

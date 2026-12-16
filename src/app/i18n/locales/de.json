@@ -2870,12 +2870,6 @@
         "jumpToMessage": "Zur Nachricht springen",
         "message": "Nachricht"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> hat den Raumnamen geändert",
         "changedRoomTopic": "<sender>{{sender}}</sender> hat das Raumthema geändert",
@@ -2944,7 +2938,6 @@
     "canvas": {
       "panelLabel": "Interaktives Panel",
       "fromAgent": "Interaktives Panel von {{agent}}",
-      "expand": "Panel vergrößern",
       "close": "Panel schließen",
       "resize": "Panelgröße ändern",
       "updated": "{{agent}} hat dieses Panel aktualisiert.",

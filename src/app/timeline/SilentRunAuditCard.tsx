@@ -186,6 +186,7 @@ function AuditRunRow({
       <button
         type="button"
         className={css.AuditRowButton}
+        data-message-disclosure-toggle=""
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -256,7 +257,7 @@ export function SilentRunBreak({
   return (
     <>
       <DashedTimelineDisclosure
-        silent
+        variant="silent"
         label={label}
         open={open}
         onToggle={() => setOpen(!open)}

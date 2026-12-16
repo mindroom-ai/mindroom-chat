@@ -20,6 +20,9 @@ import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   SCHEDULED_TASK_EVENT_TYPES,
 } from '../protocol/scheduledTaskContract';
+import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
+import { keepEveryReceiptInSavedSync } from './savedSyncReceipts';
 import { keepRedactionsInSavedSync, REDACTION_SAVE_GAP_MS } from './savedSyncRedactions';
 
 const ROOM = slot.room_id;
@@ -109,16 +112,19 @@ const syncFixture = () => {
       section = AFTER,
       limited = false,
       beforeAccumulate,
+      ephemeral = [],
     }: {
       section?: 'state' | typeof AFTER;
       limited?: boolean;
       beforeAccumulate?: () => Promise<void>;
+      ephemeral?: object[];
     } = {}
   ) => {
     const next_batch = `batch-${++batch}`;
     const join = {
       [section]: { events: stateEvents },
       timeline: { events, limited, prev_batch: next_batch },
+      ephemeral: { events: ephemeral },
     };
     const data = structuredClone({
       next_batch,
@@ -145,6 +151,35 @@ const syncFixture = () => {
   };
   return { mx, sync, save, wantsSave, reload, saved: () => saved };
 };
+
+it.each(['during sync', 'outside sync'] as const)(
+  'caches a late receipt target without forcing a sync save (%s)',
+  async (when) => {
+    keepEveryReceiptInSavedSync();
+    const { mx, sync, save, wantsSave, saved } = syncFixture();
+    onTestFinished(() => clearThreadReceiptTargets(ME));
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    onTestFinished(keepRedactionsInSavedSync(mx));
+    const receipt = {
+      type: 'm.receipt',
+      content: { $target: { 'm.read': { [ME]: { ts: 50, thread_id: ROOT } } } },
+    };
+    wantsSave.mockImplementation(() => save.mock.calls.length === 0);
+    const room = await sync([message()], baseState, { ephemeral: [receipt] });
+    expect(saved().roomsData.join[ROOM]?.ephemeral.events).toEqual([{ ...receipt, room_id: ROOM }]);
+    save.mockClear();
+    wantsSave.mockReturnValue(false);
+    const target = raw('$target', 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Thread reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: ROOT },
+    });
+    if (when === 'during sync') await sync([target]);
+    else room.addKnownEvent(new MatrixEvent({ ...target, room_id: ROOM }));
+    expect(getThreadReceiptTargetTs(ME, ROOM, ROOT, '$target')).toBe(1);
+    expect(save).not.toHaveBeenCalled();
+  }
+);
 
 it.each(['state', AFTER] as const)(
   'redacts state-only schedules and topic from %s',
@@ -253,6 +288,29 @@ const saveRedactions = (...args: Parameters<typeof keepRedactionsInSavedSync>) =
     vi.useRealTimers();
   });
 };
+
+it('keeps a pending legacy schedule after replay of its settled slot with a blank creator', async () => {
+  // Backend migrated_slot_id('!example:example.org', 'task').
+  const invalid = state('$settled-slot', slot.type, 'v1:rFeq2vY6Tv-3aoqt', {
+    ...slot.content,
+    task_id: 's1_rFeq2vY6Tv-3aoqt_wU0_KkyagLAcVXRD',
+    legacy_id: 'task',
+    status: 'cancelled',
+    workflow: JSON.stringify({
+      ...(JSON.parse(slot.content.workflow) as object),
+      created_by: ' \t\n ',
+    }),
+  });
+  const live = syncFixture();
+  saveRedactions(live.mx);
+  live.wantsSave.mockReturnValue(true);
+  await live.sync([message()], [...baseState, legacy, invalid]);
+
+  const reloaded = await syncFixture().reload(live.saved());
+  expect(current(reloaded, invalid).getId()).toBe(invalid.event_id);
+  expect(pending(reloaded).map((task) => task.taskId)).toEqual(['task']);
+  expect(workflow(reloaded)).toBe('later');
+});
 
 it.each(['after restart', 'same-batch state_after'] as const)(
   'saves SDK-redacted state %s after redactions leave the timeline',

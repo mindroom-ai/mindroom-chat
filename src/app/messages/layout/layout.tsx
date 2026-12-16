@@ -122,7 +122,13 @@ type MessageTextBodyProps = {
 /** Text block of a message body. */
 export const MessageTextBody = as<'div', MessageTextBodyProps>(
   ({ className, preWrap, jumboEmoji, emote, notice, priority = '400', ...props }, ref) => {
-    const variant = css.MessageTextBody({ preWrap, jumboEmoji, emote, notice });
+    const variant = css.MessageTextBody({
+      preWrap,
+      jumboEmoji,
+      emote,
+      notice,
+      ordinary: priority === '400' && !notice,
+    });
     return (
       <Text
         as="div"

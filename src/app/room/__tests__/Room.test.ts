@@ -6,6 +6,7 @@ import { Capacitor } from '@capacitor/core';
 import type { ClientConfig } from '../../config/useClientConfig';
 import type { CanvasListEntry } from '../../canvas/canvasIndexStore';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
+import { ROOM_VIEW_MODES } from '../../navigation/roomViewMode';
 import { markRoomAndThreadsAsRead, markThreadAsRead } from '../../notifications/readReceipts';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
@@ -45,8 +46,6 @@ type MockComputerPanelProps = {
   requestedAgent?: { userId: string };
   onInteractionChange?: (interaction: { agentUserId?: string; locked: boolean }) => void;
   onClose?: () => void;
-  expanded?: boolean;
-  onToggleExpanded?: () => void;
   agents: Array<{ userId: string; name: string; serverUrl?: string }>;
   continuationReady?: boolean;
   apiUrl: string;
@@ -107,8 +106,6 @@ const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, ro
         | {
             event: MatrixEvent;
             onClose: () => void;
-            expanded: boolean;
-            onToggleExpanded: () => void;
           },
       workflowPanelProps: undefined as
         | undefined
@@ -161,6 +158,7 @@ vi.mock('../../messages/content/FileContent', () => ({
 }));
 vi.mock('../SecondThreadPanel', () => ({ SecondThreadPanel: () => null }));
 vi.mock('../SecondThreadDropZone', () => ({ SecondThreadDropZone: () => null }));
+vi.mock('../SecondThreadRecovery', () => ({ SecondThreadRecovery: () => null }));
 vi.mock('../MessageLinkCards', () => ({
   MessageLinkCards: ({ children }: { children: React.ReactNode }) =>
     React.createElement(React.Fragment, null, children),
@@ -230,7 +228,13 @@ vi.mock('../../navigation/useRoomRouteParams', () => ({
 vi.mock('react-router-dom', () => ({
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'PUSH',
-  useLocation: () => ({ key: 'entry' }),
+  useLocation: () => ({
+    pathname: `/home/${room.roomId}/${roomState.eventId ?? ''}`,
+    search: roomState.search,
+    hash: '',
+    key: 'entry',
+    state: null,
+  }),
   useSearchParams: () => [new URLSearchParams(roomState.search)],
 }));
 
@@ -343,12 +347,7 @@ vi.mock('../../computer/ComputerPanel', () => ({
 }));
 
 vi.mock('../../canvas/RoomCanvasPanel', () => ({
-  RoomCanvasPanel: (props: {
-    event: MatrixEvent;
-    onClose: () => void;
-    expanded: boolean;
-    onToggleExpanded: () => void;
-  }) => {
+  RoomCanvasPanel: (props: { event: MatrixEvent; onClose: () => void }) => {
     roomState.canvasPanelProps = props;
     return React.createElement('mock-canvas-panel');
   },
@@ -362,7 +361,11 @@ vi.mock('../../subagents/workflow/WorkflowPanelPart', () => ({
 }));
 
 vi.mock('../../navigation/useRoomViewMode', () => ({
-  useRoomViewMode: () => ({ viewMode: roomState.viewMode, setViewMode: roomState.setViewMode }),
+  useRoomViewMode: () => ({
+    availableViewModes: ROOM_VIEW_MODES,
+    viewMode: roomState.viewMode,
+    setViewMode: roomState.setViewMode,
+  }),
 }));
 
 // A window swipe listener; this suite renders without a DOM.
@@ -475,6 +478,7 @@ describe('Room', { timeout: 30_000 }, () => {
     const { Room } = await import('../Room');
 
     // Valid tuple with joined source room opens crossRoomFork and leaves threadId unset.
+    roomState.viewMode = 'classic';
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
     await act(async () => {
       create(React.createElement(Room));
@@ -486,19 +490,26 @@ describe('Room', { timeout: 30_000 }, () => {
       threadId: '$parent',
       forkAt: '$point',
     });
+    expect(roomState.setViewMode).toHaveBeenCalledExactlyOnceWith('threaded');
+    expect(navigateRoomMock).not.toHaveBeenCalled();
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
 
-    // Invalid/partial/mixed/same-room/unjoined params never open a broken draft.
+    // A nonempty threadId still opens a thread, not a fork draft.
+    const mixedThreadSearch =
+      '?threadId=%24t&forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
     const invalidSearches = [
       '?forkRoom=%21alpha%3Aexample.org&forkAt=%24point',
       '?forkRoom=notaroom&forkThread=%24parent&forkAt=%24point',
       '?forkRoom=%21room%3Aexample.org&forkThread=%24parent&forkAt=%24point',
       '?forkRoom=%21unjoined%3Aexample.org&forkThread=%24parent&forkAt=%24point',
-      '?threadId=%24t&forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point',
+      mixedThreadSearch,
       '?threadId=&forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point',
       '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24',
       '?forkRoom=%21alpha%3Aexample.org&forkThread=%24&forkAt=%24point',
     ];
     for (const search of invalidSearches) {
+      roomState.viewMode = 'classic';
+      roomState.setViewMode.mockClear();
       roomState.search = search;
       roomState.roomViewProps = undefined;
       await act(async () => {
@@ -506,9 +517,19 @@ describe('Room', { timeout: 30_000 }, () => {
       });
       const invalidProps = roomState.roomViewProps as MockRoomViewProps | undefined;
       expect(invalidProps?.crossRoomFork, search).toBeUndefined();
+      expect(roomState.setViewMode.mock.calls, search).toEqual(
+        search === mixedThreadSearch ? [['threaded']] : []
+      );
+      if (search === mixedThreadSearch) {
+        expect(invalidProps?.threadId).toBe('$t');
+        expect(navigateRoomMock).not.toHaveBeenCalled();
+        expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+      }
     }
 
     // Encrypted source room into unencrypted target room is rejected.
+    roomState.viewMode = 'classic';
+    roomState.setViewMode.mockClear();
     sourceRoom.hasEncryptionStateEvent = () => true;
     roomState.roomEncrypted = false;
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
@@ -518,9 +539,10 @@ describe('Room', { timeout: 30_000 }, () => {
     });
     const encryptedProps = roomState.roomViewProps as MockRoomViewProps | undefined;
     expect(encryptedProps?.crossRoomFork).toBeUndefined();
+    expect(roomState.setViewMode).not.toHaveBeenCalled();
   });
 
-  it('renders the workflow panel read-only during a cross-room fork draft', async () => {
+  it('keeps fork workflows read-only and lets thread workflows switch threads', async () => {
     const sourceRoom = {
       roomId: '!alpha:example.org',
       name: 'Project Alpha',
@@ -535,41 +557,38 @@ describe('Room', { timeout: 30_000 }, () => {
     const { closeWorkflowRunPanel, openWorkflowRunPanel } =
       await import('../../navigation/workflowPanel');
     const store = getDefaultStore();
-    openWorkflowRunPanel(store, '!room:example.org', 'wf-11111111111111111111111111111111', null);
-    let draftRenderer: ReturnType<typeof create> | undefined;
-    let threadRenderer: ReturnType<typeof create> | undefined;
+    const run = 'wf-11111111111111111111111111111111';
+    openWorkflowRunPanel(store, room.roomId, run, null);
+    let renderer: ReturnType<typeof create> | undefined;
     try {
       await act(async () => {
-        draftRenderer = create(React.createElement(Room));
+        renderer = create(React.createElement(Room));
       });
-      expect(roomState.workflowPanelProps).toMatchObject({
-        run: 'wf-11111111111111111111111111111111',
-        readOnly: true,
-      });
+      expect(roomState.workflowPanelProps).toMatchObject({ run, readOnly: true });
 
-      // A normal thread route (not a fork draft) keeps the workflow panel interactive.
+      // A normal thread route keeps the workflow panel interactive even before Threads is saved.
+      roomState.viewMode = 'classic';
+      roomState.setViewMode.mockImplementationOnce(() => undefined);
       roomState.search = '?threadId=%24thread';
       roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-      roomState.workflowPanelProps = undefined;
-      await act(async () => {
-        threadRenderer = create(React.createElement(Room));
-      });
-      expect(roomState.workflowPanelProps).toMatchObject({
-        run: 'wf-11111111111111111111111111111111',
-        readOnly: false,
-      });
+      await act(async () => renderer?.update(React.createElement(Room)));
+      expect(roomState.workflowPanelProps).toMatchObject({ run, readOnly: false });
+      expect(roomState.viewMode).toBe('classic');
+
+      await act(async () => openWorkflowRunPanel(store, room.roomId, run, '$other'));
+      expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(room.roomId, '$other');
     } finally {
       await act(async () => {
-        draftRenderer?.unmount();
-        threadRenderer?.unmount();
-        closeWorkflowRunPanel(store, '!room:example.org');
+        renderer?.unmount();
+        closeWorkflowRunPanel(store, room.roomId);
       });
     }
   });
 
-  it("hands the room view the router's key of the entry whose address focuses an event, and how it came", async () => {
+  it.each(['', '?focusEvent=1'])('keeps Classic for an event-only entry (%j)', async (search) => {
+    roomState.viewMode = 'classic';
     roomState.eventId = '$root';
-    roomState.search = '?focusEvent=1';
+    roomState.search = search;
     const { Room } = await import('../Room');
 
     await act(async () => {
@@ -578,10 +597,14 @@ describe('Room', { timeout: 30_000 }, () => {
 
     expect(roomState.roomViewProps).toMatchObject({
       eventId: '$root',
-      focusEventInRoom: true,
+      threadId: undefined,
+      focusEventInRoom: search !== '',
       entryKey: 'entry',
       entryPushed: true,
     });
+    expect(roomState.setViewMode).not.toHaveBeenCalled();
+    expect(navigateRoomMock).not.toHaveBeenCalled();
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
   });
 
   it.each(['Desktop', 'Tablet', 'Mobile'])(
@@ -884,32 +907,7 @@ describe('Room', { timeout: 30_000 }, () => {
     expect(canvasOpen()).toBe(true);
     expect(roomState.canvasPanelProps?.event).toBe(request);
     expect(roomState.setPeopleDrawer).toHaveBeenCalledWith(false);
-    // Expanding gives the canvas the conversation's column; the conversation stays under it, out
-    // of sight, so it marks nothing read meanwhile.
-    const conversationShown = () => conversationShownIn(renderer!);
-    expect(roomState.canvasPanelProps?.expanded).toBe(false);
-    expect(conversationShown()).toBe(true);
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    expect(roomState.canvasPanelProps?.expanded).toBe(true);
-    expect(conversationShown()).toBe(false);
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    expect(conversationShown()).toBe(true);
-    // Closing an expanded canvas brings the conversation back and resets Expand.
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    await act(async () => roomState.canvasPanelProps?.onClose());
-    expect(conversationShown()).toBe(true);
-    await act(async () => {
-      emitAction('show_canvas', { canvas });
-    });
-    expect(roomState.canvasPanelProps?.expanded).toBe(false);
-    // Tablets follow the same rule as desktops.
-    roomState.screenSize = 'Tablet';
-    await act(async () => renderer!.update(React.createElement(Room)));
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    expect(conversationShown()).toBe(false);
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    roomState.screenSize = 'Desktop';
-    await act(async () => renderer!.update(React.createElement(Room)));
+    expect(conversationShownIn(renderer!)).toBe(true);
 
     await act(async () => {
       emitAction('open_panel', { panel: 'members' });
@@ -1032,7 +1030,6 @@ describe('Room', { timeout: 30_000 }, () => {
     await act(async () => undefined);
     expect(room.canvasOpen()).toBe(true);
     expect(roomState.canvasPanelProps?.event).toBe(canvas);
-    expect(roomState.canvasPanelProps?.expanded).toBe(true);
     expect(room.conversationShown()).toBe(false);
     await room.unmount();
   });
@@ -1424,56 +1421,6 @@ describe('Room', { timeout: 30_000 }, () => {
     }
   });
 
-  it("an expanded computer takes the conversation's column without reconnecting", async () => {
-    roomState.clientConfig = {
-      mindroom: { computers: { apiUrl: 'https://computer.example.org' } },
-    };
-    roomState.members = [{ membership: 'join', userId: '@mindroom_helper:example.org' }];
-    roomState.search = '?threadId=%24thread';
-    const { Room } = await import('../Room');
-    let renderer: ReturnType<typeof create>;
-    await act(async () => {
-      renderer = create(React.createElement(Room));
-    });
-    const roomViewShown = () => conversationShownIn(renderer!);
-    await act(async () => roomState.roomViewProps?.onComputerToggle?.());
-    expect(roomState.computerPanelProps?.expanded).toBe(false);
-    expect(roomViewShown()).toBe(true);
-
-    expect(computerWrapper(renderer!).props.style).toEqual({ width: 672 });
-    expect(renderer!.root.findAllByProps({ role: 'separator' })).toHaveLength(1);
-
-    await act(async () => roomState.computerPanelProps?.onToggleExpanded?.());
-    expect(roomState.computerPanelProps?.expanded).toBe(true);
-    expect(roomViewShown()).toBe(false);
-    expect(roomState.panelDisposals).toBe(0);
-    // The panel fills the room: full width and no resize handle.
-    expect(computerWrapper(renderer!).props.style).toEqual({ width: '100%' });
-    expect(renderer!.root.findAllByProps({ role: 'separator' })).toHaveLength(0);
-
-    await act(async () => roomState.computerPanelProps?.onToggleExpanded?.());
-    expect(roomState.computerPanelProps?.expanded).toBe(false);
-    expect(roomViewShown()).toBe(true);
-    expect(roomState.panelDisposals).toBe(0);
-    expect(computerWrapper(renderer!).props.style).toEqual({ width: 672 });
-    expect(renderer!.root.findAllByProps({ role: 'separator' })).toHaveLength(1);
-
-    // Closing the computer forgets the expansion.
-    await act(async () => roomState.computerPanelProps?.onToggleExpanded?.());
-    await act(async () => roomState.computerPanelProps?.onClose?.());
-    expect(roomViewShown()).toBe(true);
-    await act(async () => roomState.roomViewProps?.onComputerToggle?.());
-    expect(roomState.computerPanelProps?.expanded).toBe(false);
-    expect(roomViewShown()).toBe(true);
-
-    // Phones already show the computer full screen: no Expand toggle.
-    roomState.screenSize = 'Mobile';
-    await act(async () => renderer.update(React.createElement(Room)));
-    expect(roomState.computerPanelProps?.onToggleExpanded).toBeUndefined();
-
-    await act(async () => renderer!.unmount());
-  });
-
   it("hides the conversation under the phone's full-screen computer without reconnecting", async () => {
     roomState.clientConfig = {
       mindroom: { computers: { apiUrl: 'https://computer.example.org' } },
@@ -1722,14 +1669,27 @@ describe('Room', { timeout: 30_000 }, () => {
     await act(async () => renderer!.unmount());
   });
 
-  it('leaves an explicit thread in the URL untouched', async () => {
+  it.each([
+    { from: 'classic', to: 'threaded', eventId: undefined },
+    { from: 'classic', to: 'threaded', eventId: '$reply' },
+    { from: 'compact', to: 'compact', eventId: '$reply' },
+    { from: 'threaded', to: 'threaded', eventId: '$reply' },
+  ])('keeps the $from route and saves $to if needed ($eventId)', async ({ from, to, eventId }) => {
+    roomState.viewMode = from;
     roomState.search = '?threadId=%24explicit';
+    roomState.eventId = eventId;
     const { Room } = await import('../Room');
 
     await act(async () => {
       create(React.createElement(Room));
     });
 
+    expect(roomState.roomViewProps).toMatchObject({
+      threadId: '$explicit',
+      eventId,
+      entryKey: 'entry',
+    });
+    expect(roomState.setViewMode.mock.calls).toEqual(from === to ? [] : [[to]]);
     expect(navigateRoomThreadMock).not.toHaveBeenCalled();
     expect(navigateRoomMock).not.toHaveBeenCalled();
   });
@@ -1753,8 +1713,8 @@ describe('Room', { timeout: 30_000 }, () => {
     expect(navigateRoomMock).not.toHaveBeenCalled();
   });
 
-  it('drops a thread from recent threads when it fails to load', async () => {
-    roomState.search = '?threadId=%24saved';
+  it('removes only the failed recent thread from this room without navigating', async () => {
+    roomState.search = '?threadId=%24address';
     const { Room } = await import('../Room');
 
     await act(async () => {
@@ -1765,8 +1725,9 @@ describe('Room', { timeout: 30_000 }, () => {
       roomState.roomViewProps?.onThreadLoadError?.('$saved');
     });
 
-    expect(removeRecentThreadMock).toHaveBeenCalledWith('!room:example.org', '$saved');
+    expect(removeRecentThreadMock).toHaveBeenCalledExactlyOnceWith(room.roomId, '$saved');
     expect(navigateRoomMock).not.toHaveBeenCalled();
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
   });
 
   it('does not render a duplicate room header around RoomView in non-call rooms', async () => {

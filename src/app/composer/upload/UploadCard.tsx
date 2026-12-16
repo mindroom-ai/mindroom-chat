@@ -1,104 +1,81 @@
 import { type ComponentPropsWithRef, type ReactNode } from 'react';
 import classNames from 'classnames';
-import { Box, Icon, IconButton, Icons, ProgressBar, Text, percent } from 'folds';
-import { bytesToSize } from '../../lib/common';
+import { Box, Icon, Icons, ProgressBar, Text, percent } from 'folds';
+import { FileArtwork, FileName, fileIdentity } from '../../ui/FileIdentity';
+import { FileDivider } from '../../ui/FileIdentity.css';
+import { KitButton } from '../../ui/kit/Button';
 import * as css from './UploadCard.css';
 
-type UploadCardProps = ComponentPropsWithRef<'div'> & {
-  before?: ReactNode;
+type UploadCardProps = {
+  name: string;
+  mimeType: string;
+  previewUrl?: string;
   after?: ReactNode;
-  /** Progress, error or other detail below the file row. */
+  /** Error or other detail below the file row. */
   bottom?: ReactNode;
-  outlined?: boolean;
+  children: ReactNode;
 };
 
-type UploadCardRowProps = Pick<UploadCardProps, 'before' | 'after' | 'children'>;
-
-/** The file row: something leading, the file's details taking the free width, then actions. */
-function UploadCardRow({ before, after, children }: UploadCardRowProps) {
-  return (
-    <Box alignItems="Center" gap="200">
-      {before}
-      <Box grow="Yes" direction="Column" style={{ minWidth: 0 }}>
-        {children}
-      </Box>
-      {after}
-    </Box>
-  );
-}
-
-/** A card for one file being uploaded. */
+/** A row on the upload board or in a pending send. The pane owns the glass. */
 export function UploadCard({
-  before,
+  name,
+  mimeType,
+  previewUrl,
   after,
   bottom,
-  outlined,
   children,
-  className,
-  ref,
-  ...props
 }: UploadCardProps) {
   return (
-    <Box
-      direction="Column"
-      className={classNames(css.UploadCard({ outlined }), className)}
-      {...props}
-      ref={ref}
-    >
-      <UploadCardRow before={before} after={after}>
-        {children}
-      </UploadCardRow>
-      {bottom}
-    </Box>
+    <div className={classNames(css.UploadCard, FileDivider, previewUrl && css.WithPreview)}>
+      <div className={css.Row}>
+        {previewUrl ? (
+          <img className={css.UploadCardPreview} src={previewUrl} alt="" />
+        ) : (
+          <FileArtwork kind={fileIdentity(name, mimeType).kind} />
+        )}
+        <div className={css.Details}>
+          <FileName name={name} />
+          {children}
+        </div>
+        {after}
+      </div>
+      {bottom && <div className={css.Extra}>{bottom}</div>}
+    </div>
   );
 }
 
-/** The progress line of an upload: a bar, the percentage, and the bytes sent of the total. */
+/** The compact progress line for upload and compression. */
 export function UploadCardProgress({
-  sentBytes,
-  totalBytes,
+  value,
+  total,
+  label,
+  children,
 }: {
-  sentBytes: number;
-  totalBytes: number;
+  value: number;
+  total: number;
+  label: string;
+  children?: ReactNode;
 }) {
   // A zero-byte file would otherwise divide by zero.
-  const total = Math.max(totalBytes, 1);
+  const max = Math.max(total, 1);
   return (
-    <Box direction="Column" gap="200">
-      <ProgressBar variant="Secondary" size="300" min={0} max={total} value={sentBytes} />
-      <Box alignItems="Center" justifyContent="SpaceBetween">
-        <Text as="span" size="T200">
-          {`${Math.round(percent(0, total, sentBytes))}%`}
-        </Text>
+    <div className={css.ProgressLine}>
+      <ProgressBar
+        variant="Secondary"
+        size="300"
+        className={css.Meter}
+        min={0}
+        max={max}
+        value={value}
+        aria-label={label}
+      />
+      <Text as="span" size="T200">{`${Math.round(percent(0, max, value))}%`}</Text>
+      {children && (
         <Text as="span" size="T200" priority="300">
-          {`${bytesToSize(sentBytes)} / ${bytesToSize(totalBytes)}`}
+          {children}
         </Text>
-      </Box>
-    </Box>
-  );
-}
-
-/** The progress line while a media attachment is compressing before upload. */
-export function UploadCardCompressionProgress({
-  progress,
-  label,
-}: {
-  progress: number;
-  label: string;
-}) {
-  const percentage = Math.min(100, Math.max(0, Math.round(progress * 100)));
-  return (
-    <Box direction="Column" gap="200">
-      <ProgressBar variant="Secondary" size="300" min={0} max={100} value={percentage} />
-      <Box alignItems="Center" justifyContent="SpaceBetween">
-        <Text as="span" size="T200" priority="300">
-          {label}
-        </Text>
-        <Text as="span" size="T200">
-          {`${percentage}%`}
-        </Text>
-      </Box>
-    </Box>
+      )}
+    </div>
   );
 }
 
@@ -119,13 +96,10 @@ export function UploadCardError({
   );
 }
 
-type UploadCardCancelProps = { label: string; onClick: () => void };
-
-/** The round "x" at the end of an upload card's file row. */
-export function UploadCardCancel({ label, onClick }: UploadCardCancelProps) {
+export function UploadCardCancel({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <IconButton type="button" size="300" radii="Pill" aria-label={label} onClick={onClick}>
-      <Icon src={Icons.Cross} size="50" />
-    </IconButton>
+    <KitButton fill="None" className={css.Remove} aria-label={label} onClick={onClick}>
+      <Icon src={Icons.Cross} size="50" aria-hidden />
+    </KitButton>
   );
 }

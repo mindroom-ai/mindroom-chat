@@ -108,15 +108,24 @@ const cutAfterCallsDom = (node: ChildNode): [ChildNode[], ChildNode[]] | undefin
   ];
 };
 
-/** Splits a finished reply's sanitized DOM after the last drawn tool call. */
+/** Splits after the last drawn tool call, or before the body if only compaction seams fold. */
 export const splitFinishedWorkDom = (
   dom: readonly ChildNode[],
-  baseOpts: HTMLReactParserOptions
+  baseOpts: HTMLReactParserOptions,
+  hasRepeatedCompactions = false
 ): FinishedWorkDomResult => {
   const nodes = cloneDomNodes(dom);
-  if (!domContainsText(nodes, MINDROOM_TOOL_REF_ICON)) return { toolCallIndexes: [] };
-  const { indexes, lastNode } = inspectRenderedToolCalls(nodes, baseOpts);
-  if (lastNode < 0) return { toolCallIndexes: indexes };
+  const { indexes, lastNode } = domContainsText(nodes, MINDROOM_TOOL_REF_ICON)
+    ? inspectRenderedToolCalls(nodes, baseOpts)
+    : { indexes: [], lastNode: -1 };
+  // Reply slots (like restart notices) aren't an answer on their own.
+  const canFoldCompactionsAbove = (answer: ChildNode[]) =>
+    hasRepeatedCompactions && hasVisibleWork(answer.filter((node) => !getReplySlot(node)));
+  if (lastNode < 0) {
+    return canFoldCompactionsAbove(nodes)
+      ? { toolCallIndexes: indexes, split: { work: [], answer: nodes } }
+      : { toolCallIndexes: indexes };
+  }
   const drawn = new Set(indexes);
   let end = lastNode + 1;
   for (;;) {
@@ -131,7 +140,9 @@ export const splitFinishedWorkDom = (
       const work = cloneDomNodes([...nodes.slice(0, end - 1), ...cut[0]]);
       const answer = cloneDomNodes([...cut[1], ...tail]);
       if (hasCrossHalfFootnote(work, answer)) return { toolCallIndexes: indexes };
-      return hasVisibleWork(work, drawn) && hasVisibleWork(answer)
+      const canSplit =
+        (hasVisibleWork(work, drawn) && hasVisibleWork(answer)) || canFoldCompactionsAbove(answer);
+      return canSplit
         ? { toolCallIndexes: indexes, split: { work, answer } }
         : { toolCallIndexes: indexes };
     }

@@ -2856,12 +2856,6 @@
         "jumpToMessage": "メッセージへジャンプ",
         "message": "メッセージ"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> がルーム名を変更しました",
         "changedRoomTopic": "<sender>{{sender}}</sender> がルームのトピックを変更しました",
@@ -2930,7 +2924,6 @@
     "canvas": {
       "panelLabel": "インタラクティブパネル",
       "fromAgent": "{{agent}} からのインタラクティブパネル",
-      "expand": "パネルを拡大",
       "close": "パネルを閉じる",
       "resize": "パネルのサイズを変更",
       "updated": "{{agent}} がこのパネルを更新しました。",

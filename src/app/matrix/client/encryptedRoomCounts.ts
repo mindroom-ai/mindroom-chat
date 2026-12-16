@@ -5,7 +5,6 @@ import {
   MatrixEvent,
   MatrixEventEvent,
   NotificationCountType,
-  ReceiptType,
   RelationType,
   RoomEvent,
   type EventTimeline,
@@ -15,8 +14,15 @@ import {
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
-import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
+import {
+  exactThreadReceiptState,
+  isAfterThreadReceipt,
+  onReceiptProofHydrated,
+  type ThreadReceiptState,
+} from '../receiptReadTs';
+import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
+import { isThreadLinkMarker } from '../protocol/threadLinks';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
 import { isClientClosed } from './closeClient';
 import { getFinishingEdit } from './syncedEdits';
@@ -95,7 +101,13 @@ const isStreamedReply = (event: MatrixEvent): boolean => {
 
 /** Whether the server counts `event` as a message of its own. */
 const isCountedEvent = (event: MatrixEvent, userId: string): boolean => {
-  if (event.getSender() === userId || event.isRedacted() || event.isState()) return false;
+  if (
+    event.getSender() === userId ||
+    event.isRedacted() ||
+    event.isState() ||
+    isThreadLinkMarker(event)
+  )
+    return false;
   const relationType = relationOf(event)?.rel_type;
   return !(typeof relationType === 'string' && UNCOUNTED_RELATIONS.has(relationType));
 };
@@ -135,28 +147,6 @@ const finishedReplyActions = (
 };
 
 /**
- * When the user last read `context` (the room's main timeline, or a thread), as the server takes
- * it: the newest of its receipts there and its unthreaded receipt, each up to the event it names,
- * and `ownReadTs`, its own last event there or its join.
- */
-const readUpTo = (
-  room: Room,
-  context: Room | Thread,
-  userId: string,
-  ownReadTs: number
-): number => {
-  let readTs = Math.max(ownReadTs, contextReceiptReadTs(room, userId, context) ?? -Infinity);
-  [ReceiptType.Read, ReceiptType.ReadPrivate].forEach((receiptType) => {
-    [true, false].forEach((realOnly) => {
-      const receipt = context.getReadReceiptForUserId(userId, realOnly, receiptType);
-      if (!receipt) return;
-      readTs = Math.max(readTs, receiptReadTs(room, context, receipt.eventId, receipt.data.ts));
-    });
-  });
-  return readTs;
-};
-
-/**
  * The unread events of one context, newest first, by the rules above; `serverOnly` of them are
  * events the server counts because it cannot read them, which the client reads as not notifying.
  */
@@ -166,7 +156,8 @@ const countContext = (
   events: readonly MatrixEvent[],
   threadId: string | undefined,
   readTs: number,
-  userId: string
+  userId: string,
+  state?: ThreadReceiptState
 ): Counts & { serverOnly: number } => {
   const counts = { total: 0, highlight: 0, serverOnly: 0 };
   let pastRead = false;
@@ -177,7 +168,7 @@ const countContext = (
     const streamed = isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = getFinishingEdit(event);
-      if (edit && edit.getTs() > readTs) {
+      if (edit && (state ? isAfterThreadReceipt(state, event, edit) : edit.getTs() > readTs)) {
         if (silent || isSilentScheduledEvent(edit, room)) {
           // The server counts the finishing edit, not the streaming original or other edits.
           if (isCountedEvent(event, userId) && edit.isEncrypted() && !edit.isRedacted())
@@ -242,6 +233,7 @@ const ownLastTsIn = (
     if (
       event?.getSender() === userId &&
       !isSilentScheduledEvent(event, room) &&
+      !isThreadLinkMarker(event) &&
       !event.isState() &&
       event.getId() !== threadId
     ) {
@@ -257,19 +249,21 @@ const recount = (mx: MatrixClient, room: Room): void => {
   const ownJoinTs = ownJoinTsOf(room, userId);
   // A thread's events come with the room's sync, so a thread holds no more than the room does.
   const roomSince = heldSince(room.getLiveTimeline());
-  const count = (
-    context: Room | Thread,
-    events: readonly MatrixEvent[],
-    since: number,
-    threadId?: string
-  ): Counts => {
-    const readTs = readUpTo(
+  const count = (events: readonly MatrixEvent[], since: number, thread?: Thread): Counts => {
+    const threadId = thread?.id;
+    const state = thread && exactThreadReceiptState(room, userId, thread.id, { thread });
+    const ownTs = Math.max(ownJoinTs, ownLastTsIn(room, events, userId, threadId));
+    const receiptTs = state ? (state.readUpToTs ?? -Infinity) : getMainTimelineReadTs(room, userId);
+    const readTs = Math.max(ownTs, receiptTs);
+    const local = countContext(
+      mx,
       room,
-      context,
+      events,
+      threadId,
+      readTs,
       userId,
-      Math.max(ownJoinTs, ownLastTsIn(room, events, userId, threadId))
+      ownTs <= receiptTs ? state : undefined
     );
-    const local = countContext(mx, room, events, threadId, readTs, userId);
     const fromServer = serverCountsOf(
       threadId ? room.serverThreadUnreadNotifications?.[threadId] : room.serverUnreadNotifications
     );
@@ -279,10 +273,10 @@ const recount = (mx: MatrixClient, room: Room): void => {
       highlight: Math.max(local.highlight, fromServer.highlight),
     };
   };
-  setCounts(room, undefined, count(room, room.getLiveTimeline().getEvents(), roomSince));
+  setCounts(room, undefined, count(room.getLiveTimeline().getEvents(), roomSince));
   room.getThreads().forEach((thread) => {
     const since = Math.max(roomSince, heldSince(thread.liveTimeline));
-    setCounts(room, thread.id, count(thread, thread.events, since, thread.id));
+    setCounts(room, thread.id, count(thread.events, since, thread));
   });
   // A thread the server counts of which the device holds nothing.
   Object.entries(room.serverThreadUnreadNotifications ?? {}).forEach(([threadId, counts]) => {
@@ -308,6 +302,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   };
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
+  const unsubscribeProof = onReceiptProofHydrated(mx, schedule);
   const unsubscribeTrust = subscribeAgentTrust((roomId) => {
     if (roomId !== undefined) schedule(roomId);
     else {
@@ -324,6 +319,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   mx.on(RoomEvent.Redaction, onRoomChange);
   mx.on(RoomEvent.Receipt, onRoomChange);
   return () => {
+    unsubscribeProof();
     unsubscribeTrust();
     queued.clear();
     mx.removeListener(ClientEvent.Event, onEvent);

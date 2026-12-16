@@ -28,7 +28,10 @@ import {
 } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
-import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
+import {
+  getLoadedThreadEvents,
+  getPreferredVisibleThreadReplyEvents,
+} from '../../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';
@@ -50,6 +53,8 @@ export type CrossRoomThreadIndexEntry = {
   /** When the root was sent, while it is loaded; unlike `lastActivityTs`, replies leave it. */
   rootTs?: number;
   lastActivityTs: number;
+  /** Live SDK history can add a relation that changes Activity signals without changing the card. */
+  loadedSdkEventCount?: number;
   /** A view-local checkpoint projection's selected detached sources; absent on the live index. */
   threadBundle?: ThreadBundleEvidence;
   isUnread: boolean;
@@ -88,6 +93,12 @@ export type CrossRoomThreadIndexSnapshot = {
   eventIdToThreadRoots: CrossRoomThreadEventReverseIndex;
   version: number;
   bootstrapped: boolean;
+  /** Work covered by one batch, usable only against its immediate predecessor. */
+  change?: {
+    from: WeakRef<ReadonlyMap<string, CrossRoomThreadIndexEntry>>;
+    to: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
+    roomIds: ReadonlySet<string>;
+  };
 };
 
 export const emptyCrossRoomThreadIndexSnapshot = (): CrossRoomThreadIndexSnapshot => ({
@@ -350,7 +361,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   const resolvedTagSnapshot =
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
   const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
-  const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
+  const tagContent = withPendingThreadTags(room, threadRootId, liveTagContent);
   const bundledPreviews = previews ?? getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const root =
@@ -367,13 +378,8 @@ export const buildCrossRoomThreadIndexEntry = ({
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
-    ...(evidence && {
-      cacheCoverage: {
-        eventCount: 0,
-        tailLoaded: false,
-        relationSnapshotComplete: false,
-      },
-    }),
+    // Live records also get a root revision, but only checkpoint evidence suppresses SDK bounds.
+    eventBounds: evidence ? {} : undefined,
     threadResolution:
       evidence || resolvedTagSnapshot || tagContent !== liveTagContent
         ? {
@@ -451,6 +457,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     rootSenderId,
     ...(rootTs !== undefined ? { rootTs } : {}),
     lastActivityTs,
+    ...(!evidence && { loadedSdkEventCount: getLoadedThreadEvents(thread)?.length ?? 0 }),
     isUnread: threadRecord.status.isUnread,
     isResolved,
     ...(threadRecord.status.snoozedUntilTs !== undefined
@@ -566,8 +573,12 @@ export const applyCrossRoomThreadIndexBatch = (
   if (!entries) return snapshot;
 
   const evicted = evictOverflowEntries(entries);
+  // Include rooms whose attempted rebuild produced equivalent entries, not just changed rows.
+  const roomIds = new Set(upserts.map(({ roomId }) => roomId));
+  removals.forEach(({ roomId }) => roomIds.add(roomId));
   evicted.evictedEntries.forEach((evictedEntry) => {
     draftRemoveEntryFromEventReverseIndex(reverseDraft, evictedEntry);
+    roomIds.add(evictedEntry.roomId);
   });
 
   return {
@@ -575,6 +586,7 @@ export const applyCrossRoomThreadIndexBatch = (
     entries: evicted.entries,
     eventIdToThreadRoots: reverseDraft.index,
     version: snapshot.version + 1,
+    change: { from: new WeakRef(snapshot.entries), to: evicted.entries, roomIds },
   };
 };
 
@@ -603,6 +615,7 @@ export const removeRoomCrossRoomThreadIndexEntries = (
     entries,
     eventIdToThreadRoots: removeRoomFromEventReverseIndex(snapshot.eventIdToThreadRoots, roomId),
     version: snapshot.version + 1,
+    change: undefined,
   };
 };
 

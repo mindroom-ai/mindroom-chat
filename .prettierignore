@@ -1,3 +1,6 @@
 /build/
 ios/**/*.xcassets/
 src/app/event-store/threads/__tests__/traces/*.json
+
+# Byte-identical protocol fixture shared with the MindRoom backend.
+src/app/matrix/protocol/__fixtures__/thread-links-v1.json

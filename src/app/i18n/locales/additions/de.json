@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "Verknüpfte Threads",
+    "count": "Verknüpfte Threads ({{count}})",
+    "choose": "Thread verknüpfen…",
+    "link": "Thread verknüpfen",
+    "unlink": "Thread-Verknüpfung entfernen",
+    "untitled": "Unbenannter Thread",
+    "paste": "Oder einen Thread-Link einfügen",
+    "invalid": "Wähle einen anderen Thread in einem Raum, den du nutzen kannst.",
+    "failed": "Aktion konnte nicht abgeschlossen werden. Versuche es erneut."
+  },
+  "options": {
+    "themeName": {
+      "custom": "Benutzerdefiniert"
+    }
+  },
   "threadFilter": {
     "layout": "Thread-Layout",
     "list": "Liste",
@@ -229,7 +245,8 @@
       "close": "Schließen",
       "previous": "Vorheriges Bild",
       "next": "Nächstes Bild",
-      "wheelZoomHint": "{{key}} + Scrollen zum Zoomen"
+      "controls": "Bildsteuerung",
+      "fit": "Bild einpassen"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} wurde eingeladen.",
@@ -338,7 +355,12 @@
     "leaveRoomPrompt": {
       "close": "Schließen",
       "forget": "Diesen Raum vergessen",
-      "forgetDescription": "Entfernt ihn auch aus deinem Konto, samt Verlauf. Du kannst später wieder beitreten, wenn der Raum es zulässt."
+      "forgetDescription": "Entfernt diesen Raum und seinen Verlauf aus deinem Konto. Für andere werden keine Nachrichten gelöscht.",
+      "personalDescription": "Du verlässt diesen Raum nur für dein eigenes Konto. Andere Mitglieder bleiben im Raum.",
+      "listingRemains": "Ist der Raum unter einem anderen Raum gelistet, bleibt der Eintrag erhalten.",
+      "leaveAndForget": "Verlassen und vergessen",
+      "partialFailure": "Du hast den Raum verlassen, aber er wurde nicht vergessen.",
+      "retryForget": "Erneut versuchen, den Raum zu vergessen"
     },
     "memberFilters": {
       "label": "Mitglieder anzeigen"
@@ -353,7 +375,11 @@
     },
     "roomCard": {
       "forget": "Raum vergessen",
-      "banned": "Du bist aus diesem Raum gesperrt."
+      "banned": "Du bist aus diesem Raum gesperrt.",
+      "unavailableTitle": "Raum nicht verfügbar",
+      "unavailableDescription": "Der Raum ist möglicherweise privat, existiert nicht mehr oder seine Informationen konnten nicht geladen werden. Du kannst es erneut versuchen oder zurückgehen.",
+      "unnamedRoom": "Raum",
+      "forgetFailed": "Der Raum konnte nicht vergessen werden. Du kannst es erneut versuchen."
     },
     "userRoomProfile": {
       "editProfile": "Profil bearbeiten"
@@ -603,6 +629,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Arbeitsbereich-Design",
+        "conversations": "Unterhaltungen",
+        "applyThemeToConversations": "Design auf Unterhaltungen anwenden",
+        "applyThemeDescription": "Die Farben des Arbeitsbereichs in der ganzen App verwenden, auch in Unterhaltungen.",
+        "conversationAppearance": "Darstellung der Unterhaltungen"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Persönliches Paket",
@@ -631,6 +664,7 @@
       },
       "sidebar": {
         "title": "Seitenleiste",
+        "tabUnavailable": "Derzeit nicht verfügbar.",
         "navigation": "Navigation",
         "direct": "Direktnachrichten in der Seitenleiste anzeigen",
         "directDescription": "Direktnachrichten als eigener Reiter in der Seitenleiste. Ausgeblendet öffnest du sie auf der Startseite oder über das ⋮-Menü auf der Startseite.",
@@ -1050,7 +1084,10 @@
       "newSubRoom": "Neuer Unterraum",
       "description": "Mitglieder von {{name}} können ihm beitreten, und die Agenten in {{name}} treten ihm von selbst bei.",
       "noPermission": "Du kannst die unter {{name}} aufgeführten Räume nicht ändern",
-      "takeOff": "Aus {{name}} entfernen"
+      "takeOff": "Aus {{name}} entfernen",
+      "removeDescription": "Der Eintrag wird für alle entfernt. Der Raum wird nicht gelöscht, und Personen bleiben im Raum. Agenten, die automatisch beigetreten sind, können den Raum aber verlassen.",
+      "removeFailed": "Der Eintrag konnte nicht entfernt werden. Du kannst es erneut versuchen.",
+      "removeListing": "Entfernen"
     },
     "quickCapture": {
       "title": "Schnellerfassung",
@@ -1833,6 +1870,16 @@
       "messageReactionActions": {
         "reactionFailed": "Deine Reaktion konnte nicht geändert werden. Versuche es erneut."
       },
+      "historicalActivity": "Historische Aktivität",
+      "pinHistory": {
+        "pinnedBy": "{{name}} hat eine Nachricht angeheftet",
+        "pinned": "Eine Nachricht wurde angeheftet",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Nachricht von {{author}}",
+        "loading": "Nachricht wird geladen…",
+        "unavailable": "Nachricht nicht verfügbar",
+        "pinListUpdated": "Angeheftete Nachrichten aktualisiert"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Zur Nachricht von {{name}} springen"
       },
@@ -2044,6 +2091,7 @@
         "profileChanges_other": "{{count}} Profiländerungen"
       },
       "questionCard": {
+        "recommended": "Empfohlen",
         "title": "Frage",
         "waiting": "Wartet auf dich",
         "answered": "Beantwortet",
@@ -2224,6 +2272,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Kompaktansicht",
+        "useRoomDefault": "Standardansicht des Raums verwenden",
         "threadFiltersActive": "Thread-Filter (aktiv)",
         "mindroomSettings": "MindRoom-Einstellungen"
       },
@@ -2248,8 +2297,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> hat das Thema entfernt"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Alle langen Nachrichten aufklappen",
-        "collapseAllLong": "Alle langen Nachrichten zuklappen",
         "showFullMessage": "Ganze Nachricht anzeigen"
       },
       "compactRoomEmptyState": {
@@ -2297,6 +2344,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Fortgesetzt",
+      "jobAge": "Jobalter",
+      "turnElapsed": "Dieser Lauf",
+      "previousModel": "Früher gesehenes Modell: {{model}}",
+      "requestedModel": "Ursprünglich angefordertes Modell: {{model}}",
       "serviceRunning": "Dienst läuft",
       "serviceRunningFor": "Dienst läuft: {{tool}}",
       "serviceCount_one": "{{count}} Dienst",
@@ -2558,6 +2610,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Raummodell verwenden",
+        "currentChoiceUnknown": "Das aktuelle Modell dieses Threads ist noch nicht bekannt.",
         "effort": "Aufwand",
         "effortFor": "Aufwand für {{model}}",
         "effortLevel": "Aufwand: {{level}}",
@@ -2619,6 +2673,33 @@
         "kept": "Dein Entwurf bleibt unverändert. Kopiere die Anfrage, um sie selbst einzufügen.",
         "copied": "Anfrage kopiert. Füge sie in deinen Entwurf ein."
       }
+    },
+    "personalCodex": {
+      "title": "Meine Codex-Konten",
+      "organizationUsage": "Nutzung der Organisation",
+      "description": "Erfasst wird die einer Verbindung zugeordnete MindRoom-Nutzung der letzten sieben Tage. API-Preisschätzungen sind keine Rechnungen. Quotenwerte werden bei der Codex-Nutzung aktualisiert und können andere Apps einbeziehen.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Meine Codex-Konten aktualisieren",
+      "loading": "Deine Codex-Konten werden geprüft…",
+      "pending": "Der Aktivitätsbericht wird noch erstellt. Die Quote kann früher angezeigt werden. Du kannst erneut aktualisieren.",
+      "unavailable": "Der persönliche Bericht ist auf diesem Server nicht verfügbar.",
+      "empty": "Es wurden keine persönlichen Codex-Verbindungen gemeldet.",
+      "defaultConnection": "Standardverbindung",
+      "notReported": "Nicht gemeldet",
+      "apiEstimate": "API-Schätzung: {{cost}}",
+      "partial": "Unvollständige Daten",
+      "asOf": "Aktivitätsstand: {{time}} UTC",
+      "observed": "Quota erfasst: {{time}} UTC",
+      "expired": "Ein Quotenzeitraum ist abgelaufen. Ein neuer Messwert steht noch aus.",
+      "details": "Aktivitäts- und Quotendetails",
+      "daily": "Tägliche Aktivität (UTC)",
+      "history": "Quotenmesswerte (UTC)",
+      "primary": "Primärer Zeitraum",
+      "secondary": "Sekundärer Zeitraum",
+      "used": "{{percent}} verbraucht",
+      "pace": "Beim jüngsten Tempo könnten bis zur Rücksetzung etwa {{percent}} verbraucht sein.",
+      "paceExhausted": "Beim jüngsten Tempo könnte die Quote vor der Rücksetzung ausgeschöpft sein."
     },
     "usage": {
       "title": "Nutzung & Limits",
@@ -2758,6 +2839,7 @@
       "settingDescription": "Halte Senden gedrückt, um für eine Nachricht anders zu wählen."
     },
     "replyInThread": "Im Thread antworten…",
+    "newThread": "Neuer Thread…",
     "newThreadIn": "Neuer Thread in {{room}}…",
     "newThreadWith": "Neuer Thread mit {{name}}…",
     "aiEdit": {
@@ -2898,6 +2980,7 @@
   "shortcuts": {
     "help": {
       "title": "Tastenkürzel",
+      "search": "Tastenkürzel suchen",
       "close": "Schließen",
       "hintsSwitch": "Tastenkürzel-Hinweise beim Halten von {{key}} anzeigen"
     },
@@ -2938,6 +3021,7 @@
       "nextThread": "Nächsten Thread fokussieren",
       "openThread": "Zu den Threads, dann den fokussierten öffnen",
       "openThreadBeside": "Den fokussierten Thread in einer zweiten Spalte öffnen",
+      "answerRecommendedQuestion": "Empfohlene Antwort wählen",
       "leaveThread": "Geöffneten Thread verlassen, dann die Threads",
       "resolveThread": "Geöffneten oder fokussierten Thread auflösen oder wieder öffnen",
       "undoResolve": "Lösen des Threads rückgängig machen",
@@ -2983,6 +3067,10 @@
     "close": "Thread schließen",
     "resizeSecond": "Breite des zweiten Threads ändern",
     "second": "Zweiter Thread",
+    "keepOnSide": "An der Seite behalten",
+    "swapSides": "Seiten tauschen",
+    "expandSide": "Vergrößern",
+    "restoreSide": "Seitlichen Thread öffnen: {{name}}",
     "dropSecond": "Ablegen, um in zweiter Spalte zu öffnen",
     "newUnknown": "Neu",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3371,7 +3459,6 @@
     "collapseColumn": "{{section}} einklappen ({{count}})",
     "expandColumn": "{{section}} ausklappen ({{count}})",
     "foldColumn": "Einklappen",
-    "showMoreInColumn": "{{count}} weitere anzeigen",
     "live": {
       "title": "Aktive Threads",
       "resize": "Größe der aktiven Threads ändern",

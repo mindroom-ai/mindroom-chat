@@ -60,12 +60,7 @@ const openOverview = async (page: Page) => {
     roomId,
     userId,
     viewMode: 'compact',
-    // The v1 storage format takes its status filters from the query.
-    filterState: {
-      ...createDefaultThreadFilterState(),
-      resolved: 'exclude',
-      searchQuery: '-is:resolved',
-    },
+    filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude' },
   });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   const rows = [first, second, third].map(({ rootId }) => overviewRow(page, rootId));

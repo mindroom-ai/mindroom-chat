@@ -12,16 +12,20 @@ import type {
   ThreadFilterState,
   ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
-import type { RoomRowsPlace } from './roomTimelineScroll';
+import type { RoomRowsPlace, ThreadReadingMemory } from './roomTimelineScroll';
 import { ThreadTimeline } from './ThreadTimeline';
 import { RoomSurface } from './RoomSurface';
 import type { RoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
+import type { ThreadListFindReveal } from '../threads/overview/useThreadListFind';
 
 export type RoomTimelineProps = {
   findEnabled?: boolean;
   findPanePriority?: number;
   findPaneRef?: RefObject<HTMLElement | null>;
+  filterBarReveal?: ThreadListFindReveal & { scopeKey: string };
   room: Room;
+  /** The room view owns normal opens from its visible timeline and thread cards. */
+  onOpenThread?: (threadId: string) => void;
   roomOverviewReuse?: RoomOverviewReuse;
   /** True while the room is only shown underneath an uncommitted swipe back. */
   uncommittedBackPeek?: boolean;
@@ -71,8 +75,11 @@ export type RoomTimelineProps = {
   editor: Editor;
   /** Called when the open thread's root cannot be loaded at all. */
   onThreadLoadError?: (threadId: string) => void;
+  /** A side thread cannot stay open if the server denies its history. */
+  onThreadHistoryUnavailable?: () => void;
   /** Shown above an open thread's rows, inside its scroll area. */
   threadHeader?: ReactNode;
+  threadReadingMemory?: ThreadReadingMemory;
   /** No room header above the thread: its header keeps a gap above it (`ThreadTimelineHeader`). */
   threadHeaderGapAbove?: boolean;
   /**

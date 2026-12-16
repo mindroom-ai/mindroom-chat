@@ -2931,12 +2931,6 @@
         "jumpToMessage": "Ir al mensaje",
         "message": "Mensaje"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> cambió el nombre de la sala",
         "changedRoomTopic": "<sender>{{sender}}</sender> cambió el tema de la sala",
@@ -3009,7 +3003,6 @@
     "canvas": {
       "panelLabel": "Panel interactivo",
       "fromAgent": "Panel interactivo de {{agent}}",
-      "expand": "Expandir panel",
       "close": "Cerrar panel",
       "resize": "Cambiar el tamaño del panel",
       "updated": "{{agent}} ha actualizado este panel.",

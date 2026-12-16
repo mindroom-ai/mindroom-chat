@@ -36,6 +36,7 @@ import {
   LightTheme,
   MidnightTheme,
   SilverTheme,
+  resolveDeploymentThemes,
 } from '../app/theme/useTheme';
 import {
   Chip,
@@ -635,6 +636,62 @@ describe('useThemePalette', () => {
 
       expect(renderHook(useThemePalette).result.current).toBe(themePalettes[kind]);
     });
+  });
+
+  it('updates the palette across same-ID custom changes, with a built-in name for compatibility', () => {
+    const make = (accent: string) =>
+      resolveDeploymentThemes({
+        customTheme: {
+          dark: true,
+          palette: { Primary: { Main: accent } },
+        },
+      }).customTheme;
+    const first = make('#abc');
+    const next = make('#bcd');
+    if (!first || !next) throw new Error('Expected valid custom themes');
+    applyAppTheme(first);
+    const { result } = renderHook(() => ({ name: useThemeName(), palette: useThemePalette() }));
+    expectTypeOf(result.current.name).toEqualTypeOf<ThemeName>();
+    expect(result.current.name).toBe('dark');
+    expect(result.current.palette).toBe(first.themePalette);
+
+    act(() => applyAppTheme(next));
+    expect(result.current.name).toBe('dark');
+    expect(result.current.palette).toBe(next.themePalette);
+    expect(result.current.palette.primary).toBe('#BBCCDD');
+
+    act(() => applyAppTheme(DarkTheme));
+    expect(result.current.palette).toBe(themePalettes.dark);
+    document.documentElement.dataset.themeName = 'custom';
+    expect(renderHook(useThemePalette).result.current).toBe(themePalettes.dark);
+  });
+
+  it('refreshes the neutral reading palette when only the workspace accent changes', async () => {
+    const { resolveAppTheme } = await import('../app/theme/useTheme');
+    const { DEFAULT_SETTINGS } = await import('../app/preferences/settings');
+    const { readCanvasTheme } = await import('../app/messages/canvas/canvasTheme');
+    const apply = (primary: string) =>
+      applyAppTheme(
+        resolveAppTheme(
+          DEFAULT_SETTINGS,
+          resolveDeploymentThemes({
+            defaultTheme: 'custom',
+            customTheme: { palette: { Primary: { Main: primary } } },
+          }),
+          'light'
+        )
+      );
+    apply('#006B00');
+    const { result } = renderHook(() => ({ name: useThemeName(), palette: useThemePalette() }));
+    expect(result.current.name).toBe('light');
+    expect(result.current.palette.surfaceVariant).toBe('#EAEAEA');
+    expect(result.current.palette.primary).toBe('#006b00');
+    expect(readCanvasTheme('light').accent).toBe(result.current.palette.primary);
+    act(() => apply('#800000'));
+    expect(result.current.name).toBe('light');
+    expect(result.current.palette.primary).toBe('#800000');
+    expect(readCanvasTheme('light').accent).toBe(result.current.palette.primary);
+    act(() => applyAppTheme(DarkTheme));
   });
 
   it('keeps the same palette across re-renders without a theme change', () => {

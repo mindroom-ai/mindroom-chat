@@ -92,7 +92,13 @@ afterEach(() => {
   vi.resetModules();
 });
 
-function fixture(primary: boolean, { realMainWindow = false } = {}) {
+function fixture(
+  primary: boolean,
+  {
+    realMainWindow = false,
+    switches = {},
+  }: { realMainWindow?: boolean; switches?: Record<string, string> } = {}
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-profile-isolation-'));
   const registry = createProfileRegistry(root);
   const paths = { userData: root, sessionData: root };
@@ -118,7 +124,7 @@ function fixture(primary: boolean, { realMainWindow = false } = {}) {
     focus: vi.fn(),
     commandLine: {
       hasSwitch: (name: string) => realMainWindow && name === 'headless',
-      getSwitchValue: () => '',
+      getSwitchValue: (name: string) => switches[name] ?? '',
       appendSwitch: vi.fn(),
     },
   });
@@ -437,6 +443,36 @@ it.each([false, true])(
       close();
       helper.emit('close');
       vi.doUnmock('./meetingCapture');
+    }
+  }
+);
+
+const scrollFeature = 'VSyncAlignedPresentationForScrolling';
+it.each([
+  ['darwin', '', '', scrollFeature],
+  ['darwin', 'OtherEnabled', 'OtherDisabled', `OtherDisabled,${scrollFeature}`],
+  ['darwin', `OtherEnabled,${scrollFeature}`, 'OtherDisabled', undefined],
+  ['darwin', 'OtherEnabled', `OtherDisabled,${scrollFeature}`, undefined],
+  ['linux', 'OtherEnabled', 'OtherDisabled', undefined],
+  ['win32', 'OtherEnabled', 'OtherDisabled', undefined],
+] as const)(
+  'configures startup features on %s (enabled=%s, disabled=%s)',
+  async (platform, enabled, disabled, added) => {
+    const { app, lock, close } = fixture(true, {
+      switches: { 'enable-features': enabled, 'disable-features': disabled },
+    });
+    lock.mockReturnValue(false); // Exercise only startup before app readiness.
+    const original = process.platform;
+    try {
+      Object.defineProperty(process, 'platform', { value: platform });
+      await import('./index');
+      expect(app.commandLine.appendSwitch.mock.calls).toEqual([
+        ['enable-features', [enabled, 'SplitCacheByNetworkIsolationKey'].filter(Boolean).join(',')],
+        ...(added ? [['disable-features', added]] : []),
+      ]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original });
+      close();
     }
   }
 );

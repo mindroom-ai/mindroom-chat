@@ -1,5 +1,14 @@
-import { lazy, Suspense, ReactNode, useEffect, useLayoutEffect, useState } from 'react';
-import { Provider as JotaiProvider, useAtomValue, useSetAtom } from 'jotai';
+import {
+  lazy,
+  Suspense,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { Provider as JotaiProvider, useSetAtom } from 'jotai';
 import { RouterProvider } from 'react-router-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,12 +21,9 @@ import { watchComposerAccount } from '../composer/roomInputDrafts';
 import { parkLiveCapture } from '../composer/capture/liveCapture';
 import {
   ThemeContextProvider,
-  deploymentDefaultTheme,
-  deploymentThemeAtom,
-  getThemeById,
-  themePreviewAtom,
-  useSignedOutTheme,
-  useTheme,
+  deploymentThemesAtom,
+  resolveDeploymentThemes,
+  useAppTheme,
 } from '../theme/useTheme';
 import { usePageZoom } from '../theme/usePageZoom';
 import { useMobileKeyboardViewportFix } from '../native/useMobileKeyboardViewportFix';
@@ -39,7 +45,9 @@ import { installOverlayFocus } from '../lib/overlayFocus';
 import { desktopBridge, hasCustomTitlebar, isDesktopApp } from '../lib/nativeShell';
 import { useErrorReporting } from '../bug-reports/error-reporting/errorReporting';
 import { ConfigConfigError, ConfigConfigLoading } from './ConfigConfig';
-import { createRouter } from './Router';
+import { AUTH_ROUTE_ID, createRouter } from './Router';
+import { isInitialBrandedRoute } from '../theme/themeBootstrap';
+import { CONNECT_PATH } from '../routes/paths';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { PersistentParticleBackgroundProvider } from '../ui/particle-background/PersistentParticleBackground';
 import { deploymentBranding } from '../ui/branding/deploymentBranding';
@@ -76,32 +84,46 @@ function DesktopProfilesGate({
 const queryClient = new QueryClient();
 setImperativeJotaiStore(appJotaiStore);
 
+type RouterInstance = ReturnType<typeof createRouter>;
+
 /**
- * Applies the theme to the document whenever it changes (a new setting, the system switching
- * between light and dark, signing in or out) and provides it to the app. Signed out, the app
- * shows the deployment's default theme or follows the system, as the startup theme does; signed
- * in, it uses the theme settings. A theme shown for a look (`themePreviewAtom`) goes before both.
+ * Applies the reading and workspace themes. Auth and pairing use deployment branding even
+ * with an active session.
  */
-export function AppTheme({ children }: { children: ReactNode }) {
-  const signedIn = !!useActiveSession();
-  const settingsTheme = useTheme();
-  const signedOutTheme = useSignedOutTheme();
-  const preview = getThemeById(useAtomValue(themePreviewAtom));
-  const theme = preview ?? (signedIn ? settingsTheme : signedOutTheme);
+export function AppTheme({ children, router }: { children: ReactNode; router?: RouterInstance }) {
+  const subscribe = useCallback(
+    (changed: () => void) => router?.subscribe(changed) ?? (() => undefined),
+    [router]
+  );
+  const brandedRoute = useSyncExternalStore(subscribe, () => {
+    if (!router) return isInitialBrandedRoute();
+    return router.state.matches.some(
+      ({ route }) => route.id === AUTH_ROUTE_ID || route.path === CONNECT_PATH
+    );
+  });
+  const session = useActiveSession();
+  const theme = useAppTheme(!!session && !brandedRoute);
   usePageZoom();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyAppTheme(theme);
   }, [theme]);
 
   return <ThemeContextProvider value={theme}>{children}</ThemeContextProvider>;
 }
 
-function AppRouter({ clientConfig }: { clientConfig: ClientConfig }) {
+function AppRouter({
+  clientConfig,
+  onRouter,
+}: {
+  clientConfig: ClientConfig;
+  onRouter: (router: RouterInstance) => void;
+}) {
   const screenSize = useScreenSize();
   // One router while the app is mounted: a refreshed configuration replaces this one only when it
   // routes the same (ClientConfigLoader), so pages keep their state. Screen size reaches pages by context.
   const [router] = useState(() => createRouter(clientConfig));
+  useLayoutEffect(() => onRouter(router), [onRouter, router]);
   // Error reports, when the configuration names a collector, follow the router's pages.
   useErrorReporting(clientConfig, router);
   // Universal Links the native app is opened with navigate through this router, so the pages
@@ -119,12 +141,12 @@ function AppRouter({ clientConfig }: { clientConfig: ClientConfig }) {
   useLayoutEffect(() => {
     if (pageTitle !== undefined) document.title = pageTitle;
   }, [pageTitle]);
-  // The configured default theme, which the theme above had from the configuration loaded last.
-  const setDeploymentTheme = useSetAtom(deploymentThemeAtom);
-  const deploymentTheme = deploymentDefaultTheme(clientConfig);
+  // Replace the last configuration's default and Custom choice together.
+  const setDeploymentThemes = useSetAtom(deploymentThemesAtom);
+  const deploymentThemes = resolveDeploymentThemes(clientConfig);
   useLayoutEffect(() => {
-    setDeploymentTheme(deploymentTheme);
-  }, [setDeploymentTheme, deploymentTheme]);
+    setDeploymentThemes(deploymentThemes);
+  }, [setDeploymentThemes, deploymentThemes]);
   return (
     <ScreenSizeProvider value={screenSize}>
       {/* Each new location renders at once, as before React Router 7, which would otherwise make
@@ -137,6 +159,7 @@ function AppRouter({ clientConfig }: { clientConfig: ClientConfig }) {
 /** The app: client configuration, shared providers, and the router. */
 function App() {
   const bridge = desktopBridge();
+  const [router, setRouter] = useState<RouterInstance>();
   useEffect(() => {
     // Android 12 can stall animation frames while the native launch splash is visible.
     if (isNativeApp()) void SplashScreen.hide().catch(() => undefined);
@@ -185,7 +208,7 @@ function App() {
   return (
     <JotaiProvider store={appJotaiStore}>
       {hasCustomTitlebar() && <div data-titlebar-drag="" aria-hidden="true" />}
-      <AppTheme>
+      <AppTheme router={router}>
         {bridge?.profiles && (
           <ErrorBoundary fallback={null}>
             <DesktopProfilesGate bridge={bridge} profiles={bridge.profiles} />
@@ -217,7 +240,7 @@ function App() {
                 >
                   {(clientConfig) => (
                     <ClientConfigProvider value={clientConfig}>
-                      <AppRouter clientConfig={clientConfig} />
+                      <AppRouter clientConfig={clientConfig} onRouter={setRouter} />
                     </ClientConfigProvider>
                   )}
                 </ClientConfigLoader>

@@ -24,7 +24,7 @@ describe('the dock styles', () => {
     });
   });
 
-  it('replaces standalone typing and the folded time only in a compact dock with jobs', async () => {
+  it('keeps annotated time when compact typing shares the folded jobs row', async () => {
     await withCssRules(async (rules) => {
       await import('./RoomView.css');
       const { Elapsed, Folded, Status, Title } =
@@ -36,7 +36,13 @@ describe('the dock styles', () => {
       const ruleFor = (selector: string) => rules.find((css) => css.selector === selector)?.rule;
       const compactOnly = { '@container': { [compactJumpArea]: { display: 'none' } } };
       expect(ruleFor(`${DockBars}:has([data-jobs-bar]) > ${TypingStrip}`)).toEqual(compactOnly);
-      expect(ruleFor(`${Folded}:has(> ${InlineTyping}) > ${Elapsed}`)).toEqual(compactOnly);
+      const inlineFolded = `${Folded}:has(> ${InlineTyping})`;
+      expect(ruleFor(`${inlineFolded}:not([data-job-annotated-time]) > ${Elapsed}`)).toEqual(
+        compactOnly
+      );
+      expect(ruleFor(`${inlineFolded}[data-job-annotated-time]`)).toMatchObject({
+        '@container': { [compactJumpArea]: { gridTemplateColumns: expect.any(String) } },
+      });
       expect(ruleFor(`${Status}:has(> ${InlineTyping}) ${Title}`)).toEqual(compactOnly);
       expect(ruleFor(InlineTyping)).toMatchObject({
         display: 'none',
@@ -95,11 +101,10 @@ describe('the dock styles', () => {
 
   it('moves both the lane and the standalone float to inline-end in compact areas without visible Following', async () => {
     await withCssRules(async (rules) => {
-      const { config } = await import('folds');
       const { RoomArea } = await import('./RoomView.css');
       const { JumpToLatestFloat } = await import('../timeline/RoomTimeline.css');
       const { Following } = await import('../timeline/RoomViewFollowing.css');
-      const { DockRow, jumpLane } = await import('../ui/styles/RoomOverlay.css');
+      const { DockRow, composerGutter, jumpLane } = await import('../ui/styles/RoomOverlay.css');
       const { compactJumpArea } = await import('../ui/styles/roomArea.css');
       const { shortViewport } = await import('../ui/styles/shortViewport');
       const ruleFor = (selector: string) => rules.find((css) => css.selector === selector)?.rule;
@@ -110,7 +115,7 @@ describe('the dock styles', () => {
       const columns = { gridTemplateColumns: `minmax(0, 1fr) ${jumpLane}` };
       const float = {
         insetInlineStart: 'auto',
-        insetInlineEnd: config.space.S400,
+        insetInlineEnd: composerGutter,
         marginInline: 0,
         inlineSize: 'max(44px, 2rem)',
         justifyContent: 'center',

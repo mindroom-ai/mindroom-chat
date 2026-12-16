@@ -8,7 +8,12 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
   if (!isHttpMethod(verb)) return false;
   if (path === '/api/plugins' || path === '/api/github/status') return verb === 'GET';
   if (path === '/api/call-transcripts/v1/destination') return verb === 'GET';
-  if (path === '/api/client/agents') return verb === 'GET';
+  if (
+    path === '/api/client/agents' ||
+    path === '/api/client/codex-usage' ||
+    path === '/api/client/codex-usage/available'
+  )
+    return verb === 'GET';
   if (/^\/api\/audit\/agent-actions(?:\/[^/]+)?$/.test(path)) return verb === 'GET';
   if (path === '/api/github/request') return verb === 'POST';
   if (path === '/api/reminders') return verb === 'GET' || verb === 'POST';

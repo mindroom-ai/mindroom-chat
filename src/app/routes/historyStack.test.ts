@@ -2,7 +2,9 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   MemoryRouter,
+  useLocation,
   useNavigate,
+  type Location,
   type NavigateFunction,
   type NavigateOptions,
 } from 'react-router-dom';
@@ -13,6 +15,8 @@ import {
   emptyHistoryStack,
   findHistoryOrigin,
   historyPageOf,
+  overviewCardReturnAt,
+  requestOverviewCardReturn,
   isSpaceThreadsPage,
   isAllThreadsPage,
   isThreadOverviewPage,
@@ -111,9 +115,11 @@ describe('useHistoryStackRecorder', () => {
   // starts it over.
   const record = async (sessionId: string) => {
     let navigate: NavigateFunction | undefined;
+    let location: Location;
     function Recorder({ session }: { session: string }) {
       useHistoryStackRecorder(session);
       navigate = useNavigate();
+      location = useLocation();
       return null;
     }
     const element = (session: string) =>
@@ -132,9 +138,26 @@ describe('useHistoryStackRecorder', () => {
           renderer?.update(element(session));
           void navigate?.(to, options);
         }),
+      location: () => location,
       unmount: () => renderer?.unmount(),
     };
   };
+
+  it('offers the keyboard focus handoff only on the matching return and never a later visit', async () => {
+    const router = await record('@focus:example.org');
+    const client = {};
+    const path = '/threads/';
+    await router.go('/home/!room:example.org/?threadId=%24root');
+    requestOverviewCardReturn(client, path, 'card-a');
+    expect(overviewCardReturnAt(client, router.location())).toBeUndefined();
+    await router.go(path, { replace: true });
+    expect(overviewCardReturnAt({}, router.location())).toBeUndefined();
+    expect(overviewCardReturnAt(client, router.location())?.id).toBe('card-a');
+    await router.go('/home/');
+    await router.go(path);
+    expect(overviewCardReturnAt(client, router.location())).toBeUndefined();
+    router.unmount();
+  });
 
   it('keeps no page before one a navigation opened from outside the app', async () => {
     const router = await record('@outside:example.org');
@@ -181,7 +204,7 @@ describe('findHistoryOrigin', () => {
     const history = stack(
       page('a', '/home/search/', '?term=crane'),
       page('b', `/home/${encodeURIComponent(room)}/`),
-      page('c', `/home/${encodeURIComponent(room)}/%24event`, '?focusEvent=1'),
+      page('c', `/room/${encodeURIComponent(room)}/%24event`, '?focusEvent=1'),
       page('d', `/home/${encodeURIComponent(room)}/`, '?threadId=%24root')
     );
     expect(findHistoryOrigin(history, (candidate) => !inRoom(candidate))).toEqual({

@@ -1,4 +1,3 @@
-import { createRef } from 'react';
 import { EventTimelineSet, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { createEditor } from 'slate';
 import { ReactEditor } from 'slate-react';
@@ -51,14 +50,15 @@ const mountKeyboard = async (
   room.getLiveTimeline = () => timeline([message('$room-message')]);
   const editor = createEditor();
   editor.children = [{ type: BlockType.Paragraph, children: [{ text: '' }] }];
+  const onStartEdit = vi.fn();
   let feature!: ReturnType<typeof useTimelineMessageFeature>;
   const Harness = ({ threadId }: { threadId?: string }) => {
     feature = useTimelineMessageFeature({
       room,
       editor,
       threadId,
-      scrollRef: createRef<HTMLDivElement>(),
       showThreadRepliesInRoom: false,
+      onStartEdit,
       messageLayout: MessageLayout.Compact,
       messageSpacing: '400',
       hideActivity: false,
@@ -71,6 +71,7 @@ const mountKeyboard = async (
   });
   return {
     editor,
+    onStartEdit,
     switchThread: (threadId?: string) =>
       act(() => renderer.update(<Harness threadId={threadId} />)),
     pressUp: () => {
@@ -106,6 +107,7 @@ describe('Up-arrow message editing', () => {
     const result = keyboard.pressUp();
     expect(result.editingEventId).toBe('$latest');
     expect(result.prevented).toHaveBeenCalledOnce();
+    expect(keyboard.onStartEdit).toHaveBeenCalledOnce();
   });
 
   it('edits nothing while the latest own message is still sending', async () => {
@@ -123,6 +125,7 @@ describe('Up-arrow message editing', () => {
     const result = keyboard.pressUp();
     expect(result.editingEventId).toBeUndefined();
     expect(result.prevented).not.toHaveBeenCalled();
+    expect(keyboard.onStartEdit).not.toHaveBeenCalled();
   });
 
   it('keeps normal room editing and follows thread navigation without remounting', async () => {

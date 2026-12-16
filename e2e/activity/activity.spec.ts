@@ -7,6 +7,7 @@ import {
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
+import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 import { createPrivateRoom, joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 
 // The Activity bell: an agent's mention and its pending tool approval in the person's thread show
@@ -139,6 +140,42 @@ test.beforeAll(async ({ browserName }) => {
   fixture = await seed(browserName);
 });
 
+test.describe('phone approval', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+
+  test('the Activity approval toggle and row actions have separate touch targets @webkit', async ({
+    page,
+  }) => {
+    await signIn(page, fixture.person);
+    await page
+      .locator('[data-phone-top-bar]')
+      .getByRole('button', { name: /^Activity/ })
+      .tap();
+    const row = page
+      .getByRole('dialog', { name: 'Activity' })
+      .locator('[data-activity-row="approval"]');
+    const toggle = row.locator('[data-approval-arguments] button[aria-expanded]');
+    const buttons = row.getByRole('button');
+    const checkHits = async () => {
+      await row.scrollIntoViewIfNeeded();
+      await expectNoCompetingHits(buttons);
+      expect(await measureHitAreas(page, buttons)).toEqual({ checked: 5, misses: [] });
+    };
+
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await checkHits();
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await checkHits();
+  });
+});
+
 test('the bell lists what waits and what is new, and answers an approval in place', async ({
   page,
 }) => {
@@ -231,8 +268,11 @@ test('resolving a thread takes its question out of Activity until something new 
 
   // The row goes though its thread still shows beside the list: resolving is the person's answer.
   await page.getByRole('main').getByRole('button', { name: 'Resolve', exact: true }).click();
-  await expect(page.getByRole('main').getByRole('button', { name: 'Resolved' })).toBeVisible();
+  const resolved = page.getByRole('main').getByRole('button', { name: 'Resolved' });
+  await expect(resolved).toBeVisible();
   await expect(questionRow).toHaveCount(0, { timeout: 30_000 });
+  // Wait for the resolution to reach the server so the mention gets a later timestamp.
+  await expect(resolved).toBeEnabled();
 
   await sendRoomMessage(HOMESERVER, fixture.agent.accessToken, fixture.roomId, {
     msgtype: 'm.text',

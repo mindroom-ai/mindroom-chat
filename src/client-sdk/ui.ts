@@ -13,12 +13,13 @@ import { replaceMatrixUserIdsWithDisplayNames as replaceInApp } from '../app/eve
 import { ALL_THEME_NAMES, type ThemeName } from '../app/preferences/themeNames';
 import { renderLive } from '../app/rich-text/markdown/markdownCore';
 import { sanitizeCustomHtml } from '../app/rich-text/sanitize';
-import { subscribeAppliedTheme } from '../app/theme/appliedTheme';
-import { themePalettes, type ThemePalette } from '../app/theme/colors.css';
+import { getAppliedThemePalette, subscribeAppliedTheme } from '../app/theme/appliedTheme';
+import { themePalettes } from '../app/theme/colors.css';
+import type { ThemePalette } from '../app/theme/themePalette';
 import { ThemeKind } from '../app/theme/useTheme';
 
 export type { ThemeName } from '../app/preferences/themeNames';
-export type { ThemePalette } from '../app/theme/colors.css';
+export type { ThemePalette } from '../app/theme/themePalette';
 export {
   Chip,
   Dialog,
@@ -113,11 +114,13 @@ const appliedThemeName = (): ThemeName => {
 export const useThemeName = (): ThemeName =>
   useSyncExternalStore(subscribeAppliedTheme, appliedThemeName);
 
+// Vanilla Extract serializes data without its frozen state.
+const appliedThemePalette = (): ThemePalette =>
+  getAppliedThemePalette() ?? Object.freeze(themePalettes[appliedThemeName()]);
+
 /** The active theme's resolved colours, frozen and shared by all consumers. */
 export const useThemePalette = (): ThemePalette =>
-  // Vanilla Extract doesn't serialize the frozen state. Freeze here so other SDK exports
-  // don't pull the palette table into the bundle.
-  Object.freeze(themePalettes[useThemeName()]);
+  useSyncExternalStore(subscribeAppliedTheme, appliedThemePalette);
 
 /** `html` with only what the app keeps of a message's HTML, under the app's default policy. */
 export const sanitizeHtml = (html: string): string => sanitizeCustomHtml(html);

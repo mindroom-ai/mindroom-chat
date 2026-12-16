@@ -5,14 +5,18 @@ import {
   type RefObject,
   useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import classNames from 'classnames';
+import { atom } from 'jotai';
+import { LoadedThreadRowsContext, type LoadedThreadRows } from '../threads/loadedThreadRows';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Box, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { ThreadApprovalQueue } from '../approvals/ThreadApprovalControls';
 import { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { BackgroundJobsBar } from '../background-jobs/BackgroundJobsBar';
@@ -34,6 +38,7 @@ import { RoomViewTyping } from '../timeline/typing/RoomViewTyping';
 import { SurfaceProvider } from '../ui/glass/SurfaceContext';
 import { NoticeSlot } from '../ui/noticeSlots';
 import * as overlay from '../ui/styles/RoomOverlay.css';
+import { ROOM_AREA_ATTRIBUTE, UPLOAD_FOOTER_HEIGHT } from '../ui/styles/threadHeaderInset';
 import { RoomTombstone } from './RoomTombstone';
 import * as css from './RoomView.css';
 
@@ -79,24 +84,51 @@ const SELECTION_STOP_STYLE: CSSProperties = {
 const NOTICE_GAP = config.space.S400;
 const NOTICE_STYLE: CSSProperties = {
   background: color.SurfaceVariant.Container,
-  margin: `0 ${NOTICE_GAP} ${NOTICE_GAP}`,
+  margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
   color: color.SurfaceVariant.OnContainer,
   padding: `${config.space.S300} ${NOTICE_GAP}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
 };
 
-const setHeaderInset = (area: HTMLElement, height: number) => {
+const setInset = (area: HTMLElement, property: string, height: number) => {
   const value = `${height}px`;
-  if (area.style.getPropertyValue('--room-header-height') !== value)
-    area.style.setProperty('--room-header-height', value);
+  if (area.style.getPropertyValue(property) !== value) area.style.setProperty(property, value);
+};
+
+const getUploadStack = (footer: HTMLElement | null) =>
+  footer?.querySelector<HTMLElement>('[data-room-upload-stack]') ?? null;
+
+const measureOverlayInsets = (
+  area: HTMLElement,
+  header: HTMLElement | null,
+  footer: HTMLElement | null,
+  dock: HTMLElement | null
+) => {
+  const headerHeight = header?.offsetHeight ?? 0;
+  const composerHeight = footer?.offsetHeight ?? 0;
+  const footerHeight = composerHeight + (dock?.offsetHeight ?? 0);
+  setInset(area, '--room-header-height', headerHeight);
+  setInset(area, '--room-composer-height', composerHeight);
+  setInset(area, '--room-footer-height', footerHeight);
+  return footerHeight;
+};
+
+const measureUploadInset = (
+  area: HTMLElement,
+  uploadStack: HTMLElement | null,
+  footerHeight: number
+) => {
+  const stackHeight = uploadStack?.offsetHeight ?? 0;
+  if (stackHeight > 0) setInset(area, UPLOAD_FOOTER_HEIGHT, footerHeight + stackHeight);
+  else if (area.style.getPropertyValue(UPLOAD_FOOTER_HEIGHT)) {
+    area.style.removeProperty(UPLOAD_FOOTER_HEIGHT);
+  }
 };
 
 /**
- * Keeps the heights of the floating header, composer and footer on the box, where the scroll
- * areas and overlays read them (`--room-header-height`, `--room-composer-height`,
- * `--room-footer-height`) to pad their content clear of them. The parts mount anew with each
- * `parts` key (another thread, a header that comes or goes), so they are measured again whenever
- * it changes.
+ * Keeps the physical header, composer and footer heights and any upload clearance on the box.
+ * The scroll areas and overlays use them to stay clear of the conversation chrome. Measure anew
+ * when `parts` changes, as a header or composer can mount or unmount.
  */
 const useOverlayInsets = (
   areaRef: RefObject<HTMLElement | null>,
@@ -109,9 +141,20 @@ const useOverlayInsets = (
   const attachHeader = useCallback(
     (header: HTMLDivElement | null) => {
       headerRef.current = header;
-      // The header attaches before the timeline restores; areaRef may not be attached yet.
       // On detach, leave the last inset for a warm collapsed timeline.
-      if (header?.parentElement) setHeaderInset(header.parentElement, header.offsetHeight);
+      if (!header?.parentElement) return;
+      // The DOM is in place before the timeline restores, even though later refs are not.
+      const conversation = header.nextElementSibling;
+      const area = header.parentElement;
+      const footer =
+        conversation?.querySelector<HTMLElement>(':scope > [data-room-footer="true"]') ?? null;
+      const footerHeight = measureOverlayInsets(
+        area,
+        header,
+        footer,
+        conversation?.querySelector<HTMLElement>(':scope > [data-room-dock="true"]') ?? null
+      );
+      measureUploadInset(area, getUploadStack(footer), footerHeight);
     },
     [headerRef]
   );
@@ -121,25 +164,29 @@ const useOverlayInsets = (
     if (suspendMeasurement) return undefined;
     const area = areaRef.current;
     if (!area || typeof ResizeObserver === 'undefined') return undefined;
-    let lastComposer: number | undefined;
-    let lastFooter: number | undefined;
-    const measure = () => {
-      const header = headerRef.current?.offsetHeight ?? 0;
-      const composer = footerRef.current?.offsetHeight ?? 0;
-      const footer = composer + (dockRef.current?.offsetHeight ?? 0);
-      setHeaderInset(area, header);
-      if (composer !== lastComposer)
-        area.style.setProperty('--room-composer-height', `${composer}px`);
-      if (footer !== lastFooter) area.style.setProperty('--room-footer-height', `${footer}px`);
-      lastComposer = composer;
-      lastFooter = footer;
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
+    const stack = getUploadStack(footerRef.current);
+    const measure = () =>
+      measureOverlayInsets(area, headerRef.current, footerRef.current, dockRef.current);
+    let footerHeight = measure();
+    measureUploadInset(area, stack, footerHeight);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      footerHeight = measure();
+      // Publish before the next resize delivery so the shallower footer probe can pin the end.
+      if (!stack || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measureUploadInset(area, stack, footerHeight);
+      });
+    });
     [headerRef, footerRef, dockRef].forEach((ref) => {
       if (ref.current) observer.observe(ref.current);
     });
-    return () => observer.disconnect();
+    if (stack) observer.observe(stack, { box: 'border-box' });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [areaRef, dockRef, footerRef, headerRef, parts, suspendMeasurement]);
 
   return attachHeader;
@@ -187,6 +234,8 @@ export type ConversationLayoutProps = {
   canCancelJobs: boolean;
   /** A fork draft: the thread's approvals and jobs show without acting on the thread. */
   readOnly?: boolean;
+  /** False when the conversation is mounted but does not own keyboard actions. */
+  keyboardActive?: boolean;
   /** True while mounted passively during an uncommitted swipe preview. */
   passive?: boolean;
   /** Only the primary conversation hosts bottom notices. */
@@ -285,6 +334,7 @@ export function ConversationLayout({
   canCancelJobs,
   readOnly = false,
   passive = false,
+  keyboardActive = true,
   bottomNotice = false,
   notice,
   composer,
@@ -318,10 +368,14 @@ export function ConversationLayout({
     headerRef,
     footerRef,
     dockRef,
-    `${threadId ?? ''}|${collapsed}|${!!shownHeader}`,
+    `${threadId ?? ''}|${collapsed}|${!!shownHeader}|${!!composer}`,
     collapsed && keepTimelineMounted
   );
 
+  const loadedRows = useMemo(
+    () => (threadId && !readOnly ? atom<LoadedThreadRows | undefined>(undefined) : undefined),
+    [threadId, readOnly]
+  );
   const timelineWithDock = (
     <ThreadApprovalProvider
       room={room}
@@ -359,7 +413,8 @@ export function ConversationLayout({
       <PassivePeekContext.Provider value={panePassive}>
         <div
           ref={areaRef}
-          className={css.RoomArea}
+          className={classNames(css.RoomArea, overlay.ComposerInsets)}
+          {...{ [ROOM_AREA_ATTRIBUTE]: '' }}
           data-page-panel-sibling=""
           style={collapsed ? COLLAPSED_STYLE : AREA_STYLE}
         >
@@ -379,9 +434,19 @@ export function ConversationLayout({
             </div>
           )}
           {/* The element stays as the conversation goes: a plugin's cover keeps holding it. */}
-          <div ref={conversationRef} style={CONVERSATION_STYLE}>
+          <div
+            ref={conversationRef}
+            style={CONVERSATION_STYLE}
+            data-conversation-pane={
+              keyboardActive && !paneCollapsed && !panePassive ? 'active' : 'inactive'
+            }
+          >
             <Activity mode={collapsed && keepAliveOnCollapse ? 'hidden' : 'visible'}>
-              {keepTimelineMounted ? timelineWithDock : null}
+              {keepTimelineMounted && (
+                <LoadedThreadRowsContext.Provider value={loadedRows}>
+                  {timelineWithDock}
+                </LoadedThreadRowsContext.Provider>
+              )}
             </Activity>
             {(!collapsed || keepComposerMounted) && (
               <>

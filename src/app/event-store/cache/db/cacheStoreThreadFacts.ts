@@ -203,12 +203,20 @@ const normalizeColumns = (value: unknown): ColumnViewport | undefined => {
   const panels: ColumnViewport['panels'] = [];
   for (const panel of (value.panels as unknown[]).slice(0, COLUMN_IDS.length)) {
     if (!isRecord(panel)) continue;
-    const { id, top, limit } = panel;
+    const { id, top, limit, row } = panel;
     if (typeof id === 'string' && COLUMN_IDS.includes(id) && isNonnegative(top)) {
       panels.push({
         id,
         top,
         limit: isNonnegative(limit) && Number.isInteger(limit) ? limit : undefined,
+        row:
+          isRecord(row) &&
+          isNonnegative(row.index) &&
+          row.index < THREAD_CATALOGUE_LIMIT &&
+          Number.isInteger(row.index) &&
+          isNumber(row.offset)
+            ? { index: row.index, offset: row.offset }
+            : undefined,
       });
     }
   }

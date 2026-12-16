@@ -4,6 +4,8 @@ import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { applyAppTheme } from '../../theme/appliedTheme';
+import { LightTheme, resolveDeploymentThemes } from '../../theme/useTheme';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
 import type { CompactBlockGroup } from './compactBlockGroups';
@@ -196,6 +198,36 @@ it('measures in blocks, slides without detaching staying cards, and remounts evi
   around('$row0', 0);
   expect(anchor(view, '$row60')).toBeNull();
 });
+
+it.each([-1, 1])(
+  'covers two viewports before scroll delivery across a sparse group (%s)',
+  (dir) => {
+    fontSize = dir < 0 ? 16 : 9;
+    const fullBlocks = ids.slice(0, 36);
+    const sparse = ids.slice(36, 38);
+    const shown = [
+      { key: 'working', rootIds: dir < 0 ? [...fullBlocks, ...sparse] : fullBlocks },
+      { key: 'collapsed', rootIds: [] },
+      ...(dir < 0 ? [] : [{ key: 'later', rootIds: sparse }]),
+      { key: 'done', rootIds: ids.slice(38) },
+    ];
+    const blank = (id: string) => id === '$row37';
+    const { view } = mount({ shown, blank });
+    tick(12);
+    expect(view.dataset.complete).toBe('true');
+    const boundary = shown[0]!.rootIds.reduce(
+      (top, id) => top + (blank(id) ? 0 : height(id) + gap),
+      0
+    );
+    const top = boundary + (dir < 0 ? 12 : -clientHeight - 1);
+    layout.scroll(view, top);
+    expect(visibleSpacerKeys(view)).toEqual([]);
+    expect(view.querySelectorAll('[data-scroll-anchor]').length).toBeLessThanOrEqual(60);
+
+    view.scrollTop = top + dir * 2 * clientHeight;
+    expect(visibleSpacerKeys(view)).toEqual([]);
+  }
+);
 
 it('only admits the next offscreen probe on a frame, even when the parent rerenders', () => {
   const { view, rerender } = mount();
@@ -672,6 +704,29 @@ it('cancels pending measurement while collapsed and catches up on current rows a
   const top = cards.slice(0, 59).reduce((sum, id) => sum + height(id) + gap, 0);
   layout.scroll(view, top);
   expect(anchor(view, '$row60')?.getBoundingClientRect().top).toBeCloseTo(0, 0);
+});
+
+it('remeasures offscreen code when the custom mono stack changes without changing the theme ID', () => {
+  const custom = (mono: string) =>
+    resolveDeploymentThemes({ customTheme: { fonts: { mono } } }).customTheme;
+  const initial = custom('Consolas');
+  const refreshed = custom('Menlo');
+  if (!initial || !refreshed) throw new Error('Expected valid custom themes');
+  applyAppTheme(initial);
+  const { view, unmount } = mount();
+  try {
+    tick(12);
+    const extent = spacerHeight(view);
+    const originalHeight = height('$row60');
+    expect(anchor(view, '$row60')).toBeNull();
+    grown.add('$row60'); // The local font changes the height only of this offscreen card.
+    applyAppTheme(refreshed);
+    tick(12);
+    expect(spacerHeight(view)).toBe(extent + height('$row60') - originalHeight);
+  } finally {
+    unmount();
+    applyAppTheme(LightTheme);
+  }
 });
 
 it.each(['paused', 'hidden'] as const)(

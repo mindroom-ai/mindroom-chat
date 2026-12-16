@@ -18,6 +18,8 @@ import {
   type ThreadFilterState,
 } from '../event-store/threads/roomThreadOverviewModel';
 import type { ThreadRecord } from '../event-store/threads/types';
+import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnoreLookup';
+import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
 import { resolveOrderedRoomOverviewEvents } from '../threads/threadRoomFocus';
 import {
@@ -65,6 +67,10 @@ export const showThreadLoadOlderMessages = (o: {
 };
 
 const EMPTY_ROOT_IDS: ReadonlySet<string> = new Set();
+const SHOW_IGNORED_THREADS = {
+  naturalHiddenThreadRootIds: EMPTY_ROOT_IDS,
+  isPinThreadHidden: (_id: string, _threadRootId?: string) => false,
+};
 const EMPTY_EVENTS: MatrixEvent[] = [];
 const EMPTY_ENTRIES: TimelineEventEntry[] = [];
 const EMPTY_WINDOW = { start: 0, end: 0 };
@@ -72,6 +78,7 @@ const EMPTY_PREWARM_TARGETS: ReturnType<typeof collectPriorityThreadSeedPrewarmR
 
 export const useRoomTimelineWindowController = (o: {
   mode: 'none' | 'rows' | 'rows-and-prewarm';
+  currentUserId: string | null;
   eventId: string | undefined;
   threadFilterState: ThreadFilterState;
   normalThreadRecordMap: ReadonlyMap<string, ThreadRecord>;
@@ -133,40 +140,52 @@ export const useRoomTimelineWindowController = (o: {
     threadFilteredEvents,
   ]);
 
-  // Keep the natural window in its loaded-row coordinates, which pagination and live appends
-  // also count in. The virtual rows skip these roots when drawing the window.
-  const naturalHiddenThreadRootIds = useMemo<ReadonlySet<string>>(() => {
-    if (
-      skipRows ||
-      o.filteredRoomOverviewOrderActive ||
-      effectiveIgnoredFilter(o.threadFilterState) !== 'exclude'
-    ) {
-      return EMPTY_ROOT_IDS;
-    }
+  const roomIgnored = useRoomIgnoredThreads(o.room.roomId);
+  const { eventId } = o;
+  const hideIgnoredThreads =
+    !skipRows &&
+    !o.filteredRoomOverviewOrderActive &&
+    effectiveIgnoredFilter(o.threadFilterState) === 'exclude';
+  // Keep the natural window in its loaded-row coordinates. Only pins need an ignore lookup
+  // for missing records: their anchors and targets can be off-page or deleted.
+  const { naturalHiddenThreadRootIds, isPinThreadHidden } = useMemo(() => {
+    if (!hideIgnoredThreads) return SHOW_IGNORED_THREADS;
     const ids = new Set<string>();
     for (const [id, { status }] of o.normalThreadRecordMap) {
       if (status.isIgnored) ids.add(id);
     }
-    if (ids.size && o.eventId) {
-      ids.delete(o.eventId);
-      const target = getRoomEventThreadOpenTarget({
-        eventId: o.eventId,
-        room: o.room,
-        linkedTimelines: o.timeline.linkedTimelines,
-        roomThreads: o.roomThreadListThreads,
-      });
-      if (target) ids.delete(target.threadId);
-    }
-    return ids.size ? ids : EMPTY_ROOT_IDS;
+    if (!ids.size && !Object.keys(roomIgnored).length) return SHOW_IGNORED_THREADS;
+    const revealedRoot = eventId
+      ? getRoomEventThreadOpenTarget({
+          eventId,
+          room: o.room,
+          linkedTimelines: o.timeline.linkedTimelines,
+          roomThreads: o.roomThreadListThreads,
+        })?.threadId
+      : undefined;
+    if (eventId) ids.delete(eventId);
+    if (revealedRoot) ids.delete(revealedRoot);
+    return {
+      naturalHiddenThreadRootIds: ids.size ? ids : EMPTY_ROOT_IDS,
+      isPinThreadHidden: (id: string, threadRootId?: string) => {
+        const rootId = threadRootId ?? o.room.findEventById(id)?.threadRootId ?? id;
+        if (id === eventId || rootId === eventId || rootId === revealedRoot) return false;
+        return (
+          ids.has(rootId) ||
+          (!o.normalThreadRecordMap.has(rootId) &&
+            !!getCurrentThreadIgnoreEntry(o.room, rootId, o.currentUserId, roomIgnored[rootId]))
+        );
+      },
+    };
   }, [
-    o.eventId,
-    o.filteredRoomOverviewOrderActive,
+    hideIgnoredThreads,
+    o.currentUserId,
+    eventId,
     o.normalThreadRecordMap,
     o.room,
     o.roomThreadListThreads,
-    skipRows,
-    o.threadFilterState,
     o.timeline.linkedTimelines,
+    roomIgnored,
   ]);
 
   const readUptoEventId = skipRows ? undefined : o.unreadInfo?.readUptoEventId;
@@ -234,6 +253,7 @@ export const useRoomTimelineWindowController = (o: {
     priorityThreadSeedPrewarmRoots,
     readUptoAbsoluteIndex,
     naturalHiddenThreadRootIds,
+    isPinThreadHidden,
     threadFilteredEventEntries,
     threadFilteredEvents,
     unreadScrollAnchorIndex,

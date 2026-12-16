@@ -10,7 +10,7 @@ const fadeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
 export const DropZone = style({
   position: 'absolute',
   insetBlock: 0,
-  insetInlineEnd: 0,
+  insetInlineEnd: 'var(--mr-panel-row-end-gap, 0px)',
   maxWidth: '100%',
   zIndex: 10,
   boxSizing: 'border-box',

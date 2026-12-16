@@ -10,6 +10,7 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -19,6 +20,7 @@ import { ownDirectionLine } from '../../ui/directional';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { motionAllowed } from '../../ui/listMotion';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
+import { useThreadRootReady } from './useThreadRootReady';
 import * as css from './CompactRoomEmptyState.css';
 import {
   COMPACT_THREAD_TITLE_LIMIT,
@@ -91,9 +93,7 @@ const getRecentlyResolvedTs = (
   record: ThreadRecord,
   tagSnapshots?: ReadonlyMap<string, Pick<ThreadTagSnapshot, 'resolvedTs'>>
 ): number | undefined =>
-  tagSnapshots?.get(record.threadRootId)?.resolvedTs ??
-  record.status.lastActivityTs ??
-  record.cache.oldestTs;
+  tagSnapshots?.get(record.threadRootId)?.resolvedTs ?? getThreadRecordActivityTs(record);
 
 export const classifyCompactRoomEmptyState = (
   threadRecordMap: ReadonlyMap<string, ThreadRecord>,
@@ -124,7 +124,7 @@ export const classifyCompactRoomEmptyState = (
     if (primaryDiff !== 0) return primaryDiff;
     const activityDiff = (b.status.lastActivityTs ?? 0) - (a.status.lastActivityTs ?? 0);
     if (activityDiff !== 0) return activityDiff;
-    const rootDiff = (b.cache.oldestTs ?? 0) - (a.cache.oldestTs ?? 0);
+    const rootDiff = (b.eventBounds?.oldestTs ?? 0) - (a.eventBounds?.oldestTs ?? 0);
     if (rootDiff !== 0) return rootDiff;
     return a.threadRootId.localeCompare(b.threadRootId);
   });
@@ -183,7 +183,12 @@ function RecentlyResolvedRow({
       ? new Date(resolvedDisplayTs).toLocaleString(language)
       : undefined;
   const reopenLabel = t('threadActions.reopen');
-  const reopenDisabled = updating || !isConfirmedMatrixEventId(record.threadRootId);
+  const rootId = record.threadRootId;
+  const rootReady = useThreadRootReady(
+    room,
+    canToggle && isConfirmedMatrixEventId(rootId) ? rootId : undefined
+  );
+  const reopenDisabled = updating || !rootReady;
 
   return (
     <li className={css.PeekRow} data-recent-resolved-row={record.threadRootId}>
@@ -278,7 +283,6 @@ export function CompactRoomEmptyState({
       classifyCompactRoomEmptyState(threadRecordMap, filterState, now, tagSnapshots, ignoredCount),
     [threadRecordMap, filterState, now, tagSnapshots, ignoredCount]
   );
-
   const activateWithFocusRestore = (
     event: React.MouseEvent<HTMLButtonElement>,
     action: () => void

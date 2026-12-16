@@ -83,12 +83,12 @@ export const isComposerExpanded = ({
   busy,
 }: ComposerExpansionInputs): boolean => !phone || focused || pressing || !empty || busy;
 
-// Header controls share the surface, but shouldn't move it when a press gives them focus.
-const HEADER = '[data-composer-header]';
-const OPEN_MENU = `[aria-expanded="true"]:not(${HEADER} *)`;
+// Header controls and a floating queued upload should not move when a press gives them focus.
+const FIXED_CONTROLS = '[data-composer-header], [data-pending-submission="row"]';
+const OPEN_MENU = `[aria-expanded="true"]:not(:is(${FIXED_CONTROLS}) *)`;
 
 /**
- * Whether focus is in the composer (outside the header), or one of the editor controls has a
+ * Whether focus is in the composer (outside position-sensitive controls), or one of the editor controls has a
  * menu open (menus render in a portal), and whether a press that started in the composer has
  * yet to settle. Read from the document whenever focus moves in or out, and whenever the
  * composer's elements change: a focused control that is removed (a recording's discard button)
@@ -118,7 +118,7 @@ export const useComposerFocus = (
       const read = () => {
         const active = document.activeElement;
         setFocused(
-          (root.contains(active) && !active?.closest(HEADER)) ||
+          (root.contains(active) && !active?.closest(FIXED_CONTROLS)) ||
             root.querySelector(OPEN_MENU) !== null
         );
       };

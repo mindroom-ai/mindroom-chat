@@ -338,6 +338,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (value: string) => value,
+    i18n: { language: 'en' },
   }),
 }));
 
@@ -354,7 +355,6 @@ vi.mock('../../rich-text/CustomHtml.css', () => ({
 }));
 
 vi.mock('../RoomTimeline.css', () => ({
-  ExpandAllToggle: 'ExpandAllToggle',
   ForkDraftPrefixRow: 'ForkDraftPrefixRow',
   FloatingAction: 'FloatingAction',
   JumpToLatestButton: 'JumpToLatestButton',
@@ -362,6 +362,8 @@ vi.mock('../RoomTimeline.css', () => ({
   JumpToLatestLabel: 'JumpToLatestLabel',
   TimelineFloat: () => 'TimelineFloat',
   VirtualGeometry: 'VirtualGeometry',
+  ChronologicalRows: 'ChronologicalRows',
+  RoomDayDivider: 'RoomDayDivider',
 }));
 
 vi.mock('../TimelineMinimap.css', () => ({
@@ -488,20 +490,6 @@ vi.mock('../CollapsibleMessage', async () => {
   const ReactImport = await import('react');
 
   return {
-    CollapsibleMessageStateProvider: ({
-      children,
-      expandAllInit,
-      manualExpansionState,
-    }: {
-      children: React.ReactNode;
-      expandAllInit: boolean | undefined;
-      manualExpansionState: Map<string, boolean>;
-    }) =>
-      ReactImport.createElement(
-        'collapsible-message-state-provider',
-        { expandAllInit, manualExpansionState },
-        children
-      ),
     CollapsibleMessage: ({
       children,
       collapseMode = 'default',
@@ -604,7 +592,6 @@ vi.mock('../../event-store/threads/threadUtils', async (importOriginal) => ({
     threadId: string
   ) => !!threadId && mEvent.threadRootId === threadId && mEvent.getId() !== threadId,
   getEventPreviewContent: () => undefined,
-  getLatestRenderableVisibleThreadReplyEvent: () => undefined,
   getPreferredVisibleThreadReplyEvents: () => [],
   getVisibleThreadEventBodyPreviewText: () => undefined,
   getVisibleThreadMessageCount: () => 0,
@@ -1139,22 +1126,6 @@ describe('RoomTimeline collapsible wiring', () => {
     expect(findCollapsibleForEvent(renderer, '$historical').props.expansionKey).toBe('$historical');
   });
 
-  it('starts every timeline with long messages folded', async () => {
-    const { RoomTimeline } = await import('../RoomTimeline');
-    const room = makeRoom({ liveEvents: [makeEvent('$historical')] });
-    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-    let renderer!: ReactTestRenderer;
-
-    await act(async () => {
-      renderer = createTrackedRenderer(React.createElement(ControlledRoomTimeline, { room }));
-      await flushAsyncWork(2);
-    });
-
-    expect(
-      renderer.root.findByType('collapsible-message-state-provider' as never).props.expandAllInit
-    ).toBe(false);
-  });
-
   it("shows agent replies in full and folds people's long messages", async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const room = makeRoom({
@@ -1179,56 +1150,6 @@ describe('RoomTimeline collapsible wiring', () => {
     expect(findCollapseModeForEvent(renderer, '$person')).toBe('default');
     expect(findCollapseModeForEvent(renderer, '$agent')).toBe('always-expanded');
     expect(findCollapseModeForEvent(renderer, '$metadata-only')).toBe('default');
-  });
-
-  it('clears remembered per-message choices before applying an expand-all baseline', async () => {
-    const { RoomTimeline } = await import('../RoomTimeline');
-    const historicalEvent = makeEvent('$historical', {
-      content: {
-        body: 'Historical message',
-        msgtype: 'm.text',
-      },
-    });
-    const room = makeRoom({ liveEvents: [historicalEvent] });
-    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-    let renderer!: ReactTestRenderer;
-
-    await act(async () => {
-      renderer = createTrackedRenderer(
-        React.createElement(ControlledRoomTimeline, {
-          room,
-        })
-      );
-      await flushAsyncWork(2);
-    });
-
-    const provider = renderer.root.findByType('collapsible-message-state-provider' as never);
-    const manualExpansionState = provider.props.manualExpansionState as Map<string, boolean>;
-    manualExpansionState.set('$historical', true);
-    manualExpansionState.set('finished-work:$historical', false);
-    manualExpansionState.set('disclosure:!room:example.org:$historical:reasoning', true);
-    const expandAllButton = renderer.root.find(
-      (node) =>
-        node.type === 'button' &&
-        node.children.some(
-          (child) =>
-            typeof child === 'string' &&
-            (child === '[+all]' || child === 'Expand all' || child.endsWith('.all2'))
-        )
-    );
-
-    act(() => {
-      expandAllButton.props.onClick({ preventDefault: vi.fn() });
-    });
-
-    expect([...manualExpansionState.entries()]).toEqual([
-      ['disclosure:!room:example.org:$historical:reasoning', true],
-    ]);
-    const refreshedProvider = renderer.root.findByType(
-      'collapsible-message-state-provider' as never
-    );
-    expect(refreshedProvider.props.expandAllInit).toBe(true);
-    expect(refreshedProvider.props.manualExpansionState).toBe(manualExpansionState);
   });
 
   it('keeps the message fold for PDF and binary captions but moves it inside text file rows', async () => {

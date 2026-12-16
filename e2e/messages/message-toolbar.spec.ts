@@ -107,7 +107,6 @@ const toolbarGeometry = (row: Locator) =>
     const onScreen = [...buttons.map((b) => b.box), ...dividers].sort((a, b) => a.left - b.left);
     const first = onScreen[0]!;
     const last = onScreen[onScreen.length - 1]!;
-    const toggle = document.querySelector('[data-timeline-overlay=""] button');
     const sender = rowElement.querySelector('[data-message-sender-line]');
     const body = rowElement.querySelector('[data-message-fold]');
     return {
@@ -127,7 +126,6 @@ const toolbarGeometry = (row: Locator) =>
       buttons,
       dividerCount: dividers.length,
       row: box(rowElement.getBoundingClientRect()),
-      toggle: toggle ? box(toggle.getBoundingClientRect()) : undefined,
       sender: sender ? box(sender.getBoundingClientRect()) : undefined,
       body: body ? box(body.getBoundingClientRect()) : undefined,
     };
@@ -208,9 +206,9 @@ const expectPaneWideHover = async (page: Page, text: Locator, view: string) => {
   }
 };
 
-/** A close crop of the toolbar, a `[+all]` toggle above it and, with `above`, its tooltip. */
-const cropAround = ({ pill, toggle }: Geometry, above = 0) => {
-  const top = Math.min(pill.top, toggle?.top ?? pill.top) - 16 - above;
+/** A close crop of the toolbar and, with `above`, its tooltip. */
+const cropAround = ({ pill }: Geometry, above = 0) => {
+  const top = pill.top - 16 - above;
   const left = pill.left - 140;
   return { x: left, y: top, width: pill.right + 24 - left, height: pill.bottom + 28 - top };
 };
@@ -336,7 +334,6 @@ test.describe('message hover toolbar', () => {
     await expect(firstRow.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
     const underBanner = await toolbarGeometry(firstRow);
     expectBalanced(underBanner);
-    expect(underBanner.toggle).toBeUndefined();
     expect(underBanner.sender).toBeDefined();
     expect(underBanner.row.top - underBanner.pill.top).toBeCloseTo(10, 1);
     expect(underBanner.pill.right).toBeCloseTo(underBanner.row.right - ROW_INSET_END, 1);
@@ -406,7 +403,7 @@ test.describe('message hover toolbar', () => {
     }
   });
 
-  test('Escape returns focus to More Options before Tab continues', async ({ page }) => {
+  test('Escape and Cancel Delete refocus More Options before Tab', async ({ page }) => {
     test.setTimeout(300_000);
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
@@ -436,6 +433,23 @@ test.describe('message hover toolbar', () => {
     await page.keyboard.press('Escape');
     await expect(items).toHaveCount(0);
     await expect(more).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(link).toBeFocused();
+
+    await page.keyboard.press('Shift+Tab');
+    await expect(more).toBeFocused();
+    const original = await more.elementHandle();
+    await page.keyboard.press('Enter');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Delete message' });
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect
+      .poll(() => original.evaluate((button) => button === document.activeElement))
+      .toBe(true);
     await page.keyboard.press('Tab');
     await expect(link).toBeFocused();
   });

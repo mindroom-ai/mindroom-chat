@@ -26,7 +26,7 @@ import { AttachmentSendFiles } from './AttachmentSendFiles';
 import type { TimelineMessageData } from './types';
 import * as css from './attachmentSendContent.css';
 
-/** Only consecutive images share a grid. Files always stay in slot order. */
+/** The caption and attachment blocks of an existing complete send, in slot order. */
 export const renderAttachmentSendContent = ({
   group,
   room,
@@ -72,7 +72,7 @@ export const renderAttachmentSendContent = ({
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
     const edited = !!edit || !!event.replacingEvent();
     const Content = event === group.caption ? CaptionContent : RenderMessageContent;
-    const body = (hydrateLongText: boolean, albumMore?: number) => (
+    const body = (hydrateLongText: boolean, albumMore?: number, withinFileGroup?: boolean) => (
       <Content
         {...template}
         eventId={id}
@@ -85,6 +85,7 @@ export const renderAttachmentSendContent = ({
         edited={edited}
         attachmentEdit={edit}
         albumMore={albumMore}
+        withinFileGroup={withinFileGroup}
         pendingSend={PENDING_SEND_STATUSES.has(sendState.status)}
         failedSend={sendState.status === EventStatus.NOT_SENT}
         hydrateLongText={hydrateLongText}
@@ -116,11 +117,7 @@ export const renderAttachmentSendContent = ({
   const captionBody = () => {
     if (!caption) return null;
     const { event, id, content, edit, body } = caption;
-    if (editDraft) {
-      return (
-        <MessageEditor room={room} mEvent={event} onDone={editDraft.onDone} draft={editDraft} />
-      );
-    }
+    if (editDraft) return <MessageEditor room={room} mEvent={event} draft={editDraft} />;
     if (pastes) return body(true);
     const mode = getCollapsibleMessageMode(id, content, liveExpansionIds, isAgentReply);
     return (

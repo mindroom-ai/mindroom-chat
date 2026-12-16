@@ -6,6 +6,7 @@ import { MAudio, MFile, MImage, MVideo } from './MsgTypeRenderers';
 import { MAX_HEIC_BYTES } from './imageOriginal';
 import { FileContent } from './FileContent';
 import { FileDownloadButton } from './FileHeader';
+import { FileCard, FileIdentity } from './FileRow.css';
 
 vi.mock('./FallbackContent', () => ({
   MessageBadEncryptedContent: () => null,
@@ -22,15 +23,6 @@ vi.mock('./BrokenContent', () => ({
 vi.mock('./VoiceAudioContent', () => ({
   VoiceAudioContent: ({ filename }: { filename: string }) =>
     React.createElement('div', null, filename),
-}));
-
-vi.mock('./FileRow.css', () => ({
-  FileCard: 'FileCard',
-  FileRow: 'FileRow',
-  FileIdentity: 'FileIdentity',
-  FileTile: 'FileTile',
-  FileInfo: 'FileInfo',
-  FileName: 'FileName',
 }));
 
 vi.mock('../../ui/glass/GlassPrimitives', () => ({ Modal: () => null }));
@@ -111,8 +103,8 @@ describe('MFile', () => {
     const text = JSON.stringify(renderer.toJSON());
     expect(text).toContain('release-notes.txt');
     expect(text).toContain('Text file · 2.4 KB');
-    expect(text).toContain('"TXT"');
-    const identity = renderer.root.findByProps({ className: 'FileIdentity' });
+    expect(text).toContain('"data-file-kind":"document"');
+    const identity = renderer.root.findByProps({ className: FileIdentity });
     expect(identity.findAllByType('button')).toHaveLength(0);
     expect(
       renderer.root.findAllByType('button').map((button) => button.props['aria-label'])
@@ -120,11 +112,45 @@ describe('MFile', () => {
     renderer.unmount();
   });
 
+  it('keeps the full searchable name while giving the compound suffix its own space', () => {
+    const body = 'ridgeline-survey-with-a-very-long-name.json.zip';
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        React.createElement(MFile, {
+          content: { msgtype: MsgType.File, body, url: 'mxc://example.org/export' },
+          withinFileGroup: true,
+          renderFileContent: (_, renderRow) => renderRow(null),
+        })
+      );
+    });
+    const name = renderer.root.find(
+      (node) => node.props['data-find-searchable'] === 'body' && node.type === 'bdi'
+    );
+    expect(renderer.root.findAllByProps({ className: FileCard })).toHaveLength(0);
+    expect(name.props.title).toBe(body);
+    expect(name.findAllByType('span').map((part) => part.children.join(''))).toEqual([
+      'ridgeline-survey-with-a-very-long-name',
+      '.json.zip',
+    ]);
+    act(() => renderer.unmount());
+  });
+
   it.each([
-    ['quarterly-report.htm', 'application/octet-stream', 'HTML document'],
-    ['guide.md', 'text/html', 'Text file'],
-    ['quarterly-report.html', 'application/pdf', 'PDF document'],
-  ])('labels %s (%s) as %s', (body, mimetype, label) => {
+    ['quarterly-report.htm', 'application/octet-stream', 'generic', 'HTML document'],
+    ['guide.md', 'text/html', 'document', 'Text file'],
+    ['quarterly-report.pdf', 'application/pdf', 'pdf', 'PDF document'],
+    ['quarterly-report.html', 'application/pdf', 'pdf', 'File'],
+    ['report.pdf', 'application/zip', 'archive', 'File'],
+    ['report.rar', 'application/zip', 'archive', 'File'],
+    ['report.ZIP', 'Application/ZIP; charset=binary', 'archive', 'ZIP'],
+    [
+      'report.xlsx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'sheet',
+      'XLSX',
+    ],
+  ])('keeps the %s type label consistent with %s', (body, mimetype, kind, label) => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(
@@ -133,13 +159,18 @@ describe('MFile', () => {
             msgtype: MsgType.File,
             body,
             url: 'mxc://example.org/report',
-            info: { mimetype },
+            info: { mimetype, size: 2400 },
           },
-          renderFileContent: (_, renderRow) => renderRow(null),
+          renderFileContent: ({ mimeType }, renderRow) => {
+            expect(mimeType).toBe(mimetype);
+            return renderRow(null);
+          },
         })
       );
     });
-    expect(JSON.stringify(renderer.toJSON())).toContain(`"${label}"`);
+    const row = JSON.stringify(renderer.toJSON());
+    expect(row).toContain(`"data-file-kind":"${kind}"`);
+    expect(row).toContain(`"${label} · 2.4 KB"`);
     act(() => renderer.unmount());
   });
 
@@ -163,7 +194,7 @@ describe('MFile', () => {
         })
       );
     });
-    const name = renderer.root.findByProps({ className: 'FileName' });
+    const name = renderer.root.findByType('bdi');
     expect(name.props.title).toBe('invoice<U+202E>fdp.exe');
     expect(JSON.stringify(renderer.toJSON())).toContain('invoice<U+202E>fdp.exe');
     expect(JSON.stringify(renderer.toJSON())).not.toMatch(/\u202e/);

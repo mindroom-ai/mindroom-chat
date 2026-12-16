@@ -43,7 +43,6 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
     lastActivityTs: 300,
     threadRecord: {
       status: { replyCount: 4 },
-      cache: { tailLoaded: false, relationSnapshotComplete: false },
       presentation: {
         latestReplyPreviewText: 'Use the wooden planter',
         lastSenderDisplayName: 'Garden Writer',

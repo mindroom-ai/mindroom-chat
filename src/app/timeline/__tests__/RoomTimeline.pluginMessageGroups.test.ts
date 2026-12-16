@@ -343,15 +343,15 @@ it('keeps the anchor chrome and reveals a previously absorbed tail on a permalin
 });
 
 it.each([
-  { variant: 'human replies', sender: '@person:example.org', liveEventIds: ['$head', '$tail'] },
-  { variant: 'agent replies', sender: agent, liveEventIds: [] },
+  { variant: 'human replies', sender: '@person:example.org', liveGroups: [['$head', '$tail']] },
+  { variant: 'agent replies', sender: agent, liveGroups: [] },
   {
     variant: 'human replies in a fork prefix',
     sender: '@person:example.org',
     forkAt: '$fork-point',
-    liveEventIds: [],
+    liveGroups: [],
   },
-])('checks controls for grouped $variant', async ({ sender, forkAt, liveEventIds }) => {
+])('checks controls for grouped $variant', async ({ sender, forkAt, liveGroups }) => {
   const Message = await getMessage();
   const { Message: RealMessage } = await importRealMessage();
   const { MidTurnLiveChip } = await import('../../messages/agent-run/MidTurnLiveChip');
@@ -376,8 +376,8 @@ it.each([
   });
   try {
     expect(
-      rowView.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
-    ).toEqual(liveEventIds);
+      rowView.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventIds as string[])
+    ).toEqual(liveGroups);
     const anchorRow = rowView.root.find(
       (node) => node.type === 'div' && node.props['data-message-id'] === '$head'
     );
@@ -520,8 +520,8 @@ it('does not group in latest-first room order', async () => {
 it('does not hide a window-edge row under an anchor outside the room window', async () => {
   const filler = (length: number, prefix: string) =>
     Array.from({ length }, (_, index) => makeEvent(`$${prefix}-${index}`));
-  // The classic view keeps the newest 200 loaded rows, plus its leading tile.
-  roomTimelineVirtualizerState.virtualIndexes = [1, 2];
+  // The classic view keeps the newest 200 loaded rows, without a leading tile mid-history.
+  roomTimelineVirtualizerState.virtualIndexes = [0, 1];
   await mount([...filler(98, 'before'), row('$outside'), row('$edge'), ...filler(199, 'after')]);
   expect(groups()).toEqual([]);
   expect(drawn()).toEqual(['$edge', '$after-0']);

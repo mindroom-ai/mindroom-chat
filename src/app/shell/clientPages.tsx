@@ -35,6 +35,7 @@ export { HomeSearchPage, SpaceSearchPage } from '../search/MessageSearchPage';
 export { PageMain } from '../ui/page/Page';
 export { ConnectionsRoute } from '../connections/ConnectionsRoute';
 import { AllThreadsView } from '../threads/all/AllThreadsView';
+import { SecondThreadOverviewHost } from '../room/SecondThreadOverviewHost';
 import { ALL_THREADS_SCOPE } from '../threads/all/roomCatalog';
 
 export { WelcomePage } from './WelcomePage';
@@ -46,7 +47,7 @@ export { SpaceRouteProvider } from '../sidebar/space/Space';
 export { Lobby } from '../spaces/lobby/Lobby';
 export { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 export { Canvases } from '../canvas/page/Canvases';
-export { UsagePage } from '../usage/UsagePage';
+export { AccountUsagePage as UsagePage } from '../computer/AccountUsagePage';
 export { AgentAuditPage } from '../agent-audit/AgentAuditPage';
 export { FeaturedRooms } from '../rooms/explore/Featured';
 export { PublicRooms } from '../rooms/explore/Server';
@@ -58,7 +59,11 @@ export { PluginPageRoute } from '../plugins/PluginPageRoute';
 export { InvitePage } from '../invites/InvitePage';
 
 export function AllThreadsPage() {
-  return <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+  return (
+    <SecondThreadOverviewHost scope={ALL_THREADS_SCOPE}>
+      <AllThreadsView scope={ALL_THREADS_SCOPE} />
+    </SecondThreadOverviewHost>
+  );
 }
 
 /**

@@ -1,6 +1,7 @@
 import { crc32, deflateSync } from 'node:zlib';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { buildLoginPath } from '../env';
+import { messageRow } from '../helpers/agentStack';
 import { activeAccountButton } from '../helpers/auth';
 import { joinRoom, matrixFetch } from '../helpers/matrix';
 import { WEBKIT_EXECUTABLE, launchWebKit } from '../helpers/webkit';
@@ -126,15 +127,16 @@ const seed = async () => {
     eventIds.push(eventId);
   }
   await sendImage(member, roomId);
+  const ownMessageId = eventIds[0]!;
   // A pinned message, so the header shows its Pinned Messages button.
   await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/state/m.room.pinned_events`, {
     method: 'PUT',
     accessToken: viewer.accessToken,
-    body: JSON.stringify({ pinned: eventIds.slice(0, 1) }),
+    body: JSON.stringify({ pinned: [ownMessageId] }),
   });
   const others = Array.from({ length: 25 }, (_, index) => `Working group ${index + 1}`);
   await Promise.all(others.map((name) => createRoom(viewer, name)));
-  return { viewer, roomId };
+  return { viewer, roomId, ownMessageId };
 };
 
 const signIn = async (page: Page, viewer: Account) => {
@@ -157,7 +159,7 @@ type Case = {
   from: 'room' | 'home';
   screens: Screen[];
   /** Opens the dialog; returns the control focus belongs on after it closes. */
-  open: (page: Page, screen: Screen) => Promise<Locator>;
+  open: (page: Page, screen: Screen, ownMessageId: string) => Promise<Locator>;
 };
 
 // The header's; a message's own More Options shows only while it is hovered.
@@ -225,12 +227,27 @@ const CASES: Case[] = [
     open: fromRoomMenu('Show Members'),
   },
   {
-    name: 'member profile',
+    name: 'member profile from the timeline sender',
     from: 'room',
     screens: ['desktop'],
     open: async (page, screen) => {
-      // The members list's entry; the timeline names the same person first.
-      const opener = page.locator('button[data-user-id]').filter({ hasText: 'Sam Taylor' }).last();
+      const opener = page
+        .locator('[data-message-sender-line]')
+        .getByRole('button', { name: 'Sam Taylor', exact: true });
+      await press(opener, screen);
+      return opener;
+    },
+  },
+  {
+    name: 'member profile from the members drawer',
+    from: 'room',
+    screens: ['desktop'],
+    open: async (page, screen) => {
+      const show = page.getByRole('button', { name: 'Show Members', exact: true });
+      if (await show.isVisible()) await press(show, screen);
+      const opener = page
+        .getByTestId('resizable-members-panel')
+        .getByRole('button', { name: 'Sam Taylor', exact: true });
       await press(opener, screen);
       return opener;
     },
@@ -239,9 +256,10 @@ const CASES: Case[] = [
     name: 'Delete message',
     from: 'room',
     screens: ['desktop'],
-    open: async (page, screen) => {
-      await page.getByText(OWN_MESSAGE).hover();
-      const options = page.getByRole('button', { name: 'More Options', exact: true }).last();
+    open: async (page, screen, ownMessageId) => {
+      const row = messageRow(page, ownMessageId);
+      await row.getByText(OWN_MESSAGE).hover();
+      const options = row.getByRole('button', { name: 'More Options', exact: true });
       await press(options, screen);
       await press(page.getByRole('menuitem', { name: 'Delete', exact: true }), screen);
       return options;
@@ -329,7 +347,13 @@ const focusState = (page: Page) =>
     };
   });
 
-const walk = async (page: Page, testCase: Case, screen: Screen, engine: string, roomId: string) => {
+const walk = async (
+  page: Page,
+  testCase: Case,
+  screen: Screen,
+  engine: string,
+  { roomId, ownMessageId }: { roomId: string; ownMessageId: string }
+) => {
   const start = testCase.from === 'room' ? `/home/${encodeURIComponent(roomId)}/` : '/home/';
   await page.goto(start);
   if (testCase.from === 'room') {
@@ -338,7 +362,7 @@ const walk = async (page: Page, testCase: Case, screen: Screen, engine: string, 
     await expect(page.locator('[data-home-room-action="add"]')).toBeVisible({ timeout: 30_000 });
   }
   const label = `${testCase.name} (${screen}, ${engine})`;
-  const opener = await testCase.open(page, screen);
+  const opener = await testCase.open(page, screen, ownMessageId);
 
   await expect
     .poll(async () => (await focusState(page)).open, { message: `${label}: opens`, timeout: POLL })
@@ -376,12 +400,55 @@ const walk = async (page: Page, testCase: Case, screen: Screen, engine: string, 
     .toBe(true);
 };
 
+const checkTabletMemberProfile = async (page: Page, roomId: string) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const show = page.getByRole('button', { name: 'Show Members', exact: true });
+  await show.focus();
+  await page.keyboard.press('Enter');
+
+  // At tablet width the members panel is itself a trapped dialog over the room.
+  const drawer = page.getByRole('dialog', { name: 'Members', exact: true });
+  await expect(drawer.getByTestId('resizable-members-panel')).toBeVisible();
+  const focusInDrawer = () =>
+    drawer.evaluate((element) => element.contains(document.activeElement));
+  await expect.poll(focusInDrawer).toBe(true);
+  const opener = drawer.getByRole('button', { name: 'Sam Taylor', exact: true });
+  const profile = page.getByRole('dialog', { name: /^@dfocus_member_/ });
+  const openProfile = async () => {
+    await page.keyboard.press('Enter');
+    await expect(profile).toBeVisible();
+    await expect
+      .poll(() => profile.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
+  };
+
+  await opener.focus();
+  await openProfile();
+  await page.keyboard.press('Escape');
+  await expect(profile).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(opener).toBeFocused();
+
+  await openProfile();
+  // A backdrop click dismisses the profile and leaves focus under the still-open drawer trap.
+  const backdrop = page.locator('[data-popout]').filter({ has: profile });
+  await backdrop.click({ position: { x: 20, y: 20 } });
+  await expect(profile).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect.poll(focusInDrawer).toBe(true);
+
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(show).toBeFocused();
+};
+
 test.beforeAll(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
 const runAll = async (browser: Browser, baseURL: string | undefined, engine: string) => {
-  const { viewer, roomId } = await seed();
+  const seeded = await seed();
   const failures: string[] = [];
   for (const screen of ['desktop', 'phone'] as const) {
     const context = await browser.newContext({
@@ -390,11 +457,11 @@ const runAll = async (browser: Browser, baseURL: string | undefined, engine: str
     });
     try {
       const page = await context.newPage();
-      await signIn(page, viewer);
+      await signIn(page, seeded.viewer);
       page.setDefaultTimeout(10_000);
       for (const testCase of CASES.filter((item) => item.screens.includes(screen))) {
         try {
-          await walk(page, testCase, screen, engine, roomId);
+          await walk(page, testCase, screen, engine, seeded);
         } catch (error) {
           const reason = String(error).split('\n').slice(0, 2).join(' ');
           failures.push(`${testCase.name} (${screen}, ${engine}): ${reason}`);
@@ -403,6 +470,14 @@ const runAll = async (browser: Browser, baseURL: string | undefined, engine: str
               path: test.info().outputPath(`${engine}-${screen}-${testCase.name}.png`),
             })
             .catch(() => undefined);
+        }
+      }
+      if (screen === 'desktop') {
+        const label = `member profile in the tablet drawer (${engine})`;
+        try {
+          await test.step(label, () => checkTabletMemberProfile(page, seeded.roomId));
+        } catch (error) {
+          failures.push(`${label}: ${String(error)}`);
         }
       }
     } finally {

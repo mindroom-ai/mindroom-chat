@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "Gekoppelde threads",
+    "count": "Gekoppelde threads ({{count}})",
+    "choose": "Een thread koppelen…",
+    "link": "Thread koppelen",
+    "unlink": "Thread ontkoppelen",
+    "untitled": "Thread zonder titel",
+    "paste": "Of plak een threadlink",
+    "invalid": "Kies een andere thread in een ruimte die je kunt gebruiken.",
+    "failed": "De actie kon niet worden voltooid. Probeer het opnieuw."
+  },
+  "options": {
+    "themeName": {
+      "custom": "Aangepast"
+    }
+  },
   "threadFilter": {
     "layout": "Threadindeling",
     "list": "Lijst",
@@ -229,7 +245,8 @@
       "close": "Sluiten",
       "previous": "Vorige afbeelding",
       "next": "Volgende afbeelding",
-      "wheelZoomHint": "{{key}} + scrollen om te zoomen"
+      "controls": "Afbeeldingsbediening",
+      "fit": "Afbeelding passend maken"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} is uitgenodigd.",
@@ -338,7 +355,12 @@
     "leaveRoomPrompt": {
       "close": "Sluiten",
       "forget": "Deze kamer vergeten",
-      "forgetDescription": "Verwijdert hem ook uit je account, inclusief de geschiedenis. Je kunt later opnieuw deelnemen als de kamer dat toestaat."
+      "forgetDescription": "Verwijder deze kamer en haar geschiedenis uit je account. Berichten voor anderen blijven staan.",
+      "personalDescription": "Alleen jouw account verlaat deze kamer. Andere leden blijven in de kamer.",
+      "listingRemains": "Als de kamer onder een andere kamer staat, blijft die vermelding bestaan.",
+      "leaveAndForget": "Verlaten en vergeten",
+      "partialFailure": "Je hebt de kamer verlaten, maar ze kon niet worden vergeten.",
+      "retryForget": "Opnieuw proberen te vergeten"
     },
     "memberFilters": {
       "label": "Leden weergeven"
@@ -353,7 +375,11 @@
     },
     "roomCard": {
       "forget": "Kamer vergeten",
-      "banned": "Je bent verbannen uit deze kamer."
+      "banned": "Je bent verbannen uit deze kamer.",
+      "unavailableTitle": "Kamer niet beschikbaar",
+      "unavailableDescription": "De kamer is mogelijk privé, bestaat niet meer of de informatie kon niet worden geladen. Je kunt het opnieuw proberen of teruggaan.",
+      "unnamedRoom": "Kamer",
+      "forgetFailed": "Deze kamer kon niet worden vergeten. Je kunt het opnieuw proberen."
     },
     "userRoomProfile": {
       "editProfile": "Profiel bewerken"
@@ -603,6 +629,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Werkruimtethema",
+        "conversations": "Gesprekken",
+        "applyThemeToConversations": "Thema toepassen op gesprekken",
+        "applyThemeDescription": "Gebruik de kleuren van de werkruimte in de hele app, ook in gesprekken.",
+        "conversationAppearance": "Weergave van gesprekken"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Persoonlijk pakket",
@@ -631,6 +664,7 @@
       },
       "sidebar": {
         "title": "Zijbalk",
+        "tabUnavailable": "Momenteel niet beschikbaar.",
         "navigation": "Navigatie",
         "direct": "Directe berichten in de zijbalk tonen",
         "directDescription": "Directe berichten in een eigen tab in de zijbalk. Verborgen open je ze vanuit Home of via het ⋮-menu in Home.",
@@ -1050,7 +1084,10 @@
       "newSubRoom": "Nieuwe subkamer",
       "description": "Leden van {{name}} kunnen erin, en de agents in {{name}} komen er vanzelf bij.",
       "noPermission": "Je kunt de kamers onder {{name}} niet wijzigen",
-      "takeOff": "Verwijderen uit {{name}}"
+      "takeOff": "Verwijderen uit {{name}}",
+      "removeDescription": "Hiermee verdwijnt de vermelding voor iedereen. De kamer wordt niet verwijderd en mensen blijven erin. Agents die automatisch zijn toegetreden, kunnen de kamer verlaten.",
+      "removeFailed": "De vermelding kon niet worden verwijderd. Je kunt het opnieuw proberen.",
+      "removeListing": "Verwijderen"
     },
     "quickCapture": {
       "title": "Snelle invoer",
@@ -1833,6 +1870,16 @@
       "messageReactionActions": {
         "reactionFailed": "Je reactie kon niet worden gewijzigd. Probeer het opnieuw."
       },
+      "historicalActivity": "Historische activiteit",
+      "pinHistory": {
+        "pinnedBy": "{{name}} heeft een bericht vastgemaakt",
+        "pinned": "Een bericht is vastgemaakt",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Bericht van {{author}}",
+        "loading": "Bericht laden…",
+        "unavailable": "Bericht niet beschikbaar",
+        "pinListUpdated": "Vastgemaakte berichten bijgewerkt"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Naar bericht van {{name}} springen"
       },
@@ -2044,6 +2091,7 @@
         "profileChanges_other": "{{count}} profielwijzigingen"
       },
       "questionCard": {
+        "recommended": "Aanbevolen",
         "title": "Vraag",
         "waiting": "Wacht op jou",
         "answered": "Beantwoord",
@@ -2224,6 +2272,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Compacte weergave",
+        "useRoomDefault": "Standaardweergave van de kamer gebruiken",
         "threadFiltersActive": "Threadfilters (actief)",
         "mindroomSettings": "MindRoom-instellingen"
       },
@@ -2248,8 +2297,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> heeft het onderwerp verwijderd"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Alle lange berichten uitklappen",
-        "collapseAllLong": "Alle lange berichten inklappen",
         "showFullMessage": "Volledig bericht tonen"
       },
       "compactRoomEmptyState": {
@@ -2297,6 +2344,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Hervat",
+      "jobAge": "Taakleeftijd",
+      "turnElapsed": "Deze beurt",
+      "previousModel": "Eerder gezien model: {{model}}",
+      "requestedModel": "Oorspronkelijk aangevraagd model: {{model}}",
       "serviceRunning": "Dienst actief",
       "serviceRunningFor": "Dienst actief: {{tool}}",
       "serviceCount_one": "{{count}} dienst",
@@ -2558,6 +2610,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Kamermodel gebruiken",
+        "currentChoiceUnknown": "Het huidige model van deze thread is nog niet bekend.",
         "effort": "Inspanning",
         "effortFor": "Inspanning voor {{model}}",
         "effortLevel": "Inspanning: {{level}}",
@@ -2619,6 +2673,33 @@
         "kept": "Je concept is gebleven zoals het was. Kopieer het verzoek om het zelf toe te voegen.",
         "copied": "Verzoek gekopieerd. Plak het in je concept."
       }
+    },
+    "personalCodex": {
+      "title": "Mijn Codex-accounts",
+      "organizationUsage": "Organisatiegebruik",
+      "description": "MindRoom-activiteit die aan elke verbinding is gekoppeld, over de afgelopen zeven dagen. Schattingen op basis van API-tarieven zijn geen facturen. Quotummetingen worden bijgewerkt bij gebruik van Codex en kunnen andere apps omvatten.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Mijn Codex-accounts vernieuwen",
+      "loading": "Je Codex-accounts worden gecontroleerd…",
+      "pending": "Het activiteitenoverzicht wordt nog samengesteld. Het quotum kan eerder verschijnen. Je kunt opnieuw vernieuwen.",
+      "unavailable": "Het persoonlijke overzicht is niet beschikbaar op deze server.",
+      "empty": "Er zijn geen persoonlijke Codex-verbindingen gemeld.",
+      "defaultConnection": "Standaardverbinding",
+      "notReported": "Niet gemeld",
+      "apiEstimate": "API-schatting: {{cost}}",
+      "partial": "Gedeeltelijke gegevens",
+      "asOf": "Activiteit per {{time}} UTC",
+      "observed": "Quotum gemeten op {{time}} UTC",
+      "expired": "Een quotumperiode is verlopen. Er wordt gewacht op een nieuwe meting.",
+      "details": "Details over activiteit en quotum",
+      "daily": "Dagelijkse activiteit (UTC)",
+      "history": "Quotummetingen (UTC)",
+      "primary": "Primaire periode",
+      "secondary": "Secundaire periode",
+      "used": "{{percent}} gebruikt",
+      "pace": "In het recente tempo kan bij de reset ongeveer {{percent}} gebruikt zijn.",
+      "paceExhausted": "In het recente tempo kan het quotum vóór de reset opraken."
     },
     "usage": {
       "title": "Verbruik & limieten",
@@ -2758,6 +2839,7 @@
       "settingDescription": "Houd Verzenden ingedrukt om per bericht te kiezen."
     },
     "replyInThread": "Antwoorden in thread…",
+    "newThread": "Nieuwe thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
     "newThreadWith": "Nieuwe thread met {{name}}…",
     "aiEdit": {
@@ -2898,6 +2980,7 @@
   "shortcuts": {
     "help": {
       "title": "Sneltoetsen",
+      "search": "Sneltoetsen zoeken",
       "close": "Sluiten",
       "hintsSwitch": "Sneltoetshints tonen bij ingedrukt houden van {{key}}"
     },
@@ -2938,6 +3021,7 @@
       "nextThread": "Volgende thread selecteren",
       "openThread": "Naar de threads, daarna de geselecteerde openen",
       "openThreadBeside": "De geselecteerde thread in een tweede kolom openen",
+      "answerRecommendedQuestion": "Het aanbevolen antwoord kiezen",
       "leaveThread": "Open thread verlaten, daarna de threads",
       "resolveThread": "Open of geselecteerde thread oplossen of heropenen",
       "undoResolve": "Oplossen van de thread ongedaan maken",
@@ -2983,6 +3067,10 @@
     "close": "Thread sluiten",
     "resizeSecond": "Breedte van de tweede thread wijzigen",
     "second": "Tweede thread",
+    "keepOnSide": "Aan de zijkant houden",
+    "swapSides": "Van kant wisselen",
+    "expandSide": "Uitvouwen",
+    "restoreSide": "Discussie aan de zijkant openen: {{name}}",
     "dropSecond": "Loslaten om in tweede kolom te openen",
     "newUnknown": "Nieuw",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3371,7 +3459,6 @@
     "collapseColumn": "{{section}} inklappen ({{count}})",
     "expandColumn": "{{section}} uitklappen ({{count}})",
     "foldColumn": "Inklappen",
-    "showMoreInColumn": "Nog {{count}} tonen",
     "live": {
       "title": "Actieve threads",
       "resize": "Grootte van actieve threads aanpassen",

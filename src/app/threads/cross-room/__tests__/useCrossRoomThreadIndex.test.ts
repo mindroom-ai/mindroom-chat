@@ -3,15 +3,34 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mocked } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+  type Mocked,
+} from 'vitest';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import { RoomEvent, RoomStateEvent, MatrixEvent as StateMatrixEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  RoomEvent,
+  Room as SdkRoom,
+  RoomStateEvent,
+  MatrixEvent as StateMatrixEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import slot from '../../../matrix/protocol/__fixtures__/schedule-slot.json';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../../matrix/protocol/scheduledTaskContract';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
+import { markClientClosed, onClientClose } from '../../../matrix/client/closeClient';
+import { keepUnthreadedReceiptEvents } from '../../../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../../../matrix/threadReceiptTargets';
 import * as cacheDb from '../../../event-store/cache/db';
 import * as eventRepository from '../../../event-store/cache/eventRepository';
 import * as historyStack from '../../../routes/historyStack';
@@ -40,6 +59,14 @@ import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
 import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
 import { isCrossRoomThreadEntryEligible } from '../crossRoomThreadOrder';
 import { threadBoardColumn } from '../../board/threadBoardColumns';
+import {
+  PowerLevelsContextProvider,
+  getPowersLevelFromMatrixEvent,
+} from '../../../matrix/hooks/usePowerLevels';
+import { deferred } from '../../open/test-utils/deferred';
+import { writeThreadTag } from '../../tags/useMutateThreadTags';
+import { useRoomThreadResolutionMap } from '../../tags/useRoomThreadTags';
+import { useThreadTags } from '../../tags/useThreadTags';
 
 const { matrixClientMock, activeSessionMock } = vi.hoisted(() => ({
   matrixClientMock: vi.fn(),
@@ -48,6 +75,10 @@ const { matrixClientMock, activeSessionMock } = vi.hoisted(() => ({
 
 vi.mock('../../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: matrixClientMock,
+}));
+
+vi.mock('../../../i18n/i18n', async () => ({
+  default: (await import('i18next')).default,
 }));
 
 vi.mock('../../../matrix/session/useSessionStore', () => ({
@@ -644,73 +675,299 @@ describe('useCrossRoomThreadIndex', () => {
     renderer.unmount();
   });
 
-  it('publishes pending tags optimistically and settles only the tag echoed by the server', async () => {
+  it.each(['ACK', 'rejection', 'expiry'])(
+    'does not enqueue a same-ID replacement for a late tag %s',
+    async (completion) => {
+      const { room: outgoing, root } = makeRoom();
+      const { room: incoming } = makeRoom();
+      Object.defineProperty(root, 'isThreadRoot', { value: true });
+      const { roomId } = outgoing;
+      const userId = '@me:example.org';
+      const sdk = createClient({ baseUrl: 'https://example.org', userId });
+      const sdkRoom = new SdkRoom(roomId, sdk, userId, { timelineSupport: true });
+      const replacement = new SdkRoom(roomId, sdk, userId, { timelineSupport: true });
+      outgoing.getLiveTimeline.mockImplementation(() => sdkRoom.getLiveTimeline());
+      incoming.getLiveTimeline.mockImplementation(() => replacement.getLiveTimeline());
+      outgoing.getUnfilteredTimelineSet.mockImplementation(() =>
+        sdkRoom.getUnfilteredTimelineSet()
+      );
+      const put = deferred<{ event_id: string }>();
+      const alice = {
+        ...makeClient(outgoing),
+        getSafeUserId: () => userId,
+        sendStateEvent: vi.fn().mockReturnValue(put.promise),
+      };
+      matrixClientMock.mockReturnValue(alice);
+      const store = createStore();
+      store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+      const view = React.createElement(Provider, { store }, React.createElement(HookProbe));
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(view);
+      });
+      onTestFinished(() => {
+        act(() => renderer.unmount());
+      });
+      const advance = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      await advance(200);
+      const resolved = () =>
+        store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, '$root'))
+          ?.isResolved;
+      let reopening!: Promise<void>;
+      act(() => {
+        reopening = writeThreadTag(
+          alice as unknown as MatrixClient,
+          outgoing,
+          '$root',
+          RESOLVED_TAG,
+          false
+        );
+      });
+      await advance(200);
+
+      await act(async () => {
+        if (completion === 'expiry') {
+          // Refreshing the joined room list can replace its SDK object without changing the ID.
+          alice.getRoom.mockReturnValue(incoming);
+          store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+        } else {
+          matrixClientMock.mockReturnValue(makeClient(incoming));
+          activeSessionMock.mockReturnValue({ sessionId: 'other-session', userId });
+          renderer.update(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+        }
+      });
+      await advance(200);
+      expect(outgoing.removeListener).toHaveBeenCalledWith(
+        RoomEvent.Timeline,
+        expect.any(Function)
+      );
+      expect(incoming.on).toHaveBeenCalledWith(RoomEvent.Timeline, expect.any(Function));
+      expect(resolved()).toBe(false);
+      incoming.getThread.mockClear();
+      if (completion === 'rejection') {
+        put.reject(new Error('old PUT failed'));
+        await expect(reopening).rejects.toThrow('old PUT failed');
+      } else {
+        if (completion === 'ACK') {
+          sdkRoom.currentState.setStateEvents([
+            new StateMatrixEvent({
+              type: MINDROOM_THREAD_TAGS_EVENT,
+              state_key: buildPerTagStateKey('$root', RESOLVED_TAG),
+              room_id: roomId,
+              event_id: '$old-reopen',
+              sender: userId,
+              content: {},
+            }),
+          ]);
+        }
+        put.resolve({ event_id: '$old-reopen' });
+        await reopening;
+        if (completion === 'expiry') await advance(15_000);
+      }
+      await advance(200);
+      expect(hasPendingThreadTags(outgoing, '$root')).toBe(false);
+      expect(incoming.getThread).not.toHaveBeenCalled();
+      expect(resolved()).toBe(false);
+
+      act(() =>
+        setPendingThreadTag(incoming, '$root', RESOLVED_TAG, {
+          set_by: userId,
+          set_at: '2026-09-21T00:00:00Z',
+        })
+      );
+      await advance(200);
+      expect(resolved()).toBe(true);
+    }
+  );
+
+  const reopenEchoCases = [
+    'separate',
+    'coalesced',
+    'coalesced before ACK',
+    'successor',
+    'successor before ACK',
+  ];
+  it.each(reopenEchoCases)('reconciles Reopen with %s state echoes', async (delivery) => {
     const threadRootId = '$root';
-    const { room } = makeRoom();
-    const events: StateMatrixEvent[] = [];
-    const roomState = {
-      roomId: room.roomId,
-      getStateEvents: (type: string) => (type === MINDROOM_THREAD_TAGS_EVENT ? [...events] : null),
+    const { room, root } = makeRoom();
+    Object.defineProperty(root, 'isThreadRoot', { value: true });
+    const userId = '@me:example.org';
+    const sdk = createClient({ baseUrl: 'https://example.org', userId });
+    const sdkRoom = new SdkRoom(room.roomId, sdk, userId, { timelineSupport: true });
+    vi.mocked(room.getLiveTimeline).mockImplementation(() => sdkRoom.getLiveTimeline());
+    vi.mocked(room.getUnfilteredTimelineSet).mockImplementation(() =>
+      sdkRoom.getUnfilteredTimelineSet()
+    );
+    const roomState = sdkRoom.currentState;
+    const reopenAck = deferred<{ event_id: string }>();
+    const mx = {
+      ...makeClient(room),
+      getSafeUserId: () => userId,
+      sendStateEvent: vi
+        .fn()
+        .mockResolvedValueOnce({ event_id: '$echo-300' })
+        .mockReturnValueOnce(reopenAck.promise),
     };
-    vi.mocked(room.getLiveTimeline).mockReturnValue({ getState: () => roomState } as never);
-    const mx = makeClient(room);
+    Object.defineProperty(room, 'client', { value: mx });
     matrixClientMock.mockReturnValue(mx);
+    roomState.on(RoomStateEvent.Events, (event, state, replaced) => {
+      mx.emit(RoomStateEvent.Events, event, state, replaced);
+      room.emit(RoomStateEvent.Events, event, state, replaced);
+    });
+    sdkRoom.on(RoomEvent.Timeline, (event, _room, ...args) => {
+      room.emit(RoomEvent.Timeline, event, room, ...args);
+    });
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    let threadResolved: boolean;
+    let roomResolved: boolean;
+    const readerCommits: boolean[] = [];
+    function Readers() {
+      const thread = useThreadTags(room, threadRootId).isResolved;
+      const overview = useRoomThreadResolutionMap(room).get(threadRootId)?.isResolved ?? false;
+      React.useLayoutEffect(() => {
+        threadResolved = thread;
+        roomResolved = overview;
+        readerCommits.push(thread || overview);
+      }, [thread, overview]);
+      return null;
+    }
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+      renderer = create(
+        React.createElement(
+          Provider,
+          { store },
+          React.createElement(HookProbe),
+          React.createElement(
+            PowerLevelsContextProvider,
+            { value: getPowersLevelFromMatrixEvent() },
+            React.createElement(Readers)
+          )
+        )
+      );
+    });
+    onTestFinished(async () => {
+      await act(async () => renderer.unmount());
     });
     await flushScheduledWork();
     const entry = () =>
       store
         .get(crossRoomThreadIndexAtom)
         .entries.get(getCrossRoomThreadIndexKey(room.roomId, threadRootId));
-    expect(entry()?.isResolved).toBe(false);
-
+    const expectResolved = (resolved: boolean) => {
+      expect({ threadResolved, roomResolved, indexed: entry()?.isResolved }).toEqual({
+        threadResolved: resolved,
+        roomResolved: resolved,
+        indexed: resolved,
+      });
+    };
+    const flushIndex = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
     const metadata = { set_by: '@me:example.org', set_at: '2026-09-21T00:00:00Z' };
-    await act(async () => {
-      setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, metadata);
-      await vi.advanceTimersByTimeAsync(200);
-    });
-    expect(entry()?.isResolved).toBe(true);
-    expect(entry()?.resolvedTs).toBeUndefined();
-
-    const makeEcho = (tagName: string, content: Record<string, unknown>, ts: number) =>
+    const makeEcho = (
+      tagName: string,
+      content: Record<string, unknown>,
+      ts: number,
+      sender = metadata.set_by
+    ) =>
       new StateMatrixEvent({
         type: MINDROOM_THREAD_TAGS_EVENT,
-        sender: metadata.set_by,
+        event_id: `$echo-${ts}`,
+        room_id: room.roomId,
+        sender,
         state_key: buildPerTagStateKey(threadRootId, tagName),
         origin_server_ts: ts,
         content,
       });
-    const resolveEcho = makeEcho(RESOLVED_TAG, metadata, 300);
-    const snooze = { ...metadata, data: { until: '2026-09-22T00:00:00Z' } };
-    const snoozeEcho = makeEcho(SNOOZED_TAG, snooze, 250);
-    const reopenEcho = makeEcho(RESOLVED_TAG, {}, 350);
-    await act(async () => {
-      // Queue a reopen before we see the earlier resolve. Live state has no resolved tag yet.
-      setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, null);
-      setPendingThreadTag(room.roomId, threadRootId, SNOOZED_TAG, snooze);
-      events.push(snoozeEcho);
-      mx.emit(RoomStateEvent.Events, snoozeEcho, roomState);
-      expect(hasPendingThreadTags(room.roomId, threadRootId, SNOOZED_TAG)).toBe(false);
-      expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
+    const publish = async (event: StateMatrixEvent) => {
+      await act(() => roomState.setStateEvents([event]));
+      await flushIndex();
+    };
+    const write = (present: boolean) =>
+      writeThreadTag(mx as unknown as MatrixClient, room, threadRootId, RESOLVED_TAG, present, {
+        set_at: metadata.set_at,
+      });
+    await publish(makeEcho(RESOLVED_TAG, {}, 200));
+    expectResolved(false);
+    await act(() => write(true));
+    await flushIndex();
+    expectResolved(true);
+    expect(entry()?.resolvedTs).toBeUndefined();
 
-      events.push(resolveEcho);
-      mx.emit(RoomStateEvent.Events, resolveEcho, roomState);
-      await vi.advanceTimersByTimeAsync(200);
+    let reopening!: Promise<void>;
+    act(() => {
+      reopening = write(false);
     });
-    expect(entry()?.isResolved).toBe(false);
+    const finishWrite = async () => {
+      await act(async () => {
+        reopenAck.resolve({ event_id: '$echo-350' });
+        await reopening;
+      });
+      await flushIndex();
+    };
+    const echoFirst = delivery.endsWith('before ACK');
+    if (!echoFirst) await finishWrite();
+    await flushIndex();
+    expectResolved(false);
+    const snooze = { ...metadata, data: { until: '2099-09-22T00:00:00Z' } };
+    act(() => {
+      setPendingThreadTag(room, threadRootId, SNOOZED_TAG, snooze);
+      roomState.setStateEvents([makeEcho(SNOOZED_TAG, snooze, 290)]);
+      expect(hasPendingThreadTags(room, threadRootId, SNOOZED_TAG)).toBe(false);
+    });
+    expect(hasPendingThreadTags(room, threadRootId, RESOLVED_TAG)).toBe(true);
 
-    await act(async () => {
-      events.splice(events.indexOf(resolveEcho), 1, reopenEcho);
-      mx.emit(RoomStateEvent.Events, reopenEcho, roomState);
-      expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
-      await vi.advanceTimersByTimeAsync(200);
-    });
-    expect(entry()?.isResolved).toBe(false);
-    await act(async () => renderer.unmount());
+    const removal = makeEcho(RESOLVED_TAG, {}, 350);
+    const participant = makeEcho(RESOLVED_TAG, metadata, 400, '@alice:example.org');
+    if (delivery === 'separate') {
+      readerCommits.length = 0;
+      await publish(makeEcho(RESOLVED_TAG, {}, 295)); // An older removal, not the acknowledged ID.
+      expect(hasPendingThreadTags(room, threadRootId, RESOLVED_TAG)).toBe(true);
+      await publish(makeEcho(RESOLVED_TAG, metadata, 300));
+      expectResolved(false);
+      await publish(removal);
+      expectResolved(false);
+      expect(readerCommits).not.toContain(true);
+      expect(getPendingThreadTagRootIds(room)).toEqual([]);
+      await publish(participant);
+    } else if (delivery.startsWith('successor')) {
+      await publish(
+        new StateMatrixEvent({
+          ...participant.event,
+          event_id: '$wrong-link',
+          unsigned: { replaces_state: '$echo-325' },
+        })
+      );
+      expectResolved(false);
+      const successor = new StateMatrixEvent({
+        ...participant.event,
+        unsigned: { replaces_state: '$echo-350' },
+      });
+      act(() => mx.emit(RoomStateEvent.Events, successor, roomState));
+      expectResolved(false); // A state notification that did not become current is not evidence.
+      await act(() => sdkRoom.addLiveEvents([successor], { addToState: false }));
+      await flushIndex();
+      expectResolved(false); // A timeline-only link is not current state evidence.
+      await publish(successor); // Limited sync sends the new state but omits our removal.
+    } else {
+      // state_after keeps the participant's new Resolve; our removal arrives only in the timeline.
+      await publish(participant);
+      expectResolved(false);
+      await act(() => sdkRoom.addLiveEvents([removal], { addToState: false }));
+      await flushIndex();
+    }
+    if (echoFirst) {
+      expectResolved(false);
+      await finishWrite();
+    }
+    expectResolved(true);
+    expect(getPendingThreadTagRootIds(room)).toEqual([]);
   });
 
   it.each(['canonical', 'legacy'])(
@@ -1765,6 +2022,47 @@ describe('useCrossRoomThreadIndex', () => {
     });
     await flushScheduledWork();
     expect(room.getThread).not.toHaveBeenCalled();
+  });
+
+  it('enqueues the affected room when a receipt target is learned in another tab', async () => {
+    const userId = '@me:example.org';
+    const { room } = makeRoomWithThreadReplies('!room:example.org', 2);
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+    onClientClose(mx, keepUnthreadedReceiptEvents(mx));
+    onTestFinished(() => {
+      markClientClosed(mx);
+      clearThreadReceiptTargets(userId);
+    });
+    mx.emit(
+      RoomEvent.Receipt,
+      new StateMatrixEvent({
+        type: 'm.receipt',
+        content: { $offTimeline: { 'm.read': { [userId]: { ts: 9000, thread_id: '$root-0' } } } },
+      }),
+      room
+    );
+    matrixClientMock.mockReturnValue(mx);
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    await act(async () => {
+      const view = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+      onTestFinished(async () => {
+        await act(() => view.unmount());
+      });
+    });
+    await flushScheduledWork();
+    room.getThread.mockClear();
+
+    const key = `mindroom.threadReceiptTargets:${encodeURIComponent(userId)}`;
+    const newValue = JSON.stringify([[room.roomId, '$root-0', '$offTimeline', 150]]);
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+    await flushScheduledWork();
+
+    expect(new Set(room.getThread.mock.calls.map(([id]) => id))).toEqual(
+      new Set(['$root-0', '$root-1'])
+    );
   });
 
   it('rebuilds only the thread whose summary state changed', async () => {

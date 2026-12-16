@@ -18,6 +18,12 @@ html[data-shell='desktop'][data-custom-titlebar][data-fullscreen] {
   --app-inset-top: 0px;
 }
 
+/* Only the desktop titlebar uses the frame fill. Mobile insets reveal the reading document. */
+html[data-shell='desktop'][data-custom-titlebar] #root {
+  background: linear-gradient(var(--app-frame-bg-color), var(--app-frame-bg-color)) top / 100%
+    var(--app-inset-top) no-repeat;
+}
+
 html[data-shell='desktop'][data-custom-titlebar] [data-titlebar-drag] {
   position: fixed;
   inset-block-start: 0;
@@ -47,15 +53,7 @@ body {
   height: 100%;
   min-height: 100dvh;
   overflow: hidden;
-  /* Only the bundled Inter (@fontsource-variable/inter in src/index.tsx): a locally installed
-     'Inter' may be another version with other letterforms and spacing. */
-  font-family:
-    'Inter Variable',
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
+  font-family: var(--font-body);
   /* Inter's contextual alternates change what people typed: "1x2" showed as "1×2" and "->" as an
      arrow. Text shows the characters it has. */
   font-feature-settings:
@@ -97,8 +95,6 @@ body {
      (useMobileKeyboardViewportFix); #root stays in normal flow. */
   height: var(--app-height, 100%);
   margin-top: var(--app-viewport-offset-top, 0px);
-  /* The page reaches under the status bar (viewport-fit=cover) with the theme's background,
-     which applyThemeToDom gives html and body; the app itself starts below it. */
   padding-top: var(--app-inset-top, env(safe-area-inset-top, 0px));
   display: flex;
   flex-direction: column;
@@ -144,8 +140,10 @@ a {
   color: inherit;
 }
 
-/* The monospace stack, for code and for the tool names, arguments and output messages show. */
+/* Default stacks for app text and for code, tool names, arguments and output. */
 :root {
+  /* Use bundled Inter, not a locally installed version with different letterforms and spacing. */
+  --font-body: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
 }
 

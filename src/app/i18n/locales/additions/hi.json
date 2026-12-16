@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "जुड़े हुए थ्रेड",
+    "count": "जुड़े हुए थ्रेड ({{count}})",
+    "choose": "कोई थ्रेड जोड़ें…",
+    "link": "थ्रेड जोड़ें",
+    "unlink": "थ्रेड का लिंक हटाएँ",
+    "untitled": "शीर्षकहीन थ्रेड",
+    "paste": "या थ्रेड का लिंक चिपकाएँ",
+    "invalid": "ऐसे रूम में दूसरा थ्रेड चुनें जिसका आप उपयोग कर सकते हैं।",
+    "failed": "कार्रवाई पूरी नहीं हुई। फिर कोशिश करें।"
+  },
+  "options": {
+    "themeName": {
+      "custom": "कस्टम"
+    }
+  },
   "threadFilter": {
     "layout": "थ्रेड का लेआउट",
     "list": "सूची",
@@ -229,7 +245,8 @@
       "close": "बंद करें",
       "previous": "पिछली छवि",
       "next": "अगली छवि",
-      "wheelZoomHint": "ज़ूम करने के लिए {{key}} + स्क्रॉल"
+      "controls": "छवि के नियंत्रण",
+      "fit": "छवि को स्क्रीन में फ़िट करें"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} को आमंत्रित किया गया।",
@@ -338,7 +355,12 @@
     "leaveRoomPrompt": {
       "close": "बंद करें",
       "forget": "यह रूम भूल जाएँ",
-      "forgetDescription": "इसे इतिहास सहित आपके खाते से भी हटा देता है। रूम अनुमति दे तो आप बाद में फिर से जुड़ सकते हैं।"
+      "forgetDescription": "यह रूम और इसका इतिहास अपने खाते से हटाएँ। इससे किसी और के संदेश नहीं मिटेंगे।",
+      "personalDescription": "सिर्फ़ आपका खाता यह रूम छोड़ेगा। बाकी सदस्य रूम में बने रहेंगे।",
+      "listingRemains": "अगर यह रूम किसी दूसरे रूम की सूची में है, तो वह प्रविष्टि बनी रहेगी।",
+      "leaveAndForget": "छोड़ें और भूलें",
+      "partialFailure": "आपने रूम छोड़ दिया, लेकिन उसे भुलाया नहीं जा सका।",
+      "retryForget": "भूलने की फिर कोशिश करें"
     },
     "memberFilters": {
       "label": "सदस्यों को दिखाएँ"
@@ -353,7 +375,11 @@
     },
     "roomCard": {
       "forget": "रूम भूल जाएँ",
-      "banned": "आपको इस रूम से प्रतिबंधित किया गया है।"
+      "banned": "आपको इस रूम से प्रतिबंधित किया गया है।",
+      "unavailableTitle": "रूम उपलब्ध नहीं है",
+      "unavailableDescription": "हो सकता है कि यह रूम निजी हो, अब मौजूद न हो, या इसकी जानकारी लोड न हो सकी हो। आप फिर कोशिश कर सकते हैं या वापस जा सकते हैं।",
+      "unnamedRoom": "रूम",
+      "forgetFailed": "यह रूम भुलाया नहीं जा सका। आप फिर कोशिश कर सकते हैं।"
     },
     "userRoomProfile": {
       "editProfile": "प्रोफ़ाइल संपादित करें"
@@ -603,6 +629,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "कार्यस्थल की थीम",
+        "conversations": "बातचीत",
+        "applyThemeToConversations": "बातचीत पर थीम लागू करें",
+        "applyThemeDescription": "बातचीत समेत पूरे ऐप में कार्यस्थल के रंग इस्तेमाल करें।",
+        "conversationAppearance": "बातचीत का रूप"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "व्यक्तिगत पैक",
@@ -631,6 +664,7 @@
       },
       "sidebar": {
         "title": "साइडबार",
+        "tabUnavailable": "अभी उपलब्ध नहीं है।",
         "navigation": "नेविगेशन",
         "direct": "साइडबार में सीधे संदेश दिखाएँ",
         "directDescription": "साइडबार में अपने अलग टैब में सीधे संदेश। छिपे होने पर इन्हें होम या होम के ⋮ मेनू से खोलें।",
@@ -1050,7 +1084,10 @@
       "newSubRoom": "नया सब-रूम",
       "description": "{{name}} के सदस्य इसमें शामिल हो सकते हैं, और {{name}} के एजेंट अपने-आप इसमें शामिल हो जाते हैं।",
       "noPermission": "आप {{name}} के नीचे सूचीबद्ध रूम नहीं बदल सकते",
-      "takeOff": "{{name}} से हटाएँ"
+      "takeOff": "{{name}} से हटाएँ",
+      "removeDescription": "इससे रूम सबकी सूची से हट जाएगा। रूम डिलीट नहीं होगा और लोग उसमें बने रहेंगे। अपने-आप शामिल हुए एजेंट रूम छोड़ सकते हैं।",
+      "removeFailed": "रूम को सूची से हटाया नहीं जा सका। आप फिर कोशिश कर सकते हैं।",
+      "removeListing": "हटाएँ"
     },
     "quickCapture": {
       "title": "क्विक कैप्चर",
@@ -1833,6 +1870,16 @@
       "messageReactionActions": {
         "reactionFailed": "आपकी प्रतिक्रिया बदली नहीं जा सकी। फिर से कोशिश करें।"
       },
+      "historicalActivity": "ऐतिहासिक गतिविधि",
+      "pinHistory": {
+        "pinnedBy": "{{name}} ने एक संदेश पिन किया",
+        "pinned": "एक संदेश पिन किया गया",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "{{author}} का संदेश",
+        "loading": "संदेश लोड हो रहा है…",
+        "unavailable": "संदेश उपलब्ध नहीं है",
+        "pinListUpdated": "पिन किए गए संदेश अपडेट किए गए"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "{{name}} के संदेश पर जाएँ"
       },
@@ -2044,6 +2091,7 @@
         "profileChanges_other": "{{count}} प्रोफ़ाइल बदलाव"
       },
       "questionCard": {
+        "recommended": "सुझाया गया",
         "title": "सवाल",
         "waiting": "आपकी प्रतीक्षा में",
         "answered": "जवाब दिया",
@@ -2224,6 +2272,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "सघन दृश्य",
+        "useRoomDefault": "कमरे का डिफ़ॉल्ट दृश्य इस्तेमाल करें",
         "threadFiltersActive": "थ्रेड फ़िल्टर (सक्रिय)",
         "mindroomSettings": "MindRoom सेटिंग्स"
       },
@@ -2248,8 +2297,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> ने विषय हटाया"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "सभी लंबे संदेश खोलें",
-        "collapseAllLong": "सभी लंबे संदेश समेटें",
         "showFullMessage": "पूरा संदेश दिखाएँ"
       },
       "compactRoomEmptyState": {
@@ -2297,6 +2344,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "फिर शुरू हुआ",
+      "jobAge": "कार्य की आयु",
+      "turnElapsed": "यह चरण",
+      "previousModel": "पहले देखा गया मॉडल: {{model}}",
+      "requestedModel": "शुरू में अनुरोधित मॉडल: {{model}}",
       "serviceRunning": "सेवा चल रही है",
       "serviceRunningFor": "सेवा चल रही है: {{tool}}",
       "serviceCount_one": "{{count}} सेवा",
@@ -2558,6 +2610,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "रूम का मॉडल इस्तेमाल करें",
+        "currentChoiceUnknown": "इस थ्रेड का मौजूदा मॉडल अभी पता नहीं है।",
         "effort": "प्रयास",
         "effortFor": "{{model}} के लिए प्रयास",
         "effortLevel": "प्रयास: {{level}}",
@@ -2619,6 +2673,33 @@
         "kept": "आपका ड्राफ़्ट जैसा था वैसा ही है। खुद जोड़ने के लिए अनुरोध कॉपी करें।",
         "copied": "अनुरोध कॉपी हो गया। इसे अपने ड्राफ़्ट में पेस्ट करें।"
       }
+    },
+    "personalCodex": {
+      "title": "मेरे Codex खाते",
+      "organizationUsage": "संगठन का उपयोग",
+      "description": "हर कनेक्शन के लिए टैग की गई पिछले सात दिनों की MindRoom गतिविधि। API की कीमत के अनुमान बिल नहीं हैं। Codex के उपयोग के साथ कोटा रीडिंग अपडेट होती हैं और इनमें अन्य ऐप शामिल हो सकते हैं।",
+      "server": "सर्वर",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "मेरे Codex खाते रीफ़्रेश करें",
+      "loading": "आपके Codex खाते जाँचे जा रहे हैं…",
+      "pending": "गतिविधि रिपोर्ट अभी तैयार हो रही है। कोटा पहले दिख सकता है। आप फिर से रीफ़्रेश कर सकते हैं।",
+      "unavailable": "इस सर्वर पर निजी रिपोर्ट उपलब्ध नहीं है।",
+      "empty": "किसी निजी Codex कनेक्शन की सूचना नहीं मिली।",
+      "defaultConnection": "डिफ़ॉल्ट कनेक्शन",
+      "notReported": "रिपोर्ट नहीं किया गया",
+      "apiEstimate": "API अनुमान: {{cost}}",
+      "partial": "आंशिक डेटा",
+      "asOf": "{{time}} UTC तक की गतिविधि",
+      "observed": "कोटा {{time}} UTC पर मापा गया",
+      "expired": "कोटा अवधि समाप्त हो गई है। नई रीडिंग की प्रतीक्षा है।",
+      "details": "गतिविधि और कोटा का विवरण",
+      "daily": "दैनिक गतिविधि (UTC)",
+      "history": "कोटा रीडिंग (UTC)",
+      "primary": "प्राथमिक अवधि",
+      "secondary": "द्वितीयक अवधि",
+      "used": "{{percent}} इस्तेमाल हुआ",
+      "pace": "हाल की गति से रीसेट तक लगभग {{percent}} इस्तेमाल हो सकता है।",
+      "paceExhausted": "हाल की गति से कोटा रीसेट से पहले खत्म हो सकता है।"
     },
     "usage": {
       "title": "उपयोग और सीमाएँ",
@@ -2758,6 +2839,7 @@
       "settingDescription": "किसी एक संदेश के लिए चुनने को भेजें दबाकर रखें।"
     },
     "replyInThread": "थ्रेड में जवाब दें…",
+    "newThread": "नया थ्रेड…",
     "newThreadIn": "{{room}} में नया थ्रेड…",
     "newThreadWith": "{{name}} के साथ नया थ्रेड…",
     "aiEdit": {
@@ -2898,6 +2980,7 @@
   "shortcuts": {
     "help": {
       "title": "कीबोर्ड शॉर्टकट",
+      "search": "कीबोर्ड शॉर्टकट खोजें",
       "close": "बंद करें",
       "hintsSwitch": "{{key}} दबाए रखने पर शॉर्टकट संकेत दिखाएँ"
     },
@@ -2938,6 +3021,7 @@
       "nextThread": "अगला थ्रेड चुनें",
       "openThread": "थ्रेड सूची पर जाएँ, फिर चुना गया थ्रेड खोलें",
       "openThreadBeside": "चुना गया थ्रेड दूसरे कॉलम में खोलें",
+      "answerRecommendedQuestion": "सुझाया गया उत्तर चुनें",
       "leaveThread": "खुले थ्रेड से, फिर थ्रेड सूची से बाहर जाएँ",
       "resolveThread": "खुले या चुने गए थ्रेड को सुलझा हुआ चिह्नित करें या फिर से खोलें",
       "undoResolve": "थ्रेड को सुलझा हुआ चिह्नित करने की कार्रवाई पूर्ववत करें",
@@ -2983,6 +3067,10 @@
     "close": "थ्रेड बंद करें",
     "resizeSecond": "दूसरे थ्रेड का आकार बदलें",
     "second": "दूसरा थ्रेड",
+    "keepOnSide": "बगल में रखें",
+    "swapSides": "जगह बदलें",
+    "expandSide": "बड़ा करें",
+    "restoreSide": "बगल का थ्रेड खोलें: {{name}}",
     "dropSecond": "दूसरे कॉलम में खोलने के लिए छोड़ें",
     "newUnknown": "नया",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3371,7 +3459,6 @@
     "collapseColumn": "{{section}} समेटें ({{count}})",
     "expandColumn": "{{section}} फैलाएं ({{count}})",
     "foldColumn": "समेटें",
-    "showMoreInColumn": "{{count}} और दिखाएं",
     "live": {
       "title": "सक्रिय थ्रेड",
       "resize": "सक्रिय थ्रेड का आकार बदलें",

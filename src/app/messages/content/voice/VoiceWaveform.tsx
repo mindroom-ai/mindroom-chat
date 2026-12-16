@@ -321,6 +321,7 @@ export function VoiceWaveform({
         <input
           className={css.SeekInput}
           type="range"
+          data-message-disclosure-toggle=""
           min={0}
           max={100}
           step={0.1}

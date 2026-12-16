@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import type { StyleRule } from '@vanilla-extract/css';
+import { mockAdapter, removeAdapter, setAdapter } from '@vanilla-extract/css/adapter';
 import chroma from 'chroma-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ALL_THEME_NAMES, LIGHT_THEME_NAMES } from '../../preferences/themeNames';
@@ -20,6 +22,29 @@ const backgroundTextColors = (): Map<string, string> => {
 };
 
 describe('particle background themes', () => {
+  it('uses the applied page color before the canvas paints, with built-in color fallbacks', async () => {
+    const varsBySelector = new Map<string, StyleRule['vars']>();
+    setAdapter({
+      ...mockAdapter,
+      appendCss(css) {
+        if (css.type === 'global') varsBySelector.set(css.selector, css.rule.vars);
+      },
+    });
+    try {
+      const { particleBackgroundColorVar, particleColorVar } =
+        await import('./particleBackgroundTheme.css');
+      for (const name of ALL_THEME_NAMES) {
+        const { backgroundColor, particleColor } = PARTICLE_THEMES[name];
+        const vars = varsBySelector.get(`:root.${name}-theme`) ?? {};
+        const fallback = Object.keys(vars).find((key) => vars[key] === backgroundColor);
+        expect(particleBackgroundColorVar).toBe(`var(--app-bg-color, ${fallback})`);
+        expect(vars[particleColorVar]).toBe(particleColor);
+      }
+    } finally {
+      removeAdapter();
+    }
+  });
+
   it('maps every theme to its page and primary colors with a matching radial gradient', () => {
     expect(Object.keys(PARTICLE_THEMES).sort()).toEqual([...ALL_THEME_NAMES].sort());
 

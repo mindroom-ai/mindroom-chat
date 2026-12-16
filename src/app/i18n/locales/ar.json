@@ -3114,12 +3114,6 @@
         "jumpToMessage": "الانتقال إلى الرسالة",
         "message": "رسالة"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "غيّر <sender>⁨{{sender}}⁩</sender> اسم الغرفة",
         "changedRoomTopic": "غيّر <sender>⁨{{sender}}⁩</sender> موضوع الغرفة",
@@ -3204,7 +3198,6 @@
     "canvas": {
       "panelLabel": "لوحة تفاعلية",
       "fromAgent": "لوحة تفاعلية من ⁨{{agent}}⁩",
-      "expand": "توسيع اللوحة",
       "close": "إغلاق اللوحة",
       "resize": "تغيير حجم اللوحة",
       "updated": "حدّث ⁨{{agent}}⁩ هذه اللوحة.",

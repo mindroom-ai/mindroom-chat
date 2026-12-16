@@ -74,7 +74,6 @@ export const makeSpaceThreadEntry = (opts: SpaceThreadEntryOptions): CrossRoomTh
         nextScheduledTs: opts.nextScheduledTs,
         tags,
       },
-      cache: { eventCount: replyCount + 1, relationSnapshotComplete: true, tailLoaded: true },
     },
     rootSenderId,
     lastActivityTs,

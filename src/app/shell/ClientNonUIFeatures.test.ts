@@ -3,10 +3,17 @@ import { EventEmitter } from 'events';
 import React from 'react';
 import { Provider, createStore } from 'jotai';
 import { IDBFactory } from 'fake-indexeddb';
-import { ClientEvent, MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  MatrixEvent,
+  RoomEvent,
+  SyncState,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import InviteSound from '../../../public/sound/invite.ogg';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -23,58 +30,83 @@ import { fakeActiveCall } from '../../test/utils/fakeActiveCall';
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
 import * as nativeAudio from '../native/nativeAudio';
+import { ClientBindAtoms } from './ClientBindAtoms';
 import { NativeIOSCaptureCallFeature } from './ClientNonUIFeatures';
 
 type Store = ReturnType<typeof createStore>;
 
 vi.mock('../notifications/playChime', () => ({ playChime: vi.fn(() => Promise.resolve()) }));
 
-type MockRoom = {
-  roomId: string;
-  getMyMembership: () => Membership;
-};
-
-const createInviteRoom = (roomId: string): MockRoom => ({
-  roomId,
-  getMyMembership: () => Membership.Invite,
+// Keep the real shell gate and invite binding, without starting unrelated account features.
+vi.mock('./useBindAtoms', async () => {
+  const { useBindAllInvitesAtom } = await import('../matrix/state/inviteList');
+  return { useBindAtoms: useBindAllInvitesAtom };
 });
 
-let accounts = 0;
+const inviteRoom = (roomId: string) => ({
+  roomId,
+  membership: Membership.Invite,
+  getMyMembership() {
+    return this.membership;
+  },
+});
 
-const createMatrixClient = (inviteRoomIds: string[]): MatrixClient => {
-  accounts += 1;
-  const userId = `@reader${accounts}:server`;
+type MockRoom = ReturnType<typeof inviteRoom>;
+
+function inviteClient(
+  userId: string,
+  stored: MockRoom[],
+  initialState: SyncState = SyncState.Syncing
+) {
+  const rooms = new Map(stored.map((room) => [room.roomId, room]));
+  let syncState = initialState;
+  let syncData = { fromCache: initialState === SyncState.Prepared };
+  const emitter = Object.assign(new EventEmitter(), {
+    getRooms: () => [...rooms.values()],
+    getRoom: (roomId: string) => rooms.get(roomId) ?? null,
+    getSyncState: () => syncState,
+    getSyncStateData: () => syncData,
+    getUserId: () => userId,
+  });
   return {
-    getRooms: vi.fn(() => inviteRoomIds.map(createInviteRoom)),
-    getSyncState: vi.fn(() => 'SYNCING'),
-    getUserId: vi.fn(() => userId),
-  } as unknown as MatrixClient;
-};
+    mx: emitter as unknown as MatrixClient,
+    storeRoom(room: MockRoom) {
+      rooms.set(room.roomId, room);
+      emitter.emit(ClientEvent.Room, room);
+    },
+    setMembership(room: MockRoom, membership: Membership) {
+      room.membership = membership;
+      emitter.emit(RoomEvent.MyMembership, room, membership);
+    },
+    deleteRoom(room: MockRoom) {
+      rooms.delete(room.roomId);
+      emitter.emit(ClientEvent.DeleteRoom, room.roomId);
+    },
+    serverSync() {
+      const previous = syncState;
+      syncState = SyncState.Prepared;
+      syncData = { fromCache: false };
+      emitter.emit(ClientEvent.Sync, syncState, previous, syncData);
+    },
+  };
+}
 
-const setInvites = (store: Store, roomIds: string[]) => {
-  store.set(allInvitesAtom, { type: 'INITIALIZE', rooms: roomIds });
-};
-
-const addInvite = (store: Store, roomId: string) => {
-  store.set(allInvitesAtom, { type: 'PUT', roomId });
-};
-
-const removeInvite = (store: Store, roomId: string) => {
-  store.set(allInvitesAtom, { type: 'DELETE', roomId });
-};
-
-const renderInviteNotifications = (store: Store, mx: MatrixClient): ReactTestRenderer =>
-  create(
+const inviteShell = (store: Store, client: MatrixClient, strict = false) => {
+  const tree = React.createElement(
+    Provider,
+    { store },
     React.createElement(
-      Provider,
-      { store },
+      MatrixClientProvider,
+      { value: client },
       React.createElement(
-        MatrixClientProvider,
-        { value: mx },
+        ClientBindAtoms,
+        null,
         React.createElement(MemoryRouter, {}, React.createElement(InviteNotifications))
       )
     )
   );
+  return strict ? React.createElement(React.StrictMode, {}, tree) : tree;
+};
 
 describe('InviteNotifications', () => {
   let renderer: ReactTestRenderer | undefined;
@@ -106,186 +138,97 @@ describe('InviteNotifications', () => {
     vi.clearAllMocks();
   });
 
-  it('does not chime when stale atom invites are replaced by the current client hydration', async () => {
+  it('lists stored and first-sync invites quietly, then announces a live invite', async () => {
     const store = createStore();
-    setInvites(store, ['!stale:old']);
-    const mx = createMatrixClient(['!cached-a:new', '!cached-b:new']);
+    const stored = inviteRoom('!stored:server');
+    const before = inviteRoom('!before-sync:server');
+    const batched = inviteRoom('!batched-with-sync:server');
+    const client = inviteClient('@starting:server', [stored], SyncState.Prepared);
 
+    const publications: string[][] = [];
+    onTestFinished(store.sub(allInvitesAtom, () => publications.push(store.get(allInvitesAtom))));
     await act(async () => {
-      renderer = renderInviteNotifications(store, mx);
+      renderer = create(inviteShell(store, client.mx));
     });
-    expect(renderer?.toJSON()).toBeNull();
 
+    await act(async () => client.storeRoom(before));
+    // React can render the SDK's last room event and sync completion together.
     await act(async () => {
-      setInvites(store, ['!cached-a:new', '!cached-b:new']);
+      client.storeRoom(batched);
+      client.serverSync();
     });
-
+    expect(publications).toEqual([
+      [stored.roomId],
+      [stored.roomId, before.roomId],
+      [stored.roomId, before.roomId, batched.roomId],
+    ]);
     expect(play).not.toHaveBeenCalled();
     expect(notificationMock).not.toHaveBeenCalled();
+
+    const live = inviteRoom('!live:server');
+    await act(async () => client.storeRoom(live));
+    expect(store.get(allInvitesAtom)).toContain(live.roomId);
+    expect(play).toHaveBeenCalledExactlyOnceWith(InviteSound);
+    expect(notificationMock).toHaveBeenCalledExactlyOnceWith('Invitation', {
+      body: 'You have 1 new invitation request.',
+      silent: true,
+    });
   });
 
-  it('chimes when an empty cold-open receives a new live invite', async () => {
+  it('waits for the SDK store and follows invite removal on join and deletion', async () => {
     const store = createStore();
-    const mx = createMatrixClient([]);
-
+    const stored = inviteRoom('!cached:server');
+    const live = inviteRoom('!waiting-to-store:server');
+    const client = inviteClient('@synced:server', [stored]);
     await act(async () => {
-      renderer = renderInviteNotifications(store, mx);
+      renderer = create(inviteShell(store, client.mx));
     });
+    expect(store.get(allInvitesAtom)).toEqual([stored.roomId]);
 
-    await act(async () => {
-      addInvite(store, '!new-live:server');
-    });
+    await act(async () => client.setMembership(live, Membership.Invite));
+    expect(store.get(allInvitesAtom)).toEqual([stored.roomId]);
+    expect(play).not.toHaveBeenCalled();
+    expect(notificationMock).not.toHaveBeenCalled();
 
+    await act(async () => client.storeRoom(live));
+    expect(store.get(allInvitesAtom)).toEqual([stored.roomId, live.roomId]);
     expect(play).toHaveBeenCalledOnce();
-    expect(play).toHaveBeenCalledWith(InviteSound);
     expect(notificationMock).toHaveBeenCalledOnce();
-    expect(notificationMock).toHaveBeenCalledWith(
-      'Invitation',
-      expect.objectContaining({
-        body: 'You have 1 new invitation request.',
-        silent: true,
-      })
-    );
-  });
 
-  it('does not chime for startup hydration of a pre-existing invite', async () => {
-    const roomId = '!cached-invite:server';
-    const store = createStore();
-    const mx = createMatrixClient([roomId]);
-
-    await act(async () => {
-      renderer = renderInviteNotifications(store, mx);
-    });
-
-    await act(async () => {
-      setInvites(store, [roomId]);
-    });
-
-    expect(play).not.toHaveBeenCalled();
-    expect(notificationMock).not.toHaveBeenCalled();
-  });
-
-  it('chimes when the same room re-invites after disappearing from current invites', async () => {
-    const roomId = '!repeat-invite:server';
-    const store = createStore();
-    const mx = createMatrixClient([roomId]);
-
-    await act(async () => {
-      renderer = renderInviteNotifications(store, mx);
-    });
-    await act(async () => {
-      addInvite(store, roomId);
-    });
-    await act(async () => {
-      removeInvite(store, roomId);
-    });
-    await act(async () => {
-      addInvite(store, roomId);
-    });
-
+    await act(async () => client.setMembership(stored, Membership.Join));
+    expect(store.get(allInvitesAtom)).toEqual([live.roomId]);
+    await act(async () => client.deleteRoom(live));
+    expect(store.get(allInvitesAtom)).toEqual([]);
     expect(play).toHaveBeenCalledOnce();
     expect(notificationMock).toHaveBeenCalledOnce();
   });
 
-  it('baselines the new Matrix client on account switch before invite hydration arrives', async () => {
+  it('rebinds quietly across accounts in StrictMode and announces the first live invite', async () => {
     const store = createStore();
-    setInvites(store, ['!alice-stale:old']);
-    const aliceMx = createMatrixClient(['!alice-stale:old']);
-    const bobMx = createMatrixClient(['!bob-cached:new']);
+    const shared = '!shared:server';
+    const alice = inviteClient('@alice:server', [inviteRoom(shared), inviteRoom('!old:server')]);
+    const cached = '!bob-cached:server';
+    const bob = inviteClient('@bob:server', [inviteRoom(cached)]);
 
     await act(async () => {
-      renderer = renderInviteNotifications(store, aliceMx);
+      renderer = create(inviteShell(store, alice.mx, true));
     });
-    await act(async () => {
-      renderer?.update(
-        React.createElement(
-          Provider,
-          { store },
-          React.createElement(
-            MatrixClientProvider,
-            { value: bobMx },
-            React.createElement(MemoryRouter, {}, React.createElement(InviteNotifications))
-          )
-        )
-      );
-    });
-    await act(async () => {
-      setInvites(store, ['!bob-cached:new']);
-    });
+    expect(store.get(allInvitesAtom)).toEqual([shared, '!old:server']);
+    await act(async () => renderer?.update(inviteShell(store, bob.mx, true)));
+    expect(store.get(allInvitesAtom)).toEqual([cached]);
 
-    expect(play).not.toHaveBeenCalled();
-    expect(notificationMock).not.toHaveBeenCalled();
-  });
-
-  it('does not let stale account-switch atom IDs poison the new client baseline', async () => {
-    const sharedRoomId = '!shared:server';
-    const store = createStore();
-    setInvites(store, [sharedRoomId]);
-    const aliceMx = createMatrixClient([sharedRoomId]);
-    const bobMx = createMatrixClient([]);
-
-    await act(async () => {
-      renderer = renderInviteNotifications(store, aliceMx);
-    });
-    await act(async () => {
-      renderer?.update(
-        React.createElement(
-          Provider,
-          { store },
-          React.createElement(
-            MatrixClientProvider,
-            { value: bobMx },
-            React.createElement(MemoryRouter, {}, React.createElement(InviteNotifications))
-          )
-        )
-      );
-    });
-
+    await act(async () => alice.storeRoom(inviteRoom('!late-old-account:server')));
+    expect(store.get(allInvitesAtom)).toEqual([cached]);
     expect(play).not.toHaveBeenCalled();
     expect(notificationMock).not.toHaveBeenCalled();
 
-    await act(async () => {
-      addInvite(store, sharedRoomId);
-    });
-
+    await act(async () => bob.storeRoom(inviteRoom(shared)));
+    expect(store.get(allInvitesAtom)).toEqual([cached, shared]);
     expect(play).toHaveBeenCalledOnce();
-    expect(notificationMock).toHaveBeenCalledOnce();
-  });
-
-  it('does not count unrelated stale account-switch atom IDs with a different live invite', async () => {
-    const store = createStore();
-    setInvites(store, ['!stale-a:old', '!stale-b:old']);
-    const aliceMx = createMatrixClient(['!stale-a:old', '!stale-b:old']);
-    const bobMx = createMatrixClient([]);
-
-    await act(async () => {
-      renderer = renderInviteNotifications(store, aliceMx);
+    expect(notificationMock).toHaveBeenCalledExactlyOnceWith('Invitation', {
+      body: 'You have 1 new invitation request.',
+      silent: true,
     });
-    await act(async () => {
-      renderer?.update(
-        React.createElement(
-          Provider,
-          { store },
-          React.createElement(
-            MatrixClientProvider,
-            { value: bobMx },
-            React.createElement(MemoryRouter, {}, React.createElement(InviteNotifications))
-          )
-        )
-      );
-    });
-    await act(async () => {
-      addInvite(store, '!new-live:server');
-    });
-
-    expect(play).toHaveBeenCalledOnce();
-    expect(notificationMock).toHaveBeenCalledOnce();
-    expect(notificationMock).toHaveBeenCalledWith(
-      'Invitation',
-      expect.objectContaining({
-        body: 'You have 1 new invitation request.',
-      })
-    );
   });
 });
 

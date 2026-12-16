@@ -10,7 +10,12 @@ import type { RoomCommand } from '../navigation/roomCommands';
 import { MessageLayout, settingsAtom } from '../preferences/settings';
 import type { SettingsContext } from '../preferences/settingsRegistry';
 import type { SettingsSearchValues } from '../settings/settingsSearchIndex';
-import { THEMES, themePreviewAtom } from '../theme/useTheme';
+import {
+  THEMES,
+  deploymentThemesAtom,
+  resolveDeploymentThemes,
+  themePreviewAtom,
+} from '../theme/useTheme';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 import type { CommandPaletteActionItem, Executable } from './commandPaletteTypes';
@@ -163,6 +168,29 @@ describe('useCommandPaletteCommands settings', () => {
     );
   });
 
+  it('shows the deployment conversation switch and saves its inverse, not the other default', () => {
+    const { store, result } = render();
+    act(() =>
+      store.set(
+        deploymentThemesAtom,
+        resolveDeploymentThemes({
+          defaultApplyThemeToConversations: true,
+          defaultConversationAppearance: 'dark',
+        })
+      )
+    );
+    const setting = () =>
+      find(
+        search(result.current.commands, 'apply theme to conversations'),
+        'setting:applyThemeToConversations'
+      );
+    expect(setting().state).toBe('on');
+    act(() => setting().onSelect?.());
+    expect(setting().state).toBe('off');
+    expect(store.get(settingsAtom).applyThemeToConversations).toBe(false);
+    expect(store.get(settingsAtom).conversationAppearance).toBeUndefined();
+  });
+
   it('opens Settings at a setting that is no switch', () => {
     const { store, result } = render();
 
@@ -219,6 +247,46 @@ describe('useCommandPaletteCommands pages', () => {
     expect(new Set(items.map((item) => item.icon))).toEqual(new Set([Icons.Sun]));
     const ranks = items.map((item) => item.sortRank ?? 0);
     expect(ranks).toEqual([...ranks].sort((left, right) => right - left));
+  });
+
+  it('adds a custom choice live, previews without saving, and removes the row when unavailable', () => {
+    const { store, result } = render();
+    const custom = resolveDeploymentThemes({
+      customTheme: { base: 'nord', label: 'Polar Night', fonts: { body: 'Georgia' } },
+    });
+    const rows = () => result.current.pages.theme.items;
+    const id = 'theme:custom-theme';
+    expect(rows().some((item) => item.id === id)).toBe(false);
+    const before = store.get(settingsAtom);
+    act(() => store.set(deploymentThemesAtom, custom));
+    const row = find(rows(), id);
+    expect(row.title).toBe('Polar Night');
+    for (const text of ['Polar Night', 'custom']) {
+      expect(find(search(result.current.commands, text), id).title).toBe('Polar Night');
+    }
+    let end: (() => void) | undefined;
+    act(() => {
+      end = row.preview?.();
+    });
+    expect(store.get(themePreviewAtom)).toBe('custom-theme');
+    expect(store.get(settingsAtom)).toBe(before);
+    act(() => end?.());
+    act(() => row.onSelect?.());
+    expect(store.get(settingsAtom)).toMatchObject({
+      themeId: 'custom-theme',
+      useSystemTheme: false,
+    });
+    act(() =>
+      store.set(
+        deploymentThemesAtom,
+        resolveDeploymentThemes({
+          customTheme: { base: 'nord', label: ' ', fonts: { body: 'Georgia' } },
+        })
+      )
+    );
+    expect(find(rows(), id).title).toBe('Custom');
+    act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes(undefined)));
+    expect(rows().some((item) => item.id === id)).toBe(false);
   });
 
   it('makes a chosen theme the fixed one, and System Theme turns it on again', () => {

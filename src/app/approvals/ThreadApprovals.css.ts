@@ -1,9 +1,11 @@
 import { style, globalStyle, keyframes } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color, config, toRem } from 'folds';
 import { Button as kitButton } from '../ui/kit/Button.css';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import * as disclosure from '../ui/styles/MessageDisclosure.css';
+import { composerGutter } from '../ui/styles/RoomOverlay.css';
 import { globalTouchTarget } from '../ui/styles/touchTarget';
+import { ACTION_TOUCH_ROW_GAP, actionTouchBlockReach } from './approvalTouchSpacing';
 
 export const Bar = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
@@ -14,7 +16,7 @@ export const Bar = style([
     justifyContent: 'space-between',
     gap: 8,
     padding: '8px 12px',
-    margin: `0 ${config.space.S400} ${config.space.S200}`,
+    margin: `0 ${composerGutter} ${config.space.S200}`,
     minWidth: 0,
     borderRadius: config.radii.R400,
     color: color.SurfaceVariant.OnContainer,
@@ -153,11 +155,15 @@ export const Actions = style({
   columnGap: 8,
   rowGap: 10,
   selectors: { '[data-approval-arguments] > &': { marginInlineStart: 'auto' } },
+  '@media': { '(pointer: coarse)': { rowGap: ACTION_TOUCH_ROW_GAP } },
 });
-// To a finger each button is 44 px wide where the row allows, and reaches 5 px up and down,
-// halfway to the controls above and below it.
-globalTouchTarget(`${Actions} > button:not(.${kitButton.classNames.base})`, '4px', {
-  blockReach: '5px',
+// Grow from the padding box to half the gap between buttons, including the border.
+const outlinedActions = `${Actions} > button:not(.${kitButton.classNames.base})`;
+globalStyle(outlinedActions, {
+  '@media': { '(pointer: coarse)': { borderWidth: config.borderWidth.B300 } },
+});
+globalTouchTarget(outlinedActions, `calc(4px + ${config.borderWidth.B300})`, {
+  blockReach: actionTouchBlockReach(config.borderWidth.B300),
 });
 
 export const Call = style({
@@ -229,7 +235,10 @@ export const SectionBody = style({
   minWidth: 0,
   paddingInlineStart: 38,
   selectors: { [`${Section} > &`]: { paddingInlineStart: 0 } },
-  '@media': { '(max-width: 599px)': { paddingInlineStart: 0 } },
+  '@media': {
+    '(max-width: 599px)': { paddingInlineStart: 0 },
+    '(pointer: coarse)': { rowGap: ACTION_TOUCH_ROW_GAP },
+  },
 });
 export const SectionCount = style({ opacity: config.opacity.P400, whiteSpace: 'nowrap' });
 export const SectionMeta = style({ opacity: config.opacity.P400 });
@@ -309,6 +318,7 @@ export const DenyRow = style({
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: 8,
+  '@media': { '(pointer: coarse)': { rowGap: ACTION_TOUCH_ROW_GAP } },
 });
 globalStyle(`[data-approval-arguments] > :is(.${DenyRow}, .${Durations}, .${Stack})`, {
   flex: '1 1 100%',
@@ -316,4 +326,8 @@ globalStyle(`[data-approval-arguments] > :is(.${DenyRow}, .${Durations}, .${Stac
 });
 // The reason field fills the row; the actions stay at the end even when they wrap below it.
 globalStyle(`${DenyRow} > :first-child`, { flex: '1 1 12rem', minWidth: 0 });
+// The folds reason input fills its wrapper's height. Make the field itself a full touch target.
+globalStyle(`[data-approval-arguments] > ${DenyRow} > :first-child`, {
+  '@media': { '(pointer: coarse)': { blockSize: `max(44px, ${toRem(40)})` } },
+});
 globalStyle(`${DenyRow} > ${Actions}`, { marginInlineStart: 'auto', minInlineSize: 0 });

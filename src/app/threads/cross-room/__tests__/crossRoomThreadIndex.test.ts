@@ -655,14 +655,14 @@ describe('crossRoomThreadIndex', () => {
     const before = entry();
     expect(before?.isResolved).toBe(false);
 
-    setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, {
+    setPendingThreadTag(room, threadRootId, RESOLVED_TAG, {
       set_by: '@alice:example.org',
       set_at: '2026-05-06T00:00:00Z',
     });
     expect(entry()?.isResolved).toBe(true);
     expect(entry()?.resolvedTs).toBeUndefined();
 
-    clearPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG);
+    clearPendingThreadTag(room, threadRootId, RESOLVED_TAG);
     expect(entry()).toEqual(before);
   });
 
@@ -675,8 +675,8 @@ describe('crossRoomThreadIndex', () => {
     expect(entry()?.resolvedTs).toBe(100);
 
     const until = '2026-05-08T00:00:00Z';
-    setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, null);
-    setPendingThreadTag(room.roomId, threadRootId, SNOOZED_TAG, { ...metadata, data: { until } });
+    setPendingThreadTag(room, threadRootId, RESOLVED_TAG, null);
+    setPendingThreadTag(room, threadRootId, SNOOZED_TAG, { ...metadata, data: { until } });
     expect(entry()).toMatchObject({ isResolved: false, snoozedUntilTs: Date.parse(until) });
     expect(entry()?.resolvedTs).toBeUndefined();
   });
@@ -766,17 +766,25 @@ describe('crossRoomThreadIndex', () => {
     expect(entry?.lastActivityTs).toBe(150);
   });
 
-  it("keeps the root's time apart from the latest reply's", () => {
+  it("keeps the root's time apart from live bounds and does not derive checkpoint bounds", () => {
     const root = makeEvent({ id: '$root', body: 'Root preview', ts: 100 });
     const reply = makeEvent({ id: '$reply', body: 'Reply', ts: 150, threadRootId: '$root' });
 
-    const entry = buildCrossRoomThreadIndexEntry({
+    const options = {
       room: makeRoom({ root, replies: [reply] }),
       threadRootId: '$root',
       tagSnapshot,
-    });
+    };
+    const live = buildCrossRoomThreadIndexEntry(options);
+    const checkpoint = buildCrossRoomThreadIndexEntry({ ...options, evidence: { rootTs: 100 } });
 
-    expect(entry?.rootTs).toBe(100);
+    expect(live?.rootTs).toBe(100);
+    expect(live?.loadedSdkEventCount).toBe(1);
+    expect(live?.threadRecord.eventBounds).toMatchObject({ oldestTs: 150, newestTs: 150 });
+    expect(checkpoint?.rootTs).toBe(100);
+    expect(checkpoint).not.toHaveProperty('loadedSdkEventCount');
+    expect(checkpoint?.threadRecord.eventBounds).toEqual({});
+    expect(checkpoint?.threadRecord.status.replyCount).toBe(live?.threadRecord.status.replyCount);
   });
 
   it('computes involvement from root sender, visible reply sender, and direct mentions', () => {
@@ -1111,6 +1119,9 @@ describe('crossRoomThreadIndex', () => {
     });
 
     expect(next.version).toBe(2);
+    expect(next.change?.from.deref()).toBe(inserted.entries);
+    expect(next.change?.to).toBe(next.entries);
+    expect(next.change?.roomIds).toEqual(new Set([entryA.roomId, entryB.roomId, entryC.roomId]));
     expect(next.entries.get(entryA.key)?.summaryText).toBe('Updated A');
     expect(next.entries.get(entryA.key)?.generation).toBe(entryA.generation + 1);
     expect(next.entries.get(entryB.key)).toBe(inserted.entries.get(entryB.key));

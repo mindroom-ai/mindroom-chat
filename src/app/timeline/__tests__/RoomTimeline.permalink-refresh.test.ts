@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readVirtualizerHoldOffset } from '../virtualizerPort';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import {
   compactPlaceholderType,
   create,
@@ -28,6 +29,7 @@ import {
   setThreadAwareTimelineRefreshHook,
   TEST_DEFAULT_THREAD_FILTER_STATE,
   threadLastActivityTsMapMock,
+  threadRenderStateMock,
   threadResolutionMapMock,
   TimelineRefreshHarness,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -485,6 +487,63 @@ describe('RoomTimeline', () => {
           }
         }
       );
+
+      it('keeps the newer reply highlighted after a stale same-thread lookup', async () => {
+        const { RoomTimeline } = await import('../RoomTimeline');
+        const { Message } = await import('../../messages/Message');
+        const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+        const threadId = '$root';
+        const root = makeEvent(threadId, { isThreadRoot: true, ts: 1 });
+        const older = makeEvent('$older-reply', { threadRootId: threadId, ts: 2 });
+        const newer = makeEvent('$newer-reply', { threadRootId: threadId, ts: 3 });
+        // The SDK knows the older reply before it is positioned in the thread window.
+        const known = [root, older, newer];
+        const room = makeRoom({
+          findEventById: (id) => known.find((event) => event.getId() === id),
+        });
+        const thread = room.createThread(threadId, root, [newer]);
+        const threadWindow = thread as typeof thread & {
+          addEvents(events: ReturnType<typeof makeEvent>[], toStart: boolean): void;
+          getUnfilteredTimelineSet(): { getLiveTimeline(): ReturnType<typeof makeTimeline> };
+        };
+        // Hold session bootstrap so the route effect is the only jump producer in this test.
+        Object.assign(thread, { initialize: () => new Promise<never>(() => undefined) });
+        const showRows = (events: ReturnType<typeof makeEvent>[]) => {
+          threadRenderStateMock.threadEvents = events;
+          threadRenderStateMock.threadEventIndexMapRef.current = new Map(
+            events.map((event, index) => [event.getId(), index])
+          );
+        };
+        showRows([root, newer]);
+        const lookup = deferred<ReturnType<typeof makeTimeline>>();
+        matrixClientMock.getEventTimeline.mockImplementation(async (_set, id) =>
+          id === older.getId() ? lookup.promise : undefined
+        );
+
+        const route = (eventId: string) =>
+          React.createElement(Harness, { room, threadId, eventId });
+        let view!: ReturnType<typeof create>;
+        await act(async () => {
+          view = create(route(older.getId()));
+        });
+        expect(matrixClientMock.getEventTimeline).toHaveBeenCalledWith(
+          threadWindow.getUnfilteredTimelineSet(),
+          older.getId()
+        );
+        await act(async () => view.update(route(newer.getId())));
+        await act(async () => {
+          threadWindow.addEvents([older], true);
+          showRows([root, older, newer]);
+          view.update(route(newer.getId()));
+          lookup.resolve(threadWindow.getUnfilteredTimelineSet().getLiveTimeline());
+        });
+
+        const highlighted = view.root
+          .findAllByType(Message)
+          .filter((row) => row.props.highlight === true)
+          .map((row) => row.props['data-message-id']);
+        expect(highlighted).toEqual([newer.getId()]);
+      });
 
       const threadAnswer = {
         content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread-root' } },
@@ -1078,6 +1137,8 @@ describe('RoomTimeline', () => {
 
       it('releases a clamped negative hold at the start of a detached permalink timeline', async () => {
         const { RoomTimeline } = await import('../RoomTimeline');
+        const { RenderMessageContent } =
+          await import('../../messages/content/RenderMessageContent');
         const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
         const ev = makeEvent('$old-target');
         const targetTimeline = makeTimeline([ev], {
@@ -1104,6 +1165,11 @@ describe('RoomTimeline', () => {
             await flushAsyncWork(5);
           });
           expect(getRenderedEventIds(renderer!)).toContain(ev.getId());
+          expect(
+            renderer!.root.findAllByType(RenderMessageContent).map((node) => node.props)
+          ).toContainEqual(
+            expect.objectContaining({ eventId: ev.getId(), recommendationShortcut: false })
+          );
 
           const instance = roomTimelineVirtualizerState.lastInstance as Record<string, unknown>;
           const notify = vi.fn();

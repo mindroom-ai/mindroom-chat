@@ -7,6 +7,7 @@ import {
   type CSSProperties,
 } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../../ui/InsetScrollbar.css';
 import {
@@ -49,6 +50,9 @@ const ViewBase = style({
 const roomInsets = {
   paddingBlockStart: topInset,
   paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
+  // Even a 0.01ms reduced-motion transition can leave WebKit using stale padding
+  // during scroll restoration, then adjusting scroll after the inset updates.
+  transitionProperty: 'none',
 };
 const pageTopInset = {
   paddingBlockStart: `calc(${overviewInset} + ${config.space.S100})`,
@@ -56,21 +60,16 @@ const pageTopInset = {
   transitionProperty: 'none',
 };
 
-export const View = style([
-  ViewBase,
-  ScrollViewport,
-  // Even a 0.01ms reduced-motion transition can leave WebKit using stale padding
-  // during scroll restoration, then adjusting scroll after the inset updates.
-  { ...roomInsets, transitionProperty: 'none' },
-]);
+export const View = style([ViewBase, ScrollViewport, roomInsets]);
 export const ViewPage = style([
   ViewBase,
   Viewport,
   {
     ...pageTopInset,
     minBlockSize: 0,
-    paddingBlockEnd: config.space.S400,
+    paddingBlockEnd: `calc(${footerInset} + ${config.space.S400})`,
     scrollPaddingTop: overviewInset,
+    scrollPaddingBottom: footerInset,
     // WebKit can keep the expanded toolbar's scroll adjustment after it closes.
     overflowAnchor: 'none',
   },
@@ -85,7 +84,8 @@ export const ViewColumnsPage = style([
     ...pageTopInset,
     minBlockSize: 0,
     overflow: 'hidden',
-    paddingBlockEnd: config.space.S300,
+    // Keep the whole board, including its native scrollbars, clear of the footer as in a room.
+    paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
   },
 ]);
 
@@ -95,7 +95,7 @@ export const EmptyState = style({
   justifyContent: 'center',
   minHeight: '8rem',
   padding: config.space.S400,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   border: `${config.borderWidth.B300} dashed ${color.SurfaceVariant.ContainerLine}`,
   color: color.SurfaceVariant.OnContainer,
 });
@@ -259,7 +259,7 @@ export const Card = style([
     padding: `${config.space.S200} ${config.space.S300}`,
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
     inlineSize: '100%',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.card,
     vars: { [cardSurface]: color.SurfaceVariant.Container },
     backgroundColor: cardSurface,
     minInlineSize: 0,
@@ -306,7 +306,7 @@ export const CardButton = style([
     color: 'inherit',
     textAlign: 'start',
     cursor: 'pointer',
-    borderRadius: config.radii.R300,
+    borderRadius: corner.control,
     ':focus-visible': focusRing,
     selectors: { [`&${KEY_FOCUS}`]: focusRing },
   },

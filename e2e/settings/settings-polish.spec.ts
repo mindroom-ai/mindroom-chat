@@ -65,10 +65,28 @@ const openSettings = async (page: Page) => {
 };
 
 const computedRgb = (css: string): Rgba => {
-  const [red, green, blue, alpha = 1] = (css.match(/rgba?\(([^)]+)\)/)?.[1] ?? '')
-    .split(',')
-    .map(Number);
-  return [red!, green!, blue!, alpha];
+  const srgb = css.match(/color\(srgb ([^)]+)\)/);
+  const channels = srgb ? srgb[1]!.split(/[ /]+/) : css.match(/rgba?\(([^)]+)\)/)?.[1]?.split(',');
+  if (!channels) throw new Error(`Expected a computed color: ${css}`);
+  const [red, green, blue, alpha = 1] = channels.map(Number);
+  const scale = srgb ? 255 : 1;
+  return [red! * scale, green! * scale, blue! * scale, alpha];
+};
+
+/** The kit field is translucent; compare ink with its fill painted over the sidebar. */
+const paintedSearchFill = async (frame: Locator): Promise<Rgba> => {
+  const { field, nav } = await frame.evaluate((element) => ({
+    field: getComputedStyle(element).backgroundColor,
+    nav: getComputedStyle(element.closest('nav')!).backgroundColor,
+  }));
+  const [r, g, b, alpha] = computedRgb(field);
+  const [nr, ng, nb] = computedRgb(nav);
+  return [
+    r * alpha + nr * (1 - alpha),
+    g * alpha + ng * (1 - alpha),
+    b * alpha + nb * (1 - alpha),
+    1,
+  ];
 };
 
 /** The `/` key with nothing focused, from a switch, and in two text fields. */
@@ -77,17 +95,29 @@ const exerciseSlash = async (page: Page) => {
   const field = searchField(dialog);
   await expect(field).not.toBeFocused();
   const frame = field.locator('..');
-  await expect(frame).toHaveCSS('box-shadow', 'none');
-  const fill = await frame.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const idleShadow = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
+  const placeholder = await field.evaluate((element) => {
+    const style = getComputedStyle(element, '::placeholder');
+    return { color: style.color, opacity: Number(style.opacity) };
+  });
+  const ink = computedRgb(placeholder.color);
+  ink[3] *= placeholder.opacity;
+  expect(contrastRatio(ink, await paintedSearchFill(frame))).toBeGreaterThanOrEqual(4.5);
 
   // Nothing focused yet: the key goes to the search field and types nothing.
   await page.keyboard.press('/');
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('');
 
-  const ring = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
-  expect(ring).toContain('inset');
-  expect(contrastRatio(computedRgb(ring), computedRgb(fill))).toBeGreaterThanOrEqual(3);
+  // Sample the finished ring: during the transition the browser may serialize an oklab mix.
+  await expect
+    .poll(async () => {
+      const ring = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
+      const ink = ring.match(/rgba?\([^)]+\)|color\(srgb [^)]+\)/)?.[0];
+      if (ring === idleShadow || !ring.includes('inset') || !ink) return 0;
+      return contrastRatio(computedRgb(ink), await paintedSearchFill(frame));
+    })
+    .toBeGreaterThanOrEqual(3);
 
   // From a switch, which takes no text, as well.
   const systemTheme = setting(dialog, 'systemTheme').getByRole('switch');
@@ -141,8 +171,7 @@ const shoot = async (
   show: (dialog: Locator) => Promise<void>
 ) => {
   await openThemed(page, themeId, viewport);
-  // On a phone the page that covers the menu may rename the dialog; it is the only one.
-  await show(page.getByRole('dialog'));
+  await show(dialogOf(page));
   await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
   await page.mouse.move(0, 0);
   // The dialog slides in for 200 ms.
@@ -150,14 +179,15 @@ const shoot = async (
   await page.screenshot({ path: `${SHOTS}/${file}` });
 };
 
-/** The Theme card up close, the pointer resting on where System Theme applies. */
+/** The page's device scope above the Theme card. */
 const shootScope = async (page: Page, themeId: string, file: string) => {
   const dialog = await openThemed(page, themeId, DESKTOP);
-  await setting(dialog, 'systemTheme').locator('[data-setting-scope]').hover();
-  // Tooltips open after a short delay.
-  await page.waitForTimeout(800);
+  const scope = dialog.getByText('This device', { exact: true });
+  await expect(scope).toBeVisible();
+  const label = (await scope.boundingBox())!;
   const card = (await dialog.locator('[data-sequence-card]').first().boundingBox())!;
-  const clip = { x: card.x - 24, y: card.y - 56, width: card.width + 48, height: card.height + 96 };
+  const top = label.y - label.height;
+  const clip = { x: card.x, y: top, width: card.width, height: card.y + card.height - top };
   await page.screenshot({ path: `${SHOTS}/${file}`, clip });
 };
 
@@ -243,25 +273,45 @@ const pageLines = (dialog: Locator) =>
       parseFloat(getComputedStyle(header).borderBottomWidth) > 0 ||
       drawn(getComputedStyle(header, '::after')) ||
       drawn(getComputedStyle(header, '::before'));
-    const rows = [...element.querySelectorAll('[data-settings-page] [data-sequence-card] > *')];
+    const cards = [...element.querySelectorAll('[data-settings-page] [data-sequence-card]')];
+    const rows = cards.flatMap((card) => [...card.children]);
+    // Computed colors can have legacy RGBA or modern slash-alpha syntax.
+    const transparent = /^transparent$|^rgba\([^)]*,\s*0\)$|\/\s*0%?\)$/;
+    const insetRows = rows.filter((row) => {
+      const line = getComputedStyle(row, '::before');
+      return (
+        drawn(line) &&
+        line.display !== 'none' &&
+        line.visibility === 'visible' &&
+        Number(line.opacity) > 0 &&
+        line.borderBlockStartStyle === 'solid' &&
+        parseFloat(line.borderBlockStartWidth) > 0 &&
+        !transparent.test(line.borderBlockStartColor) &&
+        parseFloat(line.insetInlineStart) > 0 &&
+        parseFloat(line.insetInlineEnd) > 0
+      );
+    });
     return {
       titleBar: headers.length > 0 ? headers.some(lined) : null,
       rows: rows.length,
-      rowLines: rows.filter((row) => {
+      cardStarts: rows.filter((row) => row.matches(':first-child')).length,
+      firstRowLines: insetRows.filter((row) => row.matches(':first-child')).length,
+      insetRowLines: insetRows.length,
+      rowBorders: rows.filter((row) => {
         const style = getComputedStyle(row);
         return parseFloat(style.borderTopWidth) > 0 || parseFloat(style.borderBottomWidth) > 0;
       }).length,
     };
   });
 
-/** Checks the rows of a settings menu: 32 px tall, 4 px apart, 8 px to the icon, 8 px to the name. */
-const expectMenuRows = (rows: RowMetrics[], open: string) => {
+/** Global rows absorb their gap without changing the menu's vertical rhythm. */
+const expectMenuRows = (rows: RowMetrics[], open: string, global = true) => {
   expect(rows.length).toBeGreaterThan(3);
   for (const row of rows) {
-    expect(row.height, row.label).toBeCloseTo(32, 0);
+    expect(row.height, row.label).toBeCloseTo(global ? 36 : 32, 0);
     expect(row.edge, row.label).toBeCloseTo(8, 0);
     expect(row.iconGap, row.label).toBeCloseTo(8, 0);
-    if (row.gapAfter !== null) expect(row.gapAfter, row.label).toBeCloseTo(4, 0);
+    if (row.gapAfter !== null) expect(row.gapAfter, row.label).toBeCloseTo(global ? 0 : 4, 0);
     // Inactive rows are quiet, not dimmed like disabled controls.
     expect(row.labelOpacity, row.label).toBe(row.label === open ? 1 : 0.9);
   }
@@ -340,7 +390,7 @@ const checkSpacing = async (page: Page, prefix: string, keyboard: boolean) => {
   const dialog = await openSettings(page);
   await page.mouse.move(0, 0);
   const nav = dialog.getByRole('navigation', { name: 'Settings' });
-  const settingsRows = await measureMenuRows(nav.locator('[role="group"]').first().locator('..'));
+  const settingsRows = await measureMenuRows(nav.locator('div:has(> [role="group"])'));
   expectMenuRows(settingsRows, 'Appearance');
 
   // A click shows no ring; the keyboard's ring is drawn inside the row it marks.
@@ -358,11 +408,20 @@ const checkSpacing = async (page: Page, prefix: string, keyboard: boolean) => {
     expect(ring.reach).toBeLessThanOrEqual(0);
     const name = chats.locator('> :last-child');
     expect(await name.evaluate((element) => getComputedStyle(element).opacity)).toBe('1');
+    const zoom = setting(dialog, 'pageZoom').getByRole('button');
+    await zoom.focus();
+    await expect(zoom).toHaveCSS('outline-style', 'solid');
+    expect(await zoom.evaluate((element) => getComputedStyle(element, '::before').display)).toBe(
+      'none'
+    );
   }
 
   const lines = await pageLines(dialog);
-  expect(lines).toEqual({ titleBar: false, rows: lines.rows, rowLines: 0 });
-  expect(lines.rows).toBeGreaterThan(1);
+  expect(lines.titleBar).toBe(false);
+  expect(lines.firstRowLines).toBe(0);
+  expect(lines.insetRowLines).toBe(lines.rows - lines.cardStarts);
+  expect(lines.insetRowLines).toBeGreaterThan(0);
+  expect(lines.rowBorders).toBe(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
@@ -374,20 +433,20 @@ const checkSpacing = async (page: Page, prefix: string, keyboard: boolean) => {
   await expect(general).toBeVisible();
   await page.mouse.move(0, 0);
   const roomRows = await measureMenuRows(general.locator('..'));
-  expectMenuRows(roomRows, 'General');
+  expectMenuRows(roomRows, 'General', false);
   const roomLines = await pageLines(page.getByRole('dialog'));
-  expect(roomLines).toEqual({ titleBar: false, rows: roomLines.rows, rowLines: 0 });
+  expect(roomLines).toMatchObject({ titleBar: false, insetRowLines: 0, rowBorders: 0 });
   return { settingsRows, ring, lines, roomRows, roomLines };
 };
 
-test('menu rows are spaced apart, focus stays inside a row, and no lines divide the page', async ({
+test('menu density and keyboard focus stay intact; only global cards gain inset separators', async ({
   page,
 }, testInfo) => {
   const measured = await checkSpacing(page, 'settings_spacing', true);
   await testInfo.attach('spacing.json', { body: JSON.stringify(measured) });
 });
 
-test('menu rows are spaced apart and no lines divide the page (WebKit)', async ({
+test('menu density stays intact and only global cards gain inset separators (WebKit)', async ({
   baseURL,
 }, testInfo) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');

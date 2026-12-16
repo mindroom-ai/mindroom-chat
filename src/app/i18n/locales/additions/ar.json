@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "المحادثات المرتبطة",
+    "count": "المحادثات المرتبطة (⁨{{count}}⁩)",
+    "choose": "ربط محادثة…",
+    "link": "ربط المحادثة",
+    "unlink": "إزالة ربط المحادثة",
+    "untitled": "محادثة بلا عنوان",
+    "paste": "أو الصق رابط محادثة",
+    "invalid": "اختر محادثة أخرى في غرفة يمكنك استخدامها.",
+    "failed": "تعذّر إكمال الإجراء. حاول مجددًا."
+  },
+  "options": {
+    "themeName": {
+      "custom": "مخصص"
+    }
+  },
   "threadFilter": {
     "layout": "تخطيط المحادثات",
     "list": "قائمة",
@@ -249,7 +265,8 @@
       "close": "إغلاق",
       "previous": "الصورة السابقة",
       "next": "الصورة التالية",
-      "wheelZoomHint": "⁨{{key}}⁩ + التمرير للتكبير"
+      "controls": "عناصر التحكم بالصورة",
+      "fit": "ملاءمة الصورة"
     },
     "inviteUserPrompt": {
       "invited": "تمت دعوة ⁨{{user}}⁩.",
@@ -374,7 +391,12 @@
     "leaveRoomPrompt": {
       "close": "إغلاق",
       "forget": "نسيان هذه الغرفة",
-      "forgetDescription": "يزيلها أيضًا من حسابك مع سجلها. يمكنك الانضمام مجددًا لاحقًا إذا سمحت الغرفة بذلك."
+      "forgetDescription": "أزل هذه الغرفة وسجلها من حسابك. لن يؤدي ذلك إلى محو رسائل الآخرين.",
+      "personalDescription": "ستغادر هذه الغرفة بحسابك فقط. سيبقى الأعضاء الآخرون في الغرفة.",
+      "listingRemains": "إذا كانت الغرفة مُدرجة ضمن غرفة أخرى، فسيبقى إدراجها كما هو.",
+      "leaveAndForget": "مغادرة ونسيان",
+      "partialFailure": "غادرت الغرفة، لكن تعذّر نسيانها.",
+      "retryForget": "إعادة محاولة النسيان"
     },
     "memberFilters": {
       "label": "إظهار الأعضاء"
@@ -389,7 +411,11 @@
     },
     "roomCard": {
       "forget": "نسيان الغرفة",
-      "banned": "أنت محظور من هذه الغرفة."
+      "banned": "أنت محظور من هذه الغرفة.",
+      "unavailableTitle": "الغرفة غير متاحة",
+      "unavailableDescription": "قد تكون الغرفة خاصة أو لم تعد موجودة أو تعذّر تحميل معلوماتها. يمكنك المحاولة مجددًا أو الرجوع.",
+      "unnamedRoom": "غرفة",
+      "forgetFailed": "تعذّر نسيان هذه الغرفة. يمكنك المحاولة مجددًا."
     },
     "userRoomProfile": {
       "editProfile": "تعديل الملف الشخصي"
@@ -659,6 +685,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "سمة مساحة العمل",
+        "conversations": "المحادثات",
+        "applyThemeToConversations": "تطبيق السمة على المحادثات",
+        "applyThemeDescription": "استخدام ألوان مساحة العمل في التطبيق كله، بما في ذلك المحادثات.",
+        "conversationAppearance": "مظهر المحادثات"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "الحزمة الشخصية",
@@ -691,6 +724,7 @@
       },
       "sidebar": {
         "title": "الشريط الجانبي",
+        "tabUnavailable": "غير متاح حاليًا.",
         "navigation": "التنقل",
         "direct": "إظهار الرسائل المباشرة في الشريط الجانبي",
         "directDescription": "الرسائل المباشرة في تبويب مستقل على الشريط الجانبي. عند إخفائها، افتحها من الرئيسية أو من القائمة ⋮ في الرئيسية.",
@@ -1130,7 +1164,10 @@
       "newSubRoom": "غرفة فرعية جديدة",
       "description": "يمكن لأعضاء ⁨{{name}}⁩ الانضمام إليها، وينضم إليها الوكلاء في ⁨{{name}}⁩ من تلقاء أنفسهم.",
       "noPermission": "لا يمكنك تغيير الغرف المدرجة تحت ⁨{{name}}⁩",
-      "takeOff": "إزالة من ⁨{{name}}⁩"
+      "takeOff": "إزالة من ⁨{{name}}⁩",
+      "removeDescription": "ستُزال الغرفة من القائمة لدى الجميع. لن تُحذف الغرفة وسيبقى الأشخاص فيها، لكن قد يغادرها الوكلاء الذين انضموا إليها تلقائيًا.",
+      "removeFailed": "تعذّرت إزالة الإدراج. يمكنك المحاولة مجددًا.",
+      "removeListing": "إزالة"
     },
     "quickCapture": {
       "title": "الالتقاط السريع",
@@ -1953,6 +1990,16 @@
       "messageReactionActions": {
         "reactionFailed": "تعذر تغيير تفاعلك. حاول مرة أخرى."
       },
+      "historicalActivity": "نشاط تاريخي",
+      "pinHistory": {
+        "pinnedBy": "ثبّت ⁨{{name}}⁩ رسالة",
+        "pinned": "تم تثبيت رسالة",
+        "previewBy": "⁨{{author}}⁩: ⁨{{preview}}⁩",
+        "messageBy": "رسالة من ⁨{{author}}⁩",
+        "loading": "جارٍ تحميل الرسالة…",
+        "unavailable": "الرسالة غير متاحة",
+        "pinListUpdated": "تم تحديث الرسائل المثبّتة"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "الانتقال إلى رسالة ⁨{{name}}⁩"
       },
@@ -2236,6 +2283,7 @@
         "profileChanges_other": "⁨{{count}}⁩ تغييرًا في الملف الشخصي"
       },
       "questionCard": {
+        "recommended": "موصى به",
         "title": "سؤال",
         "waiting": "بانتظارك",
         "answered": "تمت الإجابة",
@@ -2440,6 +2488,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "عرض مدمج",
+        "useRoomDefault": "استخدام العرض الافتراضي للغرفة",
         "threadFiltersActive": "عوامل تصفية سلاسل المحادثات (مفعّلة)",
         "mindroomSettings": "إعدادات MindRoom"
       },
@@ -2464,8 +2513,6 @@
         "removedRoomTopic": "أزال <sender>⁨{{sender}}⁩</sender> موضوع الغرفة"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "توسيع كل الرسائل الطويلة",
-        "collapseAllLong": "طي كل الرسائل الطويلة",
         "showFullMessage": "عرض الرسالة كاملة"
       },
       "compactRoomEmptyState": {
@@ -2529,6 +2576,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "مستأنفة",
+      "jobAge": "عمر المهمة",
+      "turnElapsed": "هذه الجولة",
+      "previousModel": "نموذج ظهر سابقًا: ⁨{{model}}⁩",
+      "requestedModel": "النموذج المطلوب أصلاً: ⁨{{model}}⁩",
       "serviceRunning": "الخدمة قيد التشغيل",
       "serviceRunningFor": "الخدمة قيد التشغيل: ⁨{{tool}}⁩",
       "serviceCount_zero": "الخدمات: ⁨{{count}}⁩",
@@ -2922,6 +2974,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "استخدام نموذج الغرفة",
+        "currentChoiceUnknown": "النموذج الحالي لهذا النقاش غير معروف بعد.",
         "effort": "الجهد",
         "effortFor": "الجهد لـ ⁨{{model}}⁩",
         "effortLevel": "الجهد: ⁨{{level}}⁩",
@@ -2983,6 +3037,33 @@
         "kept": "بقيت مسودتك كما هي. انسخ الطلب لتضيفه بنفسك.",
         "copied": "نُسخ الطلب. الصقه في مسودتك."
       }
+    },
+    "personalCodex": {
+      "title": "حساباتي في Codex",
+      "organizationUsage": "استخدام المؤسسة",
+      "description": "نشاط MindRoom الموسوم لكل اتصال خلال آخر سبعة أيام. تقديرات أسعار API ليست فواتير. تُحدّث قراءات الحصة مع استخدام Codex وقد تشمل تطبيقات أخرى.",
+      "server": "الخادم",
+      "matrixServer": "⁨{{agent}}⁩ (Matrix)",
+      "refresh": "تحديث حساباتي في Codex",
+      "loading": "جارٍ التحقق من حساباتك في Codex…",
+      "pending": "لا يزال تقرير النشاط قيد الإعداد. قد تظهر الحصة أولاً. يمكنك التحديث مرة أخرى.",
+      "unavailable": "التقرير الشخصي غير متاح على هذا الخادم.",
+      "empty": "لم تُبلّغ أي اتصالات Codex شخصية.",
+      "defaultConnection": "الاتصال الافتراضي",
+      "notReported": "لم يُبلّغ عنه",
+      "apiEstimate": "تقدير API: ⁨{{cost}}⁩",
+      "partial": "بيانات جزئية",
+      "asOf": "النشاط حتى ⁨{{time}}⁩ UTC",
+      "observed": "قياس الحصة في ⁨{{time}}⁩ UTC",
+      "expired": "انتهت إحدى فترات الحصة. في انتظار قراءة جديدة.",
+      "details": "تفاصيل النشاط والحصة",
+      "daily": "النشاط اليومي (UTC)",
+      "history": "قراءات الحصة (UTC)",
+      "primary": "فترة الحصة الأساسية",
+      "secondary": "فترة الحصة الثانوية",
+      "used": "استُخدم ⁨{{percent}}⁩",
+      "pace": "بالوتيرة الأخيرة، قد يُستخدم نحو ⁨{{percent}}⁩ عند إعادة الضبط.",
+      "paceExhausted": "بالوتيرة الأخيرة، قد تنفد الحصة قبل إعادة الضبط."
     },
     "usage": {
       "title": "الاستخدام والحدود",
@@ -3130,6 +3211,7 @@
       "settingDescription": "اضغط مطولًا على إرسال للاختيار لرسالة واحدة."
     },
     "replyInThread": "الرد في سلسلة المحادثة…",
+    "newThread": "سلسلة جديدة…",
     "newThreadIn": "سلسلة محادثة جديدة في ⁨{{room}}⁩…",
     "newThreadWith": "سلسلة محادثة جديدة مع ⁨{{name}}⁩…",
     "aiEdit": {
@@ -3278,6 +3360,7 @@
   "shortcuts": {
     "help": {
       "title": "اختصارات لوحة المفاتيح",
+      "search": "ابحث في اختصارات لوحة المفاتيح",
       "close": "إغلاق",
       "hintsSwitch": "إظهار تلميحات الاختصارات عند الضغط مطولًا على ⁨{{key}}⁩"
     },
@@ -3318,6 +3401,7 @@
       "nextThread": "تحديد سلسلة المحادثة التالية",
       "openThread": "الانتقال إلى سلاسل المحادثات، ثم فتح السلسلة المحددة",
       "openThreadBeside": "فتح السلسلة المحددة في عمود ثانٍ",
+      "answerRecommendedQuestion": "اختيار الإجابة الموصى بها",
       "leaveThread": "مغادرة سلسلة المحادثة المفتوحة، ثم قائمة السلاسل",
       "resolveThread": "حل سلسلة المحادثة المفتوحة أو المحددة أو إعادة فتحها",
       "undoResolve": "التراجع عن حل سلسلة المحادثة",
@@ -3371,6 +3455,10 @@
     "close": "إغلاق السلسلة",
     "resizeSecond": "تغيير حجم السلسلة الثانية",
     "second": "السلسلة الثانية",
+    "keepOnSide": "إبقاء على الجانب",
+    "swapSides": "تبديل الجانبين",
+    "expandSide": "توسيع",
+    "restoreSide": "فتح السلسلة الجانبية: ⁨{{name}}⁩",
     "dropSecond": "أفلِت للفتح في العمود الثاني",
     "newUnknown": "جديدة",
     "newAndReplies": "⁨{{news}}⁩ · ⁨{{replies}}⁩",
@@ -3815,7 +3903,6 @@
     "collapseColumn": "طي ⁨{{section}}⁩ (⁨{{count}}⁩)",
     "expandColumn": "توسيع ⁨{{section}}⁩ (⁨{{count}}⁩)",
     "foldColumn": "طي",
-    "showMoreInColumn": "عرض ⁨{{count}}⁩ إضافية",
     "live": {
       "title": "المواضيع النشطة",
       "resize": "تغيير حجم المواضيع النشطة",

@@ -5,6 +5,8 @@ import {
   useInsertionEffect,
   type ReactNode,
 } from 'react';
+import type { color } from 'folds';
+import type { ConversationAppearance } from '../lib/conversationAppearance';
 
 const configContext = createContext<ClientConfig | undefined>(undefined);
 configContext.displayName = 'ClientConfig';
@@ -144,6 +146,20 @@ export type NativePushClientConfig = {
   lang?: string;
 };
 
+/** Overrides for any of Folds' palette tokens. Omitted tokens use the selected base theme. */
+type CustomThemePaletteConfig = {
+  [Group in keyof typeof color]?: { [Token in keyof (typeof color)[Group]]?: string };
+};
+
+type CustomThemeConfig = {
+  /** Name of a built-in theme to extend, taking precedence over `dark`. */
+  base?: string;
+  dark?: boolean;
+  label?: string;
+  palette?: CustomThemePaletteConfig;
+  fonts?: { body?: string; mono?: string };
+};
+
 /**
  * The deployment's `config.json`. Every field is optional: a missing field means the built-in
  * default, so an empty object is a valid configuration.
@@ -158,11 +174,16 @@ export type ClientConfig = {
   auth?: AuthConfig;
   branding?: BrandingConfig;
   /**
-   * The theme people see until they pick one in Settings, Appearance, and on the signed-out pages:
-   * a theme's name, such as `green`; any other value keeps the light or dark theme the system's
-   * preference picks.
+   * The workspace theme before people pick one, and the theme of signed-out pages:
+   * a built-in name such as `green`, or `custom` when `customTheme` is valid. Any other value
+   * keeps the light or dark theme the system preference picks.
    */
   defaultTheme?: string;
+  customTheme?: CustomThemeConfig;
+  /** Whether signed-in conversations use the workspace theme when the device has no choice. */
+  defaultApplyThemeToConversations?: boolean;
+  /** The default neutral reading appearance, independent of the workspace theme. */
+  defaultConversationAppearance?: ConversationAppearance;
 
   hashRouter?: HashRouterConfig;
   featuredCommunities?: FeaturedCommunitiesConfig;

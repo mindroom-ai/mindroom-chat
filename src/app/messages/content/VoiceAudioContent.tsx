@@ -13,6 +13,7 @@ import { FocusTrap } from 'focus-trap-react';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import { Icon, IconButton, Icons, RectCords, Spinner, Text } from 'folds';
 import { PopOut, revealDirectionControls } from '../../ui/directional';
+import { useRowInteraction } from '../../ui/rowInteraction';
 import { Menu } from '../../ui/glass/GlassPrimitives';
 import type { IAudioInfo } from '../../matrix/types/common';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
@@ -28,7 +29,7 @@ import { VoicePlaybackRateButton } from './voice/VoicePlaybackRateButton';
 import { VoiceVolumeButton } from './voice/VoiceVolumeButton';
 import { getAudioContentSourceIdentity, voiceAudioPlayback } from './voice/voiceAudioPlayback';
 import { FileDownloadButton } from './FileHeader';
-import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
+import { AttachmentCopyLink } from '../MessageCopyLinkItem';
 import * as css from './VoiceAudioContent.css';
 
 const validSeconds = (value: number | undefined): number | undefined =>
@@ -121,9 +122,7 @@ function VoiceDetailsMenu({
         className={css.MoreMenu}
       >
         <VoiceVolumeButton className={css.MoreMenuAction} />
-        {showAttachmentLink && (
-          <AttachmentCopyLinkButton owner={owner} name={filename ?? subject} />
-        )}
+        {showAttachmentLink && <AttachmentCopyLink owner={owner} name={filename ?? subject} />}
         <FileDownloadButton
           className={css.MoreMenuAction}
           label={t('sharedUi.voiceAudioContent.download')}
@@ -188,6 +187,7 @@ export function VoiceAudioContent({
   const rate = useAtomValue(voiceMessagePlaybackRateAtom);
   const volume = useAtomValue(voiceMessageVolumeAtom);
   const [moreAnchor, setMoreAnchor] = useState<RectCords>();
+  useRowInteraction(!!moreAnchor);
   const identityRef = useRef(mediaIdentity);
 
   const matrixDuration = validSeconds(
@@ -281,6 +281,7 @@ export function VoiceAudioContent({
                   ? t('sharedUi.voiceAudioContent.pauseValue1', { value1: subject })
                   : t('sharedUi.voiceAudioContent.playValue1', { value1: subject })
               }
+              data-message-disclosure-toggle=""
               onClick={handlePlay}
             >
               {loadingSource ? (

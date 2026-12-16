@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "リンクされたスレッド",
+    "count": "リンクされたスレッド（{{count}}）",
+    "choose": "スレッドをリンク…",
+    "link": "スレッドをリンク",
+    "unlink": "スレッドのリンクを解除",
+    "untitled": "無題のスレッド",
+    "paste": "またはスレッドのリンクを貼り付け",
+    "invalid": "利用できるルームから別のスレッドを選択してください。",
+    "failed": "操作を完了できませんでした。もう一度お試しください。"
+  },
+  "options": {
+    "themeName": {
+      "custom": "カスタム"
+    }
+  },
   "threadFilter": {
     "layout": "スレッドのレイアウト",
     "list": "リスト",
@@ -224,7 +240,8 @@
       "close": "閉じる",
       "previous": "前の画像",
       "next": "次の画像",
-      "wheelZoomHint": "{{key}} + スクロールでズーム"
+      "controls": "画像の操作",
+      "fit": "画像を画面に合わせる"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} を招待しました。",
@@ -329,7 +346,12 @@
     "leaveRoomPrompt": {
       "close": "閉じる",
       "forget": "このルームを忘れる",
-      "forgetDescription": "履歴を含めてアカウントからも削除します。ルームが許可していれば、後で再び参加できます。"
+      "forgetDescription": "このルームと履歴を自分のアカウントから削除します。他の人のメッセージは消えません。",
+      "personalDescription": "このルームを退出するのは自分のアカウントだけです。他のメンバーはルームに残ります。",
+      "listingRemains": "別のルームの配下に表示されている場合、その一覧には残ります。",
+      "leaveAndForget": "退出して履歴を消去",
+      "partialFailure": "ルームから退出しましたが、履歴を消去できませんでした。",
+      "retryForget": "履歴の消去を再試行"
     },
     "memberFilters": {
       "label": "メンバーを表示"
@@ -344,7 +366,11 @@
     },
     "roomCard": {
       "forget": "ルームを忘れる",
-      "banned": "このルームへの参加を禁止されています。"
+      "banned": "このルームへの参加を禁止されています。",
+      "unavailableTitle": "ルームを利用できません",
+      "unavailableDescription": "非公開か、すでに存在しないか、ルームの情報を読み込めなかった可能性があります。再試行するか、前の画面に戻れます。",
+      "unnamedRoom": "ルーム",
+      "forgetFailed": "このルームの履歴を消去できませんでした。再試行できます。"
     },
     "userRoomProfile": {
       "editProfile": "プロフィールを編集"
@@ -589,6 +615,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "ワークスペースのテーマ",
+        "conversations": "会話",
+        "applyThemeToConversations": "会話にテーマを適用",
+        "applyThemeDescription": "会話を含むアプリ全体でワークスペースの配色を使います。",
+        "conversationAppearance": "会話の外観"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "パーソナルパック",
@@ -616,6 +649,7 @@
       },
       "sidebar": {
         "title": "サイドバー",
+        "tabUnavailable": "現在利用できません。",
         "navigation": "ナビゲーション",
         "direct": "サイドバーにダイレクトメッセージを表示する",
         "directDescription": "ダイレクトメッセージを専用のサイドバータブに表示します。非表示にした場合は、ホームまたはホームの ⋮ メニューから開けます。",
@@ -1030,7 +1064,10 @@
       "newSubRoom": "新しいサブルーム",
       "description": "{{name}} のメンバーが参加でき、{{name}} のエージェントは自動で参加します。",
       "noPermission": "{{name}} の下に表示するルームを変更する権限がありません",
-      "takeOff": "{{name}} から外す"
+      "takeOff": "{{name}} から外す",
+      "removeDescription": "すべてのユーザーの一覧からこのルームを取り除きます。ルームは削除されず、ユーザーはそのまま参加し続けます。自動で参加したエージェントは退出することがあります。",
+      "removeFailed": "一覧から削除できませんでした。再試行できます。",
+      "removeListing": "削除"
     },
     "quickCapture": {
       "title": "クイックキャプチャ",
@@ -1803,6 +1840,16 @@
       "messageReactionActions": {
         "reactionFailed": "反応を変更できませんでした。もう一度試してください。"
       },
+      "historicalActivity": "過去のアクティビティ",
+      "pinHistory": {
+        "pinnedBy": "{{name}}さんがメッセージをピン留めしました",
+        "pinned": "メッセージがピン留めされました",
+        "previewBy": "{{author}}：{{preview}}",
+        "messageBy": "{{author}}さんのメッセージ",
+        "loading": "メッセージを読み込み中…",
+        "unavailable": "メッセージを表示できません",
+        "pinListUpdated": "ピン留めしたメッセージが更新されました"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "{{name}} さんのメッセージへ移動"
       },
@@ -1996,6 +2043,7 @@
         "profileChanges_other": "プロフィール変更 {{count}} 件"
       },
       "questionCard": {
+        "recommended": "おすすめ",
         "title": "質問",
         "waiting": "あなたの回答待ち",
         "answered": "回答済み",
@@ -2170,6 +2218,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "コンパクト表示",
+        "useRoomDefault": "ルームの既定の表示を使用",
         "threadFiltersActive": "スレッドフィルター（有効）",
         "mindroomSettings": "MindRoom設定"
       },
@@ -2194,8 +2243,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> がトピックを削除しました"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "長いメッセージをすべて展開",
-        "collapseAllLong": "長いメッセージをすべて折りたたむ",
         "showFullMessage": "メッセージ全体を表示"
       },
       "compactRoomEmptyState": {
@@ -2239,6 +2286,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "再開",
+      "jobAge": "ジョブ経過",
+      "turnElapsed": "このターン",
+      "previousModel": "以前確認したモデル：{{model}}",
+      "requestedModel": "最初にリクエストしたモデル：{{model}}",
       "serviceRunning": "サービス実行中",
       "serviceRunningFor": "サービス実行中: {{tool}}",
       "serviceCount_other": "サービス {{count}} 件",
@@ -2467,6 +2519,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "ルームのモデルを使う",
+        "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",
         "effort": "推論レベル",
         "effortFor": "{{model}} の推論レベル",
         "effortLevel": "推論レベル：{{level}}",
@@ -2528,6 +2582,33 @@
         "kept": "下書きはそのまま残しました。依頼文をコピーして自分で追加してください。",
         "copied": "依頼文をコピーしました。下書きに貼り付けてください。"
       }
+    },
+    "personalCodex": {
+      "title": "自分の Codex アカウント",
+      "organizationUsage": "組織の使用状況",
+      "description": "接続ごとにタグ付けされた過去 7 日間の MindRoom の利用状況です。API 料金の見積もりは請求額ではありません。クォータの測定値は Codex の使用時に更新され、他のアプリでの使用を含む場合があります。",
+      "server": "サーバー",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "自分の Codex アカウントを更新",
+      "loading": "Codex アカウントを確認中…",
+      "pending": "利用状況レポートを準備しています。クォータが先に表示されることがあります。もう一度更新できます。",
+      "unavailable": "このサーバーでは個人レポートを利用できません。",
+      "empty": "個人用の Codex 接続は報告されていません。",
+      "defaultConnection": "既定の接続",
+      "notReported": "報告なし",
+      "apiEstimate": "API 見積もり：{{cost}}",
+      "partial": "一部のデータのみ",
+      "asOf": "{{time}} UTC 時点の利用状況",
+      "observed": "クォータ測定：{{time}} UTC",
+      "expired": "クォータの期間が終了しました。次の測定を待っています。",
+      "details": "利用状況とクォータの詳細",
+      "daily": "日別の利用状況 (UTC)",
+      "history": "クォータの測定履歴 (UTC)",
+      "primary": "主クォータ期間",
+      "secondary": "副クォータ期間",
+      "used": "{{percent}} 使用済み",
+      "pace": "最近のペースでは、リセットまでに約 {{percent}} を使う見込みです。",
+      "paceExhausted": "最近のペースでは、リセット前にクォータを使い切る可能性があります。"
     },
     "usage": {
       "title": "使用量と上限",
@@ -2665,6 +2746,7 @@
       "settingDescription": "送信を長押しすると、1 件ごとに選べます。"
     },
     "replyInThread": "スレッドに返信…",
+    "newThread": "新しいスレッド…",
     "newThreadIn": "{{room}} に新しいスレッド…",
     "newThreadWith": "{{name}} との新しいスレッド…",
     "aiEdit": {
@@ -2803,6 +2885,7 @@
   "shortcuts": {
     "help": {
       "title": "キーボード ショートカット",
+      "search": "ショートカットを検索",
       "close": "閉じる",
       "hintsSwitch": "{{key}} を押し続けたときにショートカットのヒントを表示"
     },
@@ -2843,6 +2926,7 @@
       "nextThread": "次のスレッドにフォーカス",
       "openThread": "スレッド一覧へ移動し、次にフォーカス中のスレッドを開く",
       "openThreadBeside": "フォーカス中のスレッドを2列目で開く",
+      "answerRecommendedQuestion": "おすすめの回答を選ぶ",
       "leaveThread": "開いているスレッドから戻り、次にスレッド一覧から戻る",
       "resolveThread": "開いている、またはフォーカス中のスレッドを解決または再開",
       "undoResolve": "スレッドの解決を元に戻す",
@@ -2886,6 +2970,10 @@
     "close": "スレッドを閉じる",
     "resizeSecond": "2つ目のスレッドのサイズを変更",
     "second": "2つ目のスレッド",
+    "keepOnSide": "横に残す",
+    "swapSides": "左右を入れ替える",
+    "expandSide": "拡大",
+    "restoreSide": "横のスレッドを開く: {{name}}",
     "dropSecond": "ドロップして2列目で開く",
     "newUnknown": "新着",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3260,7 +3348,6 @@
     "collapseColumn": "{{section}}を折りたたむ ({{count}})",
     "expandColumn": "{{section}}を展開する ({{count}})",
     "foldColumn": "折りたたむ",
-    "showMoreInColumn": "さらに{{count}}件表示",
     "live": {
       "title": "進行中のスレッド",
       "resize": "進行中のスレッドの表示サイズを変更",

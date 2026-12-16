@@ -1,9 +1,69 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
-import { footerInset } from '../ui/styles/RoomOverlay.css';
+import { footerInset, jumpInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { rowSpacingScale } from '../messages/layout/layout.css';
+import { MessageBase } from '../messages/styles.css';
+import { BlockQuote, List, Paragraph } from '../rich-text/CustomHtml.css';
+import { TaskList } from '../rich-text/TaskList.css';
+
+export const ChronologicalRows = style({});
+const threadRows = '[data-timeline-rows]:where([data-thread-count])';
+const compactRhythm = `:is(${ChronologicalRows}, ${threadRows})`;
+globalStyle(compactRhythm, { vars: { [rowSpacingScale]: '0.5' } });
+globalStyle(`${compactRhythm} ${MessageBase}[data-message-id]`, { paddingBlock: toRem(2) });
+
+export const RoomDayDivider = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
+  alignItems: 'center',
+  columnGap: config.space.S200,
+  padding: `${config.space.S200} ${config.space.S400}`,
+  selectors: {
+    [`${ChronologicalRows} &`]: {
+      gridTemplateColumns: 'minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr)',
+      paddingBlock: config.space.S100,
+    },
+  },
+});
+globalStyle(`${ChronologicalRows} ${RoomDayDivider} > :nth-child(2)`, {
+  background: color.SurfaceVariant.Container,
+  border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
+  borderRadius: config.radii.Pill,
+  paddingInline: config.space.S200,
+  fontSize: config.fontSize.T200,
+  lineHeight: config.lineHeight.T200,
+  maxInlineSize: 'min(22rem, 75vw)',
+  textAlign: 'center',
+  overflowWrap: 'anywhere',
+});
+
+globalStyle(`${compactRhythm} :is(${Paragraph}, ${BlockQuote}):not(:first-child)`, {
+  marginBlockStart: config.space.S100,
+});
+globalStyle(`${compactRhythm} :is(${Paragraph}, ${BlockQuote}):not(:last-child)`, {
+  marginBlockEnd: config.space.S100,
+});
+// The paragraphs supply one gap; imported breaks should not each add a full line to it.
+const paragraphBreak = 'br[data-inter-paragraph-break]';
+globalStyle(`${threadRows} ${paragraphBreak}`, { display: 'none' });
+globalStyle(`${threadRows} ${Paragraph}:has(+ ${paragraphBreak})`, { marginBlockEnd: 0 });
+globalStyle(`${threadRows} ${paragraphBreak} + ${Paragraph}`, {
+  marginBlockStart: config.space.S200,
+});
+globalStyle(`${ChronologicalRows} ${BlockQuote}`, {
+  paddingInlineStart: config.space.S200,
+  borderInlineStartWidth: toRem(2),
+});
+globalStyle(`${ChronologicalRows} ul${List}:not(${TaskList})`, { listStyleType: 'disc' });
+globalStyle(`${ChronologicalRows} ol${List}:not([type])`, { listStyleType: 'decimal' });
+globalStyle(`${ChronologicalRows} [data-find-searchable] [data-checked-message-link]`, {
+  color: `color-mix(in srgb, ${color.Primary.Main} 55%, ${color.Surface.OnContainer})`,
+  textDecoration: 'underline',
+  textUnderlineOffset: '0.15em',
+});
 
 // Give the scroll writer and browser the same geometry in a single layout, even when
 // reduced motion supplies a nonzero transition duration to every element.
@@ -77,15 +137,15 @@ export const ReplyAboveActions = style({
  * 32 px dock row.
  */
 export const JumpToLatestFloat = style({
-  bottom: `calc(var(--room-composer-height, ${footerInset}) + ${config.space.S400})`,
+  bottom: `calc(${jumpInset} + ${config.space.S400})`,
   maxWidth: `min(calc(100% - ${config.space.S400} * 2), 11rem)`,
   '@container': {
     [compactJumpArea]: {
-      bottom: `calc(var(--room-composer-height, ${footerInset}) + ${config.space.S200})`,
+      bottom: `calc(${jumpInset} + ${config.space.S200})`,
       maxWidth: 'none',
       '@media': {
         '(pointer: coarse)': {
-          bottom: `calc(var(--room-composer-height, ${footerInset}) + max(${config.space.S200}, calc(22px - 1rem)))`,
+          bottom: `calc(${jumpInset} + max(${config.space.S200}, calc(22px - 1rem)))`,
         },
       },
     },
@@ -142,38 +202,6 @@ export const JumpToLatestLabel = style({
       clipPath: 'inset(50%)',
       whiteSpace: 'nowrap',
       border: 0,
-    },
-  },
-});
-
-/** "[+all]": 16 px of text in a 1 px rim, 18 px tall, as thread-light.png shows it. */
-const expandAllPillHeight = `calc(${toRem(16)} + 2px)`;
-
-/**
- * The button is the hit area and a layer behind its text paints the pill, so a touch screen
- * reserves a 44 px target in layout, below the pill, instead of raising a layer into the row below
- * or the floating controls. The button's inline `all: unset` requires important sizes.
- */
-export const ExpandAllToggle = style({
-  selectors: {
-    '&::before': {
-      content: '""',
-      position: 'absolute',
-      zIndex: -1,
-      insetBlockStart: -1,
-      insetInline: -1,
-      blockSize: expandAllPillHeight,
-      boxSizing: 'border-box',
-      borderRadius: config.radii.Pill,
-      border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
-      backgroundColor: `color-mix(in srgb, ${color.Surface.Container} 72%, transparent)`,
-      pointerEvents: 'none',
-    },
-  },
-  '@media': {
-    '(pointer: coarse)': {
-      paddingBlockEnd: `calc(44px - ${expandAllPillHeight}) !important`,
-      minInlineSize: '44px !important',
     },
   },
 });

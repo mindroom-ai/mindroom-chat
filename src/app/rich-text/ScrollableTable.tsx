@@ -110,6 +110,7 @@ export function ScrollableTable({ children, readRows, ...props }: ScrollableTabl
               variant={rows === byRow ? 'Primary' : 'SurfaceVariant'}
               outlined={rows !== byRow}
               aria-pressed={rows === byRow}
+              data-message-disclosure-toggle={rows === byRow ? undefined : ''}
               onClick={() => setByRowChosen(rows)}
             >
               <Text size="T300">

@@ -19,6 +19,7 @@ import {
 } from '../routes/roomNavigateState';
 import { FilterBarSlot } from '../ui/FilterBarSlot';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
+import { roomThreadFilterBarHidden } from '../navigation/roomViewMode';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useThreadListGapReady } from '../matrix/client/threadListGaps';
@@ -230,6 +231,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         : paused || compactCards
           ? 'rows'
           : 'rows-and-prewarm',
+    currentUserId: mx.getUserId(),
     eventId,
     threadFilterState: threadIndex.effectiveThreadFilterState,
     normalThreadRecordMap: threadIndex.normalThreadRecordMap,
@@ -620,7 +622,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
 
   const offersOverview = viewState.showRoomThreadOverviewControls && !plainConversation;
-  const hiddenToolbar = settings.hideThreadFilterBar;
+  const hiddenToolbar = roomThreadFilterBarHidden(viewMode, settings.hideThreadFilterBar);
   const canFind = !paused && props.findEnabled !== false && !props.uncommittedBackPeek;
   const overviewHighlightTerms = useMemo(
     () =>
@@ -640,19 +642,29 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const overviewRecords = compactCards
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
+  const { onOpenThread } = props;
+  const { navigateRoomThread } = env;
+  const openThread = useCallback(
+    (id: string) => {
+      if (onOpenThread) onOpenThread(id);
+      else navigateRoomThread(room.roomId, id);
+    },
+    [navigateRoomThread, onOpenThread, room.roomId]
+  );
   const liveFindIds = useLatestRef(overviewOrdering.displayOrderedIds);
   const find = useThreadListFind({
     containerRef: props.findPaneRef ?? defaultFindPaneRef,
     fallbackFocusRef: defaultFindPaneRef,
     enabled: canFind && offersOverview,
     hidden: hiddenToolbar,
-    scopeKey: `${room.roomId}:${props.viewMode}`,
+    scopeKey: props.filterBarReveal?.scopeKey ?? `${room.roomId}:${viewMode}`,
+    reveal: props.filterBarReveal,
     flushSearch: props.onSearchQueryFlush,
     openFallback: (preferred) => {
       const ids = liveFindIds.current;
       const preferredId = preferred?.dataset.messageId;
       const id = preferredId && ids.includes(preferredId) ? preferredId : ids[0];
-      if (id) env.navigateRoomThread(room.roomId, id);
+      if (id) openThread(id);
     },
   });
   const filterBarShown = offersOverview && (!hiddenToolbar || find.findSearchRevealed);
@@ -702,6 +714,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         searchRef={find.searchRef}
         onSearchSubmit={find.submitSearch}
         onSearchToggleCollapse={find.concealSearch}
+        temporarilyRevealed={hiddenToolbar}
         onSearchEscape={find.escapeSearch}
         view={filterBarView}
         staleCleanup={staleCleanup}
@@ -776,6 +789,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     filterBar,
     findListRef: find.listRef,
     defaultFindPaneRef,
+    // Overview Find filters threads, including previews of replies, even in Natural order.
     timelineFindEnabled: canFind && !offersOverview,
     overviewHighlightTerms,
     staleCleanup,
@@ -806,6 +820,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     readUptoEventIdRef,
     scrollToBottomRef,
     roomPaginatingBackRef,
+    openThread,
   };
 }
 

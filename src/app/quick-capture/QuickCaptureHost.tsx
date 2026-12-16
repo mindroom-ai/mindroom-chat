@@ -6,12 +6,11 @@ import { RoomEvent, type MatrixClient, type MatrixEvent, type Room } from 'matri
 import { useOptionalClientConfig } from '../config/useClientConfig';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { createSessionId } from '../matrix/session/sessions';
 import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
-import { hasStoredRoomViewMode, roomViewModeAtomFamily } from '../navigation/roomViewMode';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { isRoomInClassicView } from '../navigation/useRoomViewMode';
 import { markThreadAsRead } from '../notifications/readReceipts';
 import { getQuickCaptureRoomAtom } from '../preferences/quickCaptureRoom';
 import { settingsAtom } from '../preferences/settings';
@@ -97,22 +96,15 @@ const readCaptureState = (context: HostContext): CaptureState => {
   return { userId, roomId: room.roomId, rooms, items: buildCaptureItems(threads, now) };
 };
 
-/**
- * Whether the room shows Classic. `useRoomViewMode` reads it for one room in a hook only; Classic
- * comes only from a choice the reader stored, so the stored choice tells it.
- */
-const showsClassic = ({ mx, store }: HostContext, roomId: string): boolean => {
-  const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
-  return (
-    hasStoredRoomViewMode(sessionId, roomId) &&
-    store.get(roomViewModeAtomFamily(sessionId, roomId)) === 'classic'
-  );
-};
-
 /** Opens the thread as the sidebar's thread entries do: Classic shows its replies in the room. */
-const openThread = (context: HostContext, roomId: string, threadId: string): void => {
-  if (showsClassic(context, roomId)) context.navigation.navigateRoom(roomId, threadId);
-  else context.navigation.navigateRoomThreadDirect(roomId, threadId);
+const openThread = (
+  { mx, store, navigation }: HostContext,
+  roomId: string,
+  threadId: string
+): void => {
+  if (isRoomInClassicView(mx, roomId, store.get(mDirectAtom).has(roomId))) {
+    navigation.navigateRoom(roomId, threadId);
+  } else navigation.navigateRoomThreadDirect(roomId, threadId);
 };
 
 /**

@@ -1,9 +1,15 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { menuItemRadius } from '../../ui/glass/Surface.css';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
-import { NARROW_BAR, SPLIT_CONTROL_SIZE, SplitFilterButton } from './RoomThreadOverview.css';
+import {
+  NARROW_BAR,
+  SPLIT_CONTROL_SIZE,
+  SplitFilterButton,
+  splitInnerRadius,
+} from './RoomThreadOverview.css';
 import { Clear, OptionRow } from './ThreadFilterDropdown.css';
 
 const visuallyHidden = {
@@ -31,8 +37,8 @@ export const SplitClear = style([
     },
     borderStartStartRadius: 0,
     borderEndStartRadius: 0,
-    borderStartEndRadius: config.radii.R400,
-    borderEndEndRadius: config.radii.R400,
+    borderStartEndRadius: splitInnerRadius,
+    borderEndEndRadius: splitInnerRadius,
     borderInlineStart: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
   },
 ]);
@@ -51,7 +57,10 @@ export const Popover = style({
   display: 'flex',
   flexDirection: 'column',
   gap: config.space.S200,
-  selectors: { '&&': { overflowY: 'hidden', padding: config.space.S200 } },
+  selectors: {
+    '&&&': { borderRadius: corner.dialog },
+    '&&': { overflowY: 'hidden', padding: config.space.S200 },
+  },
   // On short screens the fixed header and footer can leave no room for an inner scroller.
   '@media': { [SHORT_VIEWPORT]: { selectors: { '&&': { overflowY: 'auto' } } } },
 });

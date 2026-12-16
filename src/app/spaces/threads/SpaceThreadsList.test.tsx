@@ -10,7 +10,11 @@ import {
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { stubCompactLayout, tickFrames } from '../../threads/overview/compactBlocks.test.shared';
+import {
+  stubColumnLayout,
+  stubCompactLayout,
+  tickFrames,
+} from '../../threads/overview/compactBlocks.test.shared';
 import type { DesktopBridge, DesktopShellEvent } from '../../lib/desktopBridge';
 import { installDesktopHistorySwipe } from '../../navigation/desktopHistorySwipe';
 import {
@@ -20,7 +24,10 @@ import {
 } from '../../preferences/roamingIgnoredThreads';
 import { SwipeList } from '../../threads/overview/CompactCardSwipe.css';
 import type { CompactThreadSection } from '../../threads/overview/compactThreadSections';
-import { resetPendingThreadTagsForTests } from '../../threads/tags/threadTagPending';
+import {
+  hasPendingThreadTags,
+  resetPendingThreadTagsForTests,
+} from '../../threads/tags/threadTagPending';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   ALL_THREADS_TEST_USER_ID as ME,
@@ -133,13 +140,16 @@ const swipeCard = (shell: HTMLElement, toX = 70) => {
   pointer('pointerup', toX);
 };
 
+let restoreColumns: () => void;
 beforeEach(() => {
+  restoreColumns = stubColumnLayout(700);
   menuProps.mockClear();
-  resetPendingThreadTagsForTests();
 });
 
 afterEach(() => {
   cleanup();
+  resetPendingThreadTagsForTests();
+  restoreColumns();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -184,7 +194,7 @@ describe('AllThreadsList in a Space', () => {
       .fn()
       .mockReturnValueOnce(firstWrite.promise)
       .mockResolvedValue({ event_id: '$cleared' });
-    const { shellOf } = renderScenario({
+    const { roomsById, shellOf } = renderScenario({
       rooms: [
         makeRoom(ROOM_A, 'Engineering', {
           knownRootIds: ['$a1', '$a2', '$a-pinned', '$a-done'],
@@ -219,6 +229,7 @@ describe('AllThreadsList in a Space', () => {
     const a2Resolve = shellOf(ROOM_A, '$a2').querySelector<HTMLButtonElement>(
       '[data-compact-thread-resolve]'
     )!;
+    const consoleError = vi.spyOn(console, 'error');
     fireEvent.click(a1Resolve);
     expect(a1Resolve.disabled).toBe(true);
     expect(a2Resolve.disabled).toBe(false);
@@ -240,6 +251,10 @@ describe('AllThreadsList in a Space', () => {
       MINDROOM_THREAD_TAGS_EVENT,
       {},
       buildPerTagStateKey('$a1', 'snoozed')
+    );
+    expect(hasPendingThreadTags(roomsById.get(ROOM_A)!.room, '$a1', 'snoozed')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Resolve failed:'
     );
     expect(a1Resolve.disabled).toBe(false);
   });
@@ -310,7 +325,7 @@ describe('AllThreadsList in a Space', () => {
   it('opens ThreadActionsMenu via ⋯, right-click, long-press, and Shift+F10, restores room-scoped focus, and closes when room disappears', async () => {
     vi.useFakeTimers();
     const roomA = makeRoom(ROOM_A, 'Engineering');
-    const roomB = makeRoom(ROOM_B, 'Design');
+    const roomB = makeRoom(ROOM_B, 'Design', { knownRootIds: ['$shared'] });
     const { shellOf, roomsById, onOpenThread, rerenderProps } = renderScenario({
       rooms: [roomA, roomB],
       entries: [
@@ -381,7 +396,7 @@ describe('AllThreadsList in a Space', () => {
 
   it('deep-swipes to Resolve and Reopen when editable, and ignores pinned or read-only cards only on activation', async () => {
     const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$ok' });
-    const { shellOf, store } = renderScenario({
+    const { roomsById, shellOf, store } = renderScenario({
       rooms: [
         makeRoom(ROOM_A, 'Engineering', {
           knownRootIds: ['$a-open', '$a-done', '$a-pinned'],
@@ -410,6 +425,7 @@ describe('AllThreadsList in a Space', () => {
       buildPerTagStateKey('$a-open', 'resolved')
     );
 
+    const consoleError = vi.spyOn(console, 'error');
     await act(async () => {
       swipeCard(shellOf(ROOM_A, '$a-done'));
       await Promise.resolve();
@@ -419,6 +435,10 @@ describe('AllThreadsList in a Space', () => {
       MINDROOM_THREAD_TAGS_EVENT,
       {},
       buildPerTagStateKey('$a-done', 'resolved')
+    );
+    expect(hasPendingThreadTags(roomsById.get(ROOM_A)!.room, '$a-done', 'resolved')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Resolve failed:'
     );
 
     sendStateEvent.mockClear();
@@ -481,6 +501,7 @@ describe('AllThreadsList in a Space', () => {
       '[data-compact-card-swipe-action="snooze"]'
     )!;
     expect(unsnoozeBtn.textContent).toBe('Unsnooze');
+    const consoleError = vi.spyOn(console, 'error');
     await act(async () => {
       fireEvent.click(unsnoozeBtn);
       await Promise.resolve();
@@ -490,6 +511,10 @@ describe('AllThreadsList in a Space', () => {
       MINDROOM_THREAD_TAGS_EVENT,
       {},
       buildPerTagStateKey('$a-snoozed', 'snoozed')
+    );
+    expect(hasPendingThreadTags(roomA, '$a-snoozed', 'snoozed')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Unsnooze failed:'
     );
   });
 
@@ -903,9 +928,9 @@ describe('AllThreadsList in a Space', () => {
     }
   );
 
-  it('renders Columns mode with real layout geometry without render loops and preserves per-column scroll across Columns <-> Vertical toggles', () => {
+  it('keeps the Space Columns window bounded and restores it across layout switches', () => {
     const room = makeRoom(ROOM_A, 'Engineering');
-    const entries = Array.from({ length: 45 }, (_, i) =>
+    const entries = Array.from({ length: 120 }, (_, i) =>
       entry(ROOM_A, `$space-col-${i}`, `Thread ${i}`, { lastActivityTs: 10_000 - i })
     );
     const sections: CompactThreadSection[] = [
@@ -916,7 +941,7 @@ describe('AllThreadsList in a Space', () => {
       width: () => 1000,
       clientHeight: 700,
       gap: 4,
-      rowHeight: () => 84,
+      rowHeight: () => 86,
     });
 
     const { container, rerenderProps } = renderScenario({
@@ -928,20 +953,27 @@ describe('AllThreadsList in a Space', () => {
 
     rerenderProps({ columns: true });
     expect(container.querySelector('[data-compact-columns-board="true"]')).not.toBeNull();
-    expect(container.querySelectorAll('button[data-thread-root-id]')).toHaveLength(40);
-
-    // Reveal past 40 cards, save deep scrollTop, toggle to Vertical and back -> both limit & scrollTop restored.
-    fireEvent.click(container.querySelector('[data-compact-column-show-more="needsYou"]')!);
-    expect(container.querySelectorAll('button[data-thread-root-id]')).toHaveLength(45);
+    const mounted = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button[data-thread-root-id]')].map(
+        (button) => button.dataset.threadRootId
+      );
+    expect(mounted()).toContain('$space-col-0');
+    expect(mounted().length).toBeLessThan(24);
     const body = container.querySelector<HTMLDivElement>('[data-compact-column-body="needsYou"]')!;
-    body.scrollTop = 3_400;
+    body.scrollTop = 8_400;
     fireEvent.scroll(body);
+    const deepWindow = mounted();
+    const deepTop = body.scrollTop;
+    expect(deepWindow).not.toContain('$space-col-0');
+    const rowsPerScreen = Math.ceil(body.clientHeight / (86 + 4));
+    // Three screens at the 90px tile stride, plus one partial row.
+    expect(deepWindow.length).toBeLessThanOrEqual(3 * rowsPerScreen + 1);
     rerenderProps({ columns: false });
     expect(container.querySelector('[data-compact-columns-board]')).toBeNull();
     rerenderProps({ columns: true });
-    expect(container.querySelectorAll('button[data-thread-root-id]')).toHaveLength(45);
+    expect(mounted()).toEqual(deepWindow);
     expect(
       container.querySelector<HTMLDivElement>('[data-compact-column-body="needsYou"]')?.scrollTop
-    ).toBe(3_400);
+    ).toBe(deepTop);
   });
 });

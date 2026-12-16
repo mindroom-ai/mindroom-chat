@@ -8,7 +8,7 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Chip, Icon, Icons, Spinner, Text, color, config, toRem, type IconSrc } from 'folds';
+import { Box, Chip, Icon, Icons, Spinner, Text, config, type IconSrc } from 'folds';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import * as css from './RoomTimeline.css';
 import { overviewInsetStyle } from '../ui/FilterBarSlot';
@@ -17,8 +17,8 @@ import { ThreadStreamingDot } from '../threads/ThreadStreamingDot';
 import type { ThreadReplyAboveStatus } from './useThreadReplyAbove';
 
 /**
- * What the room timeline lays over and around its rows: the floating pills, the expand-all
- * toggle, a thread's loading lines, and the boxes' insets.
+ * What the room timeline lays over and around its rows: the floating pills, a thread's loading
+ * lines, and the boxes' insets.
  */
 
 /**
@@ -251,95 +251,6 @@ export function ReplyAboveAction({
     </div>
   );
 }
-
-/** "[+all]" and "[-all]": a small bracketed toggle that unfolds or folds every long message. */
-const expandAllToggleStyle: CSSProperties = {
-  all: 'unset',
-  // Holds the layer that paints the pill behind the text (css.ExpandAllToggle).
-  position: 'relative',
-  isolation: 'isolate',
-  cursor: 'pointer',
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-  fontSize: toRem(12),
-  // 16 px of text in a 1 px rim: 18 px tall, as thread-light.png shows it.
-  lineHeight: toRem(16),
-  padding: `0 ${config.space.S200}`,
-  border: '1px solid transparent',
-  color: color.Primary.Main,
-};
-
-type ExpandAllProps = {
-  /** Every long message is unfolded now. */
-  expanded: boolean;
-  onToggle: (evt: MouseEvent<HTMLButtonElement>) => void;
-};
-
-function ExpandAllButton({ expanded, onToggle }: ExpandAllProps) {
-  const { t } = useTranslation();
-  // The token reads as code; its name says what it does.
-  const label = expanded
-    ? t('mindroomUi.threads.mindroomRoomTimeline.collapseAllLong')
-    : t('mindroomUi.threads.mindroomRoomTimeline.expandAllLong');
-  const token = expanded
-    ? t('mindroomUi.threads.message-rendering.useTimelineMessageExpansion.all')
-    : t('mindroomUi.threads.message-rendering.useTimelineMessageExpansion.all2');
-  // The name holds the word on the button, so speech control finds the button by it; a language
-  // whose label does not use that word hears the token after the label.
-  const word = token.replace(/[^\p{L}\p{N}]/gu, '').toLocaleLowerCase();
-  const name = label.toLocaleLowerCase().includes(word) ? label : `${label} ${token}`;
-  return (
-    // A token such as [+all], not a sentence: it keeps its order in a right-to-left interface.
-    <button
-      type="button"
-      className={css.ExpandAllToggle}
-      style={expandAllToggleStyle}
-      onClick={onToggle}
-      aria-label={name}
-      title={label}
-      dir="ltr"
-    >
-      {token}
-    </button>
-  );
-}
-
-/**
- * The toggle takes a line of its own above the room's rows (a thread has none) and scrolls away
- * with them, so it never covers one. It sits at the line's end; `atStart` moves it to the line's
- * start, in the column a phone's unread pills keep clear (`EXPAND_ALL_START_COLUMN`), without
- * changing the line's height.
- */
-export function ExpandAllLine({
-  atStart = false,
-  ...props
-}: ExpandAllProps & { atStart?: boolean }) {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        justifyContent: atStart ? 'flex-start' : 'flex-end',
-        paddingBlockStart: config.space.S100,
-        // At the start, in line with the avatars of the rows below.
-        paddingInlineStart: atStart ? config.space.S400 : config.space.S700,
-        paddingInlineEnd: config.space.S700,
-      }}
-    >
-      {/* The hover toolbar of the row below keeps clear of it (hoverToolbarPlacement). */}
-      <div data-timeline-overlay="" style={{ display: 'flex' }}>
-        <ExpandAllButton {...props} />
-      </div>
-    </div>
-  );
-}
-
-/**
- * How far from the timeline's start edge "[+all]" reaches when it sits at its line's start: the
- * line's inset, the toggle (62 px for "[+all]", a little more in scripts with wider letters), and
- * a gap before the unread pills.
- */
-export const EXPAND_ALL_START_COLUMN = `calc(${config.space.S400} + ${toRem(68)} + ${
-  config.space.S200
-})`;
 
 /** The boundary before the oldest loaded reply. */
 export function ThreadLoadOlderLine({

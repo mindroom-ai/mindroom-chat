@@ -48,7 +48,6 @@ afterEach(() => {
 });
 
 const beginUntrackedCacheWrite = () => vi.fn();
-const ignoreLatestPin = () => undefined;
 type OpenWorkOptions = {
   deferWork?: boolean;
 };
@@ -59,7 +58,6 @@ const useRenderedThreadSession = ({
   threadId,
   eventId,
   beginCacheWrite = beginUntrackedCacheWrite,
-  requestLatestPin = ignoreLatestPin,
   publishSyncGapRecovery = false,
   deferWork,
 }: Pick<ThreadOpenRuntime, 'mx' | 'room'> &
@@ -67,7 +65,6 @@ const useRenderedThreadSession = ({
     threadId: string;
     eventId?: string;
     beginCacheWrite?: ThreadOpenRuntime['beginCacheWrite'];
-    requestLatestPin?: () => void;
     publishSyncGapRecovery?: boolean;
   }) => {
   const route = { roomId: room.roomId, threadId, eventId };
@@ -101,17 +98,11 @@ const useRenderedThreadSession = ({
         append: timeline.setSupplementalThreadEvents,
         getEvents: timeline.getThreadRenderEvents,
       },
-      viewport: {
-        resetForOpen: () => undefined,
-        resetAfterLeave: () => undefined,
-        requestLatestPin,
-      },
     }),
     [
       mx,
       room,
       beginCacheWrite,
-      requestLatestPin,
       timeline.resetThreadRenderState,
       timeline.setSupplementalThreadEvents,
       timeline.getThreadRenderEvents,
@@ -141,14 +132,13 @@ const mountThreadSession = async ({
 } & OpenWorkOptions) => {
   let renderer!: ReactTestRenderer;
   let paginateBack!: () => Promise<void>;
-  const requestLatestPin = vi.fn();
+  let firstTargetIndex: number | undefined | null = null;
   function Harness({ threadId }: { threadId: string }) {
     const { route, session, timeline, runtime } = useRenderedThreadSession({
       mx,
       room,
       threadId,
       eventId,
-      requestLatestPin,
       publishSyncGapRecovery: true,
       ...workOptions,
     });
@@ -162,7 +152,7 @@ const mountThreadSession = async ({
       threadEvents: timeline.ownThreadEvents,
       loadError: history.loadError,
       retryableLoadError: history.retryableLoadError,
-      viewport: { begin: () => true, waitForQuiescence: async () => undefined, finish: () => {} },
+      viewport: { onAccepted: () => {}, waitForQuiescence: async () => undefined },
     });
     paginateBack = pagination.paginateBack;
     const showOlder = showThreadLoadOlderMessages({
@@ -195,6 +185,12 @@ const mountThreadSession = async ({
       showHiddenEvents: false,
     });
     const target = session.targets.getPending();
+    useLayoutEffect(() => {
+      // Capture the first available row, even if its committed ref is missing the index.
+      if (firstTargetIndex === null && target && timeline.threadEventIndexMap.has(target.eventId)) {
+        firstTargetIndex = timeline.threadEventIndexMapRef.current.get(target.eventId);
+      }
+    });
     return (
       <div
         data-sdk-ready={session.snapshot.open.sdkReady}
@@ -223,6 +219,7 @@ const mountThreadSession = async ({
     sdkReady: () => renderer.root.findByType('div').props['data-sdk-ready'] === true,
     history: () => renderer.root.findByType('div').props['data-history'] as string,
     highlight: () => renderer.root.findByType('div').props['data-highlight'] as string | undefined,
+    firstTargetIndex: () => firstTargetIndex,
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
     backwardBoundaryConfirmed: () =>
       renderer.root.findByType('div').props['data-backward-boundary-confirmed'] === true,
@@ -231,7 +228,6 @@ const mountThreadSession = async ({
     canRetryLoad: () => renderer.root.findByType('div').props['data-retryable-load-error'] === true,
     showsOlder: () => renderer.root.findByType('div').props['data-show-older'] === true,
     paginateBack: () => paginateBack(),
-    requestLatestPin,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
     unmount: rendererCleanup.track(renderer),
   };
@@ -367,7 +363,6 @@ it.each([
       if (mode === 'normal reconnect') {
         expect(view.sdkReady()).toBe(false);
         expect(view.tailLoaded()).toBe(false);
-        view.requestLatestPin.mockClear();
         initialize?.mockRestore();
         vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
         vi.mocked(mx.paginateEventTimeline).mockImplementation(async (timeline) => {
@@ -381,7 +376,6 @@ it.each([
         expect(thread.initialEventsFetched).toBe(true);
         expect(view.sdkReady()).toBe(true);
         expect(view.tailLoaded()).toBe(!hasForwardGap);
-        expect(view.requestLatestPin).not.toHaveBeenCalled();
         expect(view.backwardToken()).toBe('executable-server-cursor');
         expect(view.hasLoadError()).toBe(false);
         expect(view.showsOlder()).toBe(true);
@@ -489,7 +483,6 @@ it.each([
         expect(view.showsOlder()).toBe(false);
       }
       expect(view.sdkReady()).toBe(true);
-      expect(view.requestLatestPin).not.toHaveBeenCalled();
     } finally {
       finishConversion();
       view.unmount();
@@ -624,7 +617,9 @@ it.each(hiddenRootCases)(
     const room = new Room(roomId, mx, '@reader:example.org', { timelineSupport: true });
     mx.store.storeRoom(room);
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+    if (sdkPageAvailable) {
+      vi.mocked(loadThreadCachedSnapshot).mockRejectedValue(new Error('Cache unavailable'));
+    } else vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
     const support = Thread.hasServerSideSupport;
     const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
@@ -652,6 +647,8 @@ it.each(hiddenRootCases)(
       expect(room.getThread('$root')).toBe(thread);
       expect(view.tailLoaded()).toBe(newerInSync);
       if (sdkPageAvailable) {
+        expect(loadThreadCachedSnapshot).toHaveBeenCalled();
+        expect(view.firstTargetIndex()).toBe(0);
         expect(thread?.events.map((event) => event.getId())).toEqual(['$reply', '$newer']);
         expect(view.history()).toBe('$reply $newer');
         expect(requestPaths.some((path) => path.endsWith('/event/$reply'))).toBe(false);

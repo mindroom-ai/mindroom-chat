@@ -1,17 +1,27 @@
 import type { CSSProperties } from 'react';
-import { createVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { config } from 'folds';
+import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../InsetScrollbar.css';
 import { glassFadeDown, glassFlat, glassFloating, glassSurface } from './Glass.css';
 import { shortViewport } from './shortViewport';
-import { TIMELINE_SELECTION_DRAG_ATTRIBUTE } from './threadHeaderInset';
+import {
+  ROOM_OVERVIEW_HEIGHT,
+  THREAD_HEADER_HEIGHT,
+  TIMELINE_SELECTION_DRAG_ATTRIBUTE,
+  UPLOAD_FOOTER_HEIGHT,
+} from './threadHeaderInset';
 
 // Measured once per layout change, shared by scroll padding and floating controls.
 export const headerInset = 'var(--room-header-height, 0px)';
-export const footerInset = 'var(--room-footer-height, 0px)';
+const physicalFooterInset = 'var(--room-footer-height, 0px)';
+const aboveUploadStack = (otherwise: string) => `var(${UPLOAD_FOOTER_HEIGHT}, ${otherwise})`;
+export const footerInset = aboveUploadStack(physicalFooterInset);
+// Jump normally shares the dock's row, but must clear the dock whenever uploads float above it.
+export const jumpInset = aboveUploadStack(`var(--room-composer-height, ${physicalFooterInset})`);
 // Width of the centered Jump to Latest column in `DockRow` when sharing the dock row.
 export const jumpLane = createVar();
-export const overviewInset = 'var(--room-overview-height, 0px)';
+export const overviewInset = `var(${ROOM_OVERVIEW_HEIGHT}, 0px)`;
 /**
  * For the container of rows or cards, which reads no inset. The room or All Threads page sets the
  * overview inset for its whole view, and a custom property is inherited: without a fixed value
@@ -19,9 +29,9 @@ export const overviewInset = 'var(--room-overview-height, 0px)';
  * reader of the inset must not render inside the Compact card list or the room's virtual inner
  * list, where it would read this constant (RoomOverlay.readers.test.ts lists the readers).
  */
-export const overviewInsetStop = { '--room-overview-height': '0px' } as CSSProperties;
+export const overviewInsetStop = { [ROOM_OVERVIEW_HEIGHT]: '0px' } as CSSProperties;
 export const topInset = `calc(${headerInset} + ${overviewInset})`;
-export const controlsTopInset = `calc(${topInset} + var(--room-thread-header-height, 0px))`;
+export const controlsTopInset = `calc(${topInset} + var(${THREAD_HEADER_HEIGHT}, 0px))`;
 
 // The header's row and what plugins show under it share one surface: the frosted flat chrome the
 // conversation scrolls under.
@@ -34,6 +44,17 @@ export const Header = style([
 // The thread banner already offers the way back, so on short screens it is the
 // only bar; the room header returns once the thread closes.
 export const HeaderInThread = style({ '@media': { [shortViewport]: { display: 'none' } } });
+const normalComposerGap = config.space.S300;
+const composerGutterVar = createVar();
+export const composerGutter = fallbackVar(composerGutterVar, config.space.S400);
+// Share the footer's usual bottom gap on desktop; keep wider gutters on narrow or touch screens.
+export const ComposerInsets = style({
+  '@media': {
+    [`(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine)`]: {
+      vars: { [composerGutterVar]: normalComposerGap },
+    },
+  },
+});
 // The gap the footer keeps below the composer: 12 px, 8 px on a phone and on a short screen.
 const footerGap = createVar();
 // Of the bottom safe area of an iPhone or iPad, what the composer keeps below it: the home
@@ -45,7 +66,7 @@ const homeIndicatorClearance = '14px';
 // the dock and comes after it, so composer popups cover the folded dock. The conversation scrolls
 // on beneath it and its gap: only its children take clicks.
 export const Footer = style({
-  vars: { [footerGap]: config.space.S300 },
+  vars: { [footerGap]: normalComposerGap },
   position: 'absolute',
   inset: 'auto 0 0',
   zIndex: 5,
@@ -71,7 +92,7 @@ export const DockRow = style({
   display: 'flex',
   alignItems: 'end',
   columnGap: config.space.S300,
-  paddingInline: config.space.S400,
+  paddingInline: composerGutter,
   pointerEvents: 'none',
 });
 // The typing strip and the background jobs bar share a line when the conversation is wide
@@ -98,6 +119,8 @@ export const Overview = style([
     // Holds the fade behind the bar but above the timeline.
     zIndex: overviewZIndex,
     display: 'flow-root',
+    // An inline popover can reach the floating composer on a short viewport.
+    selectors: { '&:has([data-toolbar-popover])': { zIndex: overviewZIndex + 1 } },
   },
 ]);
 export const ScrollViewport = style([
@@ -115,7 +138,7 @@ export const Scroll = style([
       // Chromium uses scroll padding for native selection autoscroll. Rows beside a dock pill
       // are still readable; only start native scrolling at the composer while selecting.
       [`&[${TIMELINE_SELECTION_DRAG_ATTRIBUTE}]`]: {
-        scrollPaddingBottom: `var(--room-composer-height, ${footerInset})`,
+        scrollPaddingBottom: `var(--room-composer-height, ${physicalFooterInset})`,
       },
     },
   },

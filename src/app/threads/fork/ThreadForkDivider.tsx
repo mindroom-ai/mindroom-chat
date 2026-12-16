@@ -1,17 +1,6 @@
-import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Text } from 'folds';
-import {
-  MatrixEventEvent,
-  RoomEvent,
-  ThreadEvent,
-  type MatrixEvent,
-  type Room,
-  type Thread,
-} from 'matrix-js-sdk';
-import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { useCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import {
@@ -24,13 +13,8 @@ import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { ForkIcon } from '../../messages/ForkIcon';
 import { revealDirectionControls } from '../../ui/directional';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { useObservedThreadRoot } from '../useObservedThreadRoot';
 import * as css from './ThreadForkDivider.css';
-
-const ROOT_CHANGES = [
-  MatrixEventEvent.Replaced,
-  MatrixEventEvent.Decrypted,
-  MatrixEventEvent.BeforeRedaction,
-] as const;
 
 /**
  * Resolves the parent room for a fork reference: `fallbackRoom` for same-room forks, the joined
@@ -59,34 +43,12 @@ export const useThreadTitle = (
   summaryInfo: ThreadSummaryInfo | undefined
 ): string => {
   const { t } = useTranslation();
-  const thread = room.getThread(threadId);
-  const knownRoot = getThreadRootCandidate(room, threadId, thread ?? null) ?? root;
-  const [, refresh] = useForceUpdate();
-  useEffect(() => {
-    const onKnownEventsChanged = (_room: Room, ids: readonly string[]) => {
-      if (ids.includes(threadId)) refresh();
-    };
-    const onThreadChanged = (changed: Thread) => {
-      if (changed.id === threadId) refresh();
-    };
-    room.on(RoomEvent.KnownEventsChanged, onKnownEventsChanged);
-    room.on(ThreadEvent.New, onThreadChanged);
-    room.on(ThreadEvent.Update, onThreadChanged);
-    if (!knownRoot && room.findEventById(threadId)) refresh();
-    ROOT_CHANGES.forEach((change) => knownRoot?.on(change, refresh));
-    return () => {
-      room.removeListener(RoomEvent.KnownEventsChanged, onKnownEventsChanged);
-      room.removeListener(ThreadEvent.New, onThreadChanged);
-      room.removeListener(ThreadEvent.Update, onThreadChanged);
-      ROOT_CHANGES.forEach((change) => knownRoot?.removeListener(change, refresh));
-    };
-  }, [knownRoot, room, threadId, refresh]);
-  const cachedRoot = useCachedThreadRoot(room, threadId, knownRoot);
+  const { thread, root: rootEvent } = useObservedThreadRoot(room, threadId, root);
   const presentation = resolveThreadPresentationSnapshot({
     room,
     threadRootId: threadId,
     thread,
-    rootEvent: knownRoot ?? cachedRoot,
+    rootEvent,
     preferredSummaryInfo: summaryInfo,
   });
   const title =

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Box, Icon, Icons, Text, Tooltip, config, toRem } from 'folds';
+import { Icon, Icons, Text, Tooltip, config, toRem } from 'folds';
 import type { RectCords } from 'folds';
 import { useFocusWithin, useHover } from 'react-aria';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,8 @@ import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { RoomNotificationMode } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { useRoomUnread } from '../../matrix/state/useUnread';
-import { useRoomActionDialog } from '../../room/RoomActionsMenu';
+import { RoomActionsMenu } from '../../room/RoomActionsMenu';
+import { useRoomActionDialog } from '../../room/useRoomActionDialog';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
 import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
@@ -23,7 +24,9 @@ import {
 } from './DirectRoomRowExtras';
 import { RoomActivityTime } from './RoomActivityTime';
 import { RoomNavItemAvatar } from './RoomNavItemAvatar';
-import { RoomNavOptions } from './RoomNavOptions';
+import { RoomNavCategoryButton } from './RoomNavCategoryButton';
+import { CollapsedBranchUnread, type RoomBranchControl } from './SubRoomRows';
+import { RoomRowOptions } from './RoomRowOptions';
 import * as css from './RoomNavItem.css';
 
 type AvatarBadgeRenderer = (descriptionId: string) => React.ReactNode;
@@ -53,6 +56,9 @@ type RoomNavItemProps = {
   dragging: boolean;
   /** The row sits under the room it is a sub-room of: its hash is framed. */
   subRoom: boolean;
+  /** Use branch identity chrome instead of the standalone sub-room icon. */
+  inBranch: boolean;
+  branch: RoomBranchControl;
   /** Compact relative activity timestamp shown on quiet rows when activity times are enabled. */
   activityTimestamp: number;
 }>;
@@ -91,10 +97,11 @@ const useCutOffNameTooltip = (
   };
   const onPointerEnter = (event: React.PointerEvent) => {
     if (event.pointerType !== 'mouse') return;
-    const nameLine = nameRef.current;
-    if (!nameLine || nameLine.scrollWidth <= nameLine.clientWidth) return;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
+      // Revealing the options can change the name's available width after pointer entry.
+      const nameLine = nameRef.current;
+      if (!nameLine || nameLine.scrollWidth <= nameLine.clientWidth) return;
       const row = rowRef.current;
       if (row) setAnchor(row.getBoundingClientRect());
     }, NAME_TOOLTIP_DELAY_MS);
@@ -121,6 +128,7 @@ type RoomNavTrailingProps = {
   showDraft: boolean;
   draftStatusId: string;
   status: React.ReactNode;
+  hasDisclosure: boolean;
   showOptions: boolean;
 };
 
@@ -135,12 +143,13 @@ function RoomNavTrailing({
   showDraft,
   draftStatusId,
   status,
+  hasDisclosure,
   showOptions,
 }: RoomNavTrailingProps) {
   const { t } = useTranslation();
   const hasActiveWork = useRoomBackgroundJobs(room).activeTotal > 0;
   const hasMarks = hasActiveWork || Boolean(callStatus);
-  const reserveStatusSlot = Boolean(status) || (hasMarks && !showOptions);
+  const reserveStatusSlot = Boolean(status) || (hasMarks && !showOptions && !hasDisclosure);
   const jobsLabel = hasActiveWork ? t('mindroomUi.backgroundJobs.inRoom') : undefined;
   return (
     <>
@@ -149,7 +158,9 @@ function RoomNavTrailing({
       )}
       {jobsLabel && <RowMarkIcon src={Icons.Clock} label={jobsLabel} labelled />}
       {callStatus && <CallMark id={callStatusId} label={callStatus} />}
-      {reserveStatusSlot && <UnreadBadgeCenter>{status}</UnreadBadgeCenter>}
+      {reserveStatusSlot && (
+        <UnreadBadgeCenter reserveSpace={!hasDisclosure}>{status}</UnreadBadgeCenter>
+      )}
     </>
   );
 }
@@ -168,12 +179,14 @@ type RoomNavLinkProps = {
   hasUnread: boolean;
   /** Unread badge or muted mark at the end of the row. */
   status: React.ReactNode;
+  hasDisclosure: boolean;
   showOptions: boolean;
   /** The line holding the name, to tell whether it is cut off. */
   nameRef: React.Ref<HTMLSpanElement>;
   /** Pointer handlers that show the cut-off name in full. */
   pointerProps: React.HTMLAttributes<HTMLElement>;
   subRoom: boolean;
+  inBranch: boolean;
 };
 
 /** The link of a room row: avatar, name (stronger with unread messages), job clock, draft mark, and status. */
@@ -190,10 +203,12 @@ function RoomNavLink({
   selected,
   hasUnread,
   status,
+  hasDisclosure,
   showOptions,
   nameRef,
   pointerProps,
   subRoom,
+  inBranch,
 }: RoomNavLinkProps) {
   const { t } = useTranslation();
   const inCall = useInCall(room.roomId);
@@ -216,43 +231,43 @@ function RoomNavLink({
   return (
     <NavLink to={to} {...pointerProps} aria-describedby={describedBy}>
       <NavItemContent className={css.RoomContent}>
-        <Box as="span" grow="Yes" alignItems="Center" gap="200">
-          <RoomNavItemAvatar
-            room={room}
-            name={name}
-            personAvatar={personAvatar}
-            groupMemberCount={groupMemberCount}
-            groupCountDescriptionId={groupCountId}
-            fallbackAvatarMxc={fallbackAvatarMxc}
-            avatarBadge={badgeNode}
-            selected={selected}
-            quiet={!hasUnread}
-            nested={subRoom}
-          />
-          <span className={css.NameRow}>
-            <Text
-              ref={nameRef}
-              as="span"
-              size="Inherit"
-              priority={hasUnread ? '500' : '300'}
-              className={css.RoomLabel}
-              truncate
-              {...ownDirectionLine}
-            >
-              {name}
-            </Text>
-            {maybeSelfDirect && <SelfDirectTag room={room} />}
-          </span>
-          <RoomNavTrailing
-            room={room}
-            callStatus={callStatus}
-            callStatusId={callStatusId}
-            showDraft={showDraft}
-            draftStatusId={draftStatusId}
-            status={status}
-            showOptions={showOptions}
-          />
-        </Box>
+        <RoomNavItemAvatar
+          room={room}
+          name={name}
+          personAvatar={personAvatar}
+          groupMemberCount={groupMemberCount}
+          groupCountDescriptionId={groupCountId}
+          fallbackAvatarMxc={fallbackAvatarMxc}
+          avatarBadge={badgeNode}
+          selected={selected}
+          quiet={!hasUnread}
+          nested={subRoom}
+          inBranch={inBranch}
+        />
+        <span className={css.NameRow}>
+          <Text
+            ref={nameRef}
+            as="span"
+            size="Inherit"
+            priority={hasUnread ? '500' : '300'}
+            className={css.RoomLabel}
+            truncate
+            {...ownDirectionLine}
+          >
+            {name}
+          </Text>
+          {maybeSelfDirect && <SelfDirectTag room={room} />}
+        </span>
+        <RoomNavTrailing
+          room={room}
+          callStatus={callStatus}
+          callStatusId={callStatusId}
+          showDraft={showDraft}
+          draftStatusId={draftStatusId}
+          status={status}
+          hasDisclosure={hasDisclosure}
+          showOptions={showOptions}
+        />
       </NavItemContent>
     </NavLink>
   );
@@ -265,6 +280,12 @@ const pressableRow: React.CSSProperties = {
   WebkitUserSelect: 'none',
   WebkitTouchCallout: 'none',
 };
+
+/** Ignore the branch disclosure and events React bubbles from outside the row via portals. */
+const isRoomMenuTarget = ({ currentTarget, target }: React.SyntheticEvent) =>
+  target instanceof Element &&
+  currentTarget.contains(target) &&
+  !target.closest('button[data-category-id]');
 
 /** The menu opens where the pointer was right-clicked, like a context menu. */
 const pointerAnchor = (event: React.MouseEvent): RectCords => ({
@@ -293,6 +314,8 @@ export function RoomNavItem({
   removeFromSpaceId,
   dragging,
   subRoom = false,
+  inBranch = false,
+  branch,
   activityTimestamp,
 }: RoomNavItemProps) {
   const { t } = useTranslation();
@@ -306,6 +329,8 @@ export function RoomNavItem({
   const directMemberCount = useDirectMemberCount(room, Boolean(direct));
   const rowRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLSpanElement>(null);
+  const branchUnreadId = useId();
+  const branchUnread = branch?.closed && branch.hiddenDescendantRoomIds.length > 0;
   const [nameAnchor, namePointerProps] = useCutOffNameTooltip(rowRef, nameRef);
 
   const personAvatar = Boolean(direct && showAvatar);
@@ -329,20 +354,18 @@ export function RoomNavItem({
     status = <RoomActivityTime timestamp={activityTimestamp} />;
   }
 
-  // A long press opens the menu at the row, below or above it; touches inside the menu, which
-  // React passes up through its portal, are not the row's.
+  // A long press opens the menu at the row, below or above it.
   const openAtRow = () => {
     const rowElement = rowRef.current;
     if (rowElement) setOptionsAnchor(rowElement.getBoundingClientRect());
   };
-  const longPress = useLongPress(openAtRow, (evt) =>
-    evt.currentTarget.contains(evt.target as Node)
-  );
+  const longPress = useLongPress(openAtRow, isRoomMenuTarget);
   useEffect(() => {
     if (dragging) setOptionsAnchor(undefined);
   }, [dragging]);
 
   const openContextMenu = (event: React.MouseEvent) => {
+    if (!isRoomMenuTarget(event)) return;
     event.preventDefault();
     // Android fires contextmenu for the same long press: the menu stays at the row.
     if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') openAtRow();
@@ -376,21 +399,51 @@ export function RoomNavItem({
         selected={selected}
         hasUnread={Boolean(unread)}
         status={status}
+        hasDisclosure={branch !== undefined}
         showOptions={showOptions}
         nameRef={nameRef}
         pointerProps={namePointerProps}
         subRoom={subRoom}
+        inBranch={inBranch}
       />
       {/* Mounted while hidden too, so the button can leave as smoothly as it came. */}
-      <RoomNavOptions
-        room={room}
-        spaceId={spaceId}
-        removeFromSpaceId={removeFromSpaceId}
+      <RoomRowOptions
         shown={showOptions}
+        buttonAnchorRef={branch ? rowRef : undefined}
         anchor={optionsAnchor}
         onAnchorChange={setOptionsAnchor}
-        showDialog={showDialog}
+        renderMenu={(close) => (
+          <RoomActionsMenu
+            room={room}
+            spaceId={spaceId}
+            removeFromSpaceId={removeFromSpaceId}
+            submenuSide="Right"
+            close={close}
+            showDialog={showDialog}
+          />
+        )}
       />
+      {branch && (
+        <RoomNavCategoryButton
+          className={css.RoomDisclosure}
+          closed={branch.closed}
+          data-category-id={branch.categoryId}
+          aria-label={t('featureUi.spaceNav.toggleSpaceRooms', { name })}
+          aria-describedby={branchUnread ? branchUnreadId : undefined}
+          // Pointer activation must not hold the row's options open. Tab focus stays native.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={branch.onToggle}
+          after={
+            branchUnread && (
+              <CollapsedBranchUnread
+                roomIds={branch.hiddenDescendantRoomIds}
+                descriptionId={branchUnreadId}
+                name={name}
+              />
+            )
+          }
+        />
+      )}
     </NavItem>
   );
 

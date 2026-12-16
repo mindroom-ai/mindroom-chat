@@ -18,6 +18,7 @@ import { nextSnoozeWakeTs } from '../../event-store/threads/threadSnooze';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { onReceiptProofHydrated } from '../../matrix/receiptReadTs';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import {
   hasActiveRoomMindroomAgent,
@@ -32,6 +33,7 @@ import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleR
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
 import {
+  areCrossRoomThreadIndexEntriesEquivalent,
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
@@ -97,7 +99,11 @@ export const useAllThreadsRooms = (
   const standaloneCache = useRef(standalone);
   const catalogDirtyOnReveal = useRef(false);
   const trustVersion = useAgentTrustVersion();
-  const [roomReads, refreshCheckpoint] = useReducer((n: number) => n + 1, 0);
+  const [roomReads, refreshCheckpoint] = useReducer(
+    (versions: ReadonlyMap<string, number>, id: string) =>
+      new Map(versions).set(id, (versions.get(id) ?? 0) + 1),
+    new Map<string, number>()
+  );
   const roomsById = useMemo(() => {
     void [catalogVersion, trustVersion];
     return buildRoomCatalog({
@@ -152,6 +158,16 @@ export const useAllThreadsRooms = (
             void room.client.decryptEventIfNeeded?.(event).catch(() => undefined);
           }
         });
+        const previous = next.get(id);
+        if (previous?.room === room) {
+          entries.entries = entries.entries.map((entry, i) => {
+            const before = previous.entries[i];
+            return before && areCrossRoomThreadIndexEntriesEquivalent(before, entry)
+              ? before
+              : entry;
+          });
+        }
+        // Even an equivalent scan can be the only notification of mutable SDK evidence.
         next.set(id, entries);
       }
       standaloneCache.current = next;
@@ -239,7 +255,7 @@ export const useAllThreadsRooms = (
       const id = room.roomId;
       if (!latest.current.roomById.has(id)) return;
       const threads = receiptThreadIds(event, myUserId);
-      if (threads?.length !== 0) refreshCheckpoint();
+      if (threads?.length !== 0) refreshCheckpoint(id);
       if (!passive && !threads) dirtyRoom(id);
     };
     const onRedaction = (event: MatrixEvent, room: Room) =>
@@ -260,7 +276,7 @@ export const useAllThreadsRooms = (
       const id = state?.roomId ?? event.getRoomId?.();
       if (!id || !latest.current.visibleIdSet.has(id)) return;
       const type = event.getType();
-      if (!indexOnly && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint();
+      if (!indexOnly && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint(id);
       if (passive) return;
       if (type === (StateEvent.RoomCanonicalAlias as string) && event.getStateKey() === '') {
         catalogDirty = true;
@@ -283,9 +299,17 @@ export const useAllThreadsRooms = (
 
     // Checkpoint-only rows also hear thread receipts and encryption changes while parked.
     if (!indexOnly) mx.on(RoomEvent.Receipt, onReceipt);
+    const stopReceiptProof = indexOnly
+      ? undefined
+      : onReceiptProofHydrated(mx, (roomId) => {
+          if (!latest.current.roomById.has(roomId)) return;
+          refreshCheckpoint(roomId);
+          if (!passive) dirtyRoom(roomId);
+        });
     mx.on(RoomStateEvent.Events, onState);
     const stopReadEvents = () => {
       if (!indexOnly) mx.removeListener(RoomEvent.Receipt, onReceipt);
+      stopReceiptProof?.();
       mx.removeListener(RoomStateEvent.Events, onState);
     };
     if (passive) return stopReadEvents;
@@ -321,9 +345,10 @@ export const useAllThreadsRooms = (
     }
     const unsubscribePendingTags = indexOnly
       ? undefined
-      : subscribePendingThreadTags((roomId) => {
+      : subscribePendingThreadTags((room) => {
+          const { roomId } = room;
           const { roomById } = latest.current;
-          if (!roomById.has(roomId)) return;
+          if (roomById.get(roomId) !== room || mx.getRoom(roomId) !== room) return;
           dirtyRoomIds.delete(roomId);
           bumpMetaVersion((version) => version + 1);
           refreshStandalone(roomById, [roomId], myUserId);

@@ -4,21 +4,6 @@ import { getLatestEdit } from '../../matrix/room';
 import { countCacheProbe } from '../cache/cacheProbe';
 
 export type ThreadInitialRenderMode = 'loading' | 'cached' | 'live';
-type ThreadOpenBottomPinOpts = {
-  suppressOpenBottomPin?: boolean;
-  threadId?: string;
-  threadLatestOpenPending: boolean;
-  // Latched true once an open-at-latest began for this thread; survives
-  // the open chain completing. Hydration bands can land long after the
-  // chain (background prefetch/reconciler) — the pin must hold for them.
-  threadOpenedAtLatest: boolean;
-  // A real scroll gesture ends the pin permanently for this thread view:
-  // from then on the reader owns the position.
-  hasUserScrollIntent: boolean;
-  threadInitialRenderMode: ThreadInitialRenderMode;
-  threadEventCount: number;
-};
-
 export const getThreadInitialRenderMode = ({
   initializationComplete,
   availableEventCount,
@@ -29,21 +14,6 @@ export const getThreadInitialRenderMode = ({
   if (initializationComplete) return 'live';
   return availableEventCount > 0 ? 'cached' : 'loading';
 };
-
-export const shouldPinThreadToBottomOnOpen = ({
-  suppressOpenBottomPin,
-  threadId,
-  threadLatestOpenPending,
-  threadOpenedAtLatest,
-  hasUserScrollIntent,
-  threadInitialRenderMode,
-  threadEventCount,
-}: ThreadOpenBottomPinOpts): boolean =>
-  !!threadId &&
-  !suppressOpenBottomPin &&
-  (threadLatestOpenPending || (threadOpenedAtLatest && !hasUserScrollIntent)) &&
-  threadInitialRenderMode !== 'loading' &&
-  threadEventCount > 0;
 
 type ThreadAutoPaginateBackOpts = {
   threadId?: string;
@@ -60,10 +30,7 @@ type ThreadAutoPaginateBackOpts = {
   // scrolling toward the edge; without a gesture, a low rendered
   // index is an open-time artifact (the virtualizer transiently
   // renders from index 0 before the pin-to-bottom lands) and must not
-  // fire. Deliberately NOT the open-lifecycle pending flag: that flag
-  // stays true until the whole open-time backfill chain completes,
-  // which on slow networks spans the entire loading phase — exactly
-  // when a scrolling user needs the trigger live (task #125).
+  // fire.
   hasUserScrollIntent: boolean;
   triggerRows: number;
 };

@@ -23,9 +23,9 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 `core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageRendererGroup`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
 
-`readCallRow(content)` (since version 87) parses a call's current row into `CallRowContent` or returns `undefined`. `source: 'external'` and `appName` can identify the app; `ended` can carry the transcript's event ID. This is a content parser, not a sender trust check. Validate sender trust and redaction on the Matrix event before acting on it.
+`readCallRow(content)` (since version 88) parses a call's current row into `CallRowContent` or returns `undefined`. `source: 'external'` and `appName` can identify the app; `ended` can carry the transcript's event ID. This is a content parser, not a sender trust check. Validate sender trust and redaction on the Matrix event before acting on it.
 
-### `desktop` (version 87)
+### `desktop` (version 88)
 
 `useMeetingCapture()` passively reads the signed-in Chat account's meeting recorder and returns `{ state, controller }`. Both are undefined without a desktop capture owner. Read `state?.status?.supported` before offering controls. The status includes support, permission states and whether the watcher is enabled. System audio permission can remain `unknown` until the user starts a capture.
 
@@ -221,13 +221,18 @@ and direction controls (such as U+202E, which reverses what follows) stay as the
 #### A plugin's own surfaces
 
 For a surface a plugin draws itself, such as a side panel with `frame: 'own'` or a page, `ui` also has `useThemeKind()`, `light` or `dark` as the app applies its theme, the person's choice or the system's, rendered again once another kind is on the page, for code that needs the kind, such as a chart's colors (styles take the app's CSS variables);
-`useThemeName(): ThemeName` (hook and type since version 78), the active theme's name, such as `silver` or `midnight`. It triggers a re-render on theme switches, including between themes of the same light or dark kind, and falls back to the value of `useThemeKind()` when no recognized theme name is marked on the root element;
+`useThemeName(): ThemeName` (hook and type since version 78), the active theme's name, such as `silver` or `midnight`. It triggers a re-render when that name changes, including between themes of the same light or dark kind, and falls back to the value of `useThemeKind()` when no recognized theme name is marked on the root element;
 `useThemePalette(): ThemePalette` (hook and type since version 80), the same active theme's frozen palette for surfaces that cannot read the app's CSS variables directly, such as sandboxed iframes, canvases or charts. Its 12 resolved `#RRGGBB` fields are `background`, `surface`, `surfaceVariant`, `surfaceHover`, `surfaceActive`, `surfaceLine`, `onSurface`, `primary`, `primaryHover`, `onPrimary`, `primaryContainer` and `onPrimaryContainer`;
 `useScreenSize()`, `Mobile`, `Tablet` or `Desktop`, the size the app lays out by, rendered again when it changes, so a plugin and the app agree on what a phone is;
 and `pdfFrameUrl(objectUrl)`, the URL for a plugin's own `<iframe>` that shows a PDF it holds as a `blob:` object URL in the browser's viewer: the app's frame page under the app's base path, with the object URL after `#`, since the app's frame policy refuses `blob:` frames;
 the page shows the object URL's bytes as a PDF whatever type its blob carries.
 For any other URL it is undefined, as the app's own PDF viewer shows none.
 A browser without a PDF viewer of its own (`navigator.pdfViewerEnabled` false, as in Android's WebView and Chrome on Android) shows an empty frame there, so the app offers only a PDF's download in such a browser, and a plugin can check that flag the same way.
+
+When the workspace theme is not applied to conversations, all three hooks describe the document's reading theme (`light` or `dark`), not the workspace frame.
+The reading palette includes a contrast-adjusted primary color from the workspace theme. `useThemePalette()` can update when the workspace theme changes even if `useThemeName()` and `useThemeKind()` stay the same.
+
+When a deployment's `custom` theme is active, `useThemeName()` returns its base kind (`light` or `dark`); use `useThemePalette()` for its actual colors.
 
 #### Panels that move
 
@@ -262,7 +267,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 87), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 88), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -352,7 +357,8 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 84 `ClientPlugin.relatedAttachmentKeys`
 - version 85 `ui`'s `SheetActions` adds `layout="stacked"` for full-width confirmation buttons
 - version 86 `matrix`'s `getLoadedThreadSilentRuns`, `subscribeLoadedThreadSilentRuns` and `LoadedThreadSilentRuns`
-- version 87 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
+- version 87 `ClientPlugin.matchHistoricalActivity` and `HistoricalActivityEvent` in `core`
+- version 88 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
 
 ## Page zoom
 
@@ -450,6 +456,26 @@ Declare `relatedAttachmentKeys?: readonly string[]` for original Matrix message 
 
 The first enabled key with a non-blank string value identifies a send only among loaded events from the same room, sender, timestamp, and thread scope. An eligible group has exactly one original text anchor and at least one compatible media sibling. Native `io.mindroom.submission` markers always take precedence. Edits can change what is displayed but cannot add group membership. The host owns rendering, actions, and whether a sibling needs its own row; the plugin supplies no rendering callbacks for this capability.
 
+## Historical activity notices (API v87)
+
+An import plugin can provide `matchHistoricalActivity(event: HistoricalActivityEvent): boolean` on its default `ClientPlugin` export, for example:
+
+```ts
+import type { ClientPlugin } from '@mindroom/client-sdk/core';
+
+export default {
+  matchHistoricalActivity: ({ content, roomCreate }) =>
+    roomCreate.content['org.example.archive_version'] === 1 &&
+    content['org.example.source_event'] === 'archive:status:000042',
+} satisfies ClientPlugin;
+```
+
+Use a marker from original room creation and validate the exact source stamp according to the import format; do not infer an activity record from its body. The predicate is pure and synchronous. It receives `eventId`, `roomId`, `sender`, `type`, `originServerTs` and original `content`, plus `roomCreate.originServerTs` and original `roomCreate.content`. Plugins must not mutate either content object or its nested values; the host does not freeze them at runtime. The timestamps come from the server events, not their message content or `unsigned` metadata.
+
+The host only asks enabled plugins about persisted, unencrypted `m.room.message` / `m.text` from the viewer's homeserver, in the same room and strictly older than that room's creation. It skips state events, redactions, known edits, replacements, relations and messages with formatted content. Missing or invalid data, a thrown predicate, or a result other than `true` leaves the normal rendering unless another enabled plugin matches.
+
+A match shows the original text as a muted **Historical activity** notice, not plugin HTML or a state change, in the room timeline (including chronological rooms, Classic, and Compact when it falls back to timeline rows). Compact thread cards do not show notices. The event still has its original sender, source and message actions. The thread view, permissions and notifications are unchanged.
+
 ## Message body formatters
 
 `messageBodyFormatters` (since version 73) supply fallback HTML for plain-text messages, such as imported messages with custom markup, without replacing the app's message renderer.
@@ -517,7 +543,7 @@ A plugin's module runs once, before the strings of the language in use have load
 
 ## Account slot
 
-`accountSlot` (since version 87) mounts components for the enabled plugin and signed-in account, independently of the room, page, or rail. Use it for account-scoped effects that render nothing, such as a subscription controller. The components can use the app's Matrix, router, and query contexts. Each has its own error and Suspense boundary; clean up subscriptions when the component unmounts or its account changes. Chat owns native meeting capture configuration; plugins using `useMeetingWatcher` supply hints, not native configuration.
+`accountSlot` (since version 88) mounts components for the enabled plugin and signed-in account, independently of the room, page, or rail. Use it for account-scoped effects that render nothing, such as a subscription controller. The components can use the app's Matrix, router, and query contexts. Each has its own error and Suspense boundary; clean up subscriptions when the component unmounts or its account changes. Chat owns native meeting capture configuration; plugins using `useMeetingWatcher` supply hints, not native configuration.
 
 ## Room header slot
 
@@ -559,10 +585,12 @@ An address `/p/<id>/...` that no page of an enabled plugin takes shows "Page not
 
 `railTabs` adds optional buttons to the app's rail after Usage and before the spaces. Each entry is `{ id, path?, label, description?, icon, useState? }`.
 `id` must be non-empty, without surrounding whitespace, and unique within the plugin. `label` is a key in the plugin's strings, or literal fallback text, used for the tooltip and accessible name. `description` works the same way and describes the switch in Settings → Sidebar. The `icon` component gets `{ active }`.
-Tabs are hidden from the rail by default. Each account can show or hide them in Settings → Sidebar or by right-clicking or long-pressing the rail to open its visibility menu. Tabs hidden from the rail remain accessible from Home's `⋮` menu when the plugin lets them show.
+Tabs are hidden from the rail by default. Each account can show or hide them in Settings → Sidebar. Right-click or long-press the rail to open **Show in sidebar**, which only lists available tabs. Tabs hidden from the rail remain accessible from Home's `⋮` menu when the plugin lets them show.
 Clicking opens `path` under `/p/<id>/` via `pluginRoutePath` (use a concrete path, not a route pattern). The default `''` opens the plugin's root and stays active anywhere under that plugin's route. A non-empty path is active at that path or on its sub-routes.
 
-An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`. If a user opts in to a tab, it stays on the rail while active even when the hook returns `visible: false`. If a user leaves the tab hidden, the hook runs only when Home's menu is open, where `visible: false` suppresses the entry. `dot: true` shows an activity indicator on the rail. A hook or icon that throws hides only its own tab and is reported under its plugin's tag. Disabled plugins contribute no rail tabs.
+An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`. When it is `false`, the tab won't appear in Home's menu or accept a new pin. A tab whose hook is loading or has failed is also unavailable. Settings → Sidebar still lists unavailable tabs and lets users remove their saved pins. Temporary unavailability never removes a saved pin. With `visible: false`, a pinned tab stays on the rail while its page is active. `dot: true` shows an activity indicator on the rail.
+
+Keep the hook cheap: it can run in separate instances for the pinned rail tab, Home's open menu for unpinned tabs, the open rail visibility menu, and Settings → Sidebar. Ordinary Settings search does not run it. A hook or icon that throws is isolated to its tab and reported under its plugin's tag. Disabled plugins contribute no rail tabs.
 
 ## Public files
 

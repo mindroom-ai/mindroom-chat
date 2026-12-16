@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RectCords } from 'folds';
 import { useAnchoredCard, useLiveAnchor } from './useAnchoredCard';
+import { RowInteractionScope } from './rowInteraction';
 
 let rect = { x: 10, y: 20, width: 100, height: 16 };
 let cardRect = { x: 10, y: 40, width: 200, height: 100 };
@@ -11,16 +12,20 @@ let renders = 0;
 // A trigger and, while open, a focusable card that shows the anchor's top.
 function Harness({
   closeDelayMs,
+  interactive,
   triggerKey,
   onAnchor,
 }: {
   closeDelayMs?: number;
+  interactive?: boolean;
   triggerKey?: string;
   onAnchor?: (anchor: RectCords) => void;
 }) {
   renders += 1;
-  const { open, triggerRef, cardRef, toggle, pin, hover, onFocusLeave } =
-    useAnchoredCard(closeDelayMs);
+  const { open, triggerRef, cardRef, toggle, pin, hover, onFocusLeave } = useAnchoredCard(
+    closeDelayMs,
+    interactive
+  );
   if (open) onAnchor?.(open.anchor);
   return (
     <>
@@ -85,6 +90,28 @@ afterEach(() => {
 });
 
 describe('useAnchoredCard', () => {
+  it('claims the row only for a pinned interactive card', () => {
+    const release = vi.fn();
+    const begin = vi.fn(() => release);
+    const card = (interactive: boolean) => (
+      <RowInteractionScope begin={begin} rowKey="$reply">
+        <Harness interactive={interactive} />
+      </RowInteractionScope>
+    );
+    const { rerender } = render(card(true));
+    const trigger = screen.getByText('Example trigger');
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+    expect(screen.getByTestId('card')).toBeTruthy();
+    expect(begin).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    expect(begin).toHaveBeenCalledExactlyOnceWith('$reply');
+    fireEvent.click(trigger);
+    expect(release).toHaveBeenCalledOnce();
+    rerender(card(false));
+    fireEvent.click(trigger);
+    expect(begin).toHaveBeenCalledOnce();
+  });
+
   it('stays idle without polling rAF, coalesces scroll/resize, and stops on close', async () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
     const rafSpy = vi.spyOn(window, 'requestAnimationFrame');

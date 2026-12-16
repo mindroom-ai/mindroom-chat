@@ -1,4 +1,20 @@
 {
+  "threadLinks": {
+    "title": "Bağlantılı konular",
+    "count": "Bağlantılı konular ({{count}})",
+    "choose": "Bir konu bağla…",
+    "link": "Konuyu bağla",
+    "unlink": "Konunun bağlantısını kaldır",
+    "untitled": "Başlıksız konu",
+    "paste": "Veya bir konu bağlantısı yapıştır",
+    "invalid": "Kullanabileceğin bir odadan başka bir konu seç.",
+    "failed": "İşlem tamamlanamadı. Tekrar dene."
+  },
+  "options": {
+    "themeName": {
+      "custom": "Özel"
+    }
+  },
   "threadFilter": {
     "layout": "Konuşma dizisi düzeni",
     "list": "Liste",
@@ -229,7 +245,8 @@
       "close": "Kapat",
       "previous": "Önceki görsel",
       "next": "Sonraki görsel",
-      "wheelZoomHint": "Yakınlaştırmak için {{key}} + kaydırma"
+      "controls": "Görüntü kontrolleri",
+      "fit": "Görüntüyü sığdır"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} davet edildi.",
@@ -338,7 +355,12 @@
     "leaveRoomPrompt": {
       "close": "Kapat",
       "forget": "Bu odayı unut",
-      "forgetDescription": "Odayı geçmişiyle birlikte hesabınızdan da kaldırır. Oda izin verirse daha sonra yeniden katılabilirsiniz."
+      "forgetDescription": "Bu odayı ve geçmişini hesabınızdan kaldırın. Bu işlem başkalarının mesajlarını silmez.",
+      "personalDescription": "Yalnızca hesabınız bu odadan ayrılır. Diğer üyeler odada kalır.",
+      "listingRemains": "Oda başka bir odanın altında listeleniyorsa listede kalır.",
+      "leaveAndForget": "Ayrıl ve unut",
+      "partialFailure": "Odadan ayrıldınız ancak oda unutulamadı.",
+      "retryForget": "Unutmayı yeniden dene"
     },
     "memberFilters": {
       "label": "Üyeleri göster"
@@ -353,7 +375,11 @@
     },
     "roomCard": {
       "forget": "Odayı unut",
-      "banned": "Bu odadan yasaklandınız."
+      "banned": "Bu odadan yasaklandınız.",
+      "unavailableTitle": "Oda kullanılamıyor",
+      "unavailableDescription": "Oda özel olabilir, artık mevcut olmayabilir veya bilgileri yüklenememiş olabilir. Yeniden deneyebilir veya geri dönebilirsiniz.",
+      "unnamedRoom": "Oda",
+      "forgetFailed": "Bu oda unutulamadı. Yeniden deneyebilirsiniz."
     },
     "userRoomProfile": {
       "editProfile": "Profili düzenle"
@@ -603,6 +629,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Çalışma alanı teması",
+        "conversations": "Sohbetler",
+        "applyThemeToConversations": "Temayı sohbetlere uygula",
+        "applyThemeDescription": "Sohbetler dâhil uygulamanın tamamında çalışma alanının renklerini kullan.",
+        "conversationAppearance": "Sohbet görünümü"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Kişisel paket",
@@ -631,6 +664,7 @@
       },
       "sidebar": {
         "title": "Kenar çubuğu",
+        "tabUnavailable": "Şu anda kullanılamıyor.",
         "navigation": "Gezinme",
         "direct": "Doğrudan mesajları kenar çubuğunda göster",
         "directDescription": "Doğrudan mesajlar kendi kenar çubuğu sekmesinde. Gizlendiğinde, Ana sayfadan veya Ana sayfadaki ⋮ menüsünden açın.",
@@ -1050,7 +1084,10 @@
       "newSubRoom": "Yeni alt oda",
       "description": "{{name}} üyeleri katılabilir; {{name}} içindeki ajanlar kendiliğinden katılır.",
       "noPermission": "{{name}} altında listelenen odaları değiştiremezsiniz",
-      "takeOff": "{{name}} içinden kaldır"
+      "takeOff": "{{name}} içinden kaldır",
+      "removeDescription": "Bu işlem odayı herkes için listeden kaldırır. Oda silinmez ve kişiler odada kalır. Otomatik olarak katılan ajanlar odadan ayrılabilir.",
+      "removeFailed": "Oda listeden kaldırılamadı. Yeniden deneyebilirsiniz.",
+      "removeListing": "Kaldır"
     },
     "quickCapture": {
       "title": "Hızlı Yakalama",
@@ -1833,6 +1870,16 @@
       "messageReactionActions": {
         "reactionFailed": "Tepkiniz değiştirilemedi. Tekrar deneyin."
       },
+      "historicalActivity": "Geçmiş etkinlik",
+      "pinHistory": {
+        "pinnedBy": "{{name}} bir mesaj sabitledi",
+        "pinned": "Bir mesaj sabitlendi",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "{{author}} tarafından gönderilen mesaj",
+        "loading": "Mesaj yükleniyor…",
+        "unavailable": "Mesaja ulaşılamıyor",
+        "pinListUpdated": "Sabitlenen mesajlar güncellendi"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "{{name}} kişisinin mesajına git"
       },
@@ -2044,6 +2091,7 @@
         "profileChanges_other": "{{count}} profil değişikliği"
       },
       "questionCard": {
+        "recommended": "Önerilen",
         "title": "Soru",
         "waiting": "Sizi bekliyor",
         "answered": "Yanıtlandı",
@@ -2224,6 +2272,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Kompakt görünüm",
+        "useRoomDefault": "Odanın varsayılan görünümünü kullan",
         "threadFiltersActive": "Konu filtreleri (etkin)",
         "mindroomSettings": "MindRoom ayarları"
       },
@@ -2248,8 +2297,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> konuyu kaldırdı"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Tüm uzun mesajları genişlet",
-        "collapseAllLong": "Tüm uzun mesajları daralt",
         "showFullMessage": "Mesajın tamamını göster"
       },
       "compactRoomEmptyState": {
@@ -2297,6 +2344,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Sürdürüldü",
+      "jobAge": "Görev yaşı",
+      "turnElapsed": "Bu tur",
+      "previousModel": "Daha önce görülen model: {{model}}",
+      "requestedModel": "Başta istenen model: {{model}}",
       "serviceRunning": "Hizmet çalışıyor",
       "serviceRunningFor": "Hizmet çalışıyor: {{tool}}",
       "serviceCount_one": "{{count}} hizmet",
@@ -2558,6 +2610,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Odanın modelini kullan",
+        "currentChoiceUnknown": "Bu ileti dizisinin şu anki modeli henüz bilinmiyor.",
         "effort": "Çaba",
         "effortFor": "{{model}} için çaba",
         "effortLevel": "Çaba: {{level}}",
@@ -2619,6 +2673,33 @@
         "kept": "Taslağın olduğu gibi bırakıldı. Kendin eklemek için isteği kopyala.",
         "copied": "İstek kopyalandı. Taslağına yapıştır."
       }
+    },
+    "personalCodex": {
+      "title": "Codex hesaplarım",
+      "organizationUsage": "Kuruluş kullanımı",
+      "description": "Son yedi günde her bağlantıyla ilişkilendirilmiş MindRoom etkinliği. API fiyatı tahminleri fatura değildir. Kota ölçümleri Codex kullanıldıkça güncellenir ve diğer uygulamaları içerebilir.",
+      "server": "Sunucu",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Codex hesaplarımı yenile",
+      "loading": "Codex hesapların kontrol ediliyor…",
+      "pending": "Etkinlik raporu hâlâ hazırlanıyor. Kota önce görünebilir. Tekrar yenileyebilirsin.",
+      "unavailable": "Kişisel rapor bu sunucuda kullanılamıyor.",
+      "empty": "Kişisel Codex bağlantısı bildirilmedi.",
+      "defaultConnection": "Varsayılan bağlantı",
+      "notReported": "Bildirilmedi",
+      "apiEstimate": "API tahmini: {{cost}}",
+      "partial": "Kısmi veri",
+      "asOf": "{{time}} UTC itibarıyla etkinlik",
+      "observed": "Kota ölçümü: {{time}} UTC",
+      "expired": "Bir kota dönemi sona erdi. Yeni ölçüm bekleniyor.",
+      "details": "Etkinlik ve kota ayrıntıları",
+      "daily": "Günlük etkinlik (UTC)",
+      "history": "Kota ölçümleri (UTC)",
+      "primary": "Birincil dönem",
+      "secondary": "İkincil dönem",
+      "used": "{{percent}} kullanıldı",
+      "pace": "Son hızla devam ederse sıfırlamaya kadar yaklaşık {{percent}} kullanılabilir.",
+      "paceExhausted": "Son hızla devam ederse kota sıfırlamadan önce tükenebilir."
     },
     "usage": {
       "title": "Kullanım ve Sınırlar",
@@ -2758,6 +2839,7 @@
       "settingDescription": "Tek bir mesaj için seçmek üzere Gönder'e basılı tutun."
     },
     "replyInThread": "Konuda yanıtla…",
+    "newThread": "Yeni konu…",
     "newThreadIn": "{{room}} içinde yeni konu…",
     "newThreadWith": "{{name}} ile yeni konu…",
     "aiEdit": {
@@ -2898,6 +2980,7 @@
   "shortcuts": {
     "help": {
       "title": "Klavye kısayolları",
+      "search": "Klavye kısayollarını ara",
       "close": "Kapat",
       "hintsSwitch": "{{key}} basılı tutulurken kısayol ipuçlarını göster"
     },
@@ -2938,6 +3021,7 @@
       "nextThread": "Sonraki konuyu seç",
       "openThread": "Konulara git, ardından seçili konuyu aç",
       "openThreadBeside": "Seçili konuyu ikinci bir sütunda aç",
+      "answerRecommendedQuestion": "Önerilen yanıtı seç",
       "leaveThread": "Açık konudan, ardından konulardan çık",
       "resolveThread": "Açık veya seçili konuyu çözüldü işaretle veya yeniden aç",
       "undoResolve": "Konuyu çözüldü olarak işaretlemeyi geri al",
@@ -2983,6 +3067,10 @@
     "close": "Konuyu kapat",
     "resizeSecond": "İkinci konuyu yeniden boyutlandır",
     "second": "İkinci konu",
+    "keepOnSide": "Yanda tut",
+    "swapSides": "Yer değiştir",
+    "expandSide": "Genişlet",
+    "restoreSide": "Yandaki konuyu aç: {{name}}",
     "dropSecond": "İkinci sütunda açmak için bırakın",
     "newUnknown": "Yeni",
     "newAndReplies": "{{news}} · {{replies}}",
@@ -3371,7 +3459,6 @@
     "collapseColumn": "{{section}} sütununu daralt ({{count}})",
     "expandColumn": "{{section}} sütununu genişlet ({{count}})",
     "foldColumn": "Daralt",
-    "showMoreInColumn": "{{count}} tane daha göster",
     "live": {
       "title": "Etkin ileti dizileri",
       "resize": "Etkin ileti dizileri panelini yeniden boyutlandır",

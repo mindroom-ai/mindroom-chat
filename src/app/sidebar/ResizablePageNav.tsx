@@ -1,3 +1,4 @@
+import { useWorkspaceThemeProps } from '../theme/useTheme';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MobileFriendlyPageNav } from './MobileFriendly';
@@ -15,6 +16,7 @@ export function ResizablePageNav({
   children: ReactNode;
   onCollapse?: () => void;
 }) {
+  const workspace = useWorkspaceThemeProps();
   const { t } = useTranslation();
   const userId = useMatrixClient().getSafeUserId();
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
@@ -25,6 +27,7 @@ export function ResizablePageNav({
       resizeLabel={t('mindroomUi.sidebar.resizeNavigationPanel')}
       collapseLabel={t('sharedUi.mindroomNavigation.collapseNavigationPanel')}
       onCollapse={onCollapse}
+      rootProps={workspace}
       testId="resizable-page-nav"
       overlay={mobile ? undefined : <NoticeSlot place="list" />}
     >

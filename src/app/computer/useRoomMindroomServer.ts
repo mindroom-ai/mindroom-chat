@@ -4,11 +4,11 @@ import {
   EventType,
   KnownMembership,
   RoomEvent,
-  type Room,
   RoomMemberEvent,
   RoomStateEvent,
 } from 'matrix-js-sdk';
-import type { MatrixClient, MatrixEvent, RoomMember } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent, Room, RoomMember } from 'matrix-js-sdk';
+import { joinedModelCandidates } from '../matrix/runtimeDeviceTrust';
 import { useMemberListSettled } from '../matrix/hooks/useMemberListSettled';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
@@ -194,17 +194,33 @@ export const resolveRoomMindroomTransport = async (
   };
 };
 
+/** Distinct bound routers can share an HTTPS origin; a room fallback does not identify a peer. */
+export const matrixInstallation = (
+  mx: MatrixClient,
+  room: Room | null | undefined,
+  routeKey: string
+) => {
+  const router = room && roomBoundRoster(room)?.boundUserId;
+  const peers = room ? joinedModelCandidates(mx, room) : [];
+  const key = peers.length ? peers.sort().join('\0') : routeKey;
+  return isMindroomAgentUserIdForViewer(router, mx.getUserId())
+    ? { key: `bound:${router}\0${key}`, anchored: true }
+    : { key, anchored: false };
+};
+
 const EMPTY_ROUTES: ReadonlyMap<string, MindroomTransport> = new Map();
 
 /** Route joined MindRoom rooms without loading their member lists; keep routes while paused. */
 export const useRoomMindroomServerMap = (
   mx: MatrixClient,
   enabled: boolean,
-  roomIds?: readonly string[]
+  roomIds?: readonly string[],
+  matrixOnly = false
 ) => {
   const { bindingState, trusted, deploymentUrl } = useRoutingConfig(enabled);
   const [version, refresh] = useForceUpdate();
   const ready = bindingState !== 'pending';
+  const accountScanPaused = matrixOnly && !enabled;
   useEffect(() => {
     if (!enabled || !ready) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -242,10 +258,11 @@ export const useRoomMindroomServerMap = (
   }, [mx, enabled, ready, refresh]);
   const routes = useMemo((): ReadonlyMap<string, MindroomTransport> => {
     void version;
-    if (bindingState === 'pending') return EMPTY_ROUTES;
-    const directs = deploymentUrl
-      ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
-      : undefined;
+    if (bindingState === 'pending' || accountScanPaused) return EMPTY_ROUTES;
+    const directs =
+      deploymentUrl && !matrixOnly
+        ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
+        : undefined;
     const agentDirects = Object.entries(directs ?? {}).filter(
       ([userId, roomIds]) =>
         isMindroomAgentUserIdForViewer(userId, mx.getUserId()) && Array.isArray(roomIds)
@@ -255,27 +272,27 @@ export const useRoomMindroomServerMap = (
     for (const room of rooms) {
       if (room?.getMyMembership() !== 'join') continue;
       const published = roomAgentServers(room);
-      const publishedUrl = publishedServer(published, bindingState, trusted)?.apiUrl;
+      const members = room.getJoinedMembers();
+      const publishedUrl = matrixOnly
+        ? undefined
+        : publishedServer(published, bindingState, trusted)?.apiUrl;
       const useDeployment =
+        !matrixOnly &&
         deploymentUrl &&
         (published.length > 0 ||
-          hasJoinedRoutingAgent(room.getJoinedMembers(), room.myUserId) ||
+          hasJoinedRoutingAgent(members, room.myUserId) ||
           isMindroomAgentUserIdForViewer(roomBoundRoster(room)?.boundUserId, room.myUserId) ||
           agentDirects.some(([userId, roomIds]) => {
             if (!roomIds.includes(room.roomId)) return false;
             const membership = room.getMember(userId)?.membership;
             return membership !== KnownMembership.Leave && membership !== KnownMembership.Ban;
           }));
-      const transport = roomTransport(
-        mx,
-        room.roomId,
-        room.getJoinedMembers(),
-        published,
-        publishedUrl ?? (useDeployment ? deploymentUrl : undefined)
-      );
-      if (transport) routes.set(room.roomId, transport);
+      const origin = publishedUrl ?? (useDeployment ? deploymentUrl : undefined);
+      const transport = roomTransport(mx, room.roomId, members, published, origin);
+      if (!transport) continue;
+      routes.set(room.roomId, transport);
     }
     return routes;
-  }, [mx, bindingState, trusted, deploymentUrl, version, roomIds]);
+  }, [mx, bindingState, trusted, deploymentUrl, version, roomIds, matrixOnly, accountScanPaused]);
   return { routes, pending: enabled && !ready };
 };

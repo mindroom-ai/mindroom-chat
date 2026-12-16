@@ -1,12 +1,13 @@
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, CSSProperties } from 'react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
+import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -27,6 +28,8 @@ import { AllThreadCardRow } from './AllThreadCardRow';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
+
+const contentInsetStop = { ...overviewInsetStop, '--room-footer-height': '0px' } as CSSProperties;
 
 const getSpaceRowId = (row: Element): string | undefined => {
   const anchor = row.getAttribute('data-scroll-anchor');
@@ -243,7 +246,7 @@ export function AllThreadsList({
       variant="page"
       hostClassName={css.ThreadListHost}
       scrollbarClassName={Scrollbar}
-      contentStyle={overviewInsetStop}
+      contentStyle={contentInsetStop}
       scopeKey={scrollMemoryKey}
       itemIds={entryKeys}
       pinnedIds={pinnedKeys}
@@ -278,6 +281,20 @@ export function AllThreadsList({
       noticeWhenAllFolded={countPending ? loadingNotice : undefined}
       onToggleFold={onToggleSectionFold}
       onReorder={onReorderSections}
+      prepareResolve={(key) => {
+        const entry = entryByKey.get(key);
+        const room = entry && roomsByIdRef.current.get(entry.roomId)?.room;
+        if (
+          !entry ||
+          !room ||
+          !permissionsByRoom.get(entry.roomId)?.canToggle ||
+          resolvingKeys.has(key) ||
+          !getResolvableThreadRootEvent(room, entry.threadRootId)
+        )
+          return undefined;
+        return () =>
+          runThreadTask(entry.roomId, entry.threadRootId, !entry.threadRecord.status.isResolved);
+      }}
       onOpenThread={({ roomId, rootId }) => onOpenThread(roomId, rootId)}
       renderCard={(key, scrollRootRef, { pinned, menuOpen, openMenu }) => {
         const entry = entryByKey.get(key);

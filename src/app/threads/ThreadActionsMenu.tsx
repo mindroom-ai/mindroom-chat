@@ -25,6 +25,7 @@ import type { ThreadRecord } from '../event-store/threads/types';
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { useToggleThreadIgnore } from './ignore/useThreadIgnoreActions';
 import { getResolvableThreadRootEvent } from '../event-store/threads/threadResolvableRoot';
+import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
 import { ThreadTagOptions } from './tags/ThreadTagPicker';
 import { AddTag } from './tags/ThreadTagPicker.css';
 import { ThreadTagPill } from './tags/ThreadTagPill';
@@ -71,9 +72,12 @@ import * as css from './ThreadActionsMenu.css';
 import { latestForkPoint } from '../event-store/threads/threadFork';
 import { ForkIcon } from '../messages/ForkIcon';
 import { useStartThreadFork } from './fork/useStartThreadFork';
+import { canWriteThreadLink } from './links/threadLinkActions';
+import { ThreadLinkPicker } from './links/ThreadLinkPicker';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
+import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
 
-export type ThreadActionsMenuProps = {
+export type ThreadActionsMenuProps = ThreadMoveActions & {
   room: Room;
   rootId: string;
   threadRecord?: ThreadRecord | undefined;
@@ -104,7 +108,7 @@ export type ThreadActionsMenuProps = {
   sidebarPin?: ThreadSidebarPinAction;
 };
 
-type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom';
+type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom' | 'threadLink';
 
 /**
  * Thread options, grouped as open (card menu), triage (resolve, snooze, pin, ignore), details (tags,
@@ -122,6 +126,9 @@ export function ThreadActionsMenu({
   onHideDetails,
   onShowBeside,
   onShowFull,
+  onKeepOnSide,
+  onSwap,
+  onExpand,
   shortcutless = false,
   tagsAtTop = false,
   initialDialog,
@@ -462,6 +469,13 @@ export function ThreadActionsMenu({
     );
   }
 
+  if (dialog === 'threadLink') {
+    // The open thread's header already owns discovery; an overview card has no header.
+    return (
+      <ThreadLinkPicker room={room} threadId={rootId} discover={!!onOpenThread} onClose={onClose} />
+    );
+  }
+
   if (dialog === 'forkToRoom') {
     const latestPoint = latestForkPoint(room, rootId);
     if (latestPoint) {
@@ -596,39 +610,41 @@ export function ThreadActionsMenu({
     });
   }
 
+  if (
+    isConfirmedMatrixEventId(rootId) &&
+    canWriteThreadLink(mx, room) &&
+    !getThreadRootCandidate(room, rootId)?.isRedacted()
+  ) {
+    forkItems.push({
+      action: 'threadLink',
+      label: t('threadLinks.choose'),
+      icon: Icons.Link,
+      onSelect: () => openDialog('threadLink'),
+    });
+  }
+
   const viewItems: ThreadActionMenuItem[] = [];
-  if (onShowBeside) {
-    viewItems.push({
-      action: 'showBeside',
-      label: t('thread.showBeside'),
-      icon: ShrinkIcon,
-      onSelect: () => {
-        onShowBeside();
-        onClose();
-      },
-    });
-  }
-  if (onShowFull) {
-    viewItems.push({
-      action: 'showFull',
-      label: t('thread.showFull'),
-      icon: ExpandIcon,
-      onSelect: () => {
-        onShowFull();
-        onClose();
-      },
-    });
-  }
-  if (onHideDetails) {
-    viewItems.push({
+  for (const { action, label, icon, run } of [
+    ...threadMoveActions(t, { onKeepOnSide, onSwap, onExpand }),
+    { action: 'showBeside', label: t('thread.showBeside'), icon: ShrinkIcon, run: onShowBeside },
+    { action: 'showFull', label: t('thread.showFull'), icon: ExpandIcon, run: onShowFull },
+    {
       action: 'hideDetails',
       label: t('thread.hideDetails'),
       icon: Icons.ChevronTop,
-      onSelect: () => {
-        onHideDetails();
-        onClose();
-      },
-    });
+      run: onHideDetails,
+    },
+  ]) {
+    if (run)
+      viewItems.push({
+        action,
+        label,
+        icon,
+        onSelect: () => {
+          run();
+          onClose();
+        },
+      });
   }
 
   const groups = buildThreadActionMenuGroups({

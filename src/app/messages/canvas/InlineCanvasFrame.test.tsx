@@ -2,12 +2,14 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { act, type ReactNode, type SetStateAction } from 'react';
 import { getDefaultStore } from 'jotai';
+import { color } from 'folds';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
+import { notifyAppliedTheme } from '../../theme/appliedThemeListeners';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToolbarPlacement';
@@ -63,8 +65,7 @@ vi.mock('./useCanvasStateShare', () => ({
 }));
 const appTheme = vi.hoisted(() => ({ kind: 'light' }));
 vi.mock('../../theme/useTheme', () => ({
-  ThemeKind: { Dark: 'dark' },
-  useTheme: () => ({ kind: appTheme.kind, id: appTheme.kind }),
+  useTheme: () => appTheme,
 }));
 
 let root: Root;
@@ -415,6 +416,22 @@ describe('InlineCanvasFrame', () => {
     expect(liveDark).toBe(liveLight);
     appTheme.kind = 'light';
     vi.unstubAllGlobals();
+  });
+  it('re-reads the palette when the applied theme changes at the same kind', async () => {
+    const key = color.Primary.Main.slice(4, -1);
+    try {
+      document.body.style.setProperty(key, '#112233');
+      render(event(), true, false, { readOnly: true });
+      expect(pageSource()).toContain('--mr-accent:#112233');
+      await act(async () => {
+        document.body.style.setProperty(key, '#334455');
+        notifyAppliedTheme('light');
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(pageSource()).toContain('--mr-accent:#334455');
+    } finally {
+      document.body.style.removeProperty(key);
+    }
   });
   it('fits a themed page to its content, past any window', () => {
     render();
@@ -920,7 +937,9 @@ describe('InlineCanvasFrame as a host', () => {
     expect(container.textContent).toContain('updated this page.');
     // The staged answer was for the page before the update.
     expect(sendButton()).toBeNull();
-    act(() => buttonNamed('Load update')!.click());
+    const loadUpdate = buttonNamed('Load update')!;
+    expect(loadUpdate.hasAttribute('data-message-disclosure-toggle')).toBe(true);
+    act(() => loadUpdate.click());
     expect(frame()).not.toBe(shown);
     expect(frame().srcdoc).toContain('Latest');
   });

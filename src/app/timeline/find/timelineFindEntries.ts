@@ -14,12 +14,16 @@ import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 type Options = {
   events: readonly MatrixEvent[];
   isSkipped: (event: MatrixEvent) => boolean;
+  hasContentAfter?: (event: MatrixEvent) => boolean;
+  readHistoricalActivity?: (event: MatrixEvent) => string | undefined;
   isQuietMarker?: (event: MatrixEvent) => boolean;
   isFoldBreak?: (event: MatrixEvent) => boolean;
   roomFor: (event: MatrixEvent) => Room;
   timelineSetFor: (event: MatrixEvent) => TimelineFindEntry['timelineSet'];
   voiceEchoes: ReadonlyMap<string, MatrixEvent>;
   alwaysShowSender?: boolean;
+  chronologicalRoom?: boolean;
+  sanitizeOptions?: TimelineFindEntry['sanitizeOptions'];
   groupStartIndex?: number;
   getAbsoluteIndex?: (index: number) => number | undefined;
   readUptoAbsoluteIndex?: number;
@@ -29,12 +33,16 @@ type Options = {
 export function timelineFindEntries({
   events,
   isSkipped,
+  hasContentAfter,
+  readHistoricalActivity,
   isQuietMarker,
   isFoldBreak,
   roomFor,
   timelineSetFor,
   voiceEchoes,
   alwaysShowSender,
+  chronologicalRoom,
+  sanitizeOptions,
   groupStartIndex,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
@@ -50,6 +58,10 @@ export function timelineFindEntries({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
     isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
+    hasContentAfter,
+    breaksAuthorGroup: readHistoricalActivity
+      ? (event) => readHistoricalActivity(event) !== undefined
+      : undefined,
     isQuietMarker,
     isFoldBreak: (index) => {
       const event = events[index];
@@ -61,7 +73,7 @@ export function timelineFindEntries({
       getAbsoluteIndex && ((index) => (isDatedFold(index) ? undefined : getAbsoluteIndex(index))),
     readUptoAbsoluteIndex,
   });
-  return events.flatMap((event, index) => {
+  return events.flatMap<TimelineFindEntry>((event, index) => {
     const id = event.getId();
     const context = contexts.get(index);
     if (
@@ -74,6 +86,8 @@ export function timelineFindEntries({
     )
       return [];
     const timelineSet = timelineSetFor(event);
+    const historicalActivityBody = readHistoricalActivity?.(event);
+    if (historicalActivityBody !== undefined) return [{ event, historicalActivityBody }];
     const edited = getEditedEvent(id, event, timelineSet);
     const content = getLatestMessageContent(event, edited);
     const sender = event.getSender() ?? '';
@@ -98,6 +112,8 @@ export function timelineFindEntries({
         voiceTranscript = html ? visibleHtmlText(html) : voiceTranscriptText(transcript);
       }
     }
-    return [{ event, timelineSet, senderName, voiceTranscript }];
+    return [
+      { event, timelineSet, senderName, voiceTranscript, chronologicalRoom, sanitizeOptions },
+    ];
   });
 }

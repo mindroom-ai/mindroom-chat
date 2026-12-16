@@ -2,14 +2,12 @@ import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import React, {
   isValidElement,
   useCallback,
-  useContext,
   useEffect,
   useReducer,
   useRef,
   useState,
   type ComponentProps,
   type ReactNode,
-  type RefObject,
 } from 'react';
 import { workflowRunCardUpdatedAt } from '../../messages/workflow-run/workflowRunLabels';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
@@ -61,7 +59,7 @@ import { useSettingValue } from '../../preferences/useSettingValue';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { MessageLayout, settingsAtom, type Settings } from '../../preferences/settings';
 import { composerReplyDraftAtom } from '../../composer/roomInputDrafts';
-import { ConversationViewContext } from '../../navigation/conversationView';
+import { useConversationDraftView } from '../../navigation/conversationView';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { canEditMessageEvent } from '../../messages/edit/canEditMessageEvent';
 import {
@@ -77,13 +75,12 @@ import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackC
 import { Event, Message } from '../../messages/Message';
 import { useMessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { getReplyTiming } from '../../messages/replyTiming';
-import { CollapsibleMessage, CollapsibleMessageStateProvider } from '../CollapsibleMessage';
+import { CollapsibleMessage } from '../CollapsibleMessage';
 import {
   getCollapsibleMessageMeasurementKey,
   getCollapsibleMessageMode,
   shouldForceCollapsibleMessageOverflow,
 } from '../threadCollapsibleMessages';
-import { useTimelineBulkExpansionAnchor } from '../useTimelineBulkExpansionAnchor';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { toggleReaction as sendReactionToggle } from '../../messages/reactions/reactionToggle';
@@ -121,7 +118,7 @@ import {
   NOTICE_STATE_EVENT_TYPES,
   TEXT_MSGTYPES,
 } from '../../event-store/timeline/timelineRowTypes';
-import { clearBulkExpansionOverrides } from '../../messages/manualExpansionState';
+import { ManualExpansionStateContext } from '../../messages/manualExpansionState';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -156,8 +153,10 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   forkTargetRoom?: Room;
   editor: Editor;
   threadId?: string;
-  scrollRef: RefObject<HTMLDivElement | null>;
+  onOpenThread?: (threadId: string) => void;
   showThreadRepliesInRoom: boolean;
+  onStartEdit?: () => void;
+  recommendationShortcut?: boolean;
   getReaderScrollWait?: GetReaderScrollWait;
   /** Persistent expansion choices shared across room surface switches (`useTimelineExpansionState`). */
   expansionState?: TimelineExpansionState;
@@ -370,13 +369,7 @@ const useLiveExpansion = () => {
 export const useTimelineExpansionState = () => {
   const liveExpansion = useLiveExpansion();
   const manualExpansionState = useRef(new Map<string, boolean>()).current;
-  const [expandAll, setExpandAll] = useState(false);
-  const toggleExpandAll = useCallback(() => {
-    // The new baseline replaces every outer fold choice while preserving inner reply disclosures.
-    clearBulkExpansionOverrides(manualExpansionState);
-    setExpandAll((current) => !current);
-  }, [manualExpansionState]);
-  return { liveExpansion, manualExpansionState, expandAll, setExpandAll, toggleExpandAll };
+  return { liveExpansion, manualExpansionState };
 };
 
 export type TimelineExpansionState = ReturnType<typeof useTimelineExpansionState>;
@@ -467,8 +460,10 @@ export const useTimelineMessageFeature = ({
   forkTargetRoom,
   editor,
   threadId,
-  scrollRef,
+  onOpenThread,
   showThreadRepliesInRoom,
+  onStartEdit,
+  recommendationShortcut = true,
   getReaderScrollWait,
   hideActivity,
   messageLayout,
@@ -480,16 +475,21 @@ export const useTimelineMessageFeature = ({
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
   const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
+  const onEditId = useCallback(
+    (eventId: string) => {
+      onStartEdit?.();
+      setEditingEventId(eventId);
+    },
+    [onStartEdit, setEditingEventId]
+  );
   const internalExpansionState = useTimelineExpansionState();
-  const { liveExpansion, manualExpansionState, expandAll, toggleExpandAll } =
-    expansionState ?? internalExpansionState;
+  const { liveExpansion, manualExpansionState } = expansionState ?? internalExpansionState;
   const {
     mark: markLiveExpansionCandidate,
     consume: consumeLiveExpansion,
     ids: liveExpansionIds,
     revision: liveExpansionRevision,
   } = liveExpansion;
-  const restoreExpansionAnchor = useTimelineBulkExpansionAnchor(expandAll, scrollRef);
   const renderedEventsRef = useRef<MatrixEvent[]>([]);
   renderedEventsRef.current = [];
   const openRoomSettings = useOpenRoomSettings();
@@ -526,9 +526,9 @@ export const useTimelineMessageFeature = ({
       const targetId = target?.getId();
       if (!targetId) return;
       evt.preventDefault();
-      setEditingEventId(targetId);
+      onEditId(targetId);
     },
-    [editor, findLatestEditableEvent, setEditingEventId]
+    [editor, findLatestEditableEvent, onEditId]
   );
   useKeyDown(window, editLatestOnArrowUp);
 
@@ -556,9 +556,16 @@ export const useTimelineMessageFeature = ({
     encUrlPreview,
   });
 
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const setReplyDraft = useSetAtom(composerReplyDraftAtom(room.roomId, view));
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const openThread = useCallback(
+    (rootId: string) => {
+      if (onOpenThread) onOpenThread(rootId);
+      else navigateRoomThread(room.roomId, rootId);
+    },
+    [navigateRoomThread, onOpenThread, room.roomId]
+  );
   const startFork = useStartThreadFork(room);
   const forkDestRoom = forkTargetRoom ?? room;
   const [forkToRoomTarget, setForkToRoomTarget] = useState<{
@@ -574,20 +581,20 @@ export const useTimelineMessageFeature = ({
       if (!reply) return;
       setReplyDraft(reply.draft);
       if (startThread && threadIdRef.current !== reply.threadRootId) {
-        navigateRoomThread(room.roomId, reply.threadRootId);
+        openThread(reply.threadRootId);
       }
       // The composer of this timeline, which shares its editor.
       ReactEditor.focus(editor);
     },
-    [editor, navigateRoomThread, room, setReplyDraft]
+    [editor, openThread, room, setReplyDraft]
   );
   // A thread badge under a room row opens its thread.
   const handleOpenThread = useCallback(
     (evt: React.MouseEvent) => {
       const rootId = (evt.currentTarget as HTMLElement).getAttribute('data-thread-root-id');
-      if (rootId) navigateRoomThread(room.roomId, rootId);
+      if (rootId) openThread(rootId);
     },
-    [navigateRoomThread, room.roomId]
+    [openThread]
   );
   // Classic view shows thread replies in the room. The quote opens the thread, and a
   // plugin group of replies from the same thread needs it only once.
@@ -607,11 +614,11 @@ export const useTimelineMessageFeature = ({
           room={room}
           replyEventId={rootId}
           timelineSet={timelineSet}
-          onClick={() => navigateRoomThread(room.roomId, rootId)}
+          onClick={() => openThread(rootId)}
         />
       );
     },
-    [navigateRoomThread, room, showThreadRepliesInRoom, threadId]
+    [openThread, room, showThreadRepliesInRoom, threadId]
   );
 
   /**
@@ -673,7 +680,10 @@ export const useTimelineMessageFeature = ({
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
-      const editing = editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
+      const rowEditDraft =
+        editingEventId === (attachmentSend?.caption?.getId() ?? eventId) ? editDraft : undefined;
+      const historicalActivityBody =
+        !threadId && !rowEditDraft ? data.readHistoricalActivity?.(event) : undefined;
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
@@ -832,11 +842,6 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
-      const replyThreadId = event.threadRootId;
-      const replyThreadRecord =
-        !threadId && replyEventId && replyThreadId
-          ? data.threadRecordMap.get(replyThreadId)
-          : undefined;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -859,13 +864,14 @@ export const useTimelineMessageFeature = ({
         roomId: eventRoom.roomId,
         threadId: rowThreadId ?? event.threadRootId,
         readOnly,
+        recommendationShortcut,
         displayName:
           eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
         msgType,
         eventType: event.getType(),
         ts: event.getTs(),
         edited: !!editedEvent || !!event.replacingEvent(),
-        workflowCardUpdatedAt: workflowRunCardUpdatedAt(event, editedEvent),
+        contentRevisionTs: workflowRunCardUpdatedAt(event, editedEvent),
         pendingSend,
         failedSend,
         getContent: (() => content) as <T>() => T,
@@ -889,7 +895,7 @@ export const useTimelineMessageFeature = ({
           CaptionContent: Content,
           pasteAttachments: data.pasteAttachments,
           renderedEvents,
-          editDraft: editing ? editDraft : undefined,
+          editDraft: rowEditDraft,
           liveExpansionIds,
           consumeLiveExpansion,
           isAgentReply,
@@ -1010,14 +1016,14 @@ export const useTimelineMessageFeature = ({
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
+            historicalActivityBody={historicalActivityBody}
             embedded={Boolean(shelved)}
             highlight={highlighted}
-            edit={editable && editing ? true : undefined}
-            editDraft={editable && editing ? editDraft : undefined}
+            editDraft={editable ? rowEditDraft : undefined}
             inlineCaption={attachmentContent?.caption}
             firstAttachmentName={attachmentContent?.firstAttachmentName}
             midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}
-            onEditId={editable ? setEditingEventId : undefined}
+            onEditId={editable ? onEditId : undefined}
             canDelete={canDelete}
             canSendReaction={canSendReaction}
             canPinEvent={!readOnly && canPinEvent}
@@ -1028,14 +1034,8 @@ export const useTimelineMessageFeature = ({
                 <Reply
                   room={eventRoom}
                   replyEventId={replyEventId}
-                  threadRootId={replyThreadId}
-                  threadReplyCount={
-                    replyThreadRecord?.foldedAttachmentReplies
-                      ? displayThreadReplyCount(replyThreadRecord)
-                      : undefined
-                  }
+                  threadRootId={event.threadRootId}
                   timelineSet={timelineSet}
-                  hideThreadIndicator={!!threadId}
                   data-event-id={replyEventId}
                   onClick={
                     isCrossRoomRow && !data.forkPrefixEventIds?.has(replyEventId)
@@ -1194,9 +1194,11 @@ export const useTimelineMessageFeature = ({
       messageSpacing,
       navigateRoom,
       navigateRoomThread,
+      onEditId,
       openTitleSettings,
       reactionFailedEventId,
       readRowQuietMarker,
+      recommendationShortcut,
       renderThreadRootQuote,
       room,
       roomMembersReady,
@@ -1204,7 +1206,6 @@ export const useTimelineMessageFeature = ({
       roomStateModifiedAt,
       roomStateVersion,
       client,
-      setEditingEventId,
       showThreadRepliesInRoom,
       startFork,
       threadId,
@@ -1311,19 +1312,11 @@ export const useTimelineMessageFeature = ({
     [readRowQuietMarker]
   );
 
-  // A thread has no expand-all toggle, so its long messages fold as usual whatever the room's is.
-  const expansionBaseline = threadId ? false : expandAll;
   const wrapExpansion = useCallback(
     (node: ReactNode) => (
-      <CollapsibleMessageStateProvider
-        expandAllInit={expansionBaseline}
-        manualExpansionState={manualExpansionState}
-        onExpansionLayoutChange={restoreExpansionAnchor}
-      >
-        {node}
-      </CollapsibleMessageStateProvider>
+      <ManualExpansionStateContext value={manualExpansionState}>{node}</ManualExpansionStateContext>
     ),
-    [expansionBaseline, manualExpansionState, restoreExpansionAnchor]
+    [manualExpansionState]
   );
 
   const forkToRoomDialog = forkToRoomTarget ? (
@@ -1352,7 +1345,6 @@ export const useTimelineMessageFeature = ({
     markLiveExpansionCandidate,
     isLiveExpansionCandidate: liveExpansion.has,
     editingEventId,
-    expandAll,
-    toggleExpandAll,
+    manualExpansionState: manualExpansionState as ReadonlyMap<string, boolean>,
   };
 };

@@ -41,6 +41,7 @@ import {
 import { ThreadCardDetails } from './ThreadCardDetails';
 import type { CompactBodyCards } from './useCompactBodyCards';
 import { useCompactListLayout } from './useCompactListLayout';
+import { useFocusedThreadCardKeys } from './useFocusedThreadCardKeys';
 import { usePointerPressOverCards } from './useCompactScrollFallback';
 import type { ThreadListFindHandle } from './useThreadListFind';
 
@@ -109,6 +110,7 @@ type CompactThreadListShellProps = {
   findListRef?: Ref<ThreadListFindHandle>;
   onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
+  prepareResolve: (id: string) => (() => void) | undefined;
 };
 
 function getMenuSummaryText(
@@ -177,6 +179,13 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const hoverHeld = !passive && mouseHovering;
   const orderHeld = hardHeld || hoverHeld;
   const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+  useFocusedThreadCardKeys({
+    hostRef: resolvedHostRef,
+    listSelector,
+    blocked: !!(passive || menu),
+    pins,
+    prepareResolve: props.prepareResolve,
+  });
   const pinsRef = useRef(pins);
   useLayoutEffect(() => {
     pinsRef.current = pins;
@@ -184,15 +193,15 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const [localBypass, setLocalBypass] = useState(NO_BYPASS);
   useLayoutEffect(() => {
     setLocalBypass(NO_BYPASS);
-  }, [filterScopeKey, orderHeld, scopeKey]);
+  }, [filterScopeKey, orderHeld, room, scopeKey]);
   useLayoutEffect(() => {
     if (!orderHeld) return undefined;
     const markBypass = (id: string) =>
       setLocalBypass((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
     // Record through presses and menus too, but only let their changes move on soft hold.
-    const stopTags = subscribePendingThreadTags((changedRoomId, rootId, local) => {
-      if (!local || (roomId !== undefined && changedRoomId !== roomId)) return;
-      markBypass(getCardId?.(changedRoomId, rootId) ?? rootId);
+    const stopTags = subscribePendingThreadTags((changedRoom, rootId, local) => {
+      if (!local || (room ?? resolveRoom?.(changedRoom.roomId)) !== changedRoom) return;
+      markBypass(getCardId?.(changedRoom.roomId, rootId) ?? rootId);
     });
     const stopPins = subscribePendingPins((changedRoom, rootId) => {
       if (rootId === undefined || (roomId !== undefined && changedRoom.roomId !== roomId)) return;
@@ -204,7 +213,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       stopTags();
       stopPins();
     };
-  }, [getCardId, orderHeld, roomId]);
+  }, [getCardId, orderHeld, resolveRoom, room, roomId]);
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const shownRef = useRef<ShownOrder>(undefined);
@@ -381,6 +390,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
           boardProps={sharedInteractionProps}
+          menuProtectedId={menuKey}
           onViewport={props.onViewport}
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
