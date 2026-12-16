@@ -87,7 +87,10 @@ const openTimeline = async ({
       return makeEvent(`$run${index}`, {
         sender: timelineAgent,
         ts: START + index * 1000 + (index === 2 && differentDay ? 86_400_000 : 0),
-        content: workflowContent(index),
+        content: {
+          ...workflowContent(index),
+          ...(thread && { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } }),
+        },
         isThreadRoot: latestFirst,
         threadRootId: thread ? threadId : undefined,
       });
@@ -125,6 +128,15 @@ const openTimeline = async ({
       ({
         rootEvent: root,
         events: rows.slice(1),
+        ...(unread && {
+          id: threadId,
+          initialize: () => undefined,
+          initialEventsFetched: true,
+          getReadReceiptForUserId: () => ({
+            eventId: '$run1',
+            data: { thread_id: threadId },
+          }),
+        }),
         getUnfilteredTimelineSet: () => ({
           getLiveTimeline: () => timeline,
           getTimelineForEvent: () => undefined,
@@ -160,12 +172,20 @@ const openTimeline = async ({
 const drawn = () => getRenderedEventIds(renderer!);
 const shelves = () => renderer!.root.findAllByProps({ 'data-workflow-run-shelf': '' });
 
-it.each([false, true])(
-  'projects one shelf at the first row and reacts to a resumed run (thread=%s)',
-  async (thread) => {
-    const room = await openTimeline({ thread });
-    expect(drawn()).toEqual([threadId, '$run1']);
-    expect(shelves()).toHaveLength(1);
+it.each([
+  { thread: false, unread: false },
+  { thread: true, unread: false },
+  { thread: true, unread: true },
+])(
+  'groups finished runs except at the thread unread boundary (thread=$thread, unread=$unread)',
+  async ({ thread, unread }) => {
+    const room = await openTimeline({ thread, unread });
+    const completedIds = unread ? [threadId, '$run1', '$run2'] : [threadId, '$run1'];
+    const expectCompletedRows = () => {
+      expect(drawn()).toEqual(completedIds);
+      expect(shelves()).toHaveLength(unread ? 0 : 1);
+    };
+    expectCompletedRows();
 
     const card = parseWorkflowRunCard(workflowContent(2))!;
     const now = Date.now();
@@ -198,8 +218,7 @@ it.each([false, true])(
         now + 1000
       )
     );
-    expect(drawn()).toEqual([threadId, '$run1']);
-    expect(shelves()).toHaveLength(1);
+    expectCompletedRows();
   }
 );
 

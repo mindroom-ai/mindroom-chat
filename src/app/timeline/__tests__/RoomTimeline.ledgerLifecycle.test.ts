@@ -215,6 +215,68 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
+  it('reveals partial history without letting delayed replies take over the opening', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const { JumpToLatestAction } = await import('../RoomTimelineOverlays');
+    const threadId = '$opening-partial-tail';
+    const { initialEvents, model } = buildThread(threadId, '$partial-');
+    const available = initialEvents.slice(0, 2);
+    const timeline = makeTimeline(available);
+    let releasePage!: () => void;
+    const page = new Promise<void>((resolve) => {
+      releasePage = resolve;
+    });
+    Object.assign(model, {
+      events: available,
+      length: initialEvents.length - 1,
+      getReadReceiptForUserId: () => ({
+        eventId: available[1]!.getId(),
+        data: { thread_id: threadId },
+      }),
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => timeline }),
+      initialize: () => page,
+    });
+    const room = makeRoom({ liveEvents: available.slice(0, 1) });
+    room.getThread = (id: string) => (id === threadId ? model : null);
+    setThreadEvents(available);
+    const { createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
+    const scrollToEnd = roomTimelineVirtualizerState.scrollToEndMock;
+    let renderer: ReturnType<typeof create> | undefined;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => {
+        renderer = create(renderThread(threadId), { createNodeMock });
+        await flushAsyncWork();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+      });
+      expect(renderer!.root.findByType(JumpToLatestAction).props).toMatchObject({
+        showLatest: true,
+        incompleteUnread: 'top',
+      });
+      scrollToEnd.mockClear();
+      await act(async () => {
+        available.push(...initialEvents.slice(2));
+        Object.assign(model, { initialEventsFetched: true });
+        setThreadEvents(initialEvents);
+        releasePage();
+        await page;
+        renderer!.update(renderThread(threadId));
+        await flushAsyncWork(15);
+      });
+      expect(renderer!.root.findByType(JumpToLatestAction).props).toMatchObject({
+        showLatest: true,
+        incompleteUnread: undefined,
+      });
+      expect(scrollToEnd).not.toHaveBeenCalled();
+    } finally {
+      releasePage();
+      act(() => renderer?.unmount());
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['warm', 'cold'] as const)(
     'opens %s A at Latest, targets a reply in B, and grants a fresh visit on returning to A',
     async (temperature) => {
@@ -241,6 +303,10 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           renderer = create(renderThread(threadA), { createNodeMock });
           await flushAsyncWork(10);
         });
+        if (temperature === 'cold') {
+          const { JumpToLatestAction } = await import('../RoomTimelineOverlays');
+          expect(renderer!.root.findAllByType(JumpToLatestAction)).toHaveLength(0);
+        }
         await expireRevealBudget();
         if (temperature === 'cold') {
           expect(scrollToBottomMock).not.toHaveBeenCalled();

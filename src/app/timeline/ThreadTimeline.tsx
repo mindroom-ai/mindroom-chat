@@ -856,6 +856,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ),
     [forkPrefixEventIds, isQuietMarkerRow, modelChanges, rowTimelineSet, threadSummaryTimeline]
   );
+  // Keep the chosen unread row as a grouping boundary even when a workflow finishes.
+  const openingRowPins = useMemo(
+    () => (unreadOpening ? new Set([...pinnedRowIds, unreadOpening.eventId]) : pinnedRowIds),
+    [pinnedRowIds, unreadOpening]
+  );
   const shelfRows = useMemo(() => {
     void rowDataRevision; // An edit can change the effective status without replacing the row.
     return {
@@ -863,7 +868,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       events: threadEvents,
       viewerId,
       timelineSetFor: timelineSetForRow,
-      pinnedIds: pinnedRowIds,
+      pinnedIds: openingRowPins,
       findResultId,
       forkPrefixEventIds,
       forkStartId,
@@ -880,7 +885,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents,
     viewerId,
     timelineSetForRow,
-    pinnedRowIds,
+    openingRowPins,
     findResultId,
     forkPrefixEventIds,
     forkStartId,
@@ -890,21 +895,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     secretRequestTimeline.hiddenEventIds,
     isHiddenBeforeFolding,
   ]);
-  const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
-  const isHiddenBeforeTurnFolds = useCallback(
-    (event: MatrixEvent) =>
-      !!silentRuns?.breaks.has(event.getId() ?? '') ||
-      threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
-      workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
-      isHiddenBeforeFolding(event),
-    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
-  );
-  const isReplyAboveRowHidden = useCallback(
-    (event: MatrixEvent) =>
-      isHiddenBeforeTurnFolds(event) ||
-      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
-    [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
-  );
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
     threadId,
     liveTimelineLinked: true,
@@ -915,7 +905,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { open, history } = session.snapshot;
   const openingHistory = useMemo(() => {
     if (!viewerId || !threadEvents.length || !needsOpeningEvidence) return undefined;
-    const tailComplete = timelineAtLiveEnd && !open.firstPaintHeld;
+    // A missing forward cursor before bootstrap does not prove the tail is loaded.
+    const tailComplete = threadTailLoaded && !open.firstPaintHeld;
     return {
       room,
       thread,
@@ -940,7 +931,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     thread,
     threadState.canPaginateThreadFront,
     threadTailLoaded,
-    timelineAtLiveEnd,
     viewerId,
   ]);
   const serverSyncApplied = useServerSyncApplied(mx);
@@ -953,7 +943,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       visibleRow: (id, event) => {
         const anchor = attachmentSends.anchorByTail.get(id);
         if (anchor && threadEventIndexMap.has(anchor)) return anchor;
-        return threadEventIndexMap.has(id) && !isReplyAboveRowHidden(event) ? id : undefined;
+        return threadEventIndexMap.has(id) &&
+          !silentRuns?.breaks.has(id) &&
+          !shelfRows.isHidden(event)
+          ? id
+          : undefined;
       },
     });
     if (!choice || !bottomFollow.resolveThreadOpening(visit, choice)) return false;
@@ -963,6 +957,21 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useLayoutEffect(() => {
     decideOpening();
   });
+  const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
+  const isHiddenBeforeTurnFolds = useCallback(
+    (event: MatrixEvent) =>
+      !!silentRuns?.breaks.has(event.getId() ?? '') ||
+      threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+      workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
+      isHiddenBeforeFolding(event),
+    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
+  );
+  const isReplyAboveRowHidden = useCallback(
+    (event: MatrixEvent) =>
+      isHiddenBeforeTurnFolds(event) ||
+      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
+    [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
+  );
   const collectBreakBeforeEventIds = useCallback(() => {
     void rowDataRevision;
     void silentWakeRevision;
@@ -1005,6 +1014,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     useMemo(
       () => ({
         ...shelfRows,
+        pinnedIds: pinnedRowIds,
         threadId,
         approvalTimeline,
         voiceTranscripts,
@@ -1024,6 +1034,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       [
         secretRequestTimeline.hiddenEventIds,
         shelfRows,
+        pinnedRowIds,
         threadId,
         approvalTimeline,
         voiceTranscripts,
@@ -1067,10 +1078,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => indexThreadBackgroundJobs(backgroundJobs).get(threadId),
     [backgroundJobs, threadId]
   );
-  const turnPins = useMemo(
-    () => (unreadOpening ? new Set([...pinnedRowIds, unreadOpening.eventId]) : pinnedRowIds),
-    [pinnedRowIds, unreadOpening]
-  );
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,
@@ -1080,7 +1087,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     timelineSet: rowTimelineSet,
     isSkipped: isTurnRowSkipped,
     isQuietMarker: isTurnQuietMarker,
-    pinnedIds: turnPins,
+    pinnedIds: openingRowPins,
     backgroundState,
   });
   const closedBreakKeys = useMemo(
