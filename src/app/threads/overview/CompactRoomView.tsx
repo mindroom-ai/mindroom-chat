@@ -40,6 +40,8 @@ export type CompactRoomViewProps = {
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   onThreadClick: (threadRootId: string, summaryText?: string) => void;
   compactRoomScrollStateRef: MutableRefObject<ScrollAnchorMemory>;
+  /** The main overview opts in; embedded views keep their ordinary Resolve behavior. */
+  animateDirectResolve?: boolean;
   /** The card the address asks to show, when it asks for one. */
   focusRequest?: CompactFocusRequest;
   /** The thread index is still being read: cards a saved place names may yet arrive. */
@@ -137,9 +139,14 @@ export function CompactRoomView({
     const viewModel = viewModelByRootRef.current.get(clickedThreadRootId);
     handlersRef.current.onThreadClick(clickedThreadRootId, viewModel?.recentThreadSummaryText);
   }, []);
-  const handleSetResolved = useCallback((...args: Parameters<typeof setResolved>) => {
-    void handlersRef.current.setResolved(...args);
-  }, []);
+  const handleSetResolved = useCallback(
+    (id: string, resolved: boolean, prepare?: PrepareResolveWrite) => {
+      const { setResolved } = handlersRef.current;
+      if (prepare) void setResolved(id, resolved, prepare);
+      else void setResolved(id, resolved);
+    },
+    []
+  );
   const handleUnsnooze = useCallback((threadRootId: string) => {
     void handlersRef.current.unsnooze?.(threadRootId);
   }, []);
@@ -220,7 +227,7 @@ export function CompactRoomView({
           !getResolvableThreadRootEvent(room, id)
         )
           return undefined;
-        return (prepare: PrepareResolveWrite) => handleSetResolved(id, !model.isResolved, prepare);
+        return (prepare?: PrepareResolveWrite) => handleSetResolved(id, !model.isResolved, prepare);
       }}
       onOpenFindCard={handleCardClick}
       onOpenThread={({ rootId }) => handleCardClick(rootId)}

@@ -272,13 +272,17 @@ describe("ThreadBoard's onOpenThread", () => {
   it("is not told of the card's other actions: resolve, by its button or keys, or snooze", async () => {
     const onOpenThread = vi.fn();
     renderBoard(onOpenThread);
-    fireEvent.click(document.querySelector('[data-compact-thread-resolve]')!);
+    fireEvent.click(
+      card('$a').closest('[data-scroll-anchor]')!.querySelector('[data-compact-thread-resolve]')!
+    );
     stubVisibleCompactCard(card('$b'));
     act(() => {
       card('$b').focus();
       runShortcut('resolveThread', new KeyboardEvent('keydown'));
     });
     expect(mocks.setResolved).toHaveBeenCalledTimes(2);
+    expect(mocks.setResolved).toHaveBeenNthCalledWith(1, '$a', true);
+    expect(mocks.setResolved).toHaveBeenNthCalledWith(2, '$b', true);
     await openMenu('$a');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Snooze' }));
     expect(screen.queryByRole('menu')).toBeNull();

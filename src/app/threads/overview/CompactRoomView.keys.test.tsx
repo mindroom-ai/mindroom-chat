@@ -106,6 +106,7 @@ const list = (
   } as unknown as Room;
   return (
     <CompactRoomView
+      animateDirectResolve
       room={room}
       threadRootIds={threadRootIds}
       threadRecordMap={new Map()}

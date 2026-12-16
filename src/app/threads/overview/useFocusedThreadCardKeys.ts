@@ -26,8 +26,8 @@ export function useFocusedThreadCardKeys({
   listSelector: string;
   blocked: boolean;
   pins: ReadonlySet<string>;
-  prepareResolve: (id: string) => ((observe: PrepareResolveWrite) => void) | undefined;
-  prepareWrite: PrepareCardResolve;
+  prepareResolve: (id: string) => ((observe?: PrepareResolveWrite) => void) | undefined;
+  prepareWrite?: PrepareCardResolve;
 }): void {
   const paused = usePanePaused();
   const store = useStore();
@@ -63,7 +63,7 @@ export function useFocusedThreadCardKeys({
       if (card.ownerDocument.activeElement === card && card.closest('[data-compact-column-body]'))
         view.focus({ preventScroll: true });
     }
-    resolve((stillResolved) => prepareWrite(card, stillResolved));
+    resolve(prepareWrite && ((stillResolved) => prepareWrite(card, stillResolved)));
     return true;
   });
 }

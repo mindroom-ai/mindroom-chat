@@ -161,6 +161,7 @@ function setup(
       const { records, openIds } = projection(retain);
       return (
         <CompactRoomView
+          animateDirectResolve
           room={room}
           threadRootIds={openIds}
           threadRecordMap={records}

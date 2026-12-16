@@ -638,6 +638,7 @@ describe('CompactRoomView', () => {
       renderer = create(
         React.createElement(CompactRoomView, {
           room: makeRoom(['$thread-resolve']),
+          animateDirectResolve: true,
           threadRootIds: ['$thread-resolve'],
           threadRecordMap: new Map([['$thread-resolve', makeThreadRecord('$thread-resolve')]]),
           onThreadClick,

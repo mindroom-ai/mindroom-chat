@@ -58,7 +58,7 @@ type CardInteraction = {
   menuOpen: boolean;
   viewModel?: CompactThreadCardViewModel;
   openMenu: (menu: ThreadActionsMenuState) => void;
-  prepareWrite: PrepareCardResolve;
+  prepareWrite?: PrepareCardResolve;
 };
 
 type CompactThreadListShellProps = {
@@ -88,6 +88,7 @@ type CompactThreadListShellProps = {
   scopeStaleCleanup?: boolean;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   passive?: boolean;
+  animateDirectResolve?: boolean;
   memory: ScrollAnchorMemory;
   focusRequest?: CompactFocusRequest;
   focusScope?: string;
@@ -119,7 +120,7 @@ type CompactThreadListShellProps = {
   findListRef?: Ref<ThreadListFindHandle>;
   onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
-  prepareResolve: (id: string) => ((prepareWrite: PrepareResolveWrite) => void) | undefined;
+  prepareResolve: (id: string) => ((prepareWrite?: PrepareResolveWrite) => void) | undefined;
 };
 
 function getMenuSummaryText(
@@ -233,7 +234,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const {
     ownsMotion,
     remember: rememberCard,
-    prepare: prepareWrite,
+    prepare,
     directId,
     acceptAnchorScroll,
   } = useResolveReturn(
@@ -247,6 +248,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     (id) => (room?.roomId === id ? room : resolveRoom?.(id)),
     projectedDeparture
   );
+  const prepareWrite = props.animateDirectResolve ? prepare : undefined;
   useFocusedThreadCardKeys({
     hostRef: resolvedHostRef,
     listSelector,
@@ -495,7 +497,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           summaryText={getMenuSummaryText(menu, singleRoom, menuRecord)}
           anchor={menu.anchor}
           initialDialog={menu.initialDialog}
-          prepareResolve={(stillResolved) => prepareWrite(menuKey, stillResolved)}
+          prepareResolve={prepareWrite && ((stillResolved) => prepareWrite(menuKey, stillResolved))}
           onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {
             if (clearMenu(menu)) {

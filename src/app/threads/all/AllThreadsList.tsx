@@ -242,6 +242,7 @@ export function AllThreadsList({
 
   return (
     <CompactThreadListShell
+      animateDirectResolve
       findListRef={findListRef}
       onOpenFindCard={(id) => {
         const entry = entryByKey.get(id);
@@ -296,7 +297,7 @@ export function AllThreadsList({
           !getResolvableThreadRootEvent(room, entry.threadRootId)
         )
           return undefined;
-        return (prepare: PrepareResolveWrite) =>
+        return (prepare?: PrepareResolveWrite) =>
           runThreadTask(
             entry.roomId,
             entry.threadRootId,

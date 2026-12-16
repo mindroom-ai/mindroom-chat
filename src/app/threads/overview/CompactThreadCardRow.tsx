@@ -57,7 +57,7 @@ export type CompactThreadCardRowProps = {
   passive?: boolean;
   onThreadClick: (threadRootId: string) => void;
   onSetResolved: (threadRootId: string, resolved: boolean, prepare?: PrepareResolveWrite) => void;
-  prepareWrite: PrepareCardResolve;
+  prepareWrite?: PrepareCardResolve;
   onUnsnooze: (threadRootId: string) => void;
   onPin: (threadRootId: string, pinned: boolean) => void;
   onOpenMenu: (menu: ThreadActionsMenuState) => void;
@@ -125,13 +125,16 @@ export const CompactThreadCardRow = React.memo(
       },
       [shownRef]
     );
-    const setResolved = (resolved: boolean) =>
-      onSetResolved(rootId, resolved, (stillResolved) =>
-        prepareWrite(
-          shellRef.current?.querySelector<HTMLElement>('[data-thread-root-id]') ?? undefined,
-          stillResolved
-        )
-      );
+    const setResolved = (resolved: boolean) => {
+      const prepare: PrepareResolveWrite | undefined =
+        prepareWrite &&
+        ((stillResolved) =>
+          prepareWrite(
+            shellRef.current?.querySelector<HTMLElement>('[data-thread-root-id]') ?? undefined,
+            stillResolved
+          ));
+      onSetResolved(rootId, resolved, prepare);
+    };
     const snoozeNow = useSnoozeNow([viewModel.snoozedUntilTs]);
     const snoozed = !viewModel.isResolved && isSnoozedAt(viewModel.snoozedUntilTs, snoozeNow);
     const canSnooze = swipeEnabled && !viewModel.isResolved;

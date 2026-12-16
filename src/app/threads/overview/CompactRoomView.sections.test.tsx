@@ -162,6 +162,7 @@ const view = (
   threadRecordMap: ReadonlyMap<string, ThreadRecord> = new Map()
 ) => (
   <CompactRoomView
+    animateDirectResolve
     room={activeRoom}
     threadRootIds={threadRootIds}
     threadRecordMap={threadRecordMap}

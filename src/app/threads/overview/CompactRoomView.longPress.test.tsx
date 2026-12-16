@@ -87,6 +87,7 @@ const room = {
 } as unknown as Room;
 const list = (threadRootIds: string[], onThreadClick = vi.fn()) => (
   <CompactRoomView
+    animateDirectResolve
     room={room}
     threadRootIds={threadRootIds}
     threadRecordMap={new Map()}
