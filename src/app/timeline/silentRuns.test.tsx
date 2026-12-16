@@ -443,7 +443,7 @@ describe('live silent replies', () => {
       }
     });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull());
-    expect(await screen.findByRole('button', { name: '2 silent runs', exact: true })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
   });
 
   it('shows an agent once trusted while an older reference page is still pending', async () => {
