@@ -213,10 +213,11 @@ it('has one recorder for two observers and keeps the same room through upload dr
   second();
 });
 
+const suggestedRooms = { enabled: true, preferred: null, ignored: [], roomIds: [shared.id] };
+
 const verifying = async (suggested = false) => {
   const x = rig();
-  if (suggested)
-    x.controller.setWatcher({ enabled: false, preferred: null, ignored: [], roomIds: [shared.id] });
+  if (suggested) x.controller.setWatcher(suggestedRooms);
   await x.controller.start(suggested ? undefined : shared.id);
   let reply!: (value?: typeof shared) => void;
   x.request.mockImplementationOnce(
@@ -277,17 +278,53 @@ it.each(['user-stop', 'auto-end', 'app-exited'] as const)(
   }
 );
 
+it.each(['before', 'after'] as const)(
+  'drains consented speech when observation is turned off %s early Stop',
+  async (when) => {
+    const x = await verifying(true);
+    const config = x.host.setWatcherConfig.mock.lastCall?.[0];
+    expect(config?.observeOnly).toBe(true);
+    const optOut = async () => {
+      x.controller.setWatcher({ ...suggestedRooms, enabled: false });
+      await vi.waitFor(() =>
+        expect(x.host.setWatcherConfig).toHaveBeenLastCalledWith({ ...config, observeOnly: false })
+      );
+    };
+    x.speech('self');
+    if (when === 'before') await optOut();
+    x.controller.control('stop');
+    if (when === 'after') await optOut();
+    expect(x.posts()).toEqual([]);
+    expect(x.send).not.toHaveBeenCalled();
+    x.reply(shared);
+    await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+    expect(x.send).toHaveBeenCalledOnce();
+    expect(x.controller.get().result).toBeUndefined();
+    x.report('$row');
+    await vi.waitFor(() => expect(x.controller.get().result?.destination.id).toBe(shared.id));
+  }
+);
+
 it.each([
   'denied',
   'role changed',
   'logout',
   'authority revoked',
   'choice withdrawn',
+  'room unlisted',
+  'room beyond lookup cap',
+  'app ignored',
   'empty',
   'paused',
   'crash',
 ] as const)('never starts a late call after early end with %s', async (condition) => {
-  const x = await verifying(condition === 'choice withdrawn');
+  const discoveryChanges = [
+    'choice withdrawn',
+    'room unlisted',
+    'room beyond lookup cap',
+    'app ignored',
+  ];
+  const x = await verifying(discoveryChanges.includes(condition));
   if (condition !== 'empty') x.speech('self');
   if (condition === 'paused')
     x.emit({ type: 'session-paused', sessionId: 'native-1', paused: true });
@@ -297,6 +334,14 @@ it.each([
   if (condition === 'logout') await x.controller.dispose();
   if (condition === 'authority revoked') x.revoke();
   if (condition === 'choice withdrawn') x.controller.setWatcher();
+  if (condition === 'room unlisted') x.controller.setWatcher({ ...suggestedRooms, roomIds: [] });
+  if (condition === 'room beyond lookup cap')
+    x.controller.setWatcher({
+      ...suggestedRooms,
+      roomIds: [...Array.from({ length: 20 }, (_, i) => `!other-${i}:example.org`), shared.id],
+    });
+  if (condition === 'app ignored')
+    x.controller.setWatcher({ ...suggestedRooms, ignored: ['org.example.app'] });
   x.reply(
     condition === 'denied'
       ? undefined

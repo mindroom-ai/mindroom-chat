@@ -143,7 +143,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     if (
       destination.personal !== fresh.personal ||
       destination.label !== fresh.label ||
-      (item.ended && !offers.isCurrentChoice(choice, true))
+      (item.ended && !offers.isCurrentChoice(choice, native.bundleId))
     ) {
       fail(item, 'destinationChanged');
       return;

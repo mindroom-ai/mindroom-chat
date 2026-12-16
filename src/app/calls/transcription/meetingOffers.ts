@@ -96,9 +96,10 @@ export function createMeetingOffers(
       dispatch: route,
     };
   };
+  const candidateIds = (source?: MeetingWatcherOptions) =>
+    [...new Set(source?.roomIds)].slice(0, 20);
   const choices = async (source?: MeetingWatcherOptions) => {
-    const ids = [...new Set(source?.roomIds)].slice(0, 20);
-    const checks = await Promise.allSettled(ids.map((id) => check(id, signal)));
+    const checks = await Promise.allSettled(candidateIds(source).map((id) => check(id, signal)));
     return checks.flatMap((result) =>
       result.status === 'fulfilled' ? [{ ...result.value, hints: source }] : []
     );
@@ -253,9 +254,14 @@ export function createMeetingOffers(
         return undefined;
       return choices.find(({ destination }) => destination.id === session.destinationId);
     },
-    isCurrentChoice: (choice: VerifiedChoice, checkHints = false) =>
+    isCurrentChoice: (choice: VerifiedChoice, endedBundleId?: string) =>
       !!installed?.choices.includes(choice) &&
-      (!checkHints || !choice.hints || choice.hints === hints),
+      // Turning off observation does not withdraw a consented discovery choice.
+      (endedBundleId === undefined ||
+        !choice.hints ||
+        (hints !== undefined &&
+          candidateIds(hints).includes(choice.destination.id) &&
+          !hints.ignored.includes(endedBundleId))),
     reverify: async ({ destination, dispatch }: VerifiedChoice, caller: AbortSignal) =>
       (await check(destination.id, caller, dispatch)).destination,
     invalidate: (when: 'always' | 'watching' = 'always') => {
