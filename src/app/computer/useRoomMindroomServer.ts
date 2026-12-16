@@ -149,12 +149,12 @@ export const useRoomMindroomServerMap = (
   mx: MatrixClient,
   enabled: boolean,
   roomIds?: readonly string[],
-  distinctAccountPeers = false
+  matrixOnly = false
 ) => {
   const { bindingState, trusted, deploymentUrl } = useRoutingConfig(enabled);
   const [version, refresh] = useForceUpdate();
   const ready = bindingState !== 'pending';
-  const accountScanPaused = distinctAccountPeers && !enabled;
+  const accountScanPaused = matrixOnly && !enabled;
   useEffect(() => {
     if (!enabled || !ready) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -194,7 +194,7 @@ export const useRoomMindroomServerMap = (
     void version;
     if (bindingState === 'pending' || accountScanPaused) return EMPTY_ROUTES;
     const directs =
-      deploymentUrl && !distinctAccountPeers
+      deploymentUrl && !matrixOnly
         ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
         : undefined;
     const agentDirects = Object.entries(directs ?? {}).filter(
@@ -202,17 +202,16 @@ export const useRoomMindroomServerMap = (
         isMindroomAgentUserIdForViewer(userId, mx.getUserId()) && Array.isArray(roomIds)
     );
     const routes = new Map<string, MindroomTransport>();
-    const peerGroups = new Set<string>();
     const rooms = roomIds ? roomIds.map((id) => mx.getRoom(id)) : mx.getRooms();
     for (const room of rooms) {
       if (room?.getMyMembership() !== 'join') continue;
       const published = roomAgentServers(room);
       const members = room.getJoinedMembers();
-      const publishedUrl = distinctAccountPeers
+      const publishedUrl = matrixOnly
         ? undefined
         : publishedServerUrl(published, bindingState, trusted);
       const useDeployment =
-        !distinctAccountPeers &&
+        !matrixOnly &&
         deploymentUrl &&
         (published.length > 0 ||
           hasJoinedAgent(members, room.myUserId) ||
@@ -225,23 +224,9 @@ export const useRoomMindroomServerMap = (
       const origin = publishedUrl ?? (useDeployment ? deploymentUrl : undefined);
       const transport = roomTransport(mx, room.roomId, members, published, origin);
       if (!transport) continue;
-      if (distinctAccountPeers && transport.hasMatrix) {
-        const { key } = matrixInstallation(mx, room, room.roomId);
-        if (peerGroups.has(key)) continue;
-        peerGroups.add(key);
-      }
       routes.set(room.roomId, transport);
     }
     return routes;
-  }, [
-    mx,
-    bindingState,
-    trusted,
-    deploymentUrl,
-    version,
-    roomIds,
-    distinctAccountPeers,
-    accountScanPaused,
-  ]);
+  }, [mx, bindingState, trusted, deploymentUrl, version, roomIds, matrixOnly, accountScanPaused]);
   return { routes, pending: enabled && !ready };
 };

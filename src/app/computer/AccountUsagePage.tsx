@@ -12,6 +12,15 @@ export function AccountUsagePage() {
   const selected = selectedLabel ?? servers[0]?.label;
   const server = servers.find(({ label }) => label === selected);
   const usage = usePersonalCodexUsage(server);
+  const option = (label: string, disabled = false) => ({
+    value: label,
+    label: label.startsWith('@')
+      ? t('mindroomUi.personalCodex.matrixServer', { agent: label })
+      : label,
+    disabled,
+  });
+  const options = servers.map(({ label }) => option(label));
+  if (selected && !server) options.unshift(option(selected, true));
   useEffect(() => {
     if (!selectedLabel && selected) select(selected);
   }, [selectedLabel, select, selected]);
@@ -20,7 +29,7 @@ export function AccountUsagePage() {
       personalLoading={pending}
       retryPersonal={retry}
       renderPersonal={(retryOrganization) =>
-        servers.length || selected ? (
+        options.length ? (
           <PersonalCodexSection
             {...usage}
             refresh={() => {
@@ -30,13 +39,7 @@ export function AccountUsagePage() {
             }}
             selected={selected}
             select={select}
-            options={servers.map(({ label, targetKey }) => ({
-              value: label,
-              label:
-                targetKey === label
-                  ? label
-                  : t('mindroomUi.personalCodex.matrixServer', { agent: label }),
-            }))}
+            options={options}
           />
         ) : undefined
       }

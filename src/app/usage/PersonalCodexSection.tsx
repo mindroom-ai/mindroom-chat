@@ -213,7 +213,7 @@ export function PersonalCodexSection(props: SectionProps) {
   const now = useMinuteClock(Boolean(report?.accounts.length), report?.as_of ?? undefined);
   const server = options.find(({ value }) => selected === value);
   const status =
-    !server || failed
+    !server || server.disabled || failed
       ? 'unavailable'
       : loading
         ? 'loading'

@@ -2,7 +2,7 @@ import { useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { isLoopbackOrigin } from './agentServer';
 import { useComputerApiUrls } from './useComputerApiUrl';
-import { useRoomMindroomServerMap } from './useRoomMindroomServer';
+import { matrixInstallation, useRoomMindroomServerMap } from './useRoomMindroomServer';
 import {
   directMindroomTransport,
   isDirectOriginEligible,
@@ -25,22 +25,21 @@ function useAccountRoutes(enabled: boolean, personal = false) {
     undefined,
     personal
   );
-  if (!canRoute) return { mx, discovered, origins: [], matrixRoutes: [], discoveryPending: false };
+  if (!canRoute) return { mx, discovered, origins: [], matrixRooms: [], discoveryPending: false };
 
   const discoveryPending = urlsPending || routesPending;
   const eligible = (origin: string) =>
     isDirectOriginEligible(origin) && (!personal || origin.startsWith('https:'));
-  const matrixRoutes = [...routes]
+  const matrixRooms = [...routes]
     .filter(([, route]) => route.hasMatrix)
     .sort(
       ([a, routeA], [b, routeB]) =>
         Number(routeB.hasMatrixPeer) - Number(routeA.hasMatrixPeer) || (a < b ? -1 : a > b ? 1 : 0)
-    )
-    .map(([, route]) => route);
+    );
   const origins = [...new Set((discovered ? urls : urls.slice(0, 1)).filter(eligible))].sort(
     (a, b) => originTier(a) - originTier(b) || (a < b ? -1 : a > b ? 1 : 0)
   );
-  return { mx, discovered, origins, matrixRoutes, discoveryPending };
+  return { mx, discovered, origins, matrixRooms, discoveryPending };
 }
 
 /** Preserve Reminders' carrier preference and same-origin failover. */
@@ -48,7 +47,8 @@ export function useAccountMindroomTransports(enabled = true): {
   candidates: MindroomTransport[];
   discoveryPending: boolean;
 } {
-  const { mx, discovered, origins, matrixRoutes, discoveryPending } = useAccountRoutes(enabled);
+  const { mx, discovered, origins, matrixRooms, discoveryPending } = useAccountRoutes(enabled);
+  const matrixRoutes = matrixRooms.map(([, route]) => route);
   if (!origins.length) return { candidates: matrixRoutes, discoveryPending };
   const candidates = origins.flatMap((origin) => {
     const hybrids = matrixRoutes.filter(
@@ -64,10 +64,17 @@ export function useAccountMindroomTransports(enabled = true): {
 
 /** Matrix installation discovery is independent of the approved HTTPS origins. */
 export function usePersonalCodexTransports(enabled: boolean) {
-  const { mx, origins, matrixRoutes, discoveryPending } = useAccountRoutes(enabled, true);
+  const { mx, origins, matrixRooms, discoveryPending } = useAccountRoutes(enabled, true);
   const directRoutes = origins.flatMap((origin) => {
     const route = directMindroomTransport(mx, origin);
     return route ? [route] : [];
   });
-  return { directRoutes, matrixRoutes, discoveryPending };
+  const groups = new Map<string, MindroomTransport[]>();
+  for (const [roomId, route] of matrixRooms) {
+    const { key } = matrixInstallation(mx, mx.getRoom(roomId), route.key);
+    const siblings = groups.get(key);
+    if (siblings) siblings.push(route);
+    else groups.set(key, [route]);
+  }
+  return { directRoutes, matrixGroups: [...groups.values()], discoveryPending };
 }

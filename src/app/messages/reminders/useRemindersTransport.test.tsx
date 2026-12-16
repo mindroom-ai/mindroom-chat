@@ -21,7 +21,10 @@ declare const jsdom: JSDOM;
 const lanOrigin = 'http://[fd12:3456::1]:8765';
 
 vi.mock('../../computer/useComputerApiUrl', () => ({ useComputerApiUrls: vi.fn() }));
-vi.mock('../../computer/useRoomMindroomServer', () => ({ useRoomMindroomServerMap: vi.fn() }));
+vi.mock('../../computer/useRoomMindroomServer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../computer/useRoomMindroomServer')>()),
+  useRoomMindroomServerMap: vi.fn(),
+}));
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -170,6 +173,6 @@ it('keeps all encrypted routes but only the configured HTTPS origin for personal
   const matrix = add('!independent:x');
   expect(renderPersonal().result.current).toMatchObject({
     directRoutes: [directMindroomTransport(mx, origin)],
-    matrixRoutes: [hybrid, matrix],
+    matrixGroups: [[hybrid], [matrix]],
   });
 });

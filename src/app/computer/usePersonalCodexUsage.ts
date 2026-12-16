@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
-import { isClientDeactivated, onClientClose } from '../matrix/client/closeClient';
+import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { parsePersonalCodexUsage, type PersonalCodexUsage } from '../usage/personalCodexUsage';
 import type { PersonalCodexServer } from './PersonalCodexAvailability';
@@ -29,7 +29,7 @@ export function usePersonalCodexUsage(server: PersonalCodexServer | undefined) {
       controller.abort();
       clearTimeout(timer);
     };
-    const unbind = onClientClose(mx, stop);
+    const unbind = onClientDeactivate(mx, stop);
     const load = async (attempt: number) => {
       try {
         const body = await route.request<unknown>(

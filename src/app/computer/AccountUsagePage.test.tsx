@@ -2,24 +2,33 @@
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import '../ui/__tests__/kitSetup';
-import { matrixPeerKey, responseTargetKeys, STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
-import { MindroomServerError } from '../lib/mindroomRequestError';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import {
+  matrixPeerKey,
+  responseTargetKeys,
+  STATUS_READ_TIMEOUTS,
+  type MindroomRequestInit,
+} from '../lib/mindroomHttp';
+import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
 import type { ClientSessions } from './clientSessions';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
-import { markClientClosed } from '../matrix/client/closeClient';
+import { isClientClosed, markClientClosed } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { MatrixHttpCarrier } from '../matrix/matrixHttpTransport';
 import fixture from '../usage/__fixtures__/codexAccountUsage.json';
 import { AccountUsagePage } from './AccountUsagePage';
 import {
   PersonalCodexAvailability,
   usePersonalCodexAvailability,
 } from './PersonalCodexAvailability';
-import { MindroomTransport } from './mindroomTransport';
+import { directMindroomTransport, MindroomTransport } from './mindroomTransport';
+import { flushMindroomBeforeRevoke } from './mindroomTransportLifecycle';
 import { usePersonalCodexTransports } from './useAccountMindroomTransports';
 
 vi.mock('./useAccountMindroomTransports', () => ({ usePersonalCodexTransports: vi.fn() }));
+vi.mock('../matrix/openidAudience', () => ({ readOpenIdBinding: async () => false }));
 const { refreshOrg } = vi.hoisted(() => ({ refreshOrg: vi.fn() }));
 vi.mock('../usage/useProviderUsage', () => ({
   useProviderUsage: () => ({
@@ -37,6 +46,7 @@ vi.mock('react-i18next', async () => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   refreshOrg.mockClear();
   onlineManager.setOnline(true);
   vi.useRealTimers();
@@ -60,7 +70,7 @@ function route(
   } = {}
 ) {
   const target = matrixPeerKey(room, `@mindroom_agent:${host}`);
-  const send = vi.fn(async (url: string) => {
+  const send = vi.fn(async (url: string, _init?: MindroomRequestInit) => {
     const response =
       url === `${path}/available`
         ? Response.json(
@@ -92,24 +102,38 @@ function AvailabilityEcho() {
   );
 }
 
-function app(matrixRoutes: MindroomTransport[], directRoutes: MindroomTransport[] = []) {
-  vi.mocked(usePersonalCodexTransports).mockReturnValue({
-    matrixRoutes,
-    directRoutes,
-    discoveryPending: false,
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => {
+    resolve = finish;
   });
+  return { promise, resolve };
+}
+
+function app(
+  matrixRoutes?: MindroomTransport[],
+  directRoutes: MindroomTransport[] = [],
+  client = {} as MatrixClient
+) {
+  if (matrixRoutes)
+    vi.mocked(usePersonalCodexTransports).mockReturnValue({
+      matrixGroups: matrixRoutes.map((route) => [route]),
+      directRoutes,
+      discoveryPending: false,
+    });
   const query = new QueryClient();
-  const client = {} as MatrixClient;
   const tree = (open: boolean, mx = client) => (
     <QueryClientProvider client={query}>
       <MatrixClientProvider value={mx}>
-        <ScreenSizeProvider value={ScreenSize.Mobile}>
-          <PersonalCodexAvailability>
-            <AvailabilityEcho />
-            <AvailabilityEcho />
-            {open && <AccountUsagePage />}
-          </PersonalCodexAvailability>
-        </ScreenSizeProvider>
+        <ClientConfigProvider value={{}}>
+          <ScreenSizeProvider value={ScreenSize.Mobile}>
+            <PersonalCodexAvailability>
+              <AvailabilityEcho />
+              <AvailabilityEcho />
+              {open && <AccountUsagePage />}
+            </PersonalCodexAvailability>
+          </ScreenSizeProvider>
+        </ClientConfigProvider>
       </MatrixClientProvider>
     </QueryClientProvider>
   );
@@ -120,6 +144,123 @@ function app(matrixRoutes: MindroomTransport[], directRoutes: MindroomTransport[
     leave: () => view.rerender(tree(false)),
   };
 }
+
+it('tries sibling rooms sequentially on discovery failure and again on Retry', async () => {
+  const actual = await vi.importActual<typeof import('./useAccountMindroomTransports')>(
+    './useAccountMindroomTransports'
+  );
+  vi.mocked(usePersonalCodexTransports).mockImplementation(actual.usePersonalCodexTransports);
+  const viewer = '@alice:rooms.test';
+  const peer = '@mindroom_agent:rooms.test';
+  const mx = createClient({ baseUrl: 'https://rooms.test', userId: viewer });
+  const first = '!a:rooms.test';
+  const sibling = '!b:rooms.test';
+  for (const id of [first, sibling, '!c:rooms.test']) {
+    const room = new Room(id, mx, viewer);
+    room.currentState.setStateEvents(
+      [viewer, peer].map(
+        (userId) =>
+          new MatrixEvent({
+            type: 'm.room.member',
+            state_key: userId,
+            sender: userId,
+            room_id: room.roomId,
+            content: { membership: 'join' },
+          })
+      )
+    );
+    room.updateMyMembership('join');
+    mx.store.storeRoom(room);
+  }
+  let reachable = false;
+  const attempted: string[] = [];
+  const target = matrixPeerKey(sibling, peer);
+  const send = vi.spyOn(MatrixHttpCarrier.prototype, 'send');
+  send.mockImplementation(async function (this: MatrixHttpCarrier, url) {
+    const roomId = (Reflect.get(this, 'target') as { roomId: string }).roomId;
+    attempted.push(roomId);
+    if (roomId === first || !reachable) throw new MatrixHttpDiscoveryError();
+    const response = Response.json(url === path ? fixture : { available: true });
+    responseTargetKeys.set(response, target);
+    return response;
+  });
+  const view = app(undefined, [], mx);
+  try {
+    view.open();
+    await screen.findByTestId('usage-unavailable', {}, { timeout: 3_000 });
+    reachable = true;
+    const before = attempted.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByRole('article', { name: 'fictional-work' });
+    expect(attempted.slice(before)).toEqual([first, sibling, sibling]);
+    expect(send).toHaveBeenLastCalledWith(path, expect.objectContaining({ targetKey: target }));
+  } finally {
+    act(() => markClientClosed(mx));
+  }
+});
+
+it('hides and aborts private usage at deactivation, before the final request finishes', async () => {
+  const late = deferred<typeof fixture>();
+  let refresh = false;
+  const personal = route('private.test', { report: () => (refresh ? late.promise : fixture) });
+  const background = route('checking.test', { available: () => new Promise(() => undefined) });
+  const view = app([personal.server, background.server]);
+  view.open();
+  await screen.findByRole('article', { name: 'fictional-work' });
+  refresh = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }));
+  await waitFor(() => expect(personal.send).toHaveBeenCalledTimes(4));
+  const report = personal.send.mock.calls.at(-1)?.[1]?.signal;
+  const capability = background.send.mock.calls[0]?.[1]?.signal;
+  const drain = deferred<void>();
+  const finalRequest = vi.fn(() => drain.promise);
+  directMindroomTransport(view.client, 'https://private.test')!.beforeRevoke(finalRequest);
+  let flushed: Promise<void> | undefined;
+  try {
+    act(() => {
+      flushed = flushMindroomBeforeRevoke(view.client);
+      expect(report?.aborted).toBe(true);
+      expect(capability?.aborted).toBe(true);
+    });
+    expect(finalRequest).toHaveBeenCalledOnce();
+    expect(isClientClosed(view.client)).toBe(false);
+    expect(screen.queryByRole('heading', { name: 'My Codex accounts' })).toBeNull();
+    expect(screen.getAllByText('No personal usage')).toHaveLength(2);
+    await act(async () => late.resolve(fixture));
+    expect(screen.queryByRole('article', { name: 'fictional-work' })).toBeNull();
+  } finally {
+    drain.resolve();
+    await flushed;
+    act(() => markClientClosed(view.client));
+  }
+});
+
+it('shows the missing server by its pinned identity without reading the remaining server', async () => {
+  const first = route('one.test');
+  const other = route('other.test');
+  const view = app([first.server, other.server]);
+  view.open();
+  await screen.findByRole('article', { name: 'fictional-work' });
+  vi.mocked(usePersonalCodexTransports).mockReturnValue({
+    matrixGroups: [[other.server]],
+    directRoutes: [],
+    discoveryPending: false,
+  });
+  view.open();
+  await screen.findByText('The personal report is unavailable on this server.');
+  expect(screen.queryByRole('article', { name: 'fictional-work' })).toBeNull();
+  const label = '@mindroom_agent:one.test (Matrix)';
+  const picker = screen.getByRole('button', { name: 'Server' });
+  expect(within(picker).getByText(label)).toBeTruthy();
+  expect(other.send).toHaveBeenCalledOnce();
+  vi.mocked(usePersonalCodexTransports).mockReturnValue({
+    matrixGroups: [],
+    directRoutes: [],
+    discoveryPending: false,
+  });
+  view.open();
+  expect(screen.getByText(label)).toBeTruthy();
+});
 
 it('shares an encrypted capability probe and shows a non-admin breakdown only after opening Usage', async () => {
   const { server, send, target } = route('one.test');
@@ -188,7 +329,7 @@ it('pins the chosen server and drops late results after changing route and clien
   expect(screen.queryByRole('article', { name: 'fictional-work' })).toBeNull();
   const newIdentity = route('two.test', { available: false });
   vi.mocked(usePersonalCodexTransports).mockReturnValue({
-    matrixRoutes: [newIdentity.server],
+    matrixGroups: [[newIdentity.server]],
     directRoutes: [],
     discoveryPending: false,
   });
@@ -260,7 +401,7 @@ it('keeps the same Matrix agent selected when its representative room changes', 
   );
 
   vi.mocked(usePersonalCodexTransports).mockReturnValue({
-    matrixRoutes: [other.server, replacement.server],
+    matrixGroups: [[other.server], [replacement.server]],
     directRoutes: [],
     discoveryPending: false,
   });
