@@ -229,6 +229,7 @@ describe('AllThreadsList in a Space', () => {
     const a2Resolve = shellOf(ROOM_A, '$a2').querySelector<HTMLButtonElement>(
       '[data-compact-thread-resolve]'
     )!;
+    const consoleError = vi.spyOn(console, 'error');
     fireEvent.click(a1Resolve);
     expect(a1Resolve.disabled).toBe(true);
     expect(a2Resolve.disabled).toBe(false);
@@ -252,6 +253,9 @@ describe('AllThreadsList in a Space', () => {
       buildPerTagStateKey('$a1', 'snoozed')
     );
     expect(hasPendingThreadTags(ROOM_A, '$a1', 'snoozed')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Resolve failed:'
+    );
     expect(a1Resolve.disabled).toBe(false);
   });
 
@@ -421,6 +425,7 @@ describe('AllThreadsList in a Space', () => {
       buildPerTagStateKey('$a-open', 'resolved')
     );
 
+    const consoleError = vi.spyOn(console, 'error');
     await act(async () => {
       swipeCard(shellOf(ROOM_A, '$a-done'));
       await Promise.resolve();
@@ -432,6 +437,9 @@ describe('AllThreadsList in a Space', () => {
       buildPerTagStateKey('$a-done', 'resolved')
     );
     expect(hasPendingThreadTags(ROOM_A, '$a-done', 'resolved')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Resolve failed:'
+    );
 
     sendStateEvent.mockClear();
     act(() => {
@@ -493,6 +501,7 @@ describe('AllThreadsList in a Space', () => {
       '[data-compact-card-swipe-action="snooze"]'
     )!;
     expect(unsnoozeBtn.textContent).toBe('Unsnooze');
+    const consoleError = vi.spyOn(console, 'error');
     await act(async () => {
       fireEvent.click(unsnoozeBtn);
       await Promise.resolve();
@@ -504,6 +513,9 @@ describe('AllThreadsList in a Space', () => {
       buildPerTagStateKey('$a-snoozed', 'snoozed')
     );
     expect(hasPendingThreadTags(ROOM_A, '$a-snoozed', 'snoozed')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Unsnooze failed:'
+    );
   });
 
   it('bounds mounted cards for 3,000 sectioned threads', () => {
