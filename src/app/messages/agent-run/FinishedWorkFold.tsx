@@ -53,8 +53,8 @@ type FinishedWorkFoldProps = {
 
 /**
  * A finished agent reply, its work folded into one `Worked for 2m 13s` row above its answer,
- * when it shows text or media before its last call, or repeated compactions. Otherwise it renders
- * whole, as it would without this component, which stays in its tree while the reply streams.
+ * when it shows text or media before its last call, or has only successful compactions. Otherwise
+ * it renders whole; the component stays in its tree while the reply streams.
  * Clicking the row shows the work in place. The choice survives virtualization remounts through
  * the timeline's manual expansion state.
  */
