@@ -128,7 +128,7 @@ const coarse = (rule: CSSProperties) => ({ '@media': { '(pointer: coarse)': rule
 // Trim only the touch overhang below the controls, including stacked or plugin buttons.
 // Leave the real Back button, and the targets on the other three sides, intact.
 globalStyle(
-  `${scrollerWithStickyPrompt} > [${THREAD_HEADER_ATTRIBUTE}] [data-thread-context-banner] > div`,
+  `${scrollerWithStickyPrompt} > [${THREAD_HEADER_ATTRIBUTE}] [data-thread-context-banner] > [data-thread-banner-row]`,
   coarse({ clipPath: `inset(-22px -22px calc(-1 * ${THREAD_PROMPT_CONTROL_CLEARANCE}) -22px)` })
 );
 globalStyle(`${stackedButtons} button::after`, coarse({ insetBlock: halfGap }));

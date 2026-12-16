@@ -633,7 +633,7 @@ export function ThreadContextBanner({
         {collapsed ? (
           // Collapsed to back and Show details; the tint still says resolved or snoozed, and
           // auto-approval and an active permissions grant stay in view.
-          <Box alignItems="Center" gap="100">
+          <Box data-thread-banner-row="" alignItems="Center" gap="100">
             {backButton}
             <AutoApproveChip room={room} threadId={threadId} />
             <ThreadApprovalPermissions />
@@ -664,6 +664,7 @@ export function ThreadContextBanner({
           </Box>
         ) : (
           <div
+            data-thread-banner-row=""
             ref={setTitleRow}
             className={classNames(
               css.TitleRow,
