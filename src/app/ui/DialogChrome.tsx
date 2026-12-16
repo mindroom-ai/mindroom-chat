@@ -23,7 +23,7 @@ type DialogCloseButtonProps = Omit<
   iconSize?: '100' | '200';
 };
 
-/** Quiet Glass pill close button shared by sheet and dialog headers. */
+/** Quiet Glass close button shared by sheet and dialog headers. */
 export function DialogCloseButton({
   label,
   iconSize = '200',
@@ -37,7 +37,6 @@ export function DialogCloseButton({
       ref={ref}
       type="button"
       size="300"
-      radii="Pill"
       className={classNames(css.CloseTouchIcon, className)}
       aria-label={label}
     >

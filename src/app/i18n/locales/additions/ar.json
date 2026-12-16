@@ -254,7 +254,8 @@
       "close": "إغلاق",
       "previous": "الصورة السابقة",
       "next": "الصورة التالية",
-      "wheelZoomHint": "⁨{{key}}⁩ + التمرير للتكبير"
+      "controls": "عناصر التحكم بالصورة",
+      "fit": "ملاءمة الصورة"
     },
     "inviteUserPrompt": {
       "invited": "تمت دعوة ⁨{{user}}⁩.",
@@ -692,6 +693,7 @@
       },
       "sidebar": {
         "title": "الشريط الجانبي",
+        "tabUnavailable": "غير متاح حاليًا.",
         "navigation": "التنقل",
         "direct": "إظهار الرسائل المباشرة في الشريط الجانبي",
         "directDescription": "الرسائل المباشرة في تبويب مستقل على الشريط الجانبي. عند إخفائها، افتحها من الرئيسية أو من القائمة ⋮ في الرئيسية.",
@@ -2216,6 +2218,7 @@
         "profileChanges_other": "⁨{{count}}⁩ تغييرًا في الملف الشخصي"
       },
       "questionCard": {
+        "recommended": "موصى به",
         "title": "سؤال",
         "waiting": "بانتظارك",
         "answered": "تمت الإجابة",
@@ -2420,6 +2423,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "عرض مدمج",
+        "useRoomDefault": "استخدام العرض الافتراضي للغرفة",
         "threadFiltersActive": "عوامل تصفية سلاسل المحادثات (مفعّلة)",
         "mindroomSettings": "إعدادات MindRoom"
       },
@@ -2907,6 +2911,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "استخدام نموذج الغرفة",
+        "currentChoiceUnknown": "النموذج الحالي لهذا النقاش غير معروف بعد.",
         "effort": "الجهد",
         "effortFor": "الجهد لـ ⁨{{model}}⁩",
         "effortLevel": "الجهد: ⁨{{level}}⁩",
@@ -3303,6 +3309,7 @@
       "nextThread": "تحديد سلسلة المحادثة التالية",
       "openThread": "الانتقال إلى سلاسل المحادثات، ثم فتح السلسلة المحددة",
       "openThreadBeside": "فتح السلسلة المحددة في عمود ثانٍ",
+      "answerRecommendedQuestion": "اختيار الإجابة الموصى بها",
       "leaveThread": "مغادرة سلسلة المحادثة المفتوحة، ثم قائمة السلاسل",
       "resolveThread": "حل سلسلة المحادثة المفتوحة أو المحددة أو إعادة فتحها",
       "undoResolve": "التراجع عن حل سلسلة المحادثة",
@@ -3356,6 +3363,10 @@
     "close": "إغلاق السلسلة",
     "resizeSecond": "تغيير حجم السلسلة الثانية",
     "second": "السلسلة الثانية",
+    "keepOnSide": "إبقاء على الجانب",
+    "swapSides": "تبديل الجانبين",
+    "expandSide": "توسيع",
+    "restoreSide": "فتح السلسلة الجانبية: ⁨{{name}}⁩",
     "dropSecond": "أفلِت للفتح في العمود الثاني",
     "newUnknown": "جديدة",
     "newAndReplies": "⁨{{news}}⁩ · ⁨{{replies}}⁩",

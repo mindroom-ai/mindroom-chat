@@ -24,7 +24,6 @@ import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { usePowerLevels, PowerLevelsContextProvider } from '../matrix/hooks/usePowerLevels';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useInert } from '../lib/hooks/useInert';
-import { hasOpenOverlay } from '../lib/openOverlay';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
@@ -113,7 +112,6 @@ import {
   isThreadRouteReady,
 } from '../event-store/threads/threadRouteUtils';
 import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
-import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
@@ -156,10 +154,19 @@ import {
   subagentsWidthStorageKey,
   workflowRunWidthStorageKey,
 } from '../preferences/accountStorageKeys';
-import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
-import { SecondThreadPanel } from './SecondThreadPanel';
+import { SecondThreadContext } from '../navigation/secondThread';
+import { canReturnSecondThreadFocus, SecondThreadPanel } from './SecondThreadPanel';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
-import { useSecondThread } from './useSecondThread';
+import { SecondThreadRecovery } from './SecondThreadRecovery';
+import { useSecondThreadFits } from './threadLayout';
+import { saveThreadReadingPlace } from './threadHandoff';
+import {
+  useOpenThreadBesideShortcut,
+  useSecondThread,
+  useSecondThreadControl,
+  useSecondThreadOrigin,
+} from './useSecondThread';
+import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
 import {
   composerOfferAtom,
@@ -171,9 +178,8 @@ import { createParagraphElement } from '../editor/utils';
 import { confirmedVoiceThreadId as confirmed } from '../composer/RoomInputExtensions';
 import * as swipeCss from './RoomSidePanelSwipe.css';
 
-const SECOND_THREAD_PANEL = '[data-testid="second-thread-panel"]';
-// The composers the focus goes back to from the second thread: the open thread's, else the room's.
-const MAIN_COMPOSERS = [THREAD_COLUMN_COMPOSER, ROOM_COMPOSER];
+// Prefer the addressed composer, or the room header's menu when the conversation is read-only.
+const MAIN_FOCUS_TARGETS = [THREAD_COLUMN_COMPOSER, ROOM_COMPOSER, '[data-room-more-options]'];
 
 /** The computer opens wide enough for a desktop screen beside the conversation. */
 const COMPUTER_DEFAULT_WIDTH = 672;
@@ -306,7 +312,8 @@ function RoomContent() {
     viewMode: chosenViewMode,
     setViewMode,
     availableViewModes,
-  } = useRoomViewMode(roomId, hasMindroomAgents);
+    storedViewMode,
+  } = useRoomViewMode(roomId, { active: true });
   const rawCrossRoomFork = useMemo(
     () =>
       parseCrossRoomForkParams(
@@ -343,7 +350,11 @@ function RoomContent() {
   useEffect(() => {
     if (threadLinkInFullView) setViewMode('threaded');
   }, [setViewMode, threadLinkInFullView]);
-  const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate();
+  // The URL may name a reply; panels and agent requests belong to the thread's root.
+  const threadId = useThreadRootEvent(room, routedThreadId);
+  const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate({
+    currentThreadId: threadId,
+  });
   const handleExitCrossRoomFork = useCallback(() => {
     const exitTarget = getRoomThreadExitTargetFromHistoryState(window.history.state);
     if (exitTarget && exitTarget.roomId === roomId && exitTarget.exitPath && navigatePath) {
@@ -404,16 +415,23 @@ function RoomContent() {
     setDesktopAccessModal({ roomId });
   }, [roomId, setDesktopAccessModal]);
 
-  // The URL may name a reply; panels and agent requests belong to the thread's root.
-  const threadId = useThreadRootEvent(room, routedThreadId);
-  const {
-    threadId: secondId,
-    focus: secondFocus,
-    open: openSecond,
-    close: closeSecond,
-  } = useSecondThread(roomId, ownUserId, threadId);
-  // Whether B's view held the focus as it went (SecondThreadPanel), for the handoff below.
+  const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
+  const panePaused = usePanePaused();
+  const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
+  const second = useSecondThread({
+    mx: client,
+    scope: overviewOrigin ?? { kind: 'room', roomId },
+    main,
+    locationKey: entryKey,
+    enabled: !mobile && !panePaused,
+    retainDrafts: !panePaused,
+  });
+  const { thread: kept, room: secondRoom, close: closeSecond } = second;
+  const secondFits = useSecondThreadFits();
   const secondHadFocus = useRef(false);
+  const noteSecondGone = (hadFocus: boolean) => {
+    secondHadFocus.current = hadFocus;
+  };
   useInitializeOpenThread(room, threadId);
   const routeReady = isThreadRouteReady(room, routedThreadId);
   const conversation = `${roomId}\n${routedThreadId ?? ''}`;
@@ -473,6 +491,9 @@ function RoomContent() {
   const pluginActions = usePluginHeaderActions(registeredPlugins, pluginClientConfig);
   const closeCall = () => setCallOpen(false);
   const closeMembers = () => setMembersOpen(false);
+  // Inherited picks take precedence over saved Members without changing the destination's layout.
+  // An explicit Members request still closes the thread through useRoomPanels.
+  const membersShown = membersOpen && !(overviewOrigin && kept);
   // A plugin's panel belongs to the room it opened in. Over the page the members go away with the
   // navigation that shows a room, so they keep no remembered panel from opening again there.
   const membersOverPage = useMembersOverlay() || mobile;
@@ -490,7 +511,7 @@ function RoomContent() {
       subagents.open ||
       workflowPanel.open ||
       attachmentsOpen,
-    { beside: membersOpen && !membersOverPage, close: closeMembers }
+    { beside: membersShown && !membersOverPage, close: closeMembers }
   );
 
   // The call side panel, while the call view does not float: a floating window is no side panel,
@@ -524,7 +545,7 @@ function RoomContent() {
   };
 
   // One side panel at a time (useRoomPanels), the first open one of these. Opening one closes the
-  // others, except that members and attachments wait behind a call or its live transcript.
+  // others, except for panels that yield without closing.
   const panels: PanelEntry[] = [
     {
       id: 'computer',
@@ -753,10 +774,10 @@ function RoomContent() {
     })),
     {
       id: 'members',
-      open: membersOpen,
+      open: membersShown,
       close: closeMembers,
       show: () => setMembersOpen(true),
-      yieldsTo: ['call', 'transcript'],
+      yieldsTo: overviewOrigin ? ['call', 'transcript', 'thread'] : ['call', 'transcript'],
       covers: false,
       render: () => (
         <ResizableMembersPanel onClose={closeMembers}>
@@ -768,46 +789,71 @@ function RoomContent() {
       // A second thread beside the open one (Open in second column), never on phones. It has no
       // frame: it never fills the room nor folds.
       id: 'thread',
-      open: !mobile && !!secondId,
+      open: !!kept,
       close: closeSecond,
       covers: false,
       render: () =>
-        secondId && (
-          <AttachmentDockContext value={attachmentDock}>
-            <SecondThreadPanel
-              room={room}
-              threadId={secondId}
-              autoFocus={secondFocus}
-              onClose={closeSecond}
-              onGone={(hadFocus) => {
-                secondHadFocus.current = hadFocus;
-              }}
-              widthKey={secondThreadWidthStorageKey(ownUserId)}
-            />
+        kept &&
+        secondRoom &&
+        (secondFits ? (
+          <AttachmentDockContext value={kept.roomId === roomId ? attachmentDock : undefined}>
+            <ChatUiActionContext value={kept.roomId === roomId ? uiActions : undefined}>
+              <PluginPanelControlsContext
+                value={kept.roomId === roomId ? pluginPanelControls : undefined}
+              >
+                <SecondThreadPanel
+                  room={secondRoom}
+                  threadId={kept.rootId}
+                  showRoomName={!!overviewOrigin || kept.roomId !== roomId}
+                  onExpand={navigateKept}
+                  onSwap={swapThreads}
+                  autoFocus={second.focus}
+                  verified={second.verified}
+                  onClose={closeSecond}
+                  onGone={noteSecondGone}
+                  widthKey={secondThreadWidthStorageKey(ownUserId)}
+                />
+              </PluginPanelControlsContext>
+            </ChatUiActionContext>
           </AttachmentDockContext>
-        ),
+        ) : (
+          <SecondThreadRecovery
+            room={secondRoom}
+            threadId={kept.rootId}
+            onOpen={swapThreads ?? navigateKept}
+            onClose={closeSecond}
+            onGone={noteSecondGone}
+          />
+        )),
     },
   ];
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels);
-  const secondThread = useMemo<SecondThreadControl | undefined>(
-    () =>
-      mobile
-        ? undefined
-        : {
-            offers: (target, rootId) =>
-              target === roomId &&
-              isConfirmedMatrixEventId(rootId) &&
-              rootId !== threadId &&
-              rootId !== secondId,
-            open: (target, rootId) => {
-              if (target === roomId) request('thread', () => openSecond(rootId));
-            },
-          },
-    [mobile, openSecond, request, roomId, secondId, threadId]
-  );
-  // B as it shows, which a late SDK model of it loads for, as the open thread's does.
-  const secondShown = shown?.id === 'thread' ? secondId : undefined;
-  useInitializeOpenThread(room, secondShown);
+  const secondThread = useSecondThreadControl(second, roomId, request);
+  const liveMain = main && routeReady && second.canMove(main) ? main : undefined;
+  const promoteKept = (swapFrom?: typeof liveMain) => {
+    if (!kept || !second.allows(kept)) return;
+    if (swapFrom) {
+      if (!second.move(swapFrom)) return;
+    } else saveThreadReadingPlace(client, kept);
+    navigateRoomThread(kept.roomId, kept.rootId, undefined, {
+      replace: !!threadId || isForkDraft,
+      preserveOverviewOrigin: true,
+      preserveRoomOrigin: true,
+    });
+  };
+  const navigateKept = () => promoteKept();
+  const swapThreads = liveMain && kept ? () => promoteKept(liveMain) : undefined;
+  const keepMain =
+    liveMain && !kept
+      ? (exit: () => void) => {
+          if (!second.canMove(liveMain)) return;
+          request('thread', () => {
+            if (second.move(liveMain)) exit();
+          });
+        }
+      : undefined;
+  const secondSurface = shown?.id === 'thread';
+  const secondShown = secondFits && secondSurface ? kept?.rootId : undefined;
   // The return shortcut, transcript and sub-agent jobs ask for their panels as the room's own
   // buttons do, even if the panel is already open but folded.
   const store = useStore();
@@ -1170,24 +1216,29 @@ function RoomContent() {
   const behindPanel = (!!shown?.covers && !(shown.ownFrame && folded)) || layout === 'filled';
   const conversationRef = useRef<HTMLDivElement>(null);
   useInert(conversationRef, behindPanel);
-  // B gone however it closed (its Close, another panel or a call in its place) with the focus in
-  // it hands the focus to the main composer: the open thread's, else the room's. Focus left on the
-  // page's body or in the panel moving out moves; focus taken elsewhere stays.
-  const secondWasShown = useRef(secondShown);
+  // Both the live panel and its recovery strip report focus as they go, however they closed.
   useEffect(() => {
-    const was = secondWasShown.current;
-    secondWasShown.current = secondShown;
     const hadFocus = secondHadFocus.current;
     secondHadFocus.current = false;
     const box = conversationRef.current;
-    const focused = box?.ownerDocument.activeElement;
-    if (!was || secondShown || !box || !focused) return;
-    const inShell = !!focused.closest(SECOND_THREAD_PANEL);
-    if (!inShell && !(hadFocus && focused === box.ownerDocument.body)) return;
-    MAIN_COMPOSERS.map((selector) => box.querySelector<HTMLElement>(selector))
-      .find(Boolean)
-      ?.focus();
-  }, [secondShown]);
+    if (
+      !hadFocus ||
+      secondShown ||
+      mobile ||
+      panePaused ||
+      behindPanel ||
+      !box ||
+      !canReturnSecondThreadFocus(box)
+    )
+      return;
+    for (const selector of MAIN_FOCUS_TARGETS) {
+      const target = Array.from(box.querySelectorAll<HTMLElement>(selector)).find(
+        (element) => !element.closest('[inert], [aria-hidden="true"]')
+      );
+      target?.focus({ preventScroll: true });
+      if (target === box.ownerDocument.activeElement) break;
+    }
+  }, [behindPanel, mobile, panePaused, secondShown, secondSurface]);
   const setBehindPanel = useSetAtom(conversationBehindPanelAtom);
   useLayoutEffect(() => {
     if (!behindPanel) return undefined;
@@ -1201,11 +1252,10 @@ function RoomContent() {
   }, [behindPanel, setBehindPanel]);
   const sidePanelHostRef = useRef<HTMLDivElement>(null);
   const shownRef = useLatestRef(shown);
-  useShortcut('openThreadBeside', () => {
-    if (!secondThread || hasOpenOverlay()) return false;
+  useOpenThreadBesideShortcut(secondThread, () => {
     const panelCard = shownRef.current ? focusedCompactCard(sidePanelHostRef.current) : undefined;
     const focused = panelCard ?? focusedCompactCard(conversationRef.current);
-    if (!focused || focused.closest('[inert]')) return false;
+    if (!focused) return undefined;
     if (!panelCard && store.get(conversationHiddenAtom)) {
       // A plugin cover hides the conversation, not its own cards.
       const onVisibleCover =
@@ -1213,14 +1263,9 @@ function RoomContent() {
         !store.get(conversationUnderThreadAtom) &&
         store.get(conversationCoveredAtom) &&
         !!focused.closest('[data-conversation-cover]');
-      if (!onVisibleCover) return false;
+      if (!onVisibleCover) return undefined;
     }
-    const rootId = focused.dataset.threadRootId;
-    const cardRoomId = focused.closest<HTMLElement>('[data-scroll-anchor][data-room-id]')?.dataset
-      .roomId;
-    if (!rootId || !cardRoomId || !secondThread.offers(cardRoomId, rootId)) return false;
-    secondThread.open(cardRoomId, rootId);
-    return true;
+    return focused;
   });
   const callFloatsRef = useLatestRef(callFloats);
   const { close: closeTranscript } = transcript;
@@ -1381,15 +1426,17 @@ function RoomContent() {
   const powerLevels = usePowerLevels(room);
   // The header's side panel controls, whose state the room owns, and the plugins' actions.
   const headerPanels: RoomViewHeaderProps = {
-    viewOverride: roomTimelineFocus
-      ? {
-          viewMode,
-          setViewMode: (mode) => {
+    viewOverride: {
+      viewMode,
+      availableViewModes,
+      storedViewMode,
+      setViewMode: roomTimelineFocus
+        ? (mode) => {
             if (mode !== chosenViewMode) setViewMode(mode);
             navigateRoom(roomId, undefined, { replace: true });
-          },
-        }
-      : undefined,
+          }
+        : setViewMode,
+    },
     computerAvailable: !!computerTarget.apiUrl,
     computerOpen,
     computerShown,
@@ -1430,8 +1477,10 @@ function RoomContent() {
     ),
     false,
     (key) =>
-      !key.startsWith('attachments:') ||
-      (!mobile && key === attachmentSlotKey && isJoinedRoom(room))
+      key === 'thread'
+        ? !mobile && !panePaused && secondFits
+        : !key.startsWith('attachments:') ||
+          (!mobile && key === attachmentSlotKey && isJoinedRoom(room))
   );
 
   const wasBehindPanelRef = useRef(false);
@@ -1477,10 +1526,13 @@ function RoomContent() {
                 parked ? { ...HIDDEN_CONVERSATION_STYLE, ...hiddenGeometry } : CONVERSATION_STYLE
               }
             >
-              <RoomMessageAnnouncer room={room} threadId={routedThreadId} myUserId={ownUserId} />
-              {/* Without an open thread the room's announcer reads B's replies too. */}
-              {routedThreadId && secondShown && (
-                <RoomMessageAnnouncer room={room} threadId={secondShown} myUserId={ownUserId} />
+              {!parked && (
+                <RoomMessageAnnouncer
+                  room={room}
+                  threadId={routedThreadId}
+                  excludeThreadId={kept?.roomId === roomId ? secondShown : undefined}
+                  myUserId={ownUserId}
+                />
               )}
               <MessageLinkCards roomId={room.roomId}>
                 <AttachmentDockContext value={attachmentDock}>
@@ -1499,7 +1551,10 @@ function RoomContent() {
                     isAgentDm={isAgentDm}
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
-                    besideWhileSecond={!!secondShown}
+                    onKeepThread={keepMain}
+                    keepThreadOverview={overviewOrigin}
+                    allowKeepDrag={secondFits}
+                    onSwapThreads={secondShown && second.verified ? swapThreads : undefined}
                     {...headerPanels}
                   />
                 </AttachmentDockContext>
@@ -1540,7 +1595,7 @@ function RoomContent() {
               )}
             </RoomPanelEdgeSwipeContext>
             {/* A thread card dragged on the page drops at the room's end edge into B. */}
-            {secondThread && (
+            {secondThread && secondFits && (
               <SecondThreadDropZone
                 widthKey={secondThreadWidthStorageKey(ownUserId)}
                 onOpen={secondThread.open}

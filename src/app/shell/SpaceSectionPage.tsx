@@ -11,7 +11,11 @@ import { useActiveSession } from '../matrix/session/useSessionStore';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import type { RoomToParents } from '../matrix/types/room';
-import { getResolvingOverviewOrigin, isRoomInThreadOverview } from '../navigation/threadNavigation';
+import {
+  getResolvingOverviewOrigin,
+  isRoomInThreadOverview,
+  threadOverviewIdentity,
+} from '../navigation/threadNavigation';
 import { canPlayLiveSlide } from '../navigation/phonePageSlide';
 import { useLiveUnderLayerStage } from '../navigation/useLiveUnderLayerStage';
 import * as css from '../navigation/liveUnderLayerStage.css';
@@ -23,6 +27,7 @@ import { SpacePageRoot } from '../sidebar/Navigation';
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
 import { Space } from '../sidebar/space/Space';
 import { SpaceUnderLayerContext } from '../spaces/spaceUnderLayerContext';
+import { SecondThreadOverviewHost } from '../room/SecondThreadOverviewHost';
 import { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 import { AllThreadsPassiveContext } from '../threads/all/allThreadsPassiveContext';
 
@@ -64,7 +69,11 @@ const isThreadReturningToSpaceThreads = (
   return (
     !!pending &&
     isThisSpaceThreadsPath(pending.exitPath, spaceAddresses) &&
-    isRoomInThreadOverview(mx, roomToParents, directRooms, pending.roomId, pending.exitPath)
+    isRoomInThreadOverview(
+      { mx, roomToParents, directRooms },
+      pending.roomId,
+      threadOverviewIdentity(mx, pending.exitPath)
+    )
   );
 };
 
@@ -169,7 +178,9 @@ export function SpaceSectionPage() {
               <PassivePeekContext.Provider value={stage.parked}>
                 <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
                   <Activity mode={stage.underVisible ? 'visible' : 'hidden'}>
-                    <SpaceThreadsPage />
+                    <SecondThreadOverviewHost scope={{ kind: 'space', spaceId: space.roomId }}>
+                      <SpaceThreadsPage />
+                    </SecondThreadOverviewHost>
                   </Activity>
                 </AllThreadsPassiveContext.Provider>
               </PassivePeekContext.Provider>

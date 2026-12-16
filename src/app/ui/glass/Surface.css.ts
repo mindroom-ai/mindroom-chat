@@ -1,15 +1,21 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { config, toRem } from 'folds';
+import { corner } from '../styles/corners';
 
 export const menuRadius = toRem(14);
 // Concentric with the surface at the S100 (4px) row inset.
-export const menuItemRadius = toRem(10);
+export const menuItemRadius = corner.row;
 export const menuDividerInset = config.space.S300;
 const menuRowRadius = createVar();
 const menuDividerMargin = createVar();
 
-export const overlaySurface = style({ selectors: { ':where(&)': { borderRadius: menuRadius } } });
+export const overlaySurface = style({
+  selectors: { ':where(&)': { borderRadius: corner.dialog } },
+});
+
+// Outrank Folds' default radius without affecting the separately styled full-screen phone modal.
+export const dialogSurface = style({ selectors: { '&&': { borderRadius: corner.dialog } } });
 
 export const menuSurface = style({
   selectors: {
@@ -23,7 +29,7 @@ export const menuSurface = style({
 // Only rows opt into the menu radius; controls inside them keep their normal corners.
 export const menuItemSurface = style({
   selectors: {
-    '&&': { borderRadius: fallbackVar(menuRowRadius, config.radii.R300) },
+    '&&': { borderRadius: fallbackVar(menuRowRadius, corner.control) },
   },
 });
 
@@ -38,8 +44,8 @@ export const menuDividerSurface = style({
 export const floatingCardSurface = style({
   selectors: {
     '&&&': {
-      borderRadius: config.radii.R400,
-      vars: { [menuRowRadius]: config.radii.R300, [menuDividerMargin]: config.space.S0 },
+      borderRadius: corner.card,
+      vars: { [menuRowRadius]: corner.control, [menuDividerMargin]: config.space.S0 },
     },
   },
 });

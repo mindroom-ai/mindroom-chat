@@ -85,7 +85,7 @@ const expectStableBounds = (before: RectBounds, after: RectBounds, state: string
 };
 
 const expectCompactEndGap = (gap: number) => {
-  // A 32 px button centered in a 44 px lane inset 16 px from the room edge.
+  // On narrow or touch viewports, a 32 px button is centered in a 44 px lane inset 16 px.
   expect(gap).toBeGreaterThanOrEqual(16);
   expect(gap).toBeLessThanOrEqual(22.5);
 };

@@ -229,7 +229,8 @@
       "close": "닫기",
       "previous": "이전 이미지",
       "next": "다음 이미지",
-      "wheelZoomHint": "{{key}} + 스크롤로 확대/축소"
+      "controls": "이미지 컨트롤",
+      "fit": "이미지를 화면에 맞추기"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} 님을 초대했습니다.",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "사이드바",
+        "tabUnavailable": "현재 사용할 수 없습니다.",
         "navigation": "탐색",
         "direct": "사이드바에 다이렉트 메시지 표시",
         "directDescription": "다이렉트 메시지를 전용 사이드바 탭에 표시합니다. 숨기면 홈 또는 홈의 ⋮ 메뉴에서 열 수 있습니다.",
@@ -1976,6 +1978,7 @@
         "profileChanges_other": "프로필 변경 {{count}}건"
       },
       "questionCard": {
+        "recommended": "추천",
         "title": "질문",
         "waiting": "내 답변 대기 중",
         "answered": "답변함",
@@ -2150,6 +2153,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "간결 보기",
+        "useRoomDefault": "방의 기본 보기 사용",
         "threadFiltersActive": "스레드 필터 (사용 중)",
         "mindroomSettings": "MindRoom 설정"
       },
@@ -2452,6 +2456,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "방의 모델 사용",
+        "currentChoiceUnknown": "이 스레드에서 현재 사용 중인 모델은 아직 알 수 없습니다.",
         "effort": "추론 수준",
         "effortFor": "{{model}}의 추론 수준",
         "effortLevel": "추론 수준: {{level}}",
@@ -2828,6 +2834,7 @@
       "nextThread": "다음 스레드 선택",
       "openThread": "스레드 목록으로 이동한 다음 선택한 스레드 열기",
       "openThreadBeside": "선택한 스레드를 두 번째 열에서 열기",
+      "answerRecommendedQuestion": "추천 답변 선택",
       "leaveThread": "열린 스레드에서 나간 다음 스레드 목록에서 나가기",
       "resolveThread": "열린 스레드 또는 선택한 스레드 해결 또는 다시 열기",
       "undoResolve": "스레드 해결 실행 취소",
@@ -2871,6 +2878,10 @@
     "close": "스레드 닫기",
     "resizeSecond": "두 번째 스레드 크기 조정",
     "second": "두 번째 스레드",
+    "keepOnSide": "옆에 유지",
+    "swapSides": "위치 바꾸기",
+    "expandSide": "확대",
+    "restoreSide": "옆 스레드 열기: {{name}}",
     "dropSecond": "놓아서 두 번째 열에서 열기",
     "newUnknown": "새 항목",
     "newAndReplies": "{{news}} · {{replies}}",

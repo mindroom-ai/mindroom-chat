@@ -3,12 +3,15 @@ import { useStore } from 'jotai';
 import {
   conversationBehindPanelAtom,
   conversationHiddenAtom,
+  conversationOutOfSightAtom,
 } from '../navigation/conversationCover';
 import type { RoomViewMode } from '../navigation/roomViewMode';
+import { getSecondThreadKeyTarget } from '../navigation/secondThread';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   compactCardsIn,
+  compactViewOf,
   focusCardBeside,
   focusedCompactCard,
 } from '../threads/overview/compactCardKeys';
@@ -20,7 +23,7 @@ type UseThreadKeysOptions = {
   openThreadId: string | undefined;
   viewMode: RoomViewMode;
   onOpenThread: (threadId: string) => void;
-  onExitThread: () => void;
+  onExitThread: (byKey?: true) => void;
   onFocusComposer: () => void;
   /** Moves the focus into the open thread, beside the cards. */
   onFocusThread: () => void;
@@ -58,13 +61,22 @@ export const useThreadKeys = ({
     return left?.roomId === roomId ? left.threadId : undefined;
   };
 
-  const step = (direction: -1 | 1): boolean => {
-    if (store.get(conversationHiddenAtom)) return false;
-    const focused = focusedCompactCard(areaRef.current)?.dataset.threadRootId;
-    return focusCardBeside(areaRef.current, focused ?? openThreadId ?? leftThreadId(), direction);
+  const step = (event: KeyboardEvent, direction: -1 | 1): boolean => {
+    const area = areaRef.current;
+    const roomView = area?.querySelector('[data-compact-room-view]');
+    const focused = area?.ownerDocument.activeElement;
+    // A list handles its own card keys. The room can also re-enter from its list container.
+    if (
+      store.get(conversationOutOfSightAtom) ||
+      (event.target !== roomView && compactViewOf(event.target)) ||
+      (focused !== roomView && compactViewOf(focused)) ||
+      (focused === roomView && roomView?.closest('[inert], [hidden], [aria-hidden="true"]'))
+    )
+      return false;
+    return focusCardBeside(area, openThreadId ?? leftThreadId(), direction);
   };
-  useShortcut('previousThread', () => step(-1));
-  useShortcut('nextThread', () => step(1));
+  useShortcut('previousThread', (event) => step(event, -1));
+  useShortcut('nextThread', (event) => step(event, 1));
 
   useShortcut('openThread', () => {
     const shown = cards();
@@ -117,14 +129,19 @@ export const useThreadKeys = ({
     });
   });
 
-  useShortcut('leaveThread', () => {
+  useShortcut('leaveThread', (event) => {
     if (openThreadId) {
       if (threadHidden()) return false;
+      if (getSecondThreadKeyTarget(event)) {
+        leftByKey.current = undefined;
+        onExitThread();
+        return true;
+      }
       leftByKey.current = {
         threadId: openThreadId,
         focused: areaRef.current?.ownerDocument.activeElement ?? null,
       };
-      onExitThread();
+      onExitThread(event.target ? true : undefined);
       return true;
     }
     const focused = focusedCompactCard(areaRef.current);

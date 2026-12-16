@@ -97,7 +97,19 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
     viewMode: 'classic',
   });
   await classic.reload();
-  await expect(classic.locator('[data-editor-layout="slim"]')).toBeVisible();
+  const footer = classic.locator('[data-room-footer]');
+  await expect
+    .poll(
+      async () => {
+        const text = await footer.locator('[data-editable-name="RoomInput"]').boundingBox();
+        const send = await footer
+          .getByRole('button', { name: 'Send message', exact: true })
+          .boundingBox();
+        return !!text && !!send && send.y >= text.y + text.height - 1;
+      },
+      { message: 'Classic puts Send below the text box' }
+    )
+    .toBe(true);
   await expect(classic.locator('[data-room-mention]')).toHaveText('@here');
   await expect(classic.locator('[data-room-thread-overview]')).toHaveCount(0);
 

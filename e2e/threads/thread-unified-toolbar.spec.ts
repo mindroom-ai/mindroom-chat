@@ -24,6 +24,7 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
+import { setRoomCompact } from '../helpers/roomViewSwitch';
 import {
   closeFilterPopover,
   openFilterFacet,
@@ -75,20 +76,22 @@ const setFixtureTime = async (page: Page, now: Date, timestamps: Map<string, num
   });
 };
 
-const openRoom = async (page: Page, cleanupEligible = false) => {
+const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true } = {}) => {
   const reader = await registerDisposableUser(
     `toolbar_${randomUUID().slice(0, 8)}`,
     'toolbar-spec-password'
   );
-  const agent = await registerAgentAccount(HOMESERVER, 'garden');
+  const participant = withAgent
+    ? await registerAgentAccount(HOMESERVER, 'garden')
+    : await registerDisposableUser(`gardener_${randomUUID().slice(0, 8)}`, 'toolbar-spec-password');
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
     name: 'Community garden',
-    invite: [agent.userId],
+    invite: [participant.userId],
   });
-  await joinRoom(HOMESERVER, agent.accessToken, roomId);
-  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
+  await joinRoom(HOMESERVER, participant.accessToken, roomId);
+  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(participant.userId)}/displayname`, {
     method: 'PUT',
-    accessToken: agent.accessToken,
+    accessToken: participant.accessToken,
     body: JSON.stringify({ displayname: 'Garden Helper' }),
   });
   const now = new Date();
@@ -105,7 +108,7 @@ const openRoom = async (page: Page, cleanupEligible = false) => {
       msgtype: 'm.text',
       body: title,
     });
-    const replyId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+    const replyId = await sendRoomMessage(HOMESERVER, participant.accessToken, roomId, {
       msgtype: 'm.text',
       body: reply,
       'm.relates_to': {
@@ -176,13 +179,13 @@ const openRoom = async (page: Page, cleanupEligible = false) => {
   if (cleanupEligible) await mockEmptyRoomTriggers(page, reader.userId, now);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  if (!withAgent) await setRoomCompact(page, true);
   const overview = page.locator('[data-room-thread-overview]');
   const toolbar = overview.getByRole('toolbar');
   const compact = page.locator(COMPACT_VIEW);
   await expectCompactCardCount(compact, 3, { timeout: 60_000 });
-  await expect(toolbar.locator('[data-layout-option="list"]')).toHaveAttribute(
-    'aria-pressed',
-    'true'
+  await expect(toolbar.locator('[data-layout-option="list"][aria-pressed="true"]')).toHaveCount(
+    withAgent ? 1 : 0
   );
   const storedFilters = () =>
     page.evaluate(
@@ -442,7 +445,8 @@ test(
     for (const path of paths) await pauseIconGesture(path);
     await count.hover();
     for (const path of paths) await expect(path).not.toHaveCSS('transform', 'none');
-    expect(await gap()).toBeGreaterThan(restingGap);
+    // An animation can first report an identity matrix before the bubbles move.
+    await expect.poll(gap).toBeGreaterThan(restingGap);
     for (const path of paths) await finishIconGesture(path);
     await expect(count).not.toHaveAttribute('data-icon-gesture');
   }
@@ -838,6 +842,73 @@ const expectCollapsedSearchHitArea = async (page: Page, toolbar: Locator, size: 
 test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
+  test('the floating toolbar keeps concentric insets on a narrow phone @webkit', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    // Agent rooms add layout controls and can legitimately wrap at 320px.
+    const { overview, toolbar } = await openRoom(page, { withAgent: false });
+    const count = toolbar.locator('[data-thread-count]');
+    const search = toolbar.locator('[data-search-toggle]');
+    await expect(count).toHaveText('3');
+    await expect(toolbar.locator('[data-thread-sort-freeze]')).toBeVisible();
+    await expect(search).toHaveAttribute('aria-expanded', 'false');
+    await expect
+      .poll(() =>
+        toolbar.evaluate((bar) => {
+          const row = bar.getBoundingClientRect();
+          const searchBox = bar.querySelector('[data-search-toggle]')!.getBoundingClientRect();
+          return { height: row.height, searchOffset: searchBox.top - row.top };
+        })
+      )
+      .toEqual({ height: 32, searchOffset: 0 });
+    await expectCollapsedSearchHitArea(page, toolbar, 32);
+    const checkInsets = async (direction: 'ltr' | 'rtl', scale: number) => {
+      const geometry = await count.evaluate((button) => {
+        const bar = button.closest('[role="toolbar"]')!;
+        const shell = button.closest('[data-room-thread-overview]')!;
+        const outer = shell.getBoundingClientRect();
+        const first = button.getBoundingClientRect();
+        const shellStyle = getComputedStyle(shell);
+        return {
+          direction: shellStyle.direction,
+          leading:
+            shellStyle.direction === 'rtl' ? outer.right - first.right : first.left - outer.left,
+          top: first.top - outer.top,
+          bottom: outer.bottom - bar.getBoundingClientRect().bottom,
+          overflow: bar.scrollWidth - bar.clientWidth,
+          buttonRadius: getComputedStyle(button).borderStartStartRadius,
+          outerRadius: shellStyle.borderStartStartRadius,
+          rimRadius: getComputedStyle(shell, '::before').borderStartStartRadius,
+        };
+      });
+      expect(geometry.direction).toBe(direction);
+      expect(geometry.overflow).toBeLessThanOrEqual(0);
+      expect(geometry.buttonRadius).toBe(`${8 * scale}px`);
+      expect(geometry.outerRadius).toBe(`${16 * scale + 1}px`);
+      expect(geometry.rimRadius).toBe(geometry.outerRadius);
+      // The browser can snap the physical hairline to a device pixel at fractional zoom.
+      for (const inset of [geometry.leading, geometry.top, geometry.bottom]) {
+        expect(Math.abs(inset - (8 * scale + 1))).toBeLessThan(1);
+      }
+      await expectInsideViewport(overview);
+    };
+    await checkInsets('ltr', 1);
+    await seedSettings(page, { pageZoom: 125 });
+    await page.reload();
+    await expect(page.locator('html')).toHaveCSS('font-size', '20px');
+    await expect(count).toHaveText('3');
+    await page.evaluate(() => {
+      document.documentElement.dir = 'rtl';
+    });
+    await checkInsets('rtl', 1.25);
+    const time = toolbar.locator('[data-time-filter-button]');
+    await time.tap();
+    await expectInsideViewport(toolbar.locator('[data-time-filter-popover]'));
+    await page.keyboard.press('Escape');
+    await expect(time).toBeFocused();
+  });
+
   test('expanded search fills the phone toolbar and clears in place @webkit', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { toolbar } = await openRoom(page);
@@ -917,7 +988,7 @@ test.describe('375 px', () => {
     page,
   }) => {
     await seedSettings(page, { useSystemTheme: false, themeId: 'light-theme' });
-    const { overview, toolbar, compact } = await openRoom(page, true);
+    const { overview, toolbar, compact } = await openRoom(page, { cleanupEligible: true });
     await expect(page.locator('body')).toHaveClass(/\blight-theme\b/);
     const cardBox = (await compact.locator(CARD).first().boundingBox())!;
     const barBox = (await overview.boundingBox())!;

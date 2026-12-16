@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { stopPropagation } from '../lib/keyboard';
 import { PopOut } from '../ui/directional';
 import { Menu } from '../ui/glass/GlassPrimitives';
+import { corner } from '../ui/styles/corners';
 import { DialogOpenerContext } from '../ui/ModalLayer';
 import { ActivityList } from './ActivityList';
 
@@ -52,6 +53,7 @@ export function ActivityPopover({ anchor, onClose, onExpand, onNavigate }: Activ
             role="dialog"
             aria-label={t('activity.title')}
             style={{
+              borderRadius: corner.dialog,
               inlineSize: toRem(400),
               maxInlineSize: 'calc(100vw - 5rem)',
               maxBlockSize: '70vh',

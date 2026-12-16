@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../styles/corners';
 
 // Keep docking on the wrapper, since the glass surface may need its own relative positioning.
 export const Side = style({
@@ -21,8 +22,8 @@ export const Sheet = style({
       // Override the Folds Dialog's width and 23.75rem max-width in either stylesheet order.
       inlineSize: 'min(30rem, calc(100vi - 2rem))',
       maxInlineSize: 'none',
-      borderRadius: toRem(18),
     },
+    '&&&': { borderRadius: corner.panel },
     [`${Side} > &`]: { blockSize: '100%', maxBlockSize: '100%' },
   },
 });

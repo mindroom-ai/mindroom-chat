@@ -19,7 +19,7 @@ import {
 // a dimmed room. The scrim, Escape, a swipe toward the end edge, the menu button and a room picked
 // in the search put it away; closed after a keyboard opened it, it gives the focus back to the
 // button that opened it (Members or More Options); while it is out a swipe from the start edge
-// brings out no drawer. It rounds only its lower corner over the page (28 px) with no border,
+// brings out no drawer. It rounds only its lower corner over the page (20 px) with no border,
 // mirroring the drawer. 390 by 844 (and 744 by 1133 for the corner) with touch, in Chromium with
 // real touches and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. Set
 // PHONE_MEMBERS_SHOTS=<directory> to save screenshots.
@@ -327,7 +327,7 @@ for (const engine of ENGINES) {
           /* eslint-disable no-await-in-loop -- one size after the other on one page. */
           await page.setViewportSize(viewport);
           await openMembers(page);
-          // Only the lower corner over the page is round (28 px) and no edge carries a border
+          // Only the lower corner over the page is round (20 px) and no edge carries a border
           // against the borderless top bar: the top meets the bar and the other edges meet the
           // screen. What the sheet holds is clipped to the rounded corner.
           expect(await sheet(page).evaluate(cornersOf)).toEqual([0, 0, 0, PHONE_SHEET_RADIUS]);

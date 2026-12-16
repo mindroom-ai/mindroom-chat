@@ -229,7 +229,8 @@
       "close": "關閉",
       "previous": "上一張圖片",
       "next": "下一張圖片",
-      "wheelZoomHint": "{{key}} + 捲動以縮放"
+      "controls": "圖片控制項",
+      "fit": "符合畫面大小"
     },
     "inviteUserPrompt": {
       "invited": "已邀請 {{user}}。",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "側邊欄",
+        "tabUnavailable": "目前無法使用。",
         "navigation": "導覽",
         "direct": "在側邊欄顯示私訊",
         "directDescription": "在側邊欄單獨的分頁中顯示私訊。隱藏後，可從首頁或首頁的 ⋮ 選單開啟。",
@@ -1976,6 +1978,7 @@
         "profileChanges_other": "{{count}} 次個人資料變更"
       },
       "questionCard": {
+        "recommended": "推薦",
         "title": "問題",
         "waiting": "等你回答",
         "answered": "已回答",
@@ -2150,6 +2153,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "緊湊檢視",
+        "useRoomDefault": "使用房間預設檢視",
         "threadFiltersActive": "討論串篩選器（已啟用）",
         "mindroomSettings": "MindRoom 設定"
       },
@@ -2452,6 +2456,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "使用房間模型",
+        "currentChoiceUnknown": "這個討論串目前使用的模型尚未確認。",
         "effort": "推理強度",
         "effortFor": "{{model}} 的推理強度",
         "effortLevel": "推理強度：{{level}}",
@@ -2828,6 +2834,7 @@
       "nextThread": "選取下一個討論串",
       "openThread": "前往討論串列表，再開啟選取的討論串",
       "openThreadBeside": "在第二欄開啟選取的討論串",
+      "answerRecommendedQuestion": "選擇推薦答案",
       "leaveThread": "離開目前的討論串，再離開討論串列表",
       "resolveThread": "解決或重新開啟目前或選取的討論串",
       "undoResolve": "撤銷討論串的已解決標記",
@@ -2871,6 +2878,10 @@
     "close": "關閉討論串",
     "resizeSecond": "調整第二個討論串大小",
     "second": "第二個討論串",
+    "keepOnSide": "保留在側邊",
+    "swapSides": "交換位置",
+    "expandSide": "展開",
+    "restoreSide": "開啟側邊討論串：{{name}}",
     "dropSecond": "放開以在第二欄開啟",
     "newUnknown": "新訊息",
     "newAndReplies": "{{news}} · {{replies}}",

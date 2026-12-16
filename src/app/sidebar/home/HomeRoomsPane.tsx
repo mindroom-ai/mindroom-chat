@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
+import classNames from 'classnames';
 import { Icon, Icons, Text } from 'folds';
 import { defaultRangeExtractor, type Range } from '@tanstack/react-virtual';
 import { useNavigate } from 'react-router-dom';
@@ -18,7 +19,7 @@ import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { RetainedSpaceRoomRow } from '../space/RetainedSpaceRoomRow';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
-import * as spaceSectionCss from '../space/SpaceRoomSection.css';
+import { RoomListRowSize, SpaceSectionStack } from '../space/SpaceRoomSection.css';
 import { HomeEmptyRoomAction, HomeSectionHeader, useHomeAddRoomsMenu } from './HomeSectionChrome';
 import { HomeUnspacedRoomsSection } from './HomeUnspacedRoomsSection';
 import type { useHomeRoomSections } from './useHomeRoomSections';
@@ -186,7 +187,7 @@ export function HomeRoomsPane({
             }
           />
         ) : (
-          <div className={spaceSectionCss.SpaceSectionStack}>
+          <div className={classNames(SpaceSectionStack, RoomListRowSize)}>
             <HomeUnspacedRoomsSection
               roomsCategoryId={roomsCategoryId}
               roomsClosed={roomsClosed}

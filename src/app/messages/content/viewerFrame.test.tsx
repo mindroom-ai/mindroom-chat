@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import type { HTMLAttributes, ReactNode } from 'react';
 import { cleanup, render, renderHook, screen } from '@testing-library/react';
-import { Provider, createStore } from 'jotai';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { PhoneModal, PhoneOverlayCenter } from '../../ui/Modal500.css';
 import { ViewerOverlay } from './FileContent';
-import { ImageOverlay } from './ImageOverlay';
 import { useViewerFrame } from './viewerFrame';
 
 vi.mock('focus-trap-react', () => ({
@@ -29,17 +27,9 @@ vi.mock('../../ui/glass/GlassPrimitives', () => ({
     </div>
   ),
 }));
-vi.mock('../viewers/ImageViewer', () => ({ ImageViewer: () => null }));
 
-describe('useViewerFrame and viewer overlays', () => {
-  beforeEach(() => {
-    vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
+describe('useViewerFrame and ViewerOverlay', () => {
+  afterEach(cleanup);
 
   it('returns plain modalAppearance on desktop and keeps PhoneModal on mobile', () => {
     const readFrame = (size: ScreenSize) =>
@@ -61,41 +51,26 @@ describe('useViewerFrame and viewer overlays', () => {
     expect(mobile.modalAppearance).toBeUndefined();
   });
 
-  it.each([
-    [
-      'ImageOverlay',
-      'Test image',
-      () => <ImageOverlay src="blob:test" alt="Test image" requestClose={vi.fn()} />,
-    ],
-    [
-      'ViewerOverlay',
-      'notes.txt',
-      () => (
-        <ViewerOverlay label="notes.txt" onClose={vi.fn()}>
-          <div />
-        </ViewerOverlay>
-      ),
-    ],
-  ])(
-    '%s passes appearance="plain" on desktop and omits it with PhoneModal on mobile',
-    (_name, label, renderOverlay) => {
-      const mount = (size: ScreenSize) =>
-        render(
-          <Provider store={createStore()}>
-            <ScreenSizeProvider value={size}>{renderOverlay()}</ScreenSizeProvider>
-          </Provider>
-        );
-
-      mount(ScreenSize.Desktop);
-      expect(screen.getByRole('dialog', { name: label }).getAttribute('data-appearance')).toBe(
-        'plain'
+  it('passes appearance="plain" on desktop and omits it with PhoneModal on mobile', () => {
+    const label = 'notes.txt';
+    const mount = (size: ScreenSize) =>
+      render(
+        <ScreenSizeProvider value={size}>
+          <ViewerOverlay label={label} onClose={vi.fn()}>
+            <div />
+          </ViewerOverlay>
+        </ScreenSizeProvider>
       );
-      cleanup();
 
-      mount(ScreenSize.Mobile);
-      const mobileModal = screen.getByRole('dialog', { name: label });
-      expect(mobileModal.getAttribute('data-appearance')).toBeNull();
-      expect(mobileModal.className).toContain(PhoneModal);
-    }
-  );
+    mount(ScreenSize.Desktop);
+    expect(screen.getByRole('dialog', { name: label }).getAttribute('data-appearance')).toBe(
+      'plain'
+    );
+    cleanup();
+
+    mount(ScreenSize.Mobile);
+    const mobileModal = screen.getByRole('dialog', { name: label });
+    expect(mobileModal.getAttribute('data-appearance')).toBeNull();
+    expect(mobileModal.className).toContain(PhoneModal);
+  });
 });

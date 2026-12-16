@@ -3,7 +3,6 @@ import {
   ReactNode,
   RefObject,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -14,7 +13,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { Transforms, type Descendant, type Editor } from 'slate';
 import { moveCursor } from '../editor/utils';
 import { toMatrixCustomHTML, toPlainText } from '../editor/output';
-import { insertSmartPaste } from '../editor/smartPaste';
+import { insertLinkPaste, insertSmartPaste } from '../editor/smartPaste';
 import { UploadBoard, UploadBoardContent, UploadBoardHeader } from './upload/UploadBoard';
 import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { useFileDropZone } from '../lib/hooks/useFileDrop';
@@ -28,7 +27,7 @@ import {
   composerUploadItemsAtom,
   type StagedList,
 } from './roomInputDrafts';
-import { ConversationViewContext } from '../navigation/conversationView';
+import { useConversationDraftView } from '../navigation/conversationView';
 import { forgetPastesOutsideDraft, keepPasteText, readKeptPasteTexts } from './keptPastes';
 import {
   createUploadFamilyObserverAtom,
@@ -90,6 +89,8 @@ type UseRoomInputAttachmentsOptions = {
   draftKey?: string;
   editor: Editor;
   isMarkdown: boolean;
+  linkSchemes?: readonly string[];
+  parseCommands?: boolean;
   fileDropContainerRef: RefObject<HTMLElement | null>;
   createUploadItems: CreateRoomInputUploadItems;
   /** Fixed staged-file key across target switches; also defers upload/encryption and renders the board inline. */
@@ -173,6 +174,8 @@ export const useRoomInputAttachments = ({
   draftKey,
   editor,
   isMarkdown,
+  linkSchemes,
+  parseCommands,
   fileDropContainerRef,
   createUploadItems,
   stagedListKey,
@@ -183,7 +186,7 @@ export const useRoomInputAttachments = ({
   const deferUpload = stagedListKey !== undefined;
   const maxUploadSize = useMediaConfig()[MEDIA_UPLOAD_SIZE_KEY];
   // Another view of the room (a plugin's thread view) stages its own files, and keeps no names.
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const current = useRef({ room, roomId, draftKey, editor });
   current.current = { room, roomId, draftKey, editor };
   const listKey = useCallback(
@@ -936,19 +939,30 @@ export const useRoomInputAttachments = ({
         event.preventDefault();
         pastePlainText(text).catch(() => undefined);
       };
-      if (
+      const exceedsBudget = (body: string, html: string, pastedText = '') =>
         shouldConvertPasteToAttachment({
-          currentPlainText: plainText,
-          currentFormattedBody: formattedBody,
-          pastedText: text,
-        })
-      ) {
+          currentPlainText: body,
+          currentFormattedBody: html,
+          pastedText,
+        });
+      if (exceedsBudget(plainText, formattedBody, text)) {
         attachText();
         return;
       }
-      const bridge = desktopBridge();
-      if (stagedListKey || !bridge?.getPasteSource || !event.nativeEvent.isTrusted || !text.trim())
+      const link = insertLinkPaste(activeEditor, text, {
+        markdown: isMarkdown,
+        exceedsBudget,
+        linkSchemes,
+        parseCommands,
+      });
+      if (link) {
+        if (link === 'attachment') attachText();
+        else event.preventDefault();
         return;
+      }
+      if (stagedListKey) return;
+      const bridge = desktopBridge();
+      if (!bridge?.getPasteSource || !event.nativeEvent.isTrusted || !text.trim()) return;
       const source = bridge.getPasteSource();
       if (source === 'none') return;
       const result = insertSmartPaste(
@@ -958,17 +972,15 @@ export const useRoomInputAttachments = ({
         clipboardData,
         isMarkdown,
         (payload) =>
-          shouldConvertPasteToAttachment({
-            currentPlainText: `${plainText}\n${toPlainText(payload)}`,
-            currentFormattedBody:
-              formattedBody + toMatrixCustomHTML(payload, { markdown: isMarkdown }),
-            pastedText: '',
-          })
+          exceedsBudget(
+            `${plainText}\n${toPlainText(payload)}`,
+            formattedBody + toMatrixCustomHTML(payload, { markdown: isMarkdown })
+          )
       );
       if (result === 'attachment') attachText();
       else if (result === 'inserted') event.preventDefault();
     },
-    [isMarkdown, pastePlainText, stageFiles, stagedListKey]
+    [isMarkdown, linkSchemes, parseCommands, pastePlainText, stageFiles, stagedListKey]
   );
 
   const attachAppLogs = useCallback(() => {

@@ -43,6 +43,9 @@ export const attachmentsWidthStorageKey = (userId: string): string =>
 
 /** The second thread shown beside the open one, by room (`{ [roomId]: threadId }`), and its width. */
 export const secondThreadStorageKey = (userId: string): string => `mindroom.secondThread:${userId}`;
+/** The kept thread's room and root, by All Threads overview. */
+export const overviewSecondThreadStorageKey = (userId: string): string =>
+  `mindroom.secondThread.overview:${userId}`;
 export const secondThreadWidthStorageKey = (userId: string): string =>
   `mindroom.secondThread.width:${userId}`;
 
@@ -125,6 +128,7 @@ export const accountStorageKeys = (userId: string): string[] => [
   workflowRunWidthStorageKey(userId),
   attachmentsWidthStorageKey(userId),
   secondThreadStorageKey(userId),
+  overviewSecondThreadStorageKey(userId),
   secondThreadWidthStorageKey(userId),
   modelCatalogStorageKey(userId),
   commandCatalogStorageKey(userId),

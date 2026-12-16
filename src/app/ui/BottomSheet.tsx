@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { Box, Overlay, OverlayBackdrop, PopOutContainerProvider, Text, toRem } from 'folds';
+import { corner } from './styles/corners';
 import classNames from 'classnames';
 import { FocusScope, mergeProps, useDialog, useModalOverlay } from 'react-aria';
 import { isComposingKey } from '../lib/keyboard';
@@ -131,7 +132,7 @@ export function BottomSheet({
               flexHeight
               variant="Background"
               style={{
-                borderRadius: toRem(20),
+                borderRadius: corner.dialog,
                 width: '100%',
                 maxWidth: '100%',
                 height: fitContent ? 'auto' : SHEET_HEIGHT,

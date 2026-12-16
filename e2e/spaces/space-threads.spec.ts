@@ -586,9 +586,7 @@ test.describe.serial('Space Threads overview', () => {
     }
   });
 
-  test('keeps three phone-width shortcuts readable with two very long room names', async ({
-    browser,
-  }) => {
+  test('keeps the picker and three avatar shortcuts in one row at 320px', async ({ browser }) => {
     const { user } = workspace;
     const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Studio' });
     const names = [
@@ -612,7 +610,8 @@ test.describe.serial('Space Threads overview', () => {
     try {
       await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
       const composer = page.locator('[data-space-composer]');
-      await composer.locator('[data-space-composer-picker] button').tap();
+      const picker = composer.locator('[data-space-composer-picker] button');
+      await picker.tap();
       for (const name of [names[1], names[2]]) {
         const row = page.getByRole('menuitemradio', { name, exact: true });
         expect(
@@ -630,29 +629,103 @@ test.describe.serial('Space Threads overview', () => {
       }
       await page.getByRole('menuitemradio', { name: names[0], exact: true }).tap();
       const shortcuts = composer.getByRole('group', { name: 'Recent' });
+      const buttons = shortcuts.getByRole('button');
+      const clock = shortcuts.locator(':scope > [aria-hidden="true"] > svg');
+      const postTo = composer.getByText('Post to:', { exact: true });
+      const header = composer.locator('[data-composer-header]');
+      const selectedName = picker.getByText(names[0], { exact: true });
+      const selectedNameEms = () =>
+        selectedName.evaluate(
+          (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize)
+        );
+      const expectOneRow = async (avatarSize = 24) => {
+        await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+        await expect(buttons).toHaveCount(3);
+        const pickerBox = (await picker.boundingBox())!;
+        const bar = (await header.boundingBox())!;
+        for (const name of names.slice(1)) {
+          const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
+          const box = (await button.boundingBox())!;
+          expect(
+            Math.abs(box.y + box.height / 2 - (pickerBox.y + pickerBox.height / 2)),
+            'the picker and shortcuts share one row'
+          ).toBeLessThan(1);
+          expect(box.x).toBeGreaterThanOrEqual(pickerBox.x + pickerBox.width);
+          expect(box.x + box.width).toBeLessThanOrEqual(bar.x + bar.width);
+          expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+          const tile = button.locator(':scope > [aria-hidden="true"] > :first-child');
+          await expect(tile).toBeVisible();
+          const tileBox = (await tile.boundingBox())!;
+          expect(Math.min(tileBox.width, tileBox.height)).toBeGreaterThanOrEqual(avatarSize);
+          expect(tileBox.x).toBeGreaterThanOrEqual(box.x);
+          expect(tileBox.y).toBeGreaterThanOrEqual(box.y);
+          expect(tileBox.x + tileBox.width).toBeLessThanOrEqual(box.x + box.width);
+          expect(tileBox.y + tileBox.height).toBeLessThanOrEqual(box.y + box.height);
+        }
+      };
+      const expectBalancedInsets = async (width: number) => {
+        const card = (await header.locator('..').boundingBox())!;
+        const tile = (await buttons
+          .first()
+          .locator(':scope > [aria-hidden="true"] > :first-child')
+          .boundingBox())!;
+        const actions = (await composer
+          .getByRole('button', { name: 'More actions' })
+          .boundingBox())!;
+        const top = tile.y - card.y;
+        const bottom = card.y + card.height - actions.y - actions.height;
+        expect
+          .soft(Math.abs(top - bottom), `visible insets at ${width}px (${top}px / ${bottom}px)`)
+          .toBeLessThanOrEqual(2);
+      };
+      await expectOneRow();
+      await expectBalancedInsets(320);
       for (const name of names.slice(1)) {
         const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
-        await expect(button).toBeVisible();
-        expect(
-          await button.evaluate((el, short) => {
-            const row = el.parentElement!.getBoundingClientRect();
-            const buttonRect = el.getBoundingClientRect();
-            const tile = el.firstElementChild!.getBoundingClientRect();
-            const label = el.lastElementChild!;
-            return (
-              buttonRect.top === row.top &&
-              buttonRect.height >= 44 &&
-              buttonRect.left >= row.left &&
-              buttonRect.right <= row.right &&
-              tile.left >= buttonRect.left &&
-              tile.right <= buttonRect.right &&
-              label.clientWidth >= 20 &&
-              (!short || label.clientWidth >= label.scrollWidth)
-            );
-          }, name === 'Lab'),
-          `the shortcut for ${name} fits in one row with a 44px tap target`
-        ).toBe(true);
+        await expect(button).toHaveAttribute('title', name);
+        await expect(button.getByText(name, { exact: true })).toBeHidden();
+        await expect(button.getByText(name.charAt(0), { exact: true })).toBeVisible();
       }
+      await expect(postTo).toBeHidden();
+      await expect(shortcuts.getByText('Recent', { exact: true })).toBeHidden();
+      await expect(clock).toBeVisible();
+      expect(await selectedName.evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(24);
+      await shortcuts.getByRole('button', { name: `Post to ${names[1]}`, exact: true }).tap();
+      await expect(picker).toHaveAccessibleName(`Post to ${names[1]}`);
+      await shortcuts.getByRole('button', { name: `Post to ${names[0]}`, exact: true }).tap();
+      await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+
+      await page.setViewportSize({ width: 390, height: 700 });
+      await expect(postTo).toBeVisible();
+      await expect(shortcuts.getByText('Recent', { exact: true })).toBeVisible();
+      await expect(clock).toBeHidden();
+      await expectOneRow();
+      await expectBalancedInsets(390);
+
+      await page.setViewportSize({ width: 320, height: 700 });
+      // Page Zoom scales the root font size without changing the viewport.
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = '150%';
+      });
+      expect(
+        await selectedNameEms(),
+        'the selected room has space for text, not just an ellipsis, at 150% Page Zoom'
+      ).toBeGreaterThanOrEqual(2);
+      await expect(clock).toBeHidden();
+      await expectOneRow(24 * 1.5);
+
+      // Leave room below the enlarged headers and filters so only width hides shortcuts.
+      await page.setViewportSize({ width: 480, height: 960 });
+      // A 24px browser default at 150% Page Zoom also makes the inline 20px tile exceed 44px.
+      await page.evaluate(() => document.documentElement.style.setProperty('font-size', '36px'));
+      await expectOneRow(36);
+      expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
+
+      await page.setViewportSize({ width: 320, height: 960 });
+      await expect(shortcuts).toBeHidden();
+      expect((await picker.boundingBox())!.y - (await header.boundingBox())!.y).toBeCloseTo(18);
+      await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+      expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
     } finally {
       await context.close();
     }

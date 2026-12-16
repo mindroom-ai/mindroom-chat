@@ -229,7 +229,8 @@
       "close": "閉じる",
       "previous": "前の画像",
       "next": "次の画像",
-      "wheelZoomHint": "{{key}} + スクロールでズーム"
+      "controls": "画像の操作",
+      "fit": "画像を画面に合わせる"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} を招待しました。",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "サイドバー",
+        "tabUnavailable": "現在利用できません。",
         "navigation": "ナビゲーション",
         "direct": "サイドバーにダイレクトメッセージを表示する",
         "directDescription": "ダイレクトメッセージを専用のサイドバータブに表示します。非表示にした場合は、ホームまたはホームの ⋮ メニューから開けます。",
@@ -1976,6 +1978,7 @@
         "profileChanges_other": "プロフィール変更 {{count}} 件"
       },
       "questionCard": {
+        "recommended": "おすすめ",
         "title": "質問",
         "waiting": "あなたの回答待ち",
         "answered": "回答済み",
@@ -2150,6 +2153,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "コンパクト表示",
+        "useRoomDefault": "ルームの既定の表示を使用",
         "threadFiltersActive": "スレッドフィルター（有効）",
         "mindroomSettings": "MindRoom設定"
       },
@@ -2452,6 +2456,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "ルームのモデルを使う",
+        "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",
         "effort": "推論レベル",
         "effortFor": "{{model}} の推論レベル",
         "effortLevel": "推論レベル：{{level}}",
@@ -2828,6 +2834,7 @@
       "nextThread": "次のスレッドにフォーカス",
       "openThread": "スレッド一覧へ移動し、次にフォーカス中のスレッドを開く",
       "openThreadBeside": "フォーカス中のスレッドを2列目で開く",
+      "answerRecommendedQuestion": "おすすめの回答を選ぶ",
       "leaveThread": "開いているスレッドから戻り、次にスレッド一覧から戻る",
       "resolveThread": "開いている、またはフォーカス中のスレッドを解決または再開",
       "undoResolve": "スレッドの解決を元に戻す",
@@ -2871,6 +2878,10 @@
     "close": "スレッドを閉じる",
     "resizeSecond": "2つ目のスレッドのサイズを変更",
     "second": "2つ目のスレッド",
+    "keepOnSide": "横に残す",
+    "swapSides": "左右を入れ替える",
+    "expandSide": "拡大",
+    "restoreSide": "横のスレッドを開く: {{name}}",
     "dropSecond": "ドロップして2列目で開く",
     "newUnknown": "新着",
     "newAndReplies": "{{news}} · {{replies}}",

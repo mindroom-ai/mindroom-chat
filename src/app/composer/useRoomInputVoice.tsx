@@ -1,11 +1,4 @@
-import React, {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { IContent, MatrixClient, Room } from 'matrix-js-sdk';
@@ -66,7 +59,7 @@ import {
 import type { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
 import { ComposerIconButton } from './RoomInput.css';
 import { revealDirectionControls } from '../ui/directional';
-import { ConversationViewContext } from '../navigation/conversationView';
+import { useConversationDraftView } from '../navigation/conversationView';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { isJoined } from '../matrix/state/roomList';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
@@ -168,7 +161,7 @@ export const useRoomInputVoice = ({
   const callStarting = useAtomValue(callStartingAtom);
   const microphonePriority = useSettingValue(settingsAtom, 'iosMicrophonePriority');
   const callBusy = inCall || !!callStarting;
-  const view = useContext(ConversationViewContext);
+  const draftView = useConversationDraftView();
   const mediaConfig = useMediaConfig();
   const allowUploadSize = mediaConfig['m.upload.size'] ?? Infinity;
   const defaultMidTurnModeRef = useLatestRef(useSettingValue(settingsAtom, 'midTurnSend'));
@@ -216,11 +209,11 @@ export const useRoomInputVoice = ({
   const setThreadViewComposers = useSetAtom(threadViewVoiceComposersAtom);
   // Before the page paints: it would show the recording for a frame.
   useLayoutEffect(() => {
-    if (view === undefined) return undefined;
-    const entry = { key: composerKey, view };
+    if (draftView === undefined) return undefined;
+    const entry = { key: composerKey, view: draftView };
     setThreadViewComposers((entries) => [...entries, entry]);
     return () => setThreadViewComposers((entries) => entries.filter((other) => other !== entry));
-  }, [composerKey, setThreadViewComposers, view]);
+  }, [composerKey, draftView, setThreadViewComposers]);
   const threadViewComposers = useAtomValue(threadViewVoiceComposersAtom);
   // Without one, the room's page offers it while it shows that thread: on a page with no room for
   // the thread's column, the thread shows only there.

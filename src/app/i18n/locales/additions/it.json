@@ -239,7 +239,8 @@
       "close": "Chiudi",
       "previous": "Immagine precedente",
       "next": "Immagine successiva",
-      "wheelZoomHint": "{{key}} + scorri per ingrandire"
+      "controls": "Controlli immagine",
+      "fit": "Adatta immagine"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} è stato invitato.",
@@ -647,6 +648,7 @@
       },
       "sidebar": {
         "title": "Barra laterale",
+        "tabUnavailable": "Al momento non disponibile.",
         "navigation": "Navigazione",
         "direct": "Mostra Messaggi diretti nella barra laterale",
         "directDescription": "I messaggi diretti nella propria scheda della barra laterale. Se nascosti, aprili dalla Home o dal menu ⋮ della Home.",
@@ -2072,6 +2074,7 @@
         "profileChanges_other": "{{count}} modifiche al profilo"
       },
       "questionCard": {
+        "recommended": "Consigliata",
         "title": "Domanda",
         "waiting": "Ti aspetta",
         "answered": "Risposta data",
@@ -2258,6 +2261,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Vista compatta",
+        "useRoomDefault": "Usa la vista predefinita della stanza",
         "threadFiltersActive": "Filtri dei thread (attivi)",
         "mindroomSettings": "Impostazioni MindRoom"
       },
@@ -2634,6 +2638,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Usa il modello della stanza",
+        "currentChoiceUnknown": "Il modello attuale di questa discussione non è ancora noto.",
         "effort": "Impegno",
         "effortFor": "Impegno per {{model}}",
         "effortLevel": "Impegno: {{level}}",
@@ -3018,6 +3024,7 @@
       "nextThread": "Seleziona il thread successivo",
       "openThread": "Vai ai thread, poi apri quello selezionato",
       "openThreadBeside": "Apri il thread selezionato in una seconda colonna",
+      "answerRecommendedQuestion": "Scegli la risposta consigliata",
       "leaveThread": "Esci dal thread aperto, poi dai thread",
       "resolveThread": "Risolvi o riapri il thread aperto o selezionato",
       "undoResolve": "Annulla la risoluzione del thread",
@@ -3065,6 +3072,10 @@
     "close": "Chiudi il thread",
     "resizeSecond": "Ridimensiona il secondo thread",
     "second": "Secondo thread",
+    "keepOnSide": "Tieni di lato",
+    "swapSides": "Scambia i lati",
+    "expandSide": "Espandi",
+    "restoreSide": "Apri la discussione laterale: {{name}}",
     "dropSecond": "Rilascia per aprire nella seconda colonna",
     "newUnknown": "Nuovo",
     "newAndReplies": "{{news}} · {{replies}}",

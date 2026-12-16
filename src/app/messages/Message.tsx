@@ -1499,14 +1499,9 @@ export function Message({
         ) : (
           children
         )}
-        {midTurnEventIds.map((midTurnEventId) => (
-          <MidTurnLiveChip
-            key={midTurnEventId}
-            mx={client}
-            roomId={room.roomId}
-            eventId={midTurnEventId}
-          />
-        ))}
+        {midTurnEventIds.length > 0 && (
+          <MidTurnLiveChip mx={client} roomId={room.roomId} eventIds={midTurnEventIds} />
+        )}
         {reactions}
       </>
     );
@@ -1767,6 +1762,7 @@ export function Message({
     return (
       <MessageBase
         ref={setBaseRef}
+        data-message-reading-row=""
         tabIndex={0}
         highlight={highlight}
         className={css.MessageBase}

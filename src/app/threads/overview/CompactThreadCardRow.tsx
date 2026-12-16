@@ -17,7 +17,6 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
-import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
@@ -35,6 +34,7 @@ import { CompactCardActions, focusBesideHiddenIgnoredCard } from './CompactThrea
 import { navigationIn } from './compactCardKeys';
 import { ThreadCardBadges } from './ThreadCardBadges';
 import { useThreadRootLiveCallRow } from './useThreadRootLiveCallRow';
+import { useThreadRootReady } from './useThreadRootReady';
 
 export type CompactThreadCardRowProps = {
   room: Room;
@@ -104,9 +104,13 @@ export const CompactThreadCardRow = React.memo(
       otherMatchingParticipants = matches.length ? matches : undefined;
     }
     const confirmed = isConfirmedMatrixEventId(rootId);
-    const showResolveAction = canToggle && !viewModel.isResolved && !pinned && confirmed;
+    const canResolve = useThreadRootReady(
+      room,
+      canToggle && !pinned && confirmed ? rootId : undefined
+    );
+    const showResolveAction = canResolve && !viewModel.isResolved;
     const showPinAction = canPin && confirmed;
-    const swipeEnabled = canToggle && !menuOpen && !pinned && confirmed && !resolving;
+    const swipeEnabled = canResolve && !menuOpen && !resolving;
     const actionsDisabled = (showResolveAction || showPinAction) && (pinning || resolving);
     const shownRef = useInitializeShownThread(roomId, passive ? undefined : rootId, scrollRootRef);
     const shellRef = useRef<HTMLDivElement>(null);
@@ -119,11 +123,7 @@ export const CompactThreadCardRow = React.memo(
     );
     const snoozeNow = useSnoozeNow([viewModel.snoozedUntilTs]);
     const snoozed = !viewModel.isResolved && isSnoozedAt(viewModel.snoozedUntilTs, snoozeNow);
-    const rootLoaded =
-      typeof room.getThread === 'function' &&
-      typeof room.findEventById === 'function' &&
-      !!getResolvableThreadRootEvent(room, rootId);
-    const canSnooze = swipeEnabled && !viewModel.isResolved && rootLoaded;
+    const canSnooze = swipeEnabled && !viewModel.isResolved;
     const toggleIgnore = useToggleThreadIgnore(room, rootId, threadRecord);
     const handleIgnore = confirmed
       ? () =>

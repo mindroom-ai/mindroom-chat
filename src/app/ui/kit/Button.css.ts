@@ -1,6 +1,7 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
+import { corner } from '../styles/corners';
 import { BUILTIN_DARK_THEMES, DARK_THEMES } from '../../preferences/themeNames';
 import { touchTarget } from '../styles/touchTarget';
 import { ControlFocus } from './Fields.css';
@@ -59,7 +60,7 @@ export const Button = recipe({
             selectors: { ':where(&)': { minBlockSize: toRem(32), paddingInline: toRem(12) } },
           },
         },
-        borderRadius: toRem(8),
+        borderRadius: corner.control,
         fontSize: toRem(12),
       },
       md: {

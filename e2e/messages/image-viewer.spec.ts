@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { fingersOn } from '../helpers/fingers';
 
 async function transform(image: Locator) {
   return image.evaluate((element) => {
@@ -7,72 +8,69 @@ async function transform(image: Locator) {
   });
 }
 
-test.describe('image viewer header on phones', { tag: '@webkit' }, () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-    isMobile: true,
-    deviceScaleFactor: 4,
+const more = (page: Page) => page.getByRole('button', { name: 'More actions', exact: true });
+const zoomFit = (page: Page) => page.getByRole('menuitem', { name: /^Fit image/ });
+const close = (page: Page) => page.getByRole('button', { name: 'Close', exact: true });
+
+test.describe('quiet image viewer on phones', { tag: '@webkit' }, () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('puts long filenames and navigation in More and shows only the position dots below the image', async ({
+    page,
+  }) => {
+    const caption =
+      'Panoramic view of alpine lakes surrounded by snow-capped granite peaks and pine forests at sunrise';
+    await page.goto(
+      `/e2e/fixtures/image-viewer.html?phone&theme=dark&alt=${encodeURIComponent(caption)}`
+    );
+    const image = page.getByRole('img', { name: caption });
+    await expect(image).toBeVisible();
+    await expect(page.getByText(caption, { exact: true })).toHaveCount(1);
+    await expect(page.getByRole('status')).toHaveCSS('clip-path', 'inset(50%)');
+    await expect(page.getByRole('button', { name: 'Next image' })).toBeHidden();
+    const dots = page.locator('[data-gallery-dots]');
+    await expect(dots).toBeVisible();
+    expect((await dots.boundingBox())!.y).toBeGreaterThanOrEqual(
+      (await image.boundingBox())!.y + (await image.boundingBox())!.height
+    );
+    await expect(dots.locator('[data-current]')).toHaveCount(1);
+    for (const action of [
+      close(page),
+      more(page),
+      page.getByRole('button', { name: 'Download' }),
+    ]) {
+      const box = (await action.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    await more(page).tap();
+    const menu = page.getByRole('menu');
+    await expect(menu.getByText(caption, { exact: true })).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Next image' }).tap();
+    await expect(menu).toBeHidden();
+    await expect(page.getByRole('status')).toHaveText(`3 / 3 · ${caption}`);
   });
 
-  for (const mode of ['single', 'paged']) {
-    test(`a long ${mode} caption truncates without squashing the close button`, async ({
-      page,
-    }) => {
-      const caption =
-        'Panoramic view of alpine lakes surrounded by snow-capped granite peaks and pine forests at sunrise';
-      const single = mode === 'single' ? '&single' : '';
-      await page.goto(
-        `/e2e/fixtures/image-viewer.html?phone&theme=dark${single}&alt=${encodeURIComponent(caption)}`
-      );
-
-      const header = page.locator('[data-image-viewer] header');
-      const title = header.getByText(caption, { exact: true });
-      const close = header.getByRole('button', { name: 'Close', exact: true });
-      const svg = close.locator('svg');
-      await svg.waitFor({ state: 'visible' });
-      await page.evaluate(() => document.fonts.ready);
-
-      const box = (await close.boundingBox())!;
-      const svgBox = (await svg.boundingBox())!;
-      const widths = (element: Element) => ({
-        scrollWidth: element.scrollWidth,
-        clientWidth: element.clientWidth,
-      });
-      const headerWidths = await header.evaluate(widths);
-      const titleWidths = await title.evaluate(widths);
-
-      expect(box.width).toBeGreaterThanOrEqual(24);
-      expect(Math.abs(box.width - box.height)).toBeLessThanOrEqual(1);
-      expect(svgBox.width).toBeGreaterThanOrEqual(15);
-      expect(Math.abs(svgBox.width - svgBox.height)).toBeLessThanOrEqual(1);
-      expect(headerWidths.scrollWidth).toBeLessThanOrEqual(headerWidths.clientWidth);
-      expect(titleWidths.scrollWidth).toBeGreaterThan(titleWidths.clientWidth);
-      await expect(close).toHaveCSS('flex-shrink', '0');
-      await expect(header.getByText('2 / 3', { exact: true })).toHaveCount(
-        mode === 'paged' ? 1 : 0
-      );
-    });
-  }
+  test('uses a compact count for long sets and no position for singles', async ({ page }) => {
+    await page.goto('/e2e/fixtures/image-viewer.html?phone&long');
+    await expect(page.getByRole('status')).toHaveText('2 / 40 · Test image');
+    await expect(page.locator('[data-gallery-dots]')).toHaveCount(0);
+    await page.goto('/e2e/fixtures/image-viewer.html?phone&single');
+    await expect(close(page)).toBeVisible();
+    await expect(page.getByRole('status')).toHaveCount(0);
+    await more(page).tap();
+    await expect(page.getByRole('menuitem', { name: 'Next image' })).toHaveCount(0);
+  });
 });
 
 test.describe('image viewer touch gestures', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test('pinch, continue dragging with one finger, and start another drag', async ({ page }) => {
-    await page.goto('/e2e/fixtures/image-viewer.html');
+    await page.goto('/e2e/fixtures/image-viewer.html?phone');
     const image = page.getByRole('img', { name: 'Test image' });
     await expect(image).toBeVisible();
-    const session = await page.context().newCDPSession(page);
-    const touch = async (
-      type: 'touchStart' | 'touchMove' | 'touchEnd',
-      points: [number, number, number][]
-    ) => {
-      await session.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints: points.map(([id, x, y]) => ({ id, x, y })),
-      });
-    };
+    const touch = await fingersOn(page);
 
     await touch('touchStart', [[1, 150, 400]]);
     await touch('touchStart', [
@@ -100,8 +98,49 @@ test.describe('image viewer touch gestures', () => {
     await expect.poll(async () => (await transform(image)).y).toBeCloseTo(before.y + 10);
     expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
 
-    await page.getByText('200%', { exact: true }).click();
+    // Chromium can suppress a tap immediately after a synthetic fling.
+    await more(page).click();
+    await expect(zoomFit(page)).toContainText('200%');
+    await zoomFit(page).click();
     await expect.poll(() => transform(image)).toEqual({ scale: 1, x: 0, y: 0 });
+  });
+});
+
+test.describe('phone dismiss gesture', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('double-tap zooms without hiding chrome; a down drag only dismisses at fit', async ({
+    page,
+  }) => {
+    await page.goto('/e2e/fixtures/image-viewer.html?phone');
+    const image = page.getByRole('img', { name: 'Test image' });
+    await image.tap();
+    await image.tap();
+    await expect.poll(async () => (await transform(image)).scale).toBe(2);
+    await expect(close(page)).toBeVisible();
+
+    const session = await page.context().newCDPSession(page);
+    const dragDown = async () => {
+      await session.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: 195, y: 415 }],
+      });
+      await session.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: 195, y: 545 }],
+      });
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    await dragDown();
+    await expect(page.locator('#viewer-state')).toHaveText('open 1');
+    await expect(close(page)).toBeVisible();
+    // Chromium can suppress a tap immediately after a synthetic fling.
+    await more(page).click();
+    await zoomFit(page).click();
+    await expect.poll(async () => (await transform(image)).scale).toBe(1);
+    await page.keyboard.press('Escape');
+    await dragDown();
+    await expect(page.locator('#viewer-state')).toHaveText('closed 1');
   });
 });
 
@@ -139,8 +178,9 @@ test.describe('image viewer left-edge close on phones', () => {
     await swipe(page, 120, 320);
     await expect(state(page)).toHaveText('open 0');
 
-    await page.getByText('100%', { exact: true }).click();
-    await expect(page.getByText('200%', { exact: true })).toBeVisible();
+    const image = page.getByRole('img', { name: 'Test image' });
+    await image.dblclick();
+    await expect.poll(async () => (await transform(image)).scale).toBe(2);
     await swipe(page, 4, 200);
     await expect(state(page)).toHaveText('open 0');
     await expect(page.locator('[data-image-viewer]')).toHaveCount(1);
@@ -152,7 +192,7 @@ test('mouse dragging follows the cursor at double zoom and releases outside the 
 }) => {
   await page.goto('/e2e/fixtures/image-viewer.html');
   const image = page.getByRole('img', { name: 'Test image' });
-  await page.getByText('100%', { exact: true }).click();
+  await image.dblclick();
   await expect.poll(async () => (await transform(image)).scale).toBe(2);
   await page.mouse.move(400, 350);
   await page.mouse.down();
@@ -167,17 +207,12 @@ test('mouse dragging follows the cursor at double zoom and releases outside the 
   await expect.poll(() => transform(image)).toEqual(released);
 });
 
-test('ctrl with the wheel zooms toward the cursor, which the hint tells of', async ({ page }) => {
+test('ctrl with the wheel zooms toward the cursor', async ({ page }) => {
   await page.goto('/e2e/fixtures/image-viewer.html');
   const image = page.getByRole('img', { name: 'Test image' });
   await expect(image).toBeVisible();
   // Measured once laid out at its decoded size, which a cold dev server can lag behind.
   await image.evaluate((element: HTMLImageElement) => element.decode());
-  // Chromium plays a Mac on a Mac, where the viewer names the command key.
-  const key = process.platform === 'darwin' ? '⌘' : 'Ctrl';
-  const hint = page.getByText(`${key} + scroll to zoom`, { exact: true });
-  await expect(hint).toBeVisible();
-
   const start = (await image.boundingBox())!;
   const cursor = { x: start.x + start.width * 0.25, y: start.y + start.height * 0.75 };
   // Where the cursor sits on the picture, as a share of its width and height.
@@ -194,22 +229,110 @@ test('ctrl with the wheel zooms toward the cursor, which the hint tells of', asy
   await expect.poll(async () => (await transform(image)).scale).toBeCloseTo(1.4);
   await expect.poll(async () => (await spot())[0]).toBeCloseTo(0.25, 2);
   await expect.poll(async () => (await spot())[1]).toBeCloseTo(0.75, 2);
-  await expect(hint).toBeHidden();
 });
 
-test('desktop dark viewer modal has no glass rim and keeps its borders', async ({ page }) => {
+test('tabbing from More to the picture closes the menu without moving focus', async ({ page }) => {
+  await page.goto('/e2e/fixtures/image-viewer.html');
+  await more(page).click();
+  await page.keyboard.press('End');
+  await expect(zoomFit(page)).toBeFocused();
+
+  const controls = page.getByRole('button', { name: 'Image controls' });
+  await page.keyboard.press('Tab');
+  await expect(controls).toBeFocused();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await page.keyboard.press('Space');
+  await expect(close(page)).toBeHidden();
+  await expect(controls).toBeFocused();
+});
+
+test('transparent art has a light theme backing on the picture itself', async ({ page }) => {
+  await page.goto('/e2e/fixtures/image-viewer.html?theme=light&transparent');
+  const image = page.getByRole('img', { name: 'Test image' });
+  await image.evaluate((element: HTMLImageElement) => element.decode());
+  // Light palette's SurfaceVariant.Container.
+  await expect(image).toHaveCSS('background-color', 'rgb(244, 244, 248)');
+});
+
+test('the desktop viewer is unframed and its chrome never moves the picture', async ({ page }) => {
   await page.goto('/e2e/fixtures/image-viewer.html?theme=dark');
   const dialog = page.getByRole('dialog', { name: 'Test image' });
-  await expect(dialog).toBeVisible();
-  expect(await dialog.evaluate((element) => getComputedStyle(element, '::before').content)).toBe(
-    'none'
-  );
-  await expect(dialog).toHaveCSS('backdrop-filter', 'none');
-  await expect(dialog).toHaveCSS('border-top-width', '1px');
-  await expect(dialog).toHaveCSS('border-top-style', 'solid');
+  const image = dialog.getByRole('img');
+  const count = dialog.locator('[data-gallery-position]');
+  await expect(count).toHaveText('2 / 3');
+  await image.evaluate((element: HTMLImageElement) => element.decode());
+  const bounds = (await image.boundingBox())!;
+  const next = (await dialog.getByRole('button', { name: 'Next image' }).boundingBox())!;
+  expect(next.x).toBeGreaterThanOrEqual(bounds.x + bounds.width);
+  expect((await count.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+  await expect(dialog).toHaveCSS('border-top-width', '0px');
 
-  const header = dialog.locator('header');
-  await expect(header).toHaveCSS('border-bottom-width', '1px');
-  await expect(header).toHaveCSS('border-bottom-style', 'solid');
-  await expect(header).not.toHaveAttribute('data-glass-flat');
+  await image.click();
+  await expect(close(page)).toBeHidden();
+  await expect(count).toBeHidden();
+  expect(await image.boundingBox()).toEqual(bounds);
+  await image.dblclick();
+  await expect.poll(async () => (await transform(image)).scale).toBe(2);
+  await expect(close(page)).toBeHidden();
+  await image.click();
+  await expect(close(page)).toBeVisible();
+  await more(page).click();
+  const zoomIn = dialog.getByRole('menuitem', { name: 'Zoom In' });
+  await expect(zoomIn).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more(page)).toBeFocused();
+  await expect(zoomIn).toBeHidden();
+  await expect(dialog).toBeVisible();
+
+  await more(page).click();
+  await expect(zoomIn).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(more(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(zoomIn).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 });
+
+for (const dir of ['ltr', 'rtl']) {
+  test(`keeps the viewer chrome and stage below the windowed macOS titlebar in ${dir}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 800, height: 500 });
+    await page.goto('/e2e/fixtures/image-viewer.html');
+    await page.locator('html').evaluate((root, direction) => {
+      root.setAttribute('data-shell', 'desktop');
+      root.setAttribute('data-custom-titlebar', '');
+      root.setAttribute('dir', direction);
+    }, dir);
+
+    const image = page.getByRole('img', { name: 'Test image' });
+    await image.evaluate((element: HTMLImageElement) => element.decode());
+    const imageBounds = (await image.boundingBox())!;
+    for (const action of [
+      close(page),
+      more(page),
+      page.getByRole('button', { name: 'Download' }),
+    ]) {
+      const box = (await action.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(36);
+      expect(imageBounds.y).toBeGreaterThanOrEqual(box.y + box.height);
+    }
+
+    // The picture is centred in the inset stage, not the full-screen gesture surface.
+    const centre = {
+      x: imageBounds.x + imageBounds.width / 2,
+      y: imageBounds.y + imageBounds.height / 2,
+    };
+    await page.mouse.dblclick(centre.x, centre.y);
+    await expect.poll(async () => (await transform(image)).scale).toBe(2);
+    const zoomed = (await image.boundingBox())!;
+    expect(Math.abs(zoomed.y + zoomed.height / 2 - centre.y)).toBeLessThan(1);
+
+    await more(page).click();
+    const menu = (await page.getByRole('menu').boundingBox())!;
+    const trigger = (await more(page).boundingBox())!;
+    expect(menu.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+  });
+}

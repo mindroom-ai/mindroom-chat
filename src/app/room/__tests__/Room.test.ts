@@ -158,6 +158,7 @@ vi.mock('../../messages/content/FileContent', () => ({
 }));
 vi.mock('../SecondThreadPanel', () => ({ SecondThreadPanel: () => null }));
 vi.mock('../SecondThreadDropZone', () => ({ SecondThreadDropZone: () => null }));
+vi.mock('../SecondThreadRecovery', () => ({ SecondThreadRecovery: () => null }));
 vi.mock('../MessageLinkCards', () => ({
   MessageLinkCards: ({ children }: { children: React.ReactNode }) =>
     React.createElement(React.Fragment, null, children),
@@ -227,7 +228,13 @@ vi.mock('../../navigation/useRoomRouteParams', () => ({
 vi.mock('react-router-dom', () => ({
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'PUSH',
-  useLocation: () => ({ key: 'entry' }),
+  useLocation: () => ({
+    pathname: `/home/${room.roomId}/${roomState.eventId ?? ''}`,
+    search: roomState.search,
+    hash: '',
+    key: 'entry',
+    state: null,
+  }),
   useSearchParams: () => [new URLSearchParams(roomState.search)],
 }));
 

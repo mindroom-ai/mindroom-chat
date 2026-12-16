@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { stitchTranscript } from './stitchTranscript';
 import {
@@ -266,17 +267,234 @@ describe('DictationSegmenter', () => {
     expect(segments[1]!.wav.size).toBeLessThanOrEqual(DICTATION_MAX_SEGMENT_BYTES);
   });
 
-  it('falls back cleanly when Finish is clicked before WASM finishes loading', async () => {
+  it('waits for Silero on early Finish and keeps speech below the RMS fallback threshold', async () => {
     const segments: DictationSegment[] = [];
     const segmenter = new DictationSegmenter({ onSegment: (seg) => segments.push(seg) });
+    const frame = makeFrame(0.012); // RMS ~0.0085, above the silence floor and below fallback.
+    for (let i = 0; i < 5; i += 1) segmenter.pushFrame(frame);
 
-    for (let i = 0; i < 5; i += 1) segmenter.pushFrame(makeFrame(0.25));
-    await segmenter.flush();
+    const onBoundary = vi.fn();
+    const flushing = segmenter.flush({ onBoundary });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(segments).toHaveLength(0);
+    expect(onBoundary).not.toHaveBeenCalled();
 
+    const score = vi.fn(async () => 0.9);
+    await segmenter.attachVad({ score });
+    await flushing;
+    expect(score).toHaveBeenCalledTimes(5);
+    expect(onBoundary).toHaveBeenCalledOnce();
     expect(segments).toHaveLength(1);
     const header = await readWavHeader(segments[0]!.wav);
-    expect(header.riff).toBe('RIFF');
-    expect(header.sampleRate).toBe(16_000);
+    expect(header.dataBytes).toBe(5 * DICTATION_FRAME_SAMPLES * 2);
+  });
+
+  it.each(['load', 'score'])('uses the existing RMS threshold on %s failure', async (failure) => {
+    const onSegment = vi.fn();
+    const segmenter = new DictationSegmenter({ onSegment });
+    const quiet = makeFrame(0.012);
+    segmenter.pushFrame(quiet);
+    segmenter.pushFrame(quiet);
+    const flushing = segmenter.flush();
+    if (failure === 'load') await segmenter.markVadFailed();
+    else await segmenter.attachVad({ score: vi.fn().mockRejectedValue(new Error('score failed')) });
+    await flushing;
+    expect(onSegment).not.toHaveBeenCalled();
+
+    const loud = makeFrame(0.25);
+    segmenter.pushFrame(loud);
+    segmenter.pushFrame(loud);
+    await segmenter.flush();
+    expect(onSegment).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        wavBuffer: expect.any(ArrayBuffer),
+        seconds: (2 * DICTATION_FRAME_SAMPLES) / DICTATION_SAMPLE_RATE,
+      })
+    );
+  });
+
+  it('emits and seals pre-pause audio before scoring resumed frames', async () => {
+    const events: string[] = [];
+    const segmenter = new DictationSegmenter({
+      onSegment: (seg) => events.push(`segment through ${seg.consumedThroughFramePos}`),
+    });
+    const beforePause = makeFrame(0.012);
+    const afterResume = makeFrame(0.014);
+    segmenter.pushFrame(beforePause);
+    segmenter.pushFrame(beforePause);
+    const pausing = segmenter.flush({
+      onBoundary: () => {
+        events.push('boundary');
+      },
+    });
+    segmenter.pushFrame(afterResume);
+    segmenter.pushFrame(afterResume);
+    await segmenter.attachVad({
+      score: async (frame) => {
+        events.push(frame === beforePause ? 'before pause' : 'after resume');
+        return 0.9;
+      },
+    });
+    await pausing;
+    await segmenter.flush();
+    expect(events).toEqual([
+      'before pause',
+      'before pause',
+      'segment through 2',
+      'boundary',
+      'after resume',
+      'after resume',
+      'segment through 4',
+    ]);
+  });
+
+  it.each(['loading', 'scoring', 'aborted'])(
+    'cancels a flush while %s without calling its boundary',
+    async (stage) => {
+      const onSegment = vi.fn();
+      const onBoundary = vi.fn();
+      const segmenter = new DictationSegmenter({ onSegment });
+      let rejectScore!: (error: Error) => void;
+      const score = vi.fn(
+        () =>
+          new Promise<number>((_resolve, reject) => {
+            rejectScore = reject;
+          })
+      );
+      const abort = new AbortController();
+      segmenter.pushFrame(makeFrame(0.25));
+      const draining = stage === 'scoring' ? segmenter.attachVad({ score }) : undefined;
+      const flushing = segmenter.flush({ onBoundary, signal: abort.signal });
+      if (stage === 'aborted') abort.abort();
+      else {
+        await Promise.resolve();
+        if (stage === 'scoring') expect(score).toHaveBeenCalledOnce();
+        segmenter.clear();
+      }
+      await flushing;
+      await draining;
+      if (stage === 'scoring') rejectScore(new Error('late score failure'));
+      if (stage === 'aborted') {
+        const scoreAfterAbort = vi.fn(async () => 0.05);
+        await segmenter.attachVad({ score: scoreAfterAbort });
+        expect(scoreAfterAbort).toHaveBeenCalledOnce();
+        expect(segmenter.hasUnscoredWork()).toBe(false);
+      }
+      expect(onBoundary).not.toHaveBeenCalled();
+      expect(onSegment).not.toHaveBeenCalled();
+    }
+  );
+
+  it('rejects queued flushes without resuming the drain when a natural cut throws', async () => {
+    const error = new Error('natural cut failed');
+    const onSegment = vi.fn(() => {
+      throw error;
+    });
+    const onBoundary = vi.fn();
+    const segmenter = new DictationSegmenter({ onSegment });
+    await segmenter.markVadFailed();
+
+    const onUnhandledRejection = vi.fn();
+    process.on('unhandledRejection', onUnhandledRejection);
+    try {
+      const speech = makeFrame(0.25);
+      const quiet = makeFrame(0.002);
+      segmenter.pushFrame(speech);
+      segmenter.pushFrame(speech);
+      for (let i = 0; i < 8; i += 1) segmenter.pushFrame(quiet);
+
+      const flushPromise = segmenter.flush({ onBoundary });
+      segmenter.pushFrame(quiet);
+      const resumedFlush = segmenter.flush({ onBoundary });
+      await Promise.all([
+        expect(flushPromise).rejects.toThrow(error),
+        expect(resumedFlush).rejects.toThrow(error),
+      ]);
+      await nextTurn();
+
+      expect(onSegment).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ cutReason: 'natural' })
+      );
+      expect(onBoundary).not.toHaveBeenCalled();
+      expect(onUnhandledRejection).not.toHaveBeenCalled();
+      expect(segmenter.hasUnscoredWork()).toBe(true);
+    } finally {
+      process.off('unhandledRejection', onUnhandledRejection);
+      segmenter.clear();
+    }
+    expect(segmenter.hasUnscoredWork()).toBe(false);
+  });
+
+  it.each(['background', 'attachVad', 'markVadFailed'] as const)(
+    'handles a drain failure started by %s after the last flush is cancelled',
+    async (starter) => {
+      const error = new Error('natural cut failed');
+      const abort = new AbortController();
+      const onBoundary = vi.fn();
+      const onSegment = vi.fn(() => {
+        abort.abort();
+        throw error;
+      });
+      const segmenter = new DictationSegmenter({ onSegment });
+      if (starter === 'background') await segmenter.markVadFailed();
+
+      const speech = makeFrame(0.25);
+      const quiet = makeFrame(0.002);
+      segmenter.pushFrame(speech);
+      segmenter.pushFrame(speech);
+      for (let i = 0; i < 8; i += 1) segmenter.pushFrame(quiet);
+      const flushing = segmenter.flush({ onBoundary, signal: abort.signal });
+
+      if (starter !== 'background') {
+        const draining =
+          starter === 'attachVad'
+            ? segmenter.attachVad({ score: async (frame) => (frame === speech ? 0.9 : 0.05) })
+            : segmenter.markVadFailed();
+        await expect(draining).rejects.toBe(error);
+      }
+      await flushing;
+      await nextTurn();
+      expect(onBoundary).not.toHaveBeenCalled();
+      expect(segmenter.hasUnscoredWork()).toBe(false);
+    }
+  );
+
+  it.each(['onSegment', 'onBoundary'])(
+    'rejects a queued flush when %s throws',
+    async (callback) => {
+      const error = new Error(`${callback} failed`);
+      const onSegment = vi.fn();
+      const onBoundary = vi.fn();
+      const throwingCallback = callback === 'onSegment' ? onSegment : onBoundary;
+      throwingCallback.mockImplementationOnce(() => {
+        throw error;
+      });
+      const segmenter = new DictationSegmenter({ onSegment });
+      const frame = makeFrame(0.25);
+      segmenter.pushFrame(frame);
+      segmenter.pushFrame(frame);
+
+      const flushing = segmenter.flush({ onBoundary }).catch((reason: unknown) => reason);
+      segmenter.pushFrame(frame);
+      segmenter.pushFrame(frame);
+      const resumedFlush = segmenter.flush({ onBoundary });
+
+      await segmenter.attachVad({ score: async () => 0.9 });
+      expect(await flushing).toBe(error);
+      await resumedFlush;
+      expect(onSegment).toHaveBeenCalledTimes(2);
+      expect(onSegment).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pauseBeforeMs: Infinity })
+      );
+    }
+  );
+
+  it('flushes an empty segmenter immediately without a scorer', async () => {
+    const segmenter = new DictationSegmenter({ onSegment: vi.fn() });
+    const onBoundary = vi.fn();
+    const flushing = segmenter.flush({ onBoundary });
+    expect(onBoundary).toHaveBeenCalledOnce();
+    await flushing;
   });
 
   it('records cutReason, leading/trailing quiet frames, and deterministic pauseBeforeMs across pauses and flush', async () => {
@@ -379,6 +597,7 @@ describe('DictationSegmenter', () => {
     expect(segmenter.getUnconsumedStartFramePos()).toBe(75_000);
     expect(segmenter.pushFrame(makeFrame(0.3))).toBe(75_000);
     expect(segmenter.pushFrame(makeFrame(0.3))).toBe(75_001);
+    await segmenter.markVadFailed();
     await segmenter.flush();
 
     expect(segments[0]).toMatchObject({ index: 3, consumedThroughFramePos: 75_002 });
@@ -402,7 +621,7 @@ describe('DictationSegmenter', () => {
     });
     expect(segmenter.getUnconsumedStartFramePos()).toBe(2);
 
-    // Natural cut at frame 17 while unscored frames 18..20 are still queued in pendingFrames:
+    // Natural cut at frame 17 while unscored frames 18..20 are still queued:
     // consumedThroughFramePos must be 18 so tail frames 18..20 are NOT deleted.
     for (let i = 0; i < 4; i += 1) segmenter.pushFrame(makeFrame(0.3)); // pos 6..9
     for (let i = 0; i < 8; i += 1) segmenter.pushFrame(makeFrame(0.001)); // pos 10..17

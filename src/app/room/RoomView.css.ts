@@ -4,7 +4,13 @@ import { Bar, Listed } from '../background-jobs/BackgroundJobsBar.css';
 import { JumpToLatestFloat } from '../timeline/RoomTimeline.css';
 import { Following } from '../timeline/RoomViewFollowing.css';
 import { TypingStrip } from '../timeline/typing/RoomViewTyping.css';
-import { DockBars, DockRow, footerInset, jumpLane } from '../ui/styles/RoomOverlay.css';
+import {
+  DockBars,
+  DockRow,
+  composerGutter,
+  footerInset,
+  jumpLane,
+} from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea, roomArea, shortRoomArea } from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 
@@ -54,7 +60,7 @@ globalStyle(`${sharedDock} ${Following}`, {
 const trailingGrid = { gridTemplateColumns: `minmax(0, 1fr) ${jumpLane}` };
 const trailingFloat = {
   insetInlineStart: 'auto',
-  insetInlineEnd: config.space.S400,
+  insetInlineEnd: composerGutter,
   marginInline: 0,
   inlineSize: compactJumpLane,
   justifyContent: 'center',
