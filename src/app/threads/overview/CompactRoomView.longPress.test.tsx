@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
@@ -68,7 +68,23 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
 
-const room = { roomId: ROOM_ID } as unknown as Room;
+const roots = new Map(
+  ['$a', '$b'].map((id) => [
+    id,
+    new MatrixEvent({
+      type: 'm.room.message',
+      event_id: id,
+      room_id: ROOM_ID,
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: id },
+    }),
+  ])
+);
+const room = {
+  roomId: ROOM_ID,
+  getThread: () => undefined,
+  findEventById: (id: string) => roots.get(id),
+} as unknown as Room;
 const list = (threadRootIds: string[], onThreadClick = vi.fn()) => (
   <CompactRoomView
     room={room}
@@ -138,16 +154,16 @@ describe('a long press on a compact thread card', () => {
     expect(fireEvent.touchStart(track, { touches: [finger(300, 60)] })).toBe(true);
     expect(fireEvent.touchMove(track, { touches: [finger(295, 60)] })).toBe(true);
     pointer('pointermove', 290);
-    pointer('pointermove', 110);
-    expect(track.style.transform).toBe('translateX(-180px)');
+    pointer('pointermove', 90);
+    expect(track.style.transform).toBe('translateX(-210px)');
     // Only an active sideways swipe makes the list's native listener prevent default.
     // That must not stop the row's bubbling handler from cancelling the long press.
-    expect(fireEvent.touchMove(track, { touches: [finger(110, 60)] })).toBe(false);
+    expect(fireEvent.touchMove(track, { touches: [finger(90, 60)] })).toBe(false);
     act(() => {
       vi.advanceTimersByTime(LONG_PRESS_MS);
     });
     expect(menuProps).not.toHaveBeenCalled();
-    pointer('pointerup', 110);
+    pointer('pointerup', 90);
     expect(fireEvent.touchEnd(track, { touches: [] })).toBe(true);
     expect(setResolved).toHaveBeenCalledWith('$a', true);
     expect(track.style.transform).toBe('');
@@ -251,7 +267,7 @@ it('keeps another card swipeable while the pressed card menu is open', async () 
   };
   pointer('pointerdown', 300);
   pointer('pointermove', 290);
-  pointer('pointermove', 110);
-  pointer('pointerup', 110);
+  pointer('pointermove', 90);
+  pointer('pointerup', 90);
   expect(setResolved).toHaveBeenCalledWith('$b', true);
 });

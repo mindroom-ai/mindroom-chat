@@ -20,6 +20,7 @@ import { ownDirectionLine } from '../../ui/directional';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { motionAllowed } from '../../ui/listMotion';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
+import { useThreadRootReady } from './useThreadRootReady';
 import * as css from './CompactRoomEmptyState.css';
 import {
   COMPACT_THREAD_TITLE_LIMIT,
@@ -182,7 +183,12 @@ function RecentlyResolvedRow({
       ? new Date(resolvedDisplayTs).toLocaleString(language)
       : undefined;
   const reopenLabel = t('threadActions.reopen');
-  const reopenDisabled = updating || !isConfirmedMatrixEventId(record.threadRootId);
+  const rootId = record.threadRootId;
+  const rootReady = useThreadRootReady(
+    room,
+    canToggle && isConfirmedMatrixEventId(rootId) ? rootId : undefined
+  );
+  const reopenDisabled = updating || !rootReady;
 
   return (
     <li className={css.PeekRow} data-recent-resolved-row={record.threadRootId}>
@@ -277,7 +283,6 @@ export function CompactRoomEmptyState({
       classifyCompactRoomEmptyState(threadRecordMap, filterState, now, tagSnapshots, ignoredCount),
     [threadRecordMap, filterState, now, tagSnapshots, ignoredCount]
   );
-
   const activateWithFocusRestore = (
     event: React.MouseEvent<HTMLButtonElement>,
     action: () => void

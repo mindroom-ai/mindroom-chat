@@ -119,6 +119,8 @@ export const Overview = style([
     // Holds the fade behind the bar but above the timeline.
     zIndex: overviewZIndex,
     display: 'flow-root',
+    // An inline popover can reach the floating composer on a short viewport.
+    selectors: { '&:has([data-toolbar-popover])': { zIndex: overviewZIndex + 1 } },
   },
 ]);
 export const ScrollViewport = style([
