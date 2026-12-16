@@ -14,7 +14,7 @@ import {
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { markActivityRowsRead } from '../../activity/activityActions';
 import { buildActivityRows, unreadCount } from '../../activity/activityRows';
 import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
@@ -23,7 +23,9 @@ import { isEventStreaming } from '../../event-store/threads/useThreadStreamingSt
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import {
   FINISHED_AFTER_MS,
   QUESTION_WAITS_MS,
@@ -169,6 +171,7 @@ describe('readThreadSignals', () => {
   });
 
   afterEach(() => {
+    clearThreadReceiptTargets(ME);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
   });
@@ -189,6 +192,28 @@ describe('readThreadSignals', () => {
       senderId: BOB,
       preview: { kind: 'text', text: 'Leave at 7:45 AM' },
     });
+  });
+
+  it('does not reopen a read checkpoint card on an older room-wide receipt', () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const room = new Room(ROOM_ID, mx, ME);
+    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    const reply = event({ id: '$detached', ts: 3000 });
+    readUpTo(room, '$unknown-edit', 4000);
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { $older: { [ReceiptType.Read]: { [ME]: { ts: 2000 } } } },
+      })
+    );
+    expect(room.getThread(ROOT)).toBeFalsy();
+    const count = (repliesRead: boolean) =>
+      readThreadSignals(room, ROOT, ME, NOW, undefined, { reply, repliesRead }).newCount;
+    expect(count(true)).toBe(0);
+    expect(count(false)).toBe(1);
+    readUpTo(room, '$detached', 4100);
+    expect(count(false)).toBe(0);
   });
 
   it('restores an offscreen unanswered question without masking a live answer or expiration', async () => {
