@@ -11,6 +11,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
 import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
+import { makeEditDraft } from './edit/test-utils/editDraft';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
 import * as readingLayout from './layout/usePhoneReadingLayout';
@@ -134,15 +135,7 @@ const mountMessage = async (
     onReactionToggle,
     text: screen.getByText('plain reply'),
     removeCanvas: () => rerender(message(false)),
-    startEdit: () => {
-      const draft = {
-        document: {},
-        status: 'editing' as const,
-        setStatus: vi.fn(),
-        onDone: vi.fn(),
-      };
-      rerender(message(withCanvas, draft));
-    },
+    startEdit: () => rerender(message(withCanvas, makeEditDraft())),
   };
 };
 

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Descendant } from 'slate';
 
-export type MessageEditStatus = 'editing' | 'saving' | 'failed';
+type MessageEditStatus = 'editing' | 'saving' | 'failed';
 
 export type MessageEditDraft = {
   document: { current?: { original: Descendant[]; value: Descendant[] } };

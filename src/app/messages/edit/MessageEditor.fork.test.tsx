@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { withInlineElements } from '../../editor/utils';
 import { threadForkContent } from '../../event-store/threads/threadFork';
 import { MessageEditor } from './MessageEditor';
+import { makeEditDraft } from './test-utils/editDraft';
 
 // The editor's text is set by the test; nothing is typed.
 const state = vi.hoisted(() => ({
@@ -57,7 +58,7 @@ it("keeps a fork root's reference in the edit, which MindRoom reads as the messa
     <MessageEditor
       room={{ roomId: '!room:example.org' } as Room}
       mEvent={root}
-      draft={{ document: {}, status: 'editing', setStatus: vi.fn(), onDone }}
+      draft={makeEditDraft(onDone)}
     />
   );
   await act(async () => {

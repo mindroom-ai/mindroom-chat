@@ -952,8 +952,8 @@ describe('timeline message feature', () => {
     expect(expanded()).toBe(true);
   });
 
-  it.each(['@reader:example.org', '@mindroom_helper:example.org'])(
-    'uses ordinary folding and an inline editor for a grouped caption from %s',
+  it.each(['@alice:example.org', '@mindroom_helper:example.org'])(
+    'folds grouped captions and wires the draft for the owned caption (%s)',
     async (sender) => {
       const anchor = makeEvent('$file', {
         sender,
@@ -990,6 +990,7 @@ describe('timeline message feature', () => {
       const { Message } = await import('../../messages/Message');
       const { MessageEditor } = await import('../../messages/edit/MessageEditor');
       const row = () => renderer.root.findByType(Message);
+      // Exercise the draft handoff, not the edit action in the mocked row.
       await act(() => row().props.onEditId('$caption'));
       const editor = renderer.root.findByType(MessageEditor);
       expect(editor.props.mEvent).toBe(caption);

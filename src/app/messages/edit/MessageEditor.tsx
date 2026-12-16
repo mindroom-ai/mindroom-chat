@@ -23,14 +23,11 @@ import type { MessageEditDraft } from './useMessageEditDraft';
 import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { keepThreadForkRef } from '../../event-store/threads/threadFork';
 
-/** The message being edited, and what to do once the edit is saved or dropped. */
-export type EditSession = {
+type MessageEditorProps = {
   room: Room;
   mEvent: MatrixEvent;
-  onDone: () => void;
+  draft: MessageEditDraft;
 };
-
-type MessageEditorProps = Omit<EditSession, 'onDone'> & { draft: MessageEditDraft };
 
 /** The editor once the text it starts from is known. */
 function LoadedMessageEditor({

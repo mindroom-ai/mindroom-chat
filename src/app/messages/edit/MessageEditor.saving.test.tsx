@@ -107,6 +107,7 @@ const editable = () => screen.getByLabelText('Edit Message');
 const queryEditable = () => screen.queryByLabelText('Edit Message');
 const escape = () => fireEvent.keyDown(editable(), { key: 'Escape', code: 'Escape', keyCode: 27 });
 const typeEdit = (text: string) => act(async () => Transforms.insertText(state.editor!, text));
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 const holdSend = () => {
   let resolve!: (value: { event_id: string }) => void;
@@ -171,7 +172,7 @@ it('closes on Escape while editing, but ignores Escape while saving in readOnly 
   const pending = holdSend();
   openEdit(mEvent);
   await typeEdit(' updated');
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  save();
   expect(editable().getAttribute('contenteditable')).toBe('false');
   escape();
   expect(queryEditable()).not.toBeNull();
@@ -181,48 +182,57 @@ it('closes on Escape while editing, but ignores Escape while saving in readOnly 
   expect(queryEditable()).toBeNull();
 });
 
-it.each(['succeed', 'fail'] as const)(
-  'keeps B open when a late save of A would %s',
-  async (finish) => {
-    const a = makeEvent('First message', undefined, '$a');
-    const b = makeEvent('Second message', undefined, '$b');
-    const pending = holdSend();
-    render(<EditRows events={[a, b]} />);
+it.each([
+  ['B', 'succeed'],
+  ['B', 'fail'],
+  ['a new A draft', 'succeed'],
+  ['a new A draft', 'fail'],
+] as const)('keeps %s open when the first save of A would %s', async (active, finish) => {
+  const a = makeEvent('First message', undefined, '$a');
+  const b = makeEvent('Second message', undefined, '$b');
+  const pending = holdSend();
+  render(<EditRows events={[a, b]} />);
 
+  openEdit(a);
+  await typeEdit(' updated');
+  save();
+  await waitFor(() => expect(state.sendMessage).toHaveBeenCalledOnce());
+  expect(state.sendMessage).toHaveBeenCalledWith(
+    room.roomId,
+    null,
+    expect.objectContaining({
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$a' },
+      'm.new_content': expect.objectContaining({ body: 'First message updated' }),
+    })
+  );
+
+  openEdit(b);
+  await waitFor(() => expect(document.activeElement).toBe(editable()));
+  expect(editable().textContent).toBe('Second message');
+  if (active !== 'B') {
     openEdit(a);
-    await typeEdit(' updated');
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(state.sendMessage).toHaveBeenCalledOnce());
-    expect(state.sendMessage).toHaveBeenCalledWith(
-      room.roomId,
-      null,
-      expect.objectContaining({
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$a' },
-        'm.new_content': expect.objectContaining({ body: 'First message updated' }),
-      })
-    );
-
-    openEdit(b);
     await waitFor(() => expect(document.activeElement).toBe(editable()));
-    await typeEdit(' new draft');
-    await act(async () => pending[finish]());
-    expect(editable().textContent).toBe('Second message new draft');
-    expect(editable().getAttribute('contenteditable')).toBe('true');
-    expect(screen.queryByRole('alert')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(queryEditable()).toBeNull();
-    expect(state.sendMessage).toHaveBeenCalledOnce();
   }
-);
+  await typeEdit(' new draft');
+  await act(async () => pending[finish]());
+  expect(queryEditable()?.textContent).toBe(
+    active === 'B' ? 'Second message new draft' : 'First message new draft'
+  );
+  expect(editable().getAttribute('contenteditable')).toBe('true');
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(queryEditable()).toBeNull();
+  expect(state.sendMessage).toHaveBeenCalledOnce();
+});
 
-it('keeps the draft and pending save through row remount, then retries a failure', async () => {
+it('restores the draft on editor remount and retries with unchanged source content', async () => {
   const mEvent = makeEvent('Before edit');
   const pending = holdSend();
   state.sendMessage.mockResolvedValue({ event_id: '$retry' });
   const { rerender } = render(<EditRows events={[mEvent]} />);
   openEdit(mEvent);
   await typeEdit(' updated');
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  save();
   await waitFor(() => expect(state.sendMessage).toHaveBeenCalledOnce());
 
   rerender(<EditRows events={[mEvent]} hidden />);
@@ -234,7 +244,7 @@ it('keeps the draft and pending save through row remount, then retries a failure
   await act(async () => pending.fail());
   expect(screen.queryByRole('alert')).not.toBeNull();
   expect(editable().getAttribute('contenteditable')).toBe('true');
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  save();
   await waitFor(() => expect(queryEditable()).toBeNull());
   expect(state.sendMessage).toHaveBeenCalledTimes(2);
   expect(state.sendMessage.mock.calls[1]).toEqual(state.sendMessage.mock.calls[0]);
@@ -247,7 +257,7 @@ it('closes an untouched Markdown edit without sending a replacement', () => {
   const mEvent = makeEvent('**Bold**', '<strong data-md="**">Bold</strong>');
   render(<EditRows events={[mEvent]} />);
   openEdit(mEvent);
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  save();
   expect(queryEditable()).toBeNull();
   expect(state.sendMessage).not.toHaveBeenCalled();
 });
@@ -302,7 +312,7 @@ it.each([
   await act(async () => {
     Transforms.insertText(state.editor!, 'Hi ', { at: { path: [0, 0], offset: 0 } });
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  save();
   await waitFor(() => expect(queryEditable()).toBeNull());
   const edit = state.sendMessage.mock.lastCall?.[2] as {
     'm.new_content': { body: string; formatted_body: string; 'm.mentions': unknown };
