@@ -180,7 +180,7 @@ export function ThreadPeek({
     timelineSet,
     (event) => resolveRevision(event, thread.findEventById(event.getId() ?? ''))?.content ?? {}
   );
-  const { foldedReplyIds } = getFoldedAttachmentReplies(attachments, threadId);
+  const { foldedReplyIds, rootMemberIds } = getFoldedAttachmentReplies(attachments, threadId);
   const resolveVisibleReply = (event: MatrixEvent) => {
     const id = event.getId();
     if (!isConfirmedMatrixEventId(id) || !isTargetCopy(event) || isKnownRedactedEventId(room, id))
@@ -254,7 +254,7 @@ export function ThreadPeek({
   const count = Math.max(
     getVisibleThreadMessageCount(thread, (root && getKnownThreadReplyCount(root)) ?? 0) -
       foldedReplyIds.size,
-    Number(!!reply)
+    Number(!!reply && !rootMemberIds?.has(reply.getId() ?? ''))
   );
   const replyUnavailable = !(bodyEvent && content) && (!!linkedReplyId || count > 0);
   // Durable target-room changes refresh the approval snapshot, not live reply frames.
