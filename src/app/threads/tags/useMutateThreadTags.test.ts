@@ -148,7 +148,7 @@ const makeRoom = (
       getState: () => ({
         getStateEvents: (eventType: string, stateKey?: string) =>
           eventType === MINDROOM_THREAD_TAGS_EVENT
-            ? events
+            ? [...events]
             : stateKey === undefined
               ? []
               : undefined,
@@ -156,9 +156,8 @@ const makeRoom = (
     }),
   }) as unknown as Room;
 
-/** The thread's tags as shown: live tags with the pending writes on top; undefined without any. */
-const pendingTags = (room: Room, threadRootId: string) => {
-  if (!getPendingThreadTagRootIds(room.roomId).includes(threadRootId)) return undefined;
+/** The thread's live tags with pending writes overlaid. */
+const projectedTags = (room: Room, threadRootId: string) => {
   const events =
     room
       .getLiveTimeline()
@@ -167,6 +166,11 @@ const pendingTags = (room: Room, threadRootId: string) => {
   const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
   return withPendingThreadTags(room.roomId, threadRootId, live);
 };
+
+const pendingTags = (room: Room, threadRootId: string) =>
+  getPendingThreadTagRootIds(room.roomId).includes(threadRootId)
+    ? projectedTags(room, threadRootId)
+    : undefined;
 
 describe('useMutateThreadTags', () => {
   const sendStateEvent = vi.fn();
@@ -834,9 +838,8 @@ describe('useMutateThreadTags', () => {
     await writeThreadTag(mx, room, '$root', 'resolved', true, { set_at: ISO_1 });
     if (outcome === 'rejection') sendStateEvent.mockRejectedValueOnce(new Error('Reopen failed'));
     const reopening = setThreadResolved(mx, room, '$root', false);
-    events.push(
-      makePerTagEvent('$root', 'resolved', { set_by: '@alice:example.org', set_at: ISO_1 })
-    );
+    const resolved = { set_by: '@alice:example.org', set_at: ISO_1 };
+    events.push(makePerTagEvent('$root', 'resolved', resolved));
     expect(pendingTags(room, '$root')).toEqual({ tags: {} });
     if (outcome === 'rejection') {
       await expect(reopening).rejects.toThrow('Reopen failed');
@@ -845,6 +848,7 @@ describe('useMutateThreadTags', () => {
       await vi.advanceTimersByTimeAsync(15_000);
     }
     expect(pendingTags(room, '$root')).toBeUndefined();
+    expect(projectedTags(room, '$root').tags.resolved).toEqual(resolved);
   });
 
   it('writes resolved as a normal canonical per-tag record', async () => {
