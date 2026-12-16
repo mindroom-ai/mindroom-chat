@@ -270,6 +270,39 @@ it('tries distinct Matrix peers sharing an offline origin without retrying HTTPS
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+it('keeps the open Matrix report pinned and refreshable after HTTPS recovers', async () => {
+  vi.useFakeTimers();
+  let reachable = false;
+  const send = vi.fn(async () => {
+    if (!reachable) throw new MindroomServerError('Offline', 0);
+    return Response.json({ available: true });
+  });
+  const direct = { send } as unknown as ClientSessions;
+  const linked = route('published.test', { direct });
+  const view = app([linked.server]);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  await act(async () => view.open());
+  expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
+  expect(send).toHaveBeenCalledOnce();
+  expect(linked.send).toHaveBeenCalledTimes(2);
+
+  reachable = true;
+  await act(async () => vi.advanceTimersByTimeAsync(60_100));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(linked.send).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
+
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }))
+  );
+  expect(linked.send).toHaveBeenCalledTimes(3);
+  expect(linked.send).toHaveBeenLastCalledWith(
+    path,
+    expect.objectContaining({ method: 'GET', targetKey: linked.target })
+  );
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it('discovers newly enabled support while focused without reading the report off-page', async () => {
   vi.useFakeTimers();
   let available = false;

@@ -110,12 +110,9 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
   const probes = [...direct, ...encrypted];
   const servers = new Map<string, PersonalCodexServer>();
   if (!closed) {
-    for (const { data } of direct) if (data) servers.set(data.label, data);
-    encrypted.forEach(({ data }, i) => {
-      const origin = matrixRoutes[i]?.directOrigin;
-      if (data && !(origin && https.get(origin)?.data) && !servers.has(data.label))
-        servers.set(data.label, data);
-    });
+    // HTTPS recovery can stop a redundant Matrix probe, but must not hide a usable offer.
+    for (const { data } of probes)
+      if (data && !servers.has(data.label)) servers.set(data.label, data);
   }
   return (
     <Availability
