@@ -248,15 +248,10 @@ vi.mock('browser-encrypt-attachment', () => ({
   encryptAttachment: encryptionState.encryptAttachment,
 }));
 
-vi.mock('slate', () => ({
-  Editor: {},
-  Text: {
-    isText: (node: { text?: unknown }) => typeof node?.text === 'string',
-  },
-  Transforms: {
-    insertFragment: vi.fn(),
-  },
-}));
+vi.mock('slate', async (importOriginal) => {
+  const slate = await importOriginal<typeof import('slate')>();
+  return { ...slate, Transforms: { ...slate.Transforms, insertFragment: vi.fn() } };
+});
 
 vi.mock('slate-react', () => ({
   ReactEditor: {

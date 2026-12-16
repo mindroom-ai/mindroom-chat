@@ -3,7 +3,7 @@ import React, { createRef } from 'react';
 import { Provider, createStore } from 'jotai';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Room } from 'matrix-js-sdk';
-import { createEditor } from 'slate';
+import { createEditor, type Editor } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -243,7 +243,9 @@ vi.mock('../useRoomInputAttachments', () => ({
     prepareForSend: vi.fn(async (_room: unknown, items: unknown[] = []) => items),
   }),
 }));
-vi.mock('../useRoomInputDraft', () => ({ useRoomInputDraft: () => vi.fn() }));
+vi.mock('../useRoomInputDraft', () => ({
+  useRoomInputDraft: (editor: Editor) => ({ initialValue: editor.children, saveDraft: vi.fn() }),
+}));
 vi.mock('../useRoomInputUploadTransport', () => ({
   getVoiceMessageContentOptions: () => ({}),
   useRoomInputUploadTransport: () => ({

@@ -276,7 +276,9 @@ vi.mock('./useRoomInputAttachments', () => ({
     prepareForSend: vi.fn(async (_room: unknown, items: unknown[] = []) => items),
   }),
 }));
-vi.mock('./useRoomInputDraft', () => ({ useRoomInputDraft: () => vi.fn() }));
+vi.mock('./useRoomInputDraft', () => ({
+  useRoomInputDraft: (editor: Editor) => ({ initialValue: editor.children, saveDraft: vi.fn() }),
+}));
 vi.mock('./useRoomInputUploadTransport', () => ({
   getVoiceMessageContentOptions: () => ({}),
   useRoomInputUploadTransport: () => ({}),
