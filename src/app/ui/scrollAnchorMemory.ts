@@ -178,7 +178,7 @@ type ScrollAnchorMemoryOptions = {
   /** Opt in to saving on departure into a live passive layer, before Activity hides it. */
   passive?: boolean;
   /** Optional handoff for a window that waits for the first write. */
-  progress?: { placed?: boolean; left?: boolean; onWrite?: () => void };
+  progress?: { placed?: boolean; left?: boolean; restoreOffset?: boolean; onWrite?: () => void };
   getRowId?: RowKey;
   /** Read the actual visible rows as the reader scrolls or the list resizes. */
   onViewport?: ReportScrollViewport;
@@ -337,6 +337,7 @@ export function useScrollAnchorMemory({
       if (progressRef.current) {
         progressRef.current.placed = false;
         progressRef.current.left = false;
+        if (progressRef.current.restoreOffset) progressRef.current.restoreOffset = false;
       }
     },
     [getRowId, memory, memoryKey]

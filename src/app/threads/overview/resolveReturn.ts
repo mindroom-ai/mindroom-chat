@@ -162,8 +162,8 @@ export function useResolveReturn(
   const back = !addressOwnsPlacement && returning?.write?.stillResolved() ? returning : undefined;
   const preparedRef = useRef<{ frame: ReturnFrame; peek: boolean; show?: Captured }>(undefined);
   const forgetBack = useCallback((frame: ReturnFrame) => {
+    if (preparedRef.current?.frame === frame) preparedRef.current = undefined;
     if (resolveReturnFrame() !== frame) return;
-    preparedRef.current = undefined;
     rememberResolveReturn(undefined);
     render();
   }, []);
