@@ -864,7 +864,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           const button = isThread
             ? 'button, [role="button"], [role="menuitem"]'
             : 'button, [role="button"]';
-          const scrolls = VERTICAL_SCROLL_KEYS.has(key) || (key === ' ' && !target?.closest(button));
+          const scrolls =
+            VERTICAL_SCROLL_KEYS.has(key) || (key === ' ' && !target?.closest(button));
           if (editable || !scrolls) return; // The ledger qualifies the destination of Tab.
         }
         const wheelNeedsRange =

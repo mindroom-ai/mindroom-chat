@@ -361,7 +361,11 @@ export const useTimelineSelectionRange = ({
     if (!list) return undefined;
     const selection = list.inner.ownerDocument.getSelection();
     if (purpose === 'reading' && selection?.isCollapsed !== false) return undefined;
-    const { pinned } = selectionPins(list, purpose === 'retention' ? drag.current : undefined, selection);
+    const { pinned } = selectionPins(
+      list,
+      purpose === 'retention' ? drag.current : undefined,
+      selection
+    );
     return resolveBounds(list.indexes, pinned);
   }, []);
   const isSelectionDragging = useCallback(() => drag.current !== undefined, []);

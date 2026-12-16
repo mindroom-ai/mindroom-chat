@@ -508,7 +508,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   );
 
   it('does not treat pointer focus of a reply link as keyboard takeover', async () => {
-    const { scrollElement, bottomFollow, render } = await mountThread(undefined, true, 'visible', 'link');
+    const { scrollElement, bottomFollow, render } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      'link'
+    );
     const link = scrollElement.querySelector('a')!;
     link.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
     link.focus();
