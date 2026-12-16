@@ -228,6 +228,19 @@ test('Load Older retires the gap warning and manual reading restores acknowledge
   try {
     await thread.open();
     await expect(thread.warning).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+    await expect(thread.first).toBeInViewport({ ratio: 1 });
+    await expect(thread.row(thread.newest)).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(
+        async () => {
+          const stack = await page.locator('[data-timeline-overlay="latest"]').boundingBox();
+          const penultimate = await thread.first.boundingBox();
+          return stack && penultimate ? penultimate.y - (stack.y + stack.height) : -Infinity;
+        },
+        { message: 'The fallback warning and Jump to Latest must clear the last two replies' }
+      )
+      .toBeGreaterThanOrEqual(0);
     await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
     await settlePaint(page);
     expect(thread.acknowledged).toEqual([]);

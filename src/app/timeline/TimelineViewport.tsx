@@ -575,7 +575,7 @@ export type TimelineViewportProps = {
   runErrorReceiptEvents: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
-  incompleteUnread?: boolean;
+  incompleteUnread?: ComponentProps<typeof JumpToLatestAction>['incompleteUnread'];
   replyAbove?: ReactNode;
   onJumpToLatest: () => void;
   tiles: Omit<

@@ -1728,6 +1728,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const threadUnreadIndex =
     unreadOpening?.incomplete && !incompleteOpening ? undefined : unreadIndex;
+  // Clear the latest replies at the fallback edge; keep the older boundary clear away from it.
+  const gapNoticePlacement =
+    incompleteOpening && !unreadOpening && !hideOpeningThreadRows
+      ? atBottom && !find.open
+        ? 'top'
+        : 'bottom'
+      : undefined;
   return (
     <TimelineViewport
       find={find}
@@ -1762,7 +1769,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       secretRequestPlan={secretRequestPlan}
       minimap={minimap}
       atBottom={atBottom && edgeReadAllowed}
-      incompleteUnread={incompleteOpening && !unreadOpening && !hideOpeningThreadRows}
+      incompleteUnread={gapNoticePlacement}
       replyAbove={
         replyAbove.shown && (
           <ReplyAboveAction

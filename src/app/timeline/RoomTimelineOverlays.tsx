@@ -101,7 +101,7 @@ export function JumpToLatestAction({
 }: {
   onSelect: () => void;
   up?: boolean;
-  incompleteUnread?: boolean;
+  incompleteUnread?: 'top' | 'bottom';
   replyAbove?: ReactNode;
   showLatest?: boolean;
   mousePoint?: RefObject<{ x: number; y: number } | null>;
@@ -153,13 +153,18 @@ export function JumpToLatestAction({
     link.addEventListener('pointerleave', reveal, { signal: deferred.signal });
     latest.addEventListener('focus', reveal, { signal: deferred.signal });
     return reveal;
-  }, [mousePoint, scrollRef, showLatest]);
+  }, [incompleteUnread, mousePoint, scrollRef, showLatest]);
 
   return (
     <div
       ref={floatRef}
       data-timeline-overlay="latest"
       data-jump-to-latest={showLatest ? '' : undefined}
+      style={
+        incompleteUnread === 'top'
+          ? { top: `calc(${overlay.controlsTopInset} + ${config.space.S300})`, bottom: 'auto' }
+          : undefined
+      }
       className={classNames(
         css.TimelineFloat({ position: 'Bottom' }),
         replyAbove || incompleteUnread ? css.StackedLatestFloat : css.JumpToLatestFloat
