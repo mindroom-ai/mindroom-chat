@@ -68,7 +68,13 @@ vi.mock('../navigation/useRoomRouteParams', () => ({ useRoomRouteParams: () => (
 vi.mock('react-router-dom', () => ({
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'POP',
-  useLocation: () => ({}),
+  useLocation: () => ({
+    pathname: `/home/${ROOM_ID}/`,
+    search: '?threadId=%24thread',
+    hash: '',
+    key: 'entry',
+    state: null,
+  }),
   useParams: () => ({}),
   useSearchParams: () => [new URLSearchParams('threadId=%24thread')],
 }));

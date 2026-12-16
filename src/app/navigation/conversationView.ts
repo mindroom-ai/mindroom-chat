@@ -12,6 +12,13 @@ import type { ViewedPlace } from './viewedPlace';
  */
 export const ConversationViewContext = createContext<string | undefined>(undefined);
 
+/** App-owned slots may share a draft across mounts, never a visibility registration. */
+export const ConversationDraftViewContext = createContext<string | undefined>(undefined);
+export const useConversationDraftView = (): string | undefined => {
+  const view = useContext(ConversationViewContext);
+  return useContext(ConversationDraftViewContext) ?? view;
+};
+
 /** The key of a composer's reply and staged files in `roomId`: the room ID on the room's page. */
 export const composerStateKey = (roomId: string, view: string | undefined): string =>
   view === undefined ? roomId : JSON.stringify([roomId, view]);
