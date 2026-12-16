@@ -77,11 +77,16 @@ export function ImageViewerControls({
     const firstItem = menu.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)');
     (firstItem ?? trigger).focus();
 
-    // Only dismiss when focus reaches another control. A press on the shield can blur a row
-    // without moving focus, and the shield still needs to receive that press's click.
+    // Close on focus leaving More, except while the clipboard fallback briefly borrows focus.
+    // Copy Link needs to stay mounted so it can report a failed copy.
     const dismissOnFocusOutside = (event: FocusEvent) => {
       const next = event.target;
-      if (next instanceof Node && !trigger.contains(next) && !menu.contains(next)) {
+      if (
+        next instanceof Element &&
+        !next.hasAttribute('data-clipboard-fallback') &&
+        !trigger.contains(next) &&
+        !menu.contains(next)
+      ) {
         setMenuOpen(false);
       }
     };

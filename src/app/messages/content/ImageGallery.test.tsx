@@ -193,6 +193,35 @@ describe('ImageGallery', () => {
     }
   });
 
+  it('keeps More open to show an error when the clipboard fallback fails', async () => {
+    const writeText = vi.fn().mockRejectedValue(new DOMException('Not allowed', 'NotAllowedError'));
+    const execCommand = vi.fn(() => false);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const command = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    try {
+      render(<Conversation origin={A} />);
+      await finish(A.url);
+      openMenu();
+      const copy = screen.getByRole('menuitem', { name: 'Copy Link' });
+      act(() => copy.focus());
+      fireEvent.click(copy);
+
+      const failed = await screen.findByRole('menuitem', {
+        name: 'Could not complete this action. Please try again.',
+      });
+      expect(execCommand).toHaveBeenCalledExactlyOnceWith('copy');
+      expect(screen.getByRole('menu').contains(failed)).toBe(true);
+      expect(document.activeElement).toBe(failed);
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (command) Object.defineProperty(document, 'execCommand', command);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
+  });
+
   it('offers no event link for an image without an event owner', () => {
     render(<Conversation origin={{ ...A, eventId: '', owner: undefined }} />);
     openMenu();
