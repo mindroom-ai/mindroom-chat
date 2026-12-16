@@ -633,6 +633,7 @@
       },
       "sidebar": {
         "title": "Sidebar",
+        "tabUnavailable": "Currently unavailable.",
         "navigation": "Navigation",
         "direct": "Show Direct Messages in the sidebar",
         "directDescription": "Direct messages in their own rail tab. When hidden, open them from Home or the ⋮ menu in Home.",
@@ -2025,6 +2026,7 @@
         "profileChanges_other": "{{count}} profile changes"
       },
       "questionCard": {
+        "recommended": "Recommended",
         "title": "Question",
         "waiting": "Waiting for you",
         "answered": "Answered",
@@ -2927,6 +2929,7 @@
       "nextThread": "Focus the next thread",
       "openThread": "Go to the threads, then open the focused one",
       "openThreadBeside": "Open the focused thread in a second column",
+      "answerRecommendedQuestion": "Choose the recommended answer",
       "leaveThread": "Leave the open thread, then the threads",
       "resolveThread": "Resolve or reopen the open or focused thread",
       "undoResolve": "Undo thread resolve",

@@ -266,6 +266,7 @@ export function ThreadView({
                 room={room}
                 threadId={isCrossRoomDraft ? undefined : threadId}
                 areaRef={viewRef}
+                keyboardActive={composerInteractive}
                 header={roomHeader}
                 timeline={
                   <PowerLevelsContextProvider value={readPowerLevels}>

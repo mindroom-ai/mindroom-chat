@@ -618,6 +618,7 @@
       },
       "sidebar": {
         "title": "側邊欄",
+        "tabUnavailable": "目前無法使用。",
         "navigation": "導覽",
         "direct": "在側邊欄顯示私訊",
         "directDescription": "在側邊欄單獨的分頁中顯示私訊。隱藏後，可從首頁或首頁的 ⋮ 選單開啟。",
@@ -1977,6 +1978,7 @@
         "profileChanges_other": "{{count}} 次個人資料變更"
       },
       "questionCard": {
+        "recommended": "推薦",
         "title": "問題",
         "waiting": "等你回答",
         "answered": "已回答",
@@ -2832,6 +2834,7 @@
       "nextThread": "選取下一個討論串",
       "openThread": "前往討論串列表，再開啟選取的討論串",
       "openThreadBeside": "在第二欄開啟選取的討論串",
+      "answerRecommendedQuestion": "選擇推薦答案",
       "leaveThread": "離開目前的討論串，再離開討論串列表",
       "resolveThread": "解決或重新開啟目前或選取的討論串",
       "undoResolve": "撤銷討論串的已解決標記",

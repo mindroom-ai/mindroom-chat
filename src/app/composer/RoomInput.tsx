@@ -1306,6 +1306,25 @@ export function RoomInput({
     pendingUpload && pendingThread?.selected !== pendingUpload ? (
       <PendingSubmissionPane pending={pendingUpload} inline={deferredDraft} />
     ) : null;
+  // In the owning pane, a draft or pending send takes precedence even if focus left the editor.
+  const questionShortcutBusy =
+    !!ask ||
+    !!forkFrom ||
+    conversationHidden ||
+    !empty ||
+    !composerEmpty ||
+    attachments.access.snapshot().staged.length > 0 ||
+    !!replyDraft ||
+    dictation.active ||
+    dictation.blocksSubmit ||
+    waitingForRoot ||
+    submitPending ||
+    !!pendingUpload ||
+    sessions.joinedSendPending ||
+    boardOpen ||
+    autocompleteMenuOpen ||
+    !!aiEdit.panel ||
+    formattingOpen;
   const aiSelection = !aiEdit.panel && aiEdit.selection;
   return (
     <div
@@ -1314,6 +1333,9 @@ export function RoomInput({
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
+      data-question-composer={
+        questionShortcutBusy ? 'busy' : enterForNewline || mobileOrTablet() ? 'send' : 'idle'
+      }
       data-fork-draft-composer={forkFrom ? 'true' : undefined}
       // Only a press on the expanded composer holds it open (`isComposerExpanded`).
       onPointerDown={phone && expanded ? focus.onPointerDown : undefined}
