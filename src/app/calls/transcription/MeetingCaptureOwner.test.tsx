@@ -704,6 +704,45 @@ it('does not arm an opted-in watcher on an independent room route', async () => 
   expect(t.requests).toHaveLength(0);
 });
 
+it.each(['leave', 'encrypt'] as const)(
+  'stops an idle capture immediately on room %s',
+  async (change) => {
+    const t = rig();
+    await t.start();
+    act(t.consent);
+    await waitFor(() => expect(t.requests).toHaveLength(3));
+
+    const room = t.mx.getRoom(roomId)!;
+    const state = new RoomState(roomId);
+    if (change === 'leave') vi.spyOn(room, 'getMyMembership').mockReturnValue('leave');
+    else vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    await act(async () => {
+      t.mx.emit(ClientEvent.DeleteRoom, otherRoomId);
+      t.mx.emit(
+        RoomStateEvent.Events,
+        new MatrixEvent({ type: 'm.room.name', room_id: roomId }),
+        state,
+        null
+      );
+    });
+    expect(t.host.stop).not.toHaveBeenCalled();
+
+    await act(async () => {
+      if (change === 'leave') t.mx.emit(RoomEvent.MyMembership, room, 'leave', 'join');
+      else
+        t.mx.emit(
+          RoomStateEvent.Events,
+          new MatrixEvent({ type: 'm.room.encryption', room_id: roomId, state_key: '' }),
+          state,
+          null
+        );
+    });
+    expect(t.host.stop).toHaveBeenCalledExactlyOnceWith('native-1');
+    expect(screen.getByText('destinationChanged')).toBeTruthy();
+    expect(t.requests).toHaveLength(3); // No speech, heartbeat or leave needed to detect the change.
+  }
+);
+
 it('does not send speech or leave after room policy changes mid-recording', async () => {
   const t = rig(hostnameConfig);
   await t.start();

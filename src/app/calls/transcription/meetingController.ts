@@ -314,6 +314,14 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     setWatcher: offers.setWatcher,
     recheckRoom: (id: string) => {
       if (scope.signal.aborted) return;
+      const item = active;
+      // Do not wait for the next request to detect loss of the pinned destination.
+      if (
+        item?.choice.destination.id === id &&
+        !item.check.signal.aborted &&
+        !item.choice.dispatch.authorize()
+      )
+        fail(item, 'destinationChanged');
       // Recompute recovery eligibility without dropping the room pin used to place the warning.
       if (view.issue === 'deliveryUnconfirmed' && view.roomId === id) update({});
       offers.recheckRoom(id);
