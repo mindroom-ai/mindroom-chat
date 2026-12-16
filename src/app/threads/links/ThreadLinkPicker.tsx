@@ -57,18 +57,20 @@ export function ThreadLinkPicker({
   const [error, setError] = useState<'invalid' | 'failed'>();
   const attempt = useRef<AbortController>(undefined);
   useEffect(() => {
-    mx.on(ThreadEvent.New, refresh);
-    mx.on(ThreadEvent.Update, refresh);
-    mx.on(RoomEvent.KnownEventsChanged, refresh);
-    const stopTitles = joinedRooms.map((id) =>
-      subscribeToThreadSummaryState(sessionId, id, refresh)
-    );
-    return () => {
-      mx.off(ThreadEvent.New, refresh);
-      mx.off(ThreadEvent.Update, refresh);
-      mx.off(RoomEvent.KnownEventsChanged, refresh);
-      stopTitles.forEach((stop) => stop());
-    };
+    const stops = joinedRooms.map((id) => {
+      const candidate = mx.getRoom(id);
+      candidate?.on(ThreadEvent.New, refresh);
+      candidate?.on(ThreadEvent.Update, refresh);
+      candidate?.on(RoomEvent.KnownEventsChanged, refresh);
+      const stopTitle = subscribeToThreadSummaryState(sessionId, id, refresh);
+      return () => {
+        candidate?.off(ThreadEvent.New, refresh);
+        candidate?.off(ThreadEvent.Update, refresh);
+        candidate?.off(RoomEvent.KnownEventsChanged, refresh);
+        stopTitle();
+      };
+    });
+    return () => stops.forEach((stop) => stop());
   }, [joinedRooms, mx, refresh, sessionId]);
   useEffect(() => () => attempt.current?.abort(), []);
 

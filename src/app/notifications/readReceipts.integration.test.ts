@@ -127,6 +127,7 @@ describe('thread receipt unread state with SDK models', () => {
     );
     await markMainTimelineAsRead(mx, ROOM_ID, false);
     expect(requests).not.toHaveBeenCalled();
+    expect(room.getLastActiveTimestamp()).toBe(1000);
 
     const visible = message('$visible', 7000);
     visible.getContent()['m.relates_to'] = reference;

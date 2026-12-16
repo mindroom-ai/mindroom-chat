@@ -5,6 +5,7 @@ import {
   MatrixEvent,
   Room,
   RoomEvent,
+  type IEvent,
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { deferred } from '../../threads/open/test-utils/deferred';
@@ -12,7 +13,9 @@ import { discoverThreadLinks } from './threadLinkHistory';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
 import { observeThreadLinks, threadLinkIndex } from './threadLinkIndex';
 
-const [a, b] = fixture.manualHalves as [typeof fixture.unlink, typeof fixture.unlink];
+const [a, b] = (fixture.manualHalves as [typeof fixture.unlink, typeof fixture.unlink]).map(
+  (half) => ({ ...half, origin_server_ts: 1, unsigned: {} })
+) as [IEvent & typeof fixture.unlink, IEvent & typeof fixture.unlink];
 const endpoint = (raw: typeof a) => ({
   roomId: raw.room_id,
   threadId: raw.content['m.relates_to'].event_id,
