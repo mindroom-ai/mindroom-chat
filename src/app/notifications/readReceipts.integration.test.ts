@@ -415,6 +415,32 @@ describe('thread receipt unread state with SDK models', () => {
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
   });
 
+  it.each([
+    { order: 'inverse', inverse: true, unshown: false },
+    { order: 'aligned', inverse: false, unshown: false },
+    { order: 'inverse with a later unshown reply', inverse: true, unshown: true },
+  ])('posts the receipt on the latest tied shown reply ($order)', async ({ inverse, unshown }) => {
+    const { mx, thread, requests } = await setupRoom();
+    const earlier = message(inverse ? '$z-before' : '$a-before', 3000, '$root');
+    const later = message('$reply', 3000, '$root');
+    const events = [earlier, later];
+    if (unshown) events.push(message('$unshown', 3000, '$root'));
+    thread.addEvents(events, false);
+    await vi.waitFor(() => expect(thread.events.slice(-events.length)).toEqual(events));
+    const shown = inverse ? [later, earlier] : [earlier, later];
+
+    await markThreadAsRead(mx, ROOM_ID, '$root', false, undefined, shown);
+
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveBeenNthCalledWith(
+      2,
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24reply`,
+      undefined,
+      { thread_id: '$root' }
+    );
+  });
+
   it('does not resend a receipt for an already-read summary-only reply', async () => {
     const { mx, requests } = await setupRoom();
     await markThreadAsRead(mx, ROOM_ID, '$root', false);

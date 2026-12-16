@@ -421,8 +421,26 @@ const reachedReply = (
   thread: Thread | null,
   room: Room
 ): MatrixEvent | undefined => {
-  const reply = shown.findLast((event) => isConfirmedReply(event, room));
-  return reply && thread ? newer(reply, finishingEditOf(reply, thread)) : reply;
+  const last = shown.findLastIndex((event) => isConfirmedReply(event, room));
+  let reply = shown[last];
+  if (!reply || !thread) return reply;
+
+  // Advance only to a tied, shown reply the SDK orders later; otherwise keep render order.
+  for (let i = last - 1; i >= 0; i -= 1) {
+    const candidate = shown[i]!;
+    if (candidate.getTs() !== reply.getTs()) break;
+    const replyId = reply.getId();
+    const candidateId = candidate.getId();
+    if (
+      replyId &&
+      candidateId &&
+      isConfirmedReply(candidate, room) &&
+      (thread.timelineSet?.compareEventOrdering(replyId, candidateId) ?? 0) < 0
+    ) {
+      reply = candidate;
+    }
+  }
+  return newer(reply, finishingEditOf(reply, thread));
 };
 
 /**
