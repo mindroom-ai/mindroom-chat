@@ -1,9 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { EventType, MsgType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { getReplyPreviewText } from '../event-store/threads/threadMessagePreview';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { matchesEnum } from '../lib/matchesEnum';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { trimReplyFromBody } from '../matrix/room';
@@ -62,7 +63,7 @@ export const indexStickyPrompts = ({
         event.getSender() !== viewerId ||
         event.isRedacted() ||
         isTurnWake(event) ||
-        event.getType() !== EventType.RoomMessage ||
+        !matchesEnum(event.getType(), EventType.RoomMessage) ||
         isHidden(event) ||
         isQuietMarker(event)
       )
@@ -70,7 +71,10 @@ export const indexStickyPrompts = ({
       const body = stickyPromptBody(getContent(event));
       const text = body && getReplyPreviewText(room, { body });
       if (text) prompt = { id, index, text: revealDirectionControls(text) };
-    } else if (event.getType() === EventType.RoomEncrypted || event.isDecryptionFailure()) {
+    } else if (
+      matchesEnum(event.getType(), EventType.RoomEncrypted) ||
+      event.isDecryptionFailure()
+    ) {
       // Until it decrypts, it might be another person's prompt.
       prompt = undefined;
     } else if (
@@ -86,50 +90,12 @@ export const indexStickyPrompts = ({
   return byAnswer;
 };
 
-export const useStickyThreadPrompt = ({
-  enabled,
-  room,
-  viewerId,
-  events,
-  getContent,
-  isHidden,
-  isQuietMarker,
-  wakeBreaksBefore,
-  list,
-  scrollElement,
-  indexOffset,
-  trustVersion,
-}: TurnRows & {
-  enabled: boolean;
-  list: TimelineListLedger;
-  scrollElement: HTMLDivElement | null;
-  indexOffset: number;
-  trustVersion: number;
-}) => {
-  const byAnswer = useMemo(() => {
-    void trustVersion;
-    return enabled
-      ? indexStickyPrompts({
-          room,
-          viewerId,
-          events,
-          getContent,
-          isHidden,
-          isQuietMarker,
-          wakeBreaksBefore,
-        })
-      : undefined;
-  }, [
-    enabled,
-    room,
-    viewerId,
-    events,
-    getContent,
-    isHidden,
-    isQuietMarker,
-    wakeBreaksBefore,
-    trustVersion,
-  ]);
+export const useStickyThreadPrompt = (
+  byAnswer: ReadonlyMap<string, Prompt> | undefined,
+  list: TimelineListLedger,
+  scrollElement: HTMLDivElement | null,
+  indexOffset: number
+) => {
   const [shown, setShown] = useState<Prompt>();
   const previous = useRef<Prompt>(undefined);
   const refresh = () => {
@@ -183,5 +149,5 @@ export const useStickyThreadPrompt = ({
     };
   }, [watching, scrollElement, refreshRef]);
   useLayoutEffect(refresh);
-  return enabled ? shown : undefined;
+  return byAnswer ? shown : undefined;
 };

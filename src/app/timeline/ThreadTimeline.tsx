@@ -2,7 +2,8 @@ import { requestBottomPin } from './bottomFollowOwner';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
-import { MessageLayout } from '../preferences/settings';
+import { MessageLayout, settingsAtom } from '../preferences/settings';
+import { useSettingValue } from '../preferences/useSetting';
 import {
   useCallback,
   useContext,
@@ -120,7 +121,7 @@ import {
   usePluginGroupPlan,
 } from './pluginMessageGroups';
 import { isTurnAnswer, useThreadTurnFolds } from './useThreadTurnFolds';
-import { useStickyThreadPrompt } from './useStickyThreadPrompt';
+import { indexStickyPrompts, useStickyThreadPrompt } from './useStickyThreadPrompt';
 import { isTimelineRowHidden, pasteFileOwnsRow, threadTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
@@ -1236,46 +1237,53 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
     [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
   );
-  const isStickyPromptRowHidden = useCallback(
-    (event: MatrixEvent) => {
-      const id = event.getId() ?? '';
-      return (
-        event === displayOnlyEvent ||
-        forkPrefixEventIds.has(id) ||
-        threadHiddenIds.has(id) ||
-        closedBreakKeys.has(id) ||
-        isReplyAboveRowHidden(event) ||
-        !!pluginGroups?.byAnchor.has(id)
-      );
-    },
-    [
-      displayOnlyEvent,
-      forkPrefixEventIds,
-      threadHiddenIds,
-      closedBreakKeys,
-      isReplyAboveRowHidden,
-      pluginGroups,
-    ]
-  );
-  const stickyPrompt = useStickyThreadPrompt({
-    enabled:
-      settings.stickyThreadPrompt &&
-      !!props.threadHeader &&
-      !hideOpeningThreadRows &&
-      !forkAt &&
-      !findSearching,
+  const stickyPromptEnabled = useSettingValue(settingsAtom, 'stickyThreadPrompt');
+  const showStickyPrompt =
+    stickyPromptEnabled &&
+    !!props.threadHeader &&
+    !hideOpeningThreadRows &&
+    !forkAt &&
+    !findSearching;
+  const { trustVersion } = turnFolds;
+  const prompts = useMemo(() => {
+    void trustVersion;
+    if (!showStickyPrompt) return undefined;
+    return indexStickyPrompts({
+      room,
+      viewerId,
+      events: threadEvents,
+      getContent: getRowContent,
+      isQuietMarker: isTurnQuietMarker,
+      wakeBreaksBefore: collectBreakBeforeEventIds,
+      isHidden: (event) => {
+        const id = event.getId() ?? '';
+        return (
+          event === displayOnlyEvent ||
+          forkPrefixEventIds.has(id) ||
+          threadHiddenIds.has(id) ||
+          closedBreakKeys.has(id) ||
+          isReplyAboveRowHidden(event) ||
+          !!pluginGroups?.byAnchor.has(id)
+        );
+      },
+    });
+  }, [
+    showStickyPrompt,
+    trustVersion,
     room,
     viewerId,
-    events: threadEvents,
-    getContent: getRowContent,
-    isHidden: isStickyPromptRowHidden,
-    isQuietMarker: isTurnQuietMarker,
-    wakeBreaksBefore: collectBreakBeforeEventIds,
-    list,
-    scrollElement,
-    indexOffset: threadLeadingOffset,
-    trustVersion: turnFolds.trustVersion,
-  });
+    threadEvents,
+    getRowContent,
+    isTurnQuietMarker,
+    collectBreakBeforeEventIds,
+    displayOnlyEvent,
+    forkPrefixEventIds,
+    threadHiddenIds,
+    closedBreakKeys,
+    isReplyAboveRowHidden,
+    pluginGroups,
+  ]);
+  const stickyPrompt = useStickyThreadPrompt(prompts, list, scrollElement, threadLeadingOffset);
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
     [virtualizer, pluginGroups, scrollElement]
