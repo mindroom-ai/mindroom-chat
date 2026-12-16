@@ -1,5 +1,6 @@
-# Linked conversation implementation
+# Explicit thread link implementation
 
-1. Pin the v1 parser and evidence lifecycle with Matrix-shaped tests. Reuse the URL extractor, permalink parser and fork references; subscribe at the session boundary and consume bounded cache and relation reads without a thread-by-thread crawl.
-2. Use the main thread banner for the count and evidence panel, a Quiet Glass thread picker for adding links, and the existing More and message menus for explicit actions. Use normal Matrix delivery; validate targets at dispatch and show partial failure instead of claiming a link was created.
-3. Jump via the existing room/thread/event navigation. Test link and unlink, fresh starts, sent evidence, edits and deletion, access and both jump directions. Copy and exercise the backend's committed v1 fixture verbatim; run focused Vitest and Playwright plus the static gates and build in an isolated personal Mac slot.
+1. Replace the broader link tests with coverage for the pair wire format, matching, unlink, ignore, redaction, and bounded cold discovery. Cover the picker, pasted replies, normal navigation, phone list, and absence of links from message text and forks.
+2. Restore the pinned upstream behavior outside explicit pairs. Keep a small marker projection per client, use bounded Matrix reads, and share the v1 pair and unlink fixtures with the backend.
+3. Keep the Quiet Glass picker and conditional header count. Use the standard thread route and rendering; retain only the marker-specific changes needed for silence and unread safety.
+4. Run focused unit, browser, lint and type checks on eligible Mac runners. Full gates, live interoperability checks and screenshots are separate.
