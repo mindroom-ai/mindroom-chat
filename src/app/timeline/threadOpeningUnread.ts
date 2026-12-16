@@ -68,9 +68,15 @@ export const readThreadOpeningEvidence = ({
   // that the connected backlog is read. Check all replies, including earlier late finishes.
   const unresolved =
     unresolvedThreaded || (unresolvedUnthreaded && !(receiptInTail && !unreadReplies.length));
+  const tail = replies.at(-1);
+  const tailAlreadyRead =
+    tailComplete &&
+    !!tail &&
+    !unreadReplies.length &&
+    !isAfterThreadReceipt(evidence, tail.event, tail.finish);
   return {
     unreadReplies,
-    incomplete: unresolved || !(complete || receiptInTail),
+    incomplete: unresolved || !(complete || receiptInTail || tailAlreadyRead),
     unresolved,
     receiptInTail,
   };

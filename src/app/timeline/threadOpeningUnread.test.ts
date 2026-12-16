@@ -154,6 +154,16 @@ describe('ordinary thread opening evidence', () => {
     ).toBeUndefined();
   });
 
+  it('keeps a settled tail caught up when covered by a verified receipt outside the window', () => {
+    expect(
+      open([root, first, later], {
+        complete: false,
+        threadReceipt: '$later',
+        connectedTail: [first],
+      })
+    ).toBe('latest');
+  });
+
   it('distinguishes a verified gap candidate, an unknown receipt, and no receipt', () => {
     expect(open([root, first], { complete: false })).toEqual(unread('$first', true));
     expect(open([root, first], { complete: false, threadReceipt: '$first' })).toBe('latest');
