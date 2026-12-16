@@ -273,7 +273,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const divider = useRef<HTMLDivElement>(null);
       useLayoutEffect(() => {
         bottomFollow.commitThreadVisit(visit, unread ? 'pending' : 'latest');
-        if (unread) bottomFollow.resolveThreadOpening(visit, { eventId: '$m-2', incomplete: false });
+        if (unread)
+          bottomFollow.resolveThreadOpening(visit, { eventId: '$m-2', incomplete: false });
       }, [visit, unread]);
 
       const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
@@ -1435,6 +1436,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
       expect(bottom).toBeGreaterThan(0);
       expect(scrollElement.scrollTop).toBe(bottom);
+      fireEvent.scroll(scrollElement); // jsdom does not report the opening pin's own scroll.
+      render();
       flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS));
       expect(inner.style.visibility).toBe('');
       expect(inner.querySelector('[data-message-id="$latest"]')).not.toBeNull();
