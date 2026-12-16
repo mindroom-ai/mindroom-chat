@@ -399,11 +399,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       const prev = openingPositionRef.current;
       const revision = bottomFollow.readRevision();
       const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
-      // A native or assistive scroll can change the position before its scroll event arrives.
+      // Use the same ownership classification as scroll capture, even before the event arrives.
+      // Only a viewport without the virtualizer port falls back to raw geometry.
+      const liveOffset = readLiveClassificationOffset(cur.virtualizer);
+      const readerTop = liveOffset === undefined ? element.scrollTop : liveOffset;
       if (
         prev?.revision === revision &&
-        distanceBelowView(element) > 1 &&
-        element.scrollTop < prev.top + correction - prev.correction - 1
+        readerTop !== null &&
+        readerTop < prev.top + correction - prev.correction - 1 &&
+        distanceBelowView(element) > 1
       ) {
         bottomFollow.disarm();
         return;

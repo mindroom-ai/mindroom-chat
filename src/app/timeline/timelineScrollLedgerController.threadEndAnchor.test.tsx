@@ -660,11 +660,44 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 200);
   });
 
-  it('catches up after a bare press when hydration removes the older boundary and extends the tail', async () => {
-    const { scrollElement, initialKeys, render } = await mountThread();
+  const openWithOlderBoundary = async () => {
+    const thread = await mountThread();
+    const { scrollElement, initialKeys, render } = thread;
     render(['$load-older', ...initialKeys]);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + ROW_HEIGHT);
     scrollElement.dispatchEvent(new Event('scroll'));
+    return thread;
+  };
+
+  it('opens at latest before any scroll event when hydration removes the older boundary and extends the tail', async () => {
+    const { scrollElement, initialKeys, render, scrollTo, writes, bottomFollow } =
+      await openWithOlderBoundary();
+    scrollTo.mockClear();
+
+    render([...initialKeys, '$newer-1', '$newer-2']);
+
+    // The core first preserves the row across the leading tile removal. Its write is owned.
+    expect(writes()[0]).toBe(REAL_BOTTOM);
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 2 * ROW_HEIGHT);
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+  });
+
+  it('respects real scrollTop movement during hydration before its scroll event arrives', async () => {
+    const { scrollElement, initialKeys, render, scrollTo, bottomFollow } = await mountThread();
+    const readerTop = REAL_BOTTOM - 120;
+    scrollTo.mockClear();
+
+    render([...initialKeys, '$newer-1'], () => {
+      scrollElement.scrollTop = readerTop;
+    });
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(scrollElement.scrollTop).toBe(readerTop);
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+  });
+
+  it('catches up after a bare press when hydration removes the older boundary and extends the tail', async () => {
+    const { scrollElement, initialKeys, render } = await openWithOlderBoundary();
 
     const message = appendMeasuredRow(scrollElement, initialKeys.length, ROW_HEIGHT);
     message.dataset.messageId = initialKeys.at(-1)!;
