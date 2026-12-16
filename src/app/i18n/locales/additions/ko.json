@@ -591,6 +591,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "작업 공간 테마",
+        "conversations": "대화",
+        "applyThemeToConversations": "대화에 테마 적용",
+        "applyThemeDescription": "대화를 포함한 앱 전체에 작업 공간의 색상 조합을 사용합니다.",
+        "conversationAppearance": "대화 모양"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "개인 팩",
@@ -1995,6 +2002,7 @@
         "profileChanges_other": "프로필 변경 {{count}}건"
       },
       "questionCard": {
+        "recommended": "추천",
         "title": "질문",
         "waiting": "내 답변 대기 중",
         "answered": "답변함",
@@ -2194,8 +2202,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> 님이 주제를 삭제했습니다"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "긴 메시지 모두 펼치기",
-        "collapseAllLong": "긴 메시지 모두 접기",
         "showFullMessage": "전체 메시지 보기"
       },
       "compactRoomEmptyState": {
@@ -2536,6 +2542,33 @@
         "copied": "요청을 복사했습니다. 초안에 붙여 넣으세요."
       }
     },
+    "personalCodex": {
+      "title": "내 Codex 계정",
+      "organizationUsage": "조직 사용량",
+      "description": "각 연결에 태그된 최근 7일간의 MindRoom 활동입니다. API 요금 기준 추정치는 청구서가 아닙니다. 할당량은 Codex 사용 시 갱신되며 다른 앱의 사용량을 포함할 수 있습니다.",
+      "server": "서버",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "내 Codex 계정 새로 고침",
+      "loading": "Codex 계정을 확인하는 중…",
+      "pending": "활동 보고서를 준비 중입니다. 할당량이 먼저 표시될 수 있습니다. 다시 새로 고칠 수 있습니다.",
+      "unavailable": "이 서버에서 개인 보고서를 볼 수 없습니다.",
+      "empty": "보고된 개인 Codex 연결이 없습니다.",
+      "defaultConnection": "기본 연결",
+      "notReported": "보고되지 않음",
+      "apiEstimate": "API 요금 추정치: {{cost}}",
+      "partial": "일부 데이터",
+      "asOf": "{{time}} UTC 기준 활동",
+      "observed": "할당량 확인: {{time}} UTC",
+      "expired": "할당량 기간이 만료되었습니다. 새 측정값을 기다리는 중입니다.",
+      "details": "활동 및 할당량 세부 정보",
+      "daily": "일별 활동(UTC)",
+      "history": "할당량 측정 기록(UTC)",
+      "primary": "기본 할당량 기간",
+      "secondary": "보조 할당량 기간",
+      "used": "{{percent}} 사용",
+      "pace": "최근 속도라면 초기화 시점까지 약 {{percent}}를 사용할 수 있습니다.",
+      "paceExhausted": "최근 속도라면 초기화 전에 할당량을 모두 사용할 수 있습니다."
+    },
     "usage": {
       "title": "사용량 및 한도",
       "navLowQuota": "사용량 (한도 부족)",
@@ -2850,6 +2883,7 @@
       "nextThread": "다음 스레드 선택",
       "openThread": "스레드 목록으로 이동한 다음 선택한 스레드 열기",
       "openThreadBeside": "선택한 스레드를 두 번째 열에서 열기",
+      "answerRecommendedQuestion": "추천 답변 선택",
       "leaveThread": "열린 스레드에서 나간 다음 스레드 목록에서 나가기",
       "resolveThread": "열린 스레드 또는 선택한 스레드 해결 또는 다시 열기",
       "undoResolve": "스레드 해결 실행 취소",

@@ -15,6 +15,7 @@ import {
   TrappedModelPickerPanel,
 } from './ModelPicker';
 import contractFixture from '../usage/__fixtures__/providerUsageContract.json';
+import { PersonalCodexUsageAvailable } from '../usage/personalCodexUsageAvailable';
 import {
   snapshotForRuntime,
   type ProviderUsageRuntime,
@@ -2138,6 +2139,26 @@ describe('ModelPicker inline provider usage', () => {
       search: '?tab=one',
       hash: '#reply',
     });
+  });
+
+  it('links to Usage for personal Codex support without showing inline quotas', async () => {
+    act(() =>
+      root.render(
+        <MemoryRouter initialEntries={['/home/']}>
+          <LocationObserver />
+          <PersonalCodexUsageAvailable value>
+            <ModelPicker state={createState()} />
+          </PersonalCodexUsageAvailable>
+        </MemoryRouter>
+      )
+    );
+    await click(container.querySelector('button[aria-label="Choose model"]')!);
+
+    expect(container.querySelector('[data-inline-quota]')).toBeNull();
+    const footer = screen.getByRole('button', { name: /All usage & limits/ });
+    await click(footer);
+    expect(currentPathname).toBe('/usage/');
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('renders without throwing outside a Router and omits the usage footer link', async () => {

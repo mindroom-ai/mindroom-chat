@@ -605,6 +605,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Çalışma alanı teması",
+        "conversations": "Sohbetler",
+        "applyThemeToConversations": "Temayı sohbetlere uygula",
+        "applyThemeDescription": "Sohbetler dâhil uygulamanın tamamında çalışma alanının renklerini kullan.",
+        "conversationAppearance": "Sohbet görünümü"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Kişisel paket",
@@ -2043,6 +2050,7 @@
         "profileChanges_other": "{{count}} profil değişikliği"
       },
       "questionCard": {
+        "recommended": "Önerilen",
         "title": "Soru",
         "waiting": "Sizi bekliyor",
         "answered": "Yanıtlandı",
@@ -2248,8 +2256,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> konuyu kaldırdı"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Tüm uzun mesajları genişlet",
-        "collapseAllLong": "Tüm uzun mesajları daralt",
         "showFullMessage": "Mesajın tamamını göster"
       },
       "compactRoomEmptyState": {
@@ -2627,6 +2633,33 @@
         "copied": "İstek kopyalandı. Taslağına yapıştır."
       }
     },
+    "personalCodex": {
+      "title": "Codex hesaplarım",
+      "organizationUsage": "Kuruluş kullanımı",
+      "description": "Son yedi günde her bağlantıyla ilişkilendirilmiş MindRoom etkinliği. API fiyatı tahminleri fatura değildir. Kota ölçümleri Codex kullanıldıkça güncellenir ve diğer uygulamaları içerebilir.",
+      "server": "Sunucu",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Codex hesaplarımı yenile",
+      "loading": "Codex hesapların kontrol ediliyor…",
+      "pending": "Etkinlik raporu hâlâ hazırlanıyor. Kota önce görünebilir. Tekrar yenileyebilirsin.",
+      "unavailable": "Kişisel rapor bu sunucuda kullanılamıyor.",
+      "empty": "Kişisel Codex bağlantısı bildirilmedi.",
+      "defaultConnection": "Varsayılan bağlantı",
+      "notReported": "Bildirilmedi",
+      "apiEstimate": "API tahmini: {{cost}}",
+      "partial": "Kısmi veri",
+      "asOf": "{{time}} UTC itibarıyla etkinlik",
+      "observed": "Kota ölçümü: {{time}} UTC",
+      "expired": "Bir kota dönemi sona erdi. Yeni ölçüm bekleniyor.",
+      "details": "Etkinlik ve kota ayrıntıları",
+      "daily": "Günlük etkinlik (UTC)",
+      "history": "Kota ölçümleri (UTC)",
+      "primary": "Birincil dönem",
+      "secondary": "İkincil dönem",
+      "used": "{{percent}} kullanıldı",
+      "pace": "Son hızla devam ederse sıfırlamaya kadar yaklaşık {{percent}} kullanılabilir.",
+      "paceExhausted": "Son hızla devam ederse kota sıfırlamadan önce tükenebilir."
+    },
     "usage": {
       "title": "Kullanım ve Sınırlar",
       "navLowQuota": "Kullanım (düşük kota)",
@@ -2945,6 +2978,7 @@
       "nextThread": "Sonraki konuyu seç",
       "openThread": "Konulara git, ardından seçili konuyu aç",
       "openThreadBeside": "Seçili konuyu ikinci bir sütunda aç",
+      "answerRecommendedQuestion": "Önerilen yanıtı seç",
       "leaveThread": "Açık konudan, ardından konulardan çık",
       "resolveThread": "Açık veya seçili konuyu çözüldü işaretle veya yeniden aç",
       "undoResolve": "Konuyu çözüldü olarak işaretlemeyi geri al",

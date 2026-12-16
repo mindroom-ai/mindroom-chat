@@ -107,13 +107,32 @@ config:
 
 ### Theme
 
-`defaultTheme` names the theme shown on signed-out pages and to anyone who hasn't picked a theme, regardless of the system's light or dark preference. Choose one of these names:
+`defaultTheme` names the palette shown on signed-out pages and in the signed-in workspace frame before anyone picks a theme, regardless of the system's light or dark preference. Choose one of these names:
 
 - Light: `light`, `silver`, `sakura`, `matcha`, `catppuccinLatte`, `gruvboxLight`, `solarizedLight`.
 - Dark: `dark`, `midnight`, `butter`, `green`, `orange`, `black`, `ocean`, `wine`, `synthwave`, `catppuccinMocha`, `dracula`, `gruvboxDark`, `nord`, `rosePine`, `solarizedDark`, `tokyoNight`.
 - `custom`, if `customTheme` supplies at least one valid color or font override.
 
 People keep their own valid picks. The deployment default fills an unpicked fixed theme or the unpicked system theme of its own kind. Turning System Theme on keeps it as that kind's pick. With no valid default or personal picks, System Theme uses Light and Dark. Turning it off without a fixed pick uses Light. The first screens use the configuration cached from the last start; on a browser's first start, the theme changes after `config.json` loads.
+
+Conversations start with neutral surfaces that follow the system and retain an accessible workspace accent. In **Settings > Appearance**, choose **Conversation appearance** (System, Light, or Dark), or turn on **Apply theme to conversations** to use the workspace palette throughout the app. Both choices are local to this device. Upgrades keep full theming on devices that already had theme picks or had turned off System Theme. A selected Custom theme's fonts still apply throughout.
+
+Two optional `config.json` keys control what signed-in conversations use before the device makes its own choices:
+
+- `defaultApplyThemeToConversations` (`true` or `false`, default `false`): whether to use the workspace palette throughout the app.
+- `defaultConversationAppearance` (`"system"`, `"light"`, or `"dark"`, default `"system"`): the neutral reading appearance when the workspace palette is not applied to conversations.
+
+The two defaults are independent. A device's explicit choice, including `false` or `"system"`, overrides only its matching default. Missing or invalid config values use the built-in defaults. Neither key changes signed-out branding.
+
+For example, use a Green workspace with neutral dark reading on devices that have not chosen their own appearance:
+
+```json
+{
+  "defaultTheme": "green",
+  "defaultApplyThemeToConversations": false,
+  "defaultConversationAppearance": "dark"
+}
+```
 
 A valid `customTheme` appears as **Custom** in Settings > Appearance and in the command palette, even if it isn't the default. Set `label` to non-empty text without control characters or line breaks to give it a different display name. The configuration and saved theme ID do not change.
 

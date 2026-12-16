@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { color } from 'folds';
+import type { ConversationAppearance } from '../lib/conversationAppearance';
 
 // After a failed refresh, a mounted loader can supply its in-place retry instead of the sentinel.
 export type ClientConfigAuthority = ClientConfig | 'pending' | 'unavailable' | (() => void);
@@ -191,12 +192,16 @@ export type ClientConfig = {
   auth?: AuthConfig;
   branding?: BrandingConfig;
   /**
-   * The theme people see until they pick one in Settings, Appearance, and on the signed-out pages:
+   * The workspace theme before people pick one, and the theme of signed-out pages:
    * a built-in name such as `green`, or `custom` when `customTheme` is valid. Any other value
    * keeps the light or dark theme the system preference picks.
    */
   defaultTheme?: string;
   customTheme?: CustomThemeConfig;
+  /** Whether signed-in conversations use the workspace theme when the device has no choice. */
+  defaultApplyThemeToConversations?: boolean;
+  /** The default neutral reading appearance, independent of the workspace theme. */
+  defaultConversationAppearance?: ConversationAppearance;
 
   hashRouter?: HashRouterConfig;
   featuredCommunities?: FeaturedCommunitiesConfig;

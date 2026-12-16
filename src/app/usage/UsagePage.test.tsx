@@ -106,13 +106,17 @@ const makeUsageState = (patch: Partial<UseProviderUsageResult> = {}): UseProvide
 let container: HTMLDivElement;
 let root: Root;
 
-const renderPage = (usage: UseProviderUsageResult, screenSize = ScreenSize.Desktop) => {
+const renderPage = (
+  usage: UseProviderUsageResult,
+  screenSize = ScreenSize.Desktop,
+  personal?: React.ReactNode
+) => {
   mocks.usage = usage;
   act(() => {
     root.render(
       <ScreenSizeProvider value={screenSize}>
         <MemoryRouter initialEntries={['/usage/']}>
-          <UsagePage />
+          <UsagePage renderPersonal={() => personal} />
         </MemoryRouter>
       </ScreenSizeProvider>
     );
@@ -164,6 +168,16 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
       pathname: '/manage-connections/',
       search: '?view=models',
     });
+  });
+
+  it('shows personal usage without requiring an admin snapshot', () => {
+    renderPage(
+      makeUsageState({ snapshot: undefined }),
+      ScreenSize.Mobile,
+      <h2>My Codex accounts</h2>
+    );
+    expect(screen.getByRole('heading', { name: 'My Codex accounts' })).toBeTruthy();
+    expect(screen.queryByTestId('usage-unavailable')).toBeNull();
   });
 
   it('renders unified KPIs, token & cache mix, subscription quotas with pace badges & model chips, and omits empty PAYG quota cards', () => {

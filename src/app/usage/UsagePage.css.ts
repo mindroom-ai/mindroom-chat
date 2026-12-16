@@ -600,3 +600,38 @@ export const CenterState = style({
   paddingInline: config.space.S400,
   textAlign: 'center',
 });
+
+export const PersonalStack = style({
+  display: 'grid',
+  gap: config.space.S200,
+  minInlineSize: 0,
+  overflowWrap: 'anywhere',
+});
+export const PersonalAmounts = style({
+  display: 'grid',
+  gap: config.space.S100,
+  fontSize: config.fontSize.T200,
+  fontVariantNumeric: 'tabular-nums',
+});
+export const PersonalDisclosure = style({
+  paddingBlock: config.space.S200,
+  cursor: 'pointer',
+  fontSize: config.fontSize.T300,
+  fontWeight: config.fontWeight.W500,
+  selectors: { '&:focus-visible': insetFocusRing },
+});
+export const PersonalList = style({ listStyle: 'none', padding: 0, margin: 0 });
+export const PersonalLine = style({
+  ...rowBetween,
+  paddingBlock: config.space.S100,
+  borderBlockEnd: border,
+  fontSize: config.fontSize.T200,
+});
+
+export const PersonalServer = style([
+  PillBadge,
+  { whiteSpace: 'normal', overflowWrap: 'anywhere', maxInlineSize: '100%' },
+]);
+
+export const PersonalGrid = style([CardGrid, { alignItems: 'start' }]);
+export const PersonalDetails = style([PersonalStack, { gap: config.space.S400 }]);

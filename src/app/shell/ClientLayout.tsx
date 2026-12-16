@@ -22,6 +22,7 @@ import { clientStartupMarks } from '../lib/startupTimeline';
 import { phoneLayerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { PHONE_PAGE, PHONE_STAGE } from '../navigation/phonePageSlide';
 import { NoticeSlot } from '../ui/noticeSlots';
+import { PageSurface } from '../ui/page/floatingCards.css';
 import * as css from './ClientLayout.css';
 
 type ClientFrameProps = {
@@ -133,7 +134,12 @@ export function ClientLayout({
 
   // The outgoing route must not mount any of the next account's page or visit observers.
   if (restoringSession) return null;
-  const page = waitingForAlias && sessionId ? null : children;
+  // Reserve a reading surface while the routed page cannot mount, without painting the gutters.
+  const page = waitingForAlias && sessionId ? (
+    <Box className={PageSurface} grow="Yes" aria-hidden />
+  ) : (
+    children
+  );
 
   return (
     <Chrome>

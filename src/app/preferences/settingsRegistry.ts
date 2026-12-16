@@ -37,6 +37,7 @@ export type SettingsContext = {
   /** The signed-in user administers the homeserver. */
   serverAdmin: boolean;
   useSystemTheme: boolean;
+  applyThemeToConversations?: boolean;
   developerTools: boolean;
   /** The deployment names an error collector (`errorReporting.dsn` in config.json). */
   errorReporting: boolean;
@@ -474,7 +475,7 @@ export const SETTINGS = [
   {
     id: 'systemTheme',
     page: 'appearance',
-    group: 'settings.general.appearance.theme',
+    group: 'featureUi.settings.appearance.workspaceTheme',
     labelKey: 'settings.general.appearance.systemTheme',
     descriptionKey: 'settings.general.appearance.systemThemeDescription',
     keywordsKey: `${KEYWORDS}.theme`,
@@ -483,7 +484,7 @@ export const SETTINGS = [
   {
     id: 'theme',
     page: 'appearance',
-    group: 'settings.general.appearance.theme',
+    group: 'featureUi.settings.appearance.workspaceTheme',
     labelKey: 'settings.general.appearance.theme',
     descriptionKey: 'settings.general.appearance.themeDescription',
     keywordsKey: `${KEYWORDS}.theme`,
@@ -493,7 +494,7 @@ export const SETTINGS = [
   {
     id: 'lightTheme',
     page: 'appearance',
-    group: 'settings.general.appearance.theme',
+    group: 'featureUi.settings.appearance.workspaceTheme',
     labelKey: 'settings.general.appearance.lightTheme',
     keywordsKey: `${KEYWORDS}.theme`,
     scope: 'device',
@@ -502,11 +503,29 @@ export const SETTINGS = [
   {
     id: 'darkTheme',
     page: 'appearance',
-    group: 'settings.general.appearance.theme',
+    group: 'featureUi.settings.appearance.workspaceTheme',
     labelKey: 'settings.general.appearance.darkTheme',
     keywordsKey: `${KEYWORDS}.theme`,
     scope: 'device',
     hidden: (context) => !context.useSystemTheme,
+  },
+  {
+    id: 'applyThemeToConversations',
+    page: 'appearance',
+    group: 'featureUi.settings.appearance.conversations',
+    labelKey: 'featureUi.settings.appearance.applyThemeToConversations',
+    descriptionKey: 'featureUi.settings.appearance.applyThemeDescription',
+    keywordsKey: `${KEYWORDS}.theme`,
+    scope: 'device',
+  },
+  {
+    id: 'conversationAppearance',
+    page: 'appearance',
+    group: 'featureUi.settings.appearance.conversations',
+    labelKey: 'featureUi.settings.appearance.conversationAppearance',
+    keywordsKey: `${KEYWORDS}.theme`,
+    scope: 'device',
+    hidden: (context) => context.applyThemeToConversations === true,
   },
   {
     id: 'pageZoom',

@@ -86,7 +86,7 @@ export type ProviderUsageSnapshot = {
 
 const MAX_BYTES = 65536;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const isValidIsoDay = (v: unknown): v is string => {
+export const isValidIsoDay = (v: unknown): v is string => {
   if (typeof v !== 'string' || !ISO_DAY.test(v)) return false;
   const year = Number(v.slice(0, 4));
   const month = Number(v.slice(5, 7));
@@ -173,7 +173,7 @@ const parseOptList = <T>(
   return items;
 };
 
-const parseWindow = (raw: unknown): ProviderUsageWindow | undefined => {
+export const parseUsageWindow = (raw: unknown): ProviderUsageWindow | undefined => {
   if (
     !isRec(raw) ||
     !str(raw.id) ||
@@ -237,7 +237,7 @@ const parseAccount = (raw: unknown): ProviderAccountUsage | undefined => {
   const windows: ProviderUsageWindow[] = [];
   const winIds = new Set<string>();
   for (const item of raw.windows) {
-    const w = parseWindow(item);
+    const w = parseUsageWindow(item);
     if (!w || winIds.has(w.id)) return undefined;
     winIds.add(w.id);
     windows.push(w);

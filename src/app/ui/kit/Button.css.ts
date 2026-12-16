@@ -2,7 +2,7 @@ import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
-import { BUILTIN_DARK_THEMES, DARK_THEMES } from '../../preferences/themeNames';
+import { BUILTIN_DARK_THEMES, inDarkTheme } from '../../preferences/themeNames';
 import { touchTarget } from '../styles/touchTarget';
 import { ControlFocus } from './Fields.css';
 
@@ -100,7 +100,7 @@ export const Button = recipe({
           [neutralShadow]: 'inset 0 1px 0 rgb(255 255 255 / 45%), 0 1px 2px rgb(0 0 0 / 4%)',
         },
         selectors: {
-          [`${DARK_THEMES} &`]: {
+          [inDarkTheme('&')]: {
             vars: {
               [neutralShadow]: 'inset 0 1px 0 rgb(255 255 255 / 8%), 0 1px 2px rgb(0 0 0 / 22%)',
             },
@@ -127,7 +127,7 @@ export const Button = recipe({
         boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 22%), 0 1px 3px rgb(0 0 0 / 16%)',
         selectors: {
           // Built-in accents have a consistent, near-black foreground.
-          [`${BUILTIN_DARK_THEMES} &`]: { color: '#101018' },
+          [inDarkTheme('&', BUILTIN_DARK_THEMES)]: { color: '#101018' },
           [hover]: { backgroundColor: color.Primary.MainHover },
           [active]: { backgroundColor: color.Primary.MainActive },
         },
@@ -162,9 +162,9 @@ export const Button = recipe({
         selectors: {
           [hover]: { backgroundColor: color.Critical.MainHover },
           [active]: { backgroundColor: color.Critical.MainActive },
-          [`${BUILTIN_DARK_THEMES} &`]: { backgroundColor: '#A0273F', color: '#FFFFFF' },
-          [`${BUILTIN_DARK_THEMES} ${hover}`]: { backgroundColor: '#B12E49' },
-          [`${BUILTIN_DARK_THEMES} ${active}`]: { backgroundColor: '#871B33' },
+          [inDarkTheme('&', BUILTIN_DARK_THEMES)]: { backgroundColor: '#A0273F', color: '#FFFFFF' },
+          [inDarkTheme(hover, BUILTIN_DARK_THEMES)]: { backgroundColor: '#B12E49' },
+          [inDarkTheme(active, BUILTIN_DARK_THEMES)]: { backgroundColor: '#871B33' },
         },
       },
     },

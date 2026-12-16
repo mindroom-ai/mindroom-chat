@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { matchPath, matchRoutes, useLocation } from 'react-router-dom';
 import { PLUGIN_PAGE_PATH } from '../routes/paths';
 import { Page, PageHero, PageHeroSection, PageMain } from '../ui/page/Page';
+import { ContainerColor } from '../ui/styles/ContainerColor.css';
 import { isPluginEnabled, usePluginClientConfig } from './pluginConfig';
 import type { PluginPage, PluginPageProps } from './pluginPages';
 import { registeredPlugins } from './registry';
@@ -36,7 +37,8 @@ export function PluginPageRoute() {
   const { t } = useTranslation();
   const found = usePluginPage();
   return (
-    <PageMain>
+    // Plugins may render unstyled content directly, without the app's opaque Page surface.
+    <PageMain className={found && ContainerColor({ variant: 'Background' })}>
       {found ? (
         <found.page.Component params={found.params} />
       ) : (

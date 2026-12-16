@@ -619,6 +619,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema del espacio de trabajo",
+        "conversations": "Conversaciones",
+        "applyThemeToConversations": "Aplicar el tema a las conversaciones",
+        "applyThemeDescription": "Usa los colores del espacio de trabajo en toda la aplicación, incluidas las conversaciones.",
+        "conversationAppearance": "Aspecto de las conversaciones"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Paquete personal",
@@ -2091,6 +2098,7 @@
         "profileChanges_other": "{{count}} cambios de perfil"
       },
       "questionCard": {
+        "recommended": "Recomendada",
         "title": "Pregunta",
         "waiting": "Te espera",
         "answered": "Respondido",
@@ -2302,8 +2310,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> quitó el tema"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Expandir todos los mensajes largos",
-        "collapseAllLong": "Contraer todos los mensajes largos",
         "showFullMessage": "Mostrar mensaje completo"
       },
       "compactRoomEmptyState": {
@@ -2718,6 +2724,33 @@
         "copied": "Solicitud copiada. Pégala en tu borrador."
       }
     },
+    "personalCodex": {
+      "title": "Mis cuentas de Codex",
+      "organizationUsage": "Uso de la organización",
+      "description": "Actividad de MindRoom etiquetada para cada conexión durante los últimos siete días. Las estimaciones a precios de API no son facturas. Las lecturas de cuota se actualizan con el uso de Codex y pueden incluir otras aplicaciones.",
+      "server": "Servidor",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Actualizar mis cuentas de Codex",
+      "loading": "Comprobando tus cuentas de Codex…",
+      "pending": "El informe de actividad aún se está preparando. La cuota puede aparecer antes. Puedes actualizar de nuevo.",
+      "unavailable": "El informe personal no está disponible en este servidor.",
+      "empty": "No se han notificado conexiones personales de Codex.",
+      "defaultConnection": "Conexión predeterminada",
+      "notReported": "Sin datos",
+      "apiEstimate": "Estimación de API: {{cost}}",
+      "partial": "Datos parciales",
+      "asOf": "Actividad al {{time}} UTC",
+      "observed": "Cuota observada el {{time}} UTC",
+      "expired": "Ha vencido un período de cuota. A la espera de una nueva lectura.",
+      "details": "Detalles de actividad y cuota",
+      "daily": "Actividad diaria (UTC)",
+      "history": "Lecturas de cuota (UTC)",
+      "primary": "Período principal",
+      "secondary": "Período secundario",
+      "used": "{{percent}} usado",
+      "pace": "Al ritmo reciente, se podría usar un {{percent}} hasta el restablecimiento.",
+      "paceExhausted": "Al ritmo reciente, la cuota podría agotarse antes del restablecimiento."
+    },
     "usage": {
       "title": "Uso y límites",
       "navLowQuota": "Uso (cuota baja)",
@@ -3040,6 +3073,7 @@
       "nextThread": "Enfocar el hilo siguiente",
       "openThread": "Ir a los hilos y luego abrir el enfocado",
       "openThreadBeside": "Abrir el hilo enfocado en una segunda columna",
+      "answerRecommendedQuestion": "Elegir la respuesta recomendada",
       "leaveThread": "Salir del hilo abierto y luego de los hilos",
       "resolveThread": "Resolver o reabrir el hilo abierto o enfocado",
       "undoResolve": "Deshacer la resolución del hilo",

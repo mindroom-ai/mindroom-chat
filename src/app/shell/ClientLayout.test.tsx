@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { Provider, createStore } from 'jotai';
 import { act as domAct, render } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
@@ -11,13 +10,15 @@ import { getActiveSession, putSession, updateSessionLastPath } from '../matrix/s
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneNavDrawerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { clientStartupMarks } from '../lib/startupTimeline';
+import { DarkTheme, LightTheme } from '../theme/useTheme';
+import { applyThemeToDom } from '../theme/themeBootstrap';
+import { FloatingShell, PageSurface } from '../ui/page/floatingCards.css';
 
-const client = {};
+const client = {
+  getRooms: () => [],
+  getRoomIdForAlias: vi.fn<(alias: string) => Promise<{ room_id: string }>>(),
+};
 
-vi.mock('folds', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('folds')>()),
-  Box: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-}));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 // The notice places are tested in ui/noticeSlots.test.tsx; here, where the layout puts them.
 vi.mock('../ui/noticeSlots', () => ({
@@ -48,7 +49,14 @@ const visit = async (path: string) => {
   });
 };
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  document.documentElement.className = '';
+  document.documentElement.style.cssText = '';
+  delete document.documentElement.dataset.themeKind;
+  document.body.className = '';
+  document.body.style.cssText = '';
+});
 
 describe('ClientLayout', () => {
   it('marks the signed-in shell commit, then the next frame, with the active client', async () => {
@@ -79,6 +87,47 @@ describe('ClientLayout', () => {
     });
     await visit(ROOM_PATH);
     expect(getActiveSession()?.lastKnownPath).toBe(ROOM_PATH);
+  });
+
+  it('keeps the reading card in a light workspace while a room alias resolves', async () => {
+    putSession({
+      baseUrl: 'https://matrix.example.org',
+      userId: '@alice:example.org',
+      deviceId: 'DEVICE',
+      accessToken: 'fake',
+    });
+    applyThemeToDom({ ...DarkTheme, workspace: LightTheme });
+    let resolveAlias!: (result: { room_id: string }) => void;
+    client.getRoomIdForAlias.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveAlias = resolve;
+      })
+    );
+
+    const { container, getByRole, queryByText } = render(
+      <MemoryRouter initialEntries={['/home/%23remote%3Aexample.org']}>
+        <ClientLayout className={FloatingShell} nav={<nav />}>
+          <main>Conversation</main>
+        </ClientLayout>
+      </MemoryRouter>
+    );
+    expect(client.getRoomIdForAlias).toHaveBeenCalledWith('#remote:example.org');
+    expect(document.body.classList.contains(DarkTheme.id)).toBe(true);
+    expect(document.documentElement.style.getPropertyValue('--app-frame-bg-color')).toBe(
+      LightTheme.pageColor
+    );
+    const rail = getByRole('navigation');
+    // PageSurface gets the reading fill and the card's gutters inside FloatingShell.
+    const placeholder = container.querySelector(`.${FloatingShell} .${PageSurface}`);
+    expect(placeholder?.getAttribute('aria-hidden')).toBe('true');
+    expect(queryByText('Conversation')).toBeNull();
+
+    await domAct(async () => {
+      resolveAlias({ room_id: '!remote:example.org' });
+    });
+    expect(placeholder?.isConnected).toBe(false);
+    expect(getByRole('main').textContent).toBe('Conversation');
+    expect(getByRole('navigation')).toBe(rail);
   });
 
   it('keeps the route of a session that became active without a navigation', async () => {

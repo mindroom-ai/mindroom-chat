@@ -60,7 +60,7 @@ vi.mock('../../plugins/pluginEntries', () => ({
 }));
 vi.mock('../rail/useOpenExplore', () => ({ useOpenExplore: () => state.openExplore }));
 vi.mock('../rail/CanvasesTab', () => ({ useHasCanvases: () => state.hasCanvases }));
-vi.mock('../rail/UsageTab', () => ({ useHasProviderUsage: () => state.hasUsage }));
+vi.mock('../rail/UsageTab', () => ({ useHasUsage: () => state.hasUsage }));
 vi.mock('../../navigation/useCreateSpaceModal', () => ({
   useOpenCreateSpaceModal: () => state.openCreateSpace,
 }));

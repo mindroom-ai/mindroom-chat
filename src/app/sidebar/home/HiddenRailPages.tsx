@@ -26,7 +26,7 @@ import { pluginRoutePath } from '../../plugins/pluginPages';
 import { type RegisteredRailTab, usePluginRailTabs } from '../../plugins/railTabs';
 import { registeredPlugins } from '../../plugins/registry';
 import { useHasCanvases } from '../rail/CanvasesTab';
-import { useHasProviderUsage } from '../rail/UsageTab';
+import { useHasUsage } from '../rail/UsageTab';
 import { useOpenExplore } from '../rail/useOpenExplore';
 import { HiddenPageRow } from './HiddenRailPages.css';
 
@@ -94,7 +94,7 @@ export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps
   const openExplore = useOpenExplore();
   const openCreateSpace = useOpenCreateSpaceModal();
   const hasCanvases = useHasCanvases();
-  const hasUsage = useHasProviderUsage();
+  const hasUsage = useHasUsage();
   const hidden = (button: RailButton) => offered[button] && !shown[button];
   const direct = hidden('direct');
   const threads = hidden('threads');

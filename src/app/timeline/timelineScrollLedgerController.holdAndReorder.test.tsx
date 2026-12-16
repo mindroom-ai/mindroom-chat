@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EXPAND_ALL_LINE_ESTIMATE_PX, ROOM_INTRO_KEY } from './roomTimelineRows';
+import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
@@ -413,31 +413,25 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(getTileTop('$ev-13')! - scrollElement.scrollTop).toBe(0);
   });
 
-  for (const [label, toggleHeightPx] of [
-    ['desktop (22px)', EXPAND_ALL_LINE_ESTIMATE_PX],
-    ['touch coarse-pointer (48px)', 48],
-  ] as const) {
-    it(`keeps a visible row in place when item 0 grows with roomIntro on ${label}`, async () => {
-      const keys = [ROOM_INTRO_KEY, ...Array.from({ length: 40 }, (_, i) => `$ev-${i}`)];
-      const { scrollElement, fireRowBatch, getTileTop, render } = await mountRoom({
-        initialKeys: keys,
-        initialScrollTop: 800,
-        initialCanLoadOlder: true,
-      });
-      const leadingTile = scrollElement.querySelector('[data-index="0"]')!;
-      expect(leadingTile).not.toBeNull();
-      // Initial item 0 mounts as [+all] alone at the platform's line height (22px desktop, 48px touch).
-      fireRowBatch([{ target: leadingTile, height: toggleHeightPx }]);
-      render();
-      const rowYBefore = getTileTop('$ev-8')! - scrollElement.scrollTop;
-
-      // Room intro mounts inside the same stable item 0 (+160px above the viewport).
-      render(keys, { canLoadOlder: false });
-      fireRowBatch([{ target: leadingTile, height: 160 + toggleHeightPx }]);
-      render();
-      expect(getTileTop('$ev-8')! - scrollElement.scrollTop).toBeCloseTo(rowYBefore, 0);
+  it('keeps a visible row in place when the room intro joins a leading pin', async () => {
+    const keys = [ROOM_INTRO_KEY, ...Array.from({ length: 40 }, (_, i) => `$ev-${i}`)];
+    const { scrollElement, fireRowBatch, getTileTop, render } = await mountRoom({
+      initialKeys: keys,
+      initialScrollTop: 800,
+      initialCanLoadOlder: true,
     });
-  }
+    const leadingTile = scrollElement.querySelector('[data-index="0"]')!;
+    expect(leadingTile).not.toBeNull();
+    // A pin can own the leading tile while earlier history is still loading.
+    fireRowBatch([{ target: leadingTile, height: 48 }]);
+    render();
+    const rowYBefore = getTileTop('$ev-8')! - scrollElement.scrollTop;
+    // Room intro mounts inside the same stable item 0 (+160px above the viewport).
+    render(keys, { canLoadOlder: false });
+    fireRowBatch([{ target: leadingTile, height: 160 + 48 }]);
+    render();
+    expect(getTileTop('$ev-8')! - scrollElement.scrollTop).toBeCloseTo(rowYBefore, 0);
+  });
 
   it('shows the first reply when scrolling up to the start of an open fully-loaded thread', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

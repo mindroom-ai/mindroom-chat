@@ -35,6 +35,7 @@ import {
   hasOwnTerminalStreamMetadata,
   STREAM_STATUS_KEY,
 } from './protocol/aiRun';
+import { INTERACTIVE_QUESTION_KEY } from './protocol/metadata';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
 import { isRecord } from '../lib/isRecord';
 import { mxcUrlToHttp } from './mediaUrl';
@@ -451,6 +452,12 @@ const getBorrowableMetadata = (
   const borrowable: Record<string, unknown> = {};
   copyResolvedEditMetadata(borrowable, contents);
   delete borrowable[COMPACTIONS_CONTENT_KEY];
+  // A revision may keep the older question and its choices, but not its suggested action.
+  const question = borrowable[INTERACTIVE_QUESTION_KEY];
+  if (isRecord(question) && Object.hasOwn(question, 'recommended_key')) {
+    const { recommended_key: _recommendation, ...fallback } = question;
+    borrowable[INTERACTIVE_QUESTION_KEY] = fallback;
+  }
   return borrowable;
 };
 

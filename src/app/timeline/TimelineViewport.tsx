@@ -727,6 +727,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
       {p.unreadActions}
       <Scroll
         ref={scroll.attachScroll}
+        data-message-scrollport={!find?.open ? '' : undefined}
         onPointerMoveCapture={({ pointerType, clientX: x, clientY: y }) => {
           mousePoint.current = pointerType === 'mouse' ? { x, y } : null;
         }}

@@ -591,6 +591,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema ruang kerja",
+        "conversations": "Percakapan",
+        "applyThemeToConversations": "Terapkan tema pada percakapan",
+        "applyThemeDescription": "Gunakan palet ruang kerja di seluruh aplikasi, termasuk percakapan.",
+        "conversationAppearance": "Tampilan percakapan"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Paket pribadi",
@@ -1995,6 +2002,7 @@
         "profileChanges_other": "{{count}} perubahan profil"
       },
       "questionCard": {
+        "recommended": "Disarankan",
         "title": "Pertanyaan",
         "waiting": "Menunggu Anda",
         "answered": "Dijawab",
@@ -2194,8 +2202,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> menghapus topik"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Bentangkan semua pesan panjang",
-        "collapseAllLong": "Ciutkan semua pesan panjang",
         "showFullMessage": "Tampilkan pesan lengkap"
       },
       "compactRoomEmptyState": {
@@ -2536,6 +2542,33 @@
         "copied": "Permintaan disalin. Tempelkan ke draf Anda."
       }
     },
+    "personalCodex": {
+      "title": "Akun Codex saya",
+      "organizationUsage": "Penggunaan organisasi",
+      "description": "Aktivitas MindRoom yang ditandai untuk setiap koneksi selama tujuh hari terakhir. Perkiraan berdasarkan harga API bukan tagihan. Pembacaan kuota diperbarui saat Codex digunakan dan dapat mencakup aplikasi lain.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Muat ulang akun Codex saya",
+      "loading": "Memeriksa akun Codex Anda…",
+      "pending": "Laporan aktivitas masih disiapkan. Kuota mungkin muncul lebih dulu. Anda dapat memuat ulang lagi.",
+      "unavailable": "Laporan pribadi tidak tersedia di server ini.",
+      "empty": "Tidak ada koneksi Codex pribadi yang dilaporkan.",
+      "defaultConnection": "Koneksi bawaan",
+      "notReported": "Tidak dilaporkan",
+      "apiEstimate": "Perkiraan API: {{cost}}",
+      "partial": "Data sebagian",
+      "asOf": "Aktivitas per {{time}} UTC",
+      "observed": "Kuota tercatat pada {{time}} UTC",
+      "expired": "Periode kuota telah berakhir. Menunggu pembacaan baru.",
+      "details": "Rincian aktivitas dan kuota",
+      "daily": "Aktivitas harian (UTC)",
+      "history": "Pembacaan kuota (UTC)",
+      "primary": "Periode utama",
+      "secondary": "Periode sekunder",
+      "used": "{{percent}} terpakai",
+      "pace": "Dengan laju terkini, sekitar {{percent}} dapat terpakai sebelum pengaturan ulang.",
+      "paceExhausted": "Dengan laju terkini, kuota dapat habis sebelum pengaturan ulang."
+    },
     "usage": {
       "title": "Penggunaan & Batas",
       "navLowQuota": "Penggunaan (kuota rendah)",
@@ -2850,6 +2883,7 @@
       "nextThread": "Fokus ke utas berikutnya",
       "openThread": "Ke daftar utas, lalu buka utas yang difokuskan",
       "openThreadBeside": "Buka utas yang difokuskan di kolom kedua",
+      "answerRecommendedQuestion": "Pilih jawaban yang disarankan",
       "leaveThread": "Keluar dari utas yang terbuka, lalu dari daftar utas",
       "resolveThread": "Selesaikan atau buka kembali utas yang terbuka atau difokuskan",
       "undoResolve": "Urungkan penyelesaian utas",

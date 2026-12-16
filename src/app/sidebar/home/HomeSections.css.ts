@@ -1,6 +1,6 @@
 import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { DARK_THEMES } from '../../preferences/themeNames';
+import { inDarkTheme } from '../../preferences/themeNames';
 import { glassFlat, glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
@@ -69,7 +69,7 @@ export const HomeTabs = style([
     backgroundColor: color.Background.ContainerHover,
     vars: { [tabOffset]: '0', [tabUnit]: '100%' },
     selectors: {
-      [`${DARK_THEMES} &`]: {
+      [inDarkTheme('&')]: {
         backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 60%, ${color.Background.ContainerHover})`,
       },
       '&[data-active-tab=dms]': { vars: { [tabOffset]: '1' } },

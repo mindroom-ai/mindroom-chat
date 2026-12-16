@@ -1,19 +1,21 @@
 import { configClass, varsClass } from 'folds';
+import { matchRoutes } from 'react-router-dom';
 import {
   DarkTheme,
   THEMES,
   type Theme,
-  effectiveThemeSettings,
   getThemeById,
-  resolveChosenTheme,
+  resolveAppTheme,
   resolveDeploymentThemes,
-  resolveSignedOutTheme,
 } from './useTheme';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
+import { getAppBasePath } from '../lib/basePath';
+import { CONNECT_PATH } from '../routes/paths';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
 import { CUSTOM_THEME_ID } from '../preferences/themeNames';
+import { primaryColors } from './colors.css';
 
 const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
 
@@ -27,6 +29,20 @@ const isUnauthRoute = (raw: string | undefined): boolean => {
   }
 
   return UNAUTH_ROUTE_PATH_PATTERN.test(normalized);
+};
+
+/** The startup address, until the mounted router can supply the actual matched route. */
+export const isInitialBrandedRoute = (
+  pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
+  hash = typeof window !== 'undefined' ? window.location.hash : undefined
+): boolean => {
+  if (isUnauthRoute(pathname) || isUnauthRoute(hash)) return true;
+  const hashRouter = readCachedClientConfig()?.hashRouter;
+  const hashMode = hashRouter?.enabled === true;
+  const path = hashMode ? hash?.replace(/^#?\/?/, '/') : pathname;
+  const rawBasename = hashMode ? hashRouter.basename : getAppBasePath();
+  const basename = typeof rawBasename === 'string' ? rawBasename : '/';
+  return !!path && matchRoutes([{ path: CONNECT_PATH }], path, basename) !== null;
 };
 
 const hasActiveStoredSession = (): boolean => {
@@ -67,20 +83,15 @@ const setMetaContent = (name: string, content: string): void => {
 };
 
 // Before the app renders, resolve the same default and Custom theme as the app's cached snapshot.
-// Signed-out routes use the deployment default or the system theme, not the user's saved picks.
+// Branded routes use the deployment default or the system theme, not the user's saved picks.
 export const resolveInitialTheme = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
 ): Theme => {
-  const { customTheme, deploymentTheme } = resolveDeploymentThemes(readCachedClientConfig());
-  if (isUnauthRoute(pathname) || isUnauthRoute(hash) || !hasActiveStoredSession()) {
-    return resolveSignedOutTheme(deploymentTheme);
-  }
-
-  return resolveChosenTheme(
-    effectiveThemeSettings(getSettings(), deploymentTheme, customTheme),
-    undefined,
-    customTheme
+  const signedIn = !isInitialBrandedRoute(pathname, hash) && hasActiveStoredSession();
+  return resolveAppTheme(
+    signedIn ? getSettings() : undefined,
+    resolveDeploymentThemes(readCachedClientConfig())
   );
 };
 
@@ -116,10 +127,17 @@ export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   setInlineVar('--font-body', theme.fonts?.body);
   setInlineVar('--font-mono', theme.fonts?.mono);
   setInlineVar('--app-primary-color', theme.themePalette?.primary);
+  const frame = theme.workspace ?? theme;
+  setInlineVar(
+    '--app-frame-accent-color',
+    frame.themePalette?.primary ?? (frame.name === 'custom' ? undefined : primaryColors[frame.name])
+  );
+  html.style.setProperty('--app-frame-bg-color', frame.pageColor);
   html.style.setProperty('--app-bg-color', theme.pageColor);
   html.style.backgroundColor = theme.pageColor;
   body.style.backgroundColor = theme.pageColor;
 
+  // The web inset, full-screen dialogs and startup layers all paint the reading palette.
   setMetaContent('theme-color', theme.pageColor);
   setMetaContent('color-scheme', theme.kind);
   syncNativeStatusBarTheme(theme.kind);

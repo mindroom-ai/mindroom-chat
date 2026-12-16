@@ -2856,12 +2856,6 @@
         "jumpToMessage": "Lompat ke pesan",
         "message": "Pesan"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> mengubah nama ruang",
         "changedRoomTopic": "<sender>{{sender}}</sender> mengubah topik ruang",

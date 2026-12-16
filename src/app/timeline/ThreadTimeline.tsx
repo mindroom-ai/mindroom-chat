@@ -419,7 +419,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkTargetRoom: crossRoomForkTarget,
     editor: props.editor,
     threadId,
-    scrollRef,
     showThreadRepliesInRoom: false,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
