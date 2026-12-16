@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
 import { isDisclosureRevealActive } from '../../ui/disclosureReveal';
 import { FindRevealContext, type FindRevealConsumer } from '../findReveal';
-import { ExpandAllInitContext, ManualExpansionStateContext } from '../manualExpansionState';
+import { ManualExpansionStateContext } from '../manualExpansionState';
 import { FinishedWorkFold } from './FinishedWorkFold';
 import { ToolCallMessageContext } from './toolCallStatus';
 
@@ -189,20 +189,6 @@ describe('FinishedWorkFold', () => {
     expect(byId('work')).toHaveLength(0);
   });
 
-  it('folds the work at once when collapse all comes as it folds back', () => {
-    const key = nextKey();
-    const tree = (expandAll: boolean | undefined) => (
-      <ExpandAllInitContext value={expandAll}>{fold(key)}</ExpandAllInitContext>
-    );
-    render(tree(undefined));
-    click();
-    settle();
-    click();
-    act(() => renderer!.update(tree(false)));
-
-    expect(byId('work')).toHaveLength(0);
-  });
-
   it('folds the work back at once with reduced motion', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce') }));
     render(fold(nextKey()));
@@ -227,44 +213,6 @@ describe('FinishedWorkFold', () => {
     render(tree);
     expect(toggle().props['aria-expanded']).toBe(true);
     expect(byId('work')).toHaveLength(1);
-  });
-
-  describe('expand all', () => {
-    const withExpandAll = (
-      key: string,
-      expandAll: boolean | undefined,
-      state = new Map<string, boolean>()
-    ) => (
-      <ManualExpansionStateContext value={state}>
-        <ExpandAllInitContext value={expandAll}>{fold(key)}</ExpandAllInitContext>
-      </ManualExpansionStateContext>
-    );
-
-    it('opens the work of a reply that mounts under it', () => {
-      render(withExpandAll(nextKey(), true));
-      expect(toggle().props['aria-expanded']).toBe(true);
-    });
-
-    it('opens and folds a mounted reply as it changes', () => {
-      const key = nextKey();
-      render(withExpandAll(key, undefined));
-      expect(toggle().props['aria-expanded']).toBe(false);
-
-      act(() => renderer!.update(withExpandAll(key, true)));
-      expect(toggle().props['aria-expanded']).toBe(true);
-      expect(byId('work')).toHaveLength(1);
-
-      act(() => renderer!.update(withExpandAll(key, false)));
-      expect(toggle().props['aria-expanded']).toBe(false);
-      expect(byId('work')).toHaveLength(0);
-    });
-
-    it('keeps the choice the reader made for the reply', () => {
-      const key = nextKey();
-      const state = new Map([[key, true]]);
-      render(withExpandAll(key, false, state));
-      expect(toggle().props['aria-expanded']).toBe(true);
-    });
   });
 
   describe('scroll reveal on open', () => {
@@ -314,20 +262,13 @@ describe('FinishedWorkFold', () => {
       scroller = undefined;
     });
 
-    it('reveals only on user click open and never on remount, expand all, or collapse', () => {
+    it('reveals only on user click open and never on remount or collapse', () => {
       const remountKey = nextKey();
       mountInScroller(
         <ManualExpansionStateContext value={new Map([[remountKey, true]])}>
           {fold(remountKey)}
         </ManualExpansionStateContext>
       );
-      expect(isDisclosureRevealActive(scroller!)).toBe(false);
-
-      const expandKey = nextKey();
-      mountInScroller(
-        <ExpandAllInitContext value={undefined}>{fold(expandKey)}</ExpandAllInitContext>
-      );
-      mountInScroller(<ExpandAllInitContext value={true}>{fold(expandKey)}</ExpandAllInitContext>);
       expect(isDisclosureRevealActive(scroller!)).toBe(false);
 
       const clickKey = nextKey();

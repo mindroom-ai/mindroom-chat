@@ -16,7 +16,6 @@ vi.mock('./CollapsibleMessage.css', () => ({
 import { CollapsibleMessage } from './CollapsibleMessage';
 import { FindRevealContext } from '../messages/findReveal';
 import {
-  ExpandAllInitContext,
   ManualExpansionStateContext,
   rememberManualExpansionState,
 } from '../messages/manualExpansionState';
@@ -96,26 +95,14 @@ const renderCollapsibleMessage = (
     undefined,
     'message'
   ),
-  expandAllInit: boolean | undefined = undefined,
   manualExpansionState: Map<string, boolean> | undefined = undefined
 ) => {
   let renderer!: ReactTestRenderer;
 
   const element = createCollapsibleElement(CollapsibleMessage, props, children);
-  // Only wrap when an override is provided; an undefined provider is equivalent
-  // to the default context, and leaving the element unwrapped keeps the root
-  // type stable for tests that drive their own renderer.update(...).
-  let tree: React.ReactElement =
-    expandAllInit === undefined
-      ? element
-      : React.createElement(ExpandAllInitContext.Provider, { value: expandAllInit }, element);
-  if (manualExpansionState !== undefined) {
-    tree = React.createElement(
-      ManualExpansionStateContext.Provider,
-      { value: manualExpansionState },
-      tree
-    );
-  }
+  const tree = manualExpansionState
+    ? React.createElement(ManualExpansionStateContext, { value: manualExpansionState }, element)
+    : element;
 
   act(() => {
     renderer = create(tree, {
@@ -135,25 +122,6 @@ const renderCollapsibleMessage = (
 
   return renderer;
 };
-
-const rerenderWithBaseline = (
-  renderer: ReactTestRenderer,
-  props: Omit<React.ComponentProps<typeof CollapsibleMessage>, 'children'>,
-  expandAllInit: boolean
-) =>
-  act(() => {
-    renderer.update(
-      React.createElement(
-        ExpandAllInitContext.Provider,
-        { value: expandAllInit },
-        React.createElement(
-          CollapsibleMessage as never,
-          props as never,
-          React.createElement('span', undefined, 'message')
-        )
-      )
-    );
-  });
 
 const createMeasuredContentElement = () => {
   let scrollHeightReads = 0;
@@ -384,12 +352,7 @@ describe('CollapsibleMessage', () => {
   });
 
   it('stays fully expanded in always-expanded mode and ignores collapse controls', () => {
-    const renderer = renderCollapsibleMessage(
-      { collapseMode: 'always-expanded' },
-      undefined,
-      undefined,
-      true
-    );
+    const renderer = renderCollapsibleMessage({ collapseMode: 'always-expanded' });
     const content = getContentContainer(renderer);
 
     expect(content.props.style.maxHeight).toBeUndefined();
@@ -399,50 +362,6 @@ describe('CollapsibleMessage', () => {
     expect(findCloseButtons(renderer)).toHaveLength(0);
     expect(findExpandButtons(renderer)).toHaveLength(0);
     expect(resizeObserverConstructed).not.toHaveBeenCalled();
-
-    rerenderWithBaseline(renderer, { collapseMode: 'always-expanded' }, false);
-
-    expect(getContentContainer(renderer).props.style.maxHeight).toBeUndefined();
-    expect(findCloseButtons(renderer)).toHaveLength(0);
-
-    act(() => {
-      renderer.unmount();
-    });
-  });
-
-  it('starts expanded once in initially-expanded mode, consumes the callback once, and folds with a later collapse-all baseline', () => {
-    const onInitialExpandConsumed = vi.fn();
-    const renderer = renderCollapsibleMessage(
-      {
-        collapseMode: 'initially-expanded',
-        onInitialExpandConsumed,
-      },
-      undefined,
-      undefined,
-      true
-    );
-
-    expect(onInitialExpandConsumed).toHaveBeenCalledTimes(1);
-    expect(getContentContainer(renderer).props.style.maxHeight).toBeUndefined();
-    expect(getContentContainer(renderer).props['data-expanded']).toBe(true);
-    expect(getCloseButton(renderer).props['aria-label']).toBe('Show less');
-
-    rerenderWithBaseline(
-      renderer,
-      { collapseMode: 'initially-expanded', onInitialExpandConsumed },
-      true
-    );
-
-    expect(onInitialExpandConsumed).toHaveBeenCalledTimes(1);
-
-    // Once consumed, the timeline renders the row in default mode.
-    rerenderWithBaseline(renderer, { collapseMode: 'default', onInitialExpandConsumed }, false);
-
-    const content = getContentContainer(renderer);
-    expect(content.props.style.maxHeight).toBe('11em');
-    expect(content.props.style.overflow).toBe('hidden');
-    expect(content.props['data-expanded']).toBe(false);
-    expect(getExpandButton(renderer).props['aria-label']).toBe('Show full message');
 
     act(() => {
       renderer.unmount();
@@ -811,120 +730,25 @@ describe('CollapsibleMessage', () => {
     });
   });
 
-  it('mounts later instances expanded when the expand-all override is active', () => {
-    const renderer = renderCollapsibleMessage(
-      { collapseMode: 'default' },
-      undefined,
-      undefined,
-      true
-    );
-    const content = getContentContainer(renderer);
-
-    expect(content.props.style.maxHeight).toBeUndefined();
-    expect(content.props['data-expanded']).toBe(true);
-    expect(getCloseButton(renderer).props['aria-label']).toBe('Show less');
-
-    act(() => {
-      renderer.unmount();
-    });
-  });
-
-  it('updates an unmodified message when the default expansion baseline changes', () => {
-    const contentElement = { clientHeight: 72, scrollHeight: 320 };
-    const renderWithBaseline = (expanded: boolean) =>
-      React.createElement(
-        ExpandAllInitContext.Provider,
-        { value: expanded },
-        createCollapsibleElement(
-          CollapsibleMessage,
-          { collapseMode: 'default', expansionKey: '$default-baseline' },
-          React.createElement('span', undefined, 'message')
-        )
-      );
-    let renderer!: ReactTestRenderer;
-
-    act(() => {
-      renderer = create(renderWithBaseline(false), {
-        createNodeMock: (element: React.ReactElement<any>) => {
-          if (
-            element.type === 'div' &&
-            typeof element.props.className === 'string' &&
-            element.props.className.startsWith('collapsible-content')
-          ) {
-            return contentElement;
-          }
-          return null;
-        },
-      });
-    });
-    expect(getContentContainer(renderer).props['data-expanded']).toBe(false);
-
-    act(() => {
-      renderer.update(renderWithBaseline(true));
-    });
-    expect(getContentContainer(renderer).props['data-expanded']).toBe(true);
-
-    act(() => {
-      renderer.unmount();
-    });
-  });
-
-  it('mounts later instances collapsed when the collapse-all override is active', () => {
-    const renderer = renderCollapsibleMessage(
-      { collapseMode: 'default' },
-      undefined,
-      undefined,
-      false
-    );
-    const content = getContentContainer(renderer);
-
-    expect(content.props.style.maxHeight).toBe('11em');
-    expect(content.props['data-expanded']).toBe(false);
-
-    act(() => {
-      renderer.unmount();
-    });
-  });
-
-  it('mounts later instances with default behavior when no expand-all override is set', () => {
-    const renderer = renderCollapsibleMessage(
-      { collapseMode: 'default' },
-      undefined,
-      undefined,
-      undefined
-    );
-    const content = getContentContainer(renderer);
-
-    expect(content.props.style.maxHeight).toBe('11em');
-    expect(content.props['data-expanded']).toBe(false);
-
-    act(() => {
-      renderer.unmount();
-    });
-  });
-
-  it('keeps initially-expanded semantics for new instances while a collapse-all override is active', () => {
+  it('mounts a live row expanded before paint and consumes the flag once', () => {
     const onInitialExpandConsumed = vi.fn();
     // Record every rendered expanded state: the FIRST render must already be
     // expanded (a post-paint effect correction would flash collapsed on
     // virtualized mounts).
     const renderedStates: boolean[] = [];
-    const renderer = renderCollapsibleMessage(
-      {
-        collapseMode: 'initially-expanded',
-        onInitialExpandConsumed,
-      },
-      undefined,
-      ({ expanded }: { expanded: boolean }) => {
-        renderedStates.push(expanded);
-        return React.createElement('span', undefined, 'message');
-      },
-      false
-    );
+    const props = { collapseMode: 'initially-expanded' as const, onInitialExpandConsumed };
+    const draw = ({ expanded }: { expanded: boolean }) => {
+      renderedStates.push(expanded);
+      return React.createElement('span', undefined, 'message');
+    };
+    const renderer = renderCollapsibleMessage(props, undefined, draw);
 
     expect(renderedStates[0]).toBe(true);
     expect(onInitialExpandConsumed).toHaveBeenCalledTimes(1);
     expect(getContentContainer(renderer).props['data-expanded']).toBe(true);
+
+    act(() => renderer.update(createCollapsibleElement(CollapsibleMessage, props, draw)));
+    expect(onInitialExpandConsumed).toHaveBeenCalledTimes(1);
 
     act(() => {
       renderer.unmount();
@@ -1034,7 +858,6 @@ describe('CollapsibleMessage', () => {
       },
       undefined,
       undefined,
-      undefined,
       manualExpansionState
     );
 
@@ -1054,7 +877,6 @@ describe('CollapsibleMessage', () => {
       },
       { clientHeight: 0, scrollHeight: 0 },
       undefined,
-      undefined,
       manualExpansionState
     );
     expect(getContentContainer(second).props['data-expanded']).toBe(true);
@@ -1069,7 +891,6 @@ describe('CollapsibleMessage', () => {
     const manualExpansionState = new Map<string, boolean>();
     const first = renderCollapsibleMessage(
       { collapseMode: 'default', expansionKey },
-      undefined,
       undefined,
       undefined,
       manualExpansionState
@@ -1090,7 +911,6 @@ describe('CollapsibleMessage', () => {
       { collapseMode: 'default', expansionKey },
       undefined,
       undefined,
-      undefined,
       manualExpansionState
     );
     expect(getContentContainer(sameMessage).props['data-expanded']).toBe(false);
@@ -1103,41 +923,11 @@ describe('CollapsibleMessage', () => {
       { collapseMode: 'default', expansionKey: '$other-message' },
       undefined,
       undefined,
-      undefined,
       manualExpansionState
     );
     expect(getContentContainer(otherMessage).props['data-expanded']).toBe(false);
     act(() => {
       otherMessage.unmount();
-    });
-  });
-
-  it('lets newer manual choices override the expand-all baseline', () => {
-    const expansionKey = '$manual-after-global';
-    const manualExpansionState = new Map<string, boolean>([[expansionKey, true]]);
-    const expanded = renderCollapsibleMessage(
-      { collapseMode: 'default', expansionKey },
-      undefined,
-      undefined,
-      false,
-      manualExpansionState
-    );
-    expect(getContentContainer(expanded).props['data-expanded']).toBe(true);
-    act(() => {
-      expanded.unmount();
-    });
-
-    rememberManualExpansionState(manualExpansionState, expansionKey, false);
-    const collapsed = renderCollapsibleMessage(
-      { collapseMode: 'default', expansionKey },
-      undefined,
-      undefined,
-      true,
-      manualExpansionState
-    );
-    expect(getContentContainer(collapsed).props['data-expanded']).toBe(false);
-    act(() => {
-      collapsed.unmount();
     });
   });
 

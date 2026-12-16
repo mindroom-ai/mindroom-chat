@@ -224,20 +224,18 @@ const previousVisible = (
 
 /**
  * The virtual list's row sizes and keys for this render. Room indexes follow the leading room
- * intro item when present, then count from the window's first row. Estimates read the newest rows
+ * intro or leading pins, when present, then count from the window's first row. Estimates read the newest rows
  * and window through refs so a widened window is priced consistently with the rows laid out.
  */
 export const THREAD_LOAD_OLDER_KEY = '__thread_load_older__';
 const THREAD_LOAD_OLDER_ESTIMATE_PX = 40;
 export const ROOM_INTRO_KEY = '__room_intro__';
-/** Height of `ExpandAllLine` (`paddingBlockStart` 4 px + 18 px button) in item 0. */
-export const EXPAND_ALL_LINE_ESTIMATE_PX = 22;
-// Non-integer so virtual-core records the first DOM measurement on mount.
-const ROOM_LEADING_ESTIMATE_PX = EXPAND_ALL_LINE_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
+// Approximate height of the room intro; replaced by measurement for intros and leading pins.
+const ROOM_LEADING_ESTIMATE_PX = 120 + ROOM_ROW_UNMEASURED_PX;
 
 type SharedRowSizingOptions = Omit<
   MessageRowEstimateOptions,
-  'compact' | 'expandAll' | 'manualExpanded' | 'hasInlinePastes' | 'timelineSet'
+  'compact' | 'manualExpanded' | 'hasInlinePastes' | 'timelineSet'
 > & {
   compactLayout: boolean;
   manualExpansionState?: ReadonlyMap<string, boolean>;
@@ -253,8 +251,8 @@ export type RoomRowSizingOptions = SharedRowSizingOptions & {
   /** Extra rows to look past for dates, without changing their usual size estimates. */
   isHiddenForDate?: (event: MatrixEvent) => boolean;
   showThreadRepliesInRoom?: boolean;
-  /** Whether index 0 of the room virtualizer is the room start intro. */
-  hasRoomIntro?: boolean;
+  /** Whether index 0 of the room virtualizer holds the intro or leading pins. */
+  hasRoomLeadingTile?: boolean;
   roomWindowRows?: readonly MatrixEvent[];
   windowStart?: number;
   roomRowsRef: MutableRefObject<MatrixEvent[]>;
@@ -265,7 +263,6 @@ export type RoomRowSizingOptions = SharedRowSizingOptions & {
   /** The room's list as it last rendered (`useMembershipFoldRowSizes`). */
   renderedRoomRowsRef?: MutableRefObject<RenderedRoomRows>;
   timelineSet?: EventTimelineSet;
-  expandAll?: boolean;
 };
 
 export type ThreadRowSizingOptions = SharedRowSizingOptions & {
@@ -336,10 +333,9 @@ const rowContentSizing = (
 };
 
 export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizing => {
-  const leadingOffset = o.hasRoomIntro ? 1 : 0;
+  const leadingOffset = o.hasRoomLeadingTile ? 1 : 0;
   const estimateOpts = {
     ...sharedEstimateOptions(o),
-    expandAll: o.expandAll,
     chronologicalRoom: o.chronologicalRoom,
   };
   const skipsDate = (row: MatrixEvent): boolean => {
@@ -768,7 +764,7 @@ export const renderTimelineTiles = (p: {
   threadEvents?: MatrixEvent[];
   threadLoadOlderNode?: ReactNode;
   threadLoadOlderAt?: number;
-  /** When set in a room, index 0 renders the room start intro as a virtual tile. */
+  /** When set in a room, index 0 holds the intro or leading pins. */
   roomIntroNode?: ReactNode;
   roomWindowRows?: MatrixEvent[];
   /** Real state notices and view-only annotations that stay inside their owning tile. */

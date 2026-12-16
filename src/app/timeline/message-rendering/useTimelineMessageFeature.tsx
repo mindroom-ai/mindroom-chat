@@ -8,7 +8,6 @@ import React, {
   useState,
   type ComponentProps,
   type ReactNode,
-  type RefObject,
 } from 'react';
 import { workflowRunCardUpdatedAt } from '../../messages/workflow-run/workflowRunLabels';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
@@ -76,13 +75,12 @@ import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackC
 import { Event, Message } from '../../messages/Message';
 import { useMessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { getReplyTiming } from '../../messages/replyTiming';
-import { CollapsibleMessage, CollapsibleMessageStateProvider } from '../CollapsibleMessage';
+import { CollapsibleMessage } from '../CollapsibleMessage';
 import {
   getCollapsibleMessageMeasurementKey,
   getCollapsibleMessageMode,
   shouldForceCollapsibleMessageOverflow,
 } from '../threadCollapsibleMessages';
-import { useTimelineBulkExpansionAnchor } from '../useTimelineBulkExpansionAnchor';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { toggleReaction as sendReactionToggle } from '../../messages/reactions/reactionToggle';
@@ -120,7 +118,7 @@ import {
   NOTICE_STATE_EVENT_TYPES,
   TEXT_MSGTYPES,
 } from '../../event-store/timeline/timelineRowTypes';
-import { clearBulkExpansionOverrides } from '../../messages/manualExpansionState';
+import { ManualExpansionStateContext } from '../../messages/manualExpansionState';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -156,8 +154,8 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   editor: Editor;
   threadId?: string;
   onOpenThread?: (threadId: string) => void;
-  scrollRef: RefObject<HTMLDivElement | null>;
   showThreadRepliesInRoom: boolean;
+  recommendationShortcut?: boolean;
   getReaderScrollWait?: GetReaderScrollWait;
   /** Persistent expansion choices shared across room surface switches (`useTimelineExpansionState`). */
   expansionState?: TimelineExpansionState;
@@ -370,13 +368,7 @@ const useLiveExpansion = () => {
 export const useTimelineExpansionState = () => {
   const liveExpansion = useLiveExpansion();
   const manualExpansionState = useRef(new Map<string, boolean>()).current;
-  const [expandAll, setExpandAll] = useState(false);
-  const toggleExpandAll = useCallback(() => {
-    // The new baseline replaces every outer fold choice while preserving inner reply disclosures.
-    clearBulkExpansionOverrides(manualExpansionState);
-    setExpandAll((current) => !current);
-  }, [manualExpansionState]);
-  return { liveExpansion, manualExpansionState, expandAll, setExpandAll, toggleExpandAll };
+  return { liveExpansion, manualExpansionState };
 };
 
 export type TimelineExpansionState = ReturnType<typeof useTimelineExpansionState>;
@@ -468,8 +460,8 @@ export const useTimelineMessageFeature = ({
   editor,
   threadId,
   onOpenThread,
-  scrollRef,
   showThreadRepliesInRoom,
+  recommendationShortcut = true,
   getReaderScrollWait,
   hideActivity,
   messageLayout,
@@ -482,15 +474,13 @@ export const useTimelineMessageFeature = ({
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
   const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
   const internalExpansionState = useTimelineExpansionState();
-  const { liveExpansion, manualExpansionState, expandAll, toggleExpandAll } =
-    expansionState ?? internalExpansionState;
+  const { liveExpansion, manualExpansionState } = expansionState ?? internalExpansionState;
   const {
     mark: markLiveExpansionCandidate,
     consume: consumeLiveExpansion,
     ids: liveExpansionIds,
     revision: liveExpansionRevision,
   } = liveExpansion;
-  const restoreExpansionAnchor = useTimelineBulkExpansionAnchor(expandAll, scrollRef);
   const renderedEventsRef = useRef<MatrixEvent[]>([]);
   renderedEventsRef.current = [];
   const openRoomSettings = useOpenRoomSettings();
@@ -869,13 +859,14 @@ export const useTimelineMessageFeature = ({
         roomId: eventRoom.roomId,
         threadId: rowThreadId ?? event.threadRootId,
         readOnly,
+        recommendationShortcut,
         displayName:
           eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
         msgType,
         eventType: event.getType(),
         ts: event.getTs(),
         edited: !!editedEvent || !!event.replacingEvent(),
-        workflowCardUpdatedAt: workflowRunCardUpdatedAt(event, editedEvent),
+        contentRevisionTs: workflowRunCardUpdatedAt(event, editedEvent),
         pendingSend,
         failedSend,
         getContent: (() => content) as <T>() => T,
@@ -1208,6 +1199,7 @@ export const useTimelineMessageFeature = ({
       openTitleSettings,
       reactionFailedEventId,
       readRowQuietMarker,
+      recommendationShortcut,
       renderThreadRootQuote,
       room,
       roomMembersReady,
@@ -1322,19 +1314,11 @@ export const useTimelineMessageFeature = ({
     [readRowQuietMarker]
   );
 
-  // A thread has no expand-all toggle, so its long messages fold as usual whatever the room's is.
-  const expansionBaseline = threadId ? false : expandAll;
   const wrapExpansion = useCallback(
     (node: ReactNode) => (
-      <CollapsibleMessageStateProvider
-        expandAllInit={expansionBaseline}
-        manualExpansionState={manualExpansionState}
-        onExpansionLayoutChange={restoreExpansionAnchor}
-      >
-        {node}
-      </CollapsibleMessageStateProvider>
+      <ManualExpansionStateContext value={manualExpansionState}>{node}</ManualExpansionStateContext>
     ),
-    [expansionBaseline, manualExpansionState, restoreExpansionAnchor]
+    [manualExpansionState]
   );
 
   const forkToRoomDialog = forkToRoomTarget ? (
@@ -1364,7 +1348,5 @@ export const useTimelineMessageFeature = ({
     isLiveExpansionCandidate: liveExpansion.has,
     editingEventId,
     manualExpansionState: manualExpansionState as ReadonlyMap<string, boolean>,
-    expandAll,
-    toggleExpandAll,
   };
 };

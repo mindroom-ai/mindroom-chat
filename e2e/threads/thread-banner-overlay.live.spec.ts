@@ -157,11 +157,6 @@ for (const viewport of [
         initialBanner!
       );
       expect(rowsBehindBanner, 'rendered messages continue behind the glass').toBeGreaterThan(0);
-      // A thread has no [+all] line over its rows (live-test L8-F002: it used to float over
-      // their text, then took a line of its own; now only the room has it).
-      await expect(
-        page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ })
-      ).toHaveCount(0);
       const emptyFooterHeight = (await footer.boundingBox())!.height;
       const draft = 'Draft line one\nDraft line two\nDraft line three\nDraft line four';
       const clearComposer = async () => {

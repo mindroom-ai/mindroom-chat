@@ -22,7 +22,7 @@ import {
 // On a phone (390 by 844, touch) the small controls get a hit area a finger can find: 44 px tall,
 // and 44 px wide where the next control is far enough, else up to the middle of the gap, so two
 // controls never share a point. Measured with elementFromPoint, which hit-tests like a tap: the
-// room header buttons, the composer buttons, the thread banner buttons and "[+all]". Their look
+// room header buttons, the composer buttons, and the thread banner buttons. Their look
 // does not change. A tapped glass button (the composer's More actions) also keeps no hover tint or
 // hover scale afterwards, while a desktop mouse still gets both (on Formatting). Checked in Chromium and, when
 // PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit.
@@ -223,9 +223,6 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
     .toBe(true);
   await openRoom(page, world);
   const composer = COMPOSER.map((name) => button(page, name));
-  // The expand toggle lies under a row's hover toolbar until the pointer leaves the rows.
-  const all = page.getByRole('button', { name: 'Expand all long messages', exact: true });
-  await expect(all).toBeVisible();
   await shot(page, page.getByRole('banner'), `header-${engine}-phone`);
   await shot(page, composer[0]!.locator('..').locator('..'), `composer-${engine}-phone`);
 
@@ -262,7 +259,6 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   );
   await expectRow(composer.slice(0, 2), `${engine} composer start`);
   await expectRow(composer.slice(2), `${engine} composer end`);
-  await expectRow([all], `${engine} [+all] in the room`);
 
   const banner = await openThread(page, world);
   await shot(page, banner, `banner-${engine}-phone`);
@@ -270,8 +266,6 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
     BANNER.map((name) => button(banner, name)),
     `${engine} thread banner`
   );
-  // A thread has no [+all] line.
-  await expect(all).toHaveCount(0);
 
   if (SHOTS) {
     // What a full 44 px width would look like: 12 px between the buttons instead of 4.

@@ -3114,12 +3114,6 @@
         "jumpToMessage": "الانتقال إلى الرسالة",
         "message": "رسالة"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "غيّر <sender>⁨{{sender}}⁩</sender> اسم الغرفة",
         "changedRoomTopic": "غيّر <sender>⁨{{sender}}⁩</sender> موضوع الغرفة",

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { AVATAR_SWATCHES, avatarSwatchProperty } from '../../src/app/avatars/avatarSwatches';
 import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -90,7 +91,6 @@ test('the root element names the theme kind, and subscribers hear each theme onc
     'first render',
   ]);
 
-  await subscribe(page);
   await chooseFromAccountMenu(page, 'Settings');
   const dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog
@@ -98,25 +98,53 @@ test('the root element names the theme kind, and subscribers hear each theme onc
     .getByRole('button', { name: 'Appearance', exact: true })
     .click();
   const systemTheme = dialog.locator('[data-setting-id="systemTheme"]').getByRole('switch');
+  const selectReading = async (name: string) => {
+    await dialog.locator('[data-setting-id="conversationAppearance"]').getByRole('button').click();
+    await page.getByRole('menuitemradio', { name, exact: true }).click();
+  };
 
-  // System theme off: the fixed theme, Light until another is picked.
-  await systemTheme.click();
+  // A fixed workspace pick affects the frame, even while reading still follows the system.
+  if (await systemTheme.isChecked()) await systemTheme.click();
+  const selectWorkspace = async (name: string) => {
+    await dialog.locator('[data-setting-id="theme"]').getByRole('button').click();
+    await page.getByRole('menuitemradio', { name, exact: true }).click();
+  };
+  const frame = page.locator('nav[data-workspace-theme]');
+  await selectWorkspace('Light');
+  await expect(frame).toHaveAttribute('data-theme-kind', 'light');
+  await expect(root).toHaveAttribute('data-theme-kind', 'dark');
+  // Fallback avatars take their swatches from the frame, not the dark reading palette.
+  const avatarSwatch = (locator: typeof frame) =>
+    locator.evaluate(
+      (element, property) => getComputedStyle(element).getPropertyValue(property).trim(),
+      avatarSwatchProperty(0)
+    );
+  await expect.poll(() => avatarSwatch(frame)).toBe(AVATAR_SWATCHES[0]?.light);
+  await expect.poll(() => avatarSwatch(root)).toBe(AVATAR_SWATCHES[0]?.dark);
+
+  await selectWorkspace('Green');
+  await expect(frame).toHaveClass(/\bgreen-theme\b/);
+
+  // Subscribe here so the sequence below checks just the conversation controls.
+  await subscribe(page);
+  await selectReading('Light');
   await expect(root).toHaveAttribute('data-theme-kind', 'light');
   await expect.poll(() => heardThemes(page)).toEqual([LIGHT]);
-
-  await dialog.locator('[data-setting-id="theme"]').getByRole('button').click();
-  await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+  await selectReading('Dark');
   await expect(root).toHaveAttribute('data-theme-kind', 'dark');
   await expect.poll(() => heardThemes(page)).toEqual([LIGHT, DARK]);
 
-  // The system turns light while the fixed theme holds; following it again applies Light.
+  // Follow the system again, without changing the fixed workspace palette.
   await page.emulateMedia({ colorScheme: 'light' });
-  await systemTheme.click();
-  await expect(root).toHaveAttribute('data-theme-kind', 'light');
+  await selectReading('System');
   await expect.poll(() => heardThemes(page)).toEqual([LIGHT, DARK, LIGHT]);
-
-  // The system turning dark again is followed without a touch.
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(root).toHaveAttribute('data-theme-kind', 'dark');
   await expect.poll(() => heardThemes(page)).toEqual([LIGHT, DARK, LIGHT, DARK]);
+  await expect(frame).toHaveClass(/\bgreen-theme\b/);
+
+  // Full theming can be restored, and the choice survives a real reload.
+  await dialog.getByRole('switch', { name: 'Apply theme to conversations' }).click();
+  await expect(root).toHaveAttribute('data-theme-name', 'green');
+  await page.reload();
+  await expect(root).toHaveAttribute('data-theme-name', 'green');
 });

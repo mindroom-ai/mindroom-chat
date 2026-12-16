@@ -120,7 +120,10 @@ test('on All the row named by the text is first, whatever its section', async ({
   const room = await createPrivateRoom(HOMESERVER, user.accessToken, {
     name: 'Dark Mode Feedback',
   });
+  await page.emulateMedia({ colorScheme: 'light' });
   await signIn(page, user);
+  const frame = page.locator('nav[data-workspace-theme]');
+  await expect(frame).not.toHaveClass(/\bdark-theme\b/);
   await pressPaletteShortcut(page);
 
   // The room holds the word; the theme is named by it, so its section goes first.
@@ -141,5 +144,7 @@ test('on All the row named by the text is first, whatever its section', async ({
   await palette(page).getByRole('tab', { name: 'All', exact: true }).click();
   await expectFirst(page, 'dark', 'theme:dark-theme');
   await page.keyboard.press('Enter');
-  await expect(page.locator('body')).toHaveClass(/(^|\s)dark-theme(\s|$)/);
+  await expect(palette(page)).toHaveCount(0);
+  await expect(frame).toHaveClass(/\bdark-theme\b/);
+  await expect(page.locator('html')).toHaveAttribute('data-theme-kind', 'light');
 });

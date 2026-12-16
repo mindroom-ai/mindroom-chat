@@ -2,6 +2,7 @@
 
 import http.server
 import os
+import socketserver
 import sys
 from urllib.parse import urlsplit, urlunsplit
 
@@ -143,7 +144,14 @@ class SPAHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
 
+class StaticHTTPServer(http.server.HTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer's unused reverse DNS lookup can stall startup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 if __name__ == "__main__":
-    server = http.server.HTTPServer(("0.0.0.0", PORT), with_framing_headers(SPAHandler))
+    server = StaticHTTPServer(("0.0.0.0", PORT), with_framing_headers(SPAHandler))
     print(f"Serving SPA on 0.0.0.0:{PORT}")
     server.serve_forever()

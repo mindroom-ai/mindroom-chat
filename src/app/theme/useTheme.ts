@@ -1,5 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { atom, useAtomValue } from 'jotai';
+import { color } from 'folds';
+import { selectAtom } from 'jotai/utils';
+import { arePlainValuesEqual } from '../lib/arePlainValuesEqual';
+import { isConversationAppearance } from '../lib/conversationAppearance';
 import { type Settings, settingsAtom } from '../preferences/settings';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
@@ -14,6 +18,7 @@ import { pageColors, themeClasses } from './colors.css';
 import { roundedRadii } from './config.css';
 import { resolveCustomTheme } from './customTheme';
 import type { ThemePalette } from './themePalette';
+import { withReadingAccent } from './readingAccent';
 
 /** Whether a theme is a light or a dark one; picks the system default and the code colors. */
 export const ThemeKind = {
@@ -37,6 +42,8 @@ export interface Theme {
   paletteOverrides?: ReadonlyArray<readonly [string, string]>;
   themePalette?: ThemePalette;
   fonts?: { readonly body?: string; readonly mono?: string };
+  /** When split, this palette belongs only to the frame. */
+  workspace?: Theme;
 }
 
 /** Builds the theme `<name>-theme` on top of its palette class and page colour from `colors.css`. */
@@ -74,7 +81,11 @@ export const getThemeById = (
 ): Theme | undefined =>
   customTheme?.id === themeId ? customTheme : THEMES.find((theme) => theme.id === themeId);
 
-type DeploymentThemes = { customTheme: Theme | undefined; deploymentTheme: Theme | undefined };
+type ConversationSettings = Pick<Settings, 'applyThemeToConversations' | 'conversationAppearance'>;
+type DeploymentThemes = ConversationSettings & {
+  customTheme: Theme | undefined;
+  deploymentTheme: Theme | undefined;
+};
 const noDeploymentThemes: DeploymentThemes = { customTheme: undefined, deploymentTheme: undefined };
 const checked = new WeakMap<ClientConfig, DeploymentThemes>();
 
@@ -89,7 +100,17 @@ export const resolveDeploymentThemes = (config: ClientConfig | undefined): Deplo
   }
   const deploymentTheme =
     typeof name === 'string' ? getThemeById(`${name}-theme`, customTheme) : undefined;
-  const themes = { customTheme, deploymentTheme };
+  const themes = {
+    customTheme,
+    deploymentTheme,
+    applyThemeToConversations:
+      typeof config.defaultApplyThemeToConversations === 'boolean'
+        ? config.defaultApplyThemeToConversations
+        : undefined,
+    conversationAppearance: isConversationAppearance(config.defaultConversationAppearance)
+      ? config.defaultConversationAppearance
+      : undefined,
+  };
   checked.set(config, themes);
   return themes;
 };
@@ -146,6 +167,17 @@ export const effectiveThemeSettings = <T extends ThemeSettings>(
   };
 };
 
+/** Device choices override deployment defaults one field at a time. */
+const effectiveConversationSettings = (
+  device: ConversationSettings,
+  deployment: ConversationSettings
+): Required<ConversationSettings> => ({
+  applyThemeToConversations:
+    device.applyThemeToConversations ?? deployment.applyThemeToConversations ?? false,
+  conversationAppearance:
+    device.conversationAppearance ?? deployment.conversationAppearance ?? 'system',
+});
+
 // Start with a single cached snapshot until the app shell supplies the fresh one.
 const liveDeploymentThemesAtom = atom<DeploymentThemes | undefined>(undefined);
 export const deploymentThemesAtom = atom(
@@ -153,7 +185,6 @@ export const deploymentThemesAtom = atom(
   (_get, set, themes: DeploymentThemes) => set(liveDeploymentThemesAtom, themes)
 );
 
-export const deploymentThemeAtom = atom((get) => get(deploymentThemesAtom).deploymentTheme);
 export const customThemeAtom = atom((get) => get(deploymentThemesAtom).customTheme);
 
 export const availableThemesAtom = atom((get) => {
@@ -163,10 +194,14 @@ export const availableThemesAtom = atom((get) => {
   return [...THEMES.slice(0, end), customTheme, ...THEMES.slice(end)];
 });
 
-/** The settings with the theme settings in effect (`effectiveThemeSettings`). */
+/** Resolved settings for display; write only to the raw settings atom. */
 export const themeSettingsAtom = atom((get) => {
-  const { deploymentTheme, customTheme } = get(deploymentThemesAtom);
-  return effectiveThemeSettings(get(settingsAtom), deploymentTheme, customTheme);
+  const settings = get(settingsAtom);
+  const deployment = get(deploymentThemesAtom);
+  return {
+    ...effectiveThemeSettings(settings, deployment.deploymentTheme, deployment.customTheme),
+    ...effectiveConversationSettings(settings, deployment),
+  };
 });
 
 /**
@@ -174,6 +209,28 @@ export const themeSettingsAtom = atom((get) => {
  * command palette's Theme page sets it to its highlighted theme and clears it as it leaves.
  */
 export const themePreviewAtom = atom<string | undefined>(undefined);
+
+type AppearanceSettings = ThemeSettings & ConversationSettings;
+
+const appearanceSettingsAtom = selectAtom(
+  settingsAtom,
+  ({
+    applyThemeToConversations,
+    conversationAppearance,
+    useSystemTheme,
+    themeId,
+    lightThemeId,
+    darkThemeId,
+  }): AppearanceSettings => ({
+    applyThemeToConversations,
+    conversationAppearance,
+    useSystemTheme,
+    themeId,
+    lightThemeId,
+    darkThemeId,
+  }),
+  arePlainValuesEqual
+);
 
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
 
@@ -215,48 +272,81 @@ const useSystemThemeKind = (): ThemeKind => {
   return kind;
 };
 
-/**
- * The theme of the signed-out pages: the deployment's default theme, else the light or dark theme
- * for the system's current preference, following changes.
- */
-export const useSignedOutTheme = (): Theme => {
-  const systemKind = useSystemThemeKind();
-  const deploymentTheme = useAtomValue(deploymentThemeAtom);
-  return resolveSignedOutTheme(deploymentTheme, systemKind);
+/** Resolve reading and shell together for startup, live settings and non-persistent previews. */
+export const resolveAppTheme = (
+  settings: AppearanceSettings | undefined,
+  deployment: DeploymentThemes,
+  systemKind?: ThemeKind,
+  previewId?: string
+): Theme => {
+  const { customTheme, deploymentTheme } = deployment;
+  if (!settings) return resolveSignedOutTheme(deploymentTheme, systemKind);
+  const preview = getThemeById(previewId, customTheme);
+
+  const workspace =
+    preview ??
+    resolveChosenTheme(
+      effectiveThemeSettings(settings, deploymentTheme, customTheme),
+      systemKind,
+      customTheme
+    );
+  const { applyThemeToConversations, conversationAppearance } = effectiveConversationSettings(
+    settings,
+    deployment
+  );
+  if (applyThemeToConversations) return workspace;
+  const reading =
+    conversationAppearance === 'system'
+      ? (systemKind ?? readSystemThemeKind())
+      : conversationAppearance;
+  return withReadingAccent(reading === ThemeKind.Dark ? DarkTheme : LightTheme, workspace);
 };
 
-/**
- * The theme the settings select (with the deployment's default, `effectiveThemeSettings`): the
- * fixed theme, or with "use system theme" the light or dark theme picked for the system's current
- * preference. Signed in, it is the app's theme, but for a theme shown for a look
- * (`themePreviewAtom`).
- */
-export const useChosenTheme = (): Theme => {
-  const systemKind = useSystemThemeKind();
-  const customTheme = useAtomValue(customThemeAtom);
-  const { themeId, useSystemTheme, lightThemeId, darkThemeId } = useAtomValue(themeSettingsAtom);
+/** Which workspace palette is selected, not what is shown during a preview. */
+export const useChosenTheme = (): Theme =>
+  resolveChosenTheme(
+    useAtomValue(themeSettingsAtom),
+    useSystemThemeKind(),
+    useAtomValue(customThemeAtom)
+  );
 
+export const useAppTheme = (signedIn: boolean): Theme => {
+  const systemKind = useSystemThemeKind();
+  const settings = useAtomValue(appearanceSettingsAtom);
+  const deployment = useAtomValue(deploymentThemesAtom);
+  const preview = useAtomValue(themePreviewAtom);
   return useMemo(
-    () =>
-      resolveChosenTheme(
-        { themeId, useSystemTheme, lightThemeId, darkThemeId },
-        systemKind,
-        customTheme
-      ),
-    [useSystemTheme, themeId, systemKind, lightThemeId, darkThemeId, customTheme]
+    () => resolveAppTheme(signedIn ? settings : undefined, deployment, systemKind, preview),
+    [signedIn, settings, deployment, systemKind, preview]
   );
 };
 
-// Set by `AppTheme`; outside it, `useTheme` falls back to the settings' choice.
-const ThemeContext = createContext<Theme | undefined>(undefined);
+// Set by AppTheme. The fallback is for consumers rendered outside the app shell.
+export const ThemeContextProvider = createContext<Theme | undefined>(undefined);
 
-export const ThemeContextProvider = ThemeContext;
-
-/** The theme the app shows: the provided one, or the one the settings select. */
+/** The effective reading theme, not the frame's palette. */
 export const useTheme = (): Theme => {
-  const provided = useContext(ThemeContext);
-  const active = useChosenTheme();
-  return provided ?? active;
+  const provided = useContext(ThemeContextProvider);
+  const fallback = useAppTheme(true);
+  return provided ?? fallback;
+};
+
+/** Scope the workspace's tokens to an actual shell element, never to the page around it. */
+export const useWorkspaceThemeProps = (className?: string) => {
+  const workspace = useContext(ThemeContextProvider)?.workspace;
+  if (!workspace) return { className };
+  return {
+    className: [className, ...workspace.classNames.filter((name) => !name.startsWith('prism-'))]
+      .filter(Boolean)
+      .join(' '),
+    'data-workspace-theme': '',
+    'data-theme-kind': workspace.kind,
+    style: {
+      backgroundColor: color.Background.Container,
+      color: color.Background.OnContainer,
+      ...Object.fromEntries(workspace.paletteOverrides ?? []),
+    } as CSSProperties,
+  };
 };
 
 /**

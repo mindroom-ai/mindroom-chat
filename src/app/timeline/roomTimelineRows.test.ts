@@ -83,29 +83,21 @@ describe('timeline row sizing', () => {
     }
   );
 
-  it('honors room Expand All on the same ordinary text row', () => {
-    const rows = [message('line\n'.repeat(11) + 'last line')];
-    const room = { compactLayout: false, coarsePointer: true, roomRowsRef: { current: rows } };
-    expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
-    expect(roomTimelineRowSizing({ ...room, expandAll: true }).estimateSize(0)).toBe(68.5 + 264);
-    expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
-  });
-
   it.each(['room', 'thread'])('honors the live manual fold override in the %s list', (list) => {
     const rows = [message('line\n'.repeat(11) + 'last line')];
     const manualExpansionState = new Map<string, boolean>();
     const options = { compactLayout: false, coarsePointer: true, manualExpansionState };
     const room = list === 'room';
     const { estimateSize } = room
-      ? roomTimelineRowSizing({ ...options, roomRowsRef: { current: rows }, expandAll: true })
+      ? roomTimelineRowSizing({ ...options, roomRowsRef: { current: rows } })
       : threadTimelineRowSizing({ ...options, threadEvents: rows });
     const chrome = room ? 68.5 : 68;
 
-    expect(estimateSize(0)).toBe(chrome + (room ? 264 : 176));
-    manualExpansionState.set('$first', !room);
-    expect(estimateSize(0)).toBe(chrome + (room ? 176 : 264));
+    expect(estimateSize(0)).toBe(chrome + 176);
+    manualExpansionState.set('$first', true);
+    expect(estimateSize(0)).toBe(chrome + 264);
     manualExpansionState.delete('$first');
-    expect(estimateSize(0)).toBe(chrome + (room ? 264 : 176));
+    expect(estimateSize(0)).toBe(chrome + 176);
   });
 
   it('bypasses the fold only while the caption has inline pastes in either list', () => {
