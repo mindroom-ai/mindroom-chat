@@ -18,6 +18,15 @@ export const isAuthorized = (
   );
 };
 
+/** A nested canvas frame can navigate without replacing the trusted owning page. */
+export const onMainFrameNavigation = (owner: Electron.WebContents, stop: () => void) => {
+  const listener = (details: Electron.WebContentsDidStartNavigationEventParams) => {
+    if (details?.isMainFrame !== false) stop();
+  };
+  owner.on('did-start-navigation', listener);
+  return () => owner.off('did-start-navigation', listener);
+};
+
 /** Deliver each status surface only to its own trusted main-frame route. */
 export const sendDesktopStatusEvent = (
   owner: Electron.WebContents | undefined,

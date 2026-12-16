@@ -280,6 +280,16 @@ export const confirmsNoControllerGrants = (
 export const hasControllerConfig = (slot: DesktopAccessHelperStatus): boolean =>
   wireGrantEvidence.get(slot)?.validConfig === true;
 
+/** Positive wire evidence, not the display defaults used for older helpers. */
+export const activeControllerScope = (slot: DesktopAccessHelperStatus, key: string) => {
+  const control = wireGrantEvidence.get(slot)?.control;
+  const grant = isRecord(control) && Object.hasOwn(control, key) ? control[key] : null;
+  if (!isRecord(grant) || grant.control_available !== true) return undefined;
+  return grant.control_scope === 'saved_apps' || grant.control_scope === 'computer'
+    ? grant.control_scope
+    : undefined;
+};
+
 export const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperStatus => {
   const cfg = isRecord(raw.config) ? raw.config : {};
   const pairing = isRecord(raw.pairing) ? raw.pairing : {};

@@ -17,6 +17,10 @@ import {
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 import { MatrixRTCSessionEvent, type MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { LiveShare } from '../lib/liveDesktop';
+import { startLiveDesktop, type LiveState } from './liveDesktop';
+import { desktopBridge } from '../lib/nativeShell';
+import { CopilotShare, type CopilotStatus } from './CopilotShare';
 import { StateEvent } from '../matrix/types/room';
 import { MatrixRtcKeyProvider, sendCallKey } from './callKeyProvider';
 import {
@@ -119,6 +123,9 @@ export type CallState = {
   camera: boolean;
   /** This device shares its screen. */
   screenShare: boolean;
+  copilotShare?: LiveShare;
+  liveDesktop?: { shareId: string; state: LiveState };
+  copilotStatus?: CopilotStatus;
   /** This device shares its entire screen via the native iOS broadcast extension. */
   nativeScreenShare?: boolean;
   /** Status or error notice for native iOS whole-phone screen sharing. */
@@ -145,6 +152,8 @@ export type CallState = {
 export type RoomCallOptions = {
   mx: MatrixClient;
   room: Room;
+  /** Explicit agent calls must never fall through to general screen sharing. */
+  agentUserId?: string;
   /** Start with the camera on: a video call. */
   video?: boolean;
   microphone?: boolean;
@@ -260,6 +269,10 @@ export class RoomCall {
   private media?: MediaRoom;
 
   private keyProvider?: MatrixRtcKeyProvider;
+  private copilot?: CopilotShare;
+  private localKeyInstalled = false;
+  private sharedOutsideCall = false;
+  private agentDevice?: string;
 
   private worker?: Worker;
 
@@ -275,7 +288,12 @@ export class RoomCall {
   private stopRingTrace?: () => void;
 
   /** This device's current media key in the call, as the session made it. */
-  private ownKey?: { key: Uint8Array; index: number };
+  private ownKey?: {
+    key: Uint8Array;
+    index: number;
+    /** Remains on the key after Stop, even if the audience changes before rotation. */
+    screenPeer?: { userId: string; deviceId: string };
+  };
 
   /**
    * The other devices (media identities) this device sends its own key to again: those whose
@@ -309,6 +327,8 @@ export class RoomCall {
 
   /** Active native iOS whole-phone screen-sharing session, if any. */
   private nativeScreenShare?: NativeScreenShareSession;
+
+  private liveDesktop?: ReturnType<typeof startLiveDesktop>;
 
   constructor(options: RoomCallOptions) {
     this.options = options;
@@ -361,11 +381,13 @@ export class RoomCall {
   }
 
   private refresh = () => {
+    this.copilot?.check();
     void this.refreshState();
   };
 
   private refreshState(reapplyOff?: InputKind): Promise<void> | undefined {
     if (this.stopped) return undefined;
+    this.liveDesktop?.check();
     const mic = this.refreshInput('microphone', reapplyOff === 'microphone');
     const cam = this.refreshInput('camera', reapplyOff === 'camera');
     const microphone = mic.enabled;
@@ -380,7 +402,10 @@ export class RoomCall {
       !!media && media.state === ConnectionState.Connected && !media.canPlaybackAudio;
     const nativeScreenShare = !!this.nativeScreenShare?.isBroadcasting;
     // Sharing also ends from the browser's own "Stop sharing" control.
-    const screenShare = !!media?.localParticipant.isScreenShareEnabled || nativeScreenShare;
+    const screenShare =
+      this.options.agentUserId !== undefined
+        ? !!this.state.copilotShare
+        : !!media?.localParticipant.isScreenShareEnabled || nativeScreenShare;
     const microphoneStopped = this.stoppedInputs.get('microphone') === 'shown';
     const cameraStopped = this.stoppedInputs.get('camera') === 'shown';
     const microphoneTrack = this.readMicrophoneTrack();
@@ -504,10 +529,16 @@ export class RoomCall {
   /** LiveKit opens a microphone again in the same track when it ended, with a new media track. */
   private onLocalTrackPublished = (publication: LocalTrackPublication) => {
     publication.track?.on(TrackEvent.Restarted, this.refresh);
+    // LiveKit does not extend track-level permissions to new or republished SIDs.
+    if (this.options.agentUserId !== undefined && this.media) {
+      this.updateSubscriptions(this.media, this.memberIdentities());
+    }
     this.refresh();
   };
 
   private onLocalTrackUnpublished = (publication: LocalTrackPublication) => {
+    // LiveKit already removed this publication. Refresh checks the exact current
+    // track, so retiring a late publication cannot cancel a new picker.
     publication.track?.off(TrackEvent.Restarted, this.refresh);
     this.refresh();
   };
@@ -611,13 +642,26 @@ export class RoomCall {
    */
   private followMembers() {
     const media = this.media;
+    this.copilot?.check();
+    const { agentUserId } = this.options;
+    if (agentUserId !== undefined) {
+      // MatrixRTC may already have distributed this call's key. Never reuse it for
+      // a screen after a different device was present, even if that device left.
+      for (const member of activeMemberships(this.session)) {
+        if (member.userId === this.mx.getSafeUserId() && member.deviceId === this.mx.getDeviceId())
+          continue;
+        if (
+          member.userId !== agentUserId ||
+          member.screenOnly ||
+          (this.agentDevice && this.agentDevice !== member.deviceId)
+        )
+          this.sharedOutsideCall = true;
+        else this.agentDevice = member.deviceId;
+      }
+    }
     if (!media) return;
     const members = this.memberIdentities();
-    // Kept by LiveKit and sent again after a reconnect.
-    media.localParticipant.setTrackSubscriptionPermissions(
-      false,
-      [...members].map((participantIdentity) => ({ participantIdentity, allowAll: true }))
-    );
+    this.updateSubscriptions(media, members);
     media.remoteParticipants.forEach((participant) => {
       const member = members.has(participant.identity);
       participant.audioTrackPublications.forEach(({ track }) => {
@@ -626,6 +670,30 @@ export class RoomCall {
         else this.detachAudio(track);
       });
     });
+  }
+
+  private updateSubscriptions(media: MediaRoom, members: Set<string>) {
+    const { agentUserId } = this.options;
+    // An unpublish may still be in flight. Allow only voice and camera on other devices.
+    const allowedTrackSids =
+      agentUserId === undefined
+        ? []
+        : [...media.localParticipant.trackPublications.values()]
+            .filter((p) => p.source === Track.Source.Microphone || p.source === Track.Source.Camera)
+            .map((p) => p.trackSid);
+    // Kept by LiveKit and sent again after a reconnect.
+    media.localParticipant.setTrackSubscriptionPermissions(
+      false,
+      [...members].map((participantIdentity) => {
+        if (
+          agentUserId === undefined ||
+          participantIdentity === `${agentUserId}:${this.agentDevice ?? ''}`
+        ) {
+          return { participantIdentity, allowAll: true };
+        }
+        return { participantIdentity, allowAll: false, allowedTrackSids };
+      })
+    );
   }
 
   /** This call's handlers of its media room's events; LiveKit has its own on the room. */
@@ -640,19 +708,29 @@ export class RoomCall {
       queueMicrotask(this.refresh);
     },
     [RoomEvent.ParticipantConnected]: (participant) => {
+      this.copilot?.stop('unavailable');
       this.keyPeers.add(participant.identity);
       this.resendOwnKey();
       this.nativeScreenShare?.onPeerConnected(participant.identity);
       this.refresh();
     },
-    [RoomEvent.ParticipantDisconnected]: this.refresh,
+    [RoomEvent.ParticipantDisconnected]: () => {
+      this.copilot?.stop('unavailable');
+      this.refresh();
+    },
+    [RoomEvent.EncryptionError]: () => {
+      this.copilot?.stop('unavailable');
+    },
     [RoomEvent.TrackMuted]: this.refresh,
     [RoomEvent.TrackUnmuted]: this.refresh,
     [RoomEvent.LocalTrackPublished]: this.onLocalTrackPublished,
     [RoomEvent.LocalTrackUnpublished]: this.onLocalTrackUnpublished,
     [RoomEvent.ActiveSpeakersChanged]: this.refresh,
     [RoomEvent.AudioPlaybackStatusChanged]: this.refresh,
-    [RoomEvent.Reconnecting]: () => this.update({ phase: 'reconnecting' }),
+    [RoomEvent.Reconnecting]: () => {
+      this.copilot?.stop('unavailable');
+      this.update({ phase: 'reconnecting' });
+    },
     [RoomEvent.Reconnected]: () => {
       if (this.stopped) return;
       this.shownAt = 0;
@@ -709,6 +787,7 @@ export class RoomCall {
 
   private onVisibilityChange = () => {
     if (isPageHidden()) {
+      this.copilot?.stop();
       // In-app capture (iOS WebKit) sends black frames once the app leaves the foreground.
       // Native whole-phone broadcast capture continues in the background via ReplayKit.
       if (
@@ -806,13 +885,38 @@ export class RoomCall {
       // A left call's key manager stays with the room's session until the next join replaces it,
       // and goes on making keys for this device: only this call's own keys encrypt its media.
       if (!this.ownMembership || membership !== this.ownMembership) return;
-      this.ownKey = { key, index: keyIndex };
+      const previous = this.ownKey;
+      const sameKey =
+        previous &&
+        previous.key.length === key.length &&
+        previous.key.every((byte, i) => byte === key[i]);
+      this.ownKey = {
+        key,
+        index: keyIndex,
+        screenPeer: this.copilot || sameKey ? previous?.screenPeer : undefined,
+      };
     } else {
       this.keyPeers.add(participantIdentity);
     }
-    this.keyProvider?.setParticipantKey(key, keyIndex, participantIdentity).catch(() => undefined);
+    if (participantIdentity === this.identity) this.installLocalKey();
+    else
+      this.keyProvider
+        ?.setParticipantKey(key, keyIndex, participantIdentity)
+        .catch(() => undefined);
     this.resendOwnKey();
   };
+
+  private installLocalKey() {
+    const own = this.ownKey;
+    this.localKeyInstalled = false;
+    if (!own) return;
+    this.keyProvider
+      ?.setParticipantKey(own.key, own.index, this.identity)
+      .then(() => {
+        if (own === this.ownKey) this.localKeyInstalled = true;
+      })
+      .catch(() => this.copilot?.stop('unavailable'));
+  }
 
   /**
    * Sends this device's current media key once more to each device whose first key reached this
@@ -829,6 +933,11 @@ export class RoomCall {
     this.keyPeers.forEach((identity) => {
       const member = members.find((candidate) => membershipIdentity(candidate) === identity);
       if (!member || member.screenOnly) return;
+      if (
+        own.screenPeer &&
+        (member.userId !== own.screenPeer.userId || member.deviceId !== own.screenPeer.deviceId)
+      )
+        return;
       // A device that joins again (a new membership) gets the key again.
       const sent = `${identity} ${member.createdTs} ${own.index}`;
       if (this.keysResent.has(sent)) return;
@@ -865,6 +974,7 @@ export class RoomCall {
    */
   fail(problem: CallProblem) {
     if (this.stopped) return;
+    this.copilot?.stop('unavailable');
     this.update({ phase: 'failed', problem });
     this.teardown().catch(() => undefined);
   }
@@ -965,6 +1075,9 @@ export class RoomCall {
 
     // The session hands over the media keys from the moment it joins; LiveKit takes the ones that
     // came before its connection when it connects.
+    this.agentDevice = undefined;
+    this.sharedOutsideCall = false;
+    if (this.options.agentUserId !== undefined) this.followMembers();
     if (this.encrypted) this.keyProvider = new MatrixRtcKeyProvider();
     try {
       // Announce the membership; the session shares this device's media key with the others.
@@ -985,6 +1098,11 @@ export class RoomCall {
         [{ type: 'livekit', livekit_service_url: serviceUrl, livekit_alias: room.roomId }],
         {
           manageMediaKeys: this.encrypted,
+          // Never let MatrixRTC share a recent screen-bearing key with new members,
+          // even if a burst of joins would normally suppress key rotation.
+          ...(this.options.agentUserId !== undefined
+            ? { keyRotationGracePeriodMs: 0, keyRotationParticipantLimit: Number.POSITIVE_INFINITY }
+            : {}),
           callIntent: this.state.camera ? 'video' : 'audio',
           notificationType: rejoin ? undefined : this.options.notify,
           notificationLifetimeMs: RING_LIFETIME_MS,
@@ -1042,10 +1160,7 @@ export class RoomCall {
     this.followMembers();
     // LiveKit takes up the keys set before it connected with the newest index of any member as
     // current; this device's own key is set again so its media goes out with that one.
-    const own = this.ownKey;
-    if (own) {
-      this.keyProvider?.setParticipantKey(own.key, own.index, this.identity).catch(() => undefined);
-    }
+    this.installLocalKey();
 
     const cameraOp = this.toggleOps.camera;
     // A rejoin opens no input in the background, and nothing opens on media that was let go.
@@ -1135,6 +1250,7 @@ export class RoomCall {
       this.state.phase !== 'connected' ||
       this.rejoin ||
       !this.serviceUrl ||
+      this.isAgentCall() ||
       !isNativeScreenShareAvailable() ||
       this.nativeScreenShare
     ) {
@@ -1191,11 +1307,78 @@ export class RoomCall {
     }
   }
 
+  private isAgentCall() {
+    return (
+      this.options.agentUserId !== undefined ||
+      !!this.room.currentState?.getStateEvents(StateEvent.MindroomAgentCall, '')?.getContent()
+        ?.agent_user_id
+    );
+  }
+
+  private async shareWithAgent() {
+    if (this.copilot) return;
+    const agent = this.options.agentUserId;
+    const media = this.media;
+    const capture = desktopBridge()?.copilotCapture;
+    if (
+      !agent ||
+      !media ||
+      !capture ||
+      !this.encrypted ||
+      !this.localKeyInstalled ||
+      !this.ownKey ||
+      !this.agentDevice ||
+      this.sharedOutsideCall
+    ) {
+      this.update({ copilotStatus: 'unavailable' });
+      return;
+    }
+    this.ownKey.screenPeer = { userId: agent, deviceId: this.agentDevice };
+    const share = new CopilotShare({
+      mx: this.mx,
+      room: this.room,
+      session: this.session,
+      agent,
+      media,
+      capture,
+      ready: () =>
+        !this.stopped &&
+        this.media === media &&
+        this.state.phase === 'connected' &&
+        this.localKeyInstalled &&
+        !this.sharedOutsideCall,
+      publishing: () => this.update({ copilotStatus: 'publishing' }),
+      started: (copilotShare) =>
+        this.update({ copilotShare, screenShare: true, copilotStatus: undefined }),
+      ended: (reason) => {
+        const active = this.state.copilotShare || this.state.copilotStatus === 'publishing';
+        const copilotStatus = active && reason === 'unavailable' ? 'stopped' : reason;
+        this.copilot = undefined;
+        this.update({ copilotShare: undefined, screenShare: false, copilotStatus });
+      },
+    });
+    this.copilot = share;
+    this.update({ copilotStatus: 'selecting' });
+    await share.start();
+  }
+
+  dismissCopilotNotice() {
+    this.update({ copilotStatus: undefined });
+  }
+
   /**
    * Starts or stops sharing a screen, window or tab the person picks (with the tab's sound where
    * the browser offers it). Closing the browser's picker leaves sharing off without a problem.
    */
   async setScreenShare(on: boolean) {
+    if (on && this.isAgentCall()) {
+      await this.shareWithAgent();
+      return;
+    }
+    if (!on && this.copilot) {
+      this.copilot.stop();
+      return;
+    }
     if (!on && this.nativeScreenShare) {
       await this.setNativeScreenShare(false);
       if (!this.media?.localParticipant.isScreenShareEnabled) return;
@@ -1228,6 +1411,19 @@ export class RoomCall {
       if (participant.isScreenShareEnabled) this.dismissScreenShareNotice();
     }
     this.refresh();
+  }
+
+  setLiveDesktop(on: boolean) {
+    if (!on) {
+      this.liveDesktop?.stop();
+      return;
+    }
+    const { copilotShare: share, liveDesktop } = this.state;
+    if (!this.media || !share || liveDesktop?.shareId === share.shareId) return;
+    this.liveDesktop = startLiveDesktop(this, this.media, share, (state) => {
+      if (state === 'stopped') this.liveDesktop = undefined;
+      this.update({ liveDesktop: { state, shareId: share.shareId } });
+    });
   }
 
   dismissScreenShareNotice() {
@@ -1359,6 +1555,9 @@ export class RoomCall {
 
   /** Lets go of the media room: none of its events reach this call any more. */
   private detachMedia(): MediaRoom | undefined {
+    this.liveDesktop?.stop();
+    this.copilot?.stop();
+    this.localKeyInstalled = false;
     const media = this.media;
     this.media = undefined;
     this.watchInputTrack('microphone');

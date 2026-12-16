@@ -85,11 +85,31 @@ if (process.platform === 'darwin') {
     ]);
   }
   if (process.env.MINDROOM_SKIP_CONTROL_HUD_BUILD !== '1') {
-    buildWhenStale('mindroom-control-hud', 'scripts/build-control-hud.sh', [
-      'electron/native/control_hud.swift',
-      'electron/native/control-hud-Info.plist',
+    const output = 'mindroom-copilot-capture';
+    const source = 'electron/native/copilot_capture.swift';
+    const info = 'electron/native/copilot-capture-Info.plist';
+    buildWhenStale(
+      output,
       'scripts/build-macos-swift-helper.sh',
-    ]);
+      [source, info],
+      [
+        path.join(shellDir, output),
+        source,
+        ...['-sectcreate', '__TEXT', '__info_plist', info].flatMap((flag) => ['-Xlinker', flag]),
+      ]
+    );
+    for (const kind of ['control', 'overlay']) {
+      buildWhenStale(
+        `mindroom-${kind}-hud`,
+        'scripts/build-control-hud.sh',
+        [
+          `electron/native/${kind}_hud.swift`,
+          `electron/native/${kind}-hud-Info.plist`,
+          'scripts/build-macos-swift-helper.sh',
+        ],
+        [kind]
+      );
+    }
   }
   const screenshotHelper = 'mindroom-screenshot-helper';
   // Keep dev builds that already opted into Quick Capture compatible with its native CLI.

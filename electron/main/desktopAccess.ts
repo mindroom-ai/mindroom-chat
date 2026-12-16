@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { app, dialog, shell } from 'electron';
+import { app, dialog, powerMonitor, shell } from 'electron';
 import { tryDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import {
+  hasActiveControlAuthority,
   hasDesktopGuiPolicy,
   needsDesktopAccessRevoke,
   selectPendingShellApproval,
@@ -67,7 +68,9 @@ import {
   DesktopBridgeProcess,
   DesktopHelperError,
   type DesktopBridgeExit,
+  type DesktopHudFrame,
   type DesktopHelperResolution,
+  type DesktopHelperRetirement,
 } from './desktopBridgeProcess';
 import {
   confirmsNoControllerGrants,
@@ -76,6 +79,8 @@ import {
   normalizeBrowserExtensionInstall,
   parseBrowserExtensionInstall,
 } from './desktopBridgeStatus';
+import { registerLiveDesktopCapture, type LiveCaptureProvider } from './liveDesktop';
+import { NativeOverlayHud } from './nativeOverlayHud';
 import { createShellApprovalWindow } from './shellApprovalWindow';
 
 export { MINDROOM_APP_IDS, registerDesktopAccessHandlers };
@@ -135,11 +140,13 @@ export type DesktopAccessOptions = {
   configPath?: string;
   storagePath?: string;
   preload: string;
+  nativeOverlayPath?: string;
   nativeBinaryPath?: string;
   nativeIconPath?: string;
   isQuitting: () => boolean;
   onBeforeRelaunch?: () => void;
   getMainWindow?: () => Electron.BrowserWindow | undefined;
+  liveCapture?: LiveCaptureProvider;
   resolution: DesktopHelperResolution;
   isTestHelper?: boolean;
   enableLoginItem?: boolean;
@@ -150,10 +157,14 @@ export type DesktopAccessOptions = {
   openPath?: (targetPath: string) => Promise<string>;
   readInstalledApps?: () => Promise<InstalledMacApp[]>;
   createBridgeProcess?: (callbacks: {
+    onHudFrame: (frame: DesktopHudFrame) => void;
+    onOverlayReady: () => void;
     onStatus: (status: DesktopAccessDeviceStatus) => void;
+    onTransportLoss: (retirement: DesktopHelperRetirement) => void;
     onExit: (info: DesktopBridgeExit) => void;
   }) => DesktopBridgeClient;
   createControlHud?: (options: {
+    onWindows: (ids: number[]) => void;
     onStop: () => void;
     platform: NodeJS.Platform;
     appNamesById: Readonly<Record<string, string>>;
@@ -302,7 +313,46 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       console.warn('[desktop control HUD] Could not stop control:', error);
     });
   };
+  let overlay: NativeOverlayHud | undefined;
+  let retiringOverlay: Promise<void> | undefined;
+  let transportStop: (DesktopHelperRetirement & { control: boolean }) | undefined;
+  let controlWindows: number[] = [];
+  let locked = false;
+  const syncOverlay = () => {
+    if (!overlay) return;
+    const grants = new Set<string>();
+    if (!locked && !stopsInProgress && !revocations.get(undefined)?.active && !stopPromise) {
+      for (const [key, status] of getHelperSlots()) {
+        if (
+          !revocations.get(key)?.active &&
+          hasActiveControlAuthority({
+            availability: options.resolution.availability,
+            helperRunning: Boolean(bridge?.isRunning()),
+            status,
+          })
+        )
+          grants.add(key);
+      }
+    }
+    overlay.update(grants);
+  };
+  const lock = () => {
+    locked = true;
+    syncOverlay();
+  };
+  const unlock = () => {
+    locked = false;
+    syncOverlay();
+  };
+  if (platform === 'darwin' && options.nativeOverlayPath) {
+    powerMonitor.on('lock-screen', lock);
+    powerMonitor.on('unlock-screen', unlock);
+  }
   const hudOptions = {
+    onWindows: (ids: number[]) => {
+      controlWindows = ids;
+      overlay?.setControlWindows(ids);
+    },
     onStop: onStopActiveControl,
     platform,
     appNamesById,
@@ -315,7 +365,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       : undefined;
   const syncControlHud = (snapshot: DesktopAccessSnapshot): void => {
     try {
-      controlHud?.update(snapshot);
+      syncOverlay();
+      controlHud?.update(snapshot, transportStop?.control);
     } catch (error) {
       console.warn('[desktop control HUD] Could not update:', error);
     }
@@ -380,26 +431,65 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     }
   };
 
+  let live: ReturnType<typeof registerLiveDesktopCapture> | undefined;
+  const retireHelper = (unexpected: boolean) => {
+    live?.close();
+    overlay?.dispose();
+    retiringOverlay = overlay?.waitForExit();
+    overlay = undefined;
+    // Live grants belong to this generation; recovery only reconnects the transport.
+    pendingRevocations.clear();
+    latestStatus = null;
+    extensionHelperGeneration += 1;
+    browserExtensionStatus = undefined;
+    browserExtensionSynced = false;
+    browserExtensionUnsupported = false;
+    devicePermissions.cancelAutoAdvance();
+    if (unexpected)
+      helperError = transportStop
+        ? 'MindRoom Desktop Helper disconnected unexpectedly.'
+        : 'MindRoom Desktop Helper exited unexpectedly.';
+    if (stopped) return;
+    syncUi();
+  };
   const bridgeCallbacks = {
+    onTransportLoss: (retirement: DesktopHelperRetirement) => {
+      // Keep only an emergency Stop route, never authority from the last status.
+      const control = getHelperSlots().some(
+        ([, slot]) => slot.bridge.state === 'control' || slot.bridge.active_action !== null
+      );
+      transportStop = { ...retirement, control };
+      if (stopsInProgress || isRevoking()) retirement.terminate();
+      retireHelper(true);
+    },
+    onOverlayReady: () => {
+      if (!bridge || platform !== 'darwin' || stopped || stopPromise) return;
+      overlay?.dispose();
+      overlay = new NativeOverlayHud(
+        (...args) => bridge.request(...args),
+        options.nativeOverlayPath,
+        controlWindows
+      );
+    },
+    onHudFrame: (frame: DesktopHudFrame) => {
+      if (stopped) return;
+      if (frame.type === 'overlay') overlay?.command(frame.account_key, frame.command);
+      else controlHud?.setYielding(frame.account_key, frame.yielding);
+    },
+    onLiveDesktop: (event: Record<string, unknown>) => live?.host(event),
     onStatus: (next: DesktopAccessDeviceStatus) => {
       if (stopped) return;
       acceptStatus(next);
+      live?.check();
       syncUi();
       void syncBrowserExtension().catch(() => undefined);
       devicePermissions.maybeAdvance(bridge, syncUi);
     },
     onExit: ({ unexpected, wasReady }: DesktopBridgeExit) => {
-      // Live grants belong to the exited helper; recovery only reconnects the transport.
-      pendingRevocations.clear();
-      latestStatus = null;
-      extensionHelperGeneration += 1;
-      browserExtensionStatus = undefined;
-      browserExtensionSynced = false;
-      browserExtensionUnsupported = false;
-      devicePermissions.cancelAutoAdvance();
-      if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
-      if (stopped) return;
-      syncUi();
+      if (transportStop) {
+        transportStop = undefined;
+        syncUi();
+      } else retireHelper(unexpected);
       if (unexpected && wasReady) void recoverHelperAfterExit().catch(() => undefined);
     },
   };
@@ -514,6 +604,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return true;
   };
 
+  if (platform === 'darwin' && bridge && options.liveCapture && options.getMainWindow) {
+    live = registerLiveDesktopCapture({
+      bridge,
+      capture: options.liveCapture,
+      getMainWindow: options.getMainWindow,
+      consumeGesture: () =>
+        !stopped && !stopPromise && stopsInProgress === 0 && !isRevoking() && consumeGesture(),
+    });
+  }
+
   const consumeDecisionGesture = (): boolean => {
     if (now() - shellGestureAt > GESTURE_WINDOW_MS) return false;
     shellGestureAt = -Infinity;
@@ -563,6 +663,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       // A crash-triggered launch and a passive status read share one recovery attempt.
       if (launch && automatic) automaticRecoveryBlocked = true;
       helperConnection = (async () => {
+        if (launch && (transportStop || retiringOverlay)) {
+          await Promise.all([transportStop?.untilExit, retiringOverlay]);
+          retiringOverlay = undefined;
+          if (stopPromise || stopped)
+            throw new DesktopHelperError('helper_stopped', 'Desktop helper stopped.');
+        }
         if (launch) await bridge.start();
         if (mode === 'startup' || !latestStatus) await fetchStatus(bridge);
         if (automatic) syncUi();
@@ -962,9 +1068,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
+    live?.close();
     stopControlEpoch += 1;
     stopsInProgress += 1;
+    syncOverlay();
     try {
+      if (transportStop) {
+        transportStop.terminate();
+        await transportStop.untilExit;
+        return syncUi();
+      }
       return await revokeActiveControl();
     } finally {
       stopsInProgress -= 1;
@@ -1007,8 +1120,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         ? isRevoking()
         : revocations.get(undefined)?.active || revocations.get(accountKey)?.active;
     if (inProgress) return { ok: false, code: 'REVOKE_IN_PROGRESS' };
+    transportStop?.terminate();
     const revocation = { epoch: ++revocationEpoch, active: true };
+    live?.close(accountKey);
     revocations.set(accountKey, revocation);
+    syncOverlay();
     if (!accountKey || setupAuth?.accountKey === accountKey) {
       if (staged) staged.stage = 'abort';
       else setupAuth = undefined;
@@ -1238,7 +1354,13 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     },
 
     stop(): Promise<void> {
+      live?.close();
       stopPromise ??= (async () => {
+        overlay?.update(new Set());
+        if (platform === 'darwin' && options.nativeOverlayPath) {
+          powerMonitor.off('lock-screen', lock);
+          powerMonitor.off('unlock-screen', unlock);
+        }
         devicePermissions.cancelAutoAdvance();
         try {
           // Finish any submitted RPC, then roll back an uncommitted setup while the helper is alive.
@@ -1248,11 +1370,14 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         } catch (error) {
           console.warn('[desktop access] Setup cleanup during quit failed:', error);
         } finally {
+          if (transportStop) await transportStop.untilExit;
           stopped = true;
           pendingRevocations.clear();
           latestStatus = null;
           setupAuth = undefined;
           try {
+            overlay?.dispose();
+            overlay = undefined;
             tray.destroy();
             controlHud?.dispose();
             shellWindow.destroy();
@@ -1597,6 +1722,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         const shouldAutoRequest =
           hadNoGuiAppsBefore || (req.mode === 'full' && !wasControllerFullBefore);
         if (shouldAutoRequest) devicePermissions.cancelAutoAdvance();
+        live?.close(accountKey);
         await applyUpdateLimits(ctx, req);
         const after = latestSlot(accountKey) ?? before;
         if (!hasGuiControllers()) {
@@ -1611,6 +1737,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     removeController: (controllerKey, accountKey) =>
       runAccountBridge(consumeGesture, accountKey, async (scoped, client) => {
         const auth = knownPairing();
+        live?.close(accountKey);
         clearConsent(controllerKey, accountKey);
         const before = requireAccountStatus(accountKey);
         let revocationError: string | undefined;

@@ -1,0 +1,313 @@
+import AppKit
+import ImageIO
+
+// Synthetic only. No NSApplication, TCC, window enumeration, HID queries or capture.
+@main @MainActor
+private enum CopilotCaptureTests {
+    static let screen = ShareDisplay(id: 8, frame: CGRect(x: -1000, y: 0, width: 1000, height: 800))
+    static let editor = ShareWindow(id: 5, pid: 42, appId: "com.apple.TextEdit", launched: Date(timeIntervalSince1970: 60),
+                                    frame: CGRect(x: -900, y: 0, width: 400, height: 300))
+    static let picked = ShareSource.window(editor)
+
+    static func main() async throws {
+        // A concurrent capture of the primary display may see the picker. No titles from other displays.
+        precondition(ShareSource.window(editor).label == "Window #5 · com.apple.TextEdit · 400×300 at -900, 0")
+        testRequests()
+        testConsent()
+        testPrivacy()
+        try await testWindowLists()
+        try testWire()
+        await testFrames()
+        print("Copilot capture tests passed: explicit clicks, identity, CG/SCK visibility, privacy, positive selection, bounded drift, Stop, bounds, wire")
+    }
+
+    static func testRequests() {
+        var gate = FrameRequests()
+        precondition(gate.receive(Data("frame\n".utf8), selected: false) == .stop)
+        for invalid in ["", "Frame\n", "frame\r\n", "frame\nframe\n", "selected\n", "frame "] {
+            var request = FrameRequests()
+            precondition(request.receive(Data(invalid.utf8), selected: true) == .stop)
+        }
+        var request = FrameRequests()
+        precondition(request.receive(Data("fr".utf8), selected: true) == .more)
+        precondition(request.receive(Data("ame".utf8), selected: true) == .more)
+        precondition(request.receive(Data([10]), selected: true) == .capture)
+        request.complete()
+        precondition(request.receive(Data("frame\n".utf8), selected: true) == .capture)
+        precondition(request.receive(Data("frame\n".utf8), selected: true) == .stop)
+    }
+
+    static func testConsent() {
+        let agent = "@mindroom_helper:server.test:8448"
+        precondition(validAgent(agent))
+        for unsafe in ["", "Agent", "@agent:", "@a\nshare:host", "@name:host\u{202e}", "@x:host\t", "@x:" + String(repeating: "a", count: 300)] {
+            precondition(!validAgent(unsafe))
+        }
+        precondition(physicalClick(pid: 0, state: 1, tag: 0, clicks: 1))
+        // Including MindRoom's HID-state synthetic events, not just private state.
+        precondition(!physicalClick(pid: 44, state: 1, tag: 0, clicks: 1))
+        precondition(!physicalClick(pid: 0, state: -1, tag: 0, clicks: 1))
+        precondition(!physicalClick(pid: 0, state: 0, tag: 0, clicks: 1))
+        precondition(!physicalClick(pid: 0, state: 1, tag: 0x4D524454, clicks: 1))
+        precondition(!physicalClick(pid: 0, state: 1, tag: 0, clicks: 2))
+        var gate = ClickGate()
+        gate.press(number: 0, physical: true, at: 0)
+        precondition(!gate.release(number: 0, physical: true, at: 0.1))
+        gate.press(number: 1, physical: true, at: 0.2)
+        precondition(!gate.release(number: 2, physical: true, at: 0.3))
+        precondition(!gate.release(number: 7, physical: true, at: 1))
+        gate.press(number: 7, physical: false, at: 2)
+        precondition(!gate.release(number: 7, physical: true, at: 3))
+        gate.press(number: 7, physical: true, at: 4)
+        precondition(!gate.release(number: 7, physical: false, at: 5))
+        precondition(!gate.release(number: 7, physical: true, at: 6))
+        gate.press(number: 7, physical: true, at: 7)
+        precondition(!gate.release(number: 7, physical: true, at: 30))
+        gate.press(number: 7, physical: true, at: 31)
+        precondition(gate.release(number: 7, physical: true, at: 31.1))
+        precondition(!gate.release(number: 7, physical: true, at: 31.2))
+    }
+
+    static func testPrivacy() {
+        precondition(!unlocked(nil))
+        precondition(!unlocked([:]))
+        let session: [String: Any] = ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true]
+        precondition(unlocked(session)) // macOS omits the lock key when unlocked.
+        precondition(sessionReady(session, secureInput: false, frontmost: editor.appId))
+        precondition(!sessionReady(session, secureInput: true, frontmost: editor.appId))
+        precondition(!sessionReady(session, secureInput: false, frontmost: nil))
+        precondition(!sessionReady(session, secureInput: false, frontmost: "com.apple.SecurityAgent"))
+        for bad: Any in [true, "false", NSNull()] {
+            var locked = session
+            locked["CGSSessionScreenIsLocked"] = bad
+            precondition(!unlocked(locked))
+        }
+        precondition(!unlocked(["kCGSSessionOnConsoleKey": false, "kCGSessionLoginDoneKey": true]))
+        precondition(!privateOwner("com.apple.TextEdit"))
+        precondition(privateOwner(nil))
+        precondition(privateOwner(""))
+        for app in ["com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent", "com.apple.Passwords",
+                    "com.apple.LocalAuthenticationRemoteService", "com.apple.KEYCHAINACCESS", "com.1password.1password",
+                    "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.bitwarden.beta.desktop.helper",
+                    "org.keepassxc.keepassxc", "com.dashlane.dashlane", "me.proton.pass.desktop", "in.sinew.enpass"] {
+            precondition(privateOwner(app))
+            precondition(!shareableApp(app))
+        }
+        for app in ["chat.mindroom.control-hud", "chat.mindroom.overlay-hud", "chat.mindroom.copilot-capture",
+                    "com.apple.TextEdit.fake", "", "org.unknown.App"] {
+            precondition(!shareableApp(app))
+        }
+        precondition(shareableApp(editor.appId))
+    }
+
+    static func testWindowLists() async throws {
+        let normal = NSWindow.Level.normal.rawValue, status = NSWindow.Level.statusBar.rawValue
+        let bar = CGRect(x: screen.frame.minX, y: 0, width: screen.frame.width, height: 28)
+        let item = CGRect(x: -70, y: 0, width: 24, height: bar.height)
+        let manager = "com.1password.1password", auth = "com.apple.LocalAuthentication.UIAgent"
+        let apps: [pid_t: String] = [editor.pid: editor.appId, 43: manager, 44: auth,
+                                     45: "chat.mindroom.overlay-hud", 46: "chat.mindroom.control-hud", 47: editor.appId]
+        func cg(_ id: CGWindowID, _ pid: pid_t, _ layer: Int, _ frame: CGRect, alpha: Double = 1) -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer,
+             kCGWindowBounds as String: frame.dictionaryRepresentation, kCGWindowAlpha as String: alpha]
+        }
+        func sc(_ id: CGWindowID, _ pid: pid_t?, _ layer: Int, _ frame: CGRect, onScreen: Bool = true) -> ScreenWindow {
+            ScreenWindow(id: id, pid: pid, appId: pid.flatMap { apps[$0] }, layer: layer, frame: frame, onScreen: onScreen)
+        }
+        let raw = [cg(6, 43, status, item),
+                   cg(7, 43, normal, editor.frame, alpha: 0), cg(8, 99, normal, .zero),
+                   cg(9, 45, normal, editor.frame), cg(10, 46, normal, editor.frame),
+                   cg(11, editor.pid, normal, editor.frame, alpha: 0), cg(12, 99, normal, editor.frame, alpha: 0)]
+        let shareable = [sc(6, 43, status, item),
+                         sc(7, 43, normal, editor.frame), sc(8, nil, normal, .zero), sc(9, 45, normal, editor.frame),
+                         sc(10, 46, normal, editor.frame), sc(11, editor.pid, normal, editor.frame),
+                         sc(12, nil, normal, editor.frame), sc(13, 44, normal, editor.frame, onScreen: false),
+                         sc(14, 43, normal, .zero), sc(15, editor.pid, normal, editor.frame)]
+        func inspect(_ extra: [[String: Any]] = [], _ windows: [ScreenWindow] = [],
+                     source: ShareWindow? = nil) throws -> ShareScene {
+            let source = source ?? editor
+            let first = cg(source.id, source.pid, normal, source.frame)
+            let last = sc(source.id, source.pid, normal, source.frame)
+            return try classifyWindows([first] + raw + extra, shareable: shareable + windows + [last],
+                                       displays: [screen], menuBars: [bar], ownPID: 101) { pid in
+                precondition(pid != 99, "Invisible windows must not even need a bundle lookup")
+                return apps[pid].map { ($0, editor.launched) }
+            }
+        }
+        let clean = try inspect()
+        precondition(!clean.isPrivate && clean.windows == [editor])
+        precondition(clean.included(.display(screen)) == [editor] && clean.included(picked) == [editor])
+        var server = cg(16, 100, status, bar)
+        server[kCGWindowOwnerName as String] = "Window Server"
+        let chrome = try inspect([server], [sc(16, nil, status, bar)])
+        precondition(!chrome.isPrivate && chrome.windows == [editor])
+        let conflicting = ScreenWindow(id: 16, pid: 100, appId: auth, layer: status, frame: bar, onScreen: true)
+        // A status item must not exempt another window of the same process. Dialogs can
+        // have any layer, be barely visible, or only occur in one of the two lists.
+        let floating = NSWindow.Level.floating.rawValue
+        for (extra, windows) in [
+            ([cg(16, 43, status, editor.frame)], [sc(16, 43, status, editor.frame)]),
+            ([cg(16, 43, NSWindow.Level.popUpMenu.rawValue, item)], []),
+            ([cg(16, 44, status, item)], []),
+            ([cg(16, 44, floating, CGRect(x: 0, y: 0, width: 1, height: 1), alpha: 0.001)], []),
+            ([], [sc(16, 44, floating, editor.frame)]), ([], [sc(16, 43, normal, editor.frame)]),
+            ([cg(16, 100, normal, editor.frame)], []), ([], [sc(16, nil, normal, editor.frame)]),
+            ([], [sc(7, 44, normal, editor.frame)]), ([cg(5, 43, normal, editor.frame)], []),
+            ([cg(16, editor.pid, normal, editor.frame)], [sc(16, 47, normal, editor.frame)]),
+            ([server], [conflicting]),
+        ] {
+            for afterCapture in [false, true] {
+                var captured = false
+                let reply = await protectedFrame(.display(screen), read: {
+                    if afterCapture && !captured { return clean }
+                    return try inspect(extra, windows)
+                }, capture: { _, included in
+                    precondition(included == [editor]); captured = true
+                }, encode: { _ in fatalError("Encoded a protected scene") }, active: { true })
+                precondition(reply.line == Reply.paused.line && captured == afterCapture)
+            }
+        }
+
+        var moved = editor
+        moved.frame.origin.x += 10
+        moved.frame.size.height += 30
+        let resized = try inspect(source: moved)
+        let added = try inspect([cg(16, editor.pid, normal, editor.frame)], [sc(16, editor.pid, normal, editor.frame)])
+        let denied = try inspect([cg(16, 44, floating, editor.frame)])
+        var reused = editor
+        reused.pid = 47
+        let replacement = try inspect(source: reused)
+        // CG order, not arbitrary SCK enumeration, distinguishes identical overlapping windows.
+        precondition(added.windows.map(\.id) == [5, 16])
+        precondition(added.pickerLabel(picked).hasPrefix("1/2 front to back"))
+        precondition(added.pickerLabel(.window(added.windows[1])).hasPrefix("2/2 front to back"))
+        precondition(added.canStart(picked, description: added.pickerLabel(picked)))
+        for changed in [added, resized, replacement, denied] {
+            precondition(!changed.canStart(picked, description: clean.pickerLabel(picked)))
+        }
+
+        func drift(_ source: ShareSource, _ snapshots: [ShareScene], captures: [[ShareWindow]], expect: Reply) async {
+            var queue = snapshots
+            var seen: [[ShareWindow]] = []
+            var encoded: [Int] = []
+            let result = await protectedFrame(source, read: { queue.removeFirst() }, capture: { _, included in
+                seen.append(included)
+                return seen.count
+            }, encode: { image in encoded.append(image); return Data([UInt8(image)]) }, active: { true })
+            precondition(queue.isEmpty && seen == captures && result.line == expect.line)
+            precondition(encoded == (expect.line == Reply.frame(Data([2])).line ? [2] : []))
+        }
+        await drift(picked, [clean, resized, resized, resized], captures: [[editor], [moved]], expect: .frame(Data([2])))
+        await drift(.display(screen), [clean, added, added, added], captures: [[editor], added.windows], expect: .frame(Data([2])))
+        await drift(picked, [clean, resized, resized, clean], captures: [[editor], [moved]], expect: .unavailable)
+        await drift(picked, [clean, resized, denied], captures: [[editor]], expect: .paused)
+        await drift(picked, [clean, resized, resized, denied], captures: [[editor], [moved]], expect: .paused)
+        await drift(.display(screen), [clean, replacement], captures: [[editor]], expect: .unavailable)
+        await drift(.display(screen), [clean, resized, replacement], captures: [[editor]], expect: .unavailable)
+        var queue = [clean, resized]
+        var attempts = 0
+        let cancelled = await protectedFrame(picked, read: { queue.removeFirst() }, capture: { _, _ in () },
+            encode: { _ in fatalError("Encoded after Stop") }, active: { attempts < 2 }, pace: { attempts += 1 })
+        precondition(cancelled.line == Reply.stop.line && attempts == 2 && queue.isEmpty)
+    }
+
+    static func testWire() throws {
+        precondition(Reply.unavailable.line == Data("{\"type\":\"unavailable\"}\n".utf8))
+        precondition(Reply.stop.line == Data("{\"type\":\"stop\"}\n".utf8))
+        let object = try JSONSerialization.jsonObject(with: Reply.selected(picked, 87).line) as! [String: Any]
+        precondition(object["type"] as? String == "selected")
+        precondition(object["windowIds"] as? [Int] == [87])
+        let window = object["source"] as! [String: Any]
+        precondition(window.count == 4 && window["kind"] as? String == "window")
+        precondition(window["windowId"] as? Int == 5 && window["pid"] as? Int == 42)
+        precondition(window["appId"] as? String == editor.appId)
+        let display = try JSONSerialization.jsonObject(with: Reply.selected(.display(screen), 87).line) as! [String: Any]
+        precondition(display["source"] as? [String: String] == ["kind": "display", "displayId": "8"])
+        let ceiling = Reply.frame(Data(repeating: 255, count: 1_400_000)).line
+        precondition(ceiling.count <= 2 * 1024 * 1024 && ceiling.last == 10)
+        precondition(ceiling.dropLast().allSatisfy { $0 != 10 })
+        precondition(Reply.frame(Data(repeating: 255, count: 1_500_000)).line == Reply.paused.line)
+        precondition(Reply.frame(Data()).line == Reply.paused.line)
+        precondition(fittedSize(CGSize(width: 3840, height: 2160)) == CGSize(width: 1280, height: 720))
+        precondition(fittedSize(CGSize(width: 2160, height: 3840)) == CGSize(width: 720, height: 1280))
+        precondition(fittedSize(.zero) == nil)
+        let image = CGContext(data: nil, width: 32, height: 12, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+        let line = Reply.frame(jpeg(image)!).line
+        let data = try JSONSerialization.jsonObject(with: line) as! [String: String]
+        let bytes = Data(base64Encoded: data["jpeg"]!)!
+        precondition(data["type"] == "frame" && bytes.starts(with: [0xff, 0xd8]))
+        let decoded = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(bytes as CFData, nil)!, 0, nil)!
+        precondition(decoded.width == 32 && decoded.height == 12)
+    }
+
+    static func testFrames() async {
+        var second = editor
+        second.id += 1
+        var elsewhere = editor
+        elsewhere.id += 2
+        elsewhere.frame.origin.x = 40
+        let scene = ShareScene(windows: [editor, second, elsewhere], displays: [screen])
+        var excluded = editor
+        excluded.id = 9
+        excluded.appId = "chat.mindroom.overlay-hud"
+        let filtered = ShareScene(windows: [editor, excluded], displays: [screen])
+        precondition(filtered.included(.display(screen)) == [editor])
+        precondition(filtered.included(.window(excluded)) == nil)
+        let denied = ShareScene(windows: [editor], displays: [screen],
+                                visibleOwners: [editor.appId, "com.apple.Passwords"])
+        let sentinel = Data("fixture".utf8)
+        func verify(_ snapshots: [ShareScene], source: ShareSource? = nil, expect: Reply,
+                    included: [UInt32] = [], revoke: Bool = false) async {
+            var queue = snapshots
+            var active = true
+            var captured: [[UInt32]] = []
+            var encoded = 0
+            let reply = await protectedFrame(source ?? picked, read: { queue.removeFirst() }, capture: { _, windows in
+                captured.append(windows.map(\.id))
+                active = !revoke
+                return sentinel
+            }, encode: { data in encoded += 1; return data }, active: { active })
+            precondition(captured == (included.isEmpty ? [] : [included]))
+            precondition(reply.line == expect.line)
+            precondition(encoded == (expect.line == Reply.frame(sentinel).line ? 1 : 0))
+        }
+        for blocked in [nil, "org.keepassxc.keepassxc", "com.apple.SecurityAgent", "com.agilebits.onepassword7"] {
+            var unsafe = scene
+            unsafe.visibleOwners = [editor.appId, blocked]
+            await verify([unsafe], expect: .paused)
+            await verify([scene, unsafe], expect: .paused, included: [5])
+        }
+        await verify([denied], expect: .paused)
+        await verify([scene, denied], expect: .paused, included: [5])
+        await verify([scene, scene], expect: .frame(sentinel), included: [5])
+        await verify([scene, scene], expect: .stop, included: [5], revoke: true)
+        await verify([scene, scene], source: .display(screen), expect: .frame(sentinel), included: [5, 6])
+        await verify([scene, denied], source: .display(screen), expect: .paused, included: [5, 6])
+        let lost = ShareScene(windows: [], displays: [screen])
+        await verify([lost], expect: .unavailable)
+        await verify([scene, lost], expect: .unavailable, included: [5])
+        await verify([lost], source: .display(screen), expect: .paused)
+        await verify([scene, lost], source: .display(screen), expect: .paused, included: [5, 6])
+        for mutate in [ { (w: inout ShareWindow) in w.pid += 1 }, { $0.id += 1 },
+                        { $0.appId = "com.apple.Preview" }, { $0.launched.addTimeInterval(1) } ] {
+            var replacement = editor
+            mutate(&replacement)
+            let changed = ShareScene(windows: [replacement], displays: [screen])
+            await verify([changed], expect: .unavailable)
+            await verify([scene, changed], expect: .unavailable, included: [5])
+        }
+        var moved = screen
+        moved.frame.origin.y += 1
+        await verify([scene, ShareScene(windows: [editor], displays: [moved])], source: .display(screen),
+                     expect: .unavailable, included: [5, 6])
+        enum Failure: Error { case unavailable }
+        let error = await protectedFrame(picked, read: { scene },
+            capture: { _, _ -> Data in throw Failure.unavailable }, encode: { _ in fatalError() }, active: { true })
+        precondition(error.line == Reply.paused.line)
+        let answer = await protectedFrame(picked, read: { throw Failure.unavailable },
+            capture: { _, _ -> Data in fatalError() },
+            encode: { _ in fatalError() }, active: { true })
+        precondition(answer.line == Reply.paused.line)
+    }
+}

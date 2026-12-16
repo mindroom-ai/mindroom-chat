@@ -1,7 +1,9 @@
 import { globalShortcut } from 'electron';
+import { hasActiveControlAuthority } from '../../src/app/lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
 import {
   HUD_STOP_ACCELERATOR,
+  PAUSED,
   deriveDesktopControlHudState,
   hasDesktopControlHudAuthority,
   makeHudViewState,
@@ -12,6 +14,7 @@ export const HUD_DEFAULT_LINGER_MS = 1500;
 
 type DesktopControlHudOptions = {
   onStop: () => void;
+  onWindows?: (ids: number[]) => void;
   platform?: NodeJS.Platform;
   lingerMs?: number;
   appNamesById?: Readonly<Record<string, string>>;
@@ -23,7 +26,8 @@ type DesktopControlHudOptions = {
 };
 
 export type DesktopControlHudHandle = {
-  update(snapshot: DesktopAccessSnapshot): void;
+  setYielding(account: string, yielding: boolean): void;
+  update(snapshot: DesktopAccessSnapshot, stopping?: boolean): void;
   dispose(): void;
   controlHudPid(): number | undefined;
 };
@@ -32,6 +36,7 @@ type Connection = { hud?: ReturnType<StartNativeHud> };
 
 export const createDesktopControlHud = ({
   onStop,
+  onWindows,
   platform = process.platform,
   lingerMs = HUD_DEFAULT_LINGER_MS,
   appNamesById,
@@ -54,6 +59,8 @@ export const createDesktopControlHud = ({
   let disposed = false;
   let label = '';
   let stopHint = '';
+  const yielding = new Set<string>();
+  let latest: DesktopAccessSnapshot | undefined;
 
   const clearLinger = () => {
     clearTimeout(lingerTimer);
@@ -93,6 +100,7 @@ export const createDesktopControlHud = ({
   const failNative = (attempt: Connection, error: unknown) => {
     if (connection !== attempt) return;
     connection = undefined;
+    onWindows?.([]);
     nativeDragging = false;
     console.warn('[desktop control HUD] Native HUD unavailable:', error);
     if (lingerExpired) hideAndRelease();
@@ -111,6 +119,9 @@ export const createDesktopControlHud = ({
     connection = attempt;
     try {
       const hud = startNativeHud({
+        onWindows: (ids) => {
+          if (connection === attempt) onWindows?.(ids);
+        },
         onFailure: (error) => failNative(attempt, error),
         onEvent: (event) => {
           if (connection !== attempt || !active) return;
@@ -133,14 +144,31 @@ export const createDesktopControlHud = ({
     }
   };
 
-  const update = (snapshot: DesktopAccessSnapshot) => {
+  const update = (snapshot: DesktopAccessSnapshot, stopping = false) => {
     if (platform !== 'darwin' || disposed) return;
-    const next = deriveDesktopControlHudState(snapshot, { platform, appNamesById });
+    latest = snapshot;
+    for (const key of yielding) {
+      const status = snapshot.accounts[key]?.status;
+      if (!status || !hasActiveControlAuthority({ ...snapshot, status })) yielding.delete(key);
+    }
+    const next = deriveDesktopControlHudState(snapshot, {
+      platform,
+      appNamesById,
+      yielding,
+      stopping,
+    });
     if (!next.visible) {
       const hasAuthority = hasDesktopControlHudAuthority(snapshot);
       if (!hasAuthority) collapsed = false;
-      if (active && hasAuthority) scheduleLingerHide();
-      else hideAndRelease();
+      if (active && hasAuthority) {
+        // A complete yield can occur between status polls. Never linger a
+        // stale pause or restore a potentially different account's target.
+        if (label === PAUSED) {
+          label = 'Controlling your Mac';
+          if (connection) showNative(connection);
+        }
+        scheduleLingerHide();
+      } else hideAndRelease();
       return;
     }
     clearLinger();
@@ -166,8 +194,17 @@ export const createDesktopControlHud = ({
     releaseStopShortcut();
     const hud = connection?.hud;
     connection = undefined;
+    onWindows?.([]);
     hud?.dispose();
   };
 
-  return { update, dispose, controlHudPid: () => connection?.hud?.pid() };
+  const setYielding = (account: string, paused: boolean) => {
+    if (!latest || disposed || !latest.accounts[account] || paused === yielding.has(account))
+      return;
+    if (paused) yielding.add(account);
+    else yielding.delete(account);
+    update(latest);
+  };
+
+  return { update, setYielding, dispose, controlHudPid: () => connection?.hud?.pid() };
 };

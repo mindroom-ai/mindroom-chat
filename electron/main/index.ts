@@ -445,6 +445,7 @@ const initializeApp = (): void => {
   const activeDesktopAccess = primaryServices?.desktopAccess;
   configureMainWindow({
     screenShare,
+    copilotCapture: primaryServices?.copilotCapture,
     updater: Boolean(primaryServices?.updates),
     desktopAccess: activeDesktopAccess?.isAvailable(),
     profile: profiles?.active,

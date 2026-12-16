@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
+import { isRecord } from './desktopBridgeStatus';
 import type { HudViewState } from './desktopControlHudView';
 
 const BINARY = 'mindroom-control-hud';
@@ -31,6 +31,7 @@ export const resolveControlHudIconPath = ({
 export type NativeHudEvent = 'stop' | 'toggle-collapse' | 'drag-start' | 'drag-end';
 export type StartNativeHud = (callbacks: {
   onEvent: (event: NativeHudEvent) => void;
+  onWindows?: (ids: number[]) => void;
   onFailure: (error: unknown) => void;
 }) => {
   show(state: HudViewState): void;
@@ -39,25 +40,70 @@ export type StartNativeHud = (callbacks: {
   pid(): number | undefined;
 };
 
+export const windowIds = (value: unknown): value is number[] =>
+  Array.isArray(value) &&
+  value.length <= 32 &&
+  new Set(value).size === value.length &&
+  value.every(
+    (id: unknown) => typeof id === 'number' && Number.isInteger(id) && id > 0 && id <= 0xffffffff
+  );
+
 export const startNativeControlHud = (
   binaryPath: string,
   iconPath: string | undefined,
-  { onEvent, onFailure }: Parameters<StartNativeHud>[0]
+  { onEvent, onFailure, onWindows }: Parameters<StartNativeHud>[0]
 ): ReturnType<StartNativeHud> => {
+  const transport = startHudProcess(
+    binaryPath,
+    onFailure,
+    ({ type, windowIds: ids }) => {
+      if (type === 'hud_windows' && windowIds(ids) && ids.length === 1) onWindows?.(ids);
+      if (
+        type === 'stop' ||
+        type === 'toggle-collapse' ||
+        type === 'drag-start' ||
+        type === 'drag-end'
+      )
+        onEvent(type);
+    },
+    iconPath
+  );
+  let lastLine = '';
+  const send = (command: { type: 'hide' } | ({ type: 'show' } & HudViewState)) => {
+    const line = JSON.stringify(command);
+    if (lastLine !== line) transport.send(line);
+    lastLine = line;
+  };
+  return {
+    show: (state) => send({ type: 'show', ...state }),
+    hide: () => send({ type: 'hide' }),
+    dispose: transport.dispose,
+    pid: transport.pid,
+  };
+};
+
+// Only Electron main and the bundled native HUDs participate in this pipe.
+export const startHudProcess = (
+  binaryPath: string,
+  onFailure: (error: unknown) => void,
+  onMessage: (message: Record<string, unknown>) => void,
+  iconPath?: string
+) => {
   if (!existsSync(binaryPath)) throw new Error(`Missing native HUD at ${binaryPath}`);
   const args = ['--parent-pid', String(process.pid)];
   if (iconPath) args.push('--icon', iconPath);
   const child = spawn(binaryPath, args, { stdio: ['pipe', 'pipe', 'inherit'] });
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   let disposed = false;
   let ended = false;
-  let lastLine = '';
+  let partial = Buffer.alloc(0);
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
 
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    lines.close();
+    clearTimeout(drainTimer);
+    child.stdout.off('data', read);
     if (ended) return;
     child.stdin.end('{"type":"quit"}\n');
     killTimer = setTimeout(() => {
@@ -70,21 +116,25 @@ export const startNativeControlHud = (
     dispose();
     onFailure(error);
   };
-  const onLine = (line: string) => {
-    let message: { type?: unknown } | null;
-    try {
-      message = JSON.parse(line) as typeof message;
-    } catch {
-      return;
+  const read = (chunk: Buffer) => {
+    let bytes = Buffer.concat([partial, chunk]);
+    while (!disposed) {
+      const end = bytes.indexOf(10);
+      if ((end < 0 ? bytes.length : end) > 32768) return fail(new Error('Oversized HUD frame'));
+      if (end < 0) {
+        partial = Buffer.from(bytes);
+        break;
+      }
+      const line = bytes.toString('utf8', 0, end);
+      bytes = bytes.subarray(end + 1);
+      let message: unknown;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (isRecord(message)) onMessage(message);
     }
-    const type = message?.type;
-    if (
-      type === 'stop' ||
-      type === 'toggle-collapse' ||
-      type === 'drag-start' ||
-      type === 'drag-end'
-    )
-      onEvent(type);
   };
   const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
     ended = true;
@@ -93,8 +143,9 @@ export const startNativeControlHud = (
   };
   child.on('error', fail);
   child.stdin.on('error', fail);
-  lines.on('error', fail);
-  lines.on('line', onLine);
+  child.stdout.on('error', fail);
+  child.stdout.on('data', read);
+  child.stdout.on('end', () => fail(new Error('Native HUD output closed')));
   child.once('exit', onExit);
   child.once('close', () => {
     ended = true;
@@ -104,19 +155,25 @@ export const startNativeControlHud = (
     child.stdin.off('error', fail);
     // An in-flight write can still report EPIPE after the child has closed.
     child.stdin.on('error', () => {});
-    lines.off('error', fail);
-    lines.off('line', onLine);
+    child.stdout.off('data', read);
   });
 
-  const send = (command: { type: 'hide' } | ({ type: 'show' } & HudViewState)) => {
-    const line = `${JSON.stringify(command)}\n`;
-    if (disposed || line === lastLine) return;
-    lastLine = line;
-    child.stdin.write(line);
-  };
   return {
-    show: (state) => send({ type: 'show', ...state }),
-    hide: () => send({ type: 'hide' }),
+    closed: new Promise<void>((resolve) => {
+      child.once('close', () => resolve());
+      child.once('exit', () => resolve());
+    }),
+    send(line: string) {
+      if (disposed) return;
+      if (child.stdin.writableLength > 65536) return fail(new Error('Native HUD blocked'));
+      if (!child.stdin.write(`${line}\n`) && !drainTimer) {
+        drainTimer = setTimeout(() => fail(new Error('Native HUD blocked')), 1000).unref();
+        child.stdin.once('drain', () => {
+          clearTimeout(drainTimer);
+          drainTimer = undefined;
+        });
+      }
+    },
     dispose,
     pid: () => (!disposed && !ended ? child.pid : undefined),
   };

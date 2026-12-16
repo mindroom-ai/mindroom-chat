@@ -594,3 +594,68 @@ describe('createDesktopControlHud', () => {
     expect(native.show).toHaveBeenCalledOnce();
   });
 });
+
+it('pauses only the matching slot, keeps Stop, and restores the current target including on a slot switch', () => {
+  const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => 123 };
+  const onWindows = vi.fn();
+  const onStop = vi.fn();
+  const startNativeHud = vi.fn<StartNativeHud>().mockReturnValue(native);
+  const hud = createDesktopControlHud({ platform: 'darwin', startNativeHud, onWindows, onStop });
+  const first = makeMultiSnapshot(makeActiveSnapshot({ label: 'Notes' }), makeSnapshot());
+  const [key] = Object.keys(first.accounts);
+  if (!key) throw new Error('missing test account');
+  hud.update(first);
+  const callbacks = startNativeHud.mock.calls[0]?.[0];
+  callbacks?.onWindows?.([35]);
+  expect(onWindows).toHaveBeenCalledWith([35]);
+  hud.setYielding('unknown', true);
+  expect(native.show.mock.lastCall?.[0]).toMatchObject({ label: 'Controlling Notes' });
+  hud.setYielding(key, true);
+  expect(native.show.mock.lastCall?.[0]).toMatchObject({
+    label: 'Paused: you have control',
+    stopHint: '⌘⇧Esc',
+    ariaLabel: 'MindRoom paused: you have control',
+  });
+  callbacks?.onEvent('stop');
+  expect(onStop).toHaveBeenCalledOnce();
+  hud.setYielding(key, false);
+  expect(native.show.mock.lastCall?.[0]).toMatchObject({ label: 'Controlling Notes' });
+  hud.setYielding(key, true);
+  hud.update(
+    makeMultiSnapshot(makeSnapshot({ status: null }), makeActiveSnapshot({ label: 'Finder' }))
+  );
+  expect(native.show.mock.lastCall?.[0]).toMatchObject({ label: 'Controlling Finder' });
+  hud.update(first);
+  expect(native.show.mock.lastCall?.[0]).toMatchObject({ label: 'Controlling Notes' });
+  hud.dispose();
+  callbacks?.onWindows?.([36]);
+  expect(onWindows).toHaveBeenLastCalledWith([]);
+});
+
+it('clears Paused between status polls without dropping Stop during linger', () => {
+  vi.useFakeTimers();
+  const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => 123 };
+  const onStop = vi.fn();
+  const startNativeHud = vi.fn<StartNativeHud>().mockReturnValue(native);
+  const hud = createDesktopControlHud({ platform: 'darwin', startNativeHud, onStop });
+  try {
+    const snapshot = makeMultiSnapshot(makeSnapshot(), makeSnapshot());
+    const [key] = Object.keys(snapshot.accounts);
+    if (!key) throw new Error('missing test account');
+    hud.update(snapshot);
+    hud.setYielding(key, true);
+    expect(native.show.mock.lastCall?.[0].label).toBe('Paused: you have control');
+    hud.setYielding(key, false);
+    expect(native.show.mock.lastCall?.[0].label).toBe('Controlling your Mac');
+    startNativeHud.mock.calls[0]?.[0].onEvent('stop');
+    expect(onStop).toHaveBeenCalledOnce();
+    hud.setYielding(key, true);
+    hud.update(makeMultiSnapshot(makeSnapshot({ status: null }), makeSnapshot()));
+    expect(native.show.mock.lastCall?.[0].label).toBe('Controlling your Mac');
+    hud.update({ ...snapshot, helperRunning: false });
+    expect(native.hide).toHaveBeenCalledOnce();
+  } finally {
+    hud.dispose();
+    vi.useRealTimers();
+  }
+});

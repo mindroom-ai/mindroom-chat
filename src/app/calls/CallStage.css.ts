@@ -102,6 +102,7 @@ export const Screens = style({
   ...bareList,
   display: 'grid',
   gridTemplateColumns: `repeat(auto-fill, minmax(${FLOW_TILE}, 1fr))`,
+  gridAutoRows: 'max-content',
   height: '100%',
   gap: toRem(TILE_GAP),
   overflowY: 'auto',

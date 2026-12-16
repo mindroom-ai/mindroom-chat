@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createKeyMaterialFromBuffer } from 'livekit-client';
-import { MatrixRtcKeyProvider, sendCallKey, type CallKeyDelivery } from './callKeyProvider';
+import {
+  MatrixRtcKeyProvider,
+  sendCallKey,
+  sendScreenConsent,
+  type CallKeyDelivery,
+} from './callKeyProvider';
 
 const agent = { userId: '@agent:test', deviceId: 'AGENTDEVICE' };
 
@@ -153,5 +158,40 @@ describe('MatrixRtcKeyProvider', () => {
     } finally {
       importKeySpy.mockRestore();
     }
+  });
+});
+
+describe('screen consent', () => {
+  const consent = {
+    roomId: '!call:test',
+    deviceId: 'MYDEVICE',
+    shareId: 'nonce',
+    trackSid: 'TR_sid',
+    active: true,
+    to: agent,
+  };
+  it('sends only the bound tuple to one exact Olm device, never room state', async () => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
+    await sendScreenConsent(mx, consent);
+    expect(encryptToDeviceMessages).toHaveBeenCalledExactlyOnceWith(
+      'io.mindroom.screen_share.v1',
+      [agent],
+      {
+        v: 1,
+        room_id: '!call:test',
+        device_id: 'MYDEVICE',
+        share_id: 'nonce',
+        track_sid: 'TR_sid',
+        active: true,
+      }
+    );
+    expect(sendToDevice).toHaveBeenCalledExactlyOnceWith('m.room.encrypted', sentContent);
+  });
+  it('rechecks permission after key discovery and rejects plaintext transport', async () => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(false, true);
+    await expect(sendScreenConsent(mx, consent, () => false)).rejects.toThrow();
+    encryptToDeviceMessages.mockResolvedValueOnce({ ...batchFor(true), eventType: 'plain' });
+    await expect(sendScreenConsent(mx, consent)).rejects.toThrow();
+    expect(sendToDevice).not.toHaveBeenCalled();
   });
 });

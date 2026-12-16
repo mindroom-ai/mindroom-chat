@@ -256,7 +256,14 @@ final class HudView: NSView {
                width: size.width, height: size.height)
     }
 
+    func reportWindow() {
+        guard let number = window?.windowNumber, let id = UInt32(exactly: number), id > 0 else { exit(1) }
+        print("{\"type\":\"hud_windows\",\"windowIds\":[\(id)]}")
+        fflush(stdout)
+    }
+
     @objc private func reclamp() {
+        reportWindow()
         guard let panel = window, panel.isVisible || anchor != nil else { return }
         if anchor != nil {
             place(panel.frame)
@@ -312,7 +319,8 @@ final class HudView: NSView {
 
 @MainActor
 func makeControlHudPanel(icon: NSImage?) -> (ControlHudPanel, HudView) {
-    let panel = ControlHudPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+    let panel = ControlHudPanel(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+                                styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
     panel.animationBehavior = .none
     panel.isOpaque = false
@@ -349,6 +357,7 @@ private let controlHudEntrypoint: Void = MainActor.assumeIsolated {
     let (panel, view) = makeControlHudPanel(icon: icon)
 
     signal(SIGPIPE, SIG_IGN)
+    view.reportWindow()
     let signals = [SIGTERM, SIGINT].map { number in
         signal(number, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: number, queue: .main)

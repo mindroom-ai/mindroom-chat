@@ -17,6 +17,10 @@ const electronMocks = vi.hoisted(() => {
   const ipcHandlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
   return {
     ipcHandlers,
+    powerMonitor: {
+      on: vi.fn<(name: string, callback: () => void) => void>(),
+      off: vi.fn(),
+    },
     app: {
       relaunch: vi.fn(),
       exit: vi.fn(),
@@ -70,6 +74,7 @@ import {
   createDesktopAccess,
   registerDesktopAccessHandlers,
   type DesktopBridgeClient,
+  type DesktopAccessOptions,
 } from './desktopAccess';
 import {
   bindingFromStatus,
@@ -81,6 +86,7 @@ import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAcc
 import { DesktopHelperError, normalizeHelperStatus } from './desktopBridgeProcess';
 import { confirmsNoControllerGrants, normalizeSlotStatus } from './desktopBridgeStatus';
 import { createDesktopControlHud, HUD_DEFAULT_LINGER_MS } from './desktopControlHud';
+import * as hudTransport from './nativeControlHud';
 import type { StartNativeHud } from './nativeControlHud';
 import { sendDesktopStatusEvent } from './ipc';
 
@@ -2300,7 +2306,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
           name: 'MindRoom Chat',
           path: '/Applications/MindRoom Chat.app',
         },
-        ...['control-hud', 'update-hud'].map((name) => ({
+        ...['control-hud', 'update-hud', 'overlay-hud', 'copilot-capture'].map((name) => ({
           bundleId: `chat.mindroom.${name}`,
           name,
           path: `/Applications/${name}.app`,
@@ -5523,6 +5529,127 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 
 describe('desktop control HUD integration', () => {
+  it('clears idle marks and fences a pending confirmation on lock without sleep', async () => {
+    electronMocks.Tray.mockImplementation(function () {
+      return makeFakeTrayInstance();
+    });
+    const status = makeBaseStatus();
+    status.config.enabled = true;
+    status.bridge.state = 'control';
+    status.authority.control_available = true;
+    const fake = createFakeBridgeClient(status);
+    vi.mocked(fake.client.request).mockResolvedValue({});
+    const commands: unknown[] = [];
+    const launch = vi.spyOn(hudTransport, 'startHudProcess').mockImplementation(() => ({
+      send: (line) => {
+        commands.push(JSON.parse(line));
+      },
+      dispose: vi.fn(),
+      closed: Promise.resolve(),
+      pid: () => 123,
+    }));
+    const yieldStatus = vi.fn();
+    let host!: Parameters<NonNullable<DesktopAccessOptions['createBridgeProcess']>>[0];
+    let windows!: (ids: number[]) => void;
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      userDataDir: makeTempDir(),
+      storagePath: makeTempDir(),
+      nativeOverlayPath: '/fake/hud',
+      enableControlHud: true,
+      preload: '/app/preload.cjs',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: (callbacks) => {
+        host = callbacks;
+        fake.setOnStatus(callbacks.onStatus);
+        return fake.client;
+      },
+      createControlHud: ({ onWindows }) => {
+        windows = onWindows;
+        return {
+          update: vi.fn(),
+          setYielding: yieldStatus,
+          dispose: vi.fn(),
+          controlHudPid: () => 123,
+        };
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+    try {
+      const account_key = testAccountKey;
+      const command = (value: Record<string, unknown>) =>
+        host.onHudFrame({ type: 'overlay', v: 2, account_key, command: value });
+      const power = (name: string) =>
+        electronMocks.powerMonitor.on.mock.calls.find(([event]) => name === event)?.[1]();
+      windows([30]);
+      expect(fake.client.request).not.toHaveBeenCalled();
+      host.onOverlayReady();
+      await fake.client.start();
+      host.onHudFrame({ type: 'foreground_yield', account_key, yielding: true });
+      expect(yieldStatus).toHaveBeenCalledWith(account_key, true);
+      const send = launch.mock.calls[0]?.[2];
+      send?.({ type: 'overlay_windows', windowIds: [31, 32, 33] });
+      await setImmediate();
+      expect(fake.client.request).toHaveBeenCalledWith(
+        'set_excluded_windows',
+        {
+          window_ids: [30, 31, 32, 33],
+          interactive_window_ids: [30, 32, 33],
+          overlay_available: true,
+        },
+        2000
+      );
+      command({
+        type: 'draw',
+        id: 'idle',
+        primitives: [{ kind: 'circle', cx: 50, cy: 60, r: 10 }],
+      });
+      await setImmediate();
+      send?.({ type: 'annotation_shown', id: 'idle' });
+      const requestId = randomUUID();
+      command({
+        type: 'confirm_show',
+        requestId,
+        timeoutMs: 15000,
+        x: 50,
+        y: 60,
+        summary: 'Click Format in Charts',
+      });
+      await setImmediate();
+      power('lock-screen');
+      expect(commands.slice(-2)).toEqual([
+        { type: 'clear', id: 'idle' },
+        { type: 'confirm_cancel', requestId },
+      ]);
+      send?.({ type: 'confirm_result', requestId, decision: 'approve' });
+      await setImmediate();
+      expect(fake.client.request).toHaveBeenCalledWith(
+        'overlay_event',
+        { account_key, event: { type: 'confirm_result', requestId, decision: 'cancel' } },
+        2000
+      );
+      expect(fake.client.request).toHaveBeenLastCalledWith(
+        'set_excluded_windows',
+        { window_ids: [30], interactive_window_ids: [30], overlay_available: false },
+        2000
+      );
+      fake.pushStatus({});
+      expect(launch).toHaveBeenCalledOnce();
+      power('unlock-screen');
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(
+        commands.filter((frame) => (frame as { type: string }).type === 'confirm_show')
+      ).toHaveLength(1);
+    } finally {
+      await access.stop();
+      launch.mockRestore();
+    }
+    expect(electronMocks.powerMonitor.off).toHaveBeenCalledTimes(2);
+  });
+
   it('stays hidden when Full Access is idle, lingers across rapid actions, stops active control cleanly, and cancels linger on stop()', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
@@ -5764,6 +5891,7 @@ describe('desktop control HUD integration', () => {
         return fake.client;
       },
       createControlHud: () => ({
+        setYielding: vi.fn(),
         update: () => {
           throw new Error('hud crashed');
         },

@@ -165,6 +165,7 @@ const dismissScreenShareNotice = vi.fn();
 const dismissNativeScreenShareStatus = vi.fn();
 const dismissStoppedInput = vi.fn();
 const callMethods = {
+  setLiveDesktop: vi.fn(),
   setMicrophone,
   setCamera,
   setScreenShare,
@@ -665,13 +666,120 @@ describe('the call view title bar', () => {
 });
 
 describe('the control bar', () => {
+  const share = {
+    shareId: 'one',
+    trackSid: 'TR',
+    agentUserId: '@mindroom_helper:panel.test',
+    agentDeviceId: 'BOT',
+  };
+
+  it('shows the pending request, lets the person cancel and returns focus to Stop sharing', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = {
+      ...calls.state!,
+      screenShare: true,
+      copilotShare: share,
+      liveDesktop: { state: 'connecting', shareId: share.shareId },
+    };
+    const { rerender } = renderPanel();
+    const name = 'Cancel live desktop request';
+    const cancel = screen.getByRole('button', { name, pressed: false });
+    expect(cancel.textContent).toContain(name);
+    cancel.focus();
+    fireEvent.click(cancel);
+    expect(callMethods.setLiveDesktop).toHaveBeenCalledWith(false);
+    expect(setScreenShare).not.toHaveBeenCalled();
+    calls.state = { ...calls.state, liveDesktop: { state: 'stopped', shareId: share.shareId } };
+    rerender(panel());
+    expect(document.activeElement).toBe(button('Stop Screenshare'));
+  });
+
+  it.each([true, false])('restores lost live focus only when held: %s', (focused) => {
+    agentCall({ roomId: room.roomId });
+    calls.state = {
+      ...calls.state!,
+      screenShare: true,
+      copilotShare: share,
+      liveDesktop: { state: 'on', shareId: share.shareId },
+    };
+    const { rerender } = renderPanel();
+    const sound = screen.getByRole('button', { name: 'Turn Off Sound' });
+    const stop = screen.getByRole('button', { name: 'Stop live desktop actions' });
+    (focused ? stop : sound).focus();
+    calls.state = { ...calls.state, screenShare: false, copilotShare: undefined };
+    rerender(panel());
+    const start = screen.getByRole('button', { name: `Share with ${share.agentUserId}` });
+    expect(document.activeElement).toBe(focused ? start : sound);
+  });
+
+  it('offers live actions separately on the current protected agent share only', async () => {
+    agentCall({ roomId: room.roomId });
+    const request = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('mindroomDesktop', { liveDesktop: { request } });
+    try {
+      const { rerender } = renderPanel();
+      expect(button('Allow live desktop actions')).toBeNull();
+      calls.state = { ...calls.state!, screenShare: true, copilotShare: share };
+      rerender(panel());
+      const control = await screen.findByRole('button', { name: 'Allow live desktop actions' });
+      expect(request).toHaveBeenCalledWith({ kind: 'eligible', shareId: 'one' });
+      control.focus();
+      press('Allow live desktop actions');
+      expect(callMethods.setLiveDesktop).toHaveBeenCalledWith(true);
+      calls.state = {
+        ...calls.state,
+        liveDesktop: { state: 'connecting', shareId: share.shareId },
+      };
+      rerender(panel());
+      expect(document.activeElement).toBe(button('Cancel live desktop request'));
+      calls.state = { ...calls.state, liveDesktop: { state: 'on', shareId: share.shareId } };
+      rerender(panel());
+      expect(document.activeElement).toBe(control);
+      expect(control.textContent).toContain('Stop live desktop actions');
+      expect(control.getAttribute('aria-pressed')).toBe('true');
+      press('Stop live desktop actions');
+      expect(callMethods.setLiveDesktop).toHaveBeenLastCalledWith(false);
+      expect(setScreenShare).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('distinguishes cancellation, Stop during startup and missing Screen Recording', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = { ...calls.state!, copilotStatus: 'selecting' };
+    const { rerender } = renderPanel();
+    expect(screen.getByText('Connecting screen share…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel sharing request' }));
+    expect(setScreenShare).toHaveBeenCalledWith(false);
+    calls.state = { ...calls.state, copilotStatus: 'publishing' };
+    rerender(panel());
+    expect(screen.getByText('Connecting screen share…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop Screenshare' }));
+    expect(setScreenShare).toHaveBeenCalledWith(false);
+    calls.state = { ...calls.state, copilotStatus: 'permission' };
+    rerender(panel());
+    expect(screen.getByText(/Relaunch MindRoom Chat/)).toBeTruthy();
+    expect(button('Open System Settings')).toBeTruthy();
+    calls.state = { ...calls.state, copilotStatus: 'agent' };
+    rerender(panel());
+    expect(screen.getByText(/verify an encrypted screen connection/)).toBeTruthy();
+    calls.state = { ...calls.state, copilotStatus: 'stopped' };
+    rerender(panel());
+    expect(screen.getByText('Screen sharing stopped.')).toBeTruthy();
+  });
+
   it('offers the camera and screen sharing in an agent call too', () => {
     agentCall({ roomId: room.roomId });
     renderPanel();
 
     const controls = screen.getByRole('toolbar', { name: 'Standup' });
     expect(within(controls).getByRole('button', { name: 'Start Camera' })).toBeTruthy();
-    expect(within(controls).getByRole('button', { name: 'Start Screenshare' })).toBeTruthy();
+    expect(within(controls).queryByRole('button', { name: 'Start Screenshare' })).toBeNull();
+    fireEvent.click(
+      within(controls).getByRole('button', { name: 'Share with @mindroom_helper:panel.test' })
+    );
+    expect(setScreenShare).toHaveBeenCalledWith(true);
   });
 });
 
@@ -1411,12 +1519,11 @@ describe('in-app screen share and stopped-device notices', () => {
     agentCall({ roomId: room.roomId });
     const { rerender } = renderPanel();
 
-    // With web sharing available, keeps the direct web share button instead of the native menu.
+    // Agent calls never use either the web or native iOS capture path.
     expect(button('Share entire screen')).toBeNull();
     expect(button('Start Screenshare')).toBeNull();
-    const webButton = screen.getByRole('button', { name: 'Share this app' });
-    expect(webButton.getAttribute('aria-haspopup')).toBeNull();
-    fireEvent.click(webButton);
+    expect(button('Share this app')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Share with @mindroom_helper:panel.test' }));
     expect(setScreenShare).toHaveBeenCalledWith(true);
     expect(setNativeScreenShare).not.toHaveBeenCalled();
 

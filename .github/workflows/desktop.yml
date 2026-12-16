@@ -102,10 +102,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Test protected capture with synthetic inputs
+        run: |
+          swiftc -DCOPILOT_CAPTURE_TEST electron/native/copilot_capture.swift electron/native/copilot_capture_test.swift -o "$RUNNER_TEMP/copilot_capture_test"
+          "$RUNNER_TEMP/copilot_capture_test"
       - name: Run native macOS HUD tests
         run: |
           swiftc -DCONTROL_HUD_TEST electron/native/control_hud.swift electron/native/control_hud_test.swift -o "$RUNNER_TEMP/control_hud_test"
           "$RUNNER_TEMP/control_hud_test"
+          swiftc -DOVERLAY_HUD_TEST electron/native/overlay_hud.swift electron/native/overlay_hud_test.swift -o "$RUNNER_TEMP/overlay_hud_test"
+          "$RUNNER_TEMP/overlay_hud_test"
       - uses: actions/setup-node@v7
         with:
           node-version: 24
