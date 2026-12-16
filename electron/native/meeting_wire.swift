@@ -13,6 +13,7 @@ struct MeetingDestination: Decodable, Equatable {
 }
 
 struct MeetingConfig: Equatable {
+    let offerID: String?
     let enabled: Bool
     let observeOnly: Bool
     let ignored: Set<String>
@@ -20,7 +21,8 @@ struct MeetingConfig: Equatable {
     let defaultID: String?
 
     init(enabled: Bool = false, ignored: Set<String> = [], destinations: [MeetingDestination] = [],
-         defaultID: String? = nil, observeOnly: Bool = false) {
+         defaultID: String? = nil, observeOnly: Bool = false, offerID: String? = nil) {
+        self.offerID = offerID
         self.enabled = enabled
         self.observeOnly = observeOnly
         self.ignored = ignored
@@ -37,7 +39,7 @@ struct MeetingConfig: Equatable {
     }
 
     func matchesConsent(_ other: Self) -> Bool {
-        enabled == other.enabled && ignored == other.ignored && destinations == other.destinations && defaultID == other.defaultID
+        offerID == other.offerID && enabled == other.enabled && ignored == other.ignored && destinations == other.destinations && defaultID == other.defaultID
     }
 
     func destination(_ id: String?) -> MeetingDestination? { destinations.first { $0.id == id } }
@@ -51,6 +53,7 @@ enum MeetingCommand {
     private struct Message: Decodable {
         let type: String
         let watcherEnabled: Bool?
+        let offerId: String?
         let observeOnly: Bool?
         let ignoredBundleIds: [String]?
         let destinations: [MeetingDestination]?
@@ -65,10 +68,11 @@ enum MeetingCommand {
         guard data.count <= maxBytes, let message = try? JSONDecoder().decode(Message.self, from: data) else { return nil }
         switch message.type {
         case "configure":
-            guard let enabled = message.watcherEnabled, let destinations = message.destinations else { return nil }
+            guard let enabled = message.watcherEnabled, let destinations = message.destinations,
+                  let offerID = message.offerId, UUID(uuidString: offerID) != nil else { return nil }
             return .configure(MeetingConfig(enabled: enabled, ignored: Set(message.ignoredBundleIds ?? []),
                                             destinations: destinations, defaultID: message.defaultDestinationId,
-                                            observeOnly: message.observeOnly ?? false))
+                                            observeOnly: message.observeOnly ?? false, offerID: offerID))
         case "pause": return message.sessionId.map(Self.pause)
         case "resume": return message.sessionId.map(Self.resume)
         case "stop": return message.sessionId.map(Self.stop)

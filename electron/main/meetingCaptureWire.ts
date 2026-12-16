@@ -21,12 +21,16 @@ export const meetingId = (value: unknown): value is string =>
 export const meetingPid = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value > 1 && value <= 0x7fffffff;
 
+const meetingOfferId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value);
+
 export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undefined => {
   if (
     !isRecord(input) ||
     typeof input.enabled !== 'boolean' ||
     (input.observeOnly !== undefined && typeof input.observeOnly !== 'boolean') ||
     !Array.isArray(input.destinations) ||
+    (input.destinations.length > 0 && !meetingOfferId(input.offerId)) ||
     (input.defaultDestinationId !== null && !meetingId(input.defaultDestinationId)) ||
     (input.ignoredBundleIds !== undefined && !Array.isArray(input.ignoredBundleIds))
   )
@@ -65,6 +69,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
     : [];
   return {
     enabled: input.enabled,
+    ...(meetingOfferId(input.offerId) && { offerId: input.offerId }),
     ...(!input.enabled && input.observeOnly && { observeOnly: true }),
     destinations: [...destinations.values()],
     defaultDestinationId: preferred?.personal ? preferred.id : null,
@@ -133,9 +138,11 @@ const meetingAppName = (value: unknown): string | undefined => {
 export const startedSession = (
   frame: Record<string, unknown>
 ): ActiveMeetingSession | undefined => {
-  const { sessionId, destinationId, bundleId, pid, startedAtMs } = frame;
+  const { offerId, sessionId, destinationId, bundleId, pid, startedAtMs } = frame;
   const appName = meetingAppName(frame.appName);
   if (
+    !meetingOfferId(offerId) ||
+    typeof frame.manual !== 'boolean' ||
     !meetingId(sessionId) ||
     !meetingId(destinationId) ||
     !meetingId(bundleId) ||
@@ -144,7 +151,7 @@ export const startedSession = (
     !time(startedAtMs)
   )
     return undefined;
-  return { sessionId, destinationId, bundleId, appName, pid, startedAtMs, paused: false };
+  return { offerId, sessionId, destinationId, bundleId, appName, pid, startedAtMs, paused: false };
 };
 
 export const endReason = (value: unknown): Ended['reason'] | undefined => {

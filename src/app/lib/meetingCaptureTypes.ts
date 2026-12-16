@@ -21,6 +21,7 @@ export type MeetingCaptureErrorCode =
 export type MeetingDestinationOption = { id: string; label: string; personal?: boolean }; // max 20 items, label <= 80 chars
 
 export type ActiveMeetingSession = {
+  offerId: string;
   sessionId: string;
   appName: string;
   bundleId: string;
@@ -39,6 +40,7 @@ export type MeetingCaptureStatus = {
 };
 
 export type MeetingWatcherConfig = {
+  offerId?: string; // Required for a nonempty offer.
   enabled: boolean;
   observeOnly?: boolean;
   ignoredBundleIds?: readonly string[];
@@ -48,7 +50,7 @@ export type MeetingWatcherConfig = {
 
 export type MeetingCaptureEvent =
   | { type: 'status'; status: MeetingCaptureStatus }
-  | { type: 'prompt-dismissed'; errorCode?: MeetingCaptureErrorCode }
+  | { type: 'prompt-dismissed'; offerId: string; errorCode?: MeetingCaptureErrorCode }
   | { type: 'session-started'; session: ActiveMeetingSession }
   | { type: 'session-paused'; sessionId: string; paused: boolean }
   | {

@@ -148,6 +148,7 @@ function rig(config?: ClientConfig, watch: boolean | 'chooser' | 'multiple' = fa
     emit({
       type: 'session-started',
       session: {
+        offerId: host.setWatcherConfig.mock.lastCall?.[0].offerId ?? 'unoffered',
         sessionId: 'native-1',
         destinationId: roomId,
         appName: 'Test',
@@ -185,6 +186,7 @@ it.each([false, true])(
       },
     ]);
     expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith({
+      offerId: expect.any(String),
       enabled: false,
       destinations: [{ id: roomId, personal: false, label: 'Project' }],
       defaultDestinationId: null,
@@ -591,7 +593,6 @@ it('keeps a verified automatic destination when a different offered room is remo
   );
   expect(t.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
     true,
-    false,
     true,
   ]);
   expect(t.host.stop).not.toHaveBeenCalled();
@@ -658,6 +659,7 @@ it('keeps an explicit deployment on its guarded direct path', async () => {
   vi.stubGlobal('fetch', fetch);
   await t.start();
   expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith({
+    offerId: expect.any(String),
     enabled: false,
     destinations: [{ id: roomId, personal: true, label: 'Project' }],
     defaultDestinationId: roomId,

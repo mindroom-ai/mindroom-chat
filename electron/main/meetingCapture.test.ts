@@ -23,7 +23,9 @@ class FakeHelper extends EventEmitter {
   }
 }
 
+const offerId = '10000000-0000-4000-8000-000000000001';
 const config = {
+  offerId,
   enabled: true,
   destinations: [{ id: '!test:example.test', label: 'Private notes' }],
   defaultDestinationId: null,
@@ -33,6 +35,8 @@ const [destination] = config.destinations;
 if (!destination) throw new Error('Missing test destination');
 const session = {
   type: 'session-started',
+  offerId,
+  manual: false,
   sessionId: 'fake-session',
   destinationId: destination.id,
   appName: 'Example meeting app',
@@ -99,6 +103,7 @@ describe('meeting capture host', () => {
 
   it('clamps and deduplicates options, sanitizes labels, and never chooses the first option', () => {
     const parsed = parseMeetingConfig({
+      offerId,
       enabled: true,
       destinations: [
         { id: destination.id, label: `Fake \n\u202e${'x'.repeat(120)}` },
@@ -149,12 +154,37 @@ describe('meeting capture host', () => {
     ).toBe('!dm:example.org');
   });
 
+  it('does not reinterpret an old native assent or outcome under a new offer for the same room', () => {
+    const { helper, manager, events, spawn } = fixture();
+    const old = '10000000-0000-4000-8000-000000000001';
+    const current = '10000000-0000-4000-8000-000000000002';
+    const initial = { ...config, offerId: old };
+    manager.configure(initial);
+    manager.configure({
+      ...initial,
+      offerId: current,
+      enabled: false,
+      observeOnly: true,
+      destinations: [{ ...destination, personal: true }],
+    });
+    manager.prompt();
+    helper.emitMessage({ type: 'prompt-dismissed', offerId: old });
+    helper.emitMessage({ type: 'capture-error', offerId: old, errorCode: 'CAPTURE_FAILED' });
+    helper.emitMessage({ ...session, offerId: old, manual: false });
+    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: session.sessionId });
+    expect(events.map(({ type }) => type)).not.toContain('prompt-dismissed');
+    expect(manager.status().activeSession).toBeNull();
+    helper.emitMessage({ ...session, offerId: current, manual: true });
+    expect(manager.status().activeSession).toMatchObject({ offerId: current });
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
   it('reports native dismissal without establishing a capture session', () => {
     const { helper, manager, events } = fixture();
     manager.configure({ ...config, enabled: false });
     manager.prompt();
-    helper.emitMessage({ type: 'prompt-dismissed' });
-    expect(events.at(-1)).toEqual({ type: 'prompt-dismissed' });
+    helper.emitMessage({ type: 'prompt-dismissed', offerId });
+    expect(events.at(-1)).toEqual({ type: 'prompt-dismissed', offerId });
     expect(manager.status().activeSession).toBeNull();
   });
 
@@ -166,6 +196,7 @@ describe('meeting capture host', () => {
     expect(helper.commands).toEqual([
       {
         type: 'configure',
+        offerId,
         watcherEnabled: false,
         destinations: config.destinations,
         defaultDestinationId: null,
@@ -175,10 +206,15 @@ describe('meeting capture host', () => {
     ]);
     expect(manager.status().activeSession).toBeNull();
     helper.emitMessage(stretch);
-    helper.emitMessage({ ...session, sessionId: 'wrong-session', destinationId: 'not-selected' });
+    helper.emitMessage({
+      ...session,
+      manual: true,
+      sessionId: 'wrong-session',
+      destinationId: 'not-selected',
+    });
     expect(manager.status().activeSession).toBeNull();
     expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: 'wrong-session' });
-    helper.emitMessage(session);
+    helper.emitMessage({ ...session, manual: true });
     helper.emitMessage(stretch);
     helper.emitMessage({ ...stretch, source: 'remote' });
     manager.control('pause', session.sessionId);
@@ -224,7 +260,7 @@ describe('meeting capture host', () => {
       watcherEnabled: false,
       observeOnly: true,
     });
-    helper.emitMessage(session);
+    helper.emitMessage({ ...session, manual: true });
     const disabled = parseMeetingConfig({ ...manual, observeOnly: false });
     if (!disabled) throw new Error('Invalid disabled config');
     expect(manager.configure(disabled)).toMatchObject({
@@ -249,6 +285,15 @@ describe('meeting capture host', () => {
       roomId: destination.id,
     });
     expect(spawn).toHaveBeenCalledOnce();
+  });
+
+  it('rejects delayed automatic assent after opt-out even if the offer ID is unchanged', () => {
+    const { helper, manager } = fixture();
+    manager.configure(config);
+    manager.configure({ ...config, enabled: false });
+    helper.emitMessage(session);
+    expect(manager.status().activeSession).toBeNull();
+    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: session.sessionId });
   });
 
   it('keeps the consented session and its final audio when only the watcher is disabled', () => {
@@ -278,7 +323,7 @@ describe('meeting capture host', () => {
       const { helper, manager, events } = fixture();
       manager.configure({ ...config, enabled });
       if (!enabled) manager.prompt();
-      helper.emitMessage(session);
+      helper.emitMessage({ ...session, manual: !enabled });
       const started = events.length;
       const empty = { ...config, enabled, destinations: [] };
       const idle = manager.configure(empty);
@@ -367,6 +412,7 @@ describe('meeting capture host', () => {
   it.each([
     ['blank label', { appName: '\n\u202e\u200d' }],
     ['oversized label', { appName: 'x'.repeat(1025) }],
+    ['an invalid offer ID', { offerId: 'bad' }],
     ['joiner in an opaque ID', { sessionId: 'id\u200d' }],
   ])('releases the helper if a native start has %s', (_name, overrides) => {
     const { helper, manager, events, spawn } = fixture();
@@ -439,7 +485,7 @@ describe('meeting capture host', () => {
   it('shows permission state and only opens settings through an allowlisted target', async () => {
     const { helper, manager, openSettings } = fixture();
     manager.configure(config);
-    helper.emitMessage({ type: 'capture-error', errorCode: 'SYSTEM_AUDIO_DENIED' });
+    helper.emitMessage({ type: 'capture-error', offerId, errorCode: 'SYSTEM_AUDIO_DENIED' });
     expect(manager.status()).toMatchObject({ permissions: { systemAudio: 'denied' } });
     helper.emitMessage({ type: 'open-settings', kind: 'microphone' });
     helper.emitMessage({ type: 'open-settings', kind: 'file:///etc/passwd' });

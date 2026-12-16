@@ -3,6 +3,7 @@ import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { startExternalCall, type ExternalCall, type ExternalCallHttp } from './externalCall';
 
 const session = {
+  offerId: 'synthetic-offer',
   sessionId: 'capture-1',
   appName: 'Example Calls',
   bundleId: 'org.example.calls',

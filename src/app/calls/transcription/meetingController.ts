@@ -1,3 +1,4 @@
+import { randomUuid } from '../../lib/randomUuid';
 import { isRecord } from '../../lib/isRecord';
 import {
   MEETING_CAPTURE_PENDING_EVENT,
@@ -144,14 +145,10 @@ export function createMeetingController({
       dispatch: route,
     };
   };
-  const choices = async (ids: readonly string[], automatic = false) => {
+  const choices = async (ids: readonly string[]) => {
     const offeredHints = hints;
-    const prior = automatic && nativeConfig?.enabled ? configured : undefined;
     const checks = await Promise.allSettled(
-      [...new Set(ids)].slice(0, 20).map(async (id) => {
-        const dispatch = prior?.get(id)?.dispatch;
-        return check(id, scope.signal, dispatch?.authorize() ? dispatch : undefined);
-      })
+      [...new Set(ids)].slice(0, 20).map((id) => check(id, scope.signal))
     );
     return checks.flatMap((result) =>
       result.status === 'fulfilled' ? [{ ...result.value, hints: offeredHints }] : []
@@ -172,31 +169,19 @@ export function createMeetingController({
       eligible(id) &&
       dispatch.authorize() &&
       (personal || !privateIds.has(id));
-    let verified = rooms.filter(usable);
-    // Keep native episodes only when every still-authorized automatic offer has the same consent identity.
-    const sameOffer =
-      verified.length === configured.size &&
-      verified.every(({ destination, dispatch }) => {
-        const old = configured.get(destination.id);
-        return (
-          old?.dispatch === dispatch &&
-          old.destination.label === destination.label &&
-          old.destination.personal === destination.personal
-        );
-      });
-    if (
-      configured.size &&
-      (!enabled || !verified.length || (nativeConfig?.enabled && !sameOffer))
-    ) {
-      await turnOff();
-      verified = rooms.filter(usable);
+    const verified = rooms.filter(usable);
+    if (scope.signal.aborted || occupied()) return false;
+    if (!verified.length) {
+      if (configured.size) status(await turnOff());
+      return false;
     }
-    if (scope.signal.aborted || occupied() || !verified.length) return false;
     const ignored = hints?.ignored ?? [];
     const observeOnly =
       !enabled && hints?.enabled && hints.roomIds.some((id) => roomIdValid(id) && eligible(id));
     const destinations = verified.map(({ destination }) => destination);
+    // The offer ID fences consent, not the native process or its opted-in episode history.
     const draft: MeetingWatcherConfig = {
+      offerId: randomUuid(),
       enabled,
       ...(observeOnly && { observeOnly: true }),
       destinations,
@@ -211,7 +196,12 @@ export function createMeetingController({
       if (personal) privateIds.add(id);
     });
     nativeConfig = draft;
-    status(await host.setWatcherConfig(draft));
+    try {
+      status(await host.setWatcherConfig(draft));
+    } catch (error) {
+      await turnOff().catch(() => undefined);
+      throw error;
+    }
     return true;
   };
   const occupied = () => !!active || view.finishing;
@@ -249,7 +239,7 @@ export function createMeetingController({
     update({ pending: true });
     try {
       const current = hints;
-      const rooms = current?.enabled ? await choices(current.roomIds, true) : [];
+      const rooms = current?.enabled ? await choices(current.roomIds) : [];
       if (!scope.signal.aborted && current === hints) {
         if (occupied()) {
           dirty = true;
@@ -320,7 +310,9 @@ export function createMeetingController({
   const admit = async (native: ActiveMeetingSession) => {
     if (active?.native.sessionId === native.sessionId) return;
     const choice = configured.get(native.destinationId);
+    const stale = native.offerId !== nativeConfig?.offerId;
     if (
+      stale ||
       occupied() ||
       !choice ||
       (!view.prompting && !(nativeConfig?.enabled && hints?.enabled)) ||
@@ -329,17 +321,18 @@ export function createMeetingController({
     ) {
       const incumbent = active;
       const offered = configured;
-      if (view.prompting) update({ prompting: false, issue: 'destinationChanged' });
+      if (!stale && view.prompting) update({ prompting: false, issue: 'destinationChanged' });
       try {
         await host.stop(native.sessionId);
       } catch {
         if (!scope.signal.aborted && active === incumbent && configured === offered) {
           if (hints?.enabled) dirty = true;
+          if (view.prompting) update({ prompting: false, issue: 'hostFailed' });
           await turnOff().catch(() => undefined);
         }
       }
       // Native has consumed its prompt even if Chat rejects the session before admission.
-      if (hints?.enabled && !occupied()) dirty = true;
+      if (!stale && hints?.enabled && !occupied()) dirty = true;
       void refreshWatcher();
       return;
     }
@@ -475,7 +468,7 @@ export function createMeetingController({
       return;
     }
     if (event.type === 'prompt-dismissed') {
-      if (view.prompting) {
+      if (view.prompting && event.offerId === nativeConfig?.offerId) {
         update({ prompting: false, issue: event.errorCode });
         if (hints?.enabled) dirty = true;
         void refreshWatcher();
@@ -483,7 +476,8 @@ export function createMeetingController({
       return;
     }
     if (event.type === 'session-started') {
-      if (view.prompting && hints?.enabled) dirty = true;
+      if (view.prompting && hints?.enabled && event.session.offerId === nativeConfig?.offerId)
+        dirty = true;
       void admit(event.session);
       return;
     }

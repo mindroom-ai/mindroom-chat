@@ -39,6 +39,7 @@ private final class MeetingOutput: @unchecked Sendable {
 private final class MeetingHelper {
     private struct Prompt {
         let token = UUID()
+        let offerID: String
         let app: MeetingApp?
         let manual: Bool
     }
@@ -50,7 +51,6 @@ private final class MeetingHelper {
     private var config = MeetingConfig() { didSet { updateActivity() } }
     private var episodes = MeetingEpisodes()
     private var prompt: Prompt?
-    private var askingMicrophone = false
     private var session: MeetingSession? { didSet { updateActivity() } }
     private var ended = [(id: String, destination: MeetingDestination)]()
     private var microphone = "unknown"
@@ -96,32 +96,22 @@ private final class MeetingHelper {
     func command(_ command: MeetingCommand) {
         switch command {
         case .configure(let next):
-            episodes.configure(next, idle: session == nil)
-            let consentChanged = !next.matchesConsent(config)
-            config = next
-            if consentChanged {
-                if let old = prompt {
-                    dismissPrompt()
-                    if !next.destinations.isEmpty && (old.manual || next.enabled) {
-                        let snapshot = process.snapshot(ignoring: next.ignored)
-                        if old.app == nil || snapshot.apps.contains(where: { $0.identity == old.app?.identity }) {
-                            showPrompt(old.app, manual: old.manual, snapshot: snapshot)
-                        }
-                    }
-                }
-                if next.destinations.isEmpty {
-                    if let session { finish(session, reason: "user-stop", flush: false) }
-                    ended = []
-                    panel.hide()
-                }
+            if !next.matchesConsent(config), prompt != nil { cancelPrompt() }
+            if next.offerID != config.offerID, let session {
+                finish(session, reason: "user-stop", flush: false)
             }
+            episodes.configure(next, idle: session == nil)
+            config = next
             status()
         case .prompt(let pid):
-            guard session == nil, prompt == nil, !config.destinations.isEmpty else { return }
+            guard let offerID = config.offerID, !config.enabled else { return }
+            guard session == nil, prompt == nil else {
+                emit("prompt-dismissed", ["offerId": offerID]); return
+            }
             let snapshot = process.snapshot(ignoring: config.ignored)
             let app = pid.flatMap { pid in snapshot.apps.first { $0.pid == pid } }
             guard pid == nil || app != nil, showPrompt(app, manual: true, snapshot: snapshot) else {
-                emit("prompt-dismissed", [:]); return
+                emit("prompt-dismissed", ["offerId": offerID]); return
             }
         case .pause(let id): if let session, session.id == id { pause(session, true) }
         case .resume(let id): if let session, session.id == id { pause(session, false) }
@@ -140,8 +130,8 @@ private final class MeetingHelper {
         // Dismiss suppresses the passive episode, not an explicit later manual request.
         let choices = snapshot.apps.filter { manual || !episodes[$0.identity].dismissed }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        guard app.map({ choices.contains($0) }) ?? !choices.isEmpty else { return false }
-        let current = Prompt(app: app, manual: manual)
+        guard let offerID = config.offerID, app.map({ choices.contains($0) }) ?? !choices.isEmpty else { return false }
+        let current = Prompt(offerID: offerID, app: app, manual: manual)
         prompt = current
         panel.prompt(app: app, choices: choices, config: config, manual: manual) { [weak self] chosen, id in
             self?.consent(token: current.token, app: chosen, id: id)
@@ -154,24 +144,22 @@ private final class MeetingHelper {
     }
 
     private func cancelPrompt() {
-        let manual = prompt?.manual == true
+        let offerID = prompt?.offerID
         dismissPrompt()
-        if manual { emit("prompt-dismissed", [:]) }
+        if let offerID { emit("prompt-dismissed", ["offerId": offerID]) }
     }
 
     private func dismissPrompt() { prompt = nil; panel.hide() }
 
     // Called only by the native consent button. Config changes invalidate this exact prompt token.
     private func consent(token: UUID, app: MeetingApp, id: String) {
-        guard prompt?.token == token, session == nil, !askingMicrophone,
+        guard prompt?.token == token, session == nil,
               let destination = config.destination(id), !config.ignored.contains(app.bundle) else { return }
         if micPermission() == "not-determined" {
-            askingMicrophone = true
             panel.hide()
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    self.askingMicrophone = false
                     self.status()
                     self.begin(token: token, app: app, destination: destination)
                 }
@@ -197,10 +185,11 @@ private final class MeetingHelper {
             try startAudio(next, scope: snapshot.scope(app) ?? [])
             episodes.captureStarted()
             session = next
-            emit("session-started", ["sessionId": next.id, "appName": app.name, "bundleId": app.bundle,
+            emit("session-started", ["offerId": prompt.offerID, "manual": prompt.manual,
+                                     "sessionId": next.id, "appName": app.name, "bundleId": app.bundle,
                                      "pid": app.pid, "destinationId": destination.id, "startedAtMs": next.startedAt])
             showSession(next)
-        } catch { failStartup(error as? MeetingAudioError ?? .failed) }
+        } catch { failStartup(error as? MeetingAudioError ?? .failed, offerID: prompt.offerID) }
     }
 
     private func startAudio(_ session: MeetingSession, scope: [AudioObjectID]) throws {
@@ -333,8 +322,8 @@ private final class MeetingHelper {
         if let error, error != .app { showError(error) }
     }
 
-    private func failStartup(_ error: MeetingAudioError) {
-        emit("capture-error", ["errorCode": error.rawValue])
+    private func failStartup(_ error: MeetingAudioError, offerID: String) {
+        emit("capture-error", ["offerId": offerID, "errorCode": error.rawValue])
         showError(error)
     }
 

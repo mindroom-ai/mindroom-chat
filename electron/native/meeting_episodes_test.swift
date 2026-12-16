@@ -57,11 +57,13 @@ struct MeetingEpisodesTests {
         }
         precondition(unremembered.isEmpty, "Same-episode manual suppression was lost after \(unremembered)")
         manualObservation(app, automatic: enabled)
+        precondition(MeetingCommand.decode(Data(#"{"type":"configure","watcherEnabled":true,"offerId":"bad id","destinations":[{"id":"!row:test","label":"Test"}]}"#.utf8)) == nil,
+                     "Reject an unbound offer on the native wire")
         print("Meeting episode lifecycle passed (synthetic)")
     }
 
     static func manualObservation(_ app: MeetingProcessID, automatic: MeetingConfig) {
-        let wire = #"{"type":"configure","watcherEnabled":false,"observeOnly":true,"destinations":[{"id":"!manual:example","label":"Manual"}]}"#
+        let wire = #"{"type":"configure","watcherEnabled":false,"offerId":"10000000-0000-4000-8000-000000000001","observeOnly":true,"destinations":[{"id":"!manual:example","label":"Manual"}]}"#
         guard case let .configure(manual)? = MeetingCommand.decode(Data(wire.utf8)) else { fatalError("Manual config") }
         precondition(!manual.enabled && manual.destinations.first?.id != automatic.destinations.first?.id)
         for gap in [true, false] {

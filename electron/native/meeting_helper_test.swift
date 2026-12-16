@@ -15,7 +15,7 @@ struct MeetingHelperTests {
     }
 
     static func wireAndConsent() {
-        let json = #"{"type":"configure","watcherEnabled":true,"ignoredBundleIds":[],"destinations":[{"id":"!private:test","label":"Personal","personal":true},{"id":"!team:test","label":"Team","personal":false}],"defaultDestinationId":null}"#
+        let json = #"{"type":"configure","watcherEnabled":true,"offerId":"10000000-0000-4000-8000-000000000001","ignoredBundleIds":[],"destinations":[{"id":"!private:test","label":"Personal","personal":true},{"id":"!team:test","label":"Team","personal":false}],"defaultDestinationId":null}"#
         guard case let .configure(config)? = MeetingCommand.decode(Data(json.utf8)) else { fatalError("config") }
         precondition(config.destination(nil) == nil)
         precondition(config.destination("!unknown:test") == nil)

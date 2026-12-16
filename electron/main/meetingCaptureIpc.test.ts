@@ -78,6 +78,7 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
   });
   const configure = handlers.get('desktop:meeting:configure');
   const manual = {
+    offerId: '10000000-0000-4000-8000-000000000001',
     enabled: false,
     observeOnly: true,
     destinations: [{ id: 'room', label: 'Test' }],
@@ -89,6 +90,9 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
     ok: false,
     code: 'BAD_ARGUMENTS',
   });
+  await expect(
+    configure?.({ sender: owner, senderFrame: frame }, { ...manual, offerId: undefined })
+  ).resolves.toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
   await expect(configure?.({ sender: owner, senderFrame: frame }, manual)).resolves.toMatchObject({
     ok: true,
     value: { watcherEnabled: false, activeSession: null },

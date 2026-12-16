@@ -113,7 +113,7 @@ export class MeetingCaptureManager {
     this.config = next;
     if (!this.helper && next.enabled) this.start();
     else if (this.helper) {
-      if (this.active && !next.destinations.some(({ id }) => id === this.active?.destinationId)) {
+      if (this.active && this.active.offerId !== next.offerId) {
         this.discarding = true;
         this.control('stop', this.active.sessionId);
       }
@@ -123,10 +123,11 @@ export class MeetingCaptureManager {
   }
 
   prompt(pid?: number): void {
-    if (this.reason || this.config.destinations.length === 0) return;
+    const { offerId, enabled } = this.config;
+    if (this.reason || !offerId || enabled) return;
     if (!this.helper) this.start();
     if (!this.helper) {
-      this.io.emit({ type: 'prompt-dismissed', errorCode: 'HELPER_CRASHED' });
+      this.io.emit({ type: 'prompt-dismissed', offerId, errorCode: 'HELPER_CRASHED' });
       return;
     }
     this.write({ type: 'prompt-manual', pid: pid ?? null });
@@ -162,6 +163,7 @@ export class MeetingCaptureManager {
   private releaseHelper(reason?: 'user-stop' | 'helper-crashed'): void {
     const wasLive = this.config !== emptyConfig || this.helper !== undefined;
     const sessionId = this.active?.sessionId;
+    const { offerId } = this.config;
     this.clear();
     if (sessionId && reason)
       this.io.emit({
@@ -170,8 +172,8 @@ export class MeetingCaptureManager {
         reason,
         ...(reason === 'helper-crashed' ? { errorCode: 'HELPER_CRASHED' } : {}),
       });
-    if (!sessionId && reason === 'helper-crashed')
-      this.io.emit({ type: 'prompt-dismissed', errorCode: 'HELPER_CRASHED' });
+    if (!sessionId && offerId && reason === 'helper-crashed')
+      this.io.emit({ type: 'prompt-dismissed', offerId, errorCode: 'HELPER_CRASHED' });
     if (wasLive) this.publishStatus();
   }
 
@@ -224,6 +226,7 @@ export class MeetingCaptureManager {
   private sendConfig(): void {
     const {
       enabled,
+      offerId,
       observeOnly,
       destinations,
       defaultDestinationId,
@@ -232,6 +235,7 @@ export class MeetingCaptureManager {
     this.write({
       type: 'configure',
       watcherEnabled: enabled,
+      offerId,
       observeOnly,
       destinations,
       defaultDestinationId,
@@ -269,27 +273,34 @@ export class MeetingCaptureManager {
         return;
       }
       case 'prompt-dismissed':
-        this.io.emit({ type: 'prompt-dismissed' });
-        return;
       case 'capture-error': {
+        const { offerId } = this.config;
+        if (!offerId || frame.offerId !== offerId) return;
         const code = captureErrorCode(frame.errorCode);
         if (code === 'MICROPHONE_DENIED')
           this.permissions = { ...this.permissions, microphone: 'denied' };
         else if (code === 'SYSTEM_AUDIO_DENIED')
           this.permissions = { ...this.permissions, systemAudio: 'denied' };
-        this.publishStatus();
-        if (code) this.io.emit({ type: 'prompt-dismissed', errorCode: code });
+        if (frame.type === 'capture-error') this.publishStatus();
+        if (code || frame.type === 'prompt-dismissed')
+          this.io.emit({ type: 'prompt-dismissed', offerId, ...(code && { errorCode: code }) });
         return;
       }
       case 'session-started': {
         const started = startedSession(frame);
-        if (!started || this.active) {
-          // Native capture has already started. Do not leave an untracked microphone running.
-          fail();
+        if (!started) return fail();
+        if (started.offerId !== this.config.offerId) {
+          if (started.sessionId !== this.active?.sessionId)
+            this.write({ type: 'stop', sessionId: started.sessionId });
           return;
         }
+        if (this.active) return fail(); // Never leave a second capture running untracked.
         const destination = this.config.destinations.find(({ id }) => id === started.destinationId);
-        if (!destination || this.config.ignoredBundleIds?.includes(started.bundleId)) {
+        if (
+          !destination ||
+          frame.manual === this.config.enabled ||
+          this.config.ignoredBundleIds?.includes(started.bundleId)
+        ) {
           this.write({ type: 'stop', sessionId: started.sessionId });
           // Native consumed its prompt, but this rejected start never reaches the owner.
           if (this.config.enabled) this.sendConfig();
