@@ -1275,7 +1275,10 @@ export class ModelController {
     scope.command = undefined;
     const mayHaveSent = scope.send === command || command.eventId !== undefined;
     if (mayHaveSent) scope.needsRefresh = 'mutation';
+    const forgetOfferChoice = mayHaveSent && !scope.catalogs.size;
+    if (forgetOfferChoice) this.updateThreadOverrides(scope, [[command.runtime.id, null]], false);
     this.publish(scope, {
+      ...(forgetOfferChoice && { override: null, reasoning: null, selectionUnknown: true }),
       pending: !!scope.send,
       error: mayHaveSent ? SELECTION_UNCONFIRMED : SELECTION_UNAVAILABLE,
     });
@@ -1434,7 +1437,10 @@ export class ModelController {
   dispose = (): void => {
     if (this.disposed) return;
     this.disposed = true;
-    this.scopes.forEach((scope) => this.invalidate(scope));
+    this.scopes.forEach((scope) => {
+      this.invalidate(scope);
+      if (scope.needsRefresh === 'catalog') scope.needsRefresh = undefined;
+    });
     const badgeCatalogs = this.badgeCatalogs;
     this.roomCatalogs = loadRoomCatalogs(null);
     this.badgeCatalogs = new Map();

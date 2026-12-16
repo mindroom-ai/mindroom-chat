@@ -956,6 +956,26 @@ describe('persisted room catalogs', () => {
     });
   });
 
+  it('uses a fresh sibling offer after restart without another answer from the old thread', async () => {
+    const h = setup();
+    const close = await h.discover();
+    expect(h.snapshot().canMutate).toBe(true);
+    h.controller.dispose();
+    const release = h.controller.retain();
+
+    const closeSibling = await h.discover(undefined, h.room, '$sibling');
+    expect(h.snapshot('$sibling').canMutate).toBe(true);
+    expect(h.controller.getRoomModels(h.room.roomId)).toHaveLength(1);
+    expect(h.snapshot()).toMatchObject({
+      runtime: { deviceId: 'DEVICE' },
+      canMutate: true,
+      selectionUnknown: true,
+    });
+    closeSibling();
+    close();
+    release();
+  });
+
   it('reads only once and does not write for unrelated membership or device events', async () => {
     const read = vi.spyOn(localStorage, 'getItem');
     const h = setup();
@@ -2333,6 +2353,46 @@ describe('model mutation acknowledgement', () => {
     h.response(h.request());
     await flush();
     expect(h.snapshot()).toMatchObject({ canMutate: true, error: undefined });
+  });
+  it('forgets a confirmed offer pick when a subsequent reset goes unacknowledged', async () => {
+    const h = setup();
+    await h.discover(
+      {
+        models: [
+          {
+            key: 'fast',
+            provider: 'openai',
+            id: 'a',
+            reasoning_levels: ['low'],
+            reasoning_default: 'low',
+          },
+        ],
+      },
+      h.room,
+      '$earlier'
+    );
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast', 'low');
+    await flush();
+    h.ack({ model: 'fast@low', override: 'fast@low' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ override: 'fast', reasoning: 'low', canMutate: true });
+    const overrides = () => h.controller.getThreadModelOverrides(h.room.roomId, '$root');
+    expect(overrides()).toEqual([{ runtimeId: h.snapshot().runtime?.id, override: 'fast' }]);
+
+    h.send.mockResolvedValueOnce({ event_id: '$reset' });
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(h.snapshot()).toMatchObject({
+      override: null,
+      reasoning: null,
+      selectionUnknown: true,
+      pending: false,
+      canMutate: false,
+    });
+    expect(overrides()).toEqual([]);
   });
   it('keeps mutation recovery across inactive scope eviction pressure after a settled send', async () => {
     const h = setup();
