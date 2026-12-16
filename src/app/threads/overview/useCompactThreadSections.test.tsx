@@ -15,9 +15,9 @@ import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threa
 import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import {
-  SAVED_THREAD_RECEIPT_TARGET_TS_KEY,
-  trustSavedReceiptEvents,
-} from '../../matrix/client/savedSyncReceipts';
+  clearThreadReceiptTargets,
+  rememberThreadReceiptTargets,
+} from '../../matrix/threadReceiptTargets';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import {
   crossRoomThreadIndexAtom,
@@ -169,13 +169,23 @@ describe('useCompactThreadSections', () => {
             [userId]: {
               ts: 1000,
               thread_id: '$root',
-              [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 40,
             },
           },
         },
       },
     };
-    trustSavedReceiptEvents([receipt]);
+    rememberThreadReceiptTargets(userId, ROOM_ID, [
+      {
+        threadId: '$root',
+        raw: {
+          ...reply.event,
+          event_id: '$detached-edit',
+          origin_server_ts: 40,
+          content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' } },
+        },
+        find: (id) => (id === '$reply' ? reply.event : undefined),
+      },
+    ]);
     room.addReceipt(new MatrixEvent(receipt));
     const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent');
     const store = createStore();
@@ -209,6 +219,7 @@ describe('useCompactThreadSections', () => {
       expect(fetchEvent).not.toHaveBeenCalled();
     } finally {
       stop();
+      clearThreadReceiptTargets(userId);
     }
   });
 

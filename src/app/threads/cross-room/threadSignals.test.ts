@@ -14,7 +14,7 @@ import {
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { markActivityRowsRead } from '../../activity/activityActions';
 import { buildActivityRows, unreadCount } from '../../activity/activityRows';
 import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
@@ -23,6 +23,7 @@ import { isEventStreaming } from '../../event-store/threads/useThreadStreamingSt
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import {
   FINISHED_AFTER_MS,
@@ -169,6 +170,7 @@ describe('readThreadSignals', () => {
   });
 
   afterEach(() => {
+    clearThreadReceiptTargets(ME);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
   });
@@ -195,7 +197,7 @@ describe('readThreadSignals', () => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
     const room = new Room(ROOM_ID, mx, ME);
     mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
-    keepUnthreadedReceiptEvents(mx);
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
     const reply = event({ id: '$detached', ts: 3000 });
     readUpTo(room, '$unknown-edit', 4000);
     room.addReceipt(

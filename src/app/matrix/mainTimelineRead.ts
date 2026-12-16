@@ -24,7 +24,7 @@ export const getMainTimelineReadTs = (
       if (receipt) {
         readTs = Math.max(
           readTs,
-          receiptReadTs(room, room, receipt.eventId, receipt.data.ts, lookup)
+          receiptReadTs(room, room, receipt.eventId, receipt.data.ts, lookup, userId)
         );
       }
     });

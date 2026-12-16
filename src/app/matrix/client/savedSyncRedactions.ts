@@ -14,7 +14,6 @@ import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { stripRedactedRelationsFromRawEvent } from '../eventRevision';
 import { withoutRedactedThreadPreviews } from '../threadSummaryPreviews';
-import { onSavedReceiptTargetStamped } from './savedSyncReceipts';
 import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 
 // The SDK saves its sync store after the first sync of a session and then at most every five
@@ -79,7 +78,6 @@ type SavedEvent = {
 
 /** The SDK's sync accumulator, the saved timeline and current state of each joined room. */
 type SavedSync = {
-  getNextBatchToken(): string;
   joinRooms?: Record<
     string,
     {
@@ -225,7 +223,6 @@ export const keepRedactionsInSavedSync = (
 ): (() => void) => {
   let redactionSinceSave = false;
   let changeSinceSave = false;
-  let sawLiveSync = false;
   let saving = false;
   // The gap of a save requested while another one was still writing.
   let gapAfterThisOne: number | undefined;
@@ -327,13 +324,12 @@ export const keepRedactionsInSavedSync = (
     });
   };
 
-  // The SDK reports SYNCING after accumulating the batch, just before it decides to save.
+  // The SDK reports SYNCING once it has processed a batch, just before it decides to save.
   // A redaction a room takes without a synced event, such as one that comes with thread events
   // paginated back, only grows its record of redacted bundled edits (eventRevision.ts).
   const takenEdits = new WeakMap<Room, number>();
   const onSync = (state: SyncBatchState) => {
     if (state !== SyncState.Syncing) return;
-    sawLiveSync = true;
     for (const key of redactedState.values()) key.awaitingAccumulation = false;
     mx.getRooms().forEach((room) => {
       const taken = room.redactedBundledEdits.size;
@@ -364,12 +360,6 @@ export const keepRedactionsInSavedSync = (
     if (document.visibilityState === 'hidden' && waiting !== undefined) requestSave(0);
   };
 
-  const stopReceiptStamps = onSavedReceiptTargetStamped(mx, () => {
-    // The SDK advances its token before injecting events, then accumulates before SYNCING.
-    if (sawLiveSync && mx.store.getSyncToken() === getSavedSync(mx)?.getNextBatchToken())
-      requestSave(CHANGE_SAVE_GAP_MS);
-    else changeSinceSave = true;
-  });
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(RoomEvent.AccountData, onRoomAccountData);
@@ -380,7 +370,6 @@ export const keepRedactionsInSavedSync = (
   }
   return () => {
     stopped = true;
-    stopReceiptStamps();
     dropWaitingSave();
     redactedState.clear();
     mx.removeListener(ClientEvent.Event, onEvent);

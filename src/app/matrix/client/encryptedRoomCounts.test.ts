@@ -18,14 +18,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeClient } from './closeClient';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
-import {
-  keepEveryReceiptInSavedSync,
-  SAVED_THREAD_RECEIPT_TARGET_TS_KEY,
-  trustSavedReceiptEvents,
-} from './savedSyncReceipts';
+import { keepEveryReceiptInSavedSync, SAVED_RECEIPT_EVENT_TS_KEY } from './savedSyncReceipts';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
 import {
@@ -230,8 +227,6 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
     },
   });
   if (saved) {
-    for (const room of Object.values(saved.roomsData.join ?? {}))
-      trustSavedReceiptEvents(room.ephemeral.events);
     vi.spyOn(mx.store, 'getSavedSync').mockResolvedValue(saved);
   }
   clients.push(mx);
@@ -245,7 +240,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
     Promise.resolve({ versions: ['v1.4'], unstable_features: {} });
   if (keep) {
     keepSyncedEdits(mx);
-    keepUnthreadedReceiptEvents(mx);
+    stopCounts.push(keepUnthreadedReceiptEvents(mx));
     stopCounts.push(keepEncryptedRoomCounts(mx));
   }
 
@@ -341,6 +336,7 @@ const threadWithReadReply = async (keep: boolean) => {
 
 describe('unread counts of an encrypted room', () => {
   afterEach(() => {
+    clearThreadReceiptTargets(ME);
     stopCounts.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     vi.restoreAllMocks();
@@ -1263,13 +1259,12 @@ describe('unread counts of an encrypted room', () => {
         expect(f.room().findEventById(REPLY)).toBeUndefined();
       }
       expect(f.room().findEventById('$done')).toBeUndefined();
+      expect(getThreadReceiptTargetTs(ME, ROOM, ROOT, '$done')).toBe(15);
       expect(sync.getJSON().roomsData.join[ROOM]?.ephemeral.events).toEqual([
         expect.objectContaining({
           content: {
             $done: {
-              'm.read': {
-                [ME]: { ts: 20, thread_id: ROOT, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 15 },
-              },
+              'm.read': { [ME]: { ts: 20, thread_id: ROOT, [SAVED_RECEIPT_EVENT_TS_KEY]: 15 } },
             },
           },
         }),
@@ -1300,7 +1295,11 @@ describe('unread counts of an encrypted room', () => {
     } as unknown as ISyncResponse);
     const f = await fixture(true, sync.getJSON());
     const room = f.room();
-    await f.decrypt(f.find('$tail'), { msgtype: 'm.text', body: 'Reply', 'm.relates_to': inThread });
+    await f.decrypt(f.find('$tail'), {
+      msgtype: 'm.text',
+      body: 'Reply',
+      'm.relates_to': inThread,
+    });
     expect(room.getThread(ROOT)?.events.map((event) => event.getId())).toContain('$tail');
     expect(room.getThread(ROOT)?.rootEvent).toBeUndefined();
     expect(f.threadCount()).toBe(1);

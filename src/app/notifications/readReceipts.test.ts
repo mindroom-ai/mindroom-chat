@@ -8,8 +8,9 @@ import {
   RoomEvent,
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import {
   clearSeenThreadRoots,
   isSeenThreadRoot,
@@ -25,7 +26,10 @@ import {
 
 const ROOM_ID = '!room:example.org';
 const USER_ID = '@alice:example.org';
+
 const THREAD_ID = '$thread-root';
+
+afterEach(() => clearThreadReceiptTargets(USER_ID));
 
 const makeMessageEvent = (eventId: string, ts = 1) =>
   new MatrixEvent({

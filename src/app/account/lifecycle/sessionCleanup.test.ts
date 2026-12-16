@@ -40,6 +40,10 @@ import {
   sidebarFoldsPendingStorageKey,
 } from '../../preferences/accountStorageKeys';
 import { pendingRoamingSettingsKey } from '../../preferences/roamingSettings';
+import {
+  clearThreadReceiptTargets,
+  getRoomReceiptTargetTs,
+} from '../../matrix/threadReceiptTargets';
 import { SESSION_STORE_KEY, putSession, removeSession } from '../../matrix/session/sessions';
 import {
   deleteCacheStoreDb,
@@ -118,6 +122,25 @@ it('removes the keys each module keeps for the logged-out account, and no other 
   const bobKeys = seed(values, accountStorageKeys('@bob:example.org'));
   void clearUserUiState('@alice:example.org');
   expect([...values.keys()]).toEqual(bobKeys);
+});
+
+it('clears only the logged-out account receipt targets from storage and memory', async () => {
+  const values = stubLocalStorage();
+  const alice = '@alice:example.org';
+  const bob = '@bob:example.org';
+  const room = '!room:example.org';
+  const key = (user: string) => `mindroom.threadReceiptTargets:${encodeURIComponent(user)}`;
+  for (const user of [alice, bob]) {
+    values.set(key(user), JSON.stringify([[room, '$root', '$target', 123]]));
+    expect(getRoomReceiptTargetTs(user, room, '$target')).toBe(123);
+  }
+  await clearUserUiState(alice);
+  expect(values.has(key(alice))).toBe(false);
+  expect(getRoomReceiptTargetTs(alice, room, '$target')).toBeUndefined();
+  expect(values.has(key(bob))).toBe(true);
+  expect(getRoomReceiptTargetTs(bob, room, '$target')).toBe(123);
+  clearThreadReceiptTargets(alice);
+  clearThreadReceiptTargets(bob);
 });
 
 it('drops the signed-out computer preference and the legacy key, but keeps the other account', async () => {

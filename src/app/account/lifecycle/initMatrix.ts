@@ -34,10 +34,7 @@ import {
 import { createStoredSessionTokenRefresh } from '../../matrix/client/sessionTokenRefresh';
 import { cryptoCallbacks } from '../../matrix/client/secretStorageKeys';
 import { renewExpiredCloudflareAccess } from '../../native/cloudflareAccess';
-import {
-  keepEveryReceiptInSavedSync,
-  trustSavedReceiptEvents,
-} from '../../matrix/client/savedSyncReceipts';
+import { keepEveryReceiptInSavedSync } from '../../matrix/client/savedSyncReceipts';
 import type { MarkClientStartup } from '../../lib/startupTimeline';
 import { recordSyncStoreFailure } from '../../diagnostics/deepTrace';
 
@@ -329,14 +326,13 @@ export const initClient = async (
   (['failed', 'stopped', 'degraded'] as const).forEach((outcome) =>
     store.on(outcome, (error: unknown) => recordSyncStoreFailure(outcome, error))
   );
-  const readSavedSync = store.getSavedSync?.bind(store);
-  store.getSavedSync = () => {
-    const started = performance.now();
-    return onCompletion(readSavedSync?.() ?? Promise.resolve(null), (savedSync) => {
-      const { join = {}, invite = {}, knock = {} } = savedSync?.roomsData ?? {};
-      for (const room of Object.values(join)) trustSavedReceiptEvents(room.ephemeral?.events ?? []);
-      if (markStartup) {
+  if (markStartup) {
+    const readSavedSync = store.getSavedSync.bind(store);
+    store.getSavedSync = () => {
+      const started = performance.now();
+      return onCompletion(readSavedSync(), (savedSync) => {
         const durationMs = performance.now() - started;
+        const { join = {}, invite = {}, knock = {} } = savedSync?.roomsData ?? {};
         const rooms = [Object.values(join), Object.values(invite), Object.values(knock)].flat();
         const counts = rooms.reduce(
           (total, room) => {
@@ -352,9 +348,9 @@ export const initClient = async (
           { cacheHit: !!savedSync, durationMs, rooms: 0, timelineEvents: 0, stateEvents: 0 }
         );
         markStartup('saved_sync.read.done', counts);
-      }
-    });
-  };
+      });
+    };
+  }
   const legacyCryptoStore = new LegacyCryptoStore(globalThis.indexedDB, storeNames.crypto);
 
   const { userId, deviceId } = session;

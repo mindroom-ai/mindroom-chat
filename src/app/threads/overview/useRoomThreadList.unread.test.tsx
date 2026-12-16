@@ -20,6 +20,7 @@ import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 import { useRoomThreadList } from './useRoomThreadList';
@@ -114,6 +115,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  clearThreadReceiptTargets(ME);
   // A list of an earlier test would hear the store of kept edits, which every client shares.
   cleanup();
   vi.useRealTimers();

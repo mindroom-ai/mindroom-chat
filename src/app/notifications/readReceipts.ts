@@ -18,7 +18,9 @@ import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
-import { exactThreadReceiptState, prepareThreadReceiptTarget } from '../matrix/receiptReadTs';
+import { exactThreadReceiptState } from '../matrix/receiptReadTs';
+import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
+import { rememberThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { getThreadRootReadAction } from '../matrix/room';
@@ -276,7 +278,15 @@ const sendThreadReceipt = (
   parent?: MatrixEvent
 ) => {
   const type = receiptTypeFor(hideActivity);
-  prepareThreadReceiptTarget(room, type, rootId, event, parent);
+  const userId = mx.getUserId();
+  if (userId) {
+    const find = threadTargetLookup(room.getThread?.(rootId), (id) =>
+      confirmedReceiptTarget(parent?.getId() === id ? parent : room.findEventById?.(id))
+    );
+    rememberThreadReceiptTargets(userId, room.roomId, [
+      { threadId: rootId, raw: confirmedReceiptTarget(event), find },
+    ]);
+  }
   return mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId });
 };
 

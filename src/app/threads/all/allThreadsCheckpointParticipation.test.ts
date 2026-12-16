@@ -1,5 +1,5 @@
 import { ClientEvent, Direction, MatrixEvent, RoomEvent, type Room } from 'matrix-js-sdk';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import { type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { scanStandaloneThreadEntries } from './standaloneThreadEntries';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
@@ -10,6 +10,7 @@ import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
@@ -23,6 +24,8 @@ import {
   liveEntry,
   captureLive,
 } from './test-utils/checkpointFixtures';
+
+afterEach(() => clearThreadReceiptTargets(ME));
 
 it('keeps known People and For Me when the server only rediscovers the latest reply', () => {
   const room = setup();

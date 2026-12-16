@@ -15,12 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { writeCachedSpecVersions } from '../cachedSpecVersions';
 import { startClient } from './clientSyncPolicy';
-import {
-  keepEveryReceiptInSavedSync,
-  SAVED_RECEIPT_EVENT_TS_KEY,
-  SAVED_THREAD_RECEIPT_TARGET_TS_KEY,
-  trustSavedReceiptEvents,
-} from './savedSyncReceipts';
+import { markClientClosed } from './closeClient';
+import { keepEveryReceiptInSavedSync } from './savedSyncReceipts';
+import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 
 vi.mock('../../diagnostics/deepTrace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../diagnostics/deepTrace')>()),
@@ -79,7 +76,11 @@ describe('cached Matrix startup', () => {
   });
 
   afterEach(async () => {
-    clients.splice(0).forEach((client) => client.stopClient());
+    clients.splice(0).forEach((client) => {
+      markClientClosed(client);
+      client.stopClient();
+    });
+    clearThreadReceiptTargets(USER_ID);
     await Promise.all(stores.splice(0).map((store) => store.destroy()));
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -101,7 +102,11 @@ describe('cached Matrix startup', () => {
     return client;
   };
 
-  const restoreCachedRoom = async (events: IEvent[], replayFailure?: Error) => {
+  const restoreCachedRoom = async (
+    events: IEvent[],
+    replayFailure?: Error,
+    ephemeral: object[] = []
+  ) => {
     const request = vi.fn<typeof fetch>(
       () =>
         new Promise(() => {
@@ -124,6 +129,7 @@ describe('cached Matrix startup', () => {
               ],
             },
             timeline: { events, prev_batch: 'older-position', limited: false },
+            ephemeral: { events: ephemeral },
           },
         },
       },
@@ -250,26 +256,9 @@ describe('cached Matrix startup', () => {
     }
   );
 
-  it('saves a migrated receipt proof together with the first live sync, not during replay', async () => {
-    let releaseLive!: (response: Response) => void;
-    const live = new Promise<Response>((resolve) => {
-      releaseLive = resolve;
-    });
-    const json = (data: unknown) =>
-      new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
-    const fetchFn: typeof fetch = async (input) => {
-      const url = new URL(String(input));
-      if (url.pathname.endsWith('/versions')) return json({ versions: ['v1.11'] });
-      if (url.pathname.includes('/pushrules')) return json({ global: {} });
-      if (url.pathname.endsWith('/filter')) return json({ filter_id: 'filter' });
-      if (url.pathname.endsWith('/sync')) {
-        if (url.searchParams.get('since') === 'saved-position') return live;
-        return new Promise(() => {});
-      }
-      return json({});
-    };
-    const writer = await createStoredClient(fetchFn);
-    const target = {
+  it('learns receipt targets on cached startup without saving the sync again', async () => {
+    keepEveryReceiptInSavedSync();
+    const reply = {
       ...event('$target', {
         msgtype: 'm.text',
         body: 'Thread reply',
@@ -277,69 +266,16 @@ describe('cached Matrix startup', () => {
       }),
       sender: '@bob:example',
     };
-    const receipt = {
-      type: EventType.Receipt,
-      content: {
-        $target: {
-          [ReceiptType.Read]: {
-            [USER_ID]: { ts: 30, thread_id: '$root', [SAVED_RECEIPT_EVENT_TS_KEY]: 20 },
-          },
-        },
+    const { client } = await restoreCachedRoom([olderMessage, reply], undefined, [
+      {
+        type: EventType.Receipt,
+        content: { $target: { [ReceiptType.Read]: { [USER_ID]: { ts: 30, thread_id: '$root' } } } },
       },
-    };
-    const batch = (token: string, events: IEvent[], ephemeral: unknown[]) => ({
-      next_batch: token,
-      rooms: {
-        join: {
-          [ROOM_ID]: {
-            timeline: { events, prev_batch: 'history', limited: false },
-            ephemeral: { events: ephemeral },
-          },
-        },
-      },
-    });
-    await writer.store.setSyncData(
-      batch(
-        'saved-position',
-        [event('$root', { msgtype: 'm.text', body: 'Root' }), target],
-        [receipt]
-      ) as unknown as Parameters<IndexedDBStore['setSyncData']>[0]
-    );
-    await writer.store.save(true);
-    await writer.store.destroy();
-
-    keepEveryReceiptInSavedSync();
-    const client = await createStoredClient(fetchFn);
-    const getSavedSync = client.store.getSavedSync.bind(client.store);
-    vi.spyOn(client.store, 'getSavedSync').mockImplementation(async () => {
-      const saved = await getSavedSync();
-      trustSavedReceiptEvents(saved?.roomsData.join[ROOM_ID]?.ephemeral?.events ?? []);
-      return saved;
-    });
-    const save = vi.spyOn(client.store, 'save');
-    await startClient(client);
-    await vi.waitFor(() => expect(client.getSyncState()).toBe(SyncState.Prepared));
-    expect(save).not.toHaveBeenCalled();
-    expect(client.store.wantsSave()).toBe(true);
-
-    releaseLive(json(batch('live-position', [recentMessage], [])));
-    await vi.waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith());
-    expect(client.getSyncState()).toBe(SyncState.Syncing);
-    await save.mock.results[0]!.value;
-    const reopened = await createStoredClient(fetchFn);
-    const saved = await reopened.store.getSavedSync();
-    expect(saved?.nextBatch).toBe('live-position');
-    expect(saved?.roomsData.join[ROOM_ID]?.ephemeral?.events).toEqual([
-      expect.objectContaining({
-        content: {
-          $target: {
-            [ReceiptType.Read]: {
-              [USER_ID]: { ts: 30, thread_id: '$root', [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 1 },
-            },
-          },
-        },
-      }),
     ]);
+    const save = vi.spyOn(client.store, 'save');
+    await vi.waitFor(() => expect(client.getSyncState()).toBe(SyncState.Prepared));
+    expect(getThreadReceiptTargetTs(USER_ID, ROOM_ID, '$root', '$target')).toBe(1);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('still resolves missing relation parents for new live events', async () => {

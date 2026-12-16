@@ -9,10 +9,12 @@ import {
   type MatrixClient,
   type Thread,
 } from 'matrix-js-sdk';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SAVED_RECEIPT_EVENT_TS_KEY, trustSavedReceiptEvents } from './client/savedSyncReceipts';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { SAVED_RECEIPT_EVENT_TS_KEY } from './client/savedSyncReceipts';
+import { clearThreadReceiptTargets } from './threadReceiptTargets';
 import {
   contextReceiptReadTs,
+  exactThreadReceiptState,
   keepUnthreadedReceiptEvents,
   receiptEventsVersion,
   receiptReadTs,
@@ -46,6 +48,8 @@ beforeEach(() => {
   room = new Room('!room:server', mx, '@me:server');
 });
 
+afterEach(() => clearThreadReceiptTargets(room.myUserId));
+
 describe('receiptReadTs', () => {
   it('reuses room lookups, including misses, but prefers the thread and keeps per-receipt fallbacks', async () => {
     await room.addLiveEvents([message('$named', 1000)], { addToState: false });
@@ -67,7 +71,7 @@ describe('receiptReadTs', () => {
 
 describe('receiptEventsVersion', () => {
   beforeEach(() => {
-    keepUnthreadedReceiptEvents(mx);
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
   });
   const receive = (id: string, thread_id?: string) =>
     mx.emit(
@@ -240,7 +244,8 @@ describe('receiptEventsVersion', () => {
 
       thread.timelineSet.resetLiveTimeline();
 
-      expect(receiptReadTs(room, thread, '$reply', 5000)).toBe(5000);
+      expect(thread.findEventById('$reply')).toBeUndefined();
+      expect(exactThreadReceiptState(room, room.myUserId, thread.id).readUpToTs).toBe(2000);
       expect(receiptEventsVersion(room)).toBe(before + 1);
     });
 
@@ -326,7 +331,6 @@ describe('receiptEventsVersion', () => {
           },
         },
       };
-      trustSavedReceiptEvents([saved]);
       room.addReceipt(new MatrixEvent(saved));
 
       const lookup: RoomReceiptLookup = { room, targets: new Map() };
