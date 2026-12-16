@@ -108,6 +108,12 @@ const recordPlays = (page: Page) =>
     };
     document.addEventListener('transitionrun', record);
     document.addEventListener('animationstart', record);
+    document.addEventListener('animationend', ({ target, pseudoElement }) => {
+      if (!(target instanceof HTMLElement) || pseudoElement !== '::before') return;
+      const copy = target.closest(departureSelector);
+      if (copy && getComputedStyle(target, '::before').maskImage.startsWith('url('))
+        copy.setAttribute('data-test-check-drawn', '');
+    });
   }, DEPARTURE);
 
 const motionPlays = (page: Page, clear = false) =>
@@ -276,12 +282,23 @@ test.describe('the Compact cards in motion', () => {
     await shot('2-new-card-enters');
 
     // 3. A resolved thread leaves: its card gets a check, folds, then is gone.
+    // Slowing the fold would put its CSS delay beyond the copy's cleanup timer.
+    await slow?.send('Animation.setPlaybackRate', { playbackRate: 1 });
     await motionPlays(page, true);
     const resolved = (await cardOrder(page))[2] ?? '';
     const ticket = `Ticket ${500 + rootIds.indexOf(resolved)}:`;
     const shell = page.locator(`[data-scroll-anchor="${resolved}"]`);
     await shell.hover();
     await shell.locator('[data-compact-thread-resolve="true"]').click();
+    if (slow && SHOTS) {
+      // Capture the fully drawn check before the fold starts clipping the card.
+      await page.waitForFunction(
+        (selector) => document.querySelector(selector) !== null,
+        `${DEPARTURE}[data-test-check-drawn]`,
+        { timeout: 10_000 }
+      );
+      await page.screenshot({ path: `${SHOTS}/3-resolved-card-leaves.png` });
+    }
     await expect(view).toHaveAttribute('data-compact-card-count', String(THREAD_COUNT), {
       timeout: 30_000,
     });
@@ -292,8 +309,6 @@ test.describe('the Compact cards in motion', () => {
         { property: 'fold', left: true, hidden: true, hasIds: false },
       ]);
     }).toPass({ timeout: 10_000 });
-    await shot('3-resolved-card-leaves');
-    await slow?.send('Animation.setPlaybackRate', { playbackRate: 1 });
     await expect(page.locator(DEPARTURE)).toHaveCount(0);
     await expect(page.locator('[data-compact-room-view] [inert]')).toHaveCount(0);
     expect(await cardOrder(page)).not.toContain(resolved);
