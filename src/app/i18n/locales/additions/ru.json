@@ -2967,6 +2967,7 @@
       "settingDescription": "Удерживайте «Отправить», чтобы выбрать для одного сообщения."
     },
     "replyInThread": "Ответить в ветке…",
+    "newThread": "Новая ветка…",
     "newThreadIn": "Новая ветка в {{room}}…",
     "newThreadWith": "Новая ветка с {{name}}…",
     "aiEdit": {

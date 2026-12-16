@@ -2781,6 +2781,7 @@
       "settingDescription": "Halte Senden gedrückt, um für eine Nachricht anders zu wählen."
     },
     "replyInThread": "Im Thread antworten…",
+    "newThread": "Neuer Thread…",
     "newThreadIn": "Neuer Thread in {{room}}…",
     "newThreadWith": "Neuer Thread mit {{name}}…",
     "aiEdit": {
