@@ -1666,7 +1666,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       );
     }
     const repair = deferredNewestRepair(index);
-    const { scrollElement, getVirtualizer, render } = await mountThread(
+    const { scrollElement, getVirtualizer, render, hasReaderChoice } = await mountThread(
       undefined,
       false,
       undefined,
@@ -1688,11 +1688,14 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
     opener.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
     opener.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    opener.focus();
     flushSync(() => opener.click());
     const item = within(document.body).getByRole('button', { name: 'Reply' });
-    item.focus();
+    fireEvent.keyDown(opener, { key: 'Tab' });
+    item.focus(); // Tab's native destination is outside the scrollport, inside the row's menu.
     flushSync(() => fireEvent.keyDown(item, { key: 'Escape' }));
     opener.focus();
+    expect(hasReaderChoice()).toBe(true);
     const y = visualTopOf(virtualizer, scrollElement, 49);
     await repair.complete();
     render();

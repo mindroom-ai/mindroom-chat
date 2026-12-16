@@ -857,6 +857,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       if (event) {
         if (handledEvents.has(event)) return;
         handledEvents.add(event);
+        // Qualify Tab by its destination; entering a row's portal isn't leaving that reply.
+        if (event === tab && !bottomFollow.canAutoWrite()) return;
         const target =
           typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
         const header = target?.closest(`[${THREAD_HEADER_ATTRIBUTE}]`);
