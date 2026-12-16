@@ -6,6 +6,9 @@
 
 On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fight the browser's scrolling tree and cause large anchor jumps when prepending history. Upstream now holds these corrections automatically on WebKit, releasing them after 150 ms without wheel input, after two animation frames at the top edge, or before an explicit scroll command. No caller option is needed.
 
+Our patch ignores wheels with no delta on the virtualizer's axis or no scrollable range on the
+element. Pulling against an edge of a scrollable list still holds writes.
+
 ## PR 2: Reconcile unseen live `scrollTop` moves in `applyScrollAdjustment`
 
 **Problem & repro:** If iOS momentum scrolling during `lateFling` (`_iosGesture.inMotion() === false`) or synchronous app/driver code moves `scrollElement.scrollTop` before a `scroll` event delivers the new offset, `applyScrollAdjustment` writes from the stale cached `scrollOffset` and snaps the scroller back. Reproduce on iOS by finishing a moved touch drag into `lateFling`, advancing `el.scrollTop` from `1000` to `960` without a `scroll` event, and calling `resizeItem(aboveIdx, size + 80)` (lands at `1080` instead of `1040`); or on desktop by mutating `el.scrollTop += 200` (without a `scroll` event) then calling `resizeItem(aboveIdx, size - 20)` (lands at `old - 20` instead of `old + 180`).

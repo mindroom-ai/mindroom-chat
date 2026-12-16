@@ -35,7 +35,7 @@ const SAFARI_UA =
 const CHROMIUM_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const wheel = (el: HTMLElement) => el.dispatchEvent(new WheelEvent('wheel'));
+const wheel = (el: HTMLElement) => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
 const scroll = (el: HTMLElement) => el.dispatchEvent(new Event('scroll'));
 
 let unmount: (() => void) | undefined;
@@ -134,12 +134,28 @@ afterEach(() => {
 });
 
 describe('TanStack virtual-core wheel holds', () => {
+  it.each([
+    { count: 20, deltaX: 1, deltaY: 0 },
+    { count: 3, deltaX: 0, deltaY: 1 },
+  ])('ignores wheel ($deltaX, $deltaY) with $count rows', ({ count, deltaX, deltaY }) => {
+    const { el, v } = mountVirtualizer('start', 0, undefined, false, count);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY }));
+    expect(canWriteScroll(v)).toBe(true);
+  });
+
+  it('holds on an outward wheel at a scrollable edge', () => {
+    const { el, v } = mountVirtualizer('start', 0);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+    expect(canWriteScroll(v)).toBe(false);
+  });
+
   it('holds adjustments without an opt-in and flushes after 150 ms of rest', () => {
     const { el, v, scrollTo } = mountVirtualizer();
     wheel(el);
     v.resizeItem(0, 140);
 
     vi.advanceTimersByTime(149);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaX: 1 }));
     expect(scrollTo).not.toHaveBeenCalled();
     expect(el.scrollTop).toBe(200);
 

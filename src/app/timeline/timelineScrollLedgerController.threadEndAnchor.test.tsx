@@ -1297,33 +1297,31 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(bottom);
   });
 
-  it.each([
-    { deltaX: 1, deltaY: 0, holdsWrites: false },
-    { deltaX: 0, deltaY: 1, holdsWrites: false },
-    { deltaX: 0, deltaY: -1, holdsWrites: false },
-    { deltaX: 0, deltaY: 1, holdsWrites: true },
-  ])(
-    'opens at Latest after a single wheel over a revealed short preview ($deltaX, $deltaY, hold: $holdsWrites)',
-    async ({ deltaX, deltaY, holdsWrites }) => {
-      stubUserAgent(holdsWrites ? DESKTOP_SAFARI_UA : DESKTOP_CHROME_UA, 'MacIntel', 0);
-      const { scrollElement, getVirtualizer, bottomFollow, paginateBack, render } =
-        await mountThread(undefined, true, 'visible', 'link');
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  it.each(
+    ['Chromium', 'Safari'].flatMap((browser) =>
+      [
+        { deltaX: 1, deltaY: 0 },
+        { deltaX: 0, deltaY: 1 },
+        { deltaX: 0, deltaY: -1 },
+      ].map((delta) => ({ browser, ...delta }))
+    )
+  )(
+    'opens immediately at Latest after a wheel over a short preview ($browser, $deltaX, $deltaY)',
+    async ({ browser, deltaX, deltaY }) => {
+      stubUserAgent(browser === 'Safari' ? DESKTOP_SAFARI_UA : DESKTOP_CHROME_UA, 'MacIntel', 0);
+      const { scrollElement, bottomFollow, paginateBack, render } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        'link'
+      );
       const preview = within(scrollElement).getByRole('link');
       expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
       fireEvent.wheel(preview, { deltaX, deltaY });
       expect(paginateBack).toHaveBeenCalledTimes(deltaY < 0 ? 1 : 0);
       expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
-      expect(canWriteScroll(getVirtualizer())).toBe(!holdsWrites);
 
-      const cached = ['$root', ...PAGE_ONE, '$latest'];
-      render(cached);
-      expect(scrollElement.scrollTop).toBe(
-        holdsWrites ? 0 : scrollElement.scrollHeight - scrollElement.clientHeight
-      );
-      await vi.advanceTimersByTimeAsync(150);
-      expect(canWriteScroll(getVirtualizer())).toBe(true);
-      render([...cached, '$newer']); // The SDK refresh extends the hydrated cache.
+      render(['$root', ...PAGE_ONE, '$latest']);
       const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
       expect(bottom).toBeGreaterThan(0);
       expect(scrollElement.scrollTop).toBe(bottom);
