@@ -874,6 +874,7 @@
         "resize": "Ubah ukuran panel panggilan",
         "screenOf": "Layar {{name}}",
         "fullScreen": "Layar penuh",
+        "shareSelecting": "Gunakan tetikus atau trackpad Mac ini secara langsung untuk memilih apa yang ingin dibagikan.",
         "shareCancel": "Batalkan permintaan berbagi",
         "shareAgentError": "Berbagi layar dihentikan. Koneksi layar terenkripsi dengan agen tidak dapat diverifikasi. Tunggu hingga agen bergabung, lalu coba lagi.",
         "shareWithAgent": "Bagikan dengan {{agent}}",

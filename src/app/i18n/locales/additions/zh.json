@@ -874,6 +874,7 @@
         "resize": "调整通话面板大小",
         "screenOf": "{{name}} 的屏幕",
         "fullScreen": "全屏",
+        "shareSelecting": "请直接使用这台 Mac 的鼠标或触控板选择要共享的内容。",
         "shareCancel": "取消共享请求",
         "shareAgentError": "屏幕共享已停止。无法验证与智能体的加密屏幕连接。请等待智能体加入后再试。",
         "shareWithAgent": "与 {{agent}} 共享",

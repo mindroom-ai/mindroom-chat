@@ -891,6 +891,7 @@
         "resize": "Resize the call panel",
         "screenOf": "{{name}}'s screen",
         "fullScreen": "Full screen",
+        "shareSelecting": "Choose what to share directly on this Mac with its mouse or trackpad.",
         "shareCancel": "Cancel sharing request",
         "shareAgentError": "Screen sharing stopped. Could not verify an encrypted screen connection with the agent. Wait for the agent to join, then try again.",
         "shareWithAgent": "Share with {{agent}}",

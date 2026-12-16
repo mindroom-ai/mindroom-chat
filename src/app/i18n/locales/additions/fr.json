@@ -908,6 +908,7 @@
         "resize": "Redimensionner le panneau d’appel",
         "screenOf": "Écran de {{name}}",
         "fullScreen": "Plein écran",
+        "shareSelecting": "Choisissez quoi partager directement sur ce Mac avec sa souris ou son trackpad.",
         "shareCancel": "Annuler la demande de partage",
         "shareAgentError": "Partage d’écran arrêté. Impossible de vérifier la connexion chiffrée de partage d’écran avec l’agent. Attendez qu’il rejoigne l’appel et réessayez.",
         "shareWithAgent": "Partager avec {{agent}}",

@@ -908,6 +908,7 @@
         "resize": "Redimensionar o painel da chamada",
         "screenOf": "Tela de {{name}}",
         "fullScreen": "Tela cheia",
+        "shareSelecting": "Escolhe o que partilhar diretamente neste Mac com o rato ou o trackpad.",
         "shareCancel": "Cancelar pedido de partilha",
         "shareAgentError": "Partilha de ecrã interrompida. Não foi possível verificar a ligação encriptada de partilha de ecrã com o agente. Aguarde que o agente entre e tente novamente.",
         "shareWithAgent": "Partilhar com {{agent}}",

@@ -211,6 +211,7 @@ export const Notice = style([
   }),
 ]);
 
+export const NoticeInfo = style(tinted(color.SurfaceVariant));
 export const NoticeCritical = style(tinted(color.Critical));
 
 // The text keeps a readable width; an action that does not fit beside it moves under it, at the end.

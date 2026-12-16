@@ -891,6 +891,7 @@
         "resize": "Grootte van het oproepvenster wijzigen",
         "screenOf": "Scherm van {{name}}",
         "fullScreen": "Volledig scherm",
+        "shareSelecting": "Kies direct op deze Mac met de muis of het trackpad wat je wilt delen.",
         "shareCancel": "Deelverzoek annuleren",
         "shareAgentError": "Schermdeling gestopt. De versleutelde schermverbinding met de agent kon niet worden geverifieerd. Wacht tot de agent deelneemt en probeer het opnieuw.",
         "shareWithAgent": "Delen met {{agent}}",

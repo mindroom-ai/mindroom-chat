@@ -891,6 +891,7 @@
         "resize": "Arama panelini yeniden boyutlandır",
         "screenOf": "{{name}} adlı kişinin ekranı",
         "fullScreen": "Tam ekran",
+        "shareSelecting": "Ne paylaşacağını doğrudan bu Mac’in faresini veya izleme dörtgenini kullanarak seç.",
         "shareCancel": "Paylaşım isteğini iptal et",
         "shareAgentError": "Ekran paylaşımı durduruldu. Aracıyla şifreli ekran bağlantısı doğrulanamadı. Aracının katılmasını bekleyip tekrar deneyin.",
         "shareWithAgent": "{{agent}} ile paylaş",

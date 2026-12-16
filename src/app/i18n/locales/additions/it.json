@@ -908,6 +908,7 @@
         "resize": "Ridimensiona il pannello della chiamata",
         "screenOf": "Schermo di {{name}}",
         "fullScreen": "Schermo intero",
+        "shareSelecting": "Scegli cosa condividere direttamente su questo Mac con il mouse o il trackpad.",
         "shareCancel": "Annulla richiesta di condivisione",
         "shareAgentError": "Condivisione dello schermo interrotta. Impossibile verificare la connessione crittografata per la condivisione con l’agente. Attendi che si unisca e riprova.",
         "shareWithAgent": "Condividi con {{agent}}",

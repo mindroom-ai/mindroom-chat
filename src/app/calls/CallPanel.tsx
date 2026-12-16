@@ -83,19 +83,21 @@ const useCallAccess = (mx: MatrixClient, room: Room, needed = true): CallAccess 
 
 function Notice({
   children,
+  info,
   critical,
   action,
 }: {
   children: ReactNode;
+  info?: boolean;
   critical?: boolean;
   action?: ReactNode;
 }) {
   return (
     <div
-      className={classNames(css.Notice, critical && css.NoticeCritical)}
+      className={classNames(css.Notice, info && css.NoticeInfo, critical && css.NoticeCritical)}
       role={critical ? 'alert' : 'status'}
     >
-      <Icon size="200" src={Icons.Warning} />
+      <Icon size="200" src={info ? Icons.Info : Icons.Warning} />
       <Text className={css.NoticeText} size="T300">
         {children}
       </Text>
@@ -235,9 +237,9 @@ function JoinedCall({
   const stopNotice = STOP_NOTICES.filter(({ flag }) => state[flag])
     .map(({ flag }) => flag)
     .join();
-  const connectingShare =
-    state.copilotStatus === 'selecting' || state.copilotStatus === 'publishing';
-  const shareProblem = connectingShare ? undefined : state.copilotStatus;
+  const selectingShare = state.copilotStatus === 'selecting';
+  const startingShare = selectingShare || state.copilotStatus === 'publishing';
+  const shareProblem = startingShare ? undefined : state.copilotStatus;
   useEffect(() => {
     if (failureId || state.audioBlocked || stopNotice || shareProblem) expandWindow?.();
   }, [expandWindow, failureId, state.audioBlocked, stopNotice, shareProblem]);
@@ -286,7 +288,7 @@ function JoinedCall({
   const microphoneIcon = state.microphone ? Icons.Mic : Icons.MicMute;
   const webScreenShareAvailable = browserSharesScreens();
   const nativeScreenShareAvailable = !agentCall && isNativeScreenShareAvailable();
-  const stoppingShare = state.screenShare || connectingShare;
+  const stoppingShare = state.screenShare || startingShare;
   const screenShareLabel = t(
     SHARE_LABEL_KEYS[screenShareIsInAppOnly() ? 'app' : 'screen'][stoppingShare ? 1 : 0]
   );
@@ -316,7 +318,7 @@ function JoinedCall({
     screenShareControl = (
       <CallControl
         label={
-          state.copilotStatus === 'selecting'
+          selectingShare
             ? t('featureUi.calls.panel.shareCancel')
             : state.nativeScreenShare
               ? stopEntireScreenLabel
@@ -570,7 +572,13 @@ function JoinedCall({
       {liveShareId && live === 'stopped' && (
         <Notice>{t('featureUi.calls.panel.liveDesktopStopped')}</Notice>
       )}
-      {connectingShare && <Notice>{t('featureUi.calls.panel.nativeScreenShareConnecting')}</Notice>}
+      {startingShare && (
+        <Notice info>
+          {selectingShare
+            ? t('featureUi.calls.panel.shareSelecting')
+            : t(NATIVE_SCREEN_SHARE_STATUS_KEYS.connecting)}
+        </Notice>
+      )}
       {shareProblem && (
         <Notice
           action={
