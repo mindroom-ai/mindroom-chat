@@ -24,7 +24,7 @@ import {
   listedTimeBandBlockGroups,
   type CompactStaleBoundary,
 } from './compactBlockGroups';
-import { findCompactCard } from './compactCardKeys';
+import { compactCardKey, findCompactCard, rowIdToCardId } from './compactCardKeys';
 import {
   useResolveReturn,
   type PrepareCardResolve,
@@ -32,7 +32,7 @@ import {
 } from './resolveReturn';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
-import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
+import { CompactRoomVerticalBody, type CompactListBodyProps } from './CompactRoomVerticalBody';
 import * as css from './CompactRoomView.css';
 import {
   holdCompactRowOrder,
@@ -181,7 +181,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   });
   const room = singleRoom?.room;
   const roomId = room?.roomId;
-  const menuTarget = menu && (room?.roomId === menu.roomId ? room : resolveRoom?.(menu.roomId));
+  const getRoom = (id: string) => (roomId === id ? room : resolveRoom?.(id));
+  const menuTarget = menu && getRoom(menu.roomId);
   const menuKey =
     menu && menuTarget ? (getCardId?.(menu.roomId, menu.rootId) ?? menu.rootId) : undefined;
   const menuRecord = menuKey === undefined ? undefined : props.getRecord(menuKey);
@@ -244,6 +245,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     directId,
     originPressed,
     acceptAnchorScroll,
+    checkLayout,
     restoreOffset,
     stage,
     showInViewport,
@@ -257,7 +259,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       : JSON.stringify([filterScopeKey, !!liveSections, props.columnsMode ?? false, folded]),
     passive,
     pressRef,
-    (id) => (room?.roomId === id ? room : resolveRoom?.(id)),
+    getRoom,
     projectedDeparture,
     props.beforeResolve,
     !!props.focusRequest,
@@ -365,9 +367,10 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     tiers,
   ]);
 
-  const columnsShown = Boolean(
-    props.columnsMode && heldSections && (stage || !props.suppressColumns) && itemIds.length > 0
-  );
+  const columnsSections =
+    props.columnsMode && (stage || !props.suppressColumns) && itemIds.length > 0
+      ? heldSections
+      : undefined;
   // Only show the folded notice when no cards are displayed, including while the order is held.
   const notice =
     (stage ? undefined : props.notice) ??
@@ -406,20 +409,19 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       needsYouActivityTs: stage?.needsYouActivityTs ?? props.needsYouActivityTs,
       countSections: liveSections,
       layoutSections: heldSections,
-      columnsShown,
+      columnsShown: !!columnsSections,
       folded,
       pins,
       flatGroups,
     });
 
+  useLayoutEffect(() => checkLayout(groupDescriptors));
+
   useImperativeHandle(props.findListRef, () => (preferred) => {
     const ids = groupDescriptors
       .flatMap(({ rootIds }) => rootIds)
       .filter((id) => props.hasCard?.(id) !== false);
-    const focusedId =
-      preferred &&
-      (props.getRowId?.(preferred.closest('[data-scroll-anchor]') ?? preferred) ??
-        preferred.dataset.threadRootId);
+    const focusedId = preferred && compactCardKey(preferred, rowIdToCardId(props.getRowId));
     const match = focusedId && ids.includes(focusedId) ? focusedId : ids[0];
     if (match) {
       rememberCard?.(findCompactCard(resolvedHostRef.current, match));
@@ -444,6 +446,28 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         viewModel,
       }),
   };
+  const body: CompactListBodyProps = {
+    variant,
+    scopeKey,
+    cards,
+    getRowId: props.getRowId,
+    memory: props.memory,
+    restoreOffset,
+    focusRequest: props.focusRequest,
+    pinError: props.pinError,
+    notice,
+    departingId: stage?.id,
+    folded,
+    sectionCounts,
+    countPending: props.countPending,
+    emptyNeedsYouLabel,
+    bucketMotion,
+    menuProtectedId: menuKey,
+    onViewport: props.onViewport,
+    quietStaleAction,
+    fixedDone: doneForcedOpen,
+    onToggleFold: props.onToggleFold,
+  };
   return (
     <Box
       ref={resolvedHostRef}
@@ -459,73 +483,35 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         })
       }
     >
-      {columnsShown && heldSections ? (
+      {columnsSections ? (
         <CompactRoomColumnsBody
-          variant={variant}
-          scopeKey={scopeKey}
-          cards={cards}
-          getRowId={props.getRowId}
+          {...body}
           getRecord={props.getRecord}
-          memory={props.memory}
-          restoreOffset={restoreOffset}
-          focusRequest={props.focusRequest}
-          pinError={props.pinError}
-          notice={notice}
-          sections={heldSections}
-          departingId={stage?.id}
+          sections={columnsSections}
           sectionOrder={sectionOrder}
-          folded={folded}
-          sectionCounts={sectionCounts}
-          countPending={props.countPending}
-          emptyNeedsYouLabel={emptyNeedsYouLabel}
-          bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
           boardProps={sharedInteractionProps}
-          menuProtectedId={menuKey}
-          onViewport={props.onViewport}
-          quietStaleAction={quietStaleAction}
-          fixedDone={doneForcedOpen}
-          onToggleFold={props.onToggleFold}
           onReorder={props.onReorder}
         />
       ) : (
         <CompactRoomVerticalBody
-          variant={variant}
-          scopeKey={scopeKey}
-          cards={cards}
-          getRowId={props.getRowId}
+          {...body}
           records={props.records}
-          memory={props.memory}
-          restoreOffset={restoreOffset}
-          focusRequest={props.focusRequest}
           focusScope={props.focusScope}
-          pinError={props.pinError}
           passive={passive}
           resolveOwnsMotion={ownsMotion}
           onResolveViewportReady={showInViewport}
           onAnchorScroll={departingId ? acceptAnchorScroll : undefined}
           indexPending={loading}
           deferRestore={deferArrivals === true}
-          onViewport={props.onViewport}
           groupDescriptors={groupDescriptors}
-          departingId={stage?.id}
-          folded={folded}
-          sectionCounts={sectionCounts}
-          countPending={props.countPending}
-          emptyNeedsYouLabel={emptyNeedsYouLabel}
-          bucketMotion={bucketMotion}
           shownRows={shownRows}
           pinnedIds={tiers?.find(({ id }) => id === 'pinned')?.rootIds ?? pinnedIds}
           filterBarShown={props.filterBarShown}
-          menuProtectedId={menuKey}
           emptyContent={stage ? undefined : props.emptyContent}
           centerEmptyContent={props.centerEmptyContent}
-          notice={notice}
           listProps={sharedInteractionProps}
           scrollbarClassName={props.scrollbarClassName}
-          quietStaleAction={quietStaleAction}
-          fixedDone={doneForcedOpen}
-          onToggleFold={props.onToggleFold}
         />
       )}
       <ThreadCardDetails
@@ -546,7 +532,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           summaryText={getMenuSummaryText(menu, singleRoom, menuRecord)}
           anchor={menu.anchor}
           initialDialog={menu.initialDialog}
-          prepareResolve={prepareWrite && ((stillResolved) => prepareWrite(menuKey, stillResolved))}
+          prepareResolve={prepareWrite?.(menuKey)}
           onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {
             if (clearMenu(menu)) {

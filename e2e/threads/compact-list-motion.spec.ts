@@ -415,7 +415,9 @@ test.describe('the Compact cards in motion', () => {
     );
   }
 
-  test('yields the Space List fold when an incoming reply reorders live cards', async ({ page }) => {
+  test('yields the Space List fold when an incoming reply reorders live cards', async ({
+    page,
+  }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const reader = await registerDisposableUser(`clm_live_return_${RUN}`, PASSWORD);
     const agent = await registerAgentAccount(HOMESERVER, 'helper_live_return');
@@ -424,7 +426,10 @@ test.describe('the Compact cards in motion', () => {
       invite: [agent.userId],
     });
     await joinRoom(HOMESERVER, agent.accessToken, roomId);
-    const space = await createRoom(HOMESERVER, reader.accessToken, { name: 'Workspace', space: true });
+    const space = await createRoom(HOMESERVER, reader.accessToken, {
+      name: 'Workspace',
+      space: true,
+    });
     await addRoomToSpace(HOMESERVER, reader.accessToken, space, roomId);
     const roots: string[] = [];
     for (const label of ['C', 'B', 'A', 'X']) {
@@ -454,14 +459,18 @@ test.describe('the Compact cards in motion', () => {
     await page.goto(`/${encodeURIComponent(space)}/threads/`);
     const list = page.locator('[data-space-threads-list]');
     const cards = list.locator('[data-thread-root-id]');
-    const order = () => cards.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-thread-root-id')));
+    const order = () =>
+      cards.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-thread-root-id')));
     await expect.poll(order).toEqual([x, a, b, c]);
     await list.locator(`[data-thread-root-id="${a}"]`).click();
     const banner = page.locator('[data-thread-context-banner]');
     await banner.getByRole('button', { name: 'Resolve', exact: true }).click();
     await expect(banner.getByRole('button', { name: 'Resolved', exact: true })).toBeVisible();
     await page.goBack();
-    const row = (root: string) => list.locator('[data-motion-row]').filter({ has: page.locator(`[data-thread-root-id="${root}"]`) });
+    const row = (root: string) =>
+      list
+        .locator('[data-motion-row]')
+        .filter({ has: page.locator(`[data-thread-root-id="${root}"]`) });
     await expect(page.locator(DEPARTURE)).toBeAttached();
     const translate = (root: string) => row(root).evaluate((node) => node.style.translate);
     expect(await translate(x)).toBe('');
@@ -469,18 +478,24 @@ test.describe('the Compact cards in motion', () => {
     expect(await translate(c)).toMatch(/^0px [1-9]/);
 
     // Sample the commit that promotes C, not the list after the cue would have expired anyway.
-    const promoted = page.evaluate(({ c, departure }) => new Promise<{ cue: boolean; translation: string }>((resolve) => {
-      const observer = new MutationObserver(() => {
-        const first = document.querySelector<HTMLElement>('[data-space-threads-list] [data-thread-root-id]');
-        if (first?.dataset.threadRootId !== c) return;
-        observer.disconnect();
-        resolve({
-          cue: !!document.querySelector(departure),
-          translation: first.closest<HTMLElement>('[data-motion-row]')?.style.translate ?? '',
-        });
-      });
-      observer.observe(document.body, { childList: true, subtree: true });
-    }), { c, departure: DEPARTURE });
+    const promoted = page.evaluate(
+      ({ c, departure }) =>
+        new Promise<{ cue: boolean; translation: string }>((resolve) => {
+          const observer = new MutationObserver(() => {
+            const first = document.querySelector<HTMLElement>(
+              '[data-space-threads-list] [data-thread-root-id]'
+            );
+            if (first?.dataset.threadRootId !== c) return;
+            observer.disconnect();
+            resolve({
+              cue: !!document.querySelector(departure),
+              translation: first.closest<HTMLElement>('[data-motion-row]')?.style.translate ?? '',
+            });
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        }),
+      { c, departure: DEPARTURE }
+    );
     await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
       body: 'A normal reply promotes C.',

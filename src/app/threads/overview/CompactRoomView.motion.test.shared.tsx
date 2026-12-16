@@ -101,7 +101,8 @@ export const list = (
     | 'orderBeforeResolve'
     | 'listTimeBandsEnabled'
     | 'staleCleanup'
-  > & Partial<Pick<CompactRoomViewProps, 'threadRecordMap'>>
+  > &
+    Partial<Pick<CompactRoomViewProps, 'threadRecordMap'>>
 ) => (
   <CompactRoomView
     room={room}

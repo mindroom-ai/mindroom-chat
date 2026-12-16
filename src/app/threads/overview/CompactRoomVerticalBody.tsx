@@ -44,6 +44,8 @@ export type CompactListBodyProps = {
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
   notice?: ReactNode;
+  departingId?: string;
+  menuProtectedId?: string;
   folded: readonly CompactThreadSectionId[];
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
   countPending?: boolean | undefined;
@@ -60,7 +62,6 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   onResolveViewportReady?: (view: HTMLElement) => (() => void) | undefined;
   onAnchorScroll?: (view: HTMLElement, previousTop: number) => void;
   groupDescriptors: readonly CompactBlockGroup[];
-  departingId?: string;
   shownRows: readonly string[];
   pinnedIds: readonly string[];
   records: ReadonlyMap<string, unknown>;
@@ -68,7 +69,6 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   filterBarShown?: boolean;
   indexPending?: boolean;
   deferRestore: boolean;
-  menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
   listProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
@@ -181,7 +181,12 @@ export function CompactRoomVerticalBody({
   // Replies can sort above the saved rows even if Back interrupts the forward
   // slide before Activity hides the overview.
   const placeList = useScrollAnchorMemory({
-    ...blocks.scrollAnchorProps,
+    memory,
+    memoryKey: scopeKey,
+    scrollRef: viewRef,
+    contentRef,
+    progress: blocks.progress,
+    getRowId,
     ready: hasRenderedCards && blocks.placeReady,
     restoreOffset: blocks.restoreOffset,
     passive: variant === 'room' || onViewport ? passivePeek : undefined,

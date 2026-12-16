@@ -188,7 +188,15 @@ export const renderCompactSections = (p: {
     );
     return [
       ...(header ? [header] : []),
-      ...(group.band ? [<CompactTimeBandDivider key={group.key} band={group.band} />] : []),
+      ...(group.band
+        ? [
+            <CompactTimeBandDivider
+              key={group.key}
+              band={group.band}
+              motionRow={`divider:${group.key}`}
+            />,
+          ]
+        : []),
       ...(group.staleDivider
         ? [<CompactStaleThreadsDivider key={group.key} {...group.staleDivider} />]
         : []),

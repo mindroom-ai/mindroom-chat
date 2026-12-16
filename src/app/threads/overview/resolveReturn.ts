@@ -23,6 +23,7 @@ import {
   isVisibleCompactCard,
 } from './compactCardKeys';
 import { captureResolveDeparture } from './resolveReturnGeometry';
+import type { CompactBlockGroup } from './compactBlockGroups';
 import type { CompactThreadSection } from './compactThreadSections';
 import { SOURCE } from './resolveReturn.css';
 import {
@@ -86,9 +87,8 @@ const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
 };
 
 export type PrepareCardResolve = (
-  card: HTMLElement | string | undefined,
-  stillResolved: () => boolean
-) => ReturnType<PrepareResolveWrite>;
+  source: HTMLElement | string | (() => HTMLElement | undefined)
+) => PrepareResolveWrite;
 
 type Captured = ReturnType<typeof captureResolveDeparture>;
 type DirectFrame = ReturnFrame & {
@@ -103,6 +103,19 @@ export type ResolveDepartureLayout = {
   sections?: readonly CompactThreadSection[];
   needsYouActivityTs?: ReadonlyMap<string, number>;
 };
+
+const sameDisplay = (before: readonly CompactBlockGroup[], after: readonly CompactBlockGroup[]) =>
+  before === after ||
+  (before.length === after.length &&
+    before.every(({ key, rootIds }, i) => {
+      const next = after[i]!;
+      return (
+        key === next.key &&
+        (rootIds === next.rootIds ||
+          (rootIds.length === next.rootIds.length &&
+            rootIds.every((id, j) => id === next.rootIds[j])))
+      );
+    }));
 
 export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
@@ -122,7 +135,7 @@ export function useResolveReturn(
   const paused = usePanePaused() || passive;
   const latest = useLatestRef(projectedDeparture);
   const activeRef = useRef<{
-    refresh: () => void;
+    checkLayout: (groups: readonly CompactBlockGroup[]) => void;
     acceptAnchorScroll: (view: HTMLElement, previousTop: number) => void;
   }>(undefined);
   const acceptAnchorScroll = useCallback(
@@ -272,6 +285,7 @@ export function useResolveReturn(
       return undefined;
     }
     let presentation: ReturnType<Captured>;
+    let displayed: readonly CompactBlockGroup[] | undefined;
     let played = false;
     const stop = () => {
       dispose();
@@ -321,7 +335,12 @@ export function useResolveReturn(
     const view = host.current;
     const scrollWatch = view && watchScrollMovement(view, stop);
     const active = {
-      refresh,
+      checkLayout: (groups: readonly CompactBlockGroup[]) => {
+        // Offsets belong to one settled display, not to cards that have since moved elsewhere.
+        if (presentation && displayed && !sameDisplay(displayed, groups)) return stop();
+        displayed = groups;
+        refresh();
+      },
       acceptAnchorScroll: (view: HTMLElement, previousTop: number) => {
         if (direct && !presentation) scrollWatch?.acceptAnchorScroll(view, previousTop);
       },
@@ -367,9 +386,6 @@ export function useResolveReturn(
     scope,
   ]);
 
-  // React commits the optimistic membership change before we need to paint the held frame.
-  useLayoutEffect(() => activeRef.current?.refresh());
-
   const identify = (card: HTMLElement | undefined) => {
     const root = card?.dataset.threadRootId;
     const roomId = card?.closest<HTMLElement>('[data-room-id][data-scroll-anchor]')?.dataset.roomId;
@@ -411,7 +427,8 @@ export function useResolveReturn(
     return { ...identity, layout, show: captureResolveDeparture(list, row, view) };
   });
   const prepare = useCallback<PrepareCardResolve>(
-    (card, stillResolved) => {
+    (source) => (stillResolved) => {
+      const card = typeof source === 'function' ? source() : source;
       const captured = captureRef.current(
         typeof card === 'string' ? findCompactCard(host.current, card) : card
       );
@@ -439,6 +456,7 @@ export function useResolveReturn(
     directId: enabled ? direct?.id : undefined,
     originPressed: !!direct?.press && direct.press === pressRef.current,
     acceptAnchorScroll,
+    checkLayout: (groups: readonly CompactBlockGroup[]) => activeRef.current?.checkLayout(groups),
     restoreOffset: !!back,
     stage,
     showInViewport,

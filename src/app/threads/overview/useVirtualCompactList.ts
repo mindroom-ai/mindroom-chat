@@ -9,13 +9,12 @@ import { rowIdToCardId } from './useCompactBodyCards';
 import { useCompactBlocks } from './useCompactBlocks';
 
 type VirtualListOptions = Parameters<typeof useCompactBlocks>[0] & {
-  keyScope?: string;
+  keyScope: string;
   departingId?: string;
 };
 
 export function useVirtualCompactList({ keyScope, departingId, ...options }: VirtualListOptions) {
-  const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
-  const scope = keyScope ?? roomId;
+  const { groups, scrollRef, target, getRowId } = options;
   const ids = useMemo(
     () =>
       groups.flatMap(({ rootIds }) =>
@@ -31,7 +30,7 @@ export function useVirtualCompactList({ keyScope, departingId, ...options }: Vir
     focusTarget?: CompactCardFocusTarget;
     at: readonly [number, number];
   }>();
-  const pending = intent?.scope === scope && ids.includes(intent.id) ? intent : undefined;
+  const pending = intent?.scope === keyScope && ids.includes(intent.id) ? intent : undefined;
   const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
 
   useLayoutEffect(() => {
@@ -44,7 +43,7 @@ export function useVirtualCompactList({ keyScope, departingId, ...options }: Vir
       else {
         if (!document.activeElement || document.activeElement === document.body)
           view.focus({ preventScroll: true });
-        setIntent({ id, scope, from: document.activeElement, focusTarget, at: at() });
+        setIntent({ id, scope: keyScope, from: document.activeElement, focusTarget, at: at() });
       }
       return true;
     };
@@ -59,15 +58,17 @@ export function useVirtualCompactList({ keyScope, departingId, ...options }: Vir
       setIntent(undefined);
     }
     return () => void compactCardNavigation.delete(view);
-  }, [blocks.progress, blocks.targetReady, idOf, ids, intent, pending, scope, scrollRef, target]);
-
-  const scrollAnchorProps = {
-    memory,
-    memoryKey: roomId,
+  }, [
+    blocks.progress,
+    blocks.targetReady,
+    idOf,
+    ids,
+    intent,
+    keyScope,
+    pending,
     scrollRef,
-    contentRef,
-    progress: blocks.progress,
-    getRowId,
-  };
-  return { ids, idOf, scrollAnchorProps, ...blocks };
+    target,
+  ]);
+
+  return { ids, idOf, ...blocks };
 }

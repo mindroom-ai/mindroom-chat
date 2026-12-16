@@ -133,11 +133,14 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     const holdLayout = (rows: HTMLElement[], bounds: DOMRect) => {
       const focused = next.ownerDocument.activeElement;
       const parts: ReturnType<typeof hold>[] = [];
+      const fadeIn = (element: HTMLElement) => {
+        if (!element.contains(focused))
+          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+      };
       for (const { element, rect } of measure(read(next, COLUMN), bounds)) {
         const was = columnsBefore.get(element.getAttribute(COLUMN));
         if (!was) {
-          if (!element.contains(focused))
-            parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+          fadeIn(element);
           continue;
         }
         // Let CSS keep the destination's flex footprint while the visible width interpolates.
@@ -168,8 +171,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
         const enteringHeader =
           !was && rowsBefore.size > 0 && element.hasAttribute('data-compact-section');
         if (key === id || enteringHeader) {
-          if (!element.contains(focused))
-            parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+          fadeIn(element);
         } else if (was) {
           const dx = board ? 0 : was.left - rect.left;
           const dy = was.top - rect.top;
@@ -187,15 +189,14 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       }
       return parts;
     };
-    const liveRow = (rows: HTMLElement[]) =>
-      rows.find((element) => element.getAttribute(ROW) === id);
-    const stayed = (live: HTMLElement, bounds: DOMRect) => {
+    const sourceStayedIn = (rows: HTMLElement[], bounds: DOMRect) => {
+      const live = rows.find((element) => element.getAttribute(ROW) === id);
+      if (!live) return false;
       const { left, top } = relativeRect(live, bounds);
       return Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5;
     };
     const rows = read(next, ROW);
-    const live = liveRow(rows);
-    if (live && stayed(live, viewport)) return null;
+    if (sourceStayedIn(rows, viewport)) return null;
     let parts = holdLayout(rows, viewport);
     next.prepend(copy);
     // Let virtualizers fill the destination window after the membership change.
@@ -204,23 +205,19 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       parts.forEach((part) => part.finish('none'));
       const bounds = next.getBoundingClientRect();
       const rows = read(next, ROW);
-      const live = liveRow(rows);
       // Read the real destination before holding columns at their source positions again.
-      if (live && stayed(live, bounds)) return stop();
+      if (sourceStayedIn(rows, bounds)) return stop();
       parts.forEach((part) => part.finish());
       parts = holdLayout(rows, bounds);
     });
     let timer = pendingWrite ? window.setTimeout(stop, LONGEST_PLAY_MS) : undefined;
     let raf = 0;
-    let finished = false;
     let heldForPress = false;
     const revealOnFocus = ({ target }: FocusEvent) => {
       // A visible neighbor may receive focus on pointer-down; keep its hit target in place.
       if (target instanceof Element && target.closest(`[${css.ENTERING}]`)) stop();
     };
     const finish = () => {
-      if (finished) return;
-      finished = true;
       next.removeEventListener('focusin', revealOnFocus);
       window.clearTimeout(timer);
       window.cancelAnimationFrame(measureFrame);

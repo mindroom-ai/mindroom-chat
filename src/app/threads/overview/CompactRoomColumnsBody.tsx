@@ -14,10 +14,8 @@ import { useCompactColumnsBoard } from './useCompactColumnsBoard';
 export type CompactRoomColumnsBodyProps = CompactListBodyProps & {
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   sections: readonly CompactThreadSection[];
-  departingId?: string;
   sectionOrder?: readonly CompactThreadSectionId[];
   getRecord: (id: string) => ThreadRecord | undefined;
-  menuProtectedId?: string;
   boardProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
   onReorder: (order: CompactThreadSectionId[]) => void;
 };

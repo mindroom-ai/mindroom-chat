@@ -205,17 +205,24 @@ function ReturningList({
         orderBeforeResolve: resolved && !changedFilter ? { id: '$a', itemIds: ids } : undefined,
         ...(divider && {
           listTimeBandsEnabled: true,
-          threadRecordMap: new Map(ids.map((id) => [
-            id,
-            { status: { isResolved: resolved && id === '$a', lastActivityTs: activityTs(id) } } as ThreadRecord,
-          ])),
-          staleCleanup: divider === 'stale cleanup' ? {
-            count: 1,
-            days: 7,
-            cutoffTs: activityTs('$c'),
-            eligibleIds: new Set(['$c']),
-            onOpen: vi.fn(),
-          } : undefined,
+          threadRecordMap: new Map(
+            ids.map((id) => [
+              id,
+              {
+                status: { isResolved: resolved && id === '$a', lastActivityTs: activityTs(id) },
+              } as ThreadRecord,
+            ])
+          ),
+          staleCleanup:
+            divider === 'stale cleanup'
+              ? {
+                  count: 1,
+                  days: 7,
+                  cutoffTs: activityTs('$c'),
+                  eligibleIds: new Set(['$c']),
+                  onOpen: vi.fn(),
+                }
+              : undefined,
         }),
       }
     );

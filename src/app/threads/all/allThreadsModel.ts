@@ -99,14 +99,14 @@ export const filterAndSortMultiRoomThreads = ({
   const effective = projectThreadFilterState(filterState, hasMindroomAgents);
   const listed = listedThreadFilterState(effective, groupSections);
   const hideIgnored = effectiveIgnoredFilter(effective) === 'exclude';
-  const matcher = createCrossRoomThreadMatcher({
+  const matcherOptions = {
     state: listed,
     now: filterNow,
     roomsById,
     viewerUserId,
     userDisplayName,
-    signalsOf,
-  });
+  };
+  const matcher = createCrossRoomThreadMatcher({ ...matcherOptions, signalsOf });
 
   // Re-key records by cross-room `entry.key` so shared single-room helpers cannot collide across rooms.
   const entryByKey = new Map<string, CrossRoomThreadIndexEntry>();
@@ -198,11 +198,7 @@ export const filterAndSortMultiRoomThreads = ({
       { now: snoozeNow, readSignals: signalsBeforeResolve }
     );
     const previewMatcher = createCrossRoomThreadMatcher({
-      state: listed,
-      now: filterNow,
-      roomsById,
-      viewerUserId,
-      userDisplayName,
+      ...matcherOptions,
       signalsOf: signalsBeforeResolve,
     });
     const id = sourceEntry.key;

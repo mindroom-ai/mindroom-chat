@@ -444,12 +444,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     threadSortControlSignature: sortControlSignature,
     threadSortFreezeState: effectiveSortFreezeState,
   });
+  const frozenKeys =
+    effectiveSortFreezeState?.controlSignature === sortControlSignature
+      ? effectiveSortFreezeState.orderedRootIds
+      : undefined;
   const displayKeys = useMemo(
     () =>
-      effectiveSortFreezeState && effectiveSortFreezeState.controlSignature === sortControlSignature
-        ? applyFrozenThreadOrder(effectiveSortFreezeState.orderedRootIds, result.orderedKeys)
-        : result.orderedKeys,
-    [effectiveSortFreezeState, result.orderedKeys, sortControlSignature]
+      frozenKeys ? applyFrozenThreadOrder(frozenKeys, result.orderedKeys) : result.orderedKeys,
+    [frozenKeys, result.orderedKeys]
   );
   // A live-only view is not a completed restore, even if a card was opened from it.
   const { restored } = checkpoint;
@@ -565,13 +567,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     displayKeys,
     beforeResolve: result.beforeResolve && {
       ...result.beforeResolve,
-      itemIds:
-        effectiveSortFreezeState?.controlSignature === sortControlSignature
-          ? applyFrozenThreadOrder(
-              effectiveSortFreezeState.orderedRootIds,
-              result.beforeResolve.itemIds
-            )
-          : result.beforeResolve.itemIds,
+      itemIds: frozenKeys
+        ? applyFrozenThreadOrder(frozenKeys, result.beforeResolve.itemIds)
+        : result.beforeResolve.itemIds,
     },
     matchedRoomIds,
     roomLatestActivityTs,
