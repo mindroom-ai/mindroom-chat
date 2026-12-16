@@ -1305,6 +1305,16 @@ const neutralSurface = (
   OnContainer,
 });
 
+// Main shades double as small foreground text on neutral cards and rows, including selected ones.
+const readingTone = (
+  tone: Palette['Warning'],
+  foreground: Partial<Palette['Warning']> = {
+    Main: tone.MainActive,
+    MainHover: tone.MainLine,
+    MainActive: tone.OnContainer,
+  }
+) => ({ ...tone, ...foreground });
+
 // Slack's base-sec, base-pry and base-ter for neutral conversations only. The hover, pressed
 // and otl-ter overlays are precomposed in sRGB over each base to keep the palette opaque.
 const lightReadingPalette: Palette = {
@@ -1312,13 +1322,14 @@ const lightReadingPalette: Palette = {
   Background: neutralSurface('#F8F8F8', '#EDEDEE', '#E1E1E1', '#E4E4E4', '#1D1C1D'),
   Surface: neutralSurface('#FFFFFF', '#F4F4F4', '#E7E7E7', '#EAEAEA', '#1D1C1D'),
   SurfaceVariant: neutralSurface('#EAEAEA', '#E0E0E0', '#D5D5D5', '#D8D8D8', '#1D1C1D'),
-  // Warning.Main also paints status text on hovered and selected workflow cards.
-  Warning: {
-    ...lightAccents.Warning,
-    Main: lightAccents.Warning.MainActive,
-    MainHover: lightAccents.Warning.MainLine,
-    MainActive: lightAccents.Warning.OnContainer,
-  },
+  Warning: readingTone(lightAccents.Warning),
+  Critical: readingTone(lightAccents.Critical, { Main: '#A92A33' }),
+  Success: readingTone(lightAccents.Success, {
+    Main: '#19683A',
+    MainHover: '#186638',
+    MainActive: lightAccents.Success.OnContainer,
+    MainLine: '#145B31',
+  }),
 };
 const darkReadingBase = neutralSurface('#1A1D21', '#2B2E32', '#424548', '#373A3E', '#F8F8F8');
 const darkReadingPalette: Palette = {
@@ -1326,12 +1337,8 @@ const darkReadingPalette: Palette = {
   Background: darkReadingBase,
   Surface: darkReadingBase,
   SurfaceVariant: neutralSurface('#212428', '#323538', '#484A4E', '#3C3F43', '#F8F8F8'),
-  Warning: {
-    ...darkAccents.Warning,
-    Main: darkAccents.Warning.MainActive,
-    MainHover: darkAccents.Warning.MainLine,
-    MainActive: darkAccents.Warning.OnContainer,
-  },
+  Warning: readingTone(darkAccents.Warning),
+  Critical: readingTone(darkAccents.Critical, { Main: '#F4A5A9', MainHover: '#F4A7AB' }),
 };
 
 const defineReadingPalette = (palette: Palette, name: string) => ({

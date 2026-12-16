@@ -178,8 +178,13 @@ it.each([
         .map((selector) => (rules.get(selector) ?? rules.get(`.${selector}`))?.vars)
         .find(Boolean);
       if (!palette || !vars) throw new Error(`Missing ${kind} conversation palette`);
-      const resolve = (ref: string) => vars[ref] ?? vars[ref.slice(4, -1)] ?? '';
-      const warning = [color.Warning.Main, color.Warning.MainHover, color.Warning.MainActive];
+      const overrides = Object.fromEntries(reading.paletteOverrides ?? []);
+      const resolve = (ref: string) => {
+        const name = ref.slice(4, -1);
+        return overrides[name] ?? vars[ref] ?? vars[name] ?? '';
+      };
+      // Jump highlights, resting rows, hover and selected rows/cards all carry foreground text.
+      const conversationFills = [resolve(color.Primary.Container)];
 
       for (const [index, name] of groups.entries()) {
         const shades = tokens.map((token) => {
@@ -190,14 +195,23 @@ it.each([
         });
         expect(shades, name).toEqual(expected[index]);
         for (const surface of shades.slice(0, 3)) {
-          contrast(palette.primary, surface, workspace.name);
-          for (const foreground of warning) {
-            contrast(resolve(foreground), surface, `Warning text on ${kind} ${name} ${surface}`);
-          }
+          conversationFills.push(surface);
+          contrast(resolve(color[name].OnContainer), surface, `${kind} ${name} text`);
         }
       }
-      contrast(palette.onPrimary, palette.primary, workspace.name);
-      contrast(palette.onPrimary, palette.primaryHover, workspace.name);
+      for (const name of ['Primary', 'Secondary', 'Critical', 'Success', 'Warning'] as const) {
+        const tone = color[name];
+        for (const token of ['Main', 'MainHover', 'MainActive', 'MainLine'] as const) {
+          const ink = resolve(tone[token]);
+          for (const fill of conversationFills) {
+            contrast(ink, fill, `${kind} ${workspace.name} ${name}.${token} on ${fill}`);
+          }
+          if (token !== 'MainLine') contrast(resolve(tone.OnMain), ink, `${kind} ${name}.OnMain`);
+        }
+        for (const token of ['Container', 'ContainerHover', 'ContainerActive'] as const) {
+          contrast(resolve(tone.OnContainer), resolve(tone[token]), `${kind} ${name}.${token}`);
+        }
+      }
 
       // MessageBase paints hover, selection and jump highlights; BubbleContent overlays its own fill.
       const senderBackgrounds = [

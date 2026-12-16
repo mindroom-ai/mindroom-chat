@@ -4,30 +4,27 @@ import {
   CUSTOM_THEME_ID,
   DARK_THEMES,
   LIGHT_THEMES,
-  type ThemeName,
 } from '../../preferences/themeNames';
 import { PARTICLE_THEMES } from './particleBackgroundTheme';
 
-export const particleBackgroundColorVar = createVar();
+const particleBackgroundFallback = createVar();
+export const particleBackgroundColorVar = `var(--app-bg-color, ${particleBackgroundFallback})`;
 export const particleColorVar = createVar();
 export const particleGlowPercentVar = createVar();
-
-const appBackground = (name: ThemeName) =>
-  `var(--app-bg-color, ${PARTICLE_THEMES[name].backgroundColor})`;
 
 // applyAppTheme() sets the theme id class on <html>: src/index.tsx applies the
 // startup theme with it before the app first renders, and AppTheme every later
 // theme, so these variables are correct from the first frame of the splash screen.
 globalStyle(':root', {
   vars: {
-    [particleBackgroundColorVar]: appBackground('dark'),
+    [particleBackgroundFallback]: PARTICLE_THEMES.dark.backgroundColor,
     [particleColorVar]: PARTICLE_THEMES.dark.particleColor,
     [particleGlowPercentVar]: '18%',
   },
   '@media': {
     '(prefers-color-scheme: light)': {
       vars: {
-        [particleBackgroundColorVar]: appBackground('light'),
+        [particleBackgroundFallback]: PARTICLE_THEMES.light.backgroundColor,
         [particleColorVar]: PARTICLE_THEMES.light.particleColor,
         [particleGlowPercentVar]: '16%',
       },
@@ -47,7 +44,7 @@ ALL_THEME_NAMES.forEach((name) => {
   const theme = PARTICLE_THEMES[name];
   globalStyle(`:root.${name}-theme`, {
     vars: {
-      [particleBackgroundColorVar]: appBackground(name),
+      [particleBackgroundFallback]: theme.backgroundColor,
       [particleColorVar]: theme.particleColor,
     },
   });
@@ -55,7 +52,7 @@ ALL_THEME_NAMES.forEach((name) => {
 
 globalStyle(`:root.${CUSTOM_THEME_ID}`, {
   vars: {
-    [particleBackgroundColorVar]: appBackground('dark'),
+    [particleBackgroundFallback]: PARTICLE_THEMES.dark.backgroundColor,
     [particleColorVar]: `var(--app-primary-color, ${PARTICLE_THEMES.dark.particleColor})`,
   },
 });

@@ -35,10 +35,10 @@ describe('particle background themes', () => {
         await import('./particleBackgroundTheme.css');
       for (const name of ALL_THEME_NAMES) {
         const { backgroundColor, particleColor } = PARTICLE_THEMES[name];
-        expect(varsBySelector.get(`:root.${name}-theme`)).toMatchObject({
-          [particleBackgroundColorVar]: `var(--app-bg-color, ${backgroundColor})`,
-          [particleColorVar]: particleColor,
-        });
+        const vars = varsBySelector.get(`:root.${name}-theme`) ?? {};
+        const fallback = Object.keys(vars).find((key) => vars[key] === backgroundColor);
+        expect(particleBackgroundColorVar).toBe(`var(--app-bg-color, ${fallback})`);
+        expect(vars[particleColorVar]).toBe(particleColor);
       }
     } finally {
       removeAdapter();
