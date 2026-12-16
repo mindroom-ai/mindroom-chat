@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { traceDeepDiagnosticFetch } from '../../diagnostics/deepTrace';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { bindHomeserverReachability, createHomeserverReachability } from './homeserverReachability';
 import { bindSyncStallWatch, createSyncStallWatch } from './syncStall';
 import { getCloudflareAccessToken } from '../../native/cloudflareAccess';
@@ -74,7 +75,6 @@ export const createMatrixFetchFn =
 
 const MESSAGE_RETRY_WINDOW_MS = 60_000;
 const DEFAULT_RING_RETRY_WINDOW_MS = 30_000;
-const RING_QUEUE_NAME = 'call-ring';
 const queuedAt = new WeakMap<MatrixEvent, number>();
 
 const isRingNotification = (event: MatrixEvent): boolean =>
@@ -115,15 +115,18 @@ const retryMessageSend: MatrixScheduler['retryAlgorithm'] = (event, attempts, er
   return delayMs >= 0 && !isPastRetryWindow(event, delayMs) ? delayMs : -1;
 };
 
-const ringQueueName = (event: MatrixEvent): string => {
+const transactionQueueName = (event: MatrixEvent, name: string): string => {
   const key = event.getTxnId() ?? event.getId();
-  return key ? `${RING_QUEUE_NAME}:${key}` : RING_QUEUE_NAME;
+  return key ? `${name}:${key}` : name;
 };
 
-// Give each call ring its own queue so an expired ring's clearQueue rejects only that ring and
-// never unrelated queued text messages or a later redial's ring; everything else matches main.
-const queueMessageSend: MatrixScheduler['queueAlgorithm'] = (event) =>
-  isRingNotification(event) ? ringQueueName(event) : MatrixScheduler.QUEUE_MESSAGES(event);
+// Isolate each ring and link marker (getType sees the clear type after encryption) so a slow
+// or rejected send cannot stall or clear the shared message queue.
+const queueMessageSend: MatrixScheduler['queueAlgorithm'] = (event) => {
+  if (isRingNotification(event)) return transactionQueueName(event, 'call-ring');
+  if (event.getType() === MINDROOM_THREAD_LINK) return transactionQueueName(event, 'thread-link');
+  return MatrixScheduler.QUEUE_MESSAGES(event);
+};
 
 // Receiving the server's copy through /sync clears the local echo's status.
 const isConfirmedBySync = (event: MatrixEvent): boolean => event.status === null;

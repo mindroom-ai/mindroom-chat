@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Hilos vinculados",
+    "count": "Hilos vinculados ({{count}})",
+    "choose": "Vincular un hilo…",
+    "link": "Vincular hilo",
+    "unlink": "Desvincular hilo",
+    "untitled": "Hilo sin título",
+    "paste": "O pega el enlace a un hilo",
+    "invalid": "Elige otro hilo en una sala que puedas usar.",
+    "failed": "No se pudo completar la acción. Inténtalo de nuevo."
+  },
   "options": {
     "themeName": {
       "custom": "Personalizado"

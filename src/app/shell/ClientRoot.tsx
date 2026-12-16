@@ -39,6 +39,7 @@ import {
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
 import { closeClient } from '../matrix/client/closeClient';
+import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
 import {
@@ -542,10 +543,12 @@ function ClientSession({ session, children }: ClientSessionProps) {
   // first, then the startup listeners, and only then the sync loop starts.
   useEffect(() => {
     if (!mx) return undefined;
+    const stopThreadLinks = observeThreadLinks(mx);
     const created = createSyncEngine({ mx, getPrefetchConfig, subscribePrefetchConfig });
     created.start();
     setEngine(created);
     return () => {
+      stopThreadLinks();
       created.stop();
       setEngine((current) => (current === created ? undefined : current));
     };

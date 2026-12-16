@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Conversas vinculadas",
+    "count": "Conversas vinculadas ({{count}})",
+    "choose": "Vincular uma conversa…",
+    "link": "Vincular conversa",
+    "unlink": "Desvincular conversa",
+    "untitled": "Conversa sem título",
+    "paste": "Ou cole o link de uma conversa",
+    "invalid": "Escolha outra conversa em uma sala que você pode usar.",
+    "failed": "Não foi possível concluir a ação. Tente novamente."
+  },
   "options": {
     "themeName": {
       "custom": "Personalizado"

@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "关联话题",
+    "count": "关联话题（{{count}}）",
+    "choose": "关联话题…",
+    "link": "关联",
+    "unlink": "取消会话关联",
+    "untitled": "无标题话题",
+    "paste": "或粘贴话题链接",
+    "invalid": "请选择可用房间中的其他话题。",
+    "failed": "未能完成操作，请重试。"
+  },
   "options": {
     "themeName": {
       "custom": "自定义"

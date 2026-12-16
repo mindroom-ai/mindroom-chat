@@ -22,6 +22,7 @@ import {
 } from '../receiptReadTs';
 import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
+import { isThreadLinkMarker } from '../protocol/threadLinks';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
 import { isClientClosed } from './closeClient';
 import { getFinishingEdit } from './syncedEdits';
@@ -100,7 +101,13 @@ const isStreamedReply = (event: MatrixEvent): boolean => {
 
 /** Whether the server counts `event` as a message of its own. */
 const isCountedEvent = (event: MatrixEvent, userId: string): boolean => {
-  if (event.getSender() === userId || event.isRedacted() || event.isState()) return false;
+  if (
+    event.getSender() === userId ||
+    event.isRedacted() ||
+    event.isState() ||
+    isThreadLinkMarker(event)
+  )
+    return false;
   const relationType = relationOf(event)?.rel_type;
   return !(typeof relationType === 'string' && UNCOUNTED_RELATIONS.has(relationType));
 };
@@ -226,6 +233,7 @@ const ownLastTsIn = (
     if (
       event?.getSender() === userId &&
       !isSilentScheduledEvent(event, room) &&
+      !isThreadLinkMarker(event) &&
       !event.isState() &&
       event.getId() !== threadId
     ) {

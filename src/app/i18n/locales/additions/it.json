@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Discussioni collegate",
+    "count": "Discussioni collegate ({{count}})",
+    "choose": "Collega una discussione…",
+    "link": "Collega discussione",
+    "unlink": "Scollega discussione",
+    "untitled": "Discussione senza titolo",
+    "paste": "Oppure incolla il link a una discussione",
+    "invalid": "Scegli un’altra discussione in una stanza che puoi usare.",
+    "failed": "Impossibile completare l’azione. Riprova."
+  },
   "options": {
     "themeName": {
       "custom": "Personalizzato"

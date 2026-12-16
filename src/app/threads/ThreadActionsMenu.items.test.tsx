@@ -4,11 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { Icons, type IconSrc } from 'folds';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ThreadActionsMenu, type ThreadActionsMenuProps } from './ThreadActionsMenu';
 import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
 import { ExpandIcon, ShrinkIcon } from '../ui/panels/panelIcons';
 import { ForkIcon } from '../messages/ForkIcon';
+import * as threadLinkActions from './links/threadLinkActions';
 import { getDefaultStore } from 'jotai';
 import { getSettings, settingsAtom } from '../preferences/settings';
 import type { RegisteredPlugin } from '../plugins/registry';
@@ -174,6 +175,29 @@ const menuLayout = () => {
 };
 
 describe('ThreadActionsMenu rows', () => {
+  it('offers linking for an unknown root but not a known redacted root', () => {
+    const writable = vi.spyOn(threadLinkActions, 'canWriteThreadLink').mockReturnValue(true);
+    const rootLookup = vi.spyOn(room, 'findEventById').mockReturnValue(undefined);
+    onTestFinished(() => {
+      writable.mockRestore();
+      rootLookup.mockRestore();
+    });
+    const card = { onOpenThread: vi.fn() };
+    expect(rowOf(renderMenu(card), 'threadLink')).toBeDefined();
+    const redaction = {
+      event_id: '$redaction',
+      sender: room.myUserId,
+      type: 'm.room.redaction',
+      origin_server_ts: 2,
+      content: {},
+      unsigned: {},
+    };
+    rootLookup.mockReturnValue(
+      new MatrixEvent({ ...rootEvent.event, unsigned: { redacted_because: redaction } })
+    );
+    expect(rowOf(renderMenu(card), 'threadLink')).toBeUndefined();
+  });
+
   it('lists the banner menu as triage, details, fork & share, view, each with a leading icon', () => {
     const items = renderMenu({ onHideDetails: () => undefined });
 

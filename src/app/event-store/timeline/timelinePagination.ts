@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 import { getLinkedTimelines } from './linkedTimelines';
 import { getRenderableEvents } from './roomTimelineEvents';
 
@@ -250,7 +251,9 @@ export const getRoomUnreadInfo = (room: Room, scrollTo = false): RoomUnreadInfo 
     readIndex >= 0 &&
     liveEvents
       .slice(readIndex + 1)
-      .every((e) => e.getSender() === userId || isSilentScheduledEvent(e, room))
+      .every(
+        (e) => e.getSender() === userId || isThreadLinkMarker(e) || isSilentScheduledEvent(e, room)
+      )
   )
     return undefined;
   return { readUptoEventId, inLiveTimeline: readIndex >= 0, scrollTo };

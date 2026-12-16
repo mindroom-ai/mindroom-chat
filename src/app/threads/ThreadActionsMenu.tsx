@@ -25,6 +25,7 @@ import type { ThreadRecord } from '../event-store/threads/types';
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { useToggleThreadIgnore } from './ignore/useThreadIgnoreActions';
 import { getResolvableThreadRootEvent } from '../event-store/threads/threadResolvableRoot';
+import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
 import { ThreadTagOptions } from './tags/ThreadTagPicker';
 import { AddTag } from './tags/ThreadTagPicker.css';
 import { ThreadTagPill } from './tags/ThreadTagPill';
@@ -71,6 +72,8 @@ import * as css from './ThreadActionsMenu.css';
 import { latestForkPoint } from '../event-store/threads/threadFork';
 import { ForkIcon } from '../messages/ForkIcon';
 import { useStartThreadFork } from './fork/useStartThreadFork';
+import { canWriteThreadLink } from './links/threadLinkActions';
+import { ThreadLinkPicker } from './links/ThreadLinkPicker';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
 
@@ -105,7 +108,7 @@ export type ThreadActionsMenuProps = ThreadMoveActions & {
   sidebarPin?: ThreadSidebarPinAction;
 };
 
-type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom';
+type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom' | 'threadLink';
 
 /**
  * Thread options, grouped as open (card menu), triage (resolve, snooze, pin, ignore), details (tags,
@@ -466,6 +469,13 @@ export function ThreadActionsMenu({
     );
   }
 
+  if (dialog === 'threadLink') {
+    // The open thread's header already owns discovery; an overview card has no header.
+    return (
+      <ThreadLinkPicker room={room} threadId={rootId} discover={!!onOpenThread} onClose={onClose} />
+    );
+  }
+
   if (dialog === 'forkToRoom') {
     const latestPoint = latestForkPoint(room, rootId);
     if (latestPoint) {
@@ -597,6 +607,19 @@ export function ThreadActionsMenu({
       label: t('threadFork.forkToRoom'),
       icon: ForkIcon,
       onSelect: () => openDialog('forkToRoom'),
+    });
+  }
+
+  if (
+    isConfirmedMatrixEventId(rootId) &&
+    canWriteThreadLink(mx, room) &&
+    !getThreadRootCandidate(room, rootId)?.isRedacted()
+  ) {
+    forkItems.push({
+      action: 'threadLink',
+      label: t('threadLinks.choose'),
+      icon: Icons.Link,
+      onSelect: () => openDialog('threadLink'),
     });
   }
 
