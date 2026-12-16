@@ -2210,6 +2210,14 @@ index 7990ef4..07ad573 100644
      if (!event) {
        // If the receipt points at a non-existent event, we have multiple
        // possibilities:
+@@ -320,5 +341,7 @@
+    * @param unthreaded - the receipt is unthreaded
+    */
+   addLocalEchoReceipt(userId, e, receiptType, unthreaded = false) {
++    // MindRoom: thread timeline echoes and pagination must not read link metadata.
++    if (isThreadLinkMarker(e)) return;
+     this.addReceipt(synthesizeReceipt(userId, e, receiptType, unthreaded), true);
+   }
 diff --git a/node_modules/matrix-js-sdk/lib/models/relations-container.d.ts b/node_modules/matrix-js-sdk/lib/models/relations-container.d.ts
 index b646aae..c9baf65 100644
 --- a/node_modules/matrix-js-sdk/lib/models/relations-container.d.ts
@@ -2222,14 +2230,6 @@ index b646aae..c9baf65 100644
      /**
       * Add relation events to the relevant relation collection.
       *
-@@ -320,5 +341,7 @@
-    * @param unthreaded - the receipt is unthreaded
-    */
-   addLocalEchoReceipt(userId, e, receiptType, unthreaded = false) {
-+    // MindRoom: thread timeline echoes and pagination must not read link metadata.
-+    if (isThreadLinkMarker(e)) return;
-     this.addReceipt(synthesizeReceipt(userId, e, receiptType, unthreaded), true);
-   }
 diff --git a/node_modules/matrix-js-sdk/lib/models/relations-container.js b/node_modules/matrix-js-sdk/lib/models/relations-container.js
 index d7e07c0..d88020b 100644
 --- a/node_modules/matrix-js-sdk/lib/models/relations-container.js
