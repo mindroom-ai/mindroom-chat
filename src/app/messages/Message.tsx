@@ -1010,7 +1010,8 @@ export function Message({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const grouped = Boolean(groupedEventIds?.length);
-  const reading = usePhoneReadingLayout(messageLayout) && !embedded && !historicalActivityBody;
+  const chromeless = Boolean(embedded || historicalActivityBody);
+  const reading = usePhoneReadingLayout(messageLayout) && !chromeless;
   // A tap starts with its fallback menu anchor, then holds the fitted identity width.
   const [phoneTap, setPhoneTap] = useState<RectCords | number>();
   const readingToolbar = reading && !edit && !grouped && !!phoneTap;
@@ -1606,7 +1607,7 @@ export function Message({
     );
     const obstructedToolbar = !readingToolbar && clearance?.placement === 'obstructed';
     const toolbarAnchorClass =
-      reading || embedded || historicalActivityBody || messageLayout !== MessageLayout.Modern
+      reading || chromeless || messageLayout !== MessageLayout.Modern
         ? css.MessageOptionsBaseAbove
         : !showHeader && css.MessageOptionsBaseCollapsed;
     const options = (
@@ -1636,7 +1637,7 @@ export function Message({
           data-message-toolbar=""
         >
           <Box className={css.MessageOptionsRow}>
-            {(embedded || historicalActivityBody) && (
+            {chromeless && (
               <>
                 <Time
                   ts={mEvent.getTs()}
@@ -1746,29 +1747,28 @@ export function Message({
           />
         </div>
       ) : undefined;
-    const layout =
-      embedded || historicalActivityBody ? (
-        body
-      ) : messageLayout === MessageLayout.Compact ? (
-        <CompactLayout before={renderHeader()}>{body}</CompactLayout>
-      ) : messageLayout === MessageLayout.Bubble ? (
-        <BubbleLayout
-          before={renderAvatar()}
-          header={showHeader && renderHeader()}
-          own={senderId === client.getUserId()}
-        >
-          {body}
-        </BubbleLayout>
-      ) : (
-        <ModernLayout
-          reading={reading}
-          before={showHeader ? renderAvatar() : !reading && collapsedTime}
-          header={showHeader && renderHeader()}
-        >
-          {body}
-          {reading && collapsedTime}
-        </ModernLayout>
-      );
+    const layout = chromeless ? (
+      body
+    ) : messageLayout === MessageLayout.Compact ? (
+      <CompactLayout before={renderHeader()}>{body}</CompactLayout>
+    ) : messageLayout === MessageLayout.Bubble ? (
+      <BubbleLayout
+        before={renderAvatar()}
+        header={showHeader && renderHeader()}
+        own={senderId === client.getUserId()}
+      >
+        {body}
+      </BubbleLayout>
+    ) : (
+      <ModernLayout
+        reading={reading}
+        before={showHeader ? renderAvatar() : !reading && collapsedTime}
+        header={showHeader && renderHeader()}
+      >
+        {body}
+        {reading && collapsedTime}
+      </ModernLayout>
+    );
 
     return (
       <MessageBase
@@ -1826,11 +1826,9 @@ export function Message({
             }}
           />
         )}
-        {!grouped &&
-          confirmed &&
-          (embedded || historicalActivityBody || (!showHeader && !compactLayout)) && (
-            <SavedIndicator eventId={eventId} floating />
-          )}
+        {!grouped && confirmed && (chromeless || (!showHeader && !compactLayout)) && (
+          <SavedIndicator eventId={eventId} floating />
+        )}
         <MessageInlineCanvasContext value={setInlineCanvasCount}>
           {layout}
         </MessageInlineCanvasContext>
