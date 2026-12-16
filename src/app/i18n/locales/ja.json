@@ -2856,12 +2856,6 @@
         "jumpToMessage": "メッセージへジャンプ",
         "message": "メッセージ"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> がルーム名を変更しました",
         "changedRoomTopic": "<sender>{{sender}}</sender> がルームのトピックを変更しました",

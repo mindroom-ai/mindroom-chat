@@ -2178,8 +2178,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> menghapus topik"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Bentangkan semua pesan panjang",
-        "collapseAllLong": "Ciutkan semua pesan panjang",
         "showFullMessage": "Tampilkan pesan lengkap"
       },
       "compactRoomEmptyState": {

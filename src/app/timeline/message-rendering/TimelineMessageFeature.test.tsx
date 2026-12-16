@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRef, type ComponentProps, type ReactNode } from 'react';
+import { type ComponentProps, type ReactNode } from 'react';
 import {
   createClient,
   EventStatus,
@@ -241,7 +241,6 @@ const mountFeature = async (
   const { renderTimelineTiles } = await import('../roomTimelineRows');
   const room = options?.room ?? (makeRoom({ liveEvents: [] }) as unknown as Room);
   const editor = createEditor();
-  const scrollRef = createRef<HTMLDivElement>();
   let feature!: ReturnType<typeof useTimelineMessageFeature>;
   const data = {
     threadRecordMap: new Map(),
@@ -268,7 +267,6 @@ const mountFeature = async (
       forkTargetRoom: options?.forkTargetRoom,
       editor,
       threadId,
-      scrollRef,
       showThreadRepliesInRoom: false,
       messageLayout: MessageLayout.Compact,
       messageSpacing: '400',
@@ -317,7 +315,7 @@ const mountFeature = async (
 
 let ReplyBody: typeof RenderMessageContent;
 importBeforeTests(async () => {
-  // This suite checks the real expand-once and bulk effects together.
+  // This suite checks the real expand-once behavior.
   vi.doUnmock('../CollapsibleMessage');
   // The seam tests opt in to the real reply body and its disclosures.
   vi.doUnmock('../../messages/content/MsgTypeRenderers');
@@ -915,22 +913,7 @@ describe('timeline message feature', () => {
     ).toEqual([true, false, false]);
   });
 
-  it("gives a thread the usual fold baseline, whatever the room's expand-all", async () => {
-    const baseline = (renderer: ReturnType<typeof create>) =>
-      renderer.root.findAll((node) => node.props.expandAllInit !== undefined)[0]?.props
-        .expandAllInit;
-    const inRoom = await mountFeature([]);
-    act(() => inRoom.feature().toggleExpandAll());
-    expect(baseline(inRoom.renderer)).toBe(true);
-
-    // A thread has no toggle to fold them again.
-    const inThread = await mountFeature([], '$root');
-    act(() => inThread.feature().toggleExpandAll());
-    expect(inThread.feature().expandAll).toBe(true);
-    expect(baseline(inThread.renderer)).toBe(false);
-  });
-
-  it('collapses a memoized live row after repeated expand-once marks', async () => {
+  it('consumes each expand-once mark for a memoized live row', async () => {
     const event = makeEvent('$live', {
       sender: '@reader:example.org',
       content: { msgtype: 'm.text', body: 'A line of text\n'.repeat(30) },
@@ -954,7 +937,6 @@ describe('timeline message feature', () => {
     update();
     expect(fold().props.onInitialExpandConsumed).toBe(consume);
 
-    act(() => feature().toggleExpandAll());
     act(() => feature().markLiveExpansionCandidate('$live'));
     expect(fold().props.collapseMode).toBe('initially-expanded');
     expect(expanded()).toBe(true);
@@ -964,9 +946,10 @@ describe('timeline message feature', () => {
     expect(fold().props.collapseMode).toBe('default');
     act(() => feature().markLiveExpansionCandidate('$live'));
     expect(fold().props.collapseMode).toBe('initially-expanded');
-    act(() => feature().toggleExpandAll());
+    tilePlacement.start = 300;
+    update();
     expect(fold().props.collapseMode).toBe('default');
-    expect(expanded()).toBe(false);
+    expect(expanded()).toBe(true);
   });
 
   it.each(['@reader:example.org', '@mindroom_helper:example.org'])(

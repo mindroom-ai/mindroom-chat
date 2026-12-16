@@ -172,7 +172,7 @@ const roomList = (initial: {
     const { estimateSize, getItemKey } = roomTimelineRowSizing({
       compactLayout: !!initial.compact,
       showThreadRepliesInRoom: false,
-      hasRoomIntro: leadingOffset > 0,
+      hasRoomLeadingTile: leadingOffset > 0,
       roomWindowRows: windowRows,
       windowStart: range.start,
       roomRowsRef,
@@ -649,7 +649,7 @@ describe("the reader's rows as a page of history lands at a fold", () => {
   });
 
   it.each([
-    ['[+all] toggle (22px)', 22],
+    ['leading pin (48px)', 48],
     ['roomIntro mounted (160px)', 160],
   ] as const)(
     'keeps the first visible membership-fold button on screen when opened below %s',

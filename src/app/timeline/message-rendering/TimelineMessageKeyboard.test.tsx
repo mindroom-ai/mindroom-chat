@@ -1,4 +1,3 @@
-import { createRef } from 'react';
 import { EventTimelineSet, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { createEditor } from 'slate';
 import { ReactEditor } from 'slate-react';
@@ -57,7 +56,6 @@ const mountKeyboard = async (
       room,
       editor,
       threadId,
-      scrollRef: createRef<HTMLDivElement>(),
       showThreadRepliesInRoom: false,
       messageLayout: MessageLayout.Compact,
       messageSpacing: '400',

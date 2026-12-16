@@ -2286,8 +2286,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> quitó el tema"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Expandir todos los mensajes largos",
-        "collapseAllLong": "Contraer todos los mensajes largos",
         "showFullMessage": "Mostrar mensaje completo"
       },
       "compactRoomEmptyState": {
