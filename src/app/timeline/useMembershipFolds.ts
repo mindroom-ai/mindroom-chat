@@ -14,11 +14,15 @@ import type { Virtualizer } from '@tanstack/react-virtual';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
+import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { selectRunningSilentRuns } from './silentRunPresentation';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   foldFormedOverRows,
   loadedRangeOfRows,
+  liveSilentRunFold,
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
@@ -83,15 +87,27 @@ export const useMembershipFolds = ({
     };
   }, [enabled, isSkippedRef, mx, roomId]);
 
+  const room = enabled ? mx.getRoom(roomId) : null;
+  const { runs: leases } = useRoomActiveRuns(room);
+  const trustVersion = useAgentTrustVersion(roomId);
+  const live = useMemo(() => {
+    void decryptions;
+    void trustVersion;
+    return room
+      ? selectRunningSilentRuns(room, events, leases, null)
+          .filter(({ event }) => !isSkipped(event))
+          .map((run) => liveSilentRunFold(run, room))
+      : [];
+  }, [decryptions, events, isSkipped, leases, room, trustVersion]);
+  const breakIds = useMemo(() => new Set(live.map(({ key }) => key)), [live]);
   const folds = useMemo(() => {
     void decryptions;
-    return enabled ? planMembershipFolds(events, { isSkipped, pinnedIds }) : [];
-  }, [decryptions, enabled, events, isSkipped, pinnedIds]);
-
+    return enabled ? planMembershipFolds(events, { isSkipped, pinnedIds, breakIds }) : [];
+  }, [breakIds, decryptions, enabled, events, isSkipped, pinnedIds]);
   const silentFolds = useMemo(() => {
     void decryptions;
-    return planSilentRunFolds(events, isSkipped);
-  }, [decryptions, events, isSkipped]);
+    return [...planSilentRunFolds(events, isSkipped, breakIds), ...live];
+  }, [breakIds, decryptions, events, isSkipped, live]);
 
   const internalOpenState = useState<ReadonlySet<string>>(() => new Set());
   const [openAnchorIds, setOpenAnchorIds] = openState ?? internalOpenState;

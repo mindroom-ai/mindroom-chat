@@ -74,7 +74,9 @@ import {
   type MembershipFoldState,
   type MembershipFoldView,
   type SilentRunFold,
+  type LiveSilentRunFold,
 } from './membershipFolds';
+import { SilentRunLiveCard } from './SilentRunLiveCard';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
@@ -206,7 +208,7 @@ const estimateDayDivider = (
   startsTimelineDay(event, above, chronologicalRoom)
     ? DAY_DIVIDER_ESTIMATE_PX - (chronologicalRoom ? 8 : 0)
     : 0;
-const isDatedFold = (state: MembershipFoldState | undefined) => !!state && 'runs' in state.fold;
+const isDatedFold = (state: MembershipFoldState | undefined) => !!state && ('runs' in state.fold || 'live' in state.fold);
 const isUndatedBreak = (state: MembershipFoldState | undefined) =>
   state?.open === false && !isDatedFold(state);
 
@@ -620,7 +622,7 @@ type TimelineRowContentProps = {
   turnBreakFold: ThreadTurnFold | undefined;
   turnBreakOpen: boolean | undefined;
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
-  silentRunFold: SilentRunFold | undefined;
+  silentRunFold: SilentRunFold | LiveSilentRunFold | undefined;
   silentRunViewerId?: string;
   membershipFold: MembershipFold | undefined;
   membershipFoldOpen: boolean | undefined;
@@ -701,7 +703,11 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   const content = p.silentRunFold ? (
     <>
       {dayDivider}
-      <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
+      {'live' in p.silentRunFold ? (
+        <SilentRunLiveCard fold={p.silentRunFold} />
+      ) : (
+        <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
+      )}
     </>
   ) : row ? (
     <MessageRowBoundary
@@ -843,7 +849,7 @@ export const renderTimelineTiles = (p: {
   };
   const isRowHidden = (event: MatrixEvent): boolean => {
     const audit = foldAt(event)?.fold;
-    if (audit && 'runs' in audit) return false;
+    if (audit && ('runs' in audit || 'live' in audit)) return false;
     const id = event.getId() ?? '';
     return (
       !!turnFolds?.view.hiddenIds.has(id) ||
@@ -909,7 +915,7 @@ export const renderTimelineTiles = (p: {
     const context = rowContexts.get(eventIndex);
     const turnBreak = turnFolds?.view.breaks.get(id);
     const fold = foldAt(event);
-    const silentRunFold = fold && 'runs' in fold.fold ? fold.fold : undefined;
+    const silentRunFold = fold && ('runs' in fold.fold || 'live' in fold.fold) ? fold.fold : undefined;
     const membershipFold = fold && 'summary' in fold.fold ? fold.fold : undefined;
     let row: TimelineMessageRow | undefined;
     if (fold?.open !== false && context && !context.inQuietRun && !isRowlessTimelineEvent(event)) {

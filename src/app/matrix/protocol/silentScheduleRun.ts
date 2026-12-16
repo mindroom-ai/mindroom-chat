@@ -1,5 +1,8 @@
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { isEventId } from '../../lib/matrixIds';
 import { isRecord } from '../../lib/isRecord';
+import { isEventOrderedAfter } from '../editEvent';
+import { readReplyPhase } from './aiRun';
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
@@ -147,3 +150,59 @@ export const readSilentRun = (event: MatrixEvent) => {
 };
 
 export type SilentRun = NonNullable<ReturnType<typeof readSilentRun>>;
+
+/** A provisional parent, not an audit or a replacement. Read routing from its original content. */
+export const readRunningSilentRun = (event: MatrixEvent) => {
+  if (
+    event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE ||
+    event.getStateKey() !== undefined ||
+    event.status ||
+    event.isRedacted()
+  ) return undefined;
+  const id = event.getId();
+  const sender = event.getSender();
+  const content = event.getOriginalContent();
+  const run: unknown = content[RUN_KEY];
+  if (
+    !isEventId(id) ||
+    !sender ||
+    !hasSilentMarker(content) ||
+    content['io.mindroom.suppress_push'] !== true ||
+    !isRecord(run) ||
+    run.version !== 1 ||
+    run.outcome !== 'running' ||
+    !text(run.task_id) ||
+    !isEventId(run.trigger_event_id) ||
+    !text(run.agent_name) ||
+    !timestamp(run.started_at_ms) ||
+    readReplyPhase(content) !== 'live' ||
+    (run.show_stop_button !== undefined && typeof run.show_stop_button !== 'boolean')
+  ) return undefined;
+  const threadId = run.thread_id;
+  const wire: unknown = event.getWireContent()['m.relates_to'];
+  const clear: unknown = content['m.relates_to'];
+  if (threadId === undefined) {
+    if (wire !== undefined || clear !== undefined) return undefined;
+  } else if (
+    !isEventId(threadId) ||
+    referenceRoot(wire) !== threadId ||
+    (clear !== undefined && referenceRoot(clear) !== threadId)
+  ) return undefined;
+  return { event, id, sender, threadId: threadId ?? null, startedAt: run.started_at_ms,
+    canStop: run.show_stop_button !== false };
+};
+
+export type RunningSilentRun = NonNullable<ReturnType<typeof readRunningSilentRun>>;
+
+export const isSilentRunCheckpoint = (parent: MatrixEvent, edit: MatrixEvent): boolean =>
+  !edit.status &&
+  !edit.isRedacted() &&
+  edit.getStateKey() === undefined &&
+  edit.getSender() === parent.getSender() &&
+  edit.getRoomId() === parent.getRoomId() &&
+  edit.getWireType() === parent.getWireType() &&
+  (edit.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
+    (edit.isEncrypted() && (!edit.getClearContent() || edit.isDecryptionFailure()))) &&
+  edit.isRelation(RelationType.Replace) &&
+  edit.getAssociatedId() === parent.getId() &&
+  isEventOrderedAfter(edit, parent);

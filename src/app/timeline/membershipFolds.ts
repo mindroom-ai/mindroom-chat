@@ -1,8 +1,8 @@
-import type { MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
+import { readSilentRun, type RunningSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -34,15 +34,21 @@ type FoldSpan = {
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
 export type SilentRunFold = FoldSpan & { runs: readonly SilentRun[] };
+export type LiveSilentRunFold = FoldSpan & { live: RunningSilentRun; room: Room };
+
+export const liveSilentRunFold = (live: RunningSilentRun, room: Room): LiveSilentRunFold => ({
+  key: live.id, eventIds: [live.id], spanIds: [live.id], live, room,
+});
 
 export type MembershipFoldRules = {
   /** Events hidden by other timeline rules that pass through without breaking a run. */
   isSkipped: (event: MatrixEvent) => boolean;
+  breakIds?: ReadonlySet<string>;
   /** Event IDs that must stay visible (route or jump targets). */
   pinnedIds: ReadonlySet<string>;
 };
 
-export type MembershipFoldState = { fold: MembershipFold | SilentRunFold; open: boolean };
+export type MembershipFoldState = { fold: MembershipFold | SilentRunFold | LiveSilentRunFold; open: boolean };
 
 /** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {
@@ -158,6 +164,10 @@ const planFolds = <T>(
   for (const event of events) {
     const id = event.getId();
     if (!id) continue;
+    if (rules.breakIds?.has(id)) {
+      flush();
+      continue;
+    }
     if (isRowlessTimelineEvent(event) || rules.isSkipped(event)) {
       if (values.length > 0) passedIds.push(id);
       continue;
@@ -187,16 +197,17 @@ const MIN_FOLDED = 1;
 const NO_PINS = new Set<string>();
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
-  isSkipped: MembershipFoldRules['isSkipped']
+  isSkipped: MembershipFoldRules['isSkipped'],
+  breakIds?: ReadonlySet<string>
 ) =>
-  planFolds(events, { isSkipped, pinnedIds: NO_PINS }, MIN_FOLDED, readSilentRun).map(
+  planFolds(events, { isSkipped, pinnedIds: NO_PINS, breakIds }, MIN_FOLDED, readSilentRun).map(
     ({ values, ...span }): SilentRunFold => ({ ...span, runs: values })
   );
 
 export const viewMembershipFolds = (
   folds: readonly MembershipFold[],
   isOpen: (fold: MembershipFold) => boolean,
-  silentFolds: readonly SilentRunFold[] = []
+  silentFolds: readonly (SilentRunFold | LiveSilentRunFold)[] = []
 ): MembershipFoldView => {
   if (folds.length === 0 && silentFolds.length === 0) return EMPTY_MEMBERSHIP_FOLD_VIEW;
   const breaks = new Map<string, MembershipFoldState>();

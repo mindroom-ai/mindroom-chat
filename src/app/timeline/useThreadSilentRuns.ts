@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ClientEvent,
   EventType,
@@ -16,16 +16,20 @@ import {
   registerThreadSilentRunsLoader,
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
 import { matchesEnum } from '../lib/matchesEnum';
 import {
   isSilentScheduledEvent,
   isSilentRunAuditCandidate,
   readSilentRun,
+  readRunningSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   silentRunTargets,
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
-import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
+import { selectRunningSilentRuns } from './silentRunPresentation';
+import { liveSilentRunFold, planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
 // Count only detached targets installed by this hook, not other users of the room lookup.
@@ -34,6 +38,8 @@ const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>()
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
   const mx = room.client;
+  const { runs: leases } = useRoomActiveRuns(room);
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const [snapshot, setSnapshot] = useState<{
     room: Room;
     threadId: string;
@@ -65,9 +71,9 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           ([id, event]) =>
             !deleted.has(id) && !event.isRedacted() && isUnreadableSilentRunCandidate(event)
         );
-      const events = [...byId.values()];
+      const events = [...byId.values()].filter((event) => !!readSilentRun(event));
       visible.forEach((event, id) => {
-        if (!byId.has(id)) events.push(event);
+        if (!byId.has(id) && readSilentRun(event)) events.push(event);
       });
       loader.update(events, complete);
     };
@@ -162,7 +168,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       return catchUpRedactions(target, id);
     };
     const remember = (event: MatrixEvent) => {
-      const run = readSilentRun(event);
+      const run = readRunningSilentRun(event) ?? readSilentRun(event);
       if (
         !run ||
         deleted.has(run.id) ||
@@ -347,7 +353,14 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       loader.dispose();
     };
   }, [mx, room, threadId]);
-  return snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
+  // Retain candidates independently of trust and Working; either can arrive after the parent.
+  const events = snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
+  return useMemo(() => {
+    void trustVersion;
+    if (!threadId || !events.length) return events;
+    const active = selectRunningSilentRuns(room, events, leases, threadId);
+    return [...events.filter((event) => !!readSilentRun(event)), ...active.map((run) => run.event)];
+  }, [events, leases, room, threadId, trustVersion]);
 }
 
 /** Keep the fork prefix and root in place; merge the audits into the thread's own rows only. */
@@ -364,7 +377,7 @@ export const projectThreadSilentRuns = (
   const auditEvents = runs.filter(
     (event) =>
       !ignored.has(event.getSender() ?? '') &&
-      !!readSilentRun(event) &&
+      (!!readSilentRun(event) || readRunningSilentRun(event)?.threadId === rootId) &&
       (!forkEnd || compareThreadRenderOrder(event, forkEnd, rootId) < 0)
   );
   const events = [
@@ -374,10 +387,13 @@ export const projectThreadSilentRuns = (
       .concat(auditEvents)
       .sort(compareThreadRenderOrder),
   ];
-  const view = viewMembershipFolds(
-    [],
-    () => false,
-    planSilentRunFolds(events, () => false)
-  );
+  const live = auditEvents.flatMap((event) => {
+    const run = readRunningSilentRun(event);
+    return run ? [liveSilentRunFold(run, room)] : [];
+  });
+  const view = viewMembershipFolds([], () => false, [
+    ...planSilentRunFolds(events, () => false, new Set(live.map(({ key }) => key))),
+    ...live,
+  ]);
   return { ...projectRoomRows(events, [], view), view };
 };

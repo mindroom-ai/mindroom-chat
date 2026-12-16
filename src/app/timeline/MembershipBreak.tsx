@@ -63,29 +63,25 @@ export function MembershipBreak({ summary, open, onToggle }: MembershipBreakProp
 export function DashedTimelineDisclosure({
   label,
   suffix,
+  action,
   open,
   onToggle,
   variant = 'membership',
 }: {
   label: ReactNode;
   suffix?: ReactNode;
+  action?: ReactNode;
   open?: boolean;
   onToggle?: () => void;
   variant?: 'membership' | 'silent' | 'pins';
 }) {
   const silent = variant === 'silent';
   const Control = onToggle ? 'button' : 'span';
-  return (
-    <div
-      className={silent ? css.SilentBreak : css.MembershipBreak}
-      data-membership-break={variant === 'membership' ? true : undefined}
-      data-silent-run-break={silent ? '' : undefined}
-    >
-      <span className={css.Line} />
+  const pill = (
       <Control
         type={onToggle ? 'button' : undefined}
         className={
-          silent ? css.SilentPill : variant === 'pins' ? css.PinBatchPill : css.MembershipPill
+          silent ? (action ? css.SilentLivePill : css.SilentPill) : variant === 'pins' ? css.PinBatchPill : css.MembershipPill
         }
         aria-expanded={onToggle ? open : undefined}
         onClick={onToggle}
@@ -107,6 +103,15 @@ export function DashedTimelineDisclosure({
           />
         )}
       </Control>
+  );
+  return (
+    <div
+      className={silent ? css.SilentBreak : css.MembershipBreak}
+      data-membership-break={variant === 'membership' ? true : undefined}
+      data-silent-run-break={silent ? '' : undefined}
+    >
+      <span className={css.Line} />
+      {action ? <div className={css.SilentActions}>{pill}{action}</div> : pill}
       <span className={css.Line} />
     </div>
   );

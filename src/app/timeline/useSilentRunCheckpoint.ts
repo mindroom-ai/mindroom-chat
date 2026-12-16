@@ -1,0 +1,95 @@
+import { useEffect, useReducer, useState } from 'react';
+import {
+  ClientEvent,
+  MatrixEventEvent,
+  RelationType,
+  RoomEvent,
+  SyncState,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
+import { fetchThreadRelationPage } from '../event-store/engine/threadRelationsFetcher';
+import {
+  getSyncedEdit,
+  getSyncedReplyPhase,
+  onSyncedEdit,
+} from '../matrix/client/syncedEdits';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { isSilentRunCheckpoint } from '../matrix/protocol/silentScheduleRun';
+import { collectMessageEdits, getLatestEdit, resolveMessageEdits } from '../matrix/room';
+
+const NO_EDITS: MatrixEvent[] = [];
+
+/** Only mounted, leased live parents need replacement history. Audits are immutable. */
+export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: string) {
+  const mx = room.client;
+  const [fetched, setFetched] = useState<MatrixEvent[]>(NO_EDITS);
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+
+  useEffect(() => {
+    let controller = new AbortController();
+    let loaded = NO_EDITS;
+    const map = mx.getEventMapper({ decrypt: false });
+    const load = () => {
+      controller.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      // Backward: the newest checkpoints are first. A type filter would miss encrypted edits.
+      void fetchThreadRelationPage(mx, room.roomId, id, RelationType.Replace, { signal }).then(
+        ({ chunk }) => {
+          if (signal.aborted) return;
+          loaded = chunk
+            .map((raw) => map({ ...raw, room_id: raw.room_id ?? room.roomId }))
+            .filter((edit) => isSilentRunCheckpoint(parent, edit));
+          setFetched(loaded);
+          for (const edit of loaded) void mx.decryptEventIfNeeded(edit).catch(() => undefined);
+        },
+        () => undefined
+      );
+    };
+    const onSync = (state: SyncState, previous: SyncState | null) => {
+      if (state === SyncState.Syncing && previous !== SyncState.Syncing) load();
+    };
+    const onDecrypted = (edit: MatrixEvent) => {
+      if (loaded.includes(edit)) refresh();
+    };
+    const onRedaction = (event: MatrixEvent) => {
+      if (event.getRoomId() !== room.roomId || !event.isRedaction()) return;
+      const redacts: unknown = event.event.redacts ?? event.getWireContent().redacts;
+      if (redacts === id || typeof redacts !== 'string') return;
+      // The server can adjudicate redactions of checkpoints that the SDK only knows by ID.
+      if (loaded.some((edit) => edit.getId() === redacts)) load();
+      refresh();
+    };
+    const offEdits = onSyncedEdit((client, edit, target) => {
+      if (client === mx && target === id && isSilentRunCheckpoint(parent, edit)) refresh();
+    });
+    parent.on(MatrixEventEvent.Replaced, refresh);
+    room.on(RoomEvent.Redaction, onRedaction);
+    mx.on(ClientEvent.Event, onRedaction);
+    mx.on(ClientEvent.Sync, onSync);
+    mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+    load();
+    return () => {
+      controller.abort();
+      offEdits();
+      parent.off(MatrixEventEvent.Replaced, refresh);
+      room.off(RoomEvent.Redaction, onRedaction);
+      mx.off(ClientEvent.Event, onRedaction);
+      mx.off(ClientEvent.Sync, onSync);
+      mx.off(MatrixEventEvent.Decrypted, onDecrypted);
+    };
+  }, [id, mx, parent, room]);
+
+  const edits = [
+    ...collectMessageEdits(id, parent, room.getUnfilteredTimelineSet(), getSyncedEdit(id, mx)),
+    ...fetched,
+  ].filter((edit) => {
+    const editId = edit.getId();
+    return !!editId && !isKnownRedactedEventId(room, editId) && isSilentRunCheckpoint(parent, edit);
+  });
+  return {
+    content: resolveMessageEdits(parent, edits).content,
+    phase: getSyncedReplyPhase(getLatestEdit(parent, edits) ?? parent),
+  };
+}

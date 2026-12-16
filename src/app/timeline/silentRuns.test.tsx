@@ -379,6 +379,7 @@ describe('live silent replies', () => {
     const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
       chunk: id === ROOT ? [wire(parent)] : [wire(checkpoint)],
     }));
+    vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
     const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
     render(<ThreadLiveHistory room={room} />);
     const pill = await screen.findByRole('button', { name: /silent run/i });

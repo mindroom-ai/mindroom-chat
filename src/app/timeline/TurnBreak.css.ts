@@ -91,6 +91,25 @@ export const Dots = style({
 export const SilentBreak = style([MembershipBreak, { paddingBlock: 0 }]);
 export const SilentPill = style([Pill, { minWidth: 0 }]);
 export const SilentLabel = style([PillLabel, { overflow: 'hidden', textOverflow: 'ellipsis' }]);
+const touchTarget = { '@media': { '(pointer: coarse)': { minBlockSize: toRem(44) } } };
+export const SilentLivePill = style([SilentPill, touchTarget]);
+export const SilentActions = style({
+  display: 'flex',
+  alignItems: 'center',
+  minInlineSize: 0,
+  gap: config.space.S200,
+});
+export const SilentLiveMeta = style({
+  flexShrink: 0,
+  color: color.SurfaceVariant.OnContainer,
+  paddingInlineStart: config.space.S200,
+});
+export const SilentStop = style([Pill, touchTarget, {
+  flexShrink: 0,
+  selectors: {
+    '&[aria-disabled="true"]': { opacity: 0.65, cursor: 'default' },
+  },
+}]);
 export const AuditMuted = style({ color: color.SurfaceVariant.OnContainer });
 export const AuditError = style([AuditMuted, { flexShrink: 0, whiteSpace: 'pre' }]);
 const auditBorder = `1px solid ${color.SurfaceVariant.ContainerLine}`;
