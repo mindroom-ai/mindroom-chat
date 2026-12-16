@@ -47,7 +47,7 @@ export { SpaceRouteProvider } from '../sidebar/space/Space';
 export { Lobby } from '../spaces/lobby/Lobby';
 export { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 export { Canvases } from '../canvas/page/Canvases';
-export { UsagePage } from '../usage/UsagePage';
+export { AccountUsagePage as UsagePage } from '../computer/AccountUsagePage';
 export { AgentAuditPage } from '../agent-audit/AgentAuditPage';
 export { FeaturedRooms } from '../rooms/explore/Featured';
 export { PublicRooms } from '../rooms/explore/Server';
