@@ -20,6 +20,7 @@ import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { PaneCollapsedContext, PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
+import { createBottomFollowOwner, type BottomFollowOwner } from './bottomFollowOwner';
 
 vi.mock('../notifications/readReceipts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../notifications/readReceipts')>()),
@@ -94,6 +95,7 @@ const pending = (event: MatrixEvent): MatrixEvent => {
 };
 
 type Scenario = {
+  bottomFollow?: BottomFollowOwner;
   threadId?: string;
   atBottom?: boolean;
   atLiveEnd?: boolean;
@@ -180,6 +182,7 @@ const renderController = (scenario: Scenario = {}) => {
 
   const Harness = () => {
     useRoomLiveRenderController({
+      bottomFollow: scenario.bottomFollow,
       atBottomRef: { current: scenario.atBottom ?? true },
       atLiveEndRef: { current: scenario.atLiveEnd ?? true },
       effectiveThreadFilterState: createDefaultThreadFilterState(),
@@ -649,6 +652,20 @@ describe('useRoomLiveRenderController, room view', () => {
 });
 
 describe('useRoomLiveRenderController, thread open', () => {
+  it('paints live arrivals at the edge without following until the row layer closes', () => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit(THREAD_ID, true);
+    const release = owner.beginRowInteraction(THREAD_ID);
+    const view = renderController({ bottomFollow: owner, threadId: THREAD_ID });
+    view.arriveOn(threadReply('$while-menu-open'), 'thread');
+    expect(view.notifyThreadEventsChanged).toHaveBeenCalledOnce();
+    expect(view.pin()).toEqual(NO_PIN);
+    release?.();
+    expect(view.pin()).toEqual(NO_PIN);
+    view.arriveOn(threadReply('$after-menu-close'), 'thread');
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
+  });
+
   it('does not pin for a local-echo m.replace edit in an open thread', () => {
     const view = renderController({
       threadId: THREAD_ID,

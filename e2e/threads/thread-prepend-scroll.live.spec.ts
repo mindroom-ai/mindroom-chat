@@ -180,13 +180,13 @@ const wheelToSettledReadingPosition = async (page: Page): Promise<ThreadViewport
   await page.mouse.wheel(0, -800);
   let previous: ThreadViewport | undefined;
   // Do not sample the prepend anchor while WebKit still has setup wheel movement in flight.
+  // History can grow after the first sample, so compare departure from the tail, not scrollTop.
   await expect
     .poll(
       async () => {
         const viewport = await readThreadViewport(page);
         const settled =
-          viewport.bottomGap > 0 &&
-          viewport.scrollTop < before.scrollTop &&
+          viewport.bottomGap > Math.max(0, before.bottomGap) &&
           viewport.anchorIntersects &&
           viewport.scrollTop === previous?.scrollTop &&
           viewport.bottomGap === previous.bottomGap;

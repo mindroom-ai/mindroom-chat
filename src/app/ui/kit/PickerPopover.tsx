@@ -16,6 +16,7 @@ import { PopOut } from '../directional';
 import { Menu, Surface } from '../glass/GlassPrimitives';
 import { ScrollableMenu } from '../ScrollableMenu.css';
 import { useLiveAnchor } from '../useAnchoredCard';
+import { useRowInteraction } from '../rowInteraction';
 import * as css from './Picker.css';
 
 type PickerRole = 'menu' | 'dialog';
@@ -138,6 +139,7 @@ export function PickerPopover({
   const contentRef = useRef<HTMLDivElement>(null);
   const getTrigger = useCallback(() => triggerRef.current, [triggerRef]);
   const anchor = useLiveAnchor(open ? getTrigger : undefined, close, contentRef);
+  useRowInteraction(open && !!anchor);
   return (
     <PopOut
       position="Bottom"

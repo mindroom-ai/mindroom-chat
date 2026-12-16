@@ -1,4 +1,5 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { ClientEvent, JoinRule, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,7 +158,9 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={client}>
-          <JoinBeforeNavigate roomIdOrAlias={roomIdOrAlias} />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias={roomIdOrAlias} />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });
@@ -172,12 +175,36 @@ describe('JoinBeforeNavigate names the room it knows', () => {
   const hasText = (renderer: ReturnType<typeof create>, text: string) =>
     renderer.root.findAll((node) => node.children.includes(text)).length > 0;
 
-  it('titles the page with the summary name, not the ID it was opened with', () => {
+  it.each([
+    ['#field-notes:example.org', '#field-notes:example.org'],
+    ['!room:example.org', '#canonical:example.org'],
+  ])('uses the address in the header and the name on the card for %s', (address, target) => {
+    const name = 'Field notes';
     summaryLoaderMock.state = {
       status: AsyncStatus.Success,
-      data: { room_id: '!private:example.org', name: 'Private room', join_rule: JoinRule.Public },
+      data: {
+        room_id: '!room:example.org',
+        canonical_alias: '#canonical:example.org',
+        name,
+      },
     };
-    expect(headerText(renderPage('!private:example.org', mx))).toBe('Private room');
+    const renderer = renderPage(address, mx);
+    expect(headerText(renderer)).toBe(target);
+    expect(hasText(renderer, name)).toBe(true);
+  });
+
+  it('uses an explicit summary name even when it matches the SDK placeholder', () => {
+    summaryLoaderMock.state = {
+      status: AsyncStatus.Success,
+      data: { room_id: '!private:example.org', name: 'Empty room', join_rule: JoinRule.Public },
+    };
+    const renderer = renderPage('!private:example.org', mx);
+    expect(headerText(renderer)).toBe('Empty room');
+    expect(
+      renderer.root
+        .findAll((node) => node.type === 'p' || node.type === 'span')
+        .some((node) => node.children.includes('Empty room'))
+    ).toBe(true);
   });
 
   it('shows an invite from its own state while the summary cannot be loaded', () => {
@@ -200,12 +227,12 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     expect(hasText(renderer, 'Decline')).toBe(true);
   });
 
-  it('keeps the ID for a room the client does not know', () => {
+  it('does not use the opaque ID as a heading for a room the client cannot load', () => {
     summaryLoaderMock.state = { status: AsyncStatus.Error, error: new Error('offline') };
-    expect(headerText(renderPage('!unknown:example.org', roomClient))).toBe('!unknown:example.org');
+    expect(headerText(renderPage('!unknown:example.org', roomClient))).toBe('Room unavailable');
   });
 
-  it('shows a ban reason with its direction controls as code points, and names as text', () => {
+  it.each([false, true])('shows ban details safely (explicit cached name: %s)', (explicitName) => {
     summaryLoaderMock.state = { status: AsyncStatus.Error, error: new Error('forbidden') };
     const members = [
       { userId: '@morgan:example.org', rawDisplayName: 'Morgan <i>Lee</i>', membership: 'join' },
@@ -223,7 +250,13 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     const bannedRoom = {
       ...invitedRoom,
       roomId: '!banned:example.org',
-      name: 'Banned planning room',
+      name: 'Empty room',
+      currentState: {
+        getStateEvents: (type: string) =>
+          explicitName && type === 'm.room.name'
+            ? { getContent: () => ({ name: 'Empty room' }) }
+            : null,
+      },
       getMyMembership: () => 'ban',
       getMember: (userId: string) => members.find((member) => member.userId === userId) ?? null,
       getMembers: () => members,
@@ -239,6 +272,9 @@ describe('JoinBeforeNavigate names the room it knows', () => {
 
     expect(lines).toContain('Banned by: Morgan <i>Lee</i>');
     expect(lines).toContain('Reason: Posted a <U+202E>kcilc<U+202C> link');
+    expect(headerText(renderer)).toBe(explicitName ? 'Empty room' : 'Room unavailable');
+    expect(lines).toContain('You are banned from this room.');
+    expect(lines.some((line) => /try again|Retry room info/i.test(line))).toBe(false);
   });
 
   it('names who invited in one bold name, and shows a name that holds markup as text', () => {

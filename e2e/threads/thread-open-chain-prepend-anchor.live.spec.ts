@@ -90,6 +90,11 @@ const withHeldHistory = async <T>(
   });
   const replyIds: string[] = [];
   for (let index = 1; index <= REPLY_COUNT; index += 1) {
+    if (index > REPLY_COUNT - OPENING_REPLY_COUNT) {
+      // Keep the opening window and its immediate predecessor out of the same timestamp bucket.
+      // eslint-disable-next-line no-await-in-loop
+      await wait(5);
+    }
     // eslint-disable-next-line no-await-in-loop
     const replyId = await sendRoomMessage(homeserver, session.accessToken, roomId, {
       msgtype: 'm.text',

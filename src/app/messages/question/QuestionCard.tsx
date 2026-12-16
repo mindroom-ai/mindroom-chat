@@ -402,6 +402,7 @@ export function QuestionCard({
                 recommended && showShortcut ? 'answerRecommendedQuestion' : undefined
               )}
               aria-pressed={chosen}
+              data-message-disclosure-toggle={chosen ? '' : undefined}
               aria-expanded={chosen ? peek : undefined}
               disabled={answer ? !chosen : !canAnswer || pending}
               onClick={() => (answer ? setPeek((shown) => !shown) : choose(option.key))}

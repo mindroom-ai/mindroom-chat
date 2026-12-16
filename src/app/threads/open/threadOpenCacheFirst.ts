@@ -20,7 +20,6 @@ type RunThreadOpenCacheFirstOptions = {
   onCacheHydrated: (complete: boolean) => void;
   hydrateThreadFromCache: (threadId: string) => ReturnType<typeof hydrateThreadFromCache>;
   isCurrentThreadOpen: () => boolean;
-  pinThreadToBottomOnOpen: () => void;
   scheduleReconcile: ScheduleReconcileFn;
   room: Room;
   setSupplementalThreadEvents: (expectedThreadId: string, events: MatrixEvent[]) => void;
@@ -34,7 +33,6 @@ export const runThreadOpenCacheFirst = async ({
   onCacheHydrated,
   hydrateThreadFromCache,
   isCurrentThreadOpen,
-  pinThreadToBottomOnOpen,
   scheduleReconcile,
   room,
   setSupplementalThreadEvents,
@@ -117,7 +115,6 @@ export const runThreadOpenCacheFirst = async ({
       shouldScrollToLatestOnOpen,
       threadId,
     });
-    pinThreadToBottomOnOpen();
   }
   return hydratedCachedPage;
 };

@@ -155,7 +155,6 @@ it.each([
         debugTraceId: undefined,
         isMounted: () => true,
         persistThreadEventCache: persist,
-        pinThreadToBottomOnOpen: vi.fn(),
         setSupplementalThreadEvents: vi.fn(),
         onBootstrap: vi.fn(),
         shouldScrollToLatestOnOpen: false,

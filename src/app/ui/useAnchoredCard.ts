@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { RectCords } from 'folds';
 import { tabFromCardToOpener } from '../lib/overlayFocus';
+import { useRowInteraction } from './rowInteraction';
 
 /** How a card came up: a mouse resting on its trigger, keyboard focus, or a click or tap. */
 type CardMode = 'hover' | 'focus' | 'pinned';
@@ -239,7 +240,7 @@ export function useLiveAnchor(
  * the mouse leaving closes it at once. Attach `triggerRef` to the button and `cardRef` to a card
  * that takes the pointer or focus.
  */
-export function useAnchoredCard(closeDelayMs = 0) {
+export function useAnchoredCard(closeDelayMs = 0, interactive = false) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<CardMode>();
@@ -260,6 +261,7 @@ export function useAnchoredCard(closeDelayMs = 0) {
   const getTrigger = useCallback(() => triggerRef.current, []);
   const anchor = useLiveAnchor(mode && getTrigger, undefined, cardRef);
   const open = mode && anchor && { mode, anchor };
+  useRowInteraction(interactive && open?.mode === 'pinned');
   // Focus reached the card: the mouse leaving must not take it, nor a close the mouse already
   // started, or the focus in it would drop to the page.
   const pin = () => {

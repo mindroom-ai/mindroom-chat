@@ -335,7 +335,12 @@
     "leaveRoomPrompt": {
       "close": "关闭",
       "forget": "忘记此房间",
-      "forgetDescription": "同时将它从您的账户中移除，包括聊天记录。如果房间允许，您以后仍可重新加入。"
+      "forgetDescription": "从你的帐号中移除此房间及其历史记录。这不会为其他任何人删除消息。",
+      "personalDescription": "只有你的帐号会离开此房间，其他成员仍会留在房间里。",
+      "listingRemains": "若此房间列在另一房间下，该列表项会保留。",
+      "leaveAndForget": "离开并忘记",
+      "partialFailure": "你已离开房间，但未能忘记它。",
+      "retryForget": "重试忘记"
     },
     "memberFilters": {
       "label": "显示成员"
@@ -350,7 +355,11 @@
     },
     "roomCard": {
       "forget": "忘记房间",
-      "banned": "你已被禁止进入此房间。"
+      "banned": "你已被禁止进入此房间。",
+      "unavailableTitle": "房间不可用",
+      "unavailableDescription": "此房间可能是私密的、已不存在，或无法加载其信息。你可以重试或返回。",
+      "unnamedRoom": "房间",
+      "forgetFailed": "无法忘记此房间。你可以重试。"
     },
     "userRoomProfile": {
       "editProfile": "编辑个人资料"
@@ -1010,7 +1019,10 @@
       "newSubRoom": "新建子房间",
       "description": "{{name}} 的成员可以加入，{{name}} 中的智能体会自行加入。",
       "noPermission": "您无法更改 {{name}} 下列出的房间",
-      "takeOff": "从 {{name}} 移除"
+      "takeOff": "从 {{name}} 移除",
+      "removeDescription": "这会从所有人的列表中移除此房间。房间不会被删除，用户仍会留在房间里。自动加入的智能体可能会退出。",
+      "removeFailed": "无法移除此列表项。你可以重试。",
+      "removeListing": "移除"
     },
     "quickCapture": {
       "title": "快速捕捉",

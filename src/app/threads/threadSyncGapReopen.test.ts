@@ -130,7 +130,6 @@ const openThread = async (mx: MatrixClient, room: Room) => {
     isMounted: () => true,
     mx,
     persistThreadEventCache,
-    pinThreadToBottomOnOpen: vi.fn(),
     room,
     setSupplementalThreadEvents: vi.fn(),
     onBootstrap: vi.fn(),

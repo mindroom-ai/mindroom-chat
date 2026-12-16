@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
@@ -11,7 +11,7 @@ import {
 } from './bottomFollowOwner';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
-import { useHeldRowsLayout, useThreadOpeningPin, useTimelineLiveEnd } from './timelineLiveEnd';
+import { useHeldRowsLayout, useTimelineLiveEnd } from './timelineLiveEnd';
 import {
   type WidthReflowControl,
   useTimelineScrollLedgerController,
@@ -73,8 +73,8 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     withHeldEndSpacer = false,
     clampScrollTop = false,
     opensAtLatest = false,
-    withThreadOpeningPin = false,
-    threadOpenedAtLatest = true,
+    threadSurface = false,
+    threadVisitAtLatest = true,
   }: {
     initialKeys?: string[];
     initialScrollTop?: number;
@@ -83,8 +83,8 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     withHeldEndSpacer?: boolean;
     clampScrollTop?: boolean;
     opensAtLatest?: boolean;
-    withThreadOpeningPin?: boolean;
-    threadOpenedAtLatest?: boolean;
+    threadSurface?: boolean;
+    threadVisitAtLatest?: boolean;
   } = {}) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -97,7 +97,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     let clampedScrollTop = initialScrollTop;
     const scrollWrites: number[] = [];
     const widthReflowRef = { current: {} as WidthReflowControl };
-    let threadOpenSuppressed = false;
     const mounted: {
       virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
       jumps?: ReturnType<typeof useTimelineRowJumps>;
@@ -154,8 +153,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
     const bottomFollow = createBottomFollowOwner(() => pins.current.count);
     const setAtBottom = () => undefined;
-    const isThreadOpenBottomPinSuppressed = () => threadOpenSuppressed;
-    const requestThreadOpenBottomPin = () => !threadOpenSuppressed;
 
     function RoomHarness({ keys, tick }: { keys: string[]; tick: number }) {
       void tick;
@@ -174,7 +171,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         itemCount: keys.length,
         canLoadOlder,
         roomId: '!room:example.org',
-        threadId: withThreadOpeningPin ? '$thread-1' : undefined,
+        threadId: threadSurface ? '$thread-1' : undefined,
         widthReflowRef,
       });
       mounted.virtualizer = controller.virtualizer;
@@ -217,28 +214,27 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       });
       if (withRowJumps) mounted.jumps = jumps;
 
-      const scrollRef = useRef<HTMLDivElement | null>(scrollElement);
-      useThreadOpeningPin({
-        scrollRef,
-        setAtBottom,
-        threadId: withThreadOpeningPin ? '$thread-1' : undefined,
-        threadEventsLength: keys.length,
-        threadInitialRenderMode: threadOpenedAtLatest ? 'live' : 'cached',
-        threadLatestOpenPending: false,
-        threadOpenedAtLatest,
-        threadUserScrolled: false,
-        isThreadOpenBottomPinSuppressed,
-        requestThreadOpenBottomPin,
-        readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
-        listHeightHeld: heldLayout.listHeightHeld,
-        pendingListShrinkPx: heldLayout.pendingListShrinkPx,
-        registerLiveEndPin: controller.registerLiveEndPin,
-        widthReflowRef,
-      });
-
+      const visit = threadVisitAtLatest ? 'latest' : 'target';
+      useLayoutEffect(() => {
+        if (threadSurface) bottomFollow.commitThreadVisit(visit, threadVisitAtLatest);
+      }, [visit]);
       useTimelineLiveEnd({
         bottomFollow,
-        surface: withThreadOpeningPin ? undefined : 'room',
+        surface: threadSurface ? 'thread' : 'room',
+        threadOpening: threadSurface
+          ? {
+              visit,
+              hasRows: keys.length > 0,
+              scrollThreadToEnd: () =>
+                scrollElement.scrollTo({
+                  top: scrollElement.scrollHeight - scrollElement.clientHeight,
+                  behavior: 'instant',
+                }),
+              setAtBottom,
+            }
+          : undefined,
+        readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
+        widthReflowRef: threadSurface ? widthReflowRef : undefined,
         itemCount: keys.length,
         virtualizer: controller.virtualizer,
         listHeightHeld: heldLayout.listHeightHeld,
@@ -333,8 +329,8 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         fireElementResize(scrollElement, width, VIEWPORT_HEIGHT);
       },
       render,
-      finishThreadOpen: () => {
-        threadOpenedAtLatest = true;
+      openLatestVisit: () => {
+        threadVisitAtLatest = true;
         render();
       },
       getVirtualizer: () => mounted.virtualizer!,
@@ -343,7 +339,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       getInnerHeight: () => mounted.innerRef?.current?.style.height ?? '',
       getSpacer: () => mounted.spacerRef?.current ?? null,
       suppressThreadOpeningPin: () => {
-        threadOpenSuppressed = true;
+        bottomFollow.disarm();
       },
       queuePendingState: () => mounted.queuePendingState?.(),
       getCommittedPending: () => mounted.committedPending ?? 0,
@@ -999,17 +995,17 @@ describe('oldest-first room anchoring with real virtualizer', () => {
 
   it('keeps the newest thread row visible when a cached width anchor outlives the opening pin', async () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
-    const { scrollElement, fireScrollResize, finishThreadOpen, render, getTileTop } =
+    const { scrollElement, fireScrollResize, openLatestVisit, render, getTileTop } =
       await mountRoom({
         initialScrollTop: 2400,
-        withThreadOpeningPin: true,
-        threadOpenedAtLatest: false,
+        threadSurface: true,
+        threadVisitAtLatest: false,
       });
 
     // The cached window captures a reflow anchor above the end. The live window pins to
     // latest before this session settles, and before a scroll event reports the new offset.
     fireScrollResize(375);
-    finishThreadOpen();
+    openLatestVisit();
     const bottom = scrollElement.scrollHeight - VIEWPORT_HEIGHT;
     expect(scrollElement.scrollTop).toBe(bottom);
 
@@ -1035,7 +1031,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       initialScrollTop: 3400,
       withHeldEndSpacer: true,
       clampScrollTop: true,
-      withThreadOpeningPin: true,
+      threadSurface: true,
     });
     const v = getVirtualizer();
     const row38 = scrollElement.querySelector('[data-index="38"]')!;

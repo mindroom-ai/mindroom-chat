@@ -1,6 +1,8 @@
 # The Android app (MindRoom, com.mindroom_ai.app):
-# - pull_request and workflow_dispatch (with empty tag): builds the debug APK, checks that it
-#   declares package com.mindroom_ai.app, and uploads it as a workflow artifact;
+# - pull_request and push to main (Android/Capacitor/build inputs only), and workflow_dispatch
+#   (with empty tag): builds the debug APK, checks that it declares package com.mindroom_ai.app,
+#   and uploads it as a workflow artifact. Pushes warm the trusted main Gradle cache; pull
+#   requests use it read-only.
 # - workflow_call (from release.yml) and workflow_dispatch (with a vYYYY.M.N tag): verifies the
 #   published GitHub release and promotes its bundle if already on Google Play. Otherwise it
 #   builds, signs, and verifies a release AAB, uploads the artifact, and publishes it to the
@@ -35,7 +37,7 @@ on:
         required: false
         default: internal
   pull_request:
-    paths:
+    paths: &android-paths
       - android/**
       - capacitor.config.ts
       - config/mindroom.json
@@ -50,6 +52,9 @@ on:
       - package-lock.json
       - patches/**
       - .github/workflows/android.yml
+  push:
+    branches: [main]
+    paths: *android-paths
 
 permissions:
   contents: read
@@ -57,7 +62,7 @@ permissions:
 jobs:
   build-debug:
     name: Build Android debug APK
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.tag == '')
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag == '')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -120,7 +125,7 @@ jobs:
     name: Promote or build and publish to Google Play
     # When release.yml calls this workflow via workflow_call, github.event_name is the caller's
     # event (workflow_run), never workflow_call.
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.tag != '')
+    if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     concurrency:

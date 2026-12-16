@@ -42,7 +42,6 @@ describe('RoomTimeline dependency boundary', () => {
     for (const forbidden of [
       ...TIMELINE_SURFACE_FILES,
       viewport,
-      appFile('timeline/threadBackPaginationController.ts'),
       appFile('event-store/timeline/timelineScrollUtils.ts'),
       appFile('timeline/scrollQuiescence.ts'),
     ]) {

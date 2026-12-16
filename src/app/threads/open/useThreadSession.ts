@@ -61,7 +61,6 @@ const initialState = {
   generation: 0,
   initialCacheHydrated: false,
   sdkReady: false,
-  latestPending: false,
   firstPaintHeld: false,
   editResetEpoch: 0,
   openInFlight: false,
@@ -101,7 +100,6 @@ const recoverFailedBackwardState = (
 ): ThreadSessionState => ({
   ...current,
   sdkReady: true,
-  latestPending: hasForwardGap && current.latestPending,
   failedBackward: undefined,
   tailLoaded: !hasForwardGap || current.tailLoaded,
   timelineRevision: current.timelineRevision + 1,
@@ -342,11 +340,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       notifyEventsChanged,
       readEditResetEpoch: () => editResetEpoch,
       refreshLatest,
-      beginManualHistoryRead: () => {
-        publish((current) =>
-          current.latestPending ? { ...current, latestPending: false } : current
-        );
-      },
       commitPage: (lease, page) => {
         if (!commands.isCurrent(lease)) return false;
         const runtime = runtimeRef.current!;
@@ -408,20 +401,18 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const { threadId, eventId } = openRoute;
         const { generation } = lifetime.current;
         runtimeRef.current = runtime;
-        const { room, mx, render, viewport, debugTraceId } = runtime;
+        const { room, mx, render, debugTraceId } = runtime;
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
         const shouldScrollToLatestOnOpen = !eventId && !initialPlace;
         logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
-        viewport.resetForOpen();
-        const reset = (latestPending = false, firstPaintHeld = false, openInFlight = false) => {
+        const reset = (firstPaintHeld = false, openInFlight = false) => {
           const epoch = ++editResetEpoch;
           pending = undefined;
           publish((current) => ({
             ...resetOpenState(current, current.generation),
             openInFlight,
             editResetEpoch: epoch,
-            latestPending,
             firstPaintHeld,
           }));
           render.reset(threadId);
@@ -441,9 +432,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           lifetime.current.alive &&
           lifetime.current.generation === generation &&
           openRoute.roomId === room.roomId;
-        const pinThreadToBottomOnOpen = () => {
-          if (isCurrentThreadOpen()) viewport.requestLatestPin();
-        };
         const readRows = () => render.getEvents(threadId);
         const readTimelineSet = () =>
           room.getThread(threadId)?.getUnfilteredTimelineSet() ?? room.getUnfilteredTimelineSet();
@@ -495,7 +483,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             scheduleWarmContent();
           },
         });
-        const resetForOpen = () => reset(shouldScrollToLatestOnOpen, firstPaint.held, true);
+        const resetForOpen = () => reset(firstPaint.held, true);
         // The paint hold is urgent: partial cached/SDK rows must not flash. Other opening
         // state is not part of the click and can render without blocking the slide.
         if (firstPaint.held) resetForOpen();
@@ -529,9 +517,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             threadId,
             shouldScrollToLatestOnOpen,
             isCurrentThreadOpen,
-            pinThreadToBottomOnOpen: () => {
-              if (!liveProgressed) pinThreadToBottomOnOpen();
-            },
             scheduleReconcile: runtime.reconcile,
             setSupplementalThreadEvents: appendOpenRows,
             notifyEventsChanged,
@@ -580,7 +565,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 ...current,
                 timelineRevision: current.timelineRevision + Number(reviseTimeline),
                 initialCacheHydrated: true,
-                latestPending: !cacheHasTail && current.latestPending,
                 cacheCoverage: coverage,
                 failedBackward: cacheCanRecoverFailure ? undefined : current.failedBackward,
                 hasOlderCachedPages,
@@ -596,10 +580,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (cacheCompleteForWindow()) firstPaint.ready();
           });
 
+        const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
         const targetSession = createThreadOpenTargetSession({
           eventId,
           isForkDraft: runtime.isForkDraft,
-          isCurrentThreadOpen: () => isCurrentThreadOpen() && routeRef.current === openRoute,
+          isCurrentThreadOpen: isCurrentTarget,
           mx,
           room,
           threadId,
@@ -610,7 +595,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
         });
         const restorePlace = async (cacheWork: Promise<unknown>) => {
-          if (!initialPlace || runtime.readInitialPlace?.() !== initialPlace) return;
+          if (!initialPlace || !isCurrentTarget() || runtime.readInitialPlace?.() !== initialPlace)
+            return;
           const { eventId, offset, finish } = initialPlace;
           const loaded = () => readRows().some((row) => row.getId() === eventId);
           if (nextRequestId === initialRequest && !loaded()) {
@@ -621,7 +607,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 await mx.getEventTimeline(timelines, eventId).catch(() => undefined);
             }
           }
-          if (!isCurrentThreadOpen() || runtime.readInitialPlace?.() !== initialPlace) return;
+          if (!isCurrentTarget() || runtime.readInitialPlace?.() !== initialPlace) return;
           if (nextRequestId !== initialRequest || (!liveProgressed && !loaded())) return finish();
           notifyEventsChanged();
           targets.queue({
@@ -646,8 +632,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               isMounted: isCurrentThreadOpen,
               hasCompleteCache: cacheCompleteForWindow,
               missingKnownReplies,
-              pinThreadToBottomOnOpen,
               onHistoryUnavailable: async (reportMissing) => {
+                if (!isCurrentTarget()) return;
                 initialPlace?.finish();
                 if (runtime.onThreadHistoryUnavailable) runtime.onThreadHistoryUnavailable();
                 else await targetSession.onHistoryUnavailable(reportMissing);
@@ -731,13 +717,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             publish((current) => ({
               ...current,
               sdkReady: true,
-              latestPending: !(shouldScrollToLatestOnOpen && tailReady) && current.latestPending,
               tailLoaded: tailReady || current.tailLoaded,
               timelineRevision: current.timelineRevision + 1,
             }));
             if (cacheOnly) return;
             if (shouldScrollToLatestOnOpen) {
-              if (!hasForwardGap) pinThreadToBottomOnOpen();
               await refreshLatest(threadId, {
                 ...runtime,
                 render: { ...render, append: appendOpenRows },
@@ -754,7 +738,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               threadId,
             });
-            if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
             if (eventId) await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
@@ -762,7 +745,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             });
             if (isCurrentThreadOpen()) {
               publish((current) => ({ ...current, openInFlight: false }));
-              commands.beginManualHistoryRead();
               if (initialPlace) firstPaint.ready();
               await restorePlace(cacheWork);
             }
@@ -806,7 +788,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const {
     initialCacheHydrated,
     sdkReady,
-    latestPending,
     firstPaintHeld,
     editResetEpoch,
     detachedTarget,
@@ -911,7 +892,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       open: {
         initialCacheHydrated,
         sdkReady,
-        latestPending,
         firstPaintHeld,
         editResetEpoch,
         loadError,

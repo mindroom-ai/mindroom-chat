@@ -583,13 +583,16 @@ function Spoiler({ reason, children }: { reason?: string; children: ReactNode })
   };
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
     if (revealed || (event.key !== 'Enter' && event.key !== ' ')) return;
-    reveal(event);
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.click();
   };
   return (
     <span
       data-mx-spoiler={reason ?? ''}
       className={css.Spoiler({ active: revealed })}
       role={revealed ? undefined : 'button'}
+      data-message-disclosure-toggle={revealed ? undefined : ''}
       tabIndex={revealed ? undefined : 0}
       aria-pressed={!revealed}
       aria-label={revealed ? undefined : reason || t('sharedUi.imageContent.spoiler')}

@@ -29,7 +29,6 @@ const TIMELINE_SURFACES = [
 const THREAD_SESSION = appFile('threads/open/useThreadSession.ts');
 const THREAD_PAGINATION = appFile('threads/open/useThreadPagination.ts');
 const THREAD_VIEWPORT = appFile('timeline/useThreadPrependViewport.ts');
-const THREAD_BACK_CONTROLLER = appFile('timeline/threadBackPaginationController.ts');
 const THREAD_LIFECYCLE_INSTALLER = appFile('threads/open/threadOpenLifecycleController.ts');
 const THREAD_SEED_SCHEDULER = appFile('threads/open/threadSeedPrewarmController.ts');
 const ROOM_SDK_OWNER = appFile('event-store/sdk/roomTimelineSdk.ts');
@@ -90,7 +89,6 @@ describe('feature ownership architecture', () => {
       THREAD_SESSION,
       THREAD_PAGINATION,
       THREAD_VIEWPORT,
-      THREAD_BACK_CONTROLLER,
       THREAD_LIFECYCLE_INSTALLER,
       THREAD_SEED_SCHEDULER,
       ROOM_SDK_OWNER,
@@ -106,7 +104,6 @@ describe('feature ownership architecture', () => {
         THREAD_SESSION,
         THREAD_PAGINATION,
         THREAD_VIEWPORT,
-        THREAD_BACK_CONTROLLER,
         THREAD_LIFECYCLE_INSTALLER,
       ])
     );
