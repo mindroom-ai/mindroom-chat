@@ -2,6 +2,7 @@ import React from 'react';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import { THREAD_REVEAL_AFTER_MS } from '../useThreadOpeningReveal';
 
 // Per-thread gate on the open chain's first await: lets a test hold a
 // thread's open chain in flight while the
@@ -49,7 +50,7 @@ import {
 
 type MockEvent = ReturnType<typeof makeEvent>;
 
-const buildThread = (rootId: string, replyPrefix: string, replyCount: number) => {
+const buildThread = (rootId: string, replyPrefix: string) => {
   const rootEvent = makeEvent(rootId, { isThreadRoot: true, ts: 0 });
   const makeReply = (index: number) =>
     makeEvent(`${replyPrefix}${index}`, {
@@ -65,11 +66,6 @@ const buildThread = (rootId: string, replyPrefix: string, replyCount: number) =>
   const initialEvents = [
     rootEvent,
     ...Array.from({ length: 200 }, (_v, index) => makeReply(index + 100)),
-  ];
-  const prependedEvents = [
-    rootEvent,
-    ...Array.from({ length: replyCount }, (_v, index) => makeReply(index)),
-    ...initialEvents.slice(1),
   ];
   const timeline = makeTimeline(initialEvents, { backwardToken: `tok-back-${rootId}` });
   const timelineSet = {
@@ -87,7 +83,7 @@ const buildThread = (rootId: string, replyPrefix: string, replyCount: number) =>
     }),
     getUnfilteredTimelineSet: () => timelineSet,
   };
-  return { rootEvent, initialEvents, prependedEvents, model };
+  return { initialEvents, model };
 };
 
 const setThreadEvents = (events: MockEvent[]) => {
@@ -97,15 +93,18 @@ const setThreadEvents = (events: MockEvent[]) => {
   );
 };
 
-import { THREAD_REVEAL_AFTER_MS } from '../useThreadOpeningReveal';
-
 importBeforeTests(() => import('../RoomTimeline'));
 
 describe('RoomTimeline thread opening pin lifecycle', () => {
   // Thread open-at-latest pins route through virtualizer.scrollToEnd().
 
-  const makePinHarnessElements = (initialScrollTop = 0) => {
-    let scrollTop = initialScrollTop;
+  const makePinHarness = (
+    RoomTimeline: typeof import('../RoomTimeline').RoomTimeline,
+    room: ReturnType<typeof makeRoom>
+  ) => {
+    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+    const renderThread = (threadId: string, eventId?: string) =>
+      React.createElement(ControlledRoomTimeline, { room, threadId, ...(eventId && { eventId }) });
     const listeners = new Map<string, Set<EventListener>>();
     const scrollElement = {
       addEventListener: vi.fn((type: string, listener: EventListener) => {
@@ -119,35 +118,33 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       dispatch: (event: Event) => {
         listeners.get(event.type)?.forEach((listener) => listener(event));
       },
-      setNativeScrollTop: (nextScrollTop: number) => {
-        scrollTop = nextScrollTop;
-      },
       getBoundingClientRect: vi.fn(() => ({ top: 0, bottom: 600 })),
       querySelector: vi.fn(() => undefined),
       querySelectorAll: vi.fn(() => []),
       scrollHeight: 4000,
       clientHeight: 600,
       offsetHeight: 600,
-      get scrollTop() {
-        return scrollTop;
-      },
-      set scrollTop(nextScrollTop: number) {
-        scrollTop = nextScrollTop;
-      },
+      scrollTop: 0,
       scrollTo: vi.fn(),
     };
     const innerElement = {
       style: {} as Record<string, string>,
       getBoundingClientRect: () => ({ top: 0 }),
     };
-    return { scrollElement, innerElement };
+    const createNodeMock = (element: React.ReactElement) =>
+      element.type === scrollType
+        ? scrollElement
+        : (element.props as Record<string, unknown>)?.['data-thread-count'] !== undefined
+          ? innerElement
+          : null;
+    return { scrollElement, createNodeMock, renderThread };
   };
 
   it('keeps the first wheel movement when opening history completes', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
     const threadId = '$opening-input-ownership';
-    const thread = buildThread(threadId, '$opening-input-', 0);
+    const thread = buildThread(threadId, '$opening-input-');
     const room = makeRoom({ liveEvents: [] });
     room.getThread = (eventId: string) => (eventId === threadId ? thread.model : null);
     setThreadEvents(thread.initialEvents);
@@ -172,30 +169,22 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         releaseOpen = resolve;
       })
     );
-    const { scrollElement, innerElement } = makePinHarnessElements();
+    const { scrollElement, createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
     const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
-    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
     let renderer: ReturnType<typeof create> | undefined;
 
     try {
       await act(async () => {
-        renderer = create(React.createElement(ControlledRoomTimeline, { room, threadId }), {
-          createNodeMock: (element) =>
-            element.type === scrollType
-              ? scrollElement
-              : (element.props as Record<string, unknown>)?.['data-thread-count'] !== undefined
-                ? innerElement
-                : null,
-        });
+        renderer = create(renderThread(threadId), { createNodeMock });
         await flushAsyncWork(5);
       });
 
       // The verified live receipt is enough to place the warm preview before refresh completes.
       expect(scrollToBottomMock).toHaveBeenCalled();
       scrollToBottomMock.mockClear();
-      scrollElement.setNativeScrollTop(3400);
+      scrollElement.scrollTop = 3400;
       scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: -80 }));
-      scrollElement.setNativeScrollTop(3320);
+      scrollElement.scrollTop = 3320;
 
       await act(async () => {
         releaseOpen();
@@ -212,7 +201,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           ...thread.initialEvents,
           makeEvent('$opening-input-late-band', { threadRootId: threadId, ts: 999 }),
         ]);
-        renderer!.update(React.createElement(ControlledRoomTimeline, { room, threadId }));
+        renderer!.update(renderThread(threadId));
         await flushAsyncWork(5);
       });
       expect(scrollElement.scrollTop).toBe(3320);
@@ -232,31 +221,20 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       const { RoomTimeline } = await import('../RoomTimeline');
       const threadA = '$latch-key-a';
       const threadB = '$latch-key-b';
-      const a = buildThread(threadA, '$ka-', 0);
-      const b = buildThread(threadB, '$kb-', 0);
+      const a = buildThread(threadA, '$ka-');
+      const b = buildThread(threadB, '$kb-');
       const room = makeRoom({ liveEvents: [] });
       room.getThread = (eventId: string) =>
         eventId === threadA ? a.model : eventId === threadB ? b.model : null;
       setThreadEvents(temperature === 'cold' ? [] : a.initialEvents);
-      const { scrollElement, innerElement } = makePinHarnessElements();
+      const { scrollElement, createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
       const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
-      const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
       let renderer: ReturnType<typeof create> | undefined;
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
         scrollToBottomMock.mockClear();
         await act(async () => {
-          renderer = create(
-            React.createElement(ControlledRoomTimeline, { room, threadId: threadA }),
-            {
-              createNodeMock: (element) =>
-                element.type === scrollType
-                  ? scrollElement
-                  : (element.props as Record<string, unknown>)?.['data-thread-count'] !== undefined
-                    ? innerElement
-                    : null,
-            }
-          );
+          renderer = create(renderThread(threadA), { createNodeMock });
           await flushAsyncWork(10);
         });
         await act(async () => {
@@ -266,9 +244,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           expect(scrollToBottomMock).not.toHaveBeenCalled();
           await act(async () => {
             setThreadEvents(a.initialEvents);
-            renderer!.update(
-              React.createElement(ControlledRoomTimeline, { room, threadId: threadA })
-            );
+            renderer!.update(renderThread(threadA));
             await flushAsyncWork(5);
           });
         }
@@ -277,13 +253,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         scrollToBottomMock.mockClear();
         await act(async () => {
           setThreadEvents(b.initialEvents);
-          renderer!.update(
-            React.createElement(ControlledRoomTimeline, {
-              room,
-              threadId: threadB,
-              eventId: '$kb-150',
-            })
-          );
+          renderer!.update(renderThread(threadB, '$kb-150'));
           await flushAsyncWork(10);
         });
         // Growth in the target view still does not place the latest end.
@@ -292,23 +262,15 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
             ...b.initialEvents,
             makeEvent('$kb-band', { threadRootId: threadB, ts: 999 }),
           ]);
-          renderer!.update(
-            React.createElement(ControlledRoomTimeline, {
-              room,
-              threadId: threadB,
-              eventId: '$kb-150',
-            })
-          );
+          renderer!.update(renderThread(threadB, '$kb-150'));
           await flushAsyncWork(5);
         });
         expect(scrollToBottomMock.mock.calls).toEqual([]);
 
-        scrollElement.setNativeScrollTop(1200);
+        scrollElement.scrollTop = 1200;
         await act(async () => {
           setThreadEvents(a.initialEvents);
-          renderer!.update(
-            React.createElement(ControlledRoomTimeline, { room, threadId: threadA })
-          );
+          renderer!.update(renderThread(threadA));
           await flushAsyncWork(5);
         });
         await act(async () => {
@@ -328,15 +290,14 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const threadA = '$latch-pend-a';
     const threadB = '$latch-pend-b';
-    const a = buildThread(threadA, '$pa-', 0);
-    const b = buildThread(threadB, '$pb-', 0);
+    const a = buildThread(threadA, '$pa-');
+    const b = buildThread(threadB, '$pb-');
     const room = makeRoom({ liveEvents: [] });
     room.getThread = (eventId: string) =>
       eventId === threadA ? a.model : eventId === threadB ? b.model : null;
     setThreadEvents(a.initialEvents);
-    const { scrollElement, innerElement } = makePinHarnessElements();
+    const { scrollElement, createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
     const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
-    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
     let renderer: ReturnType<typeof create> | undefined;
     // Hold A’s cache read until B is committed.
     let releaseThreadAOpen!: () => void;
@@ -348,30 +309,14 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     );
     try {
       await act(async () => {
-        renderer = create(
-          React.createElement(ControlledRoomTimeline, { room, threadId: threadA }),
-          {
-            createNodeMock: (element) =>
-              element.type === scrollType
-                ? scrollElement
-                : (element.props as Record<string, unknown>)?.['data-thread-count'] !== undefined
-                  ? innerElement
-                  : null,
-          }
-        );
+        renderer = create(renderThread(threadA), { createNodeMock });
         await flushAsyncWork(5);
       });
 
       // Switch to B (focused-event open) while A's read is parked.
       await act(async () => {
         setThreadEvents(b.initialEvents);
-        renderer!.update(
-          React.createElement(ControlledRoomTimeline, {
-            room,
-            threadId: threadB,
-            eventId: '$pb-150',
-          })
-        );
+        renderer!.update(renderThread(threadB, '$pb-150'));
         await flushAsyncWork(10);
       });
       // Release A's read; neither that data nor later growth in B authorizes latest.
@@ -387,13 +332,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           ...b.initialEvents,
           makeEvent('$pb-band', { threadRootId: threadB, ts: 999 }),
         ]);
-        renderer!.update(
-          React.createElement(ControlledRoomTimeline, {
-            room,
-            threadId: threadB,
-            eventId: '$pb-150',
-          })
-        );
+        renderer!.update(renderThread(threadB, '$pb-150'));
         await flushAsyncWork(5);
       });
       expect(scrollToBottomMock.mock.calls).toEqual([]);

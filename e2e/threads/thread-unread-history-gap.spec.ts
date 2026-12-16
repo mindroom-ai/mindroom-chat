@@ -8,7 +8,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { joinRoom, postReadReceipt, sendRoomMessage } from '../helpers/matrix';
 import {
   deferred,
   filterWithheldEvents,
@@ -52,15 +52,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest' | 'delaye
     replies.push(await send(`Release note ${i + 1}`));
   }
   const read = replies.at({ latest: -1, recent: -3, delayed: -110, older: 1 }[receipt])!;
-  await matrixFetch(
-    homeserver,
-    `/rooms/${encodeURIComponent(room)}/receipt/m.read/${encodeURIComponent(read)}`,
-    {
-      method: 'POST',
-      accessToken: reader.accessToken,
-      body: JSON.stringify({ thread_id: root }),
-    }
-  );
+  await postReadReceipt(homeserver, reader.accessToken, room, read, root);
   // Older history must come from the thread's relations pagination, not a room context fetch.
   await page.route(withheldEventPaths, withholdEvents(new Set(replies.slice(0, -30))));
   const { promise: olderPages, resolve: releaseOlder } = deferred<void>();
@@ -190,6 +182,11 @@ const scrollBox = (page: Page) =>
   page
     .locator('[data-thread-header-scroller]')
     .filter({ has: page.locator('[data-thread-count]') });
+const pointAtScroller = async (page: Page) => {
+  const box = await scrollBox(page).boundingBox();
+  if (!box) throw new Error('Missing thread scroller');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+};
 const gapBelow = (page: Page) =>
   scrollBox(page).evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
 
@@ -241,9 +238,7 @@ test('Load Older retires the gap warning and manual reading restores acknowledge
     await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
     expect(thread.acknowledged).toEqual([]);
     expect(await gapBelow(page)).toBeGreaterThan(4);
-    const box = await scrollBox(page).boundingBox();
-    if (!box) throw new Error('Missing thread scroller');
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await pointAtScroller(page);
     await page.mouse.wheel(0, 10_000);
     await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(4);
     await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
@@ -274,9 +269,7 @@ test('recovering history at the fallback edge does not read it for the reader', 
     await wait(600);
     expect(thread.dispatched).toEqual([]);
 
-    const box = await scrollBox(page).boundingBox();
-    if (!box) throw new Error('Missing thread scroller');
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await pointAtScroller(page);
     await page.mouse.wheel(0, -450);
     await expect.poll(() => gapBelow(page)).toBeGreaterThan(200);
     expect(thread.dispatched).toEqual([]);
@@ -368,22 +361,23 @@ const keepReadingPlaceOnSide = async (page: Page) => {
   return side;
 };
 
-for (const arrival of ['before the edge', 'at the edge'] as const) {
-  test(`moving while receipt proof is pending preserves protection ${arrival}`, async ({
+for (const arrival of ['before the edge', 'at the edge', 'in the same pane'] as const) {
+  test(`taking over while receipt proof is pending preserves protection ${arrival}`, async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 1920, height: 760 });
+    const samePane = arrival === 'in the same pane';
+    if (!samePane) await page.setViewportSize({ width: 1920, height: 760 });
     const thread = await seed(page, 'delayed');
+    const reachEdge = async () => {
+      await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
+      await pointAtScroller(page);
+      await page.mouse.wheel(0, 10_000);
+    };
     try {
       await thread.open();
-      const pointAtScroller = async () => {
-        const box = await scrollBox(page).boundingBox();
-        if (!box) throw new Error('Missing thread scroller');
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      };
       const top = () => scrollBox(page).evaluate((node) => node.scrollTop);
       const previous = await top();
-      await pointAtScroller();
+      await pointAtScroller(page);
       await page.mouse.wheel(0, 210);
       await expect.poll(top).toBeGreaterThan(previous);
       // Take over from the opening, even if the first wheel only landed the preview.
@@ -396,19 +390,22 @@ for (const arrival of ['before the edge', 'at the edge'] as const) {
       await expect(thread.warning).toHaveCount(0);
       expect(thread.dispatched).toEqual([]);
 
-      const side = await keepReadingPlaceOnSide(page);
-      if (arrival === 'before the edge') {
-        await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
-        await pointAtScroller();
-        await page.mouse.wheel(0, 10_000);
+      const pane = samePane ? thread.rows : await keepReadingPlaceOnSide(page);
+      if (!samePane) {
+        if (arrival === 'before the edge') await reachEdge();
+        await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+        await wait(600);
       }
-      await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
-      await wait(600);
       expect(thread.dispatched).toEqual([]);
       // The receipt target may now arrive; any older pages remain held.
       thread.releaseBoundary();
-      await expect(side.getByRole('button', { name: 'Load Older Messages' })).toBeVisible();
-      await expect(side.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+      await expect(pane.getByRole('button', { name: 'Load Older Messages' })).toBeVisible();
+      await expect(pane.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+      if (samePane) {
+        expect(thread.dispatched).toEqual([]);
+        await reachEdge();
+        await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+      }
       await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
     } finally {
       thread.releaseBoundary();

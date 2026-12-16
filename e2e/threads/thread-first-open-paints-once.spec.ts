@@ -14,6 +14,7 @@ import {
   createDefaultThreadFilterState,
   joinRoom,
   matrixFetch,
+  postReadReceipt,
   registerAgentAccount,
   seedRoomOverviewState,
   type MatrixSession,
@@ -255,11 +256,7 @@ const checkFirstOpen = async (page: Page, afterSpeculation: boolean) => {
     'm.relates_to': inThread(rootId),
   });
   // Preserve the original tail paint contract without asking an unread open to bypass history.
-  await matrixFetch(
-    HOMESERVER,
-    `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(newestId)}`,
-    { method: 'POST', accessToken: reader.accessToken, body: JSON.stringify({ thread_id: rootId }) }
-  );
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, newestId, rootId);
   // Later room messages push the thread out of the client's first sync, so it knows the thread
   // only from its card: the root and its newest reply.
   for (let index = 1; index <= ROOM_MESSAGES_AFTER; index += 1) {

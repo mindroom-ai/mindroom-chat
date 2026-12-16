@@ -11,12 +11,12 @@ import {
 } from '../helpers/disposableAccounts';
 import {
   joinRoom,
-  matrixFetch,
+  postReadReceipt,
   registerAgentAccount,
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
-import { deferred } from '../helpers/threadHistory';
+import { deferred, threadPath } from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // First useful frames and real receipt requests for bare thread links, on desktop and phone.
@@ -143,6 +143,7 @@ type Opening = {
   lastParagraph?: string;
 };
 type Frame = {
+  threadCount: number;
   gap: number;
   firstShown: boolean;
   newestShown: boolean;
@@ -157,6 +158,7 @@ const recordFrames = (key: string) => {
   if (!json) return;
   const ids = JSON.parse(json) as Opening;
   const frames: Frame[] = [];
+  let afterCount = -1;
   const readThreadFrame = (receiptId?: string): Frame | null => {
     const inner = document.querySelector<HTMLElement>('[data-thread-count]');
     let scroller = inner?.parentElement;
@@ -181,6 +183,7 @@ const recordFrames = (key: string) => {
       .querySelector('[role="separator"][aria-label="New Messages"]')
       ?.getBoundingClientRect();
     return {
+      threadCount: Number(inner.getAttribute('data-thread-count')),
       gap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
       firstShown: !!first && first.top >= top - 2 && first.top < bottom,
       newestShown: !!newest && newest.bottom <= bottom + 2 && newest.bottom > top,
@@ -189,10 +192,17 @@ const recordFrames = (key: string) => {
         !ids.lastParagraph || !!row(ids.firstId)?.textContent?.includes(ids.lastParagraph),
     };
   };
-  Object.assign(window, { landingFrames: frames, readThreadFrame });
+  const recordAfterArrival = () => {
+    const before = readThreadFrame();
+    if (!before) throw new Error('Missing the open thread before arrival');
+    frames.length = 0;
+    afterCount = before.threadCount;
+    return afterCount;
+  };
+  Object.assign(window, { landingFrames: frames, readThreadFrame, recordAfterArrival });
   const sample = () => {
     const frame = readThreadFrame();
-    if (frame && frames.length < 1200) frames.push(frame);
+    if (frame && frame.threadCount > afterCount && frames.length < 1200) frames.push(frame);
     requestAnimationFrame(sample);
   };
   requestAnimationFrame(sample);
@@ -284,15 +294,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   const tall = { rootId: tallRoot, firstId: answer, newestId: answer, finishId, lastParagraph };
   const short = { rootId: shortRoot, firstId: shortId, newestId: shortId };
   // Use a real main-scoped receipt, which must not read any replies.
-  await matrixFetch(
-    HOMESERVER,
-    `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(tallRoot)}`,
-    {
-      method: 'POST',
-      accessToken: reader.accessToken,
-      body: JSON.stringify({ thread_id: 'main' }),
-    }
-  );
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, tallRoot, 'main');
 
   const { promise: sidecar, resolve: releaseSidecar } = deferred<void>();
   let sidecarRequested = false;
@@ -347,9 +349,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       key: TARGETS_KEY,
       thread,
     });
-    await page.goto(
-      `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(thread.rootId)}`
-    );
+    await page.goto(threadPath(roomId, thread.rootId));
   };
   const frames = async (label: string) => {
     await expect
@@ -381,6 +381,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       expect(frame.dividerTop).toBeGreaterThanOrEqual(-2);
       if (frame.wholeAnswerLoaded) expect(frame.dividerTop).toBeLessThan(96);
     }
+    return data;
   };
   const waitForEndReceipt = async (thread: Opening) => {
     const id = thread.finishId ?? thread.newestId;
@@ -403,14 +404,18 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   await test.step('a backlog lands on the first unread, without reading the mention at the end', async () => {
     await open(backlog);
     await checkStart('backlog');
-    const count = page.locator('[data-thread-count]');
-    const previousCount = await count.getAttribute('data-thread-count');
+    // Arm before sending so the first frame that includes the arrival is sampled, too.
+    const previousCount = await page.evaluate(() =>
+      (Reflect.get(window, 'recordAfterArrival') as () => number)()
+    );
     const newestId = await send(people[1], {
       body: 'One more note arrived while you were reading.',
       'm.relates_to': inThread(backlog.rootId, backlog.newestId),
     });
-    await expect(count).not.toHaveAttribute('data-thread-count', previousCount ?? '');
-    await checkStart('backlog-new-arrival');
+    const postArrivalFrames = await checkStart('backlog-new-arrival');
+    expect(Math.min(...postArrivalFrames.map((frame) => frame.threadCount))).toBeGreaterThan(
+      previousCount
+    );
     expect(forThread(backlog)).toEqual([]);
     await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
     await waitForEndReceipt({ ...backlog, newestId });

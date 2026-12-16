@@ -227,19 +227,19 @@ export const useTimelineScrollLedgerController = ({
     void threadOpeningVisit;
     return { current: undefined as { key: VirtualItemKey; focus?: Element } | undefined };
   }, [threadOpeningVisit]);
+  const ownedTileRow = (
+    tile: Element | null | undefined,
+    v: Virtualizer<HTMLDivElement, Element>
+  ) =>
+    tile && tile.parentElement === virtualInnerRef.current
+      ? v.measurementsCache[v.indexFromElement(tile)]
+      : undefined;
   const recordReaderChoice = (target: EventTarget | null, viaFocus = false) => {
     if (threadOpeningVisit !== undefined && target && target instanceof Element) {
-      const tile = target.closest('[data-index]');
-      const v = virtualizerRef.current;
-      if (tile && tile.parentElement === virtualInnerRef.current) {
-        const row = v.measurementsCache[v.indexFromElement(tile)];
-        if (row) {
-          readerChoice.current = {
-            key: row.key,
-            focus: viaFocus ? target : undefined,
-          };
-          return true;
-        }
+      const row = ownedTileRow(target.closest('[data-index]'), virtualizerRef.current);
+      if (row) {
+        readerChoice.current = { key: row.key, focus: viaFocus ? target : undefined };
+        return true;
       }
     }
     if (viaFocus ? readerChoice.current?.focus : target === null) readerChoice.current = undefined;
@@ -1184,17 +1184,17 @@ export const useTimelineScrollLedgerController = ({
         canWriteScroll(instance)
       ) {
         const key = readReaderChoiceKey(scrollElement);
-        const tile = key === undefined ? undefined : instance.elementsCache.get(key);
-        if (tile && tile.parentElement === virtualInnerRef.current) {
-          const row = instance.measurementsCache[instance.indexFromElement(tile)];
-          if (
-            row?.size &&
-            row.key === key &&
-            row.end > foldOffset &&
-            row.start < offset - listTop + scrollElement.clientHeight
-          )
-            survivorIndex = row.index;
-        }
+        const row = ownedTileRow(
+          key === undefined ? undefined : instance.elementsCache.get(key),
+          instance
+        );
+        if (
+          row?.size &&
+          row.key === key &&
+          row.end > foldOffset &&
+          row.start < offset - listTop + scrollElement.clientHeight
+        )
+          survivorIndex = row.index;
       }
       const staleKey = Boolean(staleKeysRef.current?.has(item.key));
       suppressExternalHoldRef.current = staleKey;
@@ -1284,12 +1284,9 @@ export const useTimelineScrollLedgerController = ({
     getPinnedSelectionRange,
     registerLiveEndPin,
     anchorUnreadLanding: (divider: HTMLElement) => {
-      const tile = divider.closest('[data-index]');
-      if (!tile || tile.parentElement !== virtualInnerRef.current) return;
-      const index = virtualizer.indexFromElement(tile);
-      const row = virtualizer.measurementsCache[index];
+      const row = ownedTileRow(divider.closest('[data-index]'), virtualizer);
       // Preserve the landed boundary during the same measurement handoff as a prepend.
-      if (row) survivorAnchorRef.current = { key: row.key, index };
+      if (row) survivorAnchorRef.current = { key: row.key, index: row.index };
     },
     recordReaderChoice,
     hasThreadReaderChoice: () =>

@@ -12,6 +12,7 @@ import {
   createDefaultThreadFilterState,
   joinRoom,
   matrixFetch,
+  postReadReceipt,
   registerAgentAccount,
   seedRoomOverviewState,
   type MatrixSession,
@@ -194,11 +195,7 @@ const longThreadOpensAtItsNewestReplies = async (page: Page, browserName: string
     newestId = await send(index % 3 === 0 ? agent : colleague, roomId, replyContent(index, rootId));
   }
   // This is a regression test for a cold open at Latest, not an unread backlog.
-  await matrixFetch(
-    HOMESERVER,
-    `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(newestId)}`,
-    { method: 'POST', accessToken: reader.accessToken, body: JSON.stringify({ thread_id: rootId }) }
-  );
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, newestId, rootId);
 
   await page.addInitScript(installFrameSampler, {
     newest: NEWEST_KEY,

@@ -153,6 +153,19 @@ export const matrixFetch = async <T>(
   return body as T;
 };
 
+export const postReadReceipt = (
+  homeserver: string,
+  accessToken: string,
+  roomId: string,
+  eventId: string,
+  threadId: string
+) =>
+  matrixFetch(
+    homeserver,
+    `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(eventId)}`,
+    { method: 'POST', accessToken, body: JSON.stringify({ thread_id: threadId }) }
+  );
+
 export const loginToMatrix = async (
   homeserver: string,
   username: string,
