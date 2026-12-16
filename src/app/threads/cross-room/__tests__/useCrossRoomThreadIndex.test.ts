@@ -18,7 +18,7 @@ import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/eve
 import {
   createClient,
   RoomEvent,
-  RoomState,
+  Room as SdkRoom,
   RoomStateEvent,
   MatrixEvent as StateMatrixEvent,
   type MatrixClient,
@@ -675,25 +675,47 @@ describe('useCrossRoomThreadIndex', () => {
     renderer.unmount();
   });
 
-  it.each(['separate', 'coalesced'])('reconciles Reopen with %s state echoes', async (delivery) => {
+  const reopenEchoCases = [
+    'separate',
+    'coalesced',
+    'coalesced before ACK',
+    'successor',
+    'successor before ACK',
+  ];
+  it.each(reopenEchoCases)('reconciles Reopen with %s state echoes', async (delivery) => {
     const threadRootId = '$root';
     const { room, root } = makeRoom();
     Object.defineProperty(root, 'isThreadRoot', { value: true });
-    const roomState = new RoomState(room.roomId);
-    vi.mocked(room.getLiveTimeline).mockReturnValue({ getState: () => roomState } as never);
+    const userId = '@me:example.org';
+    const sdk = createClient({ baseUrl: 'https://example.org', userId });
+    const sdkRoom = new SdkRoom(room.roomId, sdk, userId, { timelineSupport: true });
+    vi.mocked(room.getLiveTimeline).mockImplementation(() => sdkRoom.getLiveTimeline());
+    vi.mocked(room.getUnfilteredTimelineSet).mockImplementation(() =>
+      sdkRoom.getUnfilteredTimelineSet()
+    );
+    const roomState = sdkRoom.currentState;
+    let acknowledge!: (response: { event_id: string }) => void;
     const mx = {
       ...makeClient(room),
-      getSafeUserId: () => '@me:example.org',
+      getSafeUserId: () => userId,
       sendStateEvent: vi
         .fn()
         .mockResolvedValueOnce({ event_id: '$echo-300' })
-        .mockResolvedValueOnce({ event_id: '$echo-350' }),
+        .mockImplementationOnce(
+          () =>
+            new Promise<{ event_id: string }>((resolve) => {
+              acknowledge = resolve;
+            })
+        ),
     };
     Object.defineProperty(room, 'client', { value: mx });
     matrixClientMock.mockReturnValue(mx);
     roomState.on(RoomStateEvent.Events, (event, state, replaced) => {
       mx.emit(RoomStateEvent.Events, event, state, replaced);
       room.emit(RoomStateEvent.Events, event, state, replaced);
+    });
+    sdkRoom.on(RoomEvent.Timeline, (event, _room, ...args) => {
+      room.emit(RoomEvent.Timeline, event, room, ...args);
     });
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
@@ -718,6 +740,9 @@ describe('useCrossRoomThreadIndex', () => {
           )
         )
       );
+    });
+    onTestFinished(async () => {
+      await act(async () => renderer.unmount());
     });
     await flushScheduledWork();
     const entry = () =>
@@ -766,7 +791,19 @@ describe('useCrossRoomThreadIndex', () => {
     expectResolved(true);
     expect(entry()?.resolvedTs).toBeUndefined();
 
-    await act(() => write(false));
+    let reopening!: Promise<void>;
+    act(() => {
+      reopening = write(false);
+    });
+    const finishWrite = async () => {
+      await act(async () => {
+        acknowledge({ event_id: '$echo-350' });
+        await reopening;
+      });
+      await flushIndex();
+    };
+    const echoFirst = delivery.endsWith('before ACK');
+    if (!echoFirst) await finishWrite();
     await flushIndex();
     expectResolved(false);
     const snooze = { ...metadata, data: { until: '2099-09-22T00:00:00Z' } };
@@ -788,16 +825,38 @@ describe('useCrossRoomThreadIndex', () => {
       expectResolved(false);
       expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
       await publish(participant);
+    } else if (delivery.startsWith('successor')) {
+      await publish(
+        new StateMatrixEvent({
+          ...participant.event,
+          event_id: '$wrong-link',
+          unsigned: { replaces_state: '$echo-325' },
+        })
+      );
+      expectResolved(false);
+      const successor = new StateMatrixEvent({
+        ...participant.event,
+        unsigned: { replaces_state: '$echo-350' },
+      });
+      act(() => mx.emit(RoomStateEvent.Events, successor, roomState));
+      expectResolved(false); // A state notification that did not become current is not evidence.
+      await act(() => sdkRoom.addLiveEvents([successor], { addToState: false }));
+      await flushIndex();
+      expectResolved(false); // A timeline-only link is not current state evidence.
+      await publish(successor); // Limited sync sends the new state but omits our removal.
     } else {
       // state_after keeps the participant's new Resolve; our removal arrives only in the timeline.
       await publish(participant);
       expectResolved(false);
-      act(() => room.emit(RoomEvent.Timeline, removal, room, false, false, { liveEvent: true }));
+      await act(() => sdkRoom.addLiveEvents([removal], { addToState: false }));
       await flushIndex();
+    }
+    if (echoFirst) {
+      expectResolved(false);
+      await finishWrite();
     }
     expectResolved(true);
     expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
-    await act(async () => renderer.unmount());
   });
 
   it.each(['canonical', 'legacy'])(

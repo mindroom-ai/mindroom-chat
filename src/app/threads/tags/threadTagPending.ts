@@ -9,7 +9,7 @@ import {
 } from '../../event-store/threads/threadTags';
 import { getStateEvent } from '../../matrix/room';
 
-// A sync that omits the acknowledged event leaves the overlay until expiry.
+// A sync with no proof of the acknowledged removal leaves the overlay until expiry.
 const PENDING_TIMEOUT_MS = 15000;
 
 type TagWriteReceipt = { eventId?: string };
@@ -107,6 +107,14 @@ export const clearPendingThreadTag = (
   emitPendingChange(roomId, threadRootId, local);
 };
 
+const stateConfirmsRemoval = (room: Room, stateKey: string, eventId: string) => {
+  const current = getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey);
+  return (
+    !!current?.getId() &&
+    (current.getId() === eventId || current.getUnsigned().replaces_state === eventId)
+  );
+};
+
 /** The echo may have arrived before the PUT response, even if state_after superseded it. */
 export const acknowledgePendingThreadTagRemoval = (
   room: Room,
@@ -122,14 +130,14 @@ export const acknowledgePendingThreadTagRemoval = (
   const timelines = room.getUnfilteredTimelineSet();
   const holder = timelines.getTimelineForEvent(eventId);
   if (
-    getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey)?.getId() === eventId ||
+    stateConfirmsRemoval(room, stateKey, eventId) ||
     (holder && timelines.isTimelineInLiveChain(holder))
   ) {
     clearPendingThreadTag(room.roomId, threadRootId, tagName, receipt, false);
   }
 };
 
-/** Only the acknowledged removal can settle the overlay, not absence or another write. */
+/** Only the acknowledged removal or its current direct successor confirms it. */
 export const observePendingThreadTagEcho = (room: Room, event: MatrixEvent, live = false) => {
   if (event.getType() !== MINDROOM_THREAD_TAGS_EVENT) return;
   const eventId = event.getId();
@@ -139,9 +147,9 @@ export const observePendingThreadTagEcho = (room: Room, event: MatrixEvent, live
   const { threadRootId, tagName } = parsed;
   const receipt = pendingTags.get(pendingKey(room.roomId, threadRootId))?.get(tagName)?.receipt;
   if (
-    receipt?.eventId === eventId &&
+    receipt?.eventId &&
     stateKey === buildPerTagStateKey(threadRootId, tagName) &&
-    (live || getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey)?.getId() === eventId)
+    (live ? eventId === receipt.eventId : stateConfirmsRemoval(room, stateKey, receipt.eventId))
   ) {
     clearPendingThreadTag(room.roomId, threadRootId, tagName, receipt, false);
   }
