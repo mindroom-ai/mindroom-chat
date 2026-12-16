@@ -119,7 +119,7 @@ it('handles ctrl-wheel in the lower gutter, anchored to the inset stage', () => 
   expect(image.style.transform).toBe('translate(-10px, -40px) scale(1.2)');
 });
 
-it('zooms on a native second mouse click after the first click has already toggled chrome', () => {
+it('zooms on a native second mouse click after the first click has already toggled chrome', async () => {
   vi.useFakeTimers();
   render(<ImageViewer src="blob:a" alt="a.png" requestClose={vi.fn()} />);
   const image = screen.getByRole('img');
@@ -134,11 +134,15 @@ it('zooms on a native second mouse click after the first click has already toggl
 
   expect(controls.getAttribute('aria-pressed')).toBe('true');
   click(1);
-  act(() => vi.advanceTimersByTime(400));
+  await act(async () => {
+    vi.advanceTimersByTime(400);
+  });
   expect(controls.getAttribute('aria-pressed')).toBe('false');
 
   click(2);
-  act(() => vi.advanceTimersByTime(400));
+  await act(async () => {
+    vi.advanceTimersByTime(400);
+  });
   expect(image.style.transform).toContain('scale(2)');
   expect(controls.getAttribute('aria-pressed')).toBe('true');
 });
