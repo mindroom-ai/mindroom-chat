@@ -204,7 +204,7 @@ describe('findHistoryOrigin', () => {
     const history = stack(
       page('a', '/home/search/', '?term=crane'),
       page('b', `/home/${encodeURIComponent(room)}/`),
-      page('c', `/home/${encodeURIComponent(room)}/%24event`, '?focusEvent=1'),
+      page('c', `/room/${encodeURIComponent(room)}/%24event`, '?focusEvent=1'),
       page('d', `/home/${encodeURIComponent(room)}/`, '?threadId=%24root')
     );
     expect(findHistoryOrigin(history, (candidate) => !inRoom(candidate))).toEqual({

@@ -222,17 +222,17 @@ export const previousHistoryOrigin = (
 ): HistoryOrigin | undefined => findHistoryOrigin(current, isElsewhere);
 
 /** The sections that show a room as `/<section>/<room>`. */
-const ROOM_SECTIONS = [HOME_PATH, DIRECT_PATH, ACTIVITY_PATH, THREADS_PATH];
+const ROOM_SECTIONS = [HOME_PATH, DIRECT_PATH, ACTIVITY_PATH, THREADS_PATH, '/room/'];
 
 /**
- * The rooms a page's route names: a room in Home, Direct, Activity or Threads (`/home/<room>`), and
- * a space with a room open in it (`/<space>/<room>`) or one of the space's own pages
+ * The rooms a page's route names: a room in a section (`/home/<room>`), a standalone room link
+ * (`/room/<room>`), or a space with a room open in it (`/<space>/<room>`) or one of the space's own pages
  * (`/<space>/lobby/`). No other route names one, such as a plugin's page about a room
  * (`/p/<plugin>/rooms/<room>`).
  */
 const routeRooms = (pathname: string): string[] => {
   const [section = '', room = ''] = pathname.split('/').slice(1, 3).map(decodeRouteParam);
-  if (ROOM_SECTIONS.includes(`/${section}/`)) return [room];
+  if (ROOM_SECTIONS.includes(`/${section.toLowerCase()}/`)) return [room];
   return isRoomIdOrAliasSegment(section) ? [section, room] : [];
 };
 
