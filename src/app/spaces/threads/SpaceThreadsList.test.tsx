@@ -433,7 +433,10 @@ describe('AllThreadsList in a Space', () => {
     const [copy] = layout.left();
     expect(copy?.hasAttribute('data-motion-fold-copy')).toBe(true);
     expect(copy?.textContent).toContain('Alpha');
-    expect(layout.glided()).toEqual([b.key]);
+    const neighbor = shellOf(ROOM_B, '$shared').querySelector<HTMLElement>('[data-motion-row]');
+    expect(neighbor?.style.transition, `${neighbor?.style.cssText}; ${layout.rects.mock.contexts
+      .flatMap((context, i) => (context === neighbor ? [layout.rects.mock.results[i]?.value.top] : []))
+      .join(', ')}`).toContain('translate');
   });
 
   it('deep-swipes to Resolve and Reopen when editable, and ignores pinned or read-only cards only on activation', async () => {
