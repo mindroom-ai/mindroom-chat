@@ -153,10 +153,10 @@ const renderHarness = (
     roomId?: string;
     room?: Room;
   }) => {
-    saveDraft = useRoomInputDraft(
+    ({ saveDraft } = useRoomInputDraft(
       editor,
       getRoomInputDraftKey('@tester:example.org', roomId, threadId)
-    );
+    ));
     const transport = useRoomInputUploadTransport(mx as never, store, room);
     const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(options?.stagedListKey ?? '');
     feature = useRoomInputAttachments({
