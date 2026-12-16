@@ -11,7 +11,7 @@ import {
 import { fixNotificationCountOnDecryption } from 'matrix-js-sdk/lib/client';
 import { compareEventOrdering } from 'matrix-js-sdk/lib/models/compare-event-ordering';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
   keepUnthreadedReceiptEvents,
@@ -198,7 +198,7 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
     const room = new Room('!room:example.org', mx, mx.getSafeUserId());
     const changed = vi.fn();
     room.on(RoomEvent.KnownEventsChanged, changed);
-    keepUnthreadedReceiptEvents(room.client);
+    onTestFinished(keepUnthreadedReceiptEvents(room.client));
     room.client.emit(
       RoomEvent.Receipt,
       new MatrixEvent({

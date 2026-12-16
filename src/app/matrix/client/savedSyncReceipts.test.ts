@@ -25,7 +25,7 @@ import {
   readSavedReceiptEventTs,
   SAVED_RECEIPT_EVENT_TS_KEY,
 } from './savedSyncReceipts';
-import { keepSyncedEdits } from './syncedEdits';
+import { getSyncedEdit, keepSyncedEdits } from './syncedEdits';
 
 const ROOM_ID = '!saved-receipts:example.org';
 const READER = '@reader:example.org';
@@ -441,6 +441,13 @@ describe('keepEveryReceiptInSavedSync', () => {
           'io.mindroom.stream_status': 'completed',
         };
         room.client.emit(ClientEvent.Event, target);
+        const correction = edit('$cached-later-edit', 2450);
+        correction.event.content!['m.relates_to'] = {
+          rel_type: 'm.replace',
+          event_id: '$cached-parent',
+        };
+        room.client.emit(ClientEvent.Event, correction);
+        expect(getSyncedEdit('$cached-parent')).toBe(correction);
         expect(exactThreadReceiptState(room, READER, rootId).readUpToTs).toBeUndefined();
       } else {
         parent.event.unsigned = { 'm.relations': { 'm.replace': target.event } };

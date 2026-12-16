@@ -10,7 +10,7 @@ import {
   SyncState,
   ThreadEvent,
 } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import {
   clearRoomCachedContent,
   deleteCacheStoreDb,
@@ -426,7 +426,7 @@ it('prunes guarded agent content and bundled edits before a server tombstone rea
 it('invalidates an asked-for receipt target when a catalog gains or loses it with no mounted reader', async () => {
   const { room } = makeRoom();
   const sessionId = 'known-root-receipt';
-  keepUnthreadedReceiptEvents(room.client);
+  onTestFinished(keepUnthreadedReceiptEvents(room.client));
   room.client.emit(
     RoomEvent.Receipt,
     new MatrixEvent({
