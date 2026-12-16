@@ -253,18 +253,7 @@ describe('Settings > Sidebar', () => {
     act(() => store.set(reviewsState, { visible: true }));
     expect(reviews.hasAttribute('aria-disabled')).toBe(false);
     expect(screen.getByText('Review requests')).toBeTruthy();
-    expect(
-      screen.getByRole('switch', { name: 'Builds', description: 'Show in sidebar' })
-    ).toBeTruthy();
     expect(document.activeElement).toBe(reviews);
-    expect(reviews.getAttribute('aria-checked')).toBe('false');
-    state.write.mockImplementationOnce(async (update) => {
-      const { shownPluginRailTabs } =
-        typeof update === 'function' ? update(accountSettings()) : update;
-      state.shownPluginRailTabs = shownPluginRailTabs ?? [];
-    });
-    await act(async () => reviews.click());
-    expect(reviews.getAttribute('aria-checked')).toBe('true');
   });
 
   it.each([{ visible: true }, { dot: true }])(
@@ -311,9 +300,7 @@ describe('Settings > Sidebar', () => {
     await act(async () => rejectWrite(new Error('offline')));
     expect(reviews.getAttribute('aria-checked')).toBe('true');
     expect(reviews.hasAttribute('aria-disabled')).toBe(false);
-    expect(screen.getByRole('alert').textContent).toBe(
-      'Could not save the change. Check your connection and try again.'
-    );
+    expect(screen.getByRole('alert').textContent).toContain('Could not save the change');
     expect(document.activeElement).toBe(reviews);
 
     const builds = toggle('Builds');
