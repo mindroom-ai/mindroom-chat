@@ -59,14 +59,7 @@ export function useClientSyncReadiness(mx: MatrixClient | undefined): ClientSync
   return useClientSyncReading(mx, readReadiness);
 }
 
-/** Read readiness again when performing an action that depends on current state. */
-export const getClientSyncReadiness = (mx: MatrixClient): ClientSyncReadiness =>
-  readReadiness(readClient(mx));
-
-function useClientSyncReading<T>(
-  mx: MatrixClient | undefined,
-  select: (reading: SyncReading) => T
-) {
+function useClientSyncReading<T>(mx: MatrixClient | undefined, select: (reading: SyncReading) => T) {
   // The newest sync event of the subscribed client, which outranks the client's getters. It ends
   // with its subscription, so a client subscribed again is read afresh.
   const lastEventRef = useRef<{ client: MatrixClient; reading: SyncReading }>(undefined);
