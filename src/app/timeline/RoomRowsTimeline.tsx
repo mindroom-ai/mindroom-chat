@@ -673,7 +673,7 @@ export function RoomRowsTimeline({
       compactLayout: env.compactLayout,
       chronologicalRoom,
       showThreadRepliesInRoom,
-      hasRoomLeadingTile: hasRoomLeadingTile,
+      hasRoomLeadingTile,
       roomWindowRows,
       windowStart: activeTimelineRange.start,
       roomRowsRef,

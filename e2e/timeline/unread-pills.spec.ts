@@ -21,8 +21,10 @@ import {
 
 // The centered unread actions stay on screen and leave rows in place when dismissed, including
 // in RTL and while older history is held. On a phone, the pills also fit every app language.
+// Set UNREAD_PILLS_SHOTS=<directory> to capture the disposable fixtures.
 const PASSWORD = 'unread-pills-spec-password';
 const RUN = Date.now().toString(36);
+const SHOTS = process.env.UNREAD_PILLS_SHOTS;
 const READ = 30;
 const UNREAD = 30;
 /** Read messages that start a thread of `REPLIES` replies. */
@@ -216,9 +218,15 @@ const checkStart = async (page: Page, where: string, labels: Labels) => {
     expect(intersects(first!.pill, second!.pill), `pills do not overlap (${at})`).toBe(false);
     const left = Math.min(first!.pill.left, second!.pill.left);
     const right = Math.max(first!.pill.right, second!.pill.right);
-    expect(Math.abs(left + right - area.left - area.right), `centered (${at})`).toBeLessThanOrEqual(2);
+    expect(Math.abs(left + right - area.left - area.right), `centered (${at})`).toBeLessThanOrEqual(
+      2
+    );
     expect(left, `stays inside the room (${at})`).toBeGreaterThanOrEqual(area.left);
     expect(right, `stays inside the room (${at})`).toBeLessThanOrEqual(area.right);
+    if (SHOTS) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.screenshot({ path: `${SHOTS}/${where.replace(/, /g, '-')}-${scheme}.png` });
+    }
   }
 };
 
@@ -236,6 +244,7 @@ const checkMarkAsRead = async (page: Page, where: string, labels: Labels) => {
       .soft(Math.abs((after[id] ?? 0) - (before[id] ?? 0)), `row ${id} keeps its place (${where})`)
       .toBeLessThanOrEqual(0.5);
   });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${where.replace(/, /g, '-')}-read.png` });
 };
 
 const run = async (browser: Browser, engine: string, baseURL: string | undefined) => {
@@ -417,7 +426,9 @@ test('the unread pills are centered and dismiss without shifting rows (Chromium)
   await run(browser, 'chromium', baseURL);
 });
 
-test('the unread pills are centered and dismiss without shifting rows (WebKit)', async ({ baseURL }) => {
+test('the unread pills are centered and dismiss without shifting rows (WebKit)', async ({
+  baseURL,
+}) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
   test.setTimeout(480_000);
   const browser = await launchWebKit();
@@ -525,6 +536,10 @@ const checkEveryLanguage = async (
       const [first, second] = m.pills;
       if (first && second && intersects(first.pill, second.pill)) {
         problems.push(`${code}: the pills overlap`);
+      }
+      if (SHOTS && ['de', 'ru', 'bn'].includes(code)) {
+        // eslint-disable-next-line no-await-in-loop
+        await page.screenshot({ path: `${SHOTS}/${engine}-phone-${code}-pills.png` });
       }
     }
     expect(problems).toEqual([]);
