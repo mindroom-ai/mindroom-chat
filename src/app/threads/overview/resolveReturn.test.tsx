@@ -279,6 +279,22 @@ it.each([
   expect(page.container.querySelector(PLAYING) !== null).toBe(later);
 });
 
+it('keeps a visible neighbor under the pointer when pressing it focuses the card', () => {
+  vi.useFakeTimers();
+  const page = startReturn({ delayed: true });
+  resolveAndBack(page);
+  const neighbor = page.container.querySelector<HTMLElement>('[data-thread-root-id="$b"]')!;
+  const row = neighbor.closest<HTMLElement>('[data-motion-row]')!;
+  expect(row.style.translate).toBe('0px 100px');
+  fireEvent.mouseDown(neighbor);
+  act(() => neighbor.focus()); // Chromium focuses on mouse-down, before dispatching the click.
+  expect(document.activeElement).toBe(neighbor);
+  expect(row.style.translate).toBe('0px 100px');
+  fireEvent.mouseUp(neighbor);
+  fireEvent.click(neighbor);
+  expect(page.getByRole('button', { name: 'Back' })).toBeTruthy();
+});
+
 it('releases the held frame when the room keyboard shortcut focuses expanded Done', () => {
   state.done = ['$c'];
   const page = startReturn({ layout: 'group' });

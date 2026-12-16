@@ -70,20 +70,22 @@ export function useResolveReturn(
     const returningFocus =
       arrived && !paused && overviewCardReturnAt(frame.room.client, location)?.id === frame.id;
     let presentation: ReturnType<typeof frame.show>;
-    let played = false;
+    const detachRefresh = () => {
+      frame.refresh = refreshRef.current = undefined;
+    };
     const stop = () => {
+      detachRefresh();
       presentation?.finish();
       if (resolveReturnFrame() === frame) rememberResolveReturn(undefined);
     };
     const refresh = () => {
-      if (document.visibilityState === 'hidden' || (!played && resolveReturnFrame() !== frame))
-        return stop();
+      if (document.visibilityState === 'hidden' || resolveReturnFrame() !== frame) return stop();
       if (!write.stillResolved()) {
         if (presentation || write.written) stop();
         return;
       }
       const list = host.current;
-      if (played || !list) return;
+      if (!list) return;
       const left = departure.current(frame.id);
       if (left === false) return stop();
       if (left === undefined) return;
@@ -91,7 +93,7 @@ export function useResolveReturn(
       presentation ??= frame.show(list, stop, returningFocus, pendingWrite);
       if (presentation === null && arrived && !paused) return stop();
       if (presentation && arrived && !paused && write.written) {
-        played = true;
+        detachRefresh();
         rememberResolveReturn(undefined);
         presentation.play();
       }
@@ -100,14 +102,14 @@ export function useResolveReturn(
     const unwatchScroll = view && watchScrollMovement(view, stop);
     frame.refresh = refreshRef.current = refresh;
     const unsubscribe = subscribePendingThreadTags((changedRoom, rootId) => {
-      if (changedRoom === frame.room && rootId === frame.root) refresh();
+      if (changedRoom === frame.room && rootId === frame.root) refreshRef.current?.();
     });
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') stop();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      frame.refresh = refreshRef.current = undefined;
+      detachRefresh();
       unsubscribe();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       unwatchScroll?.();

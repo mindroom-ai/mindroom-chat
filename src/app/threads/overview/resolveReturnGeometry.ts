@@ -185,17 +185,27 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     let timer = pendingWrite ? window.setTimeout(stop, LONGEST_PLAY_MS) : undefined;
     let raf = 0;
     let finished = false;
+    const revealOnFocus = ({ target }: FocusEvent) => {
+      // A visible neighbor may receive focus on pointer-down; keep its hit target in place.
+      if (
+        target instanceof Element &&
+        [target.closest(`[${ROW}]`), target.closest(`[${COLUMN}]`)].some(
+          (element) => element && Number.parseFloat(getComputedStyle(element).opacity) < 1
+        )
+      )
+        stop();
+    };
     const finish = () => {
       if (finished) return;
       finished = true;
-      next.removeEventListener('focusin', stop);
+      next.removeEventListener('focusin', revealOnFocus);
       window.clearTimeout(timer);
       window.cancelAnimationFrame(measureFrame);
       window.cancelAnimationFrame(raf);
       copy.remove();
       parts.forEach((part) => part.finish());
     };
-    next.addEventListener('focusin', stop);
+    next.addEventListener('focusin', revealOnFocus);
     return {
       finish,
       play: () => {

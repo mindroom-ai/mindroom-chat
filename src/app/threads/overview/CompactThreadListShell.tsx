@@ -347,11 +347,14 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     passive,
     (id) => {
       if (pins.has(id)) return false;
-      // Both overview owners keep records before applying Time and status filters.
-      if (!props.getRecord(id)?.status.isResolved) return undefined;
+      const record = props.getRecord(id);
+      const absent = !itemIds.includes(id);
+      // Needs you elsewhere filters rows before building the record map. The caller already
+      // checks the effective receipt; a missing row only counts once this projection is settled.
+      if (!record) return props.countsSettled && absent ? true : undefined;
+      if (!record.status.isResolved) return undefined;
       return (
-        !itemIds.includes(id) ||
-        !!heldSections?.find((section) => section.id === 'done')?.rootIds.includes(id)
+        absent || !!heldSections?.find((section) => section.id === 'done')?.rootIds.includes(id)
       );
     }
   );
