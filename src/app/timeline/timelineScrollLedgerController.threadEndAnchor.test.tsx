@@ -1127,6 +1127,20 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBeGreaterThan(0);
   });
 
+  it.each([{ button: 2 }, { button: 0, ctrlKey: true }])(
+    'continues opening after a native context press with no pointerup (%j)',
+    async (press) => {
+      const { scrollElement, render } = await mountThread(undefined, true, 'visible', 'link');
+      const link = within(scrollElement).getByRole('link');
+      fireEvent.pointerDown(link, { ...press, pointerType: 'mouse', pointerId: 1 });
+      fireEvent.contextMenu(link, press);
+      // The browser handles a link's context menu without delivering a pointerup to the page.
+      render(['$root', ...PAGE_ONE, '$latest']);
+      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+      expect(scrollElement.scrollTop).toBeGreaterThan(0);
+    }
+  );
+
   it('does not pull back after a native scrollbar drag on the viewport', async () => {
     const { scrollElement, initialKeys, render, writes, scrollTo } = await mountThread();
     scrollElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));

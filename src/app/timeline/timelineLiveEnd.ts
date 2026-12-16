@@ -863,13 +863,21 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         const editable = isThread && isTextEditor(target);
         const threadIsOpening = isThread && isOpening();
         const press = event.type === 'pointerdown' || event.type === 'touchstart';
-        const touch =
-          event.type === 'touchstart' || (event as PointerEvent).pointerType === 'touch';
+        const pointer = event as PointerEvent;
+        const touch = event.type === 'touchstart' || pointer.pointerType === 'touch';
+        // A native menu may swallow pointerup; a custom row menu claims its row when it opens.
+        if (
+          threadIsOpening &&
+          event.type === 'pointerdown' &&
+          (!pointer.pointerType || pointer.pointerType === 'mouse') &&
+          (pointer.button === 2 || (pointer.button === 0 && pointer.ctrlKey))
+        )
+          return;
         // Touch on a neutral control can still hold the native scroller until release.
         if (press && threadIsOpening && (touch || !(header || editable))) {
           if (!contact || contact.ending || !bottomFollow.isContactHeld()) {
             contact = {
-              pointerId: (event as PointerEvent).pointerId,
+              pointerId: pointer.pointerId,
               touch,
             };
             bottomFollow.pauseForContact(contact);
