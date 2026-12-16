@@ -264,7 +264,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const readerScrolledRef = useViewScopedFlag(visit);
       const [, forceRender] = useReducer((v: number) => v + 1, 0);
       useLayoutEffect(() => {
-        bottomFollow.commitThreadVisit(visit, true);
+        bottomFollow.commitThreadVisit(visit, 'latest');
       }, [visit]);
 
       const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;

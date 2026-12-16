@@ -1430,7 +1430,7 @@ describe('thread opening placement', () => {
       removeEventListener: () => undefined,
     });
     const bottomFollow = createBottomFollowOwner();
-    bottomFollow.commitThreadVisit('$thread-1', true);
+    bottomFollow.commitThreadVisit('$thread-1', 'latest');
     let correction = 0;
     let listHeightHeld = false;
     let pendingShrink = 0;

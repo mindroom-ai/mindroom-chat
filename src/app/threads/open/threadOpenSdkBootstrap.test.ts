@@ -23,7 +23,7 @@ const makeOptions = (
   persistThreadEventCache: vi.fn(),
   setSupplementalThreadEvents: vi.fn(),
   onBootstrap: vi.fn(),
-  shouldScrollToLatestOnOpen: true,
+  loadLatestHistory: true,
   ...overrides,
 });
 
@@ -284,7 +284,7 @@ describe('runThreadOpenSdkBootstrap', () => {
           persistThreadEventCache,
           setSupplementalThreadEvents,
           onBootstrap,
-          shouldScrollToLatestOnOpen: false,
+          loadLatestHistory: false,
         })
       );
       await flushAsyncWork();

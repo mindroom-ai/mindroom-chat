@@ -133,7 +133,7 @@ const openThread = async (mx: MatrixClient, room: Room) => {
     room,
     setSupplementalThreadEvents: vi.fn(),
     onBootstrap: vi.fn(),
-    shouldScrollToLatestOnOpen: true,
+    loadLatestHistory: true,
     threadId: rootId,
   });
   await refreshLatestThreadSlice(

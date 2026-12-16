@@ -645,7 +645,7 @@ export const useTimelineScrollLedgerController = ({
   let historyPlan: ReturnType<typeof planThreadHistoryAnchor>;
   const openingThread =
     threadOpeningVisit !== undefined &&
-    bottomFollow?.isOpeningThread(threadOpeningVisit, opensAtLatest);
+    bottomFollow?.isOpeningThread(threadOpeningVisit, opensAtLatest ? 'latest' : 'none');
   let readerIndex: number | undefined;
   if (
     threadId &&

@@ -672,7 +672,7 @@ describe('useRoomLiveRenderController, room view', () => {
 describe('useRoomLiveRenderController, thread open', () => {
   it('paints live arrivals at the edge without following until the row layer closes', () => {
     const owner = createBottomFollowOwner();
-    owner.commitThreadVisit(THREAD_ID, true);
+    owner.commitThreadVisit(THREAD_ID, 'latest');
     const release = owner.beginRowInteraction(THREAD_ID);
     const view = renderController({ bottomFollow: owner, threadId: THREAD_ID });
     view.arriveOn(threadReply('$while-menu-open'), 'thread');

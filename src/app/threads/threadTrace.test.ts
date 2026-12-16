@@ -90,7 +90,7 @@ describe('anonymous thread diagnostics', () => {
         debugTraceId: ids[open - 1],
         room: room as never,
         threadId: '$private',
-        shouldScrollToLatestOnOpen: true,
+        loadLatestHistory: true,
         isCurrentThreadOpen: () => current === open,
         hydrateThreadFromCache: async () => {
           throw new Error('private cache failure');
@@ -144,7 +144,7 @@ describe('anonymous thread diagnostics', () => {
             debugTraceId: ids[open - 1],
             room,
             threadId: '$private-root',
-            shouldScrollToLatestOnOpen: true,
+            loadLatestHistory: true,
             isCurrentThreadOpen: () => current === open,
             hydrateThreadFromCache: async () => undefined,
             scheduleReconcile: (args) =>

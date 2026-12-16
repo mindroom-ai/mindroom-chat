@@ -55,7 +55,7 @@ type RunThreadOpenSdkBootstrapOptions = {
   room: Room;
   setSupplementalThreadEvents: (threadId: string, events: MatrixEvent[]) => void;
   onBootstrap: (observation: ThreadBootstrapObservation) => void;
-  shouldScrollToLatestOnOpen: boolean;
+  loadLatestHistory: boolean;
   threadId: string;
 };
 
@@ -73,7 +73,7 @@ export const runThreadOpenSdkBootstrap = async ({
   room,
   setSupplementalThreadEvents,
   onBootstrap,
-  shouldScrollToLatestOnOpen,
+  loadLatestHistory,
   threadId,
 }: RunThreadOpenSdkBootstrapOptions): Promise<boolean> => {
   logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-start');
@@ -212,7 +212,7 @@ export const runThreadOpenSdkBootstrap = async ({
   const firstPageRequested =
     !knownEmptyRoot() &&
     (linked.every((timeline) => timeline.getEvents().length === 0) ||
-      (shouldScrollToLatestOnOpen &&
+      (loadLatestHistory &&
         !first?.getPaginationToken(Direction.Backward) &&
         !live.getPaginationToken(Direction.Forward) &&
         !firstPageLoaded &&

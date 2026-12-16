@@ -6,11 +6,33 @@ import {
 } from './bottomFollowOwner';
 
 describe('bottom follow requests', () => {
+  it.each(['target', 'restore'] as const)('does not upgrade a %s visit to Latest', (place) => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit('a', place);
+    owner.commitThreadVisit('a', 'latest');
+    expect(owner.threadDestination('a')).toBe(place);
+    expect(owner.isOpeningThreadAtLatest('a', 'latest')).toBe(false);
+    expect(owner.isOpeningThreadAtLatest('b', 'latest')).toBe(true);
+  });
+
+  it('revokes placement without changing the visit destination or restarting it', () => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit('a', 'latest');
+    expect(owner.isOpeningThreadAtLatest('a')).toBe(true);
+    owner.disarm();
+    owner.commitThreadVisit('a', 'latest');
+    expect(owner.threadDestination('a')).toBe('latest');
+    expect(owner.isOpeningThread('a')).toBe(false);
+    expect(owner.isOpeningThreadAtLatest('a')).toBe(false);
+    owner.commitThreadVisit('b', 'latest');
+    expect(owner.isOpeningThreadAtLatest('b')).toBe(true);
+  });
+
   it.each([undefined, 'own-send'] as const)(
     'lets %s supersede row layers without a stale release',
     (kind) => {
       const owner = createBottomFollowOwner();
-      owner.commitThreadVisit('a', true);
+      owner.commitThreadVisit('a', 'latest');
       const old = owner.beginRowInteraction('a');
       expect(owner.canAutoWrite()).toBe(false);
       owner.arm(kind);
@@ -19,7 +41,7 @@ describe('bottom follow requests', () => {
       const next = owner.beginRowInteraction('a');
       old?.();
       expect(owner.canAutoWrite()).toBe(false);
-      owner.commitThreadVisit('b', true);
+      owner.commitThreadVisit('b', 'latest');
       expect(owner.canAutoWrite()).toBe(true);
       const current = owner.beginRowInteraction('b');
       expect(owner.beginRowInteraction('a')).toBeUndefined();

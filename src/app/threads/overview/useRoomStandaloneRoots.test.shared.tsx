@@ -125,7 +125,7 @@ export const openThread = (room: Room, mx: MatrixClient, threadId: string, onBoo
     isMounted: () => true,
     persistThreadEventCache: vi.fn(),
     setSupplementalThreadEvents: vi.fn(),
-    shouldScrollToLatestOnOpen: false,
+    loadLatestHistory: false,
   });
 
 export const createOffline = (mx: MatrixClient, commit: ReturnType<typeof setup>['commit']) =>

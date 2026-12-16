@@ -181,7 +181,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => restore && { ...restore, finish: finishReadingPlace },
     [finishReadingPlace, restore]
   );
-  const visitOpensAtLatest = !eventId && !restore && !isLocalEchoEventId(threadId);
+  const initialDestination = eventId
+    ? 'target'
+    : restore
+      ? 'restore'
+      : isLocalEchoEventId(threadId)
+        ? 'none'
+        : 'latest';
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
@@ -310,11 +316,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const visit = JSON.stringify([route.roomId, route.threadId, route.eventId, forkAt]);
   // Completing a restored place does not open the same visit at the bottom. Fork previews
   // can place their last row, but do not seed the parent viewport at the end.
-  const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
+  const openingAtLatest = bottomFollow.isOpeningThreadAtLatest(visit, initialDestination);
   const opensAtLatest = openingAtLatest && !forkAt;
   useLayoutEffect(() => {
-    bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);
-  }, [bottomFollow, visit, visitOpensAtLatest]);
+    bottomFollow.commitThreadVisit(visit, initialDestination);
+  }, [bottomFollow, visit, initialDestination]);
   const renderPort = useMemo<ThreadRenderPort>(
     () => ({
       reset: (id) => {
@@ -1205,7 +1211,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadUserScrolled,
     timelineAtLiveEnd,
   });
-  const readerTookOver = useCallback(
+  const openingInactive = useCallback(
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
@@ -1215,7 +1221,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
-    readerTookOver,
+    readerTookOver: openingInactive,
     readerScrolled: threadUserScrolled,
     scrollOffset: virtualizer.scrollOffset,
     contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
@@ -1415,8 +1421,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     paginatingBack: loadingOlderHistory,
     showLoadOlder: showThreadLoadOlder && !hideOpeningThreadRows && !find.open,
     hasUserScrollIntent: threadUserScrolled,
-    readerTookOver,
-    allowShortWheel: visitOpensAtLatest && !forkAt && session.snapshot.open.settled,
+    readerTookOver: openingInactive,
+    allowShortWheel: initialDestination === 'latest' && !forkAt && session.snapshot.open.settled,
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });

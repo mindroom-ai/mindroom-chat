@@ -145,7 +145,7 @@ const open = (mx: MatrixClient, room: Room) =>
     persistThreadEventCache: vi.fn(),
     setSupplementalThreadEvents: vi.fn(),
     onBootstrap: vi.fn(),
-    shouldScrollToLatestOnOpen: true,
+    loadLatestHistory: true,
   });
 
 /** /sync brings events: each one a new object, as a sync response maps it. */

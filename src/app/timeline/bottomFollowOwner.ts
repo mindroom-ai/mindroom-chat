@@ -21,6 +21,7 @@ export const requestBottomPin = (
 };
 
 type Geometry = Parameters<typeof isAtLatestEdge>[0];
+export type ThreadOpeningDestination = 'latest' | 'target' | 'restore' | 'none';
 
 /** Explicit intent may cross a gap; otherwise only the actual latest edge follows. */
 export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
@@ -28,6 +29,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let canceledThrough = -1;
   let revision = 0;
   let threadVisit: string | undefined;
+  let destination: ThreadOpeningDestination = 'none';
   let opening = false;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
@@ -39,18 +41,25 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     canceledThrough = readCount();
     revision += 1;
   };
+  const threadDestination = (visit: string, nextVisit: ThreadOpeningDestination = 'none') =>
+    threadVisit === visit ? destination : nextVisit;
+  // Only the render planning the next visit can use the route's initial destination.
+  const isOpeningThread = (visit: string, nextVisit: ThreadOpeningDestination = 'none') =>
+    threadVisit === visit ? opening : nextVisit === 'latest';
   return {
-    commitThreadVisit: (visit: string, opensAtLatest: boolean) => {
+    commitThreadVisit: (visit: string, initialDestination: ThreadOpeningDestination) => {
       if (threadVisit === visit) return;
       threadVisit = visit;
       cancelPins();
-      opening = opensAtLatest;
+      destination = initialDestination;
+      opening = destination === 'latest';
       contact = undefined;
       rowLayers.clear();
     },
-    // Only the render planning the next visit can use the route's initial destination.
-    isOpeningThread: (visit: string, nextVisitOpensAtLatest = false) =>
-      threadVisit === visit ? opening : nextVisitOpensAtLatest,
+    isOpeningThread,
+    isOpeningThreadAtLatest: (visit: string, nextVisit: ThreadOpeningDestination = 'none') =>
+      isOpeningThread(visit, nextVisit) && threadDestination(visit, nextVisit) === 'latest',
+    threadDestination,
     pauseForContact: (token: object) => {
       intent = undefined;
       canceledThrough = readCount();

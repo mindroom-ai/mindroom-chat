@@ -400,7 +400,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     (element: HTMLElement) => {
       const cur = latestRef.current;
       const opening = cur.threadOpening;
-      if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
+      if (!opening || !bottomFollow.isOpeningThreadAtLatest(opening.visit)) return;
       if (isDisclosureRevealActive(element)) {
         bottomFollow.disarm();
         return;
@@ -1029,7 +1029,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       opening?.hasRows &&
       cur.scrollToBottomRef &&
       cur.atLiveEndRef?.current &&
-      !bottomFollow.isOpeningThread(opening.visit, true) &&
+      !bottomFollow.isOpeningThread(opening.visit, 'latest') &&
       bottomFollow.isFollowing(area) &&
       threadWriteSafe(area) &&
       !cur.hasThreadReaderChoice?.()

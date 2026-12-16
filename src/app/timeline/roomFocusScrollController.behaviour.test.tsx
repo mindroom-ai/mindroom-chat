@@ -1034,7 +1034,7 @@ describe('bottom-pin requests', () => {
     });
     area.scrollTo = scrollTo;
     const options = { scrollElement: area, bottomFollow: createBottomFollowOwner() };
-    options.bottomFollow.commitThreadVisit('$thread', true);
+    options.bottomFollow.commitThreadVisit('$thread', 'latest');
     const renderer = render(<OpeningHarness options={options} />);
     return { area, options, renderer, scrollTo };
   };

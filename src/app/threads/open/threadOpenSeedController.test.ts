@@ -35,7 +35,7 @@ describe('createThreadOpenSeedSession', () => {
       room: room as never,
       roomTimelineSet: room.getUnfilteredTimelineSet() as never,
       setSupplementalThreadEvents: supplemental,
-      shouldScrollToLatestOnOpen: false,
+      loadLatestHistory: false,
     });
 
     expect(findRoot).toHaveBeenCalledTimes(1);
@@ -65,7 +65,7 @@ describe('createThreadOpenSeedSession', () => {
       room: room as never,
       roomTimelineSet: room.getUnfilteredTimelineSet() as never,
       setSupplementalThreadEvents: apply,
-      shouldScrollToLatestOnOpen: true,
+      loadLatestHistory: true,
     });
     saveThreadOpenSeedSnapshot(room as never, '$root', (longer ? [cached, late] : [late]) as never);
 
@@ -95,7 +95,7 @@ describe('createThreadOpenSeedSession', () => {
         room: room as never,
         roomTimelineSet: room.getUnfilteredTimelineSet() as never,
         setSupplementalThreadEvents: vi.fn(),
-        shouldScrollToLatestOnOpen: true,
+        loadLatestHistory: true,
       });
 
     expect(open().hasGap()).toBe(true);
