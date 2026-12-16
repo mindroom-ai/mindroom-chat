@@ -346,6 +346,61 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     act(() => renderer.unmount());
   });
 
+  it('follows a cached own send through the next Natural Threads layout commit', async () => {
+    const room = makeRoom({
+      liveEvents: [
+        makeEvent('$read', { ts: 1 }),
+        makeEvent('$unread', { ts: 2, sender: '@other:example.org' }),
+      ],
+    });
+    room.getEventReadUpTo = () => '$read';
+    type CachePage = Awaited<ReturnType<typeof loadLatestCachedRoomEventsMock>>;
+    let resolvePage!: (page: CachePage) => void;
+    loadLatestCachedRoomEventsMock.mockReturnValue(
+      new Promise<CachePage>((resolve) => {
+        resolvePage = resolve;
+      })
+    );
+    const { renderer, scroll, ControlledRoomTimeline } = await setup('threaded', {}, room);
+    const { scrollToIndexMock } = roomTimelineVirtualizerState;
+    // The initial unread placement is clamped to the end of the short tail.
+    const { el } = scroll;
+    const draw = () =>
+      act(() => renderer.update(React.createElement(ControlledRoomTimeline, { room })));
+    scrollToIndexMock.mockImplementation((_index, opts: { align: string }) => {
+      if (opts.align === 'end') el.scrollTop = el.scrollHeight - el.clientHeight;
+    });
+    try {
+      expect(hasAlignPin('start')).toBe(true);
+      expect(hasAlignPin('end')).toBe(false);
+      await act(async () => {
+        resolvePage({
+          events: [makeCachedRoomEvent('$unread', 2), makeCachedRoomEvent('$own-send', 3)],
+          hasMoreBefore: false,
+          beforeToken: null,
+        });
+        await flushAsyncWork();
+      });
+      expect(getRenderedEventIds(renderer)).toEqual(['$read', '$unread', '$own-send']);
+      expect(hasAlignPin('end')).toBe(true);
+      expect(el.scrollTop).toBe(1400);
+
+      // The rebuilt list has a second layout pass after the first pin hit the old scroll limit.
+      el.scrollHeight += 292;
+      draw();
+      expect(el.scrollTop).toBe(1692);
+
+      scroll.fire('wheel');
+      el.scrollTop -= 100;
+      el.scrollHeight += 150;
+      draw();
+      expect(el.scrollTop).toBe(1592);
+    } finally {
+      scrollToIndexMock.mockReset();
+      act(() => renderer.unmount());
+    }
+  });
+
   it('pins a direct unread open when both the marker and its unread rows are filtered out', async () => {
     const room = makeRoom({
       liveEvents: [
