@@ -66,7 +66,10 @@ const buildThread = (rootId: string, replyPrefix: string, replyCount: number) =>
     roomId: rootEvent.getRoomId(),
     rootEvent,
     events: initialEvents,
-    getReadReceiptForUserId: () => ({ eventId: initialEvents.at(-1)!.getId() }),
+    getReadReceiptForUserId: () => ({
+      eventId: initialEvents.at(-1)!.getId(),
+      data: { thread_id: rootId },
+    }),
     getUnfilteredTimelineSet: () => timelineSet,
   };
   return { rootEvent, initialEvents, prependedEvents, model };
@@ -238,7 +241,9 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         );
         await flushAsyncWork(10);
       });
-      await act(() => vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+      });
       expect(scrollToBottomMock).toHaveBeenCalled();
 
       scrollToBottomMock.mockClear();
@@ -276,7 +281,9 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         renderer!.update(React.createElement(ControlledRoomTimeline, { room, threadId: threadA }));
         await flushAsyncWork(5);
       });
-      await act(() => vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+      });
       expect(scrollToBottomMock).toHaveBeenCalled();
     } finally {
       act(() => {

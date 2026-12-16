@@ -169,10 +169,9 @@ const recordFrames = (key: string) => {
     )
       return null;
     const rect = scroller.getBoundingClientRect();
-    const banner = scroller.querySelector('[data-thread-header-banner]')?.getBoundingClientRect();
-    const top = Math.max(rect.top, banner?.bottom ?? rect.top);
-    const composer = document.querySelector('[contenteditable="true"]')?.getBoundingClientRect();
-    const bottom = Math.min(rect.bottom, composer?.top ?? rect.bottom);
+    const padding = getComputedStyle(scroller);
+    const top = rect.top + (Number.parseFloat(padding.scrollPaddingTop) || 0);
+    const bottom = rect.bottom - (Number.parseFloat(padding.scrollPaddingBottom) || 0);
     const row = (id: string) => inner.querySelector(`[data-message-id="${id}"]`);
     const first = row(ids.firstId)?.getBoundingClientRect();
     const newest = row(
@@ -297,11 +296,14 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
 
   const { promise: sidecar, resolve: releaseSidecar } = deferred<void>();
   let sidecarRequested = false;
-  await page.route((requestUrl) => requestUrl.pathname.endsWith(`/download/${url.slice(6)}`), async (route) => {
-    sidecarRequested = true;
-    await sidecar;
-    await route.continue();
-  });
+  await page.route(
+    (requestUrl) => requestUrl.pathname.endsWith(`/download/${url.slice(6)}`),
+    async (route) => {
+      sidecarRequested = true;
+      await sidecar;
+      await route.continue();
+    }
+  );
   await page.addInitScript(recordFrames, TARGETS_KEY);
   await page.addInitScript((themeId) => {
     localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
@@ -366,7 +368,9 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     return data;
   };
   const checkStart = async (label: string) => {
-    await expect.poll(async () => (await readFrames(page)).some((f) => f.wholeAnswerLoaded)).toBe(true);
+    await expect
+      .poll(async () => (await readFrames(page)).some((f) => f.wholeAnswerLoaded))
+      .toBe(true);
     const data = await frames(label);
     const whole = data.filter((frame) => frame.wholeAnswerLoaded);
     expect(whole[0]).toMatchObject({ firstShown: true, newestShown: false });
@@ -415,6 +419,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       await expect.poll(() => sidecarRequested).toBe(true);
       const answerRow = page.locator(`[data-message-id="${answer}"]`);
       await expect(answerRow).toContainText(firstParagraph);
+      await expect(answerRow).toBeVisible();
       expect(forThread(tall)).toEqual([]);
     } finally {
       releaseSidecar();

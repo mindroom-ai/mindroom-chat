@@ -898,10 +898,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             viewerId,
             events: ownThreadEvents,
             complete:
-              serverSyncApplied &&
-              history.backwardBoundaryConfirmed &&
-              timelineAtLiveEnd &&
-              !open.firstPaintHeld,
+              history.backwardBoundaryConfirmed && timelineAtLiveEnd && !open.firstPaintHeld,
             tailComplete: timelineAtLiveEnd && !open.firstPaintHeld,
             visibleRow: (id, event) => {
               const anchor = attachmentSends.anchorByTail.get(id);
