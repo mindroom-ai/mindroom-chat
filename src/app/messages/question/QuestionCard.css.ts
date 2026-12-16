@@ -14,7 +14,7 @@ export const Card = style({
   boxSizing: 'border-box',
   width: 'fit-content',
   minWidth: 0,
-  maxWidth: `min(100%, ${toRem(440)})`,
+  maxWidth: `min(100%, ${toRem(520)})`,
   marginBlock: config.space.S100,
   paddingBlock: toRem(10),
   paddingInline: toRem(12),
@@ -106,6 +106,13 @@ export const Options = style({
   marginBlockEnd: toRem(-3),
 });
 
+export const SuggestedOptions = style({
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  columnGap: toRem(6),
+});
+const stacked = `${SuggestedOptions}[data-question-stacked]`;
+
 /** The whole slot is clickable, including half of the spacing on either side of the pill. */
 export const Option = style({
   display: 'block',
@@ -122,6 +129,8 @@ export const Option = style({
   selectors: {
     '&:focus-visible': { outline: 'none' },
     '&:disabled': { cursor: 'default' },
+    [`${SuggestedOptions} &`]: { width: 'max-content', maxWidth: '100%', flex: '1 1 auto' },
+    [`${stacked} &`]: { flexBasis: '100%' },
   },
 });
 
@@ -142,6 +151,8 @@ export const OptionChosen = style({
   selectors: { [`&${questionPulse}`]: { animation: `${optionPulse} ${pulseTiming}` } },
   '@media': { [reducedMotion]: { selectors: { [`&${questionPulse}`]: { animation: 'none' } } } },
 });
+
+export const Recommended = style({});
 
 /** The pill with its emoji, label and, once chosen, who chose it. */
 export const OptionFace = style({
@@ -165,6 +176,23 @@ export const OptionFace = style({
       outline: `${toRem(2)} solid ${color.Primary.Main}`,
       outlineOffset: toRem(2),
     },
+    [`${Recommended} &`]: {
+      display: 'grid',
+      gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+      columnGap: toRem(8),
+      rowGap: toRem(3),
+      borderColor: 'transparent',
+      backgroundColor: color.Primary.Main,
+      color: color.Primary.OnMain,
+    },
+    [`${Recommended}:focus-visible &`]: { borderColor: color.Primary.OnMain },
+    [`${stacked} &`]: { alignItems: 'start' },
+    [`${stacked} ${Recommended} &`]: {
+      gridTemplateColumns: 'auto minmax(0, 1fr)',
+      borderColor: accentLine,
+      backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 45%, ${color.Surface.Container})`,
+      color: color.Surface.OnContainer,
+    },
     [`${OptionChosen} &`]: {
       borderColor: accentLine,
       backgroundColor: color.Primary.Container,
@@ -179,6 +207,22 @@ export const OptionFace = style({
   },
 });
 
+export const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
+export const Keycap = style({
+  paddingInline: toRem(4),
+  borderRadius: toRem(4),
+  fontWeight: config.fontWeight.W600,
+  backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)',
+  selectors: {
+    [`${stacked} &`]: {
+      flexShrink: 0,
+      backgroundColor: 'color-mix(in srgb, currentColor 6%, transparent)',
+      boxShadow: 'inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent)',
+    },
+  },
+  '@media': { [touchOnly]: { display: 'none' } },
+});
+
 const fadeIn = keyframes({ from: { opacity: 0 } });
 
 /** Another option, shown again when the chosen one is clicked. */
@@ -188,9 +232,41 @@ export const OptionPeek = style({
   '@media': { [reducedMotion]: { animation: 'none' } },
 });
 
-export const Emoji = style({ flexShrink: 0, width: toRem(20), textAlign: 'center' });
+export const Emoji = style({
+  flexShrink: 0,
+  width: toRem(20),
+  textAlign: 'center',
+  selectors: { [`${stacked} &`]: { lineHeight: config.lineHeight.T400 } },
+});
 
-export const Label = style({ flexGrow: 1, minWidth: 0 });
+export const OptionContent = style({
+  display: 'contents',
+  selectors: {
+    [`${stacked} ${Recommended} &`]: {
+      display: 'flex',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: `${toRem(3)} ${toRem(8)}`,
+    },
+  },
+});
+
+export const Label = style({
+  flexGrow: 1,
+  minWidth: 0,
+  // Reserve room for long answers without pushing the hint off the line for short ones.
+  selectors: {
+    [`${stacked} ${Recommended} &`]: { flexBasis: 'min(100%, 20ch)', maxWidth: 'max-content' },
+  },
+});
+
+export const Recommendation = style({
+  display: 'contents',
+  selectors: {
+    [`${stacked} &`]: { display: 'inline-flex', alignItems: 'center', gap: toRem(5), minWidth: 0 },
+  },
+});
 
 export const Chosen = style({
   display: 'inline-flex',
@@ -225,3 +301,28 @@ export const VisuallyHidden = style({
   whiteSpace: 'nowrap',
   border: 0,
 });
+
+// Keep the localized marker in the accessible name even when hidden on compact rows.
+const markerLine = {
+  position: 'static',
+  width: 'auto',
+  height: 'auto',
+  clip: 'auto',
+  whiteSpace: 'normal',
+} as const;
+export const RecommendedMarker = style([
+  VisuallyHidden,
+  {
+    gridColumn: '1 / -1',
+    fontSize: toRem(11),
+    selectors: {
+      [`${Option}:enabled:not([aria-keyshortcuts]) &`]: markerLine,
+      [`${stacked} &`]: {
+        ...markerLine,
+        color: color.Primary.OnContainer,
+        fontWeight: config.fontWeight.W600,
+      },
+    },
+    '@media': { [touchOnly]: markerLine },
+  },
+]);

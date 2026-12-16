@@ -42,6 +42,29 @@ describe('readInteractiveQuestion', () => {
     });
   });
 
+  it.each([null, true, ['🟢'], '  🟢', '🟢\ufe0f', '2', 'green', 'Green', 'toString'])(
+    'ignores a recommendation that is not an exact displayed key: %j',
+    (recommended_key) => {
+      expect(
+        readInteractiveQuestion({ 'io.mindroom.interactive': { ...payload, recommended_key } })
+      ).toEqual(readInteractiveQuestion(content));
+    }
+  );
+
+  it('never borrows a recommendation from a different payload on edit', () => {
+    const asks = (hint: unknown, options: Record<string, unknown> = payload.options) => ({
+      'io.mindroom.interactive': { ...payload, options, recommended_key: hint },
+    });
+    const original = asks('🟢');
+    expect(readInteractiveQuestion(original)?.recommendedKey).toBe('🟢');
+    expect(readInteractiveQuestion({}, original)).toEqual(readInteractiveQuestion(content));
+    expect(readInteractiveQuestion(content, original)?.recommendedKey).toBeUndefined();
+    expect(
+      readInteractiveQuestion(asks('🟢', { ...payload.options, '🟢': 3 }), original)?.recommendedKey
+    ).toBeUndefined();
+    expect(readInteractiveQuestion(asks('🔴'), original)?.recommendedKey).toBe('🔴');
+  });
+
   it('reads the original content when the shown one has none, and nothing without a question', () => {
     expect(readInteractiveQuestion({ body: 'x' }, content)?.options).toHaveLength(2);
     expect(readInteractiveQuestion({ body: 'x' })).toBeUndefined();

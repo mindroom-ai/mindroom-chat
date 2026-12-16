@@ -229,7 +229,8 @@
       "close": "닫기",
       "previous": "이전 이미지",
       "next": "다음 이미지",
-      "wheelZoomHint": "{{key}} + 스크롤로 확대/축소"
+      "controls": "이미지 컨트롤",
+      "fit": "이미지를 화면에 맞추기"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} 님을 초대했습니다.",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "사이드바",
+        "tabUnavailable": "현재 사용할 수 없습니다.",
         "navigation": "탐색",
         "direct": "사이드바에 다이렉트 메시지 표시",
         "directDescription": "다이렉트 메시지를 전용 사이드바 탭에 표시합니다. 숨기면 홈 또는 홈의 ⋮ 메뉴에서 열 수 있습니다.",
@@ -1976,6 +1978,7 @@
         "profileChanges_other": "프로필 변경 {{count}}건"
       },
       "questionCard": {
+        "recommended": "추천",
         "title": "질문",
         "waiting": "내 답변 대기 중",
         "answered": "답변함",
@@ -2831,6 +2834,7 @@
       "nextThread": "다음 스레드 선택",
       "openThread": "스레드 목록으로 이동한 다음 선택한 스레드 열기",
       "openThreadBeside": "선택한 스레드를 두 번째 열에서 열기",
+      "answerRecommendedQuestion": "추천 답변 선택",
       "leaveThread": "열린 스레드에서 나간 다음 스레드 목록에서 나가기",
       "resolveThread": "열린 스레드 또는 선택한 스레드 해결 또는 다시 열기",
       "undoResolve": "스레드 해결 실행 취소",

@@ -239,7 +239,8 @@
       "close": "Fermer",
       "previous": "Image précédente",
       "next": "Image suivante",
-      "wheelZoomHint": "{{key}} + molette pour zoomer"
+      "controls": "Commandes de l’image",
+      "fit": "Ajuster l’image"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} a été invité.",
@@ -647,6 +648,7 @@
       },
       "sidebar": {
         "title": "Barre latérale",
+        "tabUnavailable": "Actuellement indisponible.",
         "navigation": "Navigation",
         "direct": "Afficher Messages directs dans la barre latérale",
         "directDescription": "Les messages directs dans leur propre onglet latéral. Masqués, ouvrez-les depuis l’accueil ou depuis le menu ⋮ de l’accueil.",
@@ -2072,6 +2074,7 @@
         "profileChanges_other": "{{count}} changements de profil"
       },
       "questionCard": {
+        "recommended": "Recommandé",
         "title": "Question",
         "waiting": "Vous attend",
         "answered": "Réponse donnée",
@@ -3021,6 +3024,7 @@
       "nextThread": "Sélectionner le fil suivant",
       "openThread": "Aller aux fils, puis ouvrir le fil sélectionné",
       "openThreadBeside": "Ouvrir le fil sélectionné dans une deuxième colonne",
+      "answerRecommendedQuestion": "Choisir la réponse recommandée",
       "leaveThread": "Quitter le fil ouvert, puis les fils",
       "resolveThread": "Résoudre ou rouvrir le fil ouvert ou sélectionné",
       "undoResolve": "Annuler la résolution du fil",

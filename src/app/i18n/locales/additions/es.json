@@ -239,7 +239,8 @@
       "close": "Cerrar",
       "previous": "Imagen anterior",
       "next": "Imagen siguiente",
-      "wheelZoomHint": "{{key}} + desplazar para hacer zoom"
+      "controls": "Controles de imagen",
+      "fit": "Ajustar imagen"
     },
     "inviteUserPrompt": {
       "invited": "Se invitó a {{user}}.",
@@ -647,6 +648,7 @@
       },
       "sidebar": {
         "title": "Barra lateral",
+        "tabUnavailable": "No disponible por el momento.",
         "navigation": "Navegación",
         "direct": "Mostrar Mensajes directos en la barra lateral",
         "directDescription": "Los mensajes directos en su propia pestaña lateral. Si lo ocultas, ábrelos desde Inicio o desde el menú ⋮ de Inicio.",
@@ -2072,6 +2074,7 @@
         "profileChanges_other": "{{count}} cambios de perfil"
       },
       "questionCard": {
+        "recommended": "Recomendada",
         "title": "Pregunta",
         "waiting": "Te espera",
         "answered": "Respondido",
@@ -3021,6 +3024,7 @@
       "nextThread": "Enfocar el hilo siguiente",
       "openThread": "Ir a los hilos y luego abrir el enfocado",
       "openThreadBeside": "Abrir el hilo enfocado en una segunda columna",
+      "answerRecommendedQuestion": "Elegir la respuesta recomendada",
       "leaveThread": "Salir del hilo abierto y luego de los hilos",
       "resolveThread": "Resolver o reabrir el hilo abierto o enfocado",
       "undoResolve": "Deshacer la resolución del hilo",

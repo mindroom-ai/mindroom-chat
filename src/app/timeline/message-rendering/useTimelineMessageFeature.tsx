@@ -159,6 +159,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   scrollRef: RefObject<HTMLDivElement | null>;
   showThreadRepliesInRoom: boolean;
   onStartEdit?: () => void;
+  recommendationShortcut?: boolean;
   getReaderScrollWait?: GetReaderScrollWait;
   /** Persistent expansion choices shared across room surface switches (`useTimelineExpansionState`). */
   expansionState?: TimelineExpansionState;
@@ -472,6 +473,7 @@ export const useTimelineMessageFeature = ({
   scrollRef,
   showThreadRepliesInRoom,
   onStartEdit,
+  recommendationShortcut = true,
   getReaderScrollWait,
   hideActivity,
   messageLayout,
@@ -876,13 +878,14 @@ export const useTimelineMessageFeature = ({
         roomId: eventRoom.roomId,
         threadId: rowThreadId ?? event.threadRootId,
         readOnly,
+        recommendationShortcut,
         displayName:
           eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
         msgType,
         eventType: event.getType(),
         ts: event.getTs(),
         edited: !!editedEvent || !!event.replacingEvent(),
-        workflowCardUpdatedAt: workflowRunCardUpdatedAt(event, editedEvent),
+        contentRevisionTs: workflowRunCardUpdatedAt(event, editedEvent),
         pendingSend,
         failedSend,
         getContent: (() => content) as <T>() => T,
@@ -1215,6 +1218,7 @@ export const useTimelineMessageFeature = ({
       openTitleSettings,
       reactionFailedEventId,
       readRowQuietMarker,
+      recommendationShortcut,
       renderThreadRootQuote,
       room,
       roomMembersReady,

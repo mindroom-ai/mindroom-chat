@@ -229,7 +229,8 @@
       "close": "閉じる",
       "previous": "前の画像",
       "next": "次の画像",
-      "wheelZoomHint": "{{key}} + スクロールでズーム"
+      "controls": "画像の操作",
+      "fit": "画像を画面に合わせる"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} を招待しました。",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "サイドバー",
+        "tabUnavailable": "現在利用できません。",
         "navigation": "ナビゲーション",
         "direct": "サイドバーにダイレクトメッセージを表示する",
         "directDescription": "ダイレクトメッセージを専用のサイドバータブに表示します。非表示にした場合は、ホームまたはホームの ⋮ メニューから開けます。",
@@ -1976,6 +1978,7 @@
         "profileChanges_other": "プロフィール変更 {{count}} 件"
       },
       "questionCard": {
+        "recommended": "おすすめ",
         "title": "質問",
         "waiting": "あなたの回答待ち",
         "answered": "回答済み",
@@ -2831,6 +2834,7 @@
       "nextThread": "次のスレッドにフォーカス",
       "openThread": "スレッド一覧へ移動し、次にフォーカス中のスレッドを開く",
       "openThreadBeside": "フォーカス中のスレッドを2列目で開く",
+      "answerRecommendedQuestion": "おすすめの回答を選ぶ",
       "leaveThread": "開いているスレッドから戻り、次にスレッド一覧から戻る",
       "resolveThread": "開いている、またはフォーカス中のスレッドを解決または再開",
       "undoResolve": "スレッドの解決を元に戻す",

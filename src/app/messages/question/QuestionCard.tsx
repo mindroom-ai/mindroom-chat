@@ -5,6 +5,7 @@ import { Icon, Icons, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { getLinkedQuestionSource } from '../../event-store/timeline/linkedQuestionSource';
 import { usePauseAnimationWhenHidden } from '../../lib/hooks/usePauseWhenHidden';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getEventReactions, getMemberDisplayName } from '../../matrix/room';
@@ -13,6 +14,7 @@ import {
   readQuestionAnswer,
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
+import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { ownDirectionLine } from '../../ui/directional';
 import { onCssTransitionDone, restartCssAnimation } from '../../ui/cssMotion';
 import { transition } from '../../ui/styles/transition';
@@ -26,8 +28,10 @@ type QuestionCardProps = {
   mEvent: MatrixEvent;
   roomId: string | undefined;
   threadId: string | undefined;
+  askedAt?: number;
   /** Shown in another thread's view (a fork's prefix): it answers nothing there. */
   readOnly?: boolean;
+  recommendationShortcut?: boolean;
   /** A peek shows the options as text rather than response controls. */
   passive?: boolean;
   /** Off when the reply's own text still shows the question, where the card adds only buttons. */
@@ -180,7 +184,9 @@ export function QuestionCard({
   mEvent,
   roomId,
   threadId,
+  askedAt = mEvent.replacingEvent()?.getTs() ?? mEvent.getTs(),
   readOnly = false,
+  recommendationShortcut = false,
   passive = false,
   showText,
 }: QuestionCardProps) {
@@ -189,6 +195,7 @@ export function QuestionCard({
   const viewerId = mx.getUserId() ?? undefined;
   const room = roomId ? mx.getRoom(roomId) : null;
   const eventId = mEvent.getId();
+  const answerThreadId = threadId ?? mEvent.threadRootId;
   const answer = readQuestionAnswer(useReactions(mEvent, roomId), question, viewerId);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -233,7 +240,7 @@ export function QuestionCard({
     if (!room || !eventId) return;
     setPending(true);
     setFailed(false);
-    answerQuestion(mx, room, threadId ?? mEvent.threadRootId, { ...question, eventId }, key)
+    answerQuestion(mx, room, answerThreadId, { ...question, eventId }, key)
       .catch(() => setFailed(true))
       .finally(() => setPending(false));
   };
@@ -247,12 +254,59 @@ export function QuestionCard({
     (option) => !answer || option.key === answer.key || folding || peek
   );
 
+  const recommendation = canAnswer && !answer ? question.recommendedKey : undefined;
+  const showShortcut =
+    recommendationShortcut &&
+    canAnswer &&
+    recommendation !== undefined &&
+    !pending &&
+    !!getLinkedQuestionSource(room, mEvent, eventId);
+
+  const optionsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = optionsRef.current;
+    if (!list || recommendation === undefined || typeof ResizeObserver === 'undefined')
+      return undefined;
+    const touch = typeof matchMedia === 'function' ? matchMedia(css.touchOnly) : undefined;
+    const measure = () => {
+      if (touch?.matches) {
+        list.toggleAttribute('data-question-stacked', true);
+        return;
+      }
+      // Always test the compact layout; measuring the stacked result would keep it stacked
+      // even after the pane grows. Both writes happen before the browser paints.
+      list.removeAttribute('data-question-stacked');
+      const stacked =
+        list.firstElementChild?.getBoundingClientRect().top !==
+        list.lastElementChild?.getBoundingClientRect().top;
+      const wrapped = Array.from(list.querySelectorAll(`.${css.Label}`)).some(
+        (label) =>
+          label.getBoundingClientRect().height > parseFloat(getComputedStyle(label).lineHeight) + 1
+      );
+      list.toggleAttribute('data-question-stacked', stacked || wrapped);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    touch?.addEventListener('change', measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      touch?.removeEventListener('change', measure);
+      list.removeAttribute('data-question-stacked');
+    };
+  }, [question, recommendation]);
+
   return (
     <section
       ref={cardRef}
       className={css.Card}
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
+      data-question-answerable={
+        recommendationShortcut && canAnswer && !answer ? eventId : undefined
+      }
+      data-question-room={roomId}
+      data-question-asked-at={askedAt}
     >
       {status && (
         <span className={css.VisuallyHidden} data-find-ignore="true">
@@ -280,18 +334,39 @@ export function QuestionCard({
           </Text>
         </div>
       )}
-      <div className={css.Options} data-find-ignore="true">
+      <div
+        ref={optionsRef}
+        className={classNames(css.Options, recommendation !== undefined && css.SuggestedOptions)}
+        data-find-ignore="true"
+      >
         {options.map((option) => {
           const chosen = answer?.key === option.key;
+          const recommended = recommendation === option.key;
           const face = (
             <span className={css.OptionSlot}>
               <span className={css.OptionFace}>
                 <span className={css.Emoji} aria-hidden>
                   {option.key}
                 </span>
-                <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
-                  {option.label}
-                </Text>
+                <span className={css.OptionContent}>
+                  <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
+                    {option.label}
+                  </Text>
+                  {recommended && (
+                    <span className={css.Recommendation}>
+                      <bdi className={css.RecommendedMarker}>
+                        {t('mindroomUi.messages.questionCard.recommended')}
+                      </bdi>
+                      {showShortcut && (
+                        <ShortcutHint
+                          id="answerRecommendedQuestion"
+                          className={css.Keycap}
+                          emphasis
+                        />
+                      )}
+                    </span>
+                  )}
+                </span>
                 {chosen && (
                   <span className={css.Chosen}>
                     <Icon size="50" src={Icons.Check} />
@@ -318,8 +393,13 @@ export function QuestionCard({
               type="button"
               className={classNames(
                 css.Option,
+                recommended && css.Recommended,
                 chosen && css.OptionChosen,
                 answer && !chosen && !folding && css.OptionPeek
+              )}
+              data-question-recommended={recommended ? '' : undefined}
+              {...shortcutAttributes(
+                recommended && showShortcut ? 'answerRecommendedQuestion' : undefined
               )}
               aria-pressed={chosen}
               data-message-disclosure-toggle={chosen ? '' : undefined}

@@ -229,7 +229,8 @@
       "close": "Tutup",
       "previous": "Gambar sebelumnya",
       "next": "Gambar berikutnya",
-      "wheelZoomHint": "{{key}} + gulir untuk memperbesar"
+      "controls": "Kontrol gambar",
+      "fit": "Sesuaikan gambar"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} telah diundang.",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "Bilah sisi",
+        "tabUnavailable": "Saat ini tidak tersedia.",
         "navigation": "Navigasi",
         "direct": "Tampilkan Pesan langsung di bilah sisi",
         "directDescription": "Pesan langsung di tab bilah sisinya sendiri. Saat disembunyikan, buka dari Beranda atau menu ⋮ di Beranda.",
@@ -1976,6 +1978,7 @@
         "profileChanges_other": "{{count}} perubahan profil"
       },
       "questionCard": {
+        "recommended": "Disarankan",
         "title": "Pertanyaan",
         "waiting": "Menunggu Anda",
         "answered": "Dijawab",
@@ -2831,6 +2834,7 @@
       "nextThread": "Fokus ke utas berikutnya",
       "openThread": "Ke daftar utas, lalu buka utas yang difokuskan",
       "openThreadBeside": "Buka utas yang difokuskan di kolom kedua",
+      "answerRecommendedQuestion": "Pilih jawaban yang disarankan",
       "leaveThread": "Keluar dari utas yang terbuka, lalu dari daftar utas",
       "resolveThread": "Selesaikan atau buka kembali utas yang terbuka atau difokuskan",
       "undoResolve": "Urungkan penyelesaian utas",

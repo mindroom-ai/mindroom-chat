@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { color, type RectCords } from 'folds';
-import { createStore, Provider } from 'jotai';
+import { atom, createStore, Provider, useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -47,6 +47,11 @@ const state = vi.hoisted(() => ({
   markRead: vi.fn(() => Promise.resolve()),
 }));
 
+const reviewsVisible = atom(true);
+function useReviewsState() {
+  return { visible: useAtomValue(reviewsVisible) };
+}
+
 vi.unmock('../../ui/glass/GlassPrimitives');
 
 vi.mock('react-i18next', async (original) => {
@@ -63,8 +68,8 @@ vi.mock('../../plugins/pluginEntries', () => ({
       version: '1.0.0',
       plugin: {
         railTabs: [
-          { id: 'reviews', label: 'Reviews', icon: () => null },
-          { id: 'builds', label: 'Builds', icon: () => null },
+          { id: 'reviews', label: 'Reviews', icon: () => null, useState: useReviewsState },
+          { id: 'builds', label: 'Builds', icon: () => null, useState: () => ({ dot: true }) },
         ],
       },
     },
@@ -193,17 +198,14 @@ const renderRail = ({
     getAccountData: () => ({ getContent: () => store.get(accountSettingsAtom) }),
     setAccountData,
   } as unknown as MatrixClient;
-  const view = render(
-    wrap(
-      store,
-      screenSize,
-      <RailVisibilityMenuProvider>
-        <RailInner withPortal={withPortal} />
-      </RailVisibilityMenuProvider>,
-      client
-    )
+  const content = (
+    <RailVisibilityMenuProvider>
+      <RailInner withPortal={withPortal} />
+    </RailVisibilityMenuProvider>
   );
-  return { store, client, setAccountData, ...view };
+  const rail = (size: ScreenSize) => wrap(store, size, content, client);
+  const { rerender, unmount } = render(rail(screenSize));
+  return { store, setAccountData, unmount, resize: (size: ScreenSize) => rerender(rail(size)) };
 };
 
 afterEach(() => {
@@ -212,9 +214,14 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+const menuLabels = (menu: HTMLElement) =>
+  within(menu)
+    .getAllByRole('menuitemcheckbox')
+    .map((row) => row.textContent);
+
 describe('RailVisibilityMenu', () => {
-  it('lists offered buttons in rail order, omits unoffered/mobile-search items, and toggles on repeat right-click', () => {
-    const { store, client, rerender } = renderRail();
+  it('lists offered buttons in rail order, omits unavailable tabs and mobile search, and toggles on repeat right-click', () => {
+    const { store, resize } = renderRail();
     const threads = screen.getByRole('button', { name: 'Threads' });
     fireEvent.contextMenu(threads);
 
@@ -222,11 +229,7 @@ describe('RailVisibilityMenu', () => {
     expect(threads.getAttribute('data-menu-open')).toBe('true');
     expect(within(menu).queryByRole('menuitem', { name: 'Mark as Read' })).toBeNull();
     const group = within(menu).getByRole('group', { name: 'Show in sidebar' });
-    expect(
-      within(group)
-        .getAllByRole('menuitemcheckbox')
-        .map((row) => row.textContent)
-    ).toEqual([
+    expect(menuLabels(group)).toEqual([
       'Direct Messages',
       'Threads',
       'Canvases',
@@ -252,22 +255,13 @@ describe('RailVisibilityMenu', () => {
       createSpace: false,
       localMindroom: false,
     };
-    rerender(
-      wrap(
-        store,
-        ScreenSize.Mobile,
-        <RailVisibilityMenuProvider>
-          <RailInner />
-        </RailVisibilityMenuProvider>,
-        client
-      )
-    );
+    resize(ScreenSize.Mobile);
+    act(() => store.set(reviewsVisible, false));
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Threads' }));
-    expect(
-      within(screen.getByRole('menu'))
-        .getAllByRole('menuitemcheckbox')
-        .map((row) => row.textContent)
-    ).toEqual(['Direct Messages', 'Threads', 'Usage', 'Reviews', 'Builds', 'Help & guides']);
+    const labels = menuLabels(screen.getByRole('menu'));
+    expect(labels).toEqual(['Direct Messages', 'Threads', 'Usage', 'Builds', 'Help & guides']);
+    act(() => store.set(reviewsVisible, true));
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: false })).toBeTruthy();
   });
 
   it.each([
@@ -314,23 +308,27 @@ describe('RailVisibilityMenu', () => {
     }
   );
 
-  it('opens the visibility menu from a shown plugin tab and restores the tab on a failed hide', async () => {
+  it('restores a failed plugin unpin and omits the saved pin until the tab is available again', async () => {
     const { store, setAccountData } = renderRail();
     act(() => store.set(accountSettingsAtom, { shownPluginRailTabs: ['example/reviews'] }));
     const reviews = screen.getByRole('button', { name: 'Reviews' });
     fireEvent.contextMenu(reviews);
     expect(reviews.getAttribute('data-menu-open')).toBe('true');
 
-    const pendingOff = screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: true });
+    const row = screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: true });
     setAccountData.mockRejectedValueOnce(new Error('offline'));
-    fireEvent.click(pendingOff);
+    fireEvent.click(row);
     expect(screen.queryByRole('button', { name: 'Reviews' })).toBeNull();
-    expect(pendingOff.getAttribute('aria-checked')).toBe('false');
-
-    const alert = await screen.findByRole('alert');
+    expect(row.getAttribute('aria-checked')).toBe('false');
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not save the change');
     expect(screen.getByRole('button', { name: 'Reviews' })).toBeTruthy();
-    expect(pendingOff.getAttribute('aria-checked')).toBe('true');
-    expect(alert.textContent).toContain('Could not save the change');
+    expect(row.getAttribute('aria-checked')).toBe('true');
+
+    act(() => store.set(reviewsVisible, false));
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Reviews' })).toBeNull();
+    expect(store.get(accountSettingsAtom)?.shownPluginRailTabs).toEqual(['example/reviews']);
+    act(() => store.set(reviewsVisible, true));
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: true })).toBeTruthy();
   });
 
   it('shows Mark as Read only for Direct Messages inside the rail and preserves standalone fallback', () => {
