@@ -15,6 +15,9 @@ import { UploadBoard, UploadBoardContent } from '../../src/app/composer/upload/U
 import { PasteAttachmentContent } from '../../src/app/messages/content/PasteAttachmentContent';
 import { MsgType } from 'matrix-js-sdk';
 
+const workbookMimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const archiveName = 'ridge-survey-observations-and-photos-from-the-north-trail.json.zip';
+
 export function ChatControlsGlass() {
   const [paused, setPaused] = useState(false);
   const [action, setAction] = useState('');
@@ -106,9 +109,9 @@ export function ChatControlsGlass() {
               outlined
               content={{
                 msgtype: MsgType.File,
-                body: 'release-notes.txt',
-                url: 'mxc://example.org/notes',
-                info: { mimetype: 'text/plain', size: 2400 },
+                body: 'a.xlsx',
+                url: 'mxc://example.org/workbook',
+                info: { mimetype: workbookMimeType, size: 2400 },
               }}
               renderFileContent={(_file, renderRow) =>
                 renderRow(
@@ -143,14 +146,14 @@ export function ChatControlsGlass() {
           <div data-testid="upload">
             <UploadBoard header={null}>
               <UploadBoardContent>
-                <UploadCard name="survey.json.zip" mimeType="application/zip">
-                  <UploadCardProgress value={640} total={1000} label="survey.json.zip">
+                <UploadCard name={archiveName} mimeType="application/zip">
+                  <UploadCardProgress value={640} total={1000} label={archiveName}>
                     1.0 KB
                   </UploadCardProgress>
                 </UploadCard>
                 <UploadCard
-                  name="draft.txt"
-                  mimeType="text/plain"
+                  name="a.xlsx"
+                  mimeType={workbookMimeType}
                   bottom={<UploadCardError>Upload interrupted. Retry.</UploadCardError>}
                 >
                   <Text as="span" size="T200" priority="300">

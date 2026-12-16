@@ -133,10 +133,10 @@ export function FileName({ name, searchable }: { name: string; searchable?: bool
         safeName
       ) : (
         <>
-          <span className={css.Stem}>
+          <span className={css.NamePart}>
             {split === undefined ? safeName : safeName.slice(0, split)}
           </span>
-          {split !== undefined && <span className={css.Suffix}>{safeName.slice(split)}</span>}
+          {split !== undefined && <span className={css.NamePart}>{safeName.slice(split)}</span>}
         </>
       )}
     </Text>

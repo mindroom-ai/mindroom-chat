@@ -41,7 +41,9 @@ export const Artwork = style({
 const ellipsis = { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } as const;
 
 export const Name = style({
-  display: 'flex',
+  display: 'grid',
+  // Give the suffix its natural width before using the remaining space for the stem.
+  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, max-content)',
   inlineSize: 'fit-content',
   maxInlineSize: '100%',
   fontWeight: config.fontWeight.W600,
@@ -53,8 +55,7 @@ export const NameWarning = style({
   whiteSpace: 'normal',
   overflowWrap: 'anywhere',
 });
-export const Stem = style(ellipsis);
-export const Suffix = style({ ...ellipsis, flexShrink: 0, maxInlineSize: '65%' });
+export const NamePart = style(ellipsis);
 
 export const dividerInset = createVar();
 export const FileDivider = style({

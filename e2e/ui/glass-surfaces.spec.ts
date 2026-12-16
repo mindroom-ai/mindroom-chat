@@ -45,6 +45,35 @@ test.describe('phone approvals', () => {
   });
 });
 
+test('a short filename fits in both sent and staged rows on desktop @webkit', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto('/e2e/fixtures/glass-surfaces.html?controls');
+  for (const id of ['attachment', 'upload']) {
+    const suffix = page
+      .getByTestId(id)
+      .getByTitle('a.xlsx', { exact: true })
+      .getByText('.xlsx', { exact: true });
+    await expect(suffix).toBeVisible();
+    await expect.poll(() => suffix.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+});
+
+test('a long filename truncates its stem but keeps the compound suffix on phones @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/e2e/fixtures/glass-surfaces.html?controls');
+  const name = page.getByTestId('upload').getByTitle(/\.json\.zip$/);
+  const stem = name.getByText(/^ridge-survey/);
+  const suffix = name.getByText('.json.zip', { exact: true });
+  await expect(stem).toBeVisible();
+  await expect(suffix).toBeVisible();
+  await expect
+    .poll(() => stem.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeGreaterThan(0);
+  await expect.poll(() => suffix.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
 for (const theme of ['light', 'dark']) {
   test(`chat controls and attachment shells have top and bottom rim highlights in ${theme}`, async ({
     page,
