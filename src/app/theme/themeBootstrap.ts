@@ -101,7 +101,6 @@ export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   html.classList.remove(CUSTOM_THEME_ID, ...THEMES.map((entry) => entry.id));
   html.classList.add(theme.id);
   html.dataset.themeKind = theme.kind;
-  body.dataset.themeKind = theme.kind;
 
   for (const key of appliedOverrideKeys) body.style.removeProperty(key);
   appliedOverrideKeys = [];

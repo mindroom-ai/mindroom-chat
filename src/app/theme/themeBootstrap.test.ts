@@ -58,7 +58,6 @@ describe('themeBootstrap', () => {
     delete document.documentElement.dataset.themeKind;
     delete document.documentElement.dataset.themeName;
     document.body.className = '';
-    delete document.body.dataset.themeKind;
     document.body.style.cssText = '';
     window.location.hash = '';
     window.localStorage.clear();
@@ -494,7 +493,6 @@ describe('themeBootstrap', () => {
     nativeSync.mockImplementationOnce(() => {
       expect([...root.classList]).toEqual(['desktop-shell', theme.id]);
       expect([...document.body.classList]).toEqual([configClass, varsClass, ...theme.classNames]);
-      expect(document.body.dataset.themeKind).toBe(theme.kind);
       expect(root.style.getPropertyValue('--app-bg-color')).toBe(theme.pageColor);
       const { style } = document.createElement('div');
       style.backgroundColor = theme.pageColor;
