@@ -1,5 +1,6 @@
 import { fallbackVar, style } from '@vanilla-extract/css';
-import { DefaultReset, color, toRem } from 'folds';
+import { DefaultReset, color } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { phoneChromeHeight, phoneTopBarHeight } from '../ui/sidebar/PhoneTopBar.css';
 import { motion } from '../ui/styles/Motion.css';
 
@@ -52,7 +53,7 @@ export const Scrim = style([
 /**
  * The drawer: the rail and the section's list side by side, as wide as the screen leaves room for
  * beside a strip of the scrim. Without a list it fits the rail and any notice up to that same
- * limit. A sheet over the page, it rounds its one free lower corner to 28 px: the top meets the
+ * limit. A sheet over the page, it rounds its one free lower corner: the top meets the
  * bar and the other edges meet the screen. Off screen past the start edge while closed, and hidden
  * once it got there.
  */
@@ -68,7 +69,7 @@ export const Panel = style([
     boxShadow: `0 0 24px ${color.Other.Shadow}`,
     // Cast the shadow to the side only, never upward onto the top bar.
     clipPath: 'inset(0 -48px)',
-    borderEndEndRadius: toRem(28),
+    borderEndEndRadius: corner.dialog,
     // The list's last row and the rail's last button stay inside the round corner.
     overflow: 'clip',
     // Vertical drags scroll the list and pinches zoom; sideways ones push the drawer back.

@@ -18,6 +18,7 @@ import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
 import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
@@ -208,7 +209,7 @@ const dropZoneStyle = (): React.CSSProperties => ({
   color: color.Primary.OnContainer,
   backgroundColor: color.Primary.Container,
   border: `${config.borderWidth.B400} dashed ${color.Primary.Main}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.field,
   padding: config.space.S400,
   marginBlockEnd: config.space.S200,
 });
@@ -1347,14 +1348,12 @@ export function RoomInput({
           {attachments.board}
         </>
       ) : (
-        (pendingRow || attachments.board) && (
-          <Box className={uploadCss.UploadBoardBase}>
-            <Box className={uploadCss.UploadBoardContainer}>
-              {pendingRow}
-              {attachments.board}
-            </Box>
+        <Box className={uploadCss.UploadBoardBase}>
+          <Box className={uploadCss.UploadBoardContainer} data-room-upload-stack="">
+            {pendingRow}
+            {attachments.board}
           </Box>
-        )
+        </Box>
       )}
       {/* After the panels' anchor, so they float above the drop hint, not over it. */}
       {attachments.dropZoneVisible && (

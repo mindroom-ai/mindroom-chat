@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
-import { footerInset } from '../ui/styles/RoomOverlay.css';
+import { footerInset, jumpInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { rowSpacingScale } from '../messages/layout/layout.css';
@@ -127,15 +127,15 @@ export const ReplyAboveActions = style({
  * 32 px dock row.
  */
 export const JumpToLatestFloat = style({
-  bottom: `calc(var(--room-composer-height, ${footerInset}) + ${config.space.S400})`,
+  bottom: `calc(${jumpInset} + ${config.space.S400})`,
   maxWidth: `min(calc(100% - ${config.space.S400} * 2), 11rem)`,
   '@container': {
     [compactJumpArea]: {
-      bottom: `calc(var(--room-composer-height, ${footerInset}) + ${config.space.S200})`,
+      bottom: `calc(${jumpInset} + ${config.space.S200})`,
       maxWidth: 'none',
       '@media': {
         '(pointer: coarse)': {
-          bottom: `calc(var(--room-composer-height, ${footerInset}) + max(${config.space.S200}, calc(22px - 1rem)))`,
+          bottom: `calc(${jumpInset} + max(${config.space.S200}, calc(22px - 1rem)))`,
         },
       },
     },

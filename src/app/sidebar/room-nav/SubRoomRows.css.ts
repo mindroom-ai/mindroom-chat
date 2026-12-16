@@ -1,30 +1,34 @@
-import { createVar, fallbackVar, style } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
+import { createVar, style } from '@vanilla-extract/css';
+import { color, toRem } from 'folds';
+import { navItemMinBlockSize } from '../../ui/nav/NavItem.css';
 import {
   RoomGlyph,
   RoomRow,
   roomGlyphSize,
-  roomLeadingInset,
   roomNotchInset,
-  roomSpacing,
+  roomRowSpacing,
 } from './RoomNavItem.css';
 
 const joint = createVar();
-const elbow = createVar();
-const rowMiddle = toRem(18);
-const radius = toRem(6);
+const iconlessBend = createVar();
+const bend = createVar();
+const rowMiddle = `calc(${navItemMinBlockSize} / 2)`;
+const radius = toRem(4);
+const step = toRem(10);
 const guide = `1px solid ${color.Background.ContainerLine}`;
+const iconlessRow = `${RoomRow}:not(:has(${RoomGlyph}))`;
 
 export const SubRoomBranch = style({
   position: 'relative',
   vars: {
-    [joint]: `calc(${fallbackVar(roomLeadingInset, config.space.S200)} + ${roomGlyphSize} / 2)`,
-    [elbow]: `calc(${roomGlyphSize} / 2 + ${toRem(10)})`,
+    [joint]: `calc(${roomRowSpacing} + ${roomGlyphSize} / 2)`,
+    [bend]: radius,
+    [iconlessBend]: `calc(${roomGlyphSize} / 2 + ${step})`,
   },
-  paddingInlineStart: `calc(${joint} + ${elbow})`,
+  paddingInlineStart: joint,
   selectors: {
-    // An iconless parent starts the next guide at its own elbow, not under its text.
-    [`${RoomRow}:not(:has(${RoomGlyph})) + &`]: { vars: { [joint]: '0px', [elbow]: toRem(10) } },
+    // An iconless parent continues from its own elbow instead of starting under its text.
+    [`${iconlessRow} + &`]: { vars: { [joint]: '0px', [bend]: step, [iconlessBend]: step } },
     '&::before': {
       content: '""',
       position: 'absolute',
@@ -34,28 +38,28 @@ export const SubRoomBranch = style({
       borderInlineStart: guide,
       pointerEvents: 'none',
     },
+    [`${iconlessRow} + &::before`]: { blockSize: rowMiddle },
   },
 });
 
 export const SubRoomItem = style({
   position: 'relative',
-  vars: {
-    [roomLeadingInset]: fallbackVar(roomSpacing, config.space.S200),
-    [roomNotchInset]: '0px',
-  },
+  paddingInlineStart: bend,
+  vars: { [roomNotchInset]: '0px' },
   selectors: {
+    [`&:not(:has(> ${RoomRow} ${RoomGlyph}))`]: { vars: { [bend]: iconlessBend } },
     '&::after, &:not(:last-child)::before': {
       content: '""',
       position: 'absolute',
       insetBlockStart: 0,
-      insetInlineStart: `calc(-1 * ${elbow})`,
+      insetInlineStart: 0,
       borderInlineStart: guide,
       pointerEvents: 'none',
       boxSizing: 'border-box',
     },
     '&::after': {
       blockSize: rowMiddle,
-      inlineSize: elbow,
+      inlineSize: bend,
       borderBlockEnd: guide,
       borderEndStartRadius: radius,
     },
@@ -63,16 +67,17 @@ export const SubRoomItem = style({
     // The continuing trunk owns the first pixel; the elbow branches off it without overpainting.
     '&:not(:last-child)::after': {
       insetBlockStart: `calc(${rowMiddle} - ${radius})`,
-      insetInlineStart: `calc(1px - ${elbow})`,
+      insetInlineStart: '1px',
       blockSize: radius,
-      inlineSize: `calc(${elbow} - 1px)`,
+      inlineSize: `calc(${bend} - 1px)`,
     },
   },
 });
 
 export const BranchUnread = style({
   position: 'absolute',
-  insetBlockStart: toRem(7),
+  // Keep the dot in the same place relative to the chevron.
+  insetBlockStart: `calc(${rowMiddle} - ${toRem(11)})`,
   insetInlineEnd: toRem(2),
   pointerEvents: 'none',
 });

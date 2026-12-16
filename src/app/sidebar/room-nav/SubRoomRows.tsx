@@ -24,7 +24,7 @@ import { withSearchParam } from '../../routes/pathUtils';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
 import { getCollapsedSectionUnread } from '../../navigation/spaceRoomSections';
 import { QuietHighlightDot, QuietUnreadDot } from '../ListNavigation.css';
-import { RoomContent, RoomContentGroup, RoomGlyph, RoomRow } from './RoomNavItem.css';
+import { RoomContent, RoomGlyph, RoomRow } from './RoomNavItem.css';
 import { renderBranchAccessIcon } from './RoomNavItemAvatar';
 import { BranchUnread, SubRoomBranch, SubRoomItem } from './SubRoomRows.css';
 
@@ -199,26 +199,24 @@ function RoomToJoinRow({ roomId, viaServers, to, selected }: RoomToJoinRowProps)
           >
             <NavLink to={to}>
               <NavItemContent className={RoomContent}>
-                <Box as="span" grow="Yes" alignItems="Center" className={RoomContentGroup}>
-                  {glyph && (
-                    <Avatar
-                      size="200"
-                      radii="400"
-                      className={RoomGlyph}
-                      style={{ opacity: config.opacity.P300 }}
-                    >
-                      {glyph}
-                    </Avatar>
-                  )}
-                  <Box as="span" grow="Yes">
-                    <Text as="span" size="Inherit" priority="300" truncate {...ownDirectionLine}>
-                      {name}
-                    </Text>
-                  </Box>
-                  <Text as="span" size="T200" priority="300">
-                    {t('featureUi.lobby.roomItem.join')}
+                {glyph && (
+                  <Avatar
+                    size="200"
+                    radii="400"
+                    className={RoomGlyph}
+                    style={{ opacity: config.opacity.P300 }}
+                  >
+                    {glyph}
+                  </Avatar>
+                )}
+                <Box as="span" grow="Yes">
+                  <Text as="span" size="Inherit" priority="300" truncate {...ownDirectionLine}>
+                    {name}
                   </Text>
                 </Box>
+                <Text as="span" size="T200" priority="300">
+                  {t('featureUi.lobby.roomItem.join')}
+                </Text>
               </NavItemContent>
             </NavLink>
           </NavItem>

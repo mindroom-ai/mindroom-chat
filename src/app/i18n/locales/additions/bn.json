@@ -2204,6 +2204,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "কমপ্যাক্ট ভিউ",
+        "useRoomDefault": "রুমের ডিফল্ট ভিউ ব্যবহার করুন",
         "threadFiltersActive": "থ্রেড ফিল্টার (চালু)",
         "mindroomSettings": "MindRoom সেটিংস"
       },

@@ -25,11 +25,12 @@ vi.mock('../../ui/directional', () => ({
   revealDirectionControls: (value: string) => value,
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   const box = ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
     reactModule.createElement('div', props, children);
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Avatar: box,
     Badge: box,
     Box: box,
@@ -54,25 +55,6 @@ vi.mock('folds', async () => {
       children?: React.ReactNode;
       [key: string]: unknown;
     }) => reactModule.createElement(as, props, children),
-    DefaultReset: 'reset',
-    color: {
-      Critical: { Main: '#f00' },
-      Other: { Shadow: '#0002' },
-      Primary: { Main: '#00f' },
-      Success: { Main: '#0f0' },
-      Background: { Container: '#fff' },
-      Surface: { Container: '#fff', OnContainer: '#000' },
-      SurfaceVariant: { Container: '#eee', OnContainer: '#111' },
-    },
-    config: {
-      fontSize: { T200: '0.8125rem' },
-      opacity: { P300: 0.3, P500: 0.5 },
-      fontWeight: { W400: 400 },
-      radii: { Pill: '999px' },
-      borderWidth: { B300: '1px', B400: '2px' },
-      space: { S100: '4px', S200: '8px' },
-    },
-    toRem: (v: number) => `${v}rem`,
   };
 });
 

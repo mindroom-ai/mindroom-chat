@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from './styles/corners';
 
 /** The field's outline, a hairline in the line colour of the chrome it sits on. */
 const fieldOutline = `${config.borderWidth.B300} solid ${color.Background.ContainerLine}`;
@@ -20,7 +21,7 @@ export const SearchField = style([
     background: color.Background.ContainerHover,
     borderBlock: fieldOutline,
     borderInline: fieldOutline,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.field,
     // A text field's pointer and alignment, though it is a button.
     color: 'inherit',
     cursor: 'text',

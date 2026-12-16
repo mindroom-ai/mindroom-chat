@@ -91,7 +91,8 @@ import * as css from './RoomViewHeaderLayout.css';
 
 export type RoomViewHeaderProps = {
   hasMindroomAgents?: boolean;
-  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'>;
+  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'> &
+    Partial<Pick<ReturnType<typeof useRoomViewMode>, 'availableViewModes' | 'storedViewMode'>>;
   joinRequestCount?: number;
   /** The open thread, if any: the room's view switch does not apply inside a thread. */
   threadId?: string;
@@ -202,24 +203,25 @@ const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): stri
  * room's roots with a chip for each thread. Classic stays a stored choice (or Jump to Time); from
  * it the switch goes to Compact.
  */
-const useViewSwitch = (
-  room: Room,
-  hasMindroomAgents: boolean | undefined,
-  viewOverride: RoomViewHeaderProps['viewOverride']
-) => {
-  const stored = useRoomViewMode(room.roomId, hasMindroomAgents);
-  const { availableViewModes } = stored;
-  const { viewMode, setViewMode } = viewOverride ?? stored;
+const useViewSwitch = (room: Room, viewOverride: RoomViewHeaderProps['viewOverride']) => {
+  const supplied = viewOverride?.availableViewModes !== undefined;
+  const fallback = useRoomViewMode(room.roomId, {
+    viewOverride: supplied ? viewOverride.viewMode : undefined,
+  });
+  const availableViewModes = viewOverride?.availableViewModes ?? fallback.availableViewModes;
+  const storedViewMode = supplied ? viewOverride.storedViewMode : fallback.storedViewMode;
+  const { viewMode, setViewMode } = viewOverride ?? fallback;
   const fullMode: RoomViewMode | undefined = availableViewModes.includes('threaded')
     ? 'threaded'
     : availableViewModes.find((mode) => mode !== 'compact');
   if (!availableViewModes.includes('compact') || fullMode === undefined) {
-    return { viewMode, viewSwitch: undefined };
+    return { viewMode, viewSwitch: undefined, resetView: undefined };
   }
   const compact = viewMode === 'compact';
   return {
     viewMode,
     viewSwitch: { compact, toggle: () => setViewMode(compact ? fullMode : 'compact') },
+    resetView: storedViewMode === undefined ? undefined : () => setViewMode(undefined),
   };
 };
 
@@ -268,7 +270,7 @@ export function RoomViewHeader({
     fixedPluginSlots
   );
   const mx = useMatrixClient();
-  const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents, viewOverride);
+  const { viewMode, viewSwitch, resetView } = useViewSwitch(room, viewOverride);
   const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
   const savedHidden = roomThreadFilterBarHidden(viewMode, hideFilterBar);
   const dismissReveal = savedHidden ? onDismissFilterBarReveal : undefined;
@@ -501,6 +503,18 @@ export function RoomViewHeader({
         active: viewSwitch.compact,
         run: viewSwitch.toggle,
         marker: 'data-room-view-switch',
+      },
+    resetView &&
+      !threadId && {
+        id: 'resetView',
+        label: t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault'),
+        icon: Icons.Reload,
+        placement: 'menu',
+        marker: 'data-use-room-default',
+        run: (opener) => {
+          resetView();
+          if (opener) restoreFocusAfterDismiss(opener);
+        },
       },
     hasFilterBar && {
       id: 'filterBar',

@@ -1,37 +1,13 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import {
-  ListNavigation,
-  menuFill,
-  quietNavInk,
-  roomFill,
-  roomListContainer,
-  roomNotch,
-} from '../ListNavigation.css';
+import { navItemMinBlockSize } from '../../ui/nav/NavItem.css';
+import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../ListNavigation.css';
 
 export const roomNotchInset = createVar();
-export const roomLeadingInset = createVar();
-export const roomSpacing = createVar();
-const glyphSize = createVar();
-export const roomGlyphSize = fallbackVar(glyphSize, toRem(20));
+export const roomRowSpacingVar = createVar();
+export const roomRowSpacing = fallbackVar(roomRowSpacingVar, config.space.S200);
+export const roomGlyphSize = toRem(20);
 const disclosureWidth = createVar();
-
-/** Leave space for names beside status and the disclosure, including at larger page zoom. */
-export const RoomListLayout = style({
-  '@container': {
-    [`${roomListContainer} (inline-size < ${toRem(190)})`]: {
-      selectors: {
-        '&&': {
-          vars: {
-            [roomLeadingInset]: roomSpacing,
-            [roomSpacing]: config.space.S100,
-            [glyphSize]: toRem(16),
-          },
-        },
-      },
-    },
-  },
-});
 
 const resting = `${ListNavigation} &`;
 const selected = `${resting}[data-selected=true]`;
@@ -45,7 +21,7 @@ export const RoomRow = style({
       content: '""',
       position: 'absolute',
       insetInlineStart: fallbackVar(roomNotchInset, '0px'),
-      insetBlock: toRem(9),
+      insetBlock: `calc(${navItemMinBlockSize} / 4)`,
       inlineSize: toRem(2),
       borderRadius: config.radii.Pill,
       backgroundColor: fallbackVar(roomNotch, 'transparent'),
@@ -103,13 +79,14 @@ globalStyle(`${RoomRow}:has(> ${RoomDisclosure}) > [data-shown]`, {
 });
 export const RoomContent = style({
   selectors: {
-    [`${ListNavigation} &&`]: {
-      paddingInlineStart: fallbackVar(roomLeadingInset, config.space.S200),
-      paddingInlineEnd: fallbackVar(roomSpacing, config.space.S200),
+    [`${ListNavigation} &&`]: { paddingInline: roomRowSpacing, gap: roomRowSpacing },
+    // The toggle supplies the end space. Leave the rest of the link to the name and its marks.
+    [`${RoomRow}:has(> ${RoomDisclosure}) &&`]: { paddingInlineEnd: 0 },
+    [`${RoomRow}:has(> ${RoomDisclosure}):has(> [data-shown=true]) &&`]: {
+      paddingInlineEnd: toRem(6),
     },
   },
 });
-export const RoomContentGroup = style({ gap: fallbackVar(roomSpacing, config.space.S200) });
 export const RoomLabel = style({});
 globalStyle(
   `${ListNavigation} ${RoomRow}[data-highlight=false]:not([data-selected=true]) ${RoomLabel}`,

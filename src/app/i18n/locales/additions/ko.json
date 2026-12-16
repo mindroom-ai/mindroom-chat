@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "간결 보기",
+        "useRoomDefault": "방의 기본 보기 사용",
         "threadFiltersActive": "스레드 필터 (사용 중)",
         "mindroomSettings": "MindRoom 설정"
       },

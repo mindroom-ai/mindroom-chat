@@ -1,20 +1,23 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from './corners';
+
+const segmentInset = toRem(2);
 
 /** A segmented control: `radio` options in a `radiogroup`, or `aria-pressed` toggle buttons. */
 export const Segments = style({
   display: 'inline-flex',
   flexShrink: 0,
-  padding: toRem(2),
+  padding: segmentInset,
   columnGap: toRem(2),
-  borderRadius: config.radii.R400,
+  borderRadius: `calc(${corner.control} + ${segmentInset})`,
   backgroundColor: color.SurfaceVariant.Container,
 });
 
 export const Segment = style({
   padding: `${toRem(4)} ${config.space.S200}`,
   border: 0,
-  borderRadius: config.radii.R300,
+  borderRadius: corner.control,
   background: 'transparent',
   color: color.SurfaceVariant.OnContainer,
   font: 'inherit',

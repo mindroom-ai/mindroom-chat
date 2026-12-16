@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 import {
@@ -105,32 +106,6 @@ const openFixture = async (
   const editor = composer.locator('[data-editable-name="RoomInput"]');
   await expect(editor).toBeVisible({ timeout: 60_000 });
   return { composer, editor, fixture, user };
-};
-
-const attachFiles = async (
-  page: Page,
-  composer: Locator,
-  firstName: string,
-  ...moreNames: string[]
-) => {
-  const chooser = page.waitForEvent('filechooser');
-  const more = composer.getByRole('button', { name: 'More actions', exact: true });
-  if (await more.isVisible()) {
-    await more.click();
-    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
-  } else {
-    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
-  }
-  await (
-    await chooser
-  ).setFiles(
-    [firstName, ...moreNames].map((name) => ({
-      name,
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Example file contents.'),
-    }))
-  );
-  await expect(composer.getByText(firstName, { exact: true })).toBeVisible();
 };
 
 const queueUpload = async (
@@ -345,8 +320,8 @@ for (const phone of [false, true]) {
     await expect(boardToggle).toHaveAttribute('aria-expanded', 'true');
     if (phone) {
       await editor.focus();
-      // Both cards' controls fit, but the long staged list still needs its own scrollport.
-      await page.setViewportSize({ width: 390, height: 440 });
+      // Leave room for the timeline and both headers. The long staged list still scrolls.
+      await page.setViewportSize({ width: 390, height: 640 });
       const list = board.locator(':scope > div');
       await expect
         .poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight))
@@ -448,18 +423,70 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   const removeAll = board.getByRole('button', { name: 'Remove All', exact: true });
   const removeFile = board.getByRole('button', { name: 'Cancel Upload', exact: true }).first();
   const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+  const thread = page.getByTestId('thread-column');
+  const scroll = thread.locator('[data-thread-header-scroller]');
+  const jump = thread.getByRole('button', { name: 'Jump to Latest', exact: true });
+  await scroll.evaluate((el) => {
+    el.scrollTop -= 500;
+  });
+  await expect(jump).toBeVisible();
 
+  const keyboardHeight = () =>
+    page.locator('#root').evaluate((root) => root.getBoundingClientRect().height);
+  const banner = thread.locator('[data-thread-header]');
+  const stackLocator = row.locator('..');
+  const keyboardWithTimeline = 460;
   await editor.focus();
-  await page.evaluate(() => window.__setKeyboardViewport?.(310, 0, 'resize'));
+  await page.evaluate(
+    (height) => window.__setKeyboardViewport?.(height, 0, 'resize'),
+    keyboardWithTimeline
+  );
+  await expect.poll(keyboardHeight).toBe(keyboardWithTimeline);
   await expect
-    .poll(() => page.locator('#root').evaluate((root) => root.getBoundingClientRect().height))
-    .toBe(310);
+    .poll(async () => {
+      const [header, control] = await Promise.all([banner.boundingBox(), jump.boundingBox()]);
+      return header && control ? control.y - (header.y + header.height) : -Infinity;
+    })
+    .toBeGreaterThanOrEqual(0);
+  await jump.click({ timeout: 5_000 });
+  // Jump can release editor focus. Read the latest row with the keyboard taking space again.
+  await editor.focus();
+  await expect.poll(keyboardHeight).toBe(keyboardWithTimeline);
+  await expect
+    .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThan(2);
+  const last = scroll
+    .getByText('Example handover reply 10', { exact: true })
+    .locator('xpath=ancestor::*[@data-message-id][1]');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () => {
+      const [header, reply, files] = await Promise.all([
+        banner.boundingBox(),
+        last.boundingBox(),
+        stackLocator.boundingBox(),
+      ]);
+      return header && reply && files
+        ? Math.max(header.y + header.height - reply.y, reply.y + reply.height - files.y)
+        : Infinity;
+    })
+    .toBeLessThanOrEqual(0);
+  expect(
+    await last.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })
+  ).toBe(true);
+  await expect(row).toContainText(caption);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  await page.evaluate(() => window.__setKeyboardViewport?.(310, 0, 'resize'));
+  await expect.poll(keyboardHeight).toBe(310);
   expect(page.viewportSize()?.height).toBe(844);
 
-  const thread = page.getByTestId('thread-column');
   const [header, stack, jobs, cancelBox] = await Promise.all([
     thread.locator('[data-room-header]').boundingBox(),
-    row.locator('..').boundingBox(),
+    stackLocator.boundingBox(),
     thread.locator('[data-jobs-bar]').boundingBox(),
     cancel.boundingBox(),
   ]);
@@ -505,6 +532,7 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await removeFile.click();
   await expect(board.getByText(discarded, { exact: true })).toHaveCount(0);
   await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveCount(1);
+
   await page.mouse.wheel(0, -150);
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await cancel.click();

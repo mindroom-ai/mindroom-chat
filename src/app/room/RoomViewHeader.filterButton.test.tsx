@@ -14,7 +14,8 @@ import { clearToolCallOverrides } from '../messages/toolCallVisibility';
 const { view, screen, navigate, pins, roomMembers } = vi.hoisted(() => ({
   view: {
     mode: 'compact',
-    setViewMode: () => undefined,
+    setViewMode: (_mode: RoomViewMode | undefined): void => undefined,
+    stored: undefined as RoomViewMode | undefined,
   },
   screen: { size: 'Desktop' },
   navigate: vi.fn(),
@@ -105,6 +106,7 @@ vi.mock('../navigation/useRoomViewMode', () => ({
   useRoomHasMindroomAgent: () => false,
   useRoomViewMode: () => ({
     viewMode: view.mode,
+    storedViewMode: view.stored,
     setViewMode: view.setViewMode,
     availableViewModes: ['compact', 'threaded', 'classic'],
   }),
@@ -115,6 +117,7 @@ afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
   screen.size = 'Desktop';
+  view.stored = undefined;
   navigate.mockReset();
   pins.ids = [];
   roomMembers.list = [];
@@ -364,6 +367,8 @@ const popupOpener = (button: ReactTestInstance) => ({
   getClientRects: () => [new DOMRect()],
   getBoundingClientRect: () => new DOMRect(),
   hasAttribute: (name: string) => Object.hasOwn(button.props, name),
+  ownerDocument: document,
+  focus: vi.fn(),
 });
 
 const openMenu = () => {
@@ -373,6 +378,40 @@ const openMenu = () => {
     more.props.onClick({ currentTarget: popupOpener(more) });
   });
 };
+
+describe('Use room default', () => {
+  const reset = () => buttons((node) => 'data-use-room-default' in node.props)[0];
+
+  it.each(['Desktop', 'Mobile'])('clears a personal view from the %s room menu', (size) => {
+    screen.size = size;
+    view.stored = 'classic';
+    const setViewMode = vi.fn(() => {
+      view.stored = undefined;
+    });
+    view.setViewMode = setViewMode;
+    renderHeader({ mode: 'classic' });
+    expect(reset()).toBeUndefined();
+
+    openMenu();
+    const entry = reset();
+    expect(entry).toBeDefined();
+    expect(entry?.props['aria-checked']).toBeUndefined();
+    expect(entry && textOf(entry)).toContain('Use room default');
+    act(() => {
+      entry?.props.onClick();
+    });
+    expect(setViewMode).toHaveBeenCalledWith(undefined);
+    expect(reset()).toBeUndefined();
+    openMenu();
+    expect(reset()).toBeUndefined();
+  });
+
+  it('does not offer reset without a personal choice', () => {
+    renderHeader();
+    openMenu();
+    expect(reset()).toBeUndefined();
+  });
+});
 
 describe("a phone's room header", () => {
   const entry = (name: string): ReactTestInstance | undefined =>

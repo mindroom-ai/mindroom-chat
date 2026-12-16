@@ -364,141 +364,99 @@ test('opens a single-space all-spaced Home expanded by default with an empty Roo
 test.describe('narrow touch drawer', () => {
   test.use({ viewport: { width: 375, height: 800 }, hasTouch: true, isMobile: true });
 
-  test('an unread room branch in a Home space keeps its name and toggle at 125% zoom', async ({
-    page,
-  }) => {
-    test.slow();
-    const account = await registerDisposableUser(`hss_zoom_${RUN}`, PASSWORD);
-    const peer = await registerDisposableUser(`hss_zoom_peer_${RUN}`, PASSWORD);
-    const space = await createRoom(HOMESERVER, account.accessToken, {
-      name: 'Studio',
-      space: true,
-    });
-    const parent = await createRoom(HOMESERVER, account.accessToken, {
-      name: 'Sketchbook',
-      invite: [peer.userId],
-    });
-    const sibling = await createRoom(HOMESERVER, account.accessToken, { name: 'Palette' });
-    const child = await createRoom(HOMESERVER, account.accessToken, { name: 'Drafts' });
-    await addRoomToSpace(HOMESERVER, account.accessToken, space, parent);
-    await addRoomToSpace(HOMESERVER, account.accessToken, space, sibling);
-    await addRoomToSpace(HOMESERVER, account.accessToken, parent, child);
-    await sendStateEvent(HOMESERVER, account.accessToken, child, 'm.space.parent', parent, {
-      via: [new URL(HOMESERVER).host],
-      canonical: true,
-    });
-    await joinRoom(HOMESERVER, peer.accessToken, parent);
+  const cases = [
+    { location: 'Home space', nested: true, zoom: 100 },
+    { location: 'Home space', nested: true, zoom: 125 },
+    { location: 'Home space', nested: false, zoom: 125 },
+    { location: 'Outside spaces', nested: true, zoom: 125 },
+    { location: 'focused Space', nested: true, zoom: 125 },
+  ] as const;
 
-    await seedSettings(page, { pageZoom: 125 });
-    await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
-    await page.goto('/home/');
-    await expect(page.locator('html')).toHaveCSS('font-size', '20px');
-    const row = homeNav(page).locator(`[data-room-id="${parent}"]`);
-    const link = row.getByRole('link');
-    const name = link.getByText('Sketchbook', { exact: true });
-    const peerName = homeNav(page).getByText('Palette', { exact: true });
-    const toggle = row.getByRole('button', { name: 'Toggle rooms in Sketchbook' });
-    const childLink = homeNav(page).getByRole('link', { name: 'Drafts', exact: true });
-    await expect(childLink).toBeVisible();
-    await sendRoomMessage(HOMESERVER, peer.accessToken, parent, {
-      msgtype: 'm.text',
-      body: 'Hello',
-    });
-    const badge = link.getByText('1', { exact: true });
-    await expect(badge).toBeVisible();
-
-    const title = await name.boundingBox();
-    const siblingTitle = await peerName.boundingBox();
-    const unread = await badge.boundingBox();
-    const roomLink = await link.boundingBox();
-    const disclosure = await toggle.boundingBox();
-    if (!title || !siblingTitle || !unread || !roomLink || !disclosure) {
-      throw new Error('Expected room labels, unread count, link and toggle to have boxes');
-    }
-    expect(title.width, 'room name has room for more than an ellipsis').toBeGreaterThanOrEqual(35);
-    expect(title.x).toBeCloseTo(siblingTitle.x, 0);
-    expect(title.x + title.width).toBeLessThanOrEqual(unread.x);
-    expect(unread.x + unread.width).toBeLessThanOrEqual(disclosure.x);
-    expect(roomLink.x + roomLink.width).toBeLessThanOrEqual(disclosure.x);
-    expect(disclosure.width).toBeGreaterThanOrEqual(44);
-
-    await toggle.tap();
-    await expect(childLink).toBeHidden();
-    await expect(page).toHaveURL(/\/home\/?$/);
-    await name.tap();
-    await expect
-      .poll(() => decodeURIComponent(new URL(page.url()).pathname))
-      .toBe(`/home/${parent}`);
-  });
-
-  for (const location of ['Outside spaces', 'focused Space']) {
-    test(`an unread nested branch with a lock keeps its name in ${location} at 125% zoom`, async ({
+  for (const [index, { location, nested, zoom }] of cases.entries()) {
+    test(`an unread ${nested ? 'nested ' : ''}branch keeps its name in ${location} at ${zoom}% zoom`, async ({
       page,
     }) => {
       test.slow();
-      const focusedSpace = location === 'focused Space';
-      const suffix = `${focusedSpace ? 'space' : 'home'}_${RUN}`;
-      const account = await registerDisposableUser(`hss_branch_${suffix}`, PASSWORD);
-      const peer = await registerDisposableUser(`hss_branch_peer_${suffix}`, PASSWORD);
+      const account = await registerDisposableUser(`hss_branch_${RUN}_${index}`, PASSWORD);
+      const peer = await registerDisposableUser(`hss_branch_peer_${RUN}_${index}`, PASSWORD);
       const token = account.accessToken;
-      const root = await createRoom(HOMESERVER, token, { name: 'Workshop' });
       const branch = await createRoom(HOMESERVER, token, {
         name: 'Sketchbook',
         invite: [peer.userId],
       });
+      const sibling = await createRoom(HOMESERVER, token, { name: 'Palette' });
       const leaf = await createRoom(HOMESERVER, token, { name: 'Drafts' });
-      for (const [parent, child] of [
-        [root, branch],
-        [branch, leaf],
-      ] as const) {
+      const nest = async (parent: string, child: string) => {
         await addRoomToSpace(HOMESERVER, token, parent, child);
         await sendStateEvent(HOMESERVER, token, child, 'm.space.parent', parent, {
           via: [new URL(HOMESERVER).host],
           canonical: true,
         });
+      };
+      await nest(branch, leaf);
+      let roots = [branch, sibling];
+      if (nested) {
+        const root = await createRoom(HOMESERVER, token, { name: 'Workshop' });
+        await nest(root, branch);
+        await nest(root, sibling);
+        roots = [root];
       }
-      if (focusedSpace) {
+      if (location !== 'Outside spaces') {
         const space = await createRoom(HOMESERVER, token, { name: 'Studio', space: true });
-        await addRoomToSpace(HOMESERVER, token, space, root);
+        for (const root of roots) await addRoomToSpace(HOMESERVER, token, space, root);
+        // Mixed Home starts collapsed, so exercise the actual expansion.
+        await createRoom(HOMESERVER, token, { name: 'Personal notes' });
       }
       await joinRoom(HOMESERVER, peer.accessToken, branch);
 
-      await seedSettings(page, { pageZoom: 125 });
+      await seedSettings(page, { pageZoom: zoom });
       await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
       await page.goto('/home/');
-      await expect(page.locator('html')).toHaveCSS('font-size', '20px');
-      if (focusedSpace) {
+      await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+      if (location === 'focused Space') {
         await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Studio' }).tap();
+      } else if (location === 'Home space') {
+        await homeNav(page).getByRole('button', { name: 'Toggle rooms in Studio' }).tap();
       }
       const nav = page.getByRole('navigation', {
-        name: focusedSpace ? 'Studio' : 'Home',
+        name: location === 'focused Space' ? 'Studio' : 'Home',
         exact: true,
       });
-      const group = nav.locator(`[data-sub-rooms-of="${root}"]`);
-      const link = group.getByRole('link').filter({ hasText: 'Sketchbook' });
+      const link = nav.getByRole('link', { name: /^Sketchbook/ });
       const name = link.getByText('Sketchbook', { exact: true });
-      const toggle = group.getByRole('button', { name: 'Toggle rooms in Sketchbook' });
-      const childLink = group.getByRole('link', { name: 'Drafts', exact: true });
+      const toggle = nav.getByRole('button', { name: 'Toggle rooms in Sketchbook' });
+      const childLink = nav.getByRole('link', { name: 'Drafts', exact: true });
+      const badge = link.getByText('1', { exact: true });
       await expect(childLink).toBeVisible();
       await expect(link.locator('svg')).toBeVisible();
       await sendRoomMessage(HOMESERVER, peer.accessToken, branch, {
         msgtype: 'm.text',
         body: 'New sketch',
       });
-      await expect(link.getByText('1', { exact: true })).toBeVisible();
+      await expect(badge).toBeVisible();
 
       const title = await name.boundingBox();
+      const siblingTitle = await nav.getByText('Palette', { exact: true }).boundingBox();
+      const unread = await badge.boundingBox();
       const roomLink = await link.boundingBox();
       const disclosure = await toggle.boundingBox();
-      if (!title || !roomLink || !disclosure) throw new Error('Expected nested branch boxes');
-      expect(title.width, 'nested name fits more than an ellipsis').toBeGreaterThanOrEqual(35);
+      if (!title || !siblingTitle || !unread || !roomLink || !disclosure) {
+        throw new Error('Expected label, sibling, unread, link and toggle boxes');
+      }
+      expect(title.width, 'show several letters, not just an ellipsis').toBeGreaterThanOrEqual(35);
+      expect(title.x).toBeCloseTo(siblingTitle.x, 0);
+      expect(title.x + title.width).toBeLessThanOrEqual(unread.x);
+      expect(unread.x + unread.width).toBeLessThanOrEqual(roomLink.x + roomLink.width);
       expect(roomLink.x + roomLink.width).toBeLessThanOrEqual(disclosure.x);
       expect(disclosure.width).toBeGreaterThanOrEqual(44);
+      expect(disclosure.height).toBe((36 * zoom) / 100);
 
       const url = page.url();
       await toggle.tap();
       await expect(childLink).toBeHidden();
       await expect(page).toHaveURL(url);
+      await name.tap();
+      await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname)).toContain(branch);
     });
   }
 });

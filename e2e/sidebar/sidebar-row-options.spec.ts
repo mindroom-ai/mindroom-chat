@@ -245,7 +245,7 @@ for (const direction of ['ltr', 'rtl'] as const) {
       const parent = row.getByRole('link');
       const peer = roomRow(page, 'Agent canvas').getByText('Agent canvas', { exact: true });
       const child = pageNav(page).getByRole('link', { name: 'Milestones', exact: true });
-      const toggle = row.locator('button[aria-expanded]');
+      const toggle = row.locator(':scope > a + [data-shown] + button[aria-expanded]');
       await expect(child).toBeVisible();
       const start = direction === 'ltr' ? 'left' : 'right';
       const parentStart = (await box(parent.getByText('Launch plans')))[start];
@@ -256,6 +256,7 @@ for (const direction of ['ltr', 'rtl'] as const) {
       );
 
       const rest = await box(toggle);
+      expect(rest.height).toBe(32);
       const options = row.locator('[data-shown] button');
       await row.hover();
       await options.hover();

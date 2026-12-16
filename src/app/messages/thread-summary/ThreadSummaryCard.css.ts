@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassSurface } from '../../ui/styles/Glass.css';
 
 export const ThreadSummaryCard = style([
@@ -10,7 +11,7 @@ export const ThreadSummaryCard = style([
     minWidth: 0,
     maxWidth: `min(100%, ${toRem(420)})`,
     padding: `${toRem(10)} ${toRem(14)}`,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.card,
     color: color.SurfaceVariant.OnContainer,
   },
 ]);
