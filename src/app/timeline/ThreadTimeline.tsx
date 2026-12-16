@@ -1,6 +1,7 @@
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
+import { LONG_TEXT_PREVIEW_ATTRIBUTE } from '../messages/content/renderableLongText';
 import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
@@ -1051,15 +1052,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
   // A short preview isn't evidence that the full answer fits at the live edge.
-  const coldUnreadRows = useMemo(() => {
+  const coldUnread = useMemo(() => {
     void layoutRevision; // Sidecar hydration can change content without replacing its event.
-    if (unreadIndex === undefined) return [];
-    return threadEvents.slice(unreadIndex).filter((row) => {
+    if (unreadIndex === undefined) return false;
+    return threadEvents.slice(unreadIndex).some((row) => {
       const source = getLongTextSource(getRowContent(row));
       return !!source && !getCachedLongTextContent(source, mx);
     });
   }, [getRowContent, layoutRevision, mx, threadEvents, unreadIndex]);
-  const coldUnread = coldUnreadRows.length > 0;
   useEffect(
     () => (coldUnread ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
     [coldUnread, mx]
@@ -1345,25 +1345,26 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       bottomFollow.completeUnreadPlacement(visit);
   }, [bottomFollow, hideOpeningThreadRows, openingDestination, visit]);
   const hasProvisionalTextInView = useCallback(() => {
-    if (!coldUnreadRows.length) return false;
-    if (bottomFollow.isOpeningThread(visit)) return true;
+    if (unreadIndex === undefined) return false;
+    if (coldUnread && bottomFollow.isOpeningThread(visit)) return true;
     const scroller = scrollRef.current;
     if (!scroller) return false;
-    // An offscreen sidecar cannot make the current landing provisional. It may not even load
-    // if the reader goes straight to the end using the scrollbar.
+    // Cache publication can precede committing the full body; receipts describe the DOM.
+    // Offscreen previews must not prevent a reader who has manually reached an actual end.
     const { top, bottom } = readableScrollBounds(scroller);
-    return coldUnreadRows.some((row) => {
-      const id = row.getId();
-      const box = id ? getEventElementById(scroller, id)?.getBoundingClientRect() : undefined;
-      return !!box && box.bottom > top && box.top < bottom;
-    });
-  }, [bottomFollow, coldUnreadRows, scrollRef, visit]);
+    return Array.from(scroller.querySelectorAll(`[${LONG_TEXT_PREVIEW_ATTRIBUTE}]`)).some(
+      (preview) => {
+        const box = preview.closest('[data-message-id]')?.getBoundingClientRect();
+        return !!box && box.bottom > top && box.top < bottom;
+      }
+    );
+  }, [bottomFollow, coldUnread, scrollRef, unreadIndex, visit]);
   const canReadOpening = useCallback(
     () =>
       !hideOpeningThreadRows &&
+      !hasProvisionalTextInView() &&
       (bottomFollow.allowsThreadGapRead() ||
-        (!hasProvisionalTextInView() &&
-          !incompleteOpening &&
+        (!incompleteOpening &&
           (openingDestination !== 'pending' ||
             session.snapshot.history.backwardBoundaryConfirmed))),
     [

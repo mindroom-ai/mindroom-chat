@@ -47,7 +47,7 @@ import {
 } from '../../matrix/protocol/aiRun';
 import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
 import type { LongTextSource } from '../../matrix/protocol/longText';
-import { getRenderableLongTextSource } from './renderableLongText';
+import { getRenderableLongTextSource, LONG_TEXT_PREVIEW_ATTRIBUTE } from './renderableLongText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
@@ -616,24 +616,25 @@ function AgentTextMessage({
     renderAfterBody: renderRunErrorCard(options, resolved.content),
     wrapBody: options.wrapTextBody,
     // React capture follows the reply tree, including portals and non-bubbling scrolls.
-    bodyProps: trackInteraction
-      ? {
-          ref: bodyRef,
-          onClickCapture: markInteraction,
-          onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
-            if (
-              (event.key === 'Enter' || event.key === ' ') &&
-              event.target instanceof Element &&
-              event.target.getAttribute('role') === 'button'
-            ) {
-              markInteraction(event);
-            }
-          },
-          onAuxClickCapture: markInteraction,
-          onContextMenuCapture: markInteraction,
-          onScrollCapture: markInteraction,
-        }
-      : undefined,
+    bodyProps: {
+      [LONG_TEXT_PREVIEW_ATTRIBUTE]: longTextSource && !resolved.isCompleteContent ? '' : undefined,
+      ...(trackInteraction && {
+        ref: bodyRef,
+        onClickCapture: markInteraction,
+        onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
+          if (
+            (event.key === 'Enter' || event.key === ' ') &&
+            event.target instanceof Element &&
+            event.target.getAttribute('role') === 'button'
+          ) {
+            markInteraction(event);
+          }
+        },
+        onAuxClickCapture: markInteraction,
+        onContextMenuCapture: markInteraction,
+        onScrollCapture: markInteraction,
+      }),
+    },
     renderUrlsPreview:
       isThinkingPlaceholder || resolved.toolMetadataStatus === 'loading'
         ? undefined

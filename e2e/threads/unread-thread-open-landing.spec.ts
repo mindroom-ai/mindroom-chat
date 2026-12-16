@@ -388,7 +388,9 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     const dispatches = await page.evaluate(
       () => Reflect.get(window, 'dispatched') as Array<{ id: string; view: Frame | null }>
     );
-    expect(dispatches.filter((r) => r.id === id).map((r) => r.view?.newestShown)).toEqual([true]);
+    expect(dispatches.filter((r) => r.id === id)).toMatchObject([
+      { view: { newestShown: true, wholeAnswerLoaded: true } },
+    ]);
   };
   const scroller = page
     .locator('[data-thread-header-scroller]')
