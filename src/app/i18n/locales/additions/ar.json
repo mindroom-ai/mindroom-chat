@@ -1945,6 +1945,7 @@
       "messageReactionActions": {
         "reactionFailed": "تعذر تغيير تفاعلك. حاول مرة أخرى."
       },
+      "historicalActivity": "نشاط تاريخي",
       "pinHistory": {
         "pinnedBy": "ثبّت ⁨{{name}}⁩ رسالة",
         "pinned": "تم تثبيت رسالة",

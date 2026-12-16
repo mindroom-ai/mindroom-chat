@@ -1795,6 +1795,7 @@
       "messageReactionActions": {
         "reactionFailed": "無法變更你的反應，請再試一次。"
       },
+      "historicalActivity": "歷史活動",
       "pinHistory": {
         "pinnedBy": "{{name}} 釘選了一則訊息",
         "pinned": "一則訊息已釘選",

@@ -255,7 +255,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 86), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 87), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -345,6 +345,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 84 `ClientPlugin.relatedAttachmentKeys`
 - version 85 `ui`'s `SheetActions` adds `layout="stacked"` for full-width confirmation buttons
 - version 86 `matrix`'s `getLoadedThreadSilentRuns`, `subscribeLoadedThreadSilentRuns` and `LoadedThreadSilentRuns`
+- version 87 `ClientPlugin.matchHistoricalActivity` and `HistoricalActivityEvent` in `core`
 
 ## Page zoom
 
@@ -441,6 +442,26 @@ In Classic view, a group of thread replies quotes the thread root once, and the 
 Declare `relatedAttachmentKeys?: readonly string[]` for original Matrix message content fields such as `org.example.source_id`. The host validates and deduplicates the names: they must contain a dot and no whitespace, and cannot use `m.*` or `io.mindroom.submission`.
 
 The first enabled key with a non-blank string value identifies a send only among loaded events from the same room, sender, timestamp, and thread scope. An eligible group has exactly one original text anchor and at least one compatible media sibling. Native `io.mindroom.submission` markers always take precedence. Edits can change what is displayed but cannot add group membership. The host owns rendering, actions, and whether a sibling needs its own row; the plugin supplies no rendering callbacks for this capability.
+
+## Historical activity notices (API v87)
+
+An import plugin can provide `matchHistoricalActivity(event: HistoricalActivityEvent): boolean` on its default `ClientPlugin` export, for example:
+
+```ts
+import type { ClientPlugin } from '@mindroom/client-sdk/core';
+
+export default {
+  matchHistoricalActivity: ({ content, roomCreate }) =>
+    roomCreate.content['org.example.archive_version'] === 1 &&
+    content['org.example.source_event'] === 'archive:status:000042',
+} satisfies ClientPlugin;
+```
+
+Use a marker from original room creation and validate the exact source stamp according to the import format; do not infer an activity record from its body. The predicate is pure and synchronous. It receives `eventId`, `roomId`, `sender`, `type`, `originServerTs` and original `content`, plus `roomCreate.originServerTs` and original `roomCreate.content`. Plugins must not mutate either content object or its nested values; the host does not freeze them at runtime. The timestamps come from the server events, not their message content or `unsigned` metadata.
+
+The host only asks enabled plugins about persisted, unencrypted `m.room.message` / `m.text` from the viewer's homeserver, in the same room and strictly older than that room's creation. It skips state events, redactions, known edits, replacements, relations and messages with formatted content. Missing or invalid data, a thrown predicate, or a result other than `true` leaves the normal rendering unless another enabled plugin matches.
+
+A match shows the original text as a muted **Historical activity** notice, not plugin HTML or a state change, in the room timeline (including chronological rooms, Classic, and Compact when it falls back to timeline rows). Compact thread cards do not show notices. The event still has its original sender, source and message actions. The thread view, permissions and notifications are unchanged.
 
 ## Message body formatters
 

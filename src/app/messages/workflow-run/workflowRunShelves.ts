@@ -47,6 +47,7 @@ type ShelfRows = {
   viewerId?: string;
   timelineSetFor: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
   isHidden: (event: MatrixEvent) => boolean;
+  isGroupingBoundary?: (event: MatrixEvent) => boolean;
   pinnedIds?: ReadonlySet<string>;
   findResultId?: string;
   forkPrefixEventIds?: ReadonlySet<string>;
@@ -97,6 +98,7 @@ const collectCandidates = (
     if (
       event.isRedacted() ||
       forkBoundary ||
+      rows.isGroupingBoundary?.(event) ||
       rows.pinnedIds?.has(eventId) ||
       eventId === rows.findResultId ||
       rows.hasThreadReplies?.(eventId) ||

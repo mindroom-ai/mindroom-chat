@@ -317,6 +317,7 @@ type AttachmentMember = {
 export type MessageRowEstimateOptions = {
   compact: boolean;
   chronologicalRoom?: boolean;
+  forceAuthorHeader?: boolean;
   readingLayout?: boolean;
   wrapChars?: number;
   coarsePointer?: boolean;
@@ -727,7 +728,8 @@ export const estimateThreadRowHeight = (
   // The chronological room trims 2 px on each side of the body and halves the default
   // 16 px author-group gap. The same sender's rows already had no gap to halve.
   const rowPx = bodyPx - (opts.chronologicalRoom ? 4 : 0);
-  if (!startsAuthorGroup(above, event) && !entry.ownRun) return rowPx + dayPx;
+  if (!opts.forceAuthorHeader && !startsAuthorGroup(above, event) && !entry.ownRun)
+    return rowPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
   const gapSaved = opts.chronologicalRoom ? 8 : 0;
   // The full-width body sits below the header; the inline model badge doesn't add height.
@@ -740,12 +742,19 @@ export const estimateThreadRowHeight = (
 export const estimateRoomRowHeight = (
   event: MatrixEvent,
   above: MatrixEvent | undefined,
-  opts: Omit<MessageRowEstimateOptions, 'compact'> & { threadBadge?: boolean } = {}
+  opts: Omit<MessageRowEstimateOptions, 'compact'> & {
+    threadBadge?: boolean;
+    historicalActivityBody?: string;
+  } = {}
 ): number => {
   const type = event.getType();
   if (event.getStateKey() !== undefined)
     return NOTICE_STATE_EVENT_TYPES.has(type) ? EXTRA.state : 0;
   if (!getTimelineMessageKind(type)) return 0;
-  const rowPx = estimateThreadRowHeight(event, above, { ...opts, compact: false });
+  const rowPx = opts.historicalActivityBody
+    ? (opts.chronologicalRoom ? 4 : ROW.base) +
+      20 * countWrappedLines(opts.historicalActivityBody, opts.wrapChars ?? COL.wrap) +
+      (!opts.chronologicalRoom && startsTimelineDay(event, above) ? DAY_DIVIDER_ESTIMATE_PX : 0)
+    : estimateThreadRowHeight(event, above, { ...opts, compact: false });
   return rowPx === 0 ? 0 : rowPx + (opts.threadBadge ? EXTRA.badge : 0);
 };

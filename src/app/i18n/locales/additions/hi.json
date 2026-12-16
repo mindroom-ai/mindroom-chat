@@ -1825,6 +1825,7 @@
       "messageReactionActions": {
         "reactionFailed": "आपकी प्रतिक्रिया बदली नहीं जा सकी। फिर से कोशिश करें।"
       },
+      "historicalActivity": "ऐतिहासिक गतिविधि",
       "pinHistory": {
         "pinnedBy": "{{name}} ने एक संदेश पिन किया",
         "pinned": "एक संदेश पिन किया गया",

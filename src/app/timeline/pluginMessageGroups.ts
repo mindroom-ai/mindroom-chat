@@ -91,6 +91,7 @@ type GroupRows = {
   // Uses rowEditTimelineSet and rowEventRoom for fork prefix rows in threads.
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
   isHidden: (event: MatrixEvent) => boolean;
+  isGroupingBoundary?: (event: MatrixEvent) => boolean;
   isFoldBreak?: (eventId: string) => boolean;
   isQuietMarker?: (event: MatrixEvent) => boolean;
   breakBeforeEventIds?: ReadonlySet<string>;
@@ -343,6 +344,7 @@ export const planPluginMessageGroups = (
     if (
       foldBreak ||
       automationTurnStart ||
+      rows.isGroupingBoundary?.(event) ||
       !sender ||
       event.getStateKey() !== undefined ||
       getTimelineMessageKind(type) !== 'message' ||

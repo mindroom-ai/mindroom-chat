@@ -1825,6 +1825,7 @@
       "messageReactionActions": {
         "reactionFailed": "Deine Reaktion konnte nicht geändert werden. Versuche es erneut."
       },
+      "historicalActivity": "Historische Aktivität",
       "pinHistory": {
         "pinnedBy": "{{name}} hat eine Nachricht angeheftet",
         "pinned": "Eine Nachricht wurde angeheftet",

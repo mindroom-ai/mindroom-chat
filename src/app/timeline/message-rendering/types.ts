@@ -35,6 +35,8 @@ export type TimelineMessageData = {
   attachmentSends?: AttachmentSendRows;
   workflowRunShelves?: WorkflowRunShelfPlan;
   pluginGroups?: PluginMessageGroupPlan;
+  /** An enabled import plugin's literal text notice, in the room timeline only. */
+  readHistoricalActivity?: (event: MatrixEvent) => string | undefined;
   /** The open thread's canvases and reminders drawn as cards under their replies; rows hide. */
   replyCards?: ReplyCardPlan;
   /** Applied model changes: one line at the acknowledgement, the command's row hidden. */

@@ -1855,6 +1855,7 @@
       "messageReactionActions": {
         "reactionFailed": "Impossible de modifier votre réaction. Réessayez."
       },
+      "historicalActivity": "Activité historique",
       "pinHistory": {
         "pinnedBy": "{{name}} a épinglé un message",
         "pinned": "Un message a été épinglé",

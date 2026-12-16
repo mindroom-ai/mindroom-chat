@@ -1885,6 +1885,7 @@
       "messageReactionActions": {
         "reactionFailed": "Не удалось изменить вашу реакцию. Повторите попытку."
       },
+      "historicalActivity": "Прошлая активность",
       "pinHistory": {
         "pinnedBy": "{{name}} закрепил(а) сообщение",
         "pinned": "Сообщение закреплено",
