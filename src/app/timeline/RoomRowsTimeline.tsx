@@ -473,8 +473,10 @@ export function RoomRowsTimeline({
       events: state.loadedWindowRows,
       viewerId,
       timelineSetFor: timelineSetForRow,
-      isHidden: (event: MatrixEvent) =>
-        isHiddenBeforeFolding(event) || readHistoricalActivity?.(event) !== undefined,
+      isHidden: isHiddenBeforeFolding,
+      isGroupingBoundary: readHistoricalActivity
+        ? (event: MatrixEvent) => readHistoricalActivity(event) !== undefined
+        : undefined,
       pinnedIds: membershipPinnedIds,
       findResultId,
       hasThreadReplies: (id: string) =>

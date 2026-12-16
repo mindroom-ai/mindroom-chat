@@ -7,10 +7,12 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import { workflowContent } from '../../messages/workflow-run/workflowRunEvents.test-utils';
 import {
   create,
   flushAsyncWork,
   getRenderedEventIds,
+  groupRendererMock,
   ignoredUsersMock,
   makeEvent,
   makeRoom,
@@ -171,6 +173,49 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       });
       const renderer = await renderThreadedView(false, undefined, { room, viewMode });
       try {
+        const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
+        const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
+        expect(activity?.props.historicalActivityBody).toBe('Archive opened');
+        expect(after?.props.collapse).toBe(false);
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
+
+  it.each(['renderer group', 'workflow shelf'] as const)(
+    'keeps a historical notice and its neighbors out of the same %s',
+    async (kind) => {
+      markImportedRoom();
+      if (kind === 'renderer group') {
+        groupRendererMock.renderer = {
+          match: ({ content }) => content.batch === 'archive',
+          Component: () => null,
+          group: { key: () => 'archive', Component: () => null },
+        };
+      }
+      const sender = '@mindroom_sample:example.org';
+      const row = (id: string, ts: number) => {
+        const content =
+          kind === 'renderer group'
+            ? { msgtype: 'm.text', body: `Archive note ${ts}`, batch: 'archive' }
+            : workflowContent(ts);
+        return makeEvent(id, {
+          ts,
+          sender,
+          content:
+            id === '$activity' ? { ...content, msgtype: 'm.text', body: 'Archive opened' } : content,
+        });
+      };
+      const room = makeRoom({
+        liveEvents: [row('$before', 1), row('$activity', 2), row('$after', 3)],
+      });
+      Object.assign(room.getUnfilteredTimelineSet(), {
+        relations: { getChildEventsForEvent: () => undefined },
+      });
+      const renderer = await renderThreadedView(false, undefined, { room });
+      try {
+        expect(getRenderedEventIds(renderer)).toEqual(['$before', '$activity', '$after']);
         const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
         const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
         expect(activity?.props.historicalActivityBody).toBe('Archive opened');
