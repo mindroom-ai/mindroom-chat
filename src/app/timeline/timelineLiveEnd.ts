@@ -257,7 +257,7 @@ export interface TimelineLiveEndOptions {
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
   };
-  recordTabFocus?: TimelineScrollLedgerController['recordTabFocus'];
+  recordReaderChoice?: TimelineScrollLedgerController['recordReaderChoice'];
   itemCount?: number;
   virtualizer?: Pick<Virtualizer<HTMLDivElement, Element>, 'scrollToIndex' | 'cancelScroll'>;
   /** Whether opening this room shows its newest row (not its unread marker or an event). */
@@ -656,8 +656,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       atObservedEdge = atEdge;
       framesAtGesture = roomFrameCount();
     };
-    const release = () => {
+    const release = (keepReaderChoice = false) => {
       const cur = latestRef.current;
+      if (!keepReaderChoice) cur.recordReaderChoice?.(null);
       bottomFollow.disarm();
       roomOpeningRef.current = false;
       pinRef.current = undefined;
@@ -783,7 +784,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           touch: boolean;
           waitsForTouchEnd?: boolean;
           ending?: boolean;
-          click?: MouseEvent;
         }
       | undefined;
     const listeners = new AbortController();
@@ -807,7 +807,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           if (contact === active) contact = undefined;
           if (listeners.signal.aborted || !bottomFollow.endContact(active)) return;
           if (!isOpening()) return;
-          if (hasSelection() || active.click?.defaultPrevented) release();
+          if (hasSelection()) release();
           else placeThreadOpening(scrollElement);
         };
         if (active.touch || !canWriteScroll(latestRef.current.virtualizer)) {
@@ -822,8 +822,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         } else requestAnimationFrame(reconcile);
       });
     };
-    const rowDisclosure = (target: Element | null) =>
-      target?.closest('summary, [aria-expanded]')?.closest('[data-message-id], [data-turn-break]');
     const handledEvents = new WeakSet<Event>();
     const onReaderIntent = (event?: Event) => {
       if (event) {
@@ -837,13 +835,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         const touch =
           event.type === 'touchstart' || (event as PointerEvent).pointerType === 'touch';
         // Touch on a neutral control can still hold the native scroller until release.
-        if (
-          press &&
-          isThread &&
-          isOpening() &&
-          (touch || !(header || editable)) &&
-          !rowDisclosure(target)
-        ) {
+        if (press && isThread && isOpening() && (touch || !(header || editable))) {
           if (!contact || contact.ending || !bottomFollow.isContactHeld()) {
             contact = {
               pointerId: (event as PointerEvent).pointerId,
@@ -883,7 +875,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         ({ target }) => {
           const destination = tab && !tab.defaultPrevented ? target : null;
           tab = undefined;
-          if (latestRef.current.recordTabFocus?.(destination) && isOpening()) release();
+          if (latestRef.current.recordReaderChoice?.(destination, true) && isOpening()) release(true);
         },
         capture
       );
@@ -892,11 +884,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         'click',
         (event) => {
           const target = event.target;
-          if (!isOpening() || !(target instanceof Element) || !scrollElement.contains(target))
-            return;
-          if (rowDisclosure(target)) release();
-          // Some disclosures are activated by clicking to unfold their faded text, not a button.
-          else if (contact?.ending && target.closest('[data-message-id]')) contact.click = event;
+          if (!(target instanceof Element) || !scrollElement.contains(target)) return;
+          const control = target.closest('summary, button, a[href], input, select, textarea');
+          if (
+            control &&
+            (control.matches('details > summary:first-of-type') ||
+              (control.matches('button[aria-expanded]:not([aria-haspopup])') &&
+                control.closest('[data-message-disclosure], [data-turn-break]'))) &&
+            latestRef.current.recordReaderChoice?.(control) && isOpening()
+          ) release(true);
         },
         capture
       );

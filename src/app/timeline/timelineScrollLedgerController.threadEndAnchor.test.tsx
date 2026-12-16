@@ -14,6 +14,7 @@ import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useReaderGestureNotification } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { CollapsibleMessage } from './CollapsibleMessage';
 import {
   openingThreadNeedsRows,
   THREAD_REVEAL_AFTER_MS,
@@ -112,7 +113,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     initialScrollTop?: number,
     opensAtLatest = false,
     coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner',
-    reader?: 'root-link' | 'link' | 'editor'
+    reader?: 'root-link' | 'link' | 'editor' | 'media-editor' | 'summary' | 'show-full' | 'fade'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -180,7 +181,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         threadId: visit,
         opensAtLatest,
         threadOpeningVisit: visit,
-        editingEventId: reader === 'editor' ? '$latest' : undefined,
+        editingRowKey: reader?.endsWith('editor') ? '$latest' : undefined,
         suspendThreadHistoryAnchor: false,
         anchorSkipLeading: paginatable || showLoadingSpinner ? 1 : 0,
         bottomFollow,
@@ -261,7 +262,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           setAtBottom: () => undefined,
         },
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
-        recordTabFocus: controller.recordTabFocus,
+        recordReaderChoice: controller.recordReaderChoice,
         itemCount,
         virtualizer: controller.virtualizer,
         roomId: '!room:example.org',
@@ -291,14 +292,20 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
             rows.map((row) => (
               <div key={row.key} data-index={row.index} data-message-id={row.key}>
                 {row.key === (reader === 'root-link' ? visit : '$latest') &&
-                  (reader !== 'editor' ? (
+                  (reader === 'summary' ? (
+                    <details>
+                      <summary>Show details</summary>
+                    </details>
+                  ) : reader === 'show-full' || reader === 'fade' ? (
+                    <CollapsibleMessage forceOverflowing>Example folded reply</CollapsibleMessage>
+                  ) : !reader.endsWith('editor') ? (
                     <a href="#sample" ref={(node) => controlRect(node, row.start)}>
                       Example link
                     </a>
                   ) : (
                     <div
                       contentEditable
-                      data-editable-name="MessageEditor"
+                      data-editable-name={reader === 'editor' ? 'MessageEditor' : 'MediaMessageEditor'}
                       ref={(node) => controlRect(node, row.start)}
                     />
                   ))}
@@ -435,7 +442,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
   });
 
-  it.each(['root-link', 'link', 'editor'] as const)(
+  it.each(['root-link', 'link', 'editor', 'media-editor'] as const)(
     'preserves the focused %s and its visible message through hydration',
     async (reader) => {
       const { scrollElement, initialKeys, render, bottomFollow } = await mountThread(
@@ -453,9 +460,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       } else document.body.append(sibling);
       sibling.focus();
       const control = scrollElement.querySelector<HTMLElement>(
-        reader === 'editor' ? '[contenteditable]' : 'a'
+        reader.endsWith('editor') ? '[contenteditable]' : 'a'
       )!;
-      if (reader !== 'editor') {
+      if (!reader.endsWith('editor')) {
         sibling.dispatchEvent(
           new KeyboardEvent('keydown', {
             bubbles: true,
@@ -481,6 +488,73 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       expect(control.getBoundingClientRect().top).toBe(
         reader === 'root-link' ? top : Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
       );
+    }
+  );
+
+  it.each(['summary', 'show-full', 'fade'] as const)(
+    'keeps the chosen %s reply visible when older history lands after the root',
+    async (choice) => {
+      const { scrollElement, render, getVirtualizer } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        choice
+      );
+      const target = scrollElement.querySelector<HTMLElement>(
+        choice === 'summary' ? 'summary' : choice === 'fade' ? '[data-expanded]' : 'button'
+      )!;
+      if (choice === 'fade') {
+        target.style.fontSize = '16px';
+        setRect(target, HEADER_PX + ROW_HEIGHT, ROW_HEIGHT);
+      }
+      target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await Promise.resolve();
+      flushSync(() => {
+        if (choice === 'fade') {
+          target.dispatchEvent(new MouseEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            clientY: HEADER_PX + 2 * ROW_HEIGHT - 5,
+          }));
+        } else target.click();
+      });
+      expect(scrollElement.querySelector('details[open], [data-expanded="true"]')).not.toBeNull();
+
+      render(['$root', ...PAGE_ONE, '$latest']);
+      const reply = getVirtualizer().measurementsCache.at(-1)!;
+      expect(reply.key).toBe('$latest');
+      expect(HEADER_PX + reply.start - scrollElement.scrollTop).toBeLessThan(VIEWPORT_HEIGHT);
+    }
+  );
+
+  it.each(['audio menu', 'mention profile'] as const)(
+    'continues opening after a neutral %s opens from a reply',
+    async (choice) => {
+      const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible');
+      const message = appendMeasuredRow(scrollElement.firstElementChild as HTMLElement, 1, ROW_HEIGHT);
+      message.dataset.messageId = '$latest';
+      const control = message.appendChild(document.createElement(choice === 'audio menu' ? 'button' : 'a'));
+      if (choice === 'audio menu') {
+        control.setAttribute('aria-haspopup', 'dialog');
+        control.setAttribute('aria-expanded', 'false');
+      } else control.setAttribute('href', '#profile');
+      const open = vi.fn((event: Event) => {
+        if (choice === 'mention profile') event.preventDefault();
+        else control.setAttribute('aria-expanded', 'true');
+      });
+      control.addEventListener('click', open);
+      control.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      render(['$root', ...PAGE_ONE, '$latest']);
+      expect(scrollElement.scrollTop).toBe(0);
+      control.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await Promise.resolve();
+      control.click();
+      expect(open).toHaveBeenCalledOnce();
+      await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); });
+
+      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
     }
   );
 
@@ -763,7 +837,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 2 * ROW_HEIGHT);
   });
 
-  it.each(['selection', 'native scroll', 'target', 'text disclosure'] as const)(
+  it.each(['selection', 'native scroll', 'target'] as const)(
     'does not catch up after %s supersedes opening during a press',
     async (takeover) => {
       const { scrollElement, getVirtualizer, render, target } = await mountThread();
@@ -780,13 +854,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       if (takeover === 'target') target('$m-49');
       const readerTop = scrollElement.scrollTop;
       document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
-      // Real pointerup may drain microtasks before click. A fading-text disclosure consumes click.
-      await Promise.resolve();
-      if (takeover === 'text disclosure') {
-        expect(scrollElement.scrollTop).toBe(readerTop);
-        message.addEventListener('click', (event) => event.preventDefault());
-        message.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      }
       await new Promise<void>((resolve) => {
         requestAnimationFrame(() => resolve());
       });
@@ -898,13 +965,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const { scrollElement, getVirtualizer, render } = await mountThread();
     expect(scrollElement.scrollTop).toBe(4640);
 
-    const message = appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
+    const message = appendMeasuredRow(scrollElement.firstElementChild as HTMLElement, 49, ROW_HEIGHT);
     message.dataset.messageId = '$m-49';
     const details = document.createElement('details');
     const summary = document.createElement('summary');
     message.append(details);
     details.append(summary);
-    summary.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    summary.click();
     render();
 
     getVirtualizer().resizeItem(49, ROW_HEIGHT + 200);

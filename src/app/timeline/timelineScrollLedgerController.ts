@@ -65,10 +65,6 @@ export type { WidthReflowControl } from './useWidthReflowAnchor';
 
 type VirtualItemKey = VirtualItem['key'];
 
-const messageTile = (inner: Element | null, focus: Element) => {
-  const tile = focus.closest('[data-message-id]')?.closest('[data-index]');
-  return tile?.parentElement === inner ? tile : undefined;
-};
 const EMPTY_KEYS: ReadonlySet<VirtualItemKey> = new Set();
 
 type RowReport = {
@@ -113,7 +109,7 @@ export type TimelineScrollLedgerControllerOptions = {
   opensAtLatest?: boolean;
   suspendThreadHistoryAnchor?: boolean;
   threadOpeningVisit?: string;
-  editingEventId?: string;
+  editingRowKey?: string;
   explicitFoldIntent?: object;
   /** Keep thread virtual item 0 (Load Older) mounted while scrolled down. */
   pinThreadLeadingItem?: boolean;
@@ -163,7 +159,7 @@ export type TimelineScrollLedgerController = {
   /** Bounds to keep during room window pagination, including any retained editor row. */
   getPinnedSelectionRange: () => ItemRange | undefined;
   registerLiveEndPin: (follow: DirectLiveEndPinFollow) => () => void;
-  recordTabFocus: (target: EventTarget | null) => boolean;
+  recordReaderChoice: (target: EventTarget | null, viaTab?: boolean) => boolean;
   heldEndSpacerRef: RefObject<HTMLDivElement | null>;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
@@ -185,7 +181,7 @@ export const useTimelineScrollLedgerController = ({
   opensAtLatest = false,
   suspendThreadHistoryAnchor = false,
   threadOpeningVisit,
-  editingEventId,
+  editingRowKey,
   foldedRowKeys = EMPTY_KEYS,
   closedBreakKeys = EMPTY_KEYS,
   explicitFoldIntent,
@@ -209,19 +205,6 @@ export const useTimelineScrollLedgerController = ({
       if (liveEndPinRef.current === follow) liveEndPinRef.current = undefined;
     };
   }, []);
-  const tabFocus = useRef<{ element: Element; visit: string }>(undefined);
-  const recordTabFocus = (target: EventTarget | null) => {
-    if (
-      threadOpeningVisit !== undefined &&
-      target instanceof Element &&
-      messageTile(virtualInnerRef.current, target)
-    ) {
-      tabFocus.current = { element: target, visit: threadOpeningVisit };
-      return true;
-    }
-    tabFocus.current = undefined;
-    return false;
-  };
   const latestAtTopRef = useRef(latestAtTop);
   const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
   const viewKeyRef = useRef(viewKey);
@@ -233,6 +216,27 @@ export const useTimelineScrollLedgerController = ({
   }, [viewKey]);
   const [, setCommitTick] = useState(0);
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
+  const readerChoice = useRef<{ key: VirtualItemKey; visit: string; focus?: Element }>(undefined);
+  const recordReaderChoice = (target: EventTarget | null, viaTab = false) => {
+    if (threadOpeningVisit !== undefined && target instanceof Element) {
+      const origin = viaTab ? target.closest('[data-message-id]') : target;
+      const tile = origin?.closest('[data-index]');
+      const v = virtualizerRef.current;
+      if (tile && tile.parentElement === virtualInnerRef.current) {
+        const row = v.measurementsCache[v.indexFromElement(tile)];
+        if (row) {
+          readerChoice.current = {
+            key: row.key,
+            visit: threadOpeningVisit,
+            focus: viaTab ? target : undefined,
+          };
+          return true;
+        }
+      }
+    }
+    if (!viaTab || readerChoice.current?.focus) readerChoice.current = undefined;
+    return false;
+  };
   const flushScrolledRowsRef = useRef<() => void>(undefined);
   const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
   const { reflow, plan, commit } = useWidthReflowAnchor({
@@ -636,39 +640,25 @@ export const useTimelineScrollLedgerController = ({
       el && listTop != null ? baseOffset + readVisibleTopInset(el) - listTop : baseOffset;
     const firstIndex = prev.getVirtualItemForOffset(Math.max(0, lookupOffset))?.index ?? 0;
     const selection = readSelectionRange('reading');
-    if (el && selection) {
-      const index = Math.max(firstIndex, selection.start);
-      const row = prev.measurementsCache[index];
-      if (
-        index < selection.end &&
-        row &&
-        row.end > lookupOffset &&
-        row.start < lookupOffset + el.clientHeight
-      ) {
-        // Selection mounting alone is not a reading anchor. A selected row actually in view
-        // stays put even when an underfilled preview has an unchanged root ahead of it.
-        readerIndex = index;
-      }
-    }
-    if (el && readerIndex === undefined) {
-      const active = el.ownerDocument?.activeElement;
-      if (
-        active &&
-        ((tabFocus.current?.element === active && tabFocus.current.visit === threadOpeningVisit) ||
-          (editingEventId && active.closest('[data-editable-name="MessageEditor"]')))
-      ) {
-        const tile = messageTile(virtualInnerRef.current, active);
-        const rect = active.getBoundingClientRect();
-        const top = el.getBoundingClientRect().top;
-        if (
-          tile &&
-          rect.height > 0 &&
-          rect.bottom > top + readVisibleTopInset(el) &&
-          rect.top < top + el.clientHeight
-        ) {
-          readerIndex = prev.indexFromElement(tile);
-        }
-      }
+    if (el) {
+      const visible = (index: number) => {
+        const row = prev.measurementsCache[index];
+        return row?.size && row.end > lookupOffset && row.start < lookupOffset + el.clientHeight;
+      };
+      const selected = Math.max(firstIndex, selection?.start ?? 0);
+      const choice = readerChoice.current;
+      const key =
+        editingRowKey ??
+        (choice &&
+        choice.visit === threadOpeningVisit &&
+        (!choice.focus || choice.focus === el.ownerDocument?.activeElement)
+          ? choice.key
+          : undefined);
+      const chosen =
+        key === undefined ? -1 : prev.measurementsCache.findIndex((row) => row.key === key);
+      // Mounting alone is not a reading anchor. The chosen row has to intersect the viewport.
+      if (selection && selected < selection.end && visible(selected)) readerIndex = selected;
+      else if (visible(chosen)) readerIndex = chosen;
     }
     if (!openingThread || readerIndex !== undefined)
       historyPlan = planThreadHistoryAnchor({
@@ -1239,7 +1229,7 @@ export const useTimelineScrollLedgerController = ({
     retainRow,
     getPinnedSelectionRange,
     registerLiveEndPin,
-    recordTabFocus,
+    recordReaderChoice,
     heldEndSpacerRef,
     virtualInnerRef,
     virtualizer,

@@ -149,6 +149,7 @@ export function CollapsibleMessage({
   const { t } = useTranslation();
   const isExempt = collapseMode === 'always-expanded';
   const contentRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const measurementKeyRef = useRef(measurementKey);
   const previousMeasurementKeyRef = useRef(measurementKey);
   const contentId = useId();
@@ -374,9 +375,10 @@ export function CollapsibleMessage({
       const fontSize = Number.parseFloat(globalThis.getComputedStyle(content).fontSize);
       if (event.clientY < content.getBoundingClientRect().bottom - FADE_EM * fontSize) return;
       event.preventDefault();
-      setManualExpanded(true);
+      // Use the disclosure control's activation path without moving focus.
+      toggleRef.current?.click();
     },
-    [setManualExpanded]
+    []
   );
 
   const handleCollapseClick = useCallback(
@@ -422,6 +424,7 @@ export function CollapsibleMessage({
           className={expanded ? css.CollapsibleStickyFooter : css.CollapsibleFooter}
         >
           <button
+            ref={toggleRef}
             type="button"
             className={css.CollapsiblePill}
             aria-label={toggleLabel}

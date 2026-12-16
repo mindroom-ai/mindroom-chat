@@ -1074,7 +1074,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     opensAtLatest,
     threadOpeningVisit: visit,
-    editingEventId: feature.editingEventId,
+    editingRowKey: attachmentEditId
+      ? (attachmentSends.anchorByTail.get(attachmentEditId) ?? attachmentEditId)
+      : feature.editingEventId,
     suspendThreadHistoryAnchor: !!focusItem?.scrollTo || !!session.targets.getPending(),
     foldedRowKeys: threadHiddenIds,
     closedBreakKeys,
@@ -1441,7 +1443,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomId: room.roomId,
     surface: 'thread',
     threadOpening: { visit, hasRows: threadEvents.length > 0, scrollThreadToEnd, setAtBottom },
-    recordTabFocus: ledger.recordTabFocus,
+    recordReaderChoice: ledger.recordReaderChoice,
     itemCount,
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
