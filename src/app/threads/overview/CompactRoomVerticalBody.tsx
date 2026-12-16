@@ -56,6 +56,7 @@ export type CompactListBodyProps = {
 export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   passive: boolean;
   resolveOwnsMotion: boolean;
+  onAnchorScroll?: (view: HTMLElement, previousTop: number) => void;
   groupDescriptors: readonly CompactBlockGroup[];
   shownRows: readonly string[];
   pinnedIds: readonly string[];
@@ -78,6 +79,7 @@ export function CompactRoomVerticalBody({
   cards,
   passive,
   resolveOwnsMotion,
+  onAnchorScroll,
   quietStaleAction,
   groupDescriptors,
   folded,
@@ -111,7 +113,7 @@ export function CompactRoomVerticalBody({
   const contentRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
 
-  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
+  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId, onAnchorScroll);
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);

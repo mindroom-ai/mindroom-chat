@@ -316,12 +316,12 @@ it.each([
   ['columns', false],
   ['columns', true],
 ] as const)(
-  'settles the last Working card under a real mouse hold in %s (moves: %s)',
+  'settles the last Working card after a mouse click in %s (moves: %s)',
   async (layout, moves) => {
     vi.useFakeTimers();
     const page = setup(layout, { buckets: { $b: moves ? 'later' : 'done', $c: 'done' } });
     const section = (id: string) =>
-      page.container.querySelector(
+      page.container.querySelector<HTMLElement>(
         layout === 'columns' ? `[data-compact-column="${id}"]` : `[data-compact-section="${id}"]`
       );
     const quick = page.row('$a').querySelector('[data-compact-thread-resolve]')!;
@@ -341,11 +341,12 @@ it.each([
     expect(section('working')).toBeNull();
     expect(section('needsYou')).not.toBeNull();
     const later = section('later');
-    if (moves) expect(later).not.toBeNull();
+    if (moves) expect(later?.style.transition).toContain('710ms');
 
     await act(() => vi.advanceTimersByTimeAsync(MOUSE_REST_HOLD_MS));
     expect(section('working')).toBeNull();
     expect(section('later')).toBe(later);
+    if (moves) expect(later?.style.transition).toContain('710ms');
     expect(page.playing()).toBe(playing);
   }
 );

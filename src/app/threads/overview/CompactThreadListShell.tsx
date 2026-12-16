@@ -30,7 +30,12 @@ import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
 import * as css from './CompactRoomView.css';
-import { holdCompactRowOrder, sectionRowKey, step } from './compactShownOrder';
+import {
+  holdCompactRowOrder,
+  holdCompactSectionOrder,
+  sectionRowKey,
+  step,
+} from './compactShownOrder';
 import {
   CompactThreadActionsMenu,
   type ThreadActionsMenuState,
@@ -225,7 +230,13 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     if (!record.status.isResolved) return undefined;
     return absent || !!sections?.find((section) => section.id === 'done')?.rootIds.includes(id);
   };
-  const { ownsMotion, remember: rememberCard, prepare: prepareWrite, directId } = useResolveReturn(
+  const {
+    ownsMotion,
+    remember: rememberCard,
+    prepare: prepareWrite,
+    directId,
+    acceptAnchorScroll,
+  } = useResolveReturn(
     resolvedHostRef,
     // A remount can render temporary vertical sections before measuring for Columns.
     props.columnsMode === null
@@ -245,11 +256,10 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     prepareWrite,
   });
   // Let the resolved card move without releasing the order of the other cards.
+  const departingId = directId && projectedDeparture(directId) ? directId : undefined;
   const softBypass = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const bypassIds =
-    orderHeld && !pointerPressed && directId && projectedDeparture(directId)
-      ? new Set(softBypass).add(directId)
-      : softBypass;
+    orderHeld && !pointerPressed && departingId ? new Set(softBypass).add(departingId) : softBypass;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -263,16 +273,12 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const heldSections = useMemo(() => {
     const shown = getHeldOrder()?.sections;
     if (!shown || !sections?.length) return sections;
-    let live = [...sections];
-    if (deferArrivals) {
-      const known = new Set(shown.flatMap(({ rootIds }) => rootIds));
-      live = live.flatMap(({ id, rootIds }) => {
-        const kept = rootIds.filter((rootId) => known.has(rootId));
-        return kept.length ? [{ id, rootIds: kept }] : [];
-      });
-    }
-    return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, bypassIds);
-  }, [bypassIds, deferArrivals, getHeldOrder, sectionOrder, sections]);
+    return holdCompactSectionOrder(shown, sections, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, {
+      bypassIds,
+      deferArrivals,
+      departingId,
+    });
+  }, [bypassIds, deferArrivals, departingId, getHeldOrder, sectionOrder, sections]);
   const listedRows = useMemo(
     () =>
       heldSections?.flatMap(({ id, rootIds }) => [
@@ -447,6 +453,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           pinError={props.pinError}
           passive={passive}
           resolveOwnsMotion={ownsMotion}
+          onAnchorScroll={departingId ? acceptAnchorScroll : undefined}
           indexPending={loading}
           deferRestore={deferArrivals === true}
           onViewport={props.onViewport}

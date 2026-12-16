@@ -140,7 +140,8 @@ export const useCompactScrollFallback = (
   viewRef: RefObject<HTMLElement | null>,
   sectionOfRow?: SectionOfRow,
   sectionRowKey?: SectionRowKey,
-  getRowId?: (row: Element) => string | undefined
+  getRowId?: (row: Element) => string | undefined,
+  onAnchorScroll?: (view: HTMLElement, previousTop: number) => void
 ): void => {
   // The scroll listener needs the latest committed rows. This ref does not decide their order.
   const latestRowsRef = useRef(rows);
@@ -173,7 +174,10 @@ export const useCompactScrollFallback = (
       const moved = anchor?.element
         ? anchor.element.getBoundingClientRect().top - paddingTop - anchor.top
         : 0;
-      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
+      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) {
+        view.scrollTop = before.scrollTop + moved;
+        onAnchorScroll?.(view, before.scrollTop);
+      }
     }
     layoutRef.current = layout;
     rowsInViewRef.current =

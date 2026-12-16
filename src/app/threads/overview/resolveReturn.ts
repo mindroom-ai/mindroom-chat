@@ -51,7 +51,14 @@ const watchScrollMovement = (host: HTMLElement, stop: () => void, allowClamp: bo
     } else stop();
   };
   host.addEventListener('scroll', onScroll, { capture: true, passive: true });
-  return () => host.removeEventListener('scroll', onScroll, true);
+  return {
+    dispose: () => host.removeEventListener('scroll', onScroll, true),
+    acceptAnchorScroll: (view: HTMLElement, previousTop: number) => {
+      const offset = offsets.get(view);
+      // Accept only the list's own write, not a reader scroll the browser has yet to report.
+      if (offset?.top === previousTop) offset.top = view.scrollTop;
+    },
+  };
 };
 
 export type PrepareCardResolve = (
@@ -71,7 +78,15 @@ export function useResolveReturn(
   const route = useContext(UNSAFE_LocationContext);
   const paused = usePanePaused() || passive;
   const latest = useLatestRef({ projectedDeparture, pointerPressed });
-  const refreshRef = useRef<() => void>(undefined);
+  const activeRef = useRef<{
+    refresh: () => void;
+    acceptAnchorScroll: (view: HTMLElement, previousTop: number) => void;
+  }>(undefined);
+  const acceptAnchorScroll = useCallback(
+    (view: HTMLElement, previousTop: number) =>
+      activeRef.current?.acceptAnchorScroll(view, previousTop),
+    []
+  );
   // The pending-tag store can commit at a higher priority than a trackpad callback's update.
   const directRef = useRef<ReturnFrame>(undefined);
   const [, refreshDirect] = useReducer((revision: number) => revision + 1, 0);
@@ -151,13 +166,20 @@ export function useResolveReturn(
       }
     };
     const view = arrived && !paused ? host.current : null;
-    const unwatchScroll = view && watchScrollMovement(view, stop, !!direct);
+    const scrollWatch = view && watchScrollMovement(view, stop, !!direct);
+    const active = {
+      refresh,
+      acceptAnchorScroll: (view: HTMLElement, previousTop: number) => {
+        if (direct && !presentation) scrollWatch?.acceptAnchorScroll(view, previousTop);
+      },
+    };
     const projectionDeadline = direct
       ? window.setTimeout(() => {
           if (!presentation) stop();
         }, LONGEST_PLAY_MS)
       : undefined;
-    frame.refresh = refreshRef.current = refresh;
+    frame.refresh = refresh;
+    activeRef.current = active;
     const unsubscribe = subscribePendingThreadTags((changedRoom, rootId) => {
       if (changedRoom === frame.room && rootId === frame.root) refresh();
     });
@@ -166,20 +188,20 @@ export function useResolveReturn(
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     const dispose = () => {
-      if (refreshRef.current !== refresh) return;
-      refreshRef.current = undefined;
+      if (activeRef.current !== active) return;
+      activeRef.current = undefined;
       if (frame.refresh === refresh) frame.refresh = undefined;
       unsubscribe();
       window.clearTimeout(projectionDeadline);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      unwatchScroll?.();
+      scrollWatch?.dispose();
       presentation?.finish();
     };
     return dispose;
   }, [direct, forgetDirect, host, latest, paused, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.
-  useLayoutEffect(() => refreshRef.current?.());
+  useLayoutEffect(() => activeRef.current?.refresh());
 
   const capture = (card: HTMLElement | undefined, direct = false) => {
     const root = card?.dataset.threadRootId;
@@ -234,5 +256,11 @@ export function useResolveReturn(
     const frame = capture(card);
     if (frame) rememberResolveReturn(frame);
   };
-  return { ownsMotion, remember, prepare, directId: ownsMotion ? direct?.id : undefined };
+  return {
+    ownsMotion,
+    remember,
+    prepare,
+    directId: ownsMotion ? direct?.id : undefined,
+    acceptAnchorScroll,
+  };
 }
