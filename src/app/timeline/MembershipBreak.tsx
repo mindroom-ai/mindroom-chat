@@ -73,16 +73,17 @@ export function DashedTimelineDisclosure({
   action?: ReactNode;
   open?: boolean;
   onToggle?: () => void;
-  variant?: 'membership' | 'silent' | 'pins';
+  variant?: 'membership' | 'silent' | 'silent-live' | 'pins';
 }) {
-  const silent = variant === 'silent';
+  const live = variant === 'silent-live';
+  const silent = live || variant === 'silent';
   const Control = onToggle ? 'button' : 'span';
   const pill = (
     <Control
       type={onToggle ? 'button' : undefined}
       className={
         silent
-          ? action
+          ? live
             ? css.SilentLivePill
             : css.SilentPill
           : variant === 'pins'

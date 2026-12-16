@@ -11,6 +11,7 @@ import {
 import { fetchThreadRelationPage } from '../event-store/engine/threadRelationsFetcher';
 import { getSyncedEdit, getSyncedReplyPhase, onSyncedEdit } from '../matrix/client/syncedEdits';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { readReplyPhase } from '../matrix/protocol/aiRun';
 import { isSilentRunCheckpoint } from '../matrix/protocol/silentScheduleRun';
 import { collectMessageEdits, getLatestEdit, resolveMessageEdits } from '../matrix/room';
 
@@ -84,8 +85,9 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
     const editId = edit.getId();
     return !!editId && !isKnownRedactedEventId(room, editId) && isSilentRunCheckpoint(parent, edit);
   });
+  const latest = getLatestEdit(parent, edits);
   return {
     content: resolveMessageEdits(parent, edits).content,
-    phase: getSyncedReplyPhase(getLatestEdit(parent, edits) ?? parent),
+    phase: latest ? getSyncedReplyPhase(latest) : readReplyPhase(parent.getOriginalContent()),
   };
 }

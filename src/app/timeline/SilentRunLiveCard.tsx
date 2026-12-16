@@ -5,6 +5,7 @@ import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useLiveClock } from '../lib/hooks/useLiveClock';
 import { formatWorkDuration } from '../lib/time';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
+import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { roomActiveRuns } from '../matrix/protocol/activeRunsContract';
 import { getContentToolTraceEvents } from '../matrix/protocol/toolTrace';
 import { getEventReactions, getRoomStatePermissions } from '../matrix/room';
@@ -23,6 +24,9 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const mx = room.client;
+  const viewerId = mx.getUserId();
+  useStateEvent(room, EventType.RoomPowerLevels);
+  useStateEvent(room, EventType.RoomMember, viewerId);
   const { event, id, sender, threadId, startedAt, canStop } = live;
   const { content: durable, phase } = useSilentRunCheckpoint(room, event, id);
   const { content } = useLiveReplyContent(mx, event, durable);
@@ -43,7 +47,6 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
   );
 
   if (event.isRedacted() || phase !== 'live') return null;
-  const viewerId = mx.getUserId();
   const permitted =
     !!viewerId &&
     room.getMyMembership() === KnownMembership.Join &&
@@ -71,7 +74,7 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
   return (
     <div data-silent-live-run="">
       <DashedTimelineDisclosure
-        variant="silent"
+        variant="silent-live"
         open={open}
         onToggle={() => setOpen(!open)}
         label={

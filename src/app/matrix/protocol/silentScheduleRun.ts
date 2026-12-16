@@ -163,12 +163,15 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
   const id = event.getId();
   const sender = event.getSender();
   const content = event.getOriginalContent();
+  const wire = event.getWireContent();
   const run: unknown = content[RUN_KEY];
   if (
     !isEventId(id) ||
     !sender ||
     !hasSilentMarker(content) ||
     content['io.mindroom.suppress_push'] !== true ||
+    !hasSilentMarker(wire) ||
+    wire['io.mindroom.suppress_push'] !== true ||
     !isRecord(run) ||
     run.version !== 1 ||
     run.outcome !== 'running' ||
@@ -181,13 +184,13 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
   )
     return undefined;
   const threadId = run.thread_id;
-  const wire: unknown = event.getWireContent()['m.relates_to'];
+  const envelopeRelation: unknown = wire['m.relates_to'];
   const clear: unknown = content['m.relates_to'];
   if (threadId === undefined) {
-    if (wire !== undefined || clear !== undefined) return undefined;
+    if (envelopeRelation !== undefined || clear !== undefined) return undefined;
   } else if (
     !isEventId(threadId) ||
-    referenceRoot(wire) !== threadId ||
+    referenceRoot(envelopeRelation) !== threadId ||
     (clear !== undefined && referenceRoot(clear) !== threadId)
   )
     return undefined;

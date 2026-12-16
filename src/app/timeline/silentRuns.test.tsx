@@ -83,6 +83,7 @@ import { SilentRunBreak } from './SilentRunAuditCard';
 import { selectRunningSilentRuns } from './silentRunPresentation';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
+import { useMembershipFolds } from './useMembershipFolds';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
 
@@ -431,8 +432,14 @@ describe('live silent replies', () => {
         expect.any(String)
       )
     );
-    act(() => working(room, parent, false));
+    act(() => {
+      working(room, parent, false);
+      for (const offset of [30, 40]) {
+        mx.emit(ClientEvent.Event, run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference()));
+      }
+    });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull());
+    expect(await screen.findByRole('button', { name: '2 silent runs', exact: true })).toBeTruthy();
   });
 
   it('only displays the newest trusted, readable target under the matching Working lease', async () => {
@@ -487,7 +494,7 @@ describe('live silent replies', () => {
   });
 
   it('uses a room-mode parent without reference only when leased or state publication was denied', () => {
-    const { room } = fixture();
+    const { mx, room } = fixture();
     const parent = liveRun();
     const content = parent.getOriginalContent();
     delete content[RUN].thread_id;
@@ -509,8 +516,20 @@ describe('live silent replies', () => {
       readRunningSilentRun(parent),
     ]);
     expect(selectRunningSilentRuns(room, [parent], [], ROOT)).toEqual([]);
-    working(room, parent, false);
+    const events = [parent];
+    const entries = [{ event: parent, absoluteIndex: 0 }];
+    const { result, rerender } = renderHook(() =>
+      useMembershipFolds({
+        mx, roomId: ROOM, enabled: true, events, entries, isSkipped: () => false,
+        pinnedIds: new Set(),
+      })
+    );
+    expect(result.current.rows.rows).toEqual([parent]);
+    expect(result.current.view.breaks.get('$live')?.fold).toMatchObject({ live: { id: '$live' } });
+    act(() => working(room, parent, false));
+    rerender();
     expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);
+    expect(result.current.rows.rows).toEqual([]);
   });
 });
 
