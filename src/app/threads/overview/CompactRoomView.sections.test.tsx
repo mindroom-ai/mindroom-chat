@@ -583,9 +583,7 @@ describe('Compact workflow time bands', () => {
       'threadFilter.timeBand.older',
     ]);
     for (const divider of dividers) {
-      expect(
-        divider.matches('[data-scroll-anchor], [data-compact-card], [data-motion-row], [tabindex]')
-      ).toBe(false);
+      expect(divider.matches('[data-scroll-anchor], [data-compact-card], [tabindex]')).toBe(false);
     }
     const selected = container.querySelector('[data-scroll-anchor="$week"]');
     rerender(view(ids, false, room, undefined, false, false, records));

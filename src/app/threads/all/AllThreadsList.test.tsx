@@ -1000,17 +1000,20 @@ describe('AllThreadsList', () => {
     }
   );
 
-  it('bands List only when timeBands is enabled and never reorders pinned cards', () => {
+  it('glides time bands with an ordinary List membership change', () => {
+    standInForListMotion();
+    const first = makeEntry(ROOM_A, '$first', 'First thread', NOW + 1);
     const today = makeEntry(ROOM_B, '$today', 'Today thread', NOW);
     const pinnedWeek = makeEntry(ROOM_A, '$pinned', 'Pinned week thread', NOW - 2 * DAY_MS);
     const older = makeEntry(ROOM_B, '$older', 'Older thread', NOW - 8 * DAY_MS);
-    const { container, rerenderProps } = renderList([today, pinnedWeek, older], {
+    const { container, rerenderProps } = renderList([first, today, pinnedWeek, older], {
       pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pinned')],
       timeBands: true,
     });
 
     expect(bandAndCardOrder(container)).toEqual([
       'today',
+      '$first',
       '$today',
       'thisWeek',
       '$pinned',
@@ -1019,7 +1022,13 @@ describe('AllThreadsList', () => {
     ]);
     expect(container.querySelector('[data-pinned-threads]')).toBeNull();
 
+    const survivors = [today.key, pinnedWeek.key, older.key];
+    rerenderProps({ entryKeys: survivors });
+    const week = container.querySelector<HTMLElement>('[data-time-band="thisWeek"]');
+    expect(week?.style.transition).toContain('translate');
+
     rerenderProps({
+      entryKeys: survivors,
       pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pinned')],
       timeBands: false,
     });
@@ -1050,6 +1059,10 @@ describe('AllThreadsList', () => {
         ? ['$pin', 'today', '$today', 'thisWeek', '$week', 'older', '$older']
         : ['needsYou', '$pin', 'today', '$today', 'thisWeek', '$week', 'older', '$older'];
       expect(bandAndCardOrder(container)).toEqual(expected);
+      const motionRows = [...container.querySelectorAll('[data-motion-row]')];
+      expect(new Set(motionRows.map((row) => row.getAttribute('data-motion-row'))).size).toBe(
+        motionRows.length
+      );
 
       rerenderProps({
         columns,
