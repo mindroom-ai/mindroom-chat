@@ -160,12 +160,13 @@ describe('the estimates of a folded turn', () => {
 
   it('price the break alone while folded and above its row once open', () => {
     const [root, first, second, answer] = events;
-    const rootPx = estimateThreadRowHeight(root!, undefined, { compact: false });
-    const firstPx = estimateThreadRowHeight(first!, root, { compact: false });
+    const options = { compact: false, compactRhythm: true };
+    const rootPx = estimateThreadRowHeight(root!, undefined, options);
+    const firstPx = estimateThreadRowHeight(first!, root, options);
     // Without hiddenIds passed, $a2 is still priced while folded: skipping closed break $a1 shows ROOT above $a2; once open, $a2 follows $a1.
-    const secondFoldedPx = estimateThreadRowHeight(second!, root, { compact: false });
-    const secondOpenPx = estimateThreadRowHeight(second!, first, { compact: false });
-    const answerPx = estimateThreadRowHeight(answer!, second, { compact: false });
+    const secondFoldedPx = estimateThreadRowHeight(second!, root, options);
+    const secondOpenPx = estimateThreadRowHeight(second!, first, options);
+    const answerPx = estimateThreadRowHeight(answer!, second, options);
     expect(estimates(false)).toEqual([rootPx, 42, secondFoldedPx, answerPx]);
     expect(estimates(true)).toEqual([rootPx, firstPx + 42, secondOpenPx, answerPx]);
   });
@@ -236,11 +237,14 @@ describe('thread predecessor scan and rowless grouping parity', () => {
     expect(firstIdSpy).not.toHaveBeenCalled();
 
     // The same-sender follow-up right after an intervening edit/reaction starts a new author header
-    // (68 px, not 30 px grouped), matching foldTimelineRowContexts / renderTimelineTiles.
+    // (60 px, not 26 px grouped), matching foldTimelineRowContexts / renderTimelineTiles.
     const followUpIdx = threadEvents.length - 1;
-    expect(estimateSize(followUpIdx)).toBe(68);
+    expect(estimateSize(followUpIdx)).toBe(60);
     expect(estimateSize(followUpIdx)).toBe(
-      estimateThreadRowHeight(second, relationRun[relationRun.length - 1], { compact: false })
+      estimateThreadRowHeight(second, relationRun[relationRun.length - 1], {
+        compact: false,
+        compactRhythm: true,
+      })
     );
 
     const renderedCollapse = new Map<string, boolean>();

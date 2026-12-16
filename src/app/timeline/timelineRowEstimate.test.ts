@@ -888,6 +888,7 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
 
     const nextDay = ev({ id: '$next-day', ts: BASE_TS + 24 * 60 * MIN });
     expect(threadH(nextDay, first, COARSE)).toBe(90 + 34);
+    expect(threadH(nextDay, first, { ...COARSE, compactRhythm: true })).toBe(82 + 34);
     expect(threadH(nextDay, first, { compact: true, coarsePointer: true })).toBe(6 + 22 + 34);
     expect(roomH(nextDay, first)).toBe(68 + 34);
     expect(roomH(first, undefined, { threadBadge: true })).toBe(68 + 31);

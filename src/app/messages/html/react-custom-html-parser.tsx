@@ -703,11 +703,17 @@ const renderCustomElement = (
     renderCustomHtmlElement(name, attribs, children, options, domNode)
   );
 
+const skipHtmlSpace = (node: ChildNode | null, step: 'prev' | 'next'): ChildNode | null => {
+  while (node && isText(node) && /^[\t\n\f\r ]*$/.test(node.data)) node = node[step];
+  return node;
+};
+
 export const getReactCustomHtmlParser = (
   mx: MatrixClient,
   roomId: string | undefined,
   params: ReactCustomHtmlParserParams
 ): HTMLReactParserOptions => {
+  const interParagraphBreaks = new WeakSet<ChildNode>();
   const baseOptions: HTMLReactParserOptions = {
     replace(
       this: (HTMLReactParserOptions & { childrenOptions?: HTMLReactParserOptions }) | undefined,
@@ -761,6 +767,25 @@ export const getReactCustomHtmlParser = (
       }
 
       switch (name) {
+        case 'br': {
+          // Mark a run of bare breaks at its first break, but leave inline hard breaks alone.
+          if (domNode.parent && isTag(domNode.parent)) return undefined;
+          const prev = skipHtmlSpace(domNode.prev, 'prev');
+          if (prev && isTag(prev) && prev.name === 'p') {
+            const breaks = [domNode];
+            let next = skipHtmlSpace(domNode.next, 'next');
+            while (next && isTag(next) && next.name === 'br') {
+              breaks.push(next);
+              next = skipHtmlSpace(next.next, 'next');
+            }
+            if (next && isTag(next) && next.name === 'p') {
+              breaks.forEach((br) => interParagraphBreaks.add(br));
+            }
+          }
+          return interParagraphBreaks.has(domNode) ? (
+            <br {...props} data-inter-paragraph-break="" />
+          ) : undefined;
+        }
         case 'p':
           return (
             <p {...props} className={classNames(css.Paragraph, css.MarginSpaced, props.className)}>

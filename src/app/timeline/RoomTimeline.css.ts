@@ -9,8 +9,11 @@ import { MessageBase } from '../messages/styles.css';
 import { BlockQuote, List, Paragraph } from '../rich-text/CustomHtml.css';
 import { TaskList } from '../rich-text/TaskList.css';
 
-export const ChronologicalRows = style({ vars: { [rowSpacingScale]: '0.5' } });
-globalStyle(`${ChronologicalRows} ${MessageBase}[data-message-id]`, { paddingBlock: toRem(2) });
+export const ChronologicalRows = style({});
+const threadRows = '[data-timeline-rows]:where([data-thread-count])';
+const compactRhythm = `:is(${ChronologicalRows}, ${threadRows})`;
+globalStyle(compactRhythm, { vars: { [rowSpacingScale]: '0.5' } });
+globalStyle(`${compactRhythm} ${MessageBase}[data-message-id]`, { paddingBlock: toRem(2) });
 
 export const RoomDayDivider = style({
   display: 'grid',
@@ -37,11 +40,18 @@ globalStyle(`${ChronologicalRows} ${RoomDayDivider} > :nth-child(2)`, {
   overflowWrap: 'anywhere',
 });
 
-globalStyle(`${ChronologicalRows} :is(${Paragraph}, ${BlockQuote}):not(:first-child)`, {
+globalStyle(`${compactRhythm} :is(${Paragraph}, ${BlockQuote}):not(:first-child)`, {
   marginBlockStart: config.space.S100,
 });
-globalStyle(`${ChronologicalRows} :is(${Paragraph}, ${BlockQuote}):not(:last-child)`, {
+globalStyle(`${compactRhythm} :is(${Paragraph}, ${BlockQuote}):not(:last-child)`, {
   marginBlockEnd: config.space.S100,
+});
+// The paragraphs supply one gap; imported breaks should not each add a full line to it.
+const paragraphBreak = 'br[data-inter-paragraph-break]';
+globalStyle(`${threadRows} ${paragraphBreak}`, { display: 'none' });
+globalStyle(`${threadRows} ${Paragraph}:has(+ ${paragraphBreak})`, { marginBlockEnd: 0 });
+globalStyle(`${threadRows} ${paragraphBreak} + ${Paragraph}`, {
+  marginBlockStart: config.space.S200,
 });
 globalStyle(`${ChronologicalRows} ${BlockQuote}`, {
   paddingInlineStart: config.space.S200,

@@ -411,6 +411,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     compact: o.compactLayout,
+    compactRhythm: true,
   };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;

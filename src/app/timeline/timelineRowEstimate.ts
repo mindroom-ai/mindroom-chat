@@ -316,6 +316,7 @@ type AttachmentMember = {
 
 export type MessageRowEstimateOptions = {
   compact: boolean;
+  compactRhythm?: boolean;
   chronologicalRoom?: boolean;
   forceAuthorHeader?: boolean;
   readingLayout?: boolean;
@@ -725,13 +726,14 @@ export const estimateThreadRowHeight = (
   const dayPx =
     !opts.chronologicalRoom && startsTimelineDay(event, above) ? DAY_DIVIDER_ESTIMATE_PX : 0;
   if (opts.compact || entry.isSummaryMarker) return bodyPx + dayPx;
-  // The chronological room trims 2 px on each side of the body and halves the default
+  // Compact rhythm trims 2 px on each side of the body and halves the default
   // 16 px author-group gap. The same sender's rows already had no gap to halve.
-  const rowPx = bodyPx - (opts.chronologicalRoom ? 4 : 0);
+  const compactRhythm = opts.compactRhythm || opts.chronologicalRoom;
+  const rowPx = bodyPx - (compactRhythm ? 4 : 0);
   if (!opts.forceAuthorHeader && !startsAuthorGroup(above, event) && !entry.ownRun)
     return rowPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
-  const gapSaved = opts.chronologicalRoom ? 8 : 0;
+  const gapSaved = compactRhythm ? 8 : 0;
   // The full-width body sits below the header; the inline model badge doesn't add height.
   if (opts.readingLayout) return rowPx + PTR.readingHeader[ptr] + dayPx - gapSaved;
   const minPx = (entry.hasModelBadge ? PTR.modelMin : PTR.authorMin)[ptr];
