@@ -174,8 +174,12 @@ describe('ThreadActionsMenu focus while saving', () => {
   });
 
   it('keeps the banner More menu open and its actions disabled while Resolve is pending', async () => {
-    const request = Promise.withResolvers<void>();
-    state.resolve.mockReturnValue(request.promise);
+    let finish!: () => void;
+    state.resolve.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+    );
     act(() =>
       root.render(<ThreadContextBanner room={room} threadId="$root" onExitThread={vi.fn()} />)
     );
@@ -195,7 +199,7 @@ describe('ThreadActionsMenu focus while saving', () => {
       });
       expect(resolve()).not.toBeNull();
     } finally {
-      await act(async () => request.resolve());
+      await act(async () => finish());
     }
     expect(resolve()?.disabled).toBe(false);
     await act(async () => {
