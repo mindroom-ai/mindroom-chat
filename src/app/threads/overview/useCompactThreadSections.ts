@@ -9,6 +9,7 @@ import type { Unread } from '../../matrix/types/room';
 import { buildRoomThreadSignalsEntry } from '../cross-room/crossRoomThreadIndex';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
+import { pendingResolveOrderTs } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import {
   buildCompactThreadSections,
@@ -106,7 +107,8 @@ export const useCompactThreadSections = ({
       threadRootIds,
       recordMap: threadRecordMap,
       entryOf: (rootId) => entries.get(rootId),
-      resolvedTsOf: (rootId) => tagSnapshots?.get(rootId)?.resolvedTs,
+      resolvedTsOf: (rootId) =>
+        tagSnapshots?.get(rootId)?.resolvedTs ?? pendingResolveOrderTs(room, rootId),
       signalsOf: (entry, item) => {
         const target =
           entry ??

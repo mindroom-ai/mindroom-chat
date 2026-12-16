@@ -3,6 +3,7 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
   MINDROOM_THREAD_TAGS_EVENT,
   parsePerTagStateKey,
+  RESOLVED_TAG,
   type TagMetadata,
   type ThreadTagsContent,
 } from '../../event-store/threads/threadTags';
@@ -32,6 +33,15 @@ export const hasPendingThreadTags = (
 ): boolean => {
   const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
   return tagName === undefined ? writes !== undefined : writes?.has(tagName) === true;
+};
+
+/** This client's write time for provisional Done ordering only, not a server receipt. */
+export const pendingResolveOrderTs = (room: Room | undefined, threadRootId: string) => {
+  const tag =
+    room && pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(RESOLVED_TAG)?.metadata;
+  if (!tag) return undefined;
+  const ts = Date.parse(tag.set_at);
+  return Number.isFinite(ts) ? ts : undefined;
 };
 
 const emitPendingChange = (room: Room, threadRootId: string, local = true) => {

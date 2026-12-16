@@ -21,6 +21,7 @@ import {
 } from '../../event-store/threads/threadRecordOverview';
 import { overlayCrossRoomEntryWorkflow } from '../../event-store/threads/threadWorkflowOverlay';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { pendingResolveOrderTs } from '../tags/threadTagPending';
 
 import { createCrossRoomThreadMatcher, type ThreadSearchRoom } from './crossRoomThreadMatch';
 
@@ -153,6 +154,10 @@ export const filterAndSortMultiRoomThreads = ({
         threadRootIds: orderedKeys,
         recordMap: keyedRecordMap,
         entryOf: (key) => entryByKey.get(key),
+        resolvedTsOf: (key) => {
+          const entry = entryByKey.get(key);
+          return entry && pendingResolveOrderTs(roomsById.get(entry.roomId)?.room, entry.threadRootId);
+        },
         signalsOf: (entry) => (entry ? signalsOf?.(entry, true) : undefined),
         pinnedRootIds: pinnedKeys,
         now: snoozeNow,

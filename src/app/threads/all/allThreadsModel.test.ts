@@ -138,7 +138,8 @@ it('places a pending resolve before older Done threads without changing confirme
   const sender = '@sample:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
   const room = new Room(roomId, mx, sender);
-  const tag = (ts: number) => buildPerTagEventContent(sender, undefined, undefined, new Date(ts).toISOString());
+  const tag = (ts: number) =>
+    buildPerTagEventContent(sender, undefined, undefined, new Date(ts).toISOString());
   const echo = (id: string, ts: number, content: ReturnType<typeof tag>) => {
     room.currentState.setStateEvents([
       new MatrixEvent({
@@ -153,21 +154,27 @@ it('places a pending resolve before older Done threads without changing confirme
     ]);
   };
   const ids = ['$a', '$b', '$c'];
-  const roots = ids.map((id, index) => new MatrixEvent({
-    event_id: id,
-    room_id: roomId,
-    sender,
-    type: 'm.room.message',
-    origin_server_ts: NOW - (4 - index) * DAY,
-    content: { msgtype: 'm.text', body: id },
-  }));
+  const roots = ids.map(
+    (id, index) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: roomId,
+        sender,
+        type: 'm.room.message',
+        origin_server_ts: NOW - (4 - index) * DAY,
+        content: { msgtype: 'm.text', body: id },
+      })
+  );
   const project = () => {
-    const entries = roots.map((threadRootEvent) => buildCrossRoomThreadIndexEntry({
-      room,
-      threadRootId: threadRootEvent.getId()!,
-      threadRootEvent,
-      currentUserId: sender,
-    })!);
+    const entries = roots.map(
+      (threadRootEvent) =>
+        buildCrossRoomThreadIndexEntry({
+          room,
+          threadRootId: threadRootEvent.getId()!,
+          threadRootEvent,
+          currentUserId: sender,
+        })!
+    );
     const { sections, orderedKeys } = filterAndSortMultiRoomThreads({
       entries,
       roomsById: new Map([[roomId, { name: 'Garden', room }]]),
@@ -177,8 +184,13 @@ it('places a pending resolve before older Done threads without changing confirme
       hasMindroomAgents: false,
       groupSections: true,
     });
-    const rootsFor = (keys: readonly string[] = []) => keys.map((key) => entries.find((entry) => entry.key === key)?.threadRootId);
-    return { done: rootsFor(sections.find(({ id }) => id === 'done')?.rootIds), listed: rootsFor(orderedKeys), resolvedTs: entries[0]?.resolvedTs };
+    const rootsFor = (keys: readonly string[] = []) =>
+      keys.map((key) => entries.find((entry) => entry.key === key)?.threadRootId);
+    return {
+      done: rootsFor(sections.find(({ id }) => id === 'done')?.rootIds),
+      listed: rootsFor(orderedKeys),
+      resolvedTs: entries[0]?.resolvedTs,
+    };
   };
   // Skewed client timestamps must not affect the order of confirmed resolves.
   echo('$b', NOW - 1_000, tag(NOW + DAY));
