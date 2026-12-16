@@ -492,7 +492,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       if (withComposer) composer.focus();
       reply.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
       if (withComposer) composer.blur();
-      document.getSelection()!.collapse(reply.firstChild!, 0);
+      document.getSelection()!.collapse(reply.firstChild, 0);
       scrollTo.mockClear();
 
       render(['$root', ...PAGE_ONE, '$latest']);
