@@ -8,6 +8,7 @@ import {
 import {
   createPrivateRoom,
   joinRoom,
+  matrixFetch,
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
@@ -28,14 +29,16 @@ const REPORT = [
 ].join('\n\n');
 
 /** Put the row at the readable edge, without Playwright's generic viewport centering. */
-async function atReadableTop(row: Locator, overlap = 16) {
-  await row.evaluate((el, offset) => {
+async function atReadableTop(row: Locator) {
+  const distance = await row.evaluate((el) => {
     const scroller = el.closest<HTMLElement>('[data-thread-header-scroller]')!;
     const top =
       scroller.getBoundingClientRect().top +
       parseFloat(getComputedStyle(scroller).scrollPaddingTop);
-    scroller.scrollBy({ top: el.getBoundingClientRect().top - top + offset, behavior: 'instant' });
-  }, overlap);
+    scroller.scrollBy({ top: el.getBoundingClientRect().top - top + 16, behavior: 'instant' });
+    return el.getBoundingClientRect().top - top;
+  });
+  expect(Math.abs(distance + 16)).toBeLessThan(2);
 }
 
 for (const phone of [false, true]) {
@@ -84,7 +87,8 @@ for (const phone of [false, true]) {
     const secondAnswer = await reply(agent.accessToken, `Dashboard freshness\n\n${REPORT}`);
     await reply(other.accessToken, 'How long should we watch the canary?');
     const otherAnswer = await reply(agent.accessToken, `Canary checks\n\n${REPORT}`);
-    await reply(other.accessToken, 'Thanks, that answers my question.');
+    await reply(other.accessToken, 'Can you summarize that in the rollout notes?');
+    await reply(agent.accessToken, `Rollout notes\n\n${REPORT}`);
 
     const context = await browser.newContext({
       baseURL,
@@ -122,6 +126,15 @@ for (const phone of [false, true]) {
       await expect(toggle).not.toBeChecked();
       await toggle.click();
       await expect(toggle).toBeChecked();
+      await expect
+        .poll(async () =>
+          matrixFetch(
+            HOMESERVER,
+            `/user/${encodeURIComponent(reader.userId)}/account_data/io.mindroom.client.settings`,
+            { accessToken: reader.accessToken }
+          ).catch(() => ({}))
+        )
+        .toMatchObject({ version: 1, stickyThreadPrompt: true });
       await shot('settings');
       await page.goto(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
       await expect(row(otherAnswer)).toBeVisible({ timeout: 45_000 });
@@ -138,14 +151,17 @@ for (const phone of [false, true]) {
 
       const offset = () => scroll.evaluate((el) => el.scrollTop);
       const beforeFocus = await offset();
+      const promptRow = row(secondPrompt);
+      const fill = () => promptRow.evaluate((el) => getComputedStyle(el).backgroundColor);
+      const normalFill = await fill();
       if (phone) await preview.tap();
       else {
         await preview.focus();
         expect(await offset()).toBeCloseTo(beforeFocus, 0);
         await page.keyboard.press('Enter');
       }
-      await expect(row(secondPrompt)).toHaveAttribute('data-highlighted', 'true');
-      if (!phone) await expect(row(secondPrompt)).toBeFocused();
+      await expect.poll(fill).not.toBe(normalFill);
+      if (!phone) await expect(promptRow).toBeFocused();
       await expect(preview).toHaveCount(0);
       await page.getByRole('button', { name: 'Jump to Latest' }).click();
       await expect(page.getByRole('button', { name: 'Jump to Latest' })).toHaveCount(0);
