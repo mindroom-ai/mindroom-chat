@@ -23,6 +23,7 @@ import {
 } from '../../event-store/cache/attachmentRepository';
 import { canUseServerThumbnail, loadServerScaledPicture } from './serverThumbnail';
 import { revealDirectionControls } from '../../ui/directional';
+import { useRowInteraction } from '../../ui/rowInteraction';
 import { getBlobSafeMimeType, FALLBACK_MIMETYPE, isHeicMimeType } from '../../lib/mimeTypes';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
 import { useLongPress } from '../../lib/hooks/useLongPress';
@@ -219,6 +220,7 @@ export const ImageContent = as<'div', ImageContentProps>(
     const unavailable = needsLoad || loadFailed || (!!src && !spoilerRevealed);
     const shortcuts = showAttachmentShortcuts && hasAttachmentLink(owner);
     const viewerOpen = !!localSlide || (!!owner && owner.eventId === imageSlides?.openingEventId);
+    useRowInteraction(viewerOpen);
     const showActions =
       shortcuts &&
       !viewerOpen &&
