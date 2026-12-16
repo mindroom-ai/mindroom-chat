@@ -38,8 +38,10 @@ export const isInitialBrandedRoute = (
 ): boolean => {
   if (isUnauthRoute(pathname) || isUnauthRoute(hash)) return true;
   const hashRouter = readCachedClientConfig()?.hashRouter;
-  const path = hashRouter?.enabled ? hash?.replace(/^#?\/?/, '/') : pathname;
-  const basename = hashRouter?.enabled ? hashRouter.basename : getAppBasePath();
+  const hashMode = hashRouter?.enabled === true;
+  const path = hashMode ? hash?.replace(/^#?\/?/, '/') : pathname;
+  const rawBasename = hashMode ? hashRouter.basename : getAppBasePath();
+  const basename = typeof rawBasename === 'string' ? rawBasename : '/';
   return !!path && matchRoutes([{ path: CONNECT_PATH }], path, basename) !== null;
 };
 
