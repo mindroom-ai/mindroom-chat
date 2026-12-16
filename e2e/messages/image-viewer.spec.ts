@@ -236,6 +236,21 @@ test('ctrl with the wheel zooms toward the cursor', async ({ page }) => {
   await expect.poll(async () => (await spot())[1]).toBeCloseTo(0.75, 2);
 });
 
+test('tabbing from More to the picture closes the menu without moving focus', async ({ page }) => {
+  await page.goto('/e2e/fixtures/image-viewer.html');
+  await more(page).click();
+  await page.keyboard.press('End');
+  await expect(zoomFit(page)).toBeFocused();
+
+  const controls = page.getByRole('button', { name: 'Image controls' });
+  await page.keyboard.press('Tab');
+  await expect(controls).toBeFocused();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await page.keyboard.press('Space');
+  await expect(close(page)).toBeHidden();
+  await expect(controls).toBeFocused();
+});
+
 test('the desktop viewer is unframed and its chrome never moves the picture', async ({ page }) => {
   await page.goto('/e2e/fixtures/image-viewer.html?theme=dark');
   const dialog = page.getByRole('dialog', { name: 'Test image' });

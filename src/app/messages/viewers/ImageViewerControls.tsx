@@ -71,8 +71,23 @@ export function ImageViewerControls({
     return true;
   });
   useEffect(() => {
-    if (menuOpen)
-      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    const menu = menuRef.current;
+    const trigger = moreRef.current;
+    if (!menuOpen || !menu || !trigger) return undefined;
+    const firstItem = menu.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)');
+    (firstItem ?? trigger).focus();
+
+    // Only dismiss when focus reaches another control. A press on the shield can blur a row
+    // without moving focus, and the shield still needs to receive that press's click.
+    const dismissOnFocusOutside = (event: FocusEvent) => {
+      const next = event.target;
+      if (next instanceof Node && !trigger.contains(next) && !menu.contains(next)) {
+        setMenuOpen(false);
+      }
+    };
+    const { ownerDocument } = menu;
+    ownerDocument.addEventListener('focusin', dismissOnFocusOutside, true);
+    return () => ownerDocument.removeEventListener('focusin', dismissOnFocusOutside, true);
   }, [menuOpen]);
 
   return (

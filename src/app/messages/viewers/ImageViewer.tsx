@@ -184,7 +184,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
           image ? { width: image.offsetWidth, height: image.offsetHeight } : undefined
         );
       },
-      pinchSurfaceRef
+      { touchTarget: pinchSurfaceRef, wheelTarget: gestureAreaRef }
     );
     // Suspended through a pinch: with its second finger on the backdrop strip a close drag
     // exposed, the image area sees one pointer, whose drag would pan on top of `zoomAround`.

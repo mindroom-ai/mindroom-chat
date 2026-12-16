@@ -80,6 +80,44 @@ it.each([
   expect(requestClose).toHaveBeenCalledOnce();
 });
 
+it('dismisses More without stealing focus when focus moves out to the picture', () => {
+  render(<ImageViewer src="blob:a" alt="a.png" requestClose={vi.fn()} />);
+  openMenu();
+  fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Zoom In' }), { key: 'End' });
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Fit image (100%)' }));
+
+  // JSDOM does not perform the default Tab action.
+  const controls = imageArea();
+  act(() => controls.focus());
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(controls);
+  fireEvent.click(controls);
+  expect(controls.getAttribute('aria-pressed')).toBe('false');
+});
+
+it('handles ctrl-wheel in the lower gutter, anchored to the inset stage', () => {
+  render(<ImageViewer src="blob:a" alt="a.png" requestClose={vi.fn()} />);
+  const image = screen.getByRole('img');
+  const stage = imageArea().parentElement!.parentElement!;
+  const gestureArea = stage.parentElement!;
+  vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 60, 540, 460));
+  vi.spyOn(gestureArea, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 600));
+  vi.spyOn(image, 'offsetWidth', 'get').mockReturnValue(400);
+  vi.spyOn(image, 'offsetHeight', 'get').mockReturnValue(400);
+
+  const wheel = new WheelEvent('wheel', {
+    bubbles: true,
+    cancelable: true,
+    ctrlKey: true,
+    deltaY: -100,
+    clientX: 400,
+    clientY: 580,
+  });
+  fireEvent(gestureArea, wheel);
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(image.style.transform).toBe('translate(-10px, -40px) scale(1.2)');
+});
+
 /** A one-finger drag over the image area, from x `fromX` (300) to `toX`. */
 const swipe = (toX: number, toY = 200, fromX = 300, pointerType = 'touch') => {
   const area = imageArea();
