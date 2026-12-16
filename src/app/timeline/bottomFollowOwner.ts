@@ -36,7 +36,6 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let destination: ThreadOpeningDestination = 'none';
   let opening = false;
   let deliberateLatest = false;
-  let provisionalContent = false;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
   let onRowLayersClosed: (() => void) | undefined;
@@ -55,8 +54,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   const allowsThreadGapRead = () => deliberateLatest;
   const mayFollowThreadEdge = () =>
     deliberateLatest ||
-    (!provisionalContent &&
-      destination !== 'gap' &&
+    (destination !== 'gap' &&
       !(typeof destination === 'object' && (opening || destination.incomplete)) &&
       !(destination === 'pending' && opening));
   return {
@@ -67,7 +65,6 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       destination = initialDestination;
       opening = automaticallyPlaced(initialDestination);
       deliberateLatest = false;
-      provisionalContent = false;
       contact = undefined;
       rowLayers.clear();
     },
@@ -85,9 +82,6 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     },
     allowsThreadGapRead,
     mayFollowThreadEdge,
-    setThreadProvisionalContent: (visit: string, pending: boolean) => {
-      if (threadVisit === visit) provisionalContent = pending;
-    },
     pauseForContact: (token: object) => {
       intent = undefined;
       canceledThrough = readCount();

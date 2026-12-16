@@ -30,6 +30,7 @@ import {
   roomTimelineVirtualizerState,
   scrollType,
   threadRenderStateMock,
+  waitForCondition,
 } from '../test-utils/RoomTimeline.test.shared';
 
 type MockEvent = ReturnType<typeof makeEvent>;
@@ -37,7 +38,16 @@ type MockEvent = ReturnType<typeof makeEvent>;
 const buildThread = (rootId: string, replyPrefix: string, replyCount: number) => {
   const rootEvent = makeEvent(rootId, { isThreadRoot: true, ts: 0 });
   const makeReply = (index: number) =>
-    makeEvent(`${replyPrefix}${index}`, { threadRootId: rootId, ts: index + 1 });
+    makeEvent(`${replyPrefix}${index}`, {
+      sender: '@reader-two:example.org',
+      threadRootId: rootId,
+      ts: index + 1,
+      content: {
+        body: `Reply ${index}`,
+        msgtype: 'm.text',
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      },
+    });
   const initialEvents = [
     rootEvent,
     ...Array.from({ length: 200 }, (_v, index) => makeReply(index + 100)),
@@ -53,8 +63,11 @@ const buildThread = (rootId: string, replyPrefix: string, replyCount: number) =>
     getTimelineForEvent: () => undefined,
   };
   const model = {
+    id: rootId,
+    roomId: rootEvent.getRoomId(),
     rootEvent,
     events: initialEvents,
+    getReadReceiptForUserId: () => ({ eventId: initialEvents.at(-1)!.getId() }),
     getUnfilteredTimelineSet: () => timelineSet,
   };
   return { rootEvent, initialEvents, prependedEvents, model };
@@ -158,9 +171,9 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         await flushAsyncWork(5);
       });
 
-      // History is still parked. The committed navigation already placed the warm preview.
-      expect(scrollToBottomMock).toHaveBeenCalled();
-      scrollToBottomMock.mockClear();
+      // With history still parked, the ordinary open must not assume a Latest destination.
+      expect(scrollToBottomMock).not.toHaveBeenCalled();
+      scrollElement.setNativeScrollTop(3400);
       scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: -80 }));
       scrollElement.setNativeScrollTop(3320);
 
@@ -223,7 +236,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         );
         await flushAsyncWork(10);
       });
-      expect(scrollToBottomMock.mock.calls.length).toBeGreaterThan(0);
+      await act(() => waitForCondition(() => scrollToBottomMock.mock.calls.length > 0));
 
       scrollToBottomMock.mockClear();
       await act(async () => {
@@ -260,7 +273,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         renderer!.update(React.createElement(ControlledRoomTimeline, { room, threadId: threadA }));
         await flushAsyncWork(5);
       });
-      expect(scrollToBottomMock).toHaveBeenCalled();
+      await act(() => waitForCondition(() => scrollToBottomMock.mock.calls.length > 0));
     } finally {
       act(() => {
         renderer?.unmount();

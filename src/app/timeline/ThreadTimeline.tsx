@@ -23,6 +23,7 @@ import {
 } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
@@ -204,7 +205,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     env;
   const findScopeKey = `${viewKey}|${forkAt ?? ''}`;
   const threadIdRef = useLatestRef<string | undefined>(threadId);
-  const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
+  const [layoutRevision, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
   const [dataRevision, forceDataRender] = useReducer((v: number) => v + 1, 0);
   const groupRenderersEnabledRef = useLatestRef(hasGroupRenderers(usePluginClientConfig()));
   const [silentWakeRevision, refreshSilentWakes] = useReducer((v: number) => v + 1, 0);
@@ -1053,15 +1054,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
   // A short preview isn't evidence that the full answer fits at the live edge.
-  const coldUnread =
-    unreadIndex !== undefined &&
-    threadEvents.slice(unreadIndex).some((row) => {
+  const coldUnreadRows = useMemo(() => {
+    void layoutRevision; // Sidecar hydration can change content without replacing its event.
+    if (unreadIndex === undefined) return [];
+    return threadEvents.slice(unreadIndex).filter((row) => {
       const source = getLongTextSource(getRowContent(row));
       return !!source && !getCachedLongTextContent(source, mx);
     });
-  useLayoutEffect(() => {
-    bottomFollow.setThreadProvisionalContent(visit, coldUnread);
-  }, [bottomFollow, visit, coldUnread]);
+  }, [getRowContent, layoutRevision, mx, threadEvents, unreadIndex]);
+  const coldUnread = coldUnreadRows.length > 0;
   useEffect(
     () => (coldUnread ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
     [coldUnread, mx]
@@ -1346,17 +1347,31 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (!hideOpeningThreadRows && openingDestination === 'gap')
       bottomFollow.completeUnreadPlacement(visit);
   }, [bottomFollow, hideOpeningThreadRows, openingDestination, visit]);
+  const hasProvisionalTextInView = useCallback(() => {
+    if (!coldUnreadRows.length) return false;
+    if (bottomFollow.isOpeningThread(visit)) return true;
+    const scroller = scrollRef.current;
+    if (!scroller) return false;
+    // An offscreen sidecar cannot make the current landing provisional. It may not even load
+    // if the reader goes straight to the end using the scrollbar.
+    const { top, bottom } = readableScrollBounds(scroller);
+    return coldUnreadRows.some((row) => {
+      const id = row.getId();
+      const box = id ? getEventElementById(scroller, id)?.getBoundingClientRect() : undefined;
+      return !!box && box.bottom > top && box.top < bottom;
+    });
+  }, [bottomFollow, coldUnreadRows, scrollRef, visit]);
   const canReadOpening = useCallback(
     () =>
       !hideOpeningThreadRows &&
       (bottomFollow.allowsThreadGapRead() ||
-        (!coldUnread &&
+        (!hasProvisionalTextInView() &&
           !incompleteOpening &&
           (openingDestination !== 'pending' ||
             session.snapshot.history.backwardBoundaryConfirmed))),
     [
       bottomFollow,
-      coldUnread,
+      hasProvisionalTextInView,
       hideOpeningThreadRows,
       incompleteOpening,
       openingDestination,
