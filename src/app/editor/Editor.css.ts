@@ -49,6 +49,9 @@ export const EditorFrame = style({ containerName: frame, containerType: 'inline-
 // the leading side, and Emoji, AI edit, dictation and Send on the trailing side. With the
 // toolbar, slot padding, gaps and dividers, they need about 45rem at the default zoom.
 const inlineBottomWidth = '46rem';
+// The full controls need about 24rem. Keep a separate draft row below the former slim boundary.
+const narrowFrame = `${frame} (width < 32rem)`;
+const stackedAreas = '"text text text" "bottom bottom bottom" "before . after"';
 
 export const EditorOptions = style({
   padding: config.space.S200,
@@ -99,7 +102,7 @@ export const EditorGridStacked = style({
     [controlsWrap]: 'wrap',
     [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${config.space.S300} + ${config.space.S100})`,
   },
-  gridTemplateAreas: '"text text text" "bottom bottom bottom" "before . after"',
+  gridTemplateAreas: stackedAreas,
   alignItems: 'center',
   '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
   '@container': {
@@ -114,6 +117,12 @@ export const EditorGridStacked = style({
       '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
     },
     [shortRoomArea]: { ...rowLayout, alignItems: 'start' },
+    // Only desktop/tablet editors have this frame. A short narrow split has no room for text
+    // beside the controls: keep it above them, still with the short area's single-line minimum.
+    [narrowFrame]: {
+      gridTemplateAreas: stackedAreas,
+      vars: { [textPaddingInline]: config.space.S300, [controlsWrap]: 'wrap' },
+    },
   },
 });
 

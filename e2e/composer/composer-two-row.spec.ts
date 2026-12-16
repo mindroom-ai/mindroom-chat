@@ -169,6 +169,7 @@ const geometry = (page: Page) =>
       height: box.height,
       gapBelow: bottom - box.bottom,
       textHeight: text.height,
+      textWidth: text.width,
       sendBelowText: sendAt.top >= text.bottom - 1,
       sendAtEnd: box.right - sendAt.right < 16,
       sendInside: sendAt.left >= box.left && sendAt.right <= box.right,
@@ -645,7 +646,10 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await context.route('**/config.json', async (route) => {
     const response = await route.fetch();
     const config = (await response.json()) as Record<string, unknown>;
-    await route.fulfill({ response, json: { ...config, mindroom: { computers: { apiUrl: api } } } });
+    await route.fulfill({
+      response,
+      json: { ...config, mindroom: { computers: { apiUrl: api } } },
+    });
   });
   const cors = {
     'Access-Control-Allow-Origin': '*',
@@ -655,7 +659,10 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   const responses = new Map([
     ['/api/client-sessions/health', { status: 'ok', service: 'mindroom' }],
     ['/api/client-sessions', { session_token: randomUUID(), expires_at: Date.now() / 1000 + 3600 }],
-    ['/api/composer/v1/status', { enabled: true, max_text_chars: 1000, max_instruction_chars: 100 }],
+    [
+      '/api/composer/v1/status',
+      { enabled: true, max_text_chars: 1000, max_instruction_chars: 100 },
+    ],
     ['/api/dictation/v1/status', { enabled: true }],
   ]);
   await context.route(`${api}/**`, (route) => {
@@ -712,13 +719,31 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await navigate(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
   await page.getByTestId('thread-column').getByRole('separator').press('End');
   await expect
-    .poll(async () => (await roomFooter(page).boundingBox())?.width, { message: 'minimum room pane' })
+    .poll(async () => (await roomFooter(page).boundingBox())?.width, {
+      message: 'minimum room pane',
+    })
     .toBe(360);
   await expect(text).toHaveText(draft);
   await expectFullControls();
 
-  const { sendBelowText, sendInside } = await geometry(page);
-  expect(sendBelowText, 'the draft stays above Send').toBe(true);
-  expect(sendInside, 'both edges of Send fit inside the composer').toBe(true);
-  await button(page, 'Send message').click({ trial: true });
+  const normal = await geometry(page);
+  expect(normal.sendBelowText, 'the draft stays above Send').toBe(true);
+  expect(normal.sendInside, 'both edges of Send fit inside the composer').toBe(true);
+  const send = button(page, 'Send message');
+  await send.click({ trial: true });
+
+  // Shorten the window without widening the split or removing any composer controls.
+  const { viewport } = await widths(page);
+  await page.setViewportSize({ width: viewport, height: 240 });
+  await expect.poll(async () => (await widths(page)).area).toBeLessThanOrEqual(240);
+  await expect.poll(async () => (await roomFooter(page).boundingBox())?.width).toBe(360);
+  await expectFullControls();
+  const short = await geometry(page);
+  expect(short.textWidth, 'shortening the pane leaves the full draft width').toBeCloseTo(
+    normal.textWidth,
+    0
+  );
+  expect(short.sendBelowText, 'the short narrow pane keeps the draft above Send').toBe(true);
+  expect(short.sendInside, 'Send fits even when the pane is short').toBe(true);
+  await send.click({ trial: true });
 });
