@@ -96,6 +96,7 @@ export const list = (
 ) => (
   <CompactRoomView
     room={room}
+    animateResolveDeparture
     filterBarShown={filterBarShown}
     sectionsNow={layout === 'list' ? undefined : 1}
     columnsMode={layout === 'columns'}

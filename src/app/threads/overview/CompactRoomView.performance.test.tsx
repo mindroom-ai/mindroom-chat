@@ -156,7 +156,7 @@ const roots = new Map(
   ])
 );
 const makeProps = (): CompactRoomViewProps => ({
-  animateDirectResolve: true,
+  animateResolveDeparture: true,
   room: {
     roomId: '!room:server',
     getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),

@@ -3,7 +3,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { useRef, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import {
   list,
   ROOM_ID,
@@ -17,6 +17,7 @@ import { prepareResolveReturn, useResolveReturnVisit } from './resolveReturnVisi
 import { useThreadKeys } from '../../room/useThreadKeys';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
+import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -115,6 +116,7 @@ let settleSwipe: () => void;
 let acknowledge: (written: boolean) => void;
 const mx = { getSafeUserId: () => '@reader:example.org' } as MatrixClient;
 const OVERVIEW = '/threads/';
+const ROOM_PATH = `/home/${ROOM_ID}/`;
 
 function MeasuredColumns({ children }: { children: (mode: boolean | null) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -138,6 +140,7 @@ function ReturningList({
   stillResolved = () => state.resolved,
 }: ReturnOptions) {
   useResolveReturnVisit(undefined);
+  useHistoryStackRecorder(undefined);
   const location = useLocation();
   const navigate = useNavigate();
   const scrollMemory = useRef<ScrollAnchorMemory>(new Map());
@@ -146,7 +149,11 @@ function ReturningList({
   const [besideShown, setBesideShown] = useState(false);
   const [agedOut, setAgedOut] = useState(false);
   const inThread = !!location.search;
-  const leave = () => void navigate(-1);
+  const origin = phone ? OVERVIEW : ROOM_PATH;
+  const leave = (byKey?: true) => {
+    if (byKey) requestOverviewCardReturn(room.client, origin, '$a');
+    void navigate(-1);
+  };
   useThreadKeys({
     roomId: ROOM_ID,
     areaRef,
@@ -163,11 +170,11 @@ function ReturningList({
       agedOut || (resolved && layout === 'list' && !includeDone) ? ['$b'] : ids,
       false,
       (rootId) => {
-        void navigate(`${phone ? '/home/!room:example.org/' : OVERVIEW}?threadId=${rootId}`, {
+        void navigate(`${ROOM_PATH}?threadId=${rootId}`, {
           state: withRoomThreadExitTargetState(undefined, {
             roomId: ROOM_ID,
             threadId: rootId,
-            exitPath: OVERVIEW,
+            exitPath: origin,
             ...(phone && { returnToOrigin: true }),
           }),
         });
@@ -223,7 +230,7 @@ function ReturningList({
 const startReturn = (options?: ReturnOptions, beforeOpen?: (host: HTMLElement) => void) => {
   stubResolveReturnLayout(motion, options?.layout === 'columns', !!options?.measureColumns);
   const page = render(
-    <MemoryRouter initialEntries={[OVERVIEW]}>
+    <MemoryRouter initialEntries={[options?.phone ? OVERVIEW : ROOM_PATH]}>
       <ReturningList {...options} />
     </MemoryRouter>
   );
@@ -373,19 +380,50 @@ it.each(['queued', 'gliding', 'reduced'])(
   }
 );
 
-it('releases the held frame when the room keyboard shortcut focuses expanded Done', () => {
-  state.done = ['$c'];
-  const page = startReturn({ layout: 'group' });
-  click(page, 'Resolve');
-  act(() => {
-    expect(runShortcut('leaveThread', new KeyboardEvent('keydown', { altKey: true }))).toBe(true);
-  });
-  const card = page.container.querySelector('[data-thread-root-id="$a"]');
-  expect(card).not.toBeNull();
-  expect(document.activeElement).toBe(card);
-  expect(card?.closest(`[${ENTERING}]`)).toBeNull();
-  expect(page.container.querySelector(DEPARTURE)).toBeNull();
-});
+it.each(['mounted', 'scrolled', 'folded'] as const)(
+  'yields to room keyboard Back before placing a reachable Done card (%s)',
+  (mode) => {
+    const doneBody = '[data-compact-column-body="done"]';
+    const scrolled = mode === 'scrolled';
+    const doneCount = mode === 'folded' ? 0 : scrolled ? 40 : 1;
+    state.done = Array.from({ length: doneCount }, (_, i) => `$done-${i}`);
+    const page = startReturn({ layout: 'columns' }, (host) => {
+      if (!scrolled) return;
+      const body = host.querySelector<HTMLElement>(doneBody)!;
+      body.scrollTop = 1800;
+      fireEvent.scroll(body);
+    });
+    const scroll = vi.fn(() => page.container.querySelector(DEPARTURE));
+    HTMLElement.prototype.scrollIntoView = scroll;
+    onTestFinished(() => void Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'));
+    const scrollTo = HTMLElement.prototype.scrollTo;
+    const placeWindow = vi.spyOn(HTMLElement.prototype, 'scrollTo').mockImplementation(function (
+      this: HTMLElement,
+      options?: ScrollToOptions | number,
+      y?: number
+    ) {
+      if (this.matches(doneBody) && typeof options === 'object' && (options.top ?? Infinity) < 100)
+        scroll();
+      Reflect.apply(scrollTo, this, [options, y]);
+    });
+    onTestFinished(() => placeWindow.mockRestore());
+    click(page, 'Resolve');
+    const key = new KeyboardEvent('keydown', { altKey: true });
+    Object.defineProperty(key, 'target', { value: page.getByRole('button', { name: 'Back' }) });
+    act(() => {
+      expect(runShortcut('leaveThread', key)).toBe(true);
+    });
+    if (mode === 'folded') {
+      expect(scroll).not.toHaveBeenCalled();
+      expect(page.container.querySelector(DEPARTURE)?.textContent).toContain('$a');
+      return;
+    }
+    expect(scroll).toHaveBeenCalled();
+    if (scrolled) fireEvent.scroll(page.container.querySelector(doneBody)!);
+    expect(scroll.mock.results.every(({ value }) => value === null)).toBe(true);
+    expect(document.activeElement).toBe(page.container.querySelector('[data-thread-root-id="$a"]'));
+  }
+);
 
 it('holds then glides the old Done card below a newly resolved card in Columns', async () => {
   vi.useFakeTimers();
@@ -487,7 +525,7 @@ it.each([false, true])(
     stillResolved.mockClear();
 
     page.rerender(
-      <MemoryRouter initialEntries={[OVERVIEW]}>
+      <MemoryRouter initialEntries={[ROOM_PATH]}>
         <ReturningList stillResolved={stillResolved} />
       </MemoryRouter>
     );

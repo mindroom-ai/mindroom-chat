@@ -262,13 +262,31 @@ describe('useRoomViewThreadState', () => {
     expect(enabled(useEdgeSwipeForward)).toBe(false);
   });
 
-  it('keeps the record of the thread just left while the address still names it', () => {
-    const { store, current } = mountThreadState({ threadId: '$a' });
+  it.each([undefined, true] as const)(
+    'keeps the effective thread just left and requests card return only by key (%s)',
+    (byKey) => {
+      const exitPath = `/home/${encodeURIComponent(ROOM_ID)}/`;
+      const request = vi
+        .spyOn(historyStack, 'requestOverviewCardReturn')
+        .mockImplementation(() => {});
+      resolvedThreadRoot.current = '$a';
+      const { store, current } = mountThreadState({
+        threadId: '$reply',
+        locationState: withRoomThreadExitTargetState(undefined, {
+          exitPath,
+          roomId: ROOM_ID,
+          threadId: '$reply',
+          useHistoryBack: false,
+        }),
+      });
 
-    act(() => current().handleExitThread());
+      act(() => current().handleExitThread(byKey));
 
-    expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
-  });
+      expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
+      if (byKey) expect(request).toHaveBeenCalledExactlyOnceWith(expect.anything(), exitPath, '$a');
+      else expect(request).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([
     ['a legacy overview marker', undefined],

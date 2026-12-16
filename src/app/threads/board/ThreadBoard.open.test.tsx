@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { conversationUnderThreadAtom } from '../../navigation/conversationCover';
@@ -13,6 +14,7 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { ThreadContextBanner } from '../ThreadContextBanner';
 import { stubVisibleCompactCard } from '../overview/compactBlocks.test.shared';
+import { rememberResolveReturn, resolveReturnFrame } from '../overview/resolveReturnVisit';
 import { ThreadBoard } from './ThreadBoard';
 
 // The board with the Compact view's real cards, so each way a card opens its thread runs as it
@@ -210,7 +212,8 @@ const renderBoard = (onOpenThread?: (threadRootId: string) => void) => {
     ...render(
       <Provider store={store}>
         <ThreadBoard room={room} onOpenThread={onOpenThread} />
-      </Provider>
+      </Provider>,
+      { wrapper: MemoryRouter }
     ),
   };
 };
@@ -234,6 +237,7 @@ describe("ThreadBoard's onOpenThread", () => {
   });
   afterEach(() => {
     cleanup();
+    rememberResolveReturn(undefined);
     vi.restoreAllMocks();
   });
 
@@ -290,11 +294,15 @@ describe("ThreadBoard's onOpenThread", () => {
     expect(mocks.navigateRoomThread).not.toHaveBeenCalled();
   });
 
-  it('still opens the thread without one', async () => {
+  it('opens by card or menu without capturing a Resolve Back frame', async () => {
     renderBoard();
+    stubVisibleCompactCard(card('$a'));
     fireEvent.click(card('$a'));
+    expect(resolveReturnFrame()).toBeUndefined();
+    stubVisibleCompactCard(card('$b'));
     await openMenu('$b');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open thread' }));
+    expect(resolveReturnFrame()).toBeUndefined();
     expect(mocks.navigateRoomThread.mock.calls).toEqual([
       [ROOM_ID, '$a'],
       [ROOM_ID, '$b'],

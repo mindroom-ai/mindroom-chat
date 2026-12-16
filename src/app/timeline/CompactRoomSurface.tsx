@@ -56,7 +56,7 @@ export function CompactRoomSurface({
     <Box ref={compactHostRef} tabIndex={-1} grow="Yes" direction="Column" style={state.roomStyle}>
       {state.filterBar}
       <CompactRoomView
-        animateDirectResolve
+        animateResolveDeparture
         findListRef={state.findListRef}
         room={room}
         threadRootIds={threadIndex.compactOverviewOrdering.displayOrderedIds}

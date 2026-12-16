@@ -346,8 +346,8 @@ export const useRoomViewThreadState = ({
             ? currentIndex - overviewIndex
             : undefined;
       }
-      if (byKey === true && returnsToOverview && exitTarget?.overviewCard)
-        requestOverviewCardReturn(mx, originPath, exitTarget.overviewCard);
+      const returnCard = returnsToRoom ? effectiveThreadId : exitTarget?.overviewCard;
+      if (byKey && returnCard) requestOverviewCardReturn(mx, originPath, returnCard);
       if (!historyBack || steps === undefined) {
         navigatePath(originPath, {
           replace: true,
@@ -356,7 +356,7 @@ export const useRoomViewThreadState = ({
       } else if (steps === 1) window.history.back();
       else window.history.go(-steps);
     },
-    [mx, navigatePath, resolveThreadExit]
+    [effectiveThreadId, mx, navigatePath, resolveThreadExit]
   );
 
   const spaceUnderLayer = useSpaceUnderLayer();

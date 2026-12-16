@@ -88,7 +88,7 @@ type CompactThreadListShellProps = {
   scopeStaleCleanup?: boolean;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   passive?: boolean;
-  animateDirectResolve?: boolean;
+  animateResolveDeparture?: boolean;
   memory: ScrollAnchorMemory;
   focusRequest?: CompactFocusRequest;
   focusScope?: string;
@@ -235,12 +235,13 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const {
     ownsMotion,
     remember: rememberCard,
-    prepare,
+    prepare: prepareWrite,
     directId,
     originPressed,
     acceptAnchorScroll,
   } = useResolveReturn(
     resolvedHostRef,
+    props.animateResolveDeparture ?? false,
     // A remount can render temporary vertical sections before measuring for Columns.
     props.columnsMode === null
       ? undefined
@@ -250,7 +251,6 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     (id) => (room?.roomId === id ? room : resolveRoom?.(id)),
     projectedDeparture
   );
-  const prepareWrite = props.animateDirectResolve ? prepare : undefined;
   useFocusedThreadCardKeys({
     hostRef: resolvedHostRef,
     listSelector,
@@ -387,7 +387,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         preferred.dataset.threadRootId);
     const match = focusedId && ids.includes(focusedId) ? focusedId : ids[0];
     if (match) {
-      rememberCard(findCompactCard(resolvedHostRef.current, match));
+      rememberCard?.(findCompactCard(resolvedHostRef.current, match));
       props.onOpenFindCard?.(match);
     }
   });
@@ -414,10 +414,13 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       ref={resolvedHostRef}
       className={props.hostClassName ?? css.Host}
       data-compact-room-list={variant === 'room' ? '' : undefined}
-      onClickCapture={(event) => {
-        if (!(event.target instanceof Element)) return;
-        rememberCard(event.target.closest<HTMLElement>('button[data-thread-root-id]') ?? undefined);
-      }}
+      onClickCapture={
+        rememberCard &&
+        ((event) => {
+          if (!(event.target instanceof Element)) return;
+          rememberCard(event.target.closest<HTMLElement>('button[data-thread-root-id]') ?? undefined);
+        })
+      }
     >
       {columnsShown && heldSections ? (
         <CompactRoomColumnsBody
@@ -505,7 +508,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {
             if (clearMenu(menu)) {
-              rememberCard(findCompactCard(resolvedHostRef.current, menuKey));
+              rememberCard?.(findCompactCard(resolvedHostRef.current, menuKey));
               props.onOpenThread(menu);
             }
           }}

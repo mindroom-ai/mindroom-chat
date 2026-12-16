@@ -70,6 +70,7 @@ type DirectFrame = ReturnFrame & { press: (() => void) | undefined };
 
 export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
+  enabled: boolean,
   scope: string | undefined,
   passive: boolean,
   pressRef: RefObject<(() => void) | undefined>,
@@ -100,6 +101,7 @@ export function useResolveReturn(
   const direct = directRef.current;
   const candidate = direct ?? resolveReturnFrame();
   const ownsMotion =
+    enabled &&
     !!route &&
     !!candidate?.write &&
     (scope === undefined || candidate.scope === scope) &&
@@ -108,7 +110,7 @@ export function useResolveReturn(
 
   useLayoutEffect(() => {
     const frame = direct ?? resolveReturnFrame();
-    if (!frame?.write || !route) return undefined;
+    if (!enabled || !frame?.write || !route) return undefined;
     const forget = () => {
       if (direct) forgetDirect(direct);
       else if (resolveReturnFrame() === frame) rememberResolveReturn(undefined);
@@ -202,7 +204,7 @@ export function useResolveReturn(
     };
     // Activity disconnects layout effects but retains refs. Only the Back frame can survive it.
     return direct ? stop : dispose;
-  }, [direct, forgetDirect, host, latest, paused, pressRef, route, scope]);
+  }, [direct, enabled, forgetDirect, host, latest, paused, pressRef, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.
   useLayoutEffect(() => activeRef.current?.refresh());
@@ -262,8 +264,8 @@ export function useResolveReturn(
   };
   return {
     ownsMotion,
-    remember,
-    prepare,
+    remember: enabled ? remember : undefined,
+    prepare: enabled ? prepare : undefined,
     directId: ownsMotion ? direct?.id : undefined,
     originPressed: !!direct?.press && direct.press === pressRef.current,
     acceptAnchorScroll,

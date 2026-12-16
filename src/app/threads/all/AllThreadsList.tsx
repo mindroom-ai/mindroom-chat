@@ -242,7 +242,7 @@ export function AllThreadsList({
 
   return (
     <CompactThreadListShell
-      animateDirectResolve
+      animateResolveDeparture
       findListRef={findListRef}
       onOpenFindCard={(id) => {
         const entry = entryByKey.get(id);

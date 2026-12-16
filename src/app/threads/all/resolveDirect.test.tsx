@@ -219,7 +219,7 @@ function setup(
       const { records, openIds } = projection(retain);
       return (
         <CompactRoomView
-          animateDirectResolve
+          animateResolveDeparture
           room={room}
           threadRootIds={openIds}
           threadRecordMap={records}

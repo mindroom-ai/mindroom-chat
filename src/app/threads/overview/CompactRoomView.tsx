@@ -40,8 +40,8 @@ export type CompactRoomViewProps = {
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   onThreadClick: (threadRootId: string, summaryText?: string) => void;
   compactRoomScrollStateRef: MutableRefObject<ScrollAnchorMemory>;
-  /** The main overview opts in; embedded views keep their ordinary Resolve behavior. */
-  animateDirectResolve?: boolean;
+  /** The main overview opts into direct and Back folds; embedded views stay static. */
+  animateResolveDeparture?: boolean;
   /** The card the address asks to show, when it asks for one. */
   focusRequest?: CompactFocusRequest;
   /** The thread index is still being read: cards a saved place names may yet arrive. */

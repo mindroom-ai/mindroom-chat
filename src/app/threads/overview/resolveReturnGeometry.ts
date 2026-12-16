@@ -1,7 +1,7 @@
 import { LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, motionAllowed } from '../../ui/listMotion';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
-import { compactCardClipBounds } from './compactCardKeys';
+import { compactCardClipBounds, navigationIn } from './compactCardKeys';
 import * as css from './resolveReturn.css';
 
 const ROW = 'data-motion-row';
@@ -198,11 +198,19 @@ export const captureResolveDeparture = (
     const rows = read(next, ROW);
     const live = liveRow(rows);
     if (direct && live && stayed(live, viewport)) return null;
-    // All Threads checks visibility before it focuses; other moves can reach the live list directly.
-    if (
-      !direct &&
-      (next.contains(next.ownerDocument.activeElement) || (returningFocus && liveRow(rows)))
-    )
+    const roomView = next.querySelector<HTMLElement>('[data-compact-room-view]');
+    const yieldsToFocus = (live: HTMLElement | undefined) => {
+      if (!returningFocus) return false;
+      if (!roomView) return !!live; // All Threads and Space focus a mounted card without scrolling.
+      // Room Columns place the logical card before focusin, even outside the mounted window.
+      return (
+        !!board &&
+        id !== null &&
+        !(live ?? roomView).closest('[inert], [hidden], [aria-hidden="true"]') &&
+        navigationIn(roomView)?.ids.includes(id)
+      );
+    };
+    if (!direct && (next.contains(next.ownerDocument.activeElement) || yieldsToFocus(live)))
       return null;
     let parts = holdLayout(rows, viewport);
     const copy = snapshot.cloneNode(true) as HTMLElement;
@@ -215,7 +223,7 @@ export const captureResolveDeparture = (
       const rows = read(next, ROW);
       const live = liveRow(rows);
       // Read the real destination before holding columns at their source positions again.
-      if (live && ((!direct && returningFocus) || stayed(live, bounds))) return stop();
+      if ((!direct && yieldsToFocus(live)) || (live && stayed(live, bounds))) return stop();
       parts.forEach((part) => part.finish());
       parts = holdLayout(rows, bounds);
     });
