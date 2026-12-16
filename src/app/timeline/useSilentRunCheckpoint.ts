@@ -14,7 +14,12 @@ import { getSyncedReplyPhase } from '../matrix/client/syncedEdits';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { readReplyPhase } from '../matrix/protocol/aiRun';
 import { isSilentRunCheckpoint } from '../matrix/protocol/silentScheduleRun';
-import { getLatestEdit, resolveMessageEdits } from '../matrix/room';
+import { getLatestEdit, getReleasableEdits, resolveMessageEdits } from '../matrix/room';
+
+const isUsableCheckpoint = (room: Room, parent: MatrixEvent, edit: MatrixEvent) => {
+  const id = edit.getId();
+  return !!id && !isKnownRedactedEventId(room, id) && isSilentRunCheckpoint(parent, edit);
+};
 
 /** Only mounted, leased live parents need replacement history. Audits are immutable. */
 export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: string) {
@@ -23,10 +28,19 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
   useEffect(() => {
-    let controller = new AbortController();
+    let controller: AbortController | undefined;
     const map = mx.getEventMapper({ decrypt: false });
+    const update = () => {
+      // While fetching, leave the array append-only so the response can keep concurrent arrivals.
+      if (!controller) {
+        const usable = checkpoints.current.filter((edit) => isUsableCheckpoint(room, parent, edit));
+        const released = new Set(getReleasableEdits(usable));
+        checkpoints.current = usable.filter((edit) => !released.has(edit));
+      }
+      refresh();
+    };
     const load = () => {
-      controller.abort();
+      controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
       const receivedBeforeRequest = checkpoints.current.length;
@@ -39,10 +53,15 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
             .filter((edit) => isSilentRunCheckpoint(parent, edit));
           // Replace old copies with current history, keeping sync arrivals during the request.
           checkpoints.current = [...checkpoints.current.slice(receivedBeforeRequest), ...page];
-          refresh();
+          controller = undefined;
+          update();
           for (const edit of page) void mx.decryptEventIfNeeded(edit).catch(() => undefined);
         },
-        () => undefined
+        () => {
+          if (signal.aborted) return;
+          controller = undefined;
+          update();
+        }
       );
     };
     const onSync = (state: SyncState, previous: SyncState | null) => {
@@ -57,7 +76,7 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
       load();
     };
     const onDecrypted = (edit: MatrixEvent) => {
-      if (checkpoints.current.includes(edit)) refresh();
+      if (checkpoints.current.includes(edit)) update();
     };
     const onRedaction = (event: MatrixEvent) => {
       if (event.getRoomId() !== room.roomId || !event.isRedaction()) return;
@@ -73,7 +92,7 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
       if (event.isRedaction()) onRedaction(event);
       else if (isSilentRunCheckpoint(parent, event)) {
         checkpoints.current.push(event);
-        refresh();
+        update();
       }
     };
     room.on(RoomEvent.Redaction, onRedaction);
@@ -83,7 +102,7 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     load();
     return () => {
-      controller.abort();
+      controller?.abort();
       checkpoints.current = [];
       room.off(RoomEvent.Redaction, onRedaction);
       room.off(RoomEvent.TimelineReset, onReset);
@@ -93,10 +112,7 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
     };
   }, [id, mx, parent, room]);
 
-  const edits = checkpoints.current.filter((edit) => {
-    const editId = edit.getId();
-    return !!editId && !isKnownRedactedEventId(room, editId) && isSilentRunCheckpoint(parent, edit);
-  });
+  const edits = checkpoints.current.filter((edit) => isUsableCheckpoint(room, parent, edit));
   const latest = getLatestEdit(parent, edits);
   return {
     content: resolveMessageEdits(parent, edits).content,

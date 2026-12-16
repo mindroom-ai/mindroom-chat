@@ -529,6 +529,41 @@ describe('live silent replies', () => {
     }
   });
 
+  it('recovers a superseded checkpoint from history when the latest is redacted', async () => {
+    const { mx, room } = fixture();
+    const parent = liveRun();
+    const checkpoint = (id: string, offset: number, body: string) =>
+      event(id, offset, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
+        'm.new_content': { ...parent.getContent(), body },
+      });
+    const earlier = checkpoint('$earlier', 10, 'Earlier sample');
+    const recent = checkpoint('$recent', 20, 'Newer sample');
+    working(room, parent);
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+      chunk: id === ROOT ? [wire(parent)] : [wire(earlier)],
+    }));
+    render(<ThreadLiveHistory room={room} />);
+    fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+    expect(await screen.findByText('Earlier sample')).toBeTruthy();
+    act(() => {
+      mx.emit(ClientEvent.Event, recent);
+    });
+    expect(screen.getByText('Newer sample')).toBeTruthy();
+    act(() => {
+      mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent({
+          ...wire(event('$redact-recent', 30, 'm.room.redaction')),
+          redacts: '$recent',
+        })
+      );
+    });
+    expect(await screen.findByText('Earlier sample')).toBeTruthy();
+    expect(fetch.mock.calls.filter(([, id]) => id === '$live')).toHaveLength(2);
+    expect(screen.queryByText('Newer sample')).toBeNull();
+  });
+
   it('shows an agent once trusted while an older reference page is still pending', async () => {
     const { mx, room } = fixture();
     const parent = new MatrixEvent({ ...wire(liveRun()), sender: ROSTER_AGENT });
