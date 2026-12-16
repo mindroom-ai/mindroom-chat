@@ -21,7 +21,7 @@ export function TakeOffParentEntry({
   showDialog,
 }: {
   roomId: string;
-  roomLabel: string;
+  roomLabel?: string;
   parent: Room;
   refusal?: string;
   close: () => void;
@@ -61,7 +61,7 @@ function RemoveListing({
   label: string;
   parentId: string;
   roomId: string;
-  roomLabel: string;
+  roomLabel?: string;
   close: () => void;
 }) {
   const { t } = useTranslation();
@@ -74,8 +74,13 @@ function RemoveListing({
   return (
     <ActionDialog label={label} busy={busy} onClose={close}>
       <Text size="L400" {...ownDirectionLine}>
-        {revealDirectionControls(roomLabel)}
+        {revealDirectionControls(roomLabel ?? t('sharedUi.roomCard.unnamedRoom'))}
       </Text>
+      {!roomLabel && (
+        <Text as="bdi" dir="ltr" size="T200" priority="300" style={{ overflowWrap: 'anywhere' }}>
+          {revealDirectionControls(roomId)}
+        </Text>
+      )}
       <Text size="T300">{t('featureUi.subRooms.removeDescription')}</Text>
       {state.status === AsyncStatus.Error && (
         <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>

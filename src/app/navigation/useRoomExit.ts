@@ -8,9 +8,10 @@ import { isRoomAlias } from '../matrix/matrix';
 import { isEmojiRoom } from '../matrix/room';
 import { getActiveSession } from '../matrix/session/sessions';
 import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
+import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { mDirectAtom } from '../matrix/state/mDirectList';
-import { getSpaceSearchRooms } from '../matrix/state/useSpaceSearchRooms';
+import { reachesSpaceDirectly } from '../matrix/state/spaceAncestors';
 import {
   ACTIVITY_PATH,
   DIRECT_PATH,
@@ -20,7 +21,7 @@ import {
 } from '../routes/paths';
 import { getSpacePath, getSpaceRoomPath } from '../routes/pathUtils';
 import { useOptionalNavToActivePathAtom } from '../routes/useNavToActivePath';
-import { isJoinedRoom } from './routeVisibility';
+import { canRenderRoutedRoom, isJoinedRoom } from './routeVisibility';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
@@ -48,7 +49,7 @@ export function usePendingRoomExit() {
  * Starts at confirmation, not when the menu opens. The HTTP result owns the exit even if sync
  * unmounts its caller; the router owns the visit, even if React hasn't shown a new page yet.
  */
-export function useRoomExit() {
+export function useRoomExit(preview = false) {
   const client = useMatrixClient();
   const store = useStore();
   const rememberedPaths = useOptionalNavToActivePathAtom();
@@ -67,7 +68,7 @@ export function useRoomExit() {
       if (!success || isClientDeactivated(client) || session !== getActiveSession()?.sessionId) {
         return false;
       }
-      // The phone list remembers its last room even if the leave came from an inactive row.
+      // The phone list remembers its last room even if the exit came from an inactive row.
       if (rememberedPaths) {
         for (const [navId, { pathname }] of store.get(rememberedPaths)) {
           const address = routeSegment(pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias);
@@ -86,22 +87,26 @@ export function useRoomExit() {
     const activeRoute = router.state.matches.at(-1);
     const params = activeRoute?.params ?? {};
     const first = routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias);
+    const spaceId = params.spaceIdOrAlias ? resolveKnownRoomId(client, first) : undefined;
     // A space preview replaces its outlet, even when the URL also names a child room.
-    const targetAddress =
-      params.spaceIdOrAlias && first === previewAddress
-        ? first
-        : params.roomIdOrAlias
-          ? routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias)
-          : undefined;
+    const spacePreview =
+      preview &&
+      params.spaceIdOrAlias &&
+      (first === previewAddress ||
+        !canRenderRoutedRoom(client.getRoom(spaceId ?? ''), store.get(allRoomsAtom)));
+    const targetAddress = spacePreview
+      ? first
+      : params.roomIdOrAlias
+        ? routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias)
+        : undefined;
     const active = previewAddress
       ? targetAddress === previewAddress
       : resolveKnownRoomId(client, targetAddress) === roomId;
     if (!targetAddress || !active) return complete;
 
-    const spaceId = params.spaceIdOrAlias ? resolveKnownRoomId(client, first) : undefined;
     const section = `/${first?.toLowerCase() ?? ''}/`;
     const before = store.get(roomToParentsAtom).get(roomId);
-    const pending = { client, key: location.key, preview: previewAddress !== undefined };
+    const pending = { client, key: location.key, preview };
     const clear = () => {
       if (store.get(pendingRoomExitAtom) === pending) store.set(pendingRoomExitAtom, undefined);
     };
@@ -123,6 +128,18 @@ export function useRoomExit() {
       const parents = store.get(roomToParentsAtom);
       const directs = store.get(mDirectAtom);
       const visible = store.get(navigationRoomsAtom);
+      const joined = store.get(allRoomsAtom);
+      const inSection = (id: string) => {
+        if (!params.spaceIdOrAlias) return section !== DIRECT_PATH || directs.has(id);
+        if (!selectedSpace || directs.has(id)) return false;
+        // The Space list doesn't follow cached ancestry through a left subspace.
+        return reachesSpaceDirectly(
+          id,
+          parents,
+          (ancestor) => ancestor === selectedSpace,
+          (ancestor) => joined.includes(ancestor)
+        );
+      };
       const candidates = [...(before ?? [])].filter((id) => {
         if (id === roomId || !parents.get(roomId)?.has(id) || !visible.includes(id)) return false;
         const parent = client.getRoom(id);
@@ -131,20 +148,33 @@ export function useRoomExit() {
           !parent.isSpaceRoom() &&
           !isEmojiRoom(parent) &&
           isJoinedRoom(parent) &&
-          (section !== DIRECT_PATH || directs.has(id))
+          inSection(id)
         );
       });
-      // Use the same room filter as the Space list, not just its room-to-space ancestry.
-      const matches = selectedSpace
-        ? getSpaceSearchRooms(client, selectedSpace, candidates, directs, parents)
-        : spaceId
-          ? []
-          : candidates;
       const parent =
-        matches.length === 1 && activeRoute?.route.path !== ROOM_LINK_PATH ? matches[0] : undefined;
+        candidates.length === 1 && activeRoute?.route.path !== ROOM_LINK_PATH
+          ? candidates[0]
+          : undefined;
       void router
         .navigate(sectionPathOf(selectedSpace, section, parent), { replace: true })
         .finally(clear);
     };
+  };
+}
+
+/** Preview Forget and notice Retry share the request's navigation and restore cleanup. */
+export function useForgetRoom() {
+  const client = useMatrixClient();
+  const startExit = useRoomExit(true);
+  return async (roomId: string, address?: string) => {
+    if (isClientDeactivated(client)) return;
+    const finish = startExit(roomId, address);
+    let success = false;
+    try {
+      await client.forget(roomId);
+      success = true;
+    } finally {
+      finish(success);
+    }
   };
 }

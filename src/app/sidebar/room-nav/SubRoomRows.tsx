@@ -196,7 +196,7 @@ function PreviewOptions({
 }: {
   parent: Room;
   roomId: string;
-  roomLabel: string;
+  roomLabel?: string;
 }) {
   const [anchor, setAnchor] = useState<RectCords>();
   const { dialog, showDialog } = useRoomActionDialog();
@@ -240,8 +240,7 @@ function RoomToJoinRow({ roomId, viaServers, listingParent, to, selected }: Room
         const name =
           previewName(summary?.name) ??
           knownPreviewName(client.getRoom(roomId)) ??
-          previewAlias(summary?.canonical_alias) ??
-          t('sharedUi.roomCard.unnamedRoom');
+          previewAlias(summary?.canonical_alias);
         const space = summary?.room_type === RoomType.Space;
         const glyph = space ? (
           <RoomIcon joinRule={summary?.join_rule} space />
@@ -270,7 +269,7 @@ function RoomToJoinRow({ roomId, viaServers, listingParent, to, selected }: Room
                 )}
                 <Box as="span" grow="Yes">
                   <Text as="span" size="Inherit" priority="300" truncate {...ownDirectionLine}>
-                    {revealDirectionControls(name)}
+                    {revealDirectionControls(name ?? t('sharedUi.roomCard.unnamedRoom'))}
                   </Text>
                 </Box>
                 <Text as="span" size="T200" priority="300">

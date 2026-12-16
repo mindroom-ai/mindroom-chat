@@ -12,6 +12,7 @@ import {
 } from 'matrix-js-sdk';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useForgetRoom } from '../navigation/useRoomExit';
 import { AsyncStatus, useAsyncCallback } from '../lib/hooks/useAsyncCallback';
 import { matchesEnum } from '../lib/matchesEnum';
 import { revealDirectionControls } from '../ui/directional';
@@ -32,7 +33,7 @@ export function ForgetRoomNotice() {
   const coverSlot = useAtomValue(coverNoticeSlotAtom);
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   const slot = coverSlot ?? pageSlot;
-  const [retry, forget] = useAsyncCallback((roomId: string) => client.forget(roomId));
+  const [retry, forget] = useAsyncCallback(useForgetRoom());
   useEffect(() => {
     const clearIssue = (roomId: string) =>
       setIssues((current) => {
@@ -84,10 +85,9 @@ export function ForgetRoomNotice() {
           <KitButton
             size="sm"
             disabled={busy}
-            onClick={() => {
-              if (isClientDeactivated(client)) return;
-              void forget(roomId).catch((error: unknown) => update({ ...issue, error }));
-            }}
+            onClick={() =>
+              void forget(roomId).catch((error: unknown) => update({ ...issue, error }))
+            }
           >
             {t('sharedUi.leaveRoomPrompt.retryForget')}
           </KitButton>

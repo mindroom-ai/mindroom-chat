@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { act, useState } from 'react';
-import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, Link, Outlet, RouterProvider } from 'react-router-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +22,9 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { pendingRoomExitAtom } from '../navigation/useRoomExit';
+import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { makeNavToActivePathAtom } from '../routes/navToActivePath';
+import { getHomeRoomPath } from '../routes/pathUtils';
 import {
   ACTIVITY_ROOM_PATH,
   DIRECT_ROOM_PATH,
@@ -32,6 +34,8 @@ import {
   THREADS_ROOM_PATH,
 } from '../routes/paths';
 import { NavToActivePathProvider } from '../routes/useNavToActivePath';
+import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { activeCallAtom, type ActiveCall } from '../calls/callStore';
 import { drawerNoticeSlotAtom } from '../ui/noticeSlots';
 
@@ -53,7 +57,7 @@ const makeClient = () => {
       await forget(roomId);
       events.emit(ClientEvent.DeleteRoom, roomId);
     },
-    getRoom,
+    getRoom: (roomId: string): ReturnType<typeof getRoom> | null => getRoom(roomId),
     getRooms: vi.fn(() => [getRoom('!r:test')]),
     events,
     on: events.on.bind(events),
@@ -208,6 +212,8 @@ describe('LeaveRoomPrompt', () => {
     ['/home/', 'replaced', HOME_ROOM_PATH, false],
     [`/${SPACE}/`, 'ordinary', SPACE_ROOM_PATH, true],
     [`/${SPACE}/`, 'direct', SPACE_ROOM_PATH, false],
+    [`/${SPACE}/`, 'joined subspace', SPACE_ROOM_PATH, true],
+    [`/${SPACE}/`, 'cached left subspace', SPACE_ROOM_PATH, false],
     ['/direct/', 'direct', DIRECT_ROOM_PATH, true],
     ['/direct/', 'ordinary', DIRECT_ROOM_PATH, false],
     ['/threads/', 'ordinary', THREADS_ROOM_PATH, true],
@@ -216,13 +222,26 @@ describe('LeaveRoomPrompt', () => {
     const store = createStore();
     const parent = '!parent:test';
     const elsewhere = '!elsewhere:test';
+    const subspace = '!nested-space:test';
     const inSpace = pattern === SPACE_ROOM_PATH;
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: ['!r:test', parent, elsewhere, SPACE] });
+    const nested = kind === 'cached left subspace' || kind === 'joined subspace';
+    const joined = ['!r:test', parent, elsewhere, SPACE];
+    if (nested) {
+      const membership = kind === 'joined subspace' ? 'join' : 'leave';
+      if (membership === 'join') joined.push(subspace);
+      vi.spyOn(client, 'getRoom').mockImplementation((id) =>
+        id === subspace
+          ? { ...getRoom(id), isSpaceRoom: () => true, getMyMembership: () => membership }
+          : getRoom(id)
+      );
+    }
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: joined });
     store.set(roomToParentsAtom, {
       type: 'INITIALIZE',
       roomToParents: new Map([
-        ['!r:test', new Set(inSpace ? [parent, elsewhere] : [parent])],
-        [parent, new Set([SPACE])],
+        ['!r:test', new Set(inSpace ? [parent, elsewhere, SPACE] : [parent])],
+        [parent, new Set([nested ? subspace : SPACE])],
+        [subspace, new Set([SPACE])],
       ]),
     });
     if (kind === 'direct') {
@@ -307,6 +326,128 @@ describe('LeaveRoomPrompt', () => {
     expect(forget).toHaveBeenCalledWith('!r:test');
     expect(second.onLeft).toHaveBeenCalledOnce();
   });
+
+  it.each(['on the preview', 'after opening another room', 'while opening another room'])(
+    'retries a failed optional Forget from the shell %s',
+    async (visit) => {
+      const child = '!r:test';
+      const parent = '!parent:test';
+      const other = '!other:test';
+      const childPath = getHomeRoomPath(child);
+      const otherPath = getHomeRoomPath(other);
+      const parentPath = getHomeRoomPath(parent);
+      const store = createStore();
+      const remembered = makeNavToActivePathAtom('@retry:test');
+      const cover = document.createElement('div');
+      store.set(drawerNoticeSlotAtom, cover);
+      store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [child, parent, other] });
+      store.set(roomToParentsAtom, {
+        type: 'INITIALIZE',
+        roomToParents: new Map([[child, new Set([parent])]]),
+      });
+      let left = false;
+      let cached = true;
+      vi.spyOn(client, 'getRoom').mockImplementation((id) => {
+        if (id !== child) return getRoom(id);
+        return cached ? { ...getRoom(id), getMyMembership: () => (left ? 'leave' : 'join') } : null;
+      });
+      leave.mockImplementation(async () => {
+        left = true;
+        store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [parent, other] });
+        return {};
+      });
+      let finishRetry!: () => void;
+      forget.mockRejectedValueOnce(new Error('Forget failed')).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishRetry = () => {
+              cached = false;
+              resolve();
+            };
+          })
+      );
+      function Home() {
+        useNavToActivePathMapper('home', true);
+        return <Outlet />;
+      }
+      function Child() {
+        const [dialog, setDialog] = useState(!left);
+        return dialog ? (
+          <LeaveRoomPrompt roomId={child} onLeft={() => setDialog(false)} requestClose={vi.fn()} />
+        ) : (
+          <p>Child preview</p>
+        );
+      }
+      function HomeRoom() {
+        const { roomIdOrAlias } = useRoomRouteParams();
+        if (roomIdOrAlias === child) return <Child />;
+        if (roomIdOrAlias === parent) return <Link to={childPath}>Retained child listing</Link>;
+        return <p>Other room</p>;
+      }
+      const router = createMemoryRouter(
+        [
+          {
+            element: (
+              <>
+                <Outlet />
+                <ForgetRoomNotice />
+              </>
+            ),
+            children: [
+              {
+                path: '/home/',
+                element: <Home />,
+                children: [{ path: HOME_ROOM_PATH, element: <HomeRoom /> }],
+              },
+            ],
+          },
+        ],
+        { initialEntries: [childPath] }
+      );
+      act(() =>
+        root.render(
+          <Provider store={store}>
+            <ScreenSizeProvider value={ScreenSize.Mobile}>
+              <NavToActivePathProvider value={remembered}>
+                <RouterProvider router={router} />
+              </NavToActivePathProvider>
+            </ScreenSizeProvider>
+          </Provider>
+        )
+      );
+      fireEvent.click(screen.getByRole('switch', { name: 'Forget this room' }));
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'Leave and forget' }))
+      );
+      const retry = within(cover).getByRole('button', { name: 'Retry forget' });
+      await act(async () =>
+        fireEvent.click(screen.getByRole('link', { name: 'Retained child listing' }))
+      );
+      expect(screen.getByText('Child preview')).toBeTruthy();
+      expect(store.get(remembered).get('home')?.pathname).toBe(childPath);
+      store.set(remembered, {
+        type: 'PUT',
+        navId: 'activity',
+        path: { pathname: `/activity/${child}/`, search: '', hash: '' },
+      });
+      if (visit === 'after opening another room') await act(() => router.navigate(otherPath));
+      fireEvent.click(retry);
+      expect(store.get(pendingRoomExitAtom)?.preview).toBe(
+        visit === 'after opening another room' ? undefined : true
+      );
+      if (visit === 'while opening another room') await act(() => router.navigate(otherPath));
+      await act(async () => finishRetry());
+      const destination = visit === 'on the preview' ? parentPath : otherPath;
+      expect(router.state.location.pathname).toBe(destination);
+      expect(router.state.historyAction).toBe(visit === 'on the preview' ? 'REPLACE' : 'PUSH');
+      expect(store.get(remembered).get('home')?.pathname).toBe(destination);
+      expect(store.get(remembered).has('activity')).toBe(false);
+      expect(store.get(pendingRoomExitAtom)).toBeUndefined();
+      expect(within(cover).queryByRole('alert')).toBeNull();
+      expect(leave).toHaveBeenCalledExactlyOnceWith(child);
+      expect(forget.mock.calls).toEqual([[child], [child]]);
+    }
+  );
 
   it('keeps sequential Forget failures actionable in the phone cover and retries their exact rooms', async () => {
     const store = createStore();

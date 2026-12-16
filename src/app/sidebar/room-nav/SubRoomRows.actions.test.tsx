@@ -9,13 +9,10 @@ import { makeSubRoomCategoryId, RoomBranch } from './SubRoomRows';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
 
-let collapsed: boolean;
+let summary: { name?: string; canonical_alias?: string };
 vi.mock('../../rooms/RoomSummaryLoader', () => ({
   RoomSummaryLoader: ({ children }: { children: (state: object) => React.ReactNode }) =>
-    children({
-      status: AsyncStatus.Success,
-      data: { name: collapsed ? 'Empty room' : undefined, canonical_alias: 'not-an-alias' },
-    }),
+    children({ status: AsyncStatus.Success, data: summary }),
 }));
 
 afterEach(() => {
@@ -24,15 +21,18 @@ afterEach(() => {
 });
 
 it.each([
-  ['manager in a folded branch', 100, false, true],
-  ['member in a folded branch', 0, false, true],
-  ['manager with multiple folded listings', 100, true, true],
-  ['manager in an expanded branch', 100, false, false],
+  ['manager in a folded branch', 100, false, true, 'Empty room'],
+  ['member in a folded branch', 0, false, true, 'Empty room'],
+  ['manager with multiple folded listings', 100, true, true, 'Empty room'],
+  ['manager with an unnamed child', 100, false, false, undefined],
+  ['manager with an alias-only child', 100, false, false, '#preview:example.org'],
 ] as const)(
   'a %s sees only the permitted actions on a preview',
-  async (_role, level, multiple, closed) => {
-    collapsed = closed;
-    const name = closed ? 'Empty room' : 'Room';
+  async (_role, level, multiple, closed, label) => {
+    summary = label?.startsWith('#')
+      ? { canonical_alias: label }
+      : { name: label, canonical_alias: 'not-an-alias' };
+    const name = label ?? 'Room';
     const rect = new DOMRect(0, 0, 36, 36);
     vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue(
       Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) })
@@ -45,7 +45,7 @@ it.each([
     });
     const top = new Room('!top:example.org', mx, me);
     const parent = new Room('!parent:example.org', mx, me);
-    const childId = '!preview:example.org';
+    const childId = `!${'longPreviewId'.repeat(12)}:example.org`;
     parent.name = 'Studio planning';
     top.name = 'Outside branch';
     [top, parent].forEach((room) => {
@@ -87,7 +87,8 @@ it.each([
         </MemoryRouter>
       </MatrixClientProvider>
     );
-    expect(screen.getByRole('link', { name: new RegExp(`^${name}`) })).toBeTruthy();
+    const link = screen.getByRole('link', { name: new RegExp(`^${name}`) });
+    expect(link.textContent).not.toContain(childId);
     const button = screen.queryByRole('button', { name: 'More Options' });
     if (!level || multiple) {
       expect(button).toBeNull();
@@ -98,9 +99,15 @@ it.each([
       fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Studio planning' }));
     };
     open();
-    expect(
-      screen.getByRole('dialog', { name: 'Remove from Studio planning' }).textContent
-    ).toContain(name);
+    const dialog = screen.getByRole('dialog', { name: 'Remove from Studio planning' });
+    expect(dialog.textContent).toContain(name);
+    if (label) expect(dialog.textContent).not.toContain(childId);
+    else {
+      const detail = dialog.querySelector('bdi');
+      expect(detail?.textContent).toBe(childId);
+      expect(detail?.dir).toBe('ltr');
+      expect(detail?.style.overflowWrap).toBe('anywhere');
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(send).not.toHaveBeenCalled();
     open();

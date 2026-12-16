@@ -23,7 +23,6 @@ import { RoomAccessControl } from '../RoomAccessControl';
 import { JoinFailure } from '../JoinFailure';
 import * as roomCardCss from '../RoomCard.css';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { useSyncState } from '../../matrix/hooks/useSyncState';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
@@ -35,7 +34,7 @@ import { Membership } from '../../matrix/types/room';
 import { getMemberDisplayName } from '../../matrix/room';
 import { getHomePath } from '../../routes/pathUtils';
 import { previousHistoryOrigin, showsRoom } from '../../routes/historyStack';
-import { sectionPathOf, usePendingRoomExit, useRoomExit } from '../../navigation/useRoomExit';
+import { sectionPathOf, useForgetRoom, usePendingRoomExit } from '../../navigation/useRoomExit';
 import { routeSegment } from '../../navigation/useRoomRouteParams';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { useSelectedSpace } from '../../navigation/useSelectedSpace';
@@ -132,23 +131,19 @@ function KnownRoomActions({ roomId, address }: { roomId: string; address: string
   const { t } = useTranslation();
   const client = useMatrixClient();
   const { navigatePath } = useRoomNavigate();
-  const startExit = useRoomExit();
+  const forgetRoom = useForgetRoom();
   const alive = useAlive();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const { membership } = useMyMembership(roomId);
 
-  const run = (request: () => Promise<unknown>, after?: (success: boolean) => void) => {
+  const run = (request: () => Promise<unknown>) => {
     setBusy(true);
     setFailed(false);
-    request()
-      .then(
-        () => after?.(true),
-        () => {
-          after?.(false);
-          if (alive()) setFailed(true);
-        }
-      )
+    void request()
+      .catch(() => {
+        if (alive()) setFailed(true);
+      })
       .finally(() => alive() && setBusy(false));
   };
 
@@ -159,21 +154,16 @@ function KnownRoomActions({ roomId, address }: { roomId: string; address: string
       critical: true,
       // A declined invite leaves nothing to show; the room is forgotten with it.
       onClick: () =>
-        run(
-          () => declineInvite(client, roomId),
-          (success) => {
-            if (success && alive()) navigatePath(getHomePath());
-          }
-        ),
+        run(async () => {
+          await declineInvite(client, roomId);
+          if (alive()) navigatePath(getHomePath());
+        }),
     };
   } else if (membership === Membership.Leave || membership === Membership.Ban) {
     action = {
       label: t('sharedUi.roomCard.forget'),
       critical: false,
-      onClick: () => {
-        if (isClientDeactivated(client)) return;
-        run(() => client.forget(roomId), startExit(roomId, address));
-      },
+      onClick: () => run(() => forgetRoom(roomId, address)),
     };
   }
   if (!action) return null;

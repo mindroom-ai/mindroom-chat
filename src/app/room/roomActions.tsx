@@ -31,6 +31,7 @@ import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import { useOffersSubRooms, useParentRooms } from '../matrix/state/subRooms';
 import { useListRoomsRefusal } from '../rooms/create/useListRoomsRefusal';
+import { knownPreviewName } from '../rooms/roomPreviewName';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
 import {
@@ -214,7 +215,7 @@ function ListedRoomAction({ parent, ...props }: RoomActionProps & { parent: Room
       {...props}
       parent={parent}
       roomId={props.room.roomId}
-      roomLabel={props.room.name}
+      roomLabel={knownPreviewName(props.room)}
       refusal={refusal}
     />
   );
