@@ -16,7 +16,9 @@ import { themePaletteField } from './themePalette';
 // Read the actual rules and resolved palette values, not a second table of expected colors.
 const rules = new Map<string, StyleRule>();
 let themeClasses: typeof import('./colors.css').themeClasses;
+let readingPalettes: typeof import('./colors.css').readingPalettes;
 let buttonClass: typeof import('../ui/kit/Button.css').Button;
+let usernameClass: typeof import('../messages/layout/layout.css').Username;
 let pillClass: string;
 let tagHueVar: string;
 
@@ -28,8 +30,9 @@ beforeAll(async () => {
     },
   });
   try {
-    ({ themeClasses } = await import('./colors.css'));
+    ({ themeClasses, readingPalettes } = await import('./colors.css'));
     ({ Button: buttonClass } = await import('../ui/kit/Button.css'));
+    ({ Username: usernameClass } = await import('../messages/layout/layout.css'));
     ({ PillTag: pillClass, TAG_HUE: tagHueVar } =
       await import('../threads/tags/ThreadTagPill.css'));
   } finally {
@@ -195,6 +198,30 @@ it.each([
       }
       contrast(palette.onPrimary, palette.primary, workspace.name);
       contrast(palette.onPrimary, palette.primaryHover, workspace.name);
+
+      // MessageBase paints hover, selection and jump highlights; BubbleContent overlays its own fill.
+      const senderBackgrounds = [
+        color.Surface.Container,
+        color.Surface.ContainerHover,
+        color.Surface.ContainerActive,
+        color.Primary.Container,
+        color.SurfaceVariant.Container,
+      ];
+      const darkSelector = inDarkTheme('&');
+      const splitSelector = `body.${readingPalettes[kind].className} &:not(:where([data-workspace-theme] *))`;
+      for (const tone of ['lead', 'moderator', 'member'] as const) {
+        const rule = usernameClass({ tone })
+          .split(' ')
+          .map((cls) => rules.get(cls))
+          .find((style) => style?.selectors?.[darkSelector]);
+        const foreground =
+          rule?.selectors?.[splitSelector]?.color ??
+          (kind === 'dark' ? rule?.selectors?.[darkSelector]?.color : rule?.color);
+        if (typeof foreground !== 'string') throw new Error(`Missing ${tone} name color`);
+        for (const background of senderBackgrounds) {
+          contrast(foreground, resolve(background), `${kind} ${tone} name on ${background}`);
+        }
+      }
     }
   }
 );

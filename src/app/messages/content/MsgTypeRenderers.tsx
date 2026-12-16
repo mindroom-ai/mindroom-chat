@@ -123,7 +123,7 @@ function TextMessage({
   const text = (
     <MessageTextBody
       {...bodyProps}
-      priority={notice ? '300' : undefined}
+      priority={notice ? '300' : '400'}
       jumboEmoji={jumboEmoji}
       dir={direction ?? 'auto'}
       data-body-direction={direction}

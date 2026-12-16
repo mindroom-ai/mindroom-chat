@@ -89,12 +89,12 @@ describe('notices', () => {
     act(() => {
       renderer.update(message(MsgType.Notice, 'Thinking...', false));
     });
-    expect(priority(renderer)).toBeUndefined();
+    expect(priority(renderer)).toBe('400');
 
     act(() => {
       renderer.update(message(MsgType.Text, 'Done'));
     });
-    expect(priority(renderer)).toBeUndefined();
+    expect(priority(renderer)).toBe('400');
     expect(renderer.root.findByType('span').props['data-first-body']).toBe('Working on it');
     renderer.unmount();
   });
