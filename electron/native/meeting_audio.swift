@@ -179,30 +179,36 @@ final class MeetingSource {
 
     func drain(_ emit: (MeetingStretch) -> Void) throws {
         for (input, stamp) in inbox.take() {
-            var next: AVAudioPCMBuffer? = input
-            var stamp = stamp
-            while true {
-                var error: NSError?
-                output.frameLength = 0
-                let status = converter.convert(to: output, error: &error) { _, state in
-                    if let buffer = next { next = nil; state.pointee = .haveData; return buffer }
-                    state.pointee = .noDataNow
-                    return nil
-                }
-                guard status != .error else { throw MeetingAudioError.failed }
-                if let data = output.int16ChannelData?[0], output.frameLength > 0 {
-                    let samples = Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
-                    if !hasSignal { hasSignal = samples.contains { $0 != 0 } }
-                    gate.append(samples, atMs: stamp).forEach(emit)
-                    stamp += Int64(samples.count * 1000 / MeetingStretcher.rate)
-                }
-                if status != .haveData || output.frameLength == 0 { break }
+            try convert(input, atMs: stamp, emit)
+        }
+    }
+
+    private func convert(_ input: AVAudioPCMBuffer?, atMs: Int64?, _ emit: (MeetingStretch) -> Void) throws {
+        var next = input
+        var stamp = atMs
+        while true {
+            var error: NSError?
+            output.frameLength = 0
+            let status = converter.convert(to: output, error: &error) { _, state in
+                if let buffer = next { next = nil; state.pointee = .haveData; return buffer }
+                state.pointee = input == nil ? .endOfStream : .noDataNow
+                return nil
             }
+            guard status != .error else { throw MeetingAudioError.failed }
+            if let data = output.int16ChannelData?[0], output.frameLength > 0 {
+                let samples = Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
+                if !hasSignal { hasSignal = samples.contains { $0 != 0 } }
+                gate.append(samples, atMs: stamp).forEach(emit)
+                if let time = stamp { stamp = time + Int64(samples.count * 1000 / MeetingStretcher.rate) }
+            }
+            if status != .haveData || output.frameLength == 0 { break }
         }
     }
 
     func finish(_ emit: (MeetingStretch) -> Void) {
         try? drain(emit)
+        // Even an empty inbox can leave PCM buffered by the converter. Continue on the gate's clock.
+        try? convert(nil, atMs: nil, emit)
         if let stretch = gate.finish() { emit(stretch) }
     }
 }

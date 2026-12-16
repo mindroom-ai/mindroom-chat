@@ -11,6 +11,7 @@ struct MeetingHelperTests {
         separateSpeechAndHardCap()
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
+        try stopFlushesConverterTail()
         sealedInboxesDropLateCallbacks()
         print("Meeting helper synthetic tests passed")
     }
@@ -230,6 +231,28 @@ struct MeetingHelperTests {
             precondition(active.audio == nil)
             let afterStop = active.closeAudio { _, _ in preconditionFailure("Stop while paused must never emit audio") }
             precondition(!afterStop)
+        }
+    }
+
+    static func stopFlushesConverterTail() throws {
+        for rate in [44_100, 48_000] {
+            let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!
+            let mic = try MeetingSource(format)
+            let audio = MeetingAudio(mic: mic)
+            let frames = rate / 10
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))!
+            buffer.frameLength = AVAudioFrameCount(frames)
+            for i in 0..<frames { buffer.floatChannelData![0][i] = 0.125 }
+            let first = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 2)
+            for i in 0..<10 {
+                mic.inbox.push(buffer.audioBufferList, hostTime: first + AVAudioTime.hostTime(forSeconds: Double(i) / 10))
+                try audio.drain { _, _ in preconditionFailure("Speech should still be pending") }
+            }
+
+            // The inbox is empty. Only the converter can still be holding the end of the speech.
+            var durations = [Int]()
+            _ = audio.close { _, stretch in durations.append(stretch.durationMs) }
+            precondition(durations == [1_000] || durations == [980], "\(rate) Hz Stop lost converter tail: \(durations)")
         }
     }
 }

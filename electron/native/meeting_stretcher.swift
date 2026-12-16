@@ -36,7 +36,8 @@ struct MeetingStretcher {
     private var quietFrames = 0
     var hasPendingSpeech: Bool { speechFrames >= 20 }
 
-    mutating func append(_ input: [Int16], atMs: Int64) -> [MeetingStretch] {
+    mutating func append(_ input: [Int16], atMs: Int64?) -> [MeetingStretch] {
+        guard let atMs = atMs ?? nextAt else { return [] }
         var ready = [MeetingStretch]()
         if let nextAt, abs(nextAt - atMs) > 100 {
             if let prior = finish() { ready.append(prior) }
