@@ -5,7 +5,7 @@ import i18next, { createInstance } from 'i18next';
 import { Provider, createStore } from 'jotai';
 import { createClient, MatrixEvent, Room, type IContent } from 'matrix-js-sdk';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter, Route, Routes, type Location } from 'react-router-dom';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
 import {
@@ -16,11 +16,6 @@ import {
 import ar from '../i18n/locales/ar.json';
 import de from '../i18n/locales/de.json';
 import { putSession, removeSession } from '../matrix/session/sessions';
-import {
-  conversationBehindPanelAtom,
-  conversationUnderThreadAtom,
-} from '../navigation/conversationCover';
-import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
 import { tourAtom } from '../navigation/tourState';
 import { settingsAtom } from '../preferences/settings';
 import { deploymentThemesAtom, resolveDeploymentThemes } from '../theme/useTheme';
@@ -29,8 +24,6 @@ import {
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
 } from '../threads/cross-room/crossRoomThreadIndex';
-import { rememberResolveReturn, resolveReturnFrame } from '../threads/overview/resolveReturnVisit';
-import type { PrepareResolveWrite } from '../threads/tags/useMutateThreadTags';
 import { CommandPalette } from './CommandPalette';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteSource } from './commandPaletteItems';
@@ -40,9 +33,6 @@ const client = createClient({
   baseUrl: 'https://matrix.example.org',
   userId: '@alice:example.org',
 });
-
-const setResolved =
-  vi.fn<(root: string, resolved: boolean, prepare?: PrepareResolveWrite) => Promise<void>>();
 
 // What the source reads from the server, the route and the screen; the tour actions use none of it.
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
@@ -56,7 +46,7 @@ vi.mock('../navigation/useRoomNavigate', () => ({
 }));
 vi.mock('../threads/tags/useRoomThreadTags', () => ({
   useThreadResolution: () => ({ isResolved: false }),
-  useToggleThreadResolution: () => ({ canToggle: true, setResolved }),
+  useToggleThreadResolution: () => ({ canToggle: false, setResolved: vi.fn() }),
 }));
 vi.mock('../theme/useTheme', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../theme/useTheme')>()),
@@ -80,7 +70,7 @@ vi.mock('./useCommandPalettePeople', async (importOriginal) => ({
 
 afterEach(cleanup);
 
-const renderSource = (i18n = i18next, content?: IContent, location?: Partial<Location>) => {
+const renderSource = (i18n = i18next, content?: IContent) => {
   const store = createStore();
   if (content) {
     const room = new Room('!studio:example.org', client, client.getSafeUserId());
@@ -97,67 +87,13 @@ const renderSource = (i18n = i18next, content?: IContent, location?: Partial<Loc
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <I18nextProvider i18n={i18n}>
-        <MemoryRouter initialEntries={location ? [location] : ['/']}>
-          {location ? (
-            <Routes>
-              <Route path="/home/:roomIdOrAlias" element={children} />
-            </Routes>
-          ) : (
-            children
-          )}
-        </MemoryRouter>
+        <MemoryRouter>{children}</MemoryRouter>
       </I18nextProvider>
     </Provider>
   );
   const { result } = renderHook(() => useCommandPaletteSource(), { wrapper });
   return { store, ...result.current };
 };
-
-it.each(['full', 'overview', 'beside', 'covered'] as const)(
-  'arms a resolve return only for the foreground destination (%s)',
-  (mode) => {
-    const room = new Room('!resolve:example.org', client, client.getSafeUserId());
-    client.store.storeRoom(room);
-    const exitPath = '/threads/';
-    rememberResolveReturn({
-      path: exitPath,
-      openingKey: 'overview',
-      room,
-      root: '$root',
-      id: '$root',
-      scope: 'threads',
-    });
-    try {
-      const { store, actions } = renderSource(i18next, undefined, {
-        pathname: `/home/${room.roomId}`,
-        search: '?threadId=$root',
-        state: withRoomThreadExitTargetState(undefined, {
-          roomId: room.roomId,
-          threadId: '$root',
-          exitPath,
-          ...(mode === 'overview' && { returnToOrigin: true }),
-        }),
-      });
-      act(() => {
-        store.set(conversationUnderThreadAtom, mode === 'full' || mode === 'covered');
-        store.set(conversationBehindPanelAtom, mode === 'covered');
-        actions.find(({ id }) => id === 'resolve-current-thread')?.onSelect?.();
-      });
-      expect(setResolved).toHaveBeenLastCalledWith('$root', true, expect.any(Function));
-      expect(resolveReturnFrame()?.write).toBeUndefined();
-      const acknowledge = setResolved.mock.lastCall?.[2]?.(() => true);
-      expect(resolveReturnFrame()?.write?.written).toBe(acknowledge ? false : undefined);
-      acknowledge?.(true);
-      expect(resolveReturnFrame()?.write?.written).toBe(
-        mode === 'full' || mode === 'overview' ? true : undefined
-      );
-    } finally {
-      rememberResolveReturn(undefined);
-      client.store.removeRoom(room.roomId);
-      setResolved.mockClear();
-    }
-  }
-);
 
 describe('useCommandPaletteSource tour actions', () => {
   it.each([

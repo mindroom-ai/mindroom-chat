@@ -1,9 +1,79 @@
 // @vitest-environment jsdom
+import type { Room } from 'matrix-js-sdk';
 import { cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { list, setupCompactMotion, state } from './CompactRoomView.motion.test.shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
+import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
+import { CompactRoomView } from './CompactRoomView';
 
-let motion: ReturnType<typeof setupCompactMotion>;
+const ROOM_ID = '!room:example.org';
+
+const state = vi.hoisted(() => ({ pinned: [] as string[] }));
+
+const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
+  id: { roomId: ROOM_ID, threadRootId },
+  titleText: threadRootId,
+  displayTitleText: threadRootId,
+  previewText: 'No replies yet',
+  messageCount: 0,
+  messageCountLabel: '0 replies',
+  messageCountText: '0',
+  attentionState: 'idle',
+  attentionStatusText: 'Idle',
+  participants: [],
+  tags: [],
+  isResolved: false,
+  isUnread: false,
+  isStreaming: false,
+});
+
+vi.mock('./compactThreadCardViewModel', () => ({
+  useCompactThreadCardViewModels: ({ threadRootIds }: { threadRootIds: string[] }) =>
+    threadRootIds.map(viewModel),
+}));
+vi.mock('../tags/useRoomThreadTags', () => ({
+  useToggleThreadResolution: () => ({
+    canToggle: false,
+    setResolved: vi.fn(),
+    updatingThreadRootIds: new Set(),
+    error: undefined,
+  }),
+}));
+vi.mock('../../event-store/threads/useThreadPinning', () => ({
+  useThreadPinning: () => ({
+    canPin: true,
+    pinnedEventIds: state.pinned,
+    setPinned: vi.fn(),
+    updating: false,
+    error: undefined,
+  }),
+}));
+vi.mock('../useInitializeShownThread', () => ({ useInitializeShownThread: () => undefined }));
+vi.mock('./useThreadRootLiveCallRow', () => ({ useThreadRootLiveCallRow: () => undefined }));
+vi.mock('./ThreadCardBadges', () => ({ ThreadCardBadges: () => null }));
+vi.mock('./ThreadCardDetails', () => ({ ThreadCardDetails: () => null }));
+vi.mock('../../ui/InsetScrollbar', () => ({ InsetScrollbar: () => null }));
+vi.mock('../ThreadActionsMenu', () => ({ ThreadActionsMenu: () => null }));
+vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: () => '' }));
+// The sections read the threads' signals, whose modules load the app's translations.
+vi.mock('./useCompactThreadSections', () => ({ useCompactThreadSections: () => undefined }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
+}));
+
+const room = { roomId: ROOM_ID } as unknown as Room;
+const list = (threadRootIds: string[], filterBarShown = false) => (
+  <CompactRoomView
+    room={room}
+    filterBarShown={filterBarShown}
+    threadRootIds={threadRootIds}
+    threadRecordMap={new Map()}
+    onThreadClick={vi.fn()}
+    compactRoomScrollStateRef={{ current: new Map() }}
+  />
+);
+
+let motion: ReturnType<typeof standInForListMotion>;
 /** The cards whose moving part glided. */
 const glided = () =>
   motion.glided().map((rootId) => {
@@ -16,7 +86,8 @@ const glided = () =>
   });
 
 beforeEach(() => {
-  motion = setupCompactMotion();
+  state.pinned = [];
+  motion = standInForListMotion();
 });
 
 afterEach(() => {

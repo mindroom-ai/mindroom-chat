@@ -43,7 +43,6 @@ type AllThreadCardRowProps = Pick<
   | 'pinning'
   | 'menuOpen'
   | 'onOpenMenu'
-  | 'prepareWrite'
 > & {
   entry: CrossRoomThreadIndexEntry;
   local?: LocalThreadSignalEvents;
@@ -54,10 +53,7 @@ type AllThreadCardRowProps = Pick<
   snoozeNow: number;
   metaVersion: number;
   onOpenThread: (roomId: string, threadRootId: string) => void;
-  onSetResolved: (
-    roomId: string,
-    ...args: Parameters<CompactThreadCardRowProps['onSetResolved']>
-  ) => void;
+  onSetResolved: (roomId: string, threadRootId: string, resolved: boolean) => void;
   onUnsnooze: (roomId: string, threadRootId: string) => void;
   onPin: (roomId: string, threadRootId: string, pinned: boolean) => void;
 };
@@ -82,7 +78,6 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   metaVersion,
   onOpenThread,
   onSetResolved,
-  prepareWrite,
   onUnsnooze,
   onPin,
   onOpenMenu,
@@ -207,8 +202,8 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     (rootId: string) => onOpenThread(entry.roomId, rootId),
     [entry.roomId, onOpenThread]
   );
-  const handleSetResolved = useCallback<CompactThreadCardRowProps['onSetResolved']>(
-    (...args) => onSetResolved(entry.roomId, ...args),
+  const handleSetResolved = useCallback(
+    (rootId: string, resolved: boolean) => onSetResolved(entry.roomId, rootId, resolved),
     [entry.roomId, onSetResolved]
   );
   const handleUnsnooze = useCallback(
@@ -240,7 +235,6 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
       passive={passive}
       onThreadClick={handleClick}
       onSetResolved={handleSetResolved}
-      prepareWrite={prepareWrite}
       onUnsnooze={handleUnsnooze}
       onPin={handlePin}
       onOpenMenu={onOpenMenu}

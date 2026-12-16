@@ -19,7 +19,6 @@ import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
-import type { PrepareResolveWrite } from '../tags/useMutateThreadTags';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
@@ -37,12 +36,9 @@ import { useCompactThreadSections } from './useCompactThreadSections';
 export type CompactRoomViewProps = {
   room: Room;
   threadRootIds: string[];
-  orderBeforeResolve?: { id: string; itemIds: string[] };
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   onThreadClick: (threadRootId: string, summaryText?: string) => void;
   compactRoomScrollStateRef: MutableRefObject<ScrollAnchorMemory>;
-  /** The main overview opts into direct and Back folds; embedded views stay static. */
-  animateResolveDeparture?: boolean;
   /** The card the address asks to show, when it asks for one. */
   focusRequest?: CompactFocusRequest;
   /** The thread index is still being read: cards a saved place names may yet arrive. */
@@ -66,8 +62,8 @@ export type CompactRoomViewProps = {
    * sections classify at too, so they show what the selected tab does.
    */
   sectionsNow?: number;
-  /** Transpose workflow sections into columns on wide panes; null until width is measured. */
-  columnsMode?: boolean | null;
+  /** Transpose workflow sections into side-by-side collapsible columns (wide panes only). */
+  columnsMode?: boolean;
   /** Reveal the Done section when the filter includes only resolved threads. */
   expandDone?: boolean;
   /** Filter context and actions for the rich empty state when filters hide every thread. */
@@ -77,7 +73,6 @@ export type CompactRoomViewProps = {
 export function CompactRoomView({
   room,
   threadRootIds,
-  orderBeforeResolve,
   threadRecordMap,
   onThreadClick,
   compactRoomScrollStateRef,
@@ -106,7 +101,6 @@ export function CompactRoomView({
     threadRootIds,
     threadRecordMap,
     pinnedRootIds,
-    orderBeforeResolve,
     sectionOrder: sectionsChoice.order,
     keepEmptyNeedsYou: shouldKeepEmptyNeedsYou(effectiveFilterState),
   });
@@ -142,14 +136,9 @@ export function CompactRoomView({
     const viewModel = viewModelByRootRef.current.get(clickedThreadRootId);
     handlersRef.current.onThreadClick(clickedThreadRootId, viewModel?.recentThreadSummaryText);
   }, []);
-  const handleSetResolved = useCallback(
-    (id: string, resolved: boolean, prepare?: PrepareResolveWrite) => {
-      const { setResolved } = handlersRef.current;
-      if (prepare) void setResolved(id, resolved, prepare);
-      else void setResolved(id, resolved);
-    },
-    []
-  );
+  const handleSetResolved = useCallback((threadRootId: string, resolved: boolean) => {
+    void handlersRef.current.setResolved(threadRootId, resolved);
+  }, []);
   const handleUnsnooze = useCallback((threadRootId: string) => {
     void handlersRef.current.unsnooze?.(threadRootId);
   }, []);
@@ -200,11 +189,6 @@ export function CompactRoomView({
       hostRef={viewRef}
       singleRoom={{ room, records: threadRecordMap, viewModelByRootRef }}
       itemIds={threadRootIds}
-      beforeResolve={
-        orderBeforeResolve && (sectionsNow === undefined || sectionResult?.beforeResolve)
-          ? { ...orderBeforeResolve, ...sectionResult?.beforeResolve }
-          : undefined
-      }
       pinnedIds={pinnedRootIds}
       records={threadRecordMap}
       getRecord={getRecord}
@@ -235,15 +219,11 @@ export function CompactRoomView({
           !getResolvableThreadRootEvent(room, id)
         )
           return undefined;
-        return (prepare?: PrepareResolveWrite) => handleSetResolved(id, !model.isResolved, prepare);
+        return () => handleSetResolved(id, !model.isResolved);
       }}
       onOpenFindCard={handleCardClick}
       onOpenThread={({ rootId }) => handleCardClick(rootId)}
-      renderCard={(
-        rootId,
-        scrollRootRef,
-        { pinned, menuOpen, openMenu, prepareWrite, viewModel }
-      ) =>
+      renderCard={(rootId, scrollRootRef, { pinned, menuOpen, openMenu, viewModel }) =>
         viewModel && (
           <CompactThreadCardRow
             key={rootId}
@@ -261,7 +241,6 @@ export function CompactRoomView({
             menuOpen={menuOpen}
             onThreadClick={handleCardClick}
             onSetResolved={handleSetResolved}
-            prepareWrite={prepareWrite}
             onUnsnooze={handleUnsnooze}
             onPin={handlePin}
             onOpenMenu={openMenu}

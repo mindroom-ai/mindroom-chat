@@ -39,13 +39,10 @@ export type CompactListBodyProps = {
   cards: CompactBodyCards;
   getRowId?: (row: Element) => string | undefined;
   memory: ScrollAnchorMemory;
-  restoreOffset?: boolean;
   onViewport?: ReportScrollViewport;
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
   notice?: ReactNode;
-  departingId?: string;
-  menuProtectedId?: string;
   folded: readonly CompactThreadSectionId[];
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
   countPending?: boolean | undefined;
@@ -58,9 +55,6 @@ export type CompactListBodyProps = {
 
 export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   passive: boolean;
-  resolveOwnsMotion: boolean;
-  onResolveViewportReady?: (view: HTMLElement) => (() => void) | undefined;
-  onAnchorScroll?: (view: HTMLElement, previousTop: number) => void;
   groupDescriptors: readonly CompactBlockGroup[];
   shownRows: readonly string[];
   pinnedIds: readonly string[];
@@ -69,6 +63,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   filterBarShown?: boolean;
   indexPending?: boolean;
   deferRestore: boolean;
+  menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
   listProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
@@ -81,12 +76,8 @@ export function CompactRoomVerticalBody({
   scopeKey,
   cards,
   passive,
-  resolveOwnsMotion,
-  onResolveViewportReady,
-  onAnchorScroll,
   quietStaleAction,
   groupDescriptors,
-  departingId,
   folded,
   sectionCounts,
   countPending,
@@ -97,7 +88,6 @@ export function CompactRoomVerticalBody({
   records,
   getRowId,
   memory,
-  restoreOffset,
   focusRequest,
   focusScope,
   filterBarShown = false,
@@ -119,16 +109,7 @@ export function CompactRoomVerticalBody({
   const contentRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
 
-  useCompactScrollFallback(
-    shownRows,
-    viewRef,
-    sectionOfRow,
-    sectionRowKey,
-    getRowId,
-    onAnchorScroll,
-    !restoreOffset
-  );
-
+  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);
@@ -143,7 +124,6 @@ export function CompactRoomVerticalBody({
     !!pushed && groupDescriptors.some(({ rootIds }) => rootIds.includes(focusRequest.eventId));
   const blocks = useVirtualCompactList({
     groups: groupDescriptors,
-    departingId,
     scrollRef: viewRef,
     contentRef,
     memory,
@@ -155,7 +135,6 @@ export function CompactRoomVerticalBody({
     getRowId,
     indexPending,
     deferRestore,
-    restoreOffset,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -163,7 +142,7 @@ export function CompactRoomVerticalBody({
     visibleIds: blocks.liveIds,
   });
 
-  const motionEnabled = !passive && !resolveOwnsMotion && shownRows.length <= MOST_ROWS_IN_MOTION;
+  const motionEnabled = !passive && shownRows.length <= MOST_ROWS_IN_MOTION;
   const offWindow = useMemo(() => {
     if (!motionEnabled || blocks.liveIds.length >= blocks.ids.length) return undefined;
     // Cards represented by a spacer are still in the list, not leaving it.
@@ -181,14 +160,8 @@ export function CompactRoomVerticalBody({
   // Replies can sort above the saved rows even if Back interrupts the forward
   // slide before Activity hides the overview.
   const placeList = useScrollAnchorMemory({
-    memory,
-    memoryKey: scopeKey,
-    scrollRef: viewRef,
-    contentRef,
-    progress: blocks.progress,
-    getRowId,
+    ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
-    restoreOffset: blocks.restoreOffset,
     passive: variant === 'room' || onViewport ? passivePeek : undefined,
     onViewport: passive ? undefined : onViewport,
     viewportRevision: onViewport ? records : undefined,
@@ -226,12 +199,6 @@ export function CompactRoomVerticalBody({
     ids: blocks.ids,
     idOf: blocks.idOf,
   });
-  useLayoutEffect(() => {
-    const view = viewRef.current;
-    if (onResolveViewportReady && view && blocks.isWindowReady())
-      return onResolveViewportReady(view);
-    return undefined;
-  });
 
   // Network discovery and local placement are separate: offline still measures the saved window.
   const placingCheckpoint =
@@ -245,8 +212,6 @@ export function CompactRoomVerticalBody({
     !pinError &&
     !blocks.progress.placed &&
     !blocks.placeReady;
-  // Hide the measuring window without blocking scroll input on the viewport itself.
-  const placingResolve = blocks.restoreOffset && !blocks.placeReady;
 
   return (
     <Box
@@ -258,12 +223,7 @@ export function CompactRoomVerticalBody({
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentComplete || undefined}
       tabIndex={-1}
-      style={{
-        // Native anchoring would follow a surviving card when the staged card is removed above it.
-        overflowAnchor: variant === 'room' && blocks.restoreOffset ? 'none' : undefined,
-        opacity: placingCheckpoint || placingResolve ? 0 : undefined,
-        pointerEvents: placingCheckpoint ? 'none' : undefined,
-      }}
+      style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
       inert={placingCheckpoint || undefined}
     >
       {focusSnapshot}
@@ -273,7 +233,6 @@ export function CompactRoomVerticalBody({
         liveIds={blocks.liveIds}
         className={centerEmptyContent ? css.CardsEmpty : undefined}
         {...listProps}
-        inert={placingResolve || listProps?.inert}
       >
         {listMotion}
         {pinError && <PinFailedAlert />}

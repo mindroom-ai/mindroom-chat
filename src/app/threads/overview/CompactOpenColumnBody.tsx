@@ -51,7 +51,6 @@ export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | '
   emptyNeedsYouLabel?: string;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   touchSwipeEnabled: boolean;
-  restoreOffset?: boolean;
   positions?: Map<CompactThreadSectionId, CompactColumnPosition>;
   placers?: CompactColumnPlacers;
   onWindowLayout?: () => void;
@@ -120,7 +119,6 @@ export function CompactOpenColumnBody({
   bandBeforeId,
   touchSwipeEnabled,
   positions,
-  restoreOffset,
   placers,
   onWindowLayout,
   menuProtectedId,
@@ -190,18 +188,9 @@ export function CompactOpenColumnBody({
     initialOffset: saved.current?.top ?? 0,
     initialMeasurementsCache: saved.current?.rem === rem ? saved.current.measurements : undefined,
     // Follow the last screen as it is measured, but show new first cards when already at the top.
-    anchorTo:
-      restoreOffset || (bodyRef.current && bodyRef.current.scrollTop <= 0) ? 'start' : 'end',
+    anchorTo: bodyRef.current && bodyRef.current.scrollTop <= 0 ? 'start' : 'end',
     scrollEndThreshold: 2,
   });
-  // While showing a Resolve return, a measured row above the reader does not move their offset.
-  useLayoutEffect(() => {
-    if (!restoreOffset) return;
-    virtual.shouldAdjustScrollPositionOnItemSizeChange = () => false;
-    return () => {
-      virtual.shouldAdjustScrollPositionOnItemSizeChange = undefined;
-    };
-  }, [restoreOffset, virtual]);
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
   const remRef = useRef(rem);
@@ -345,11 +334,11 @@ export function CompactOpenColumnBody({
     zoomAnchor.current = undefined;
     if (zoom === 'end') virtual.scrollToEnd();
     else if (zoom) requestCard(zoom.key, { offset: zoom.offset, proportional: true });
-    else if (!restoreOffset && snapshot?.row) {
+    else if (snapshot?.row) {
       const key = cardId(first + snapshot.row.index);
       if (key) requestCard(key, { offset: snapshot.row.offset });
     }
-  }, [cardId, first, rem, requestCard, restoreOffset, virtual]);
+  }, [cardId, first, rem, requestCard, virtual]);
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);
@@ -385,7 +374,7 @@ export function CompactOpenColumnBody({
         className={css.CardTile}
         ref={virtual.measureElement}
       >
-        {band && <CompactTimeBandDivider band={band} motionRow={`divider:${id}:${band}`} />}
+        {band && <CompactTimeBandDivider band={band} />}
         {key !== undefined
           ? render(key)
           : quietStaleAction && (

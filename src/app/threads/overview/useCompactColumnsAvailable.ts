@@ -13,13 +13,13 @@ const rootFontSizePx = (): number => {
 /**
  * Observes `containerRef` with `ResizeObserver` and returns whether the pane is wide enough for
  * side-by-side workflow columns (`COMPACT_COLUMNS_MIN_WIDTH_PX` scaled by root `rem` font size for
- * Page Zoom). `undefined` means the pane has not been measured yet; fall back to vertical
- * sections until measured wide. Without `ResizeObserver`, the pane stays vertical.
+ * Page Zoom). Defaults to `false` before measurement or when `ResizeObserver` is unavailable so
+ * SSR and narrow/unmeasured layouts stay on vertical sections until measured wide.
  */
 export const useCompactColumnsAvailable = (
   containerRef: RefObject<HTMLElement | null>
-): boolean | undefined => {
-  const [available, setAvailable] = useState<boolean>();
+): boolean => {
+  const [available, setAvailable] = useState(false);
 
   useLayoutEffect(() => {
     const element = containerRef.current;

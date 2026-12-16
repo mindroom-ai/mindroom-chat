@@ -12,7 +12,6 @@ import {
   getThreadRecordActivityTs,
   matchesThreadTimeFilter,
   resolveThreadRecordOverviewRootIds,
-  threadRecordBeforeResolve,
 } from './threadRecordOverview';
 
 const makeResolvedRecord = (threadRootId: string): ThreadRecord => {
@@ -254,61 +253,6 @@ describe('threadRecordOverview selectors', () => {
         threadSortControlSignature: 'changed',
       }).filteredIds
     ).toEqual(['$resolved-idle']);
-  });
-
-  it('places a single departure using current activity, filters and explicit sort freeze', () => {
-    const threadRootIds = ['$first', '$departing', '$last'];
-    const recordMap = new Map(
-      threadRootIds.map((id, index) => {
-        const record = makeRecord(id);
-        return [
-          id,
-          {
-            ...record,
-            status: {
-              ...record.status,
-              isResolved: id === '$departing',
-              lastActivityTs: index,
-            },
-          },
-        ] as const;
-      })
-    );
-    const options = {
-      threadRootIds,
-      threadFilterState: makeDefaultState({
-        resolved: 'exclude',
-        sortBy: 'lastReply',
-        sortDirection: 'desc',
-      }),
-      searchQuery: '',
-      recordMap,
-      beforeResolve: threadRecordBeforeResolve(recordMap.get('$departing')),
-      threadSortControlSignature: 'same-controls',
-    };
-    expect(
-      resolveThreadRecordOverviewRootIds({ ...options, threadSortFreezeState: null })
-    ).toMatchObject({
-      displayOrderedIds: ['$last', '$first'],
-      beforeResolveOrder: ['$last', '$departing', '$first'],
-    });
-    expect(
-      resolveThreadRecordOverviewRootIds({
-        ...options,
-        threadSortFreezeState: { controlSignature: 'same-controls', orderedRootIds: threadRootIds },
-      })
-    ).toMatchObject({
-      displayOrderedIds: ['$first', '$last'],
-      beforeResolveOrder: threadRootIds,
-    });
-    expect(
-      resolveThreadRecordOverviewRootIds({
-        ...options,
-        searchQuery: 'absent',
-        threadSortFreezeState: null,
-      }).beforeResolveOrder
-    ).toBeUndefined();
-    expect(recordMap.get('$departing')?.status.isResolved).toBe(true);
   });
 
   it('counts a resolved and snoozed thread as resolved, not snoozed', () => {

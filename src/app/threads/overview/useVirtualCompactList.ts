@@ -9,23 +9,13 @@ import { rowIdToCardId } from './useCompactBodyCards';
 import { useCompactBlocks } from './useCompactBlocks';
 
 type VirtualListOptions = Parameters<typeof useCompactBlocks>[0] & {
-  keyScope: string;
-  departingId?: string;
+  keyScope?: string;
 };
 
-export function useVirtualCompactList({
-  keyScope: scope,
-  departingId,
-  ...options
-}: VirtualListOptions) {
-  const { groups, scrollRef, target, getRowId } = options;
-  const ids = useMemo(
-    () =>
-      groups.flatMap(({ rootIds }) =>
-        departingId ? rootIds.filter((id) => id !== departingId) : rootIds
-      ),
-    [departingId, groups]
-  );
+export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptions) {
+  const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
+  const scope = keyScope ?? roomId;
+  const ids = useMemo(() => groups.flatMap(({ rootIds }) => rootIds), [groups]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
     id: string;
@@ -64,5 +54,13 @@ export function useVirtualCompactList({
     return () => void compactCardNavigation.delete(view);
   }, [blocks.progress, blocks.targetReady, idOf, ids, intent, pending, scope, scrollRef, target]);
 
-  return { ids, idOf, ...blocks };
+  const scrollAnchorProps = {
+    memory,
+    memoryKey: roomId,
+    scrollRef,
+    contentRef,
+    progress: blocks.progress,
+    getRowId,
+  };
+  return { ids, idOf, scrollAnchorProps, ...blocks };
 }

@@ -1,5 +1,3 @@
-import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
-
 type OrderGroup<Id extends string> = { id: Id; rootIds: string[] };
 
 // Section headers share a scroll order with the cards, but are not card IDs.
@@ -68,28 +66,4 @@ export const step = <Id extends string>(
     }
     return [{ id, rootIds: holdCompactRowOrder(shownGroup.rootIds, members, reservedIds) }];
   });
-};
-
-export const holdCompactSectionOrder = (
-  shown: readonly CompactThreadSection[],
-  sections: readonly CompactThreadSection[],
-  order: readonly CompactThreadSectionId[],
-  options: { bypassIds?: ReadonlySet<string>; deferArrivals?: boolean; departingId?: string }
-) => {
-  const { bypassIds, deferArrivals, departingId } = options;
-  let live = [...sections];
-  if (deferArrivals) {
-    const known = new Set(shown.flatMap(({ rootIds }) => rootIds));
-    live = live.flatMap(({ id, rootIds }) => {
-      const kept = rootIds.filter((rootId) => known.has(rootId));
-      return kept.length ? [{ id, rootIds: kept }] : [];
-    });
-  }
-  const held = step(shown, live, true, order, bypassIds);
-  const source = departingId && shown.find(({ rootIds }) => rootIds.includes(departingId));
-  // Measure the resolve against its settled section layout without dropping other held headers.
-  // A section deliberately kept empty by the live projection still has its slot.
-  return source && !sections.some(({ id }) => id === source.id)
-    ? held.filter(({ id, rootIds }) => id !== source.id || rootIds.length > 0)
-    : held;
 };

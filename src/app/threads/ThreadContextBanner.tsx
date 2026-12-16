@@ -2,7 +2,6 @@ import React, {
   lazy,
   Suspense,
   useCallback,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -16,7 +15,6 @@ import { shortViewport } from '../ui/styles/shortViewport';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { Box, Icon, IconButton, Icons, Text, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { UNSAFE_LocationContext } from 'react-router-dom';
 import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
 import { Room } from 'matrix-js-sdk';
 import { type Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
@@ -42,11 +40,10 @@ import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWak
 import { useThreadRootEvent } from './useThreadRootEvent';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadTags } from './tags/useThreadTags';
-import { useMutateThreadTags, type PrepareResolveWrite } from './tags/useMutateThreadTags';
+import { useMutateThreadTags } from './tags/useMutateThreadTags';
 import { ThreadTagPill } from './tags/ThreadTagPill';
 import { ThreadTagPicker } from './tags/ThreadTagPicker';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
-import { prepareResolveReturn } from './overview/resolveReturnVisit';
 import { getThreadResolverDisplayName } from './threadResolutionAttribution';
 import { LinkedThreadsChip } from './links/LinkedThreadsChip';
 import * as css from './ThreadContextBanner.css';
@@ -100,7 +97,6 @@ export interface ThreadContextBannerProps extends ThreadMoveActions {
   room: Room;
   threadId: string;
   summaryInfo?: ThreadSummaryInfo;
-  fillsPage?: boolean;
   onExitThread: () => void;
   /** Takes the thread's column beside the room's messages from filling the page (More menu). */
   onShowBeside?: () => void;
@@ -296,7 +292,6 @@ export function ThreadContextBanner({
   room,
   threadId,
   summaryInfo,
-  fillsPage = false,
   onExitThread,
   onShowBeside,
   onShowFull,
@@ -484,25 +479,10 @@ export function ThreadContextBanner({
     [mutableThreadRootId, removeTag]
   );
 
-  const location = useContext(UNSAFE_LocationContext)?.location;
-  const prepareResolve = useCallback<PrepareResolveWrite>(
-    (stillResolved, clearsSnooze) => {
-      if (!mutableThreadRootId || onClose) return undefined;
-      return prepareResolveReturn(
-        location,
-        room,
-        mutableThreadRootId,
-        fillsPage,
-        stillResolved,
-        clearsSnooze
-      );
-    },
-    [fillsPage, location, mutableThreadRootId, onClose, room]
-  );
   const handleToggleResolve = useCallback(() => {
     if (!mutableThreadRootId || isPinned) return;
-    void setResolved(mutableThreadRootId, !headerModel.isResolved, prepareResolve);
-  }, [headerModel.isResolved, isPinned, mutableThreadRootId, prepareResolve, setResolved]);
+    void setResolved(mutableThreadRootId, !headerModel.isResolved);
+  }, [mutableThreadRootId, headerModel.isResolved, setResolved, isPinned]);
   const handleUnsnooze = useCallback(() => {
     if (!mutableThreadRootId) return;
     void unsnooze(mutableThreadRootId);
@@ -937,7 +917,6 @@ export function ThreadContextBanner({
             rootId={threadRootId}
             threadRecord={headerRecord}
             summaryText={headerModel.summaryText}
-            prepareResolve={prepareResolve}
             onHideDetails={collapsed ? undefined : () => toggleCollapsed(true)}
             onShowBeside={onShowBeside}
             onShowFull={onShowFull}

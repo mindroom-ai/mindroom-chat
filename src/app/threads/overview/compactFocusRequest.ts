@@ -39,20 +39,18 @@ const metKey = ({ eventId, entryKey }: CompactFocusRequest): string | undefined 
  * A request is its history entry's once: it gives the card a place in the list's `memory`, unless
  * the place saved there has the card in view, until the list has shown the card. Returning to
  * that entry later (a back or forward step) keeps the place the reader left.
- * Returns whether the address still owns placement.
  */
 export const takeCompactFocusRequest = (
   memory: ScrollAnchorMemory,
   roomId: string,
   request: CompactFocusRequest
-): boolean => {
+): void => {
   const key = metKey(request);
   if ((request.returned && memory.has(roomId)) || (key && metRequests.get(memory)?.has(key)))
-    return false;
+    return;
   if (!memory.get(roomId)?.anchors.some((anchor) => anchor.key === request.eventId)) {
     memory.set(roomId, focusedPlace(request.eventId));
   }
-  return true;
 };
 
 /** Whether the list has still to show the card `request` asks for. */

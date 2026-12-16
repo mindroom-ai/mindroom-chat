@@ -523,8 +523,7 @@ describe('mouse rest hold', () => {
   const setup = () => {
     vi.useFakeTimers();
     function Cards() {
-      const { mouseHovering, pointerPressed, pressRef: _pressRef, ...handlers } =
-        usePointerPressOverCards();
+      const { mouseHovering, pointerPressed, ...handlers } = usePointerPressOverCards();
       return (
         <div {...handlers} data-hover={mouseHovering}>
           {String(pointerPressed)}

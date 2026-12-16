@@ -276,8 +276,7 @@ vi.mock('../../threads/overview/CompactThreadCard', () => ({
     ),
 }));
 
-vi.mock('../../threads/overview/CompactRoomView.css', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../threads/overview/CompactRoomView.css')>()),
+vi.mock('../../threads/overview/CompactRoomView.css', () => ({
   CardAction: 'CardAction',
   CardQuickAction: 'CardQuickAction',
   CardMenuButton: 'CardMenuButton',

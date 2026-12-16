@@ -59,7 +59,6 @@ function AnchoredList({
   memoryKey,
   layout,
   ready,
-  restoreOffset,
   passive,
   progress,
   onViewport,
@@ -69,7 +68,6 @@ function AnchoredList({
   memoryKey: string;
   layout: { scrollRef: { current: HTMLElement }; contentRef: { current: HTMLElement } };
   ready: boolean;
-  restoreOffset?: boolean;
   passive?: boolean;
   progress?: { placed: boolean; left: boolean };
   onViewport?: ReportScrollViewport;
@@ -81,7 +79,6 @@ function AnchoredList({
     scrollRef: layout.scrollRef,
     contentRef: layout.contentRef,
     ready,
-    restoreOffset,
     passive,
     progress,
     onViewport,
@@ -126,22 +123,10 @@ describe('useScrollAnchorMemory', () => {
     contentRef: { current: layout.content },
   });
 
-  const mount = (
-    memory: ScrollAnchorMemory,
-    layout: Layout,
-    ready = true,
-    memoryKey = 'list',
-    restoreOffset?: boolean
-  ) => {
+  const mount = (memory: ScrollAnchorMemory, layout: Layout, ready = true, memoryKey = 'list') => {
     const refs = refsOf(layout);
     const render = (nextReady: boolean) =>
-      React.createElement(AnchoredList, {
-        memory,
-        memoryKey,
-        layout: refs,
-        ready: nextReady,
-        restoreOffset,
-      });
+      React.createElement(AnchoredList, { memory, memoryKey, layout: refs, ready: nextReady });
     act(() => {
       renderer = create(render(ready));
     });
@@ -197,20 +182,6 @@ describe('useScrollAnchorMemory', () => {
     expect(layout.offsetOf('row-10')).toBe(before.get('row-10'));
     expect(layout.offsetOf('row-11')).toBe(before.get('row-11'));
     expect(layout.offsetOf('row-12')).toBe(before.get('row-12'));
-  });
-
-  it('restores a requested pixel offset after late layout, subject to the browser clamp', () => {
-    const memory: ScrollAnchorMemory = new Map();
-    const keys = rowKeys(20);
-    leaveAt(memory, keys, 300);
-
-    const layout = createLayout(keys.slice(4, 14));
-    const { setReady } = mount(memory, layout, false, 'list', true);
-    setReady(true);
-    expect(layout.view.scrollTop).toBe(200);
-    layout.setRows(keys);
-    resize();
-    expect(layout.view.scrollTop).toBe(200);
   });
 
   it('does not follow the opened row when it was the first row in view', () => {
@@ -481,7 +452,6 @@ describe('useScrollAnchorMemory', () => {
     Object.defineProperty(layout.view, 'clientHeight', { value: VIEWPORT_HEIGHT });
     const refs = refsOf(layout);
     const onViewport = vi.fn<ReportScrollViewport>();
-    const progress = { placed: false, left: false, restoreOffset: false };
     const list = (passive: boolean, viewportRevision = 0) =>
       React.createElement(AnchoredList, {
         memory,
@@ -490,7 +460,6 @@ describe('useScrollAnchorMemory', () => {
         ready: true,
         passive,
         onViewport: passive ? undefined : onViewport,
-        progress,
         viewportRevision,
       });
     act(() => {
@@ -506,14 +475,11 @@ describe('useScrollAnchorMemory', () => {
     expect(onViewport.mock.calls.map(([s]) => s.anchors[0]?.key)).toEqual(['row-5', 'row-14']);
     onViewport.mockClear();
     scrollReaderTo(layout, 280);
-    // A previous Resolve Back used pixels; the next visit still needs ordinary anchors.
-    progress.restoreOffset = true;
     act(() => renderer?.update(list(true)));
     expect(onViewport).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ scrollTop: 280 }),
       true
     );
-    expect(progress.restoreOffset).toBe(false);
   });
 
   it('keeps the previous position when it unmounts before its rows render', () => {

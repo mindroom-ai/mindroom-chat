@@ -162,7 +162,6 @@ const view = (
   threadRecordMap: ReadonlyMap<string, ThreadRecord> = new Map()
 ) => (
   <CompactRoomView
-    animateResolveDeparture
     room={activeRoom}
     threadRootIds={threadRootIds}
     threadRecordMap={threadRecordMap}
@@ -268,7 +267,7 @@ describe('Compact order while scanning with the mouse', () => {
 
     fireEvent.pointerUp(resolve, mouse);
     fireEvent.click(resolve);
-    expect(state.setResolved).toHaveBeenCalledWith('$a', true, expect.any(Function));
+    expect(state.setResolved).toHaveBeenCalledWith('$a', true);
     expect(rows()).toEqual(['#needsYou 2', '$b', '$c', '#done 1']);
     rest(600);
     move();
@@ -583,7 +582,9 @@ describe('Compact workflow time bands', () => {
       'threadFilter.timeBand.older',
     ]);
     for (const divider of dividers) {
-      expect(divider.matches('[data-scroll-anchor], [data-compact-card], [tabindex]')).toBe(false);
+      expect(
+        divider.matches('[data-scroll-anchor], [data-compact-card], [data-motion-row], [tabindex]')
+      ).toBe(false);
     }
     const selected = container.querySelector('[data-scroll-anchor="$week"]');
     rerender(view(ids, false, room, undefined, false, false, records));

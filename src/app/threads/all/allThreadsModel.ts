@@ -18,11 +18,9 @@ import {
   computeThreadRecordStatusCounts,
   computeThreadRecordTagCounts,
   filterThreadRecordRootIds,
-  threadRecordBeforeResolve,
 } from '../../event-store/threads/threadRecordOverview';
 import { overlayCrossRoomEntryWorkflow } from '../../event-store/threads/threadWorkflowOverlay';
 import type { ThreadRecord } from '../../event-store/threads/types';
-import { pendingResolveOrderTs } from '../tags/threadTagPending';
 
 import { createCrossRoomThreadMatcher, type ThreadSearchRoom } from './crossRoomThreadMatch';
 
@@ -47,8 +45,6 @@ export type FilterAndSortMultiRoomThreadsOptions = {
     entry: CrossRoomThreadIndexEntry,
     forGrouping?: boolean
   ) => ThreadSignals | undefined;
-  beforeResolveKey?: string;
-  signalsBeforeResolve?: FilterAndSortMultiRoomThreadsOptions['signalsOf'];
   isThreadIgnored?: (entry: CrossRoomThreadIndexEntry) => boolean;
 };
 
@@ -66,12 +62,6 @@ export type AllThreadsResult = {
   statusCounts: StatusCounts;
   tagCounts: Record<string, number>;
   effectiveFilterState: ThreadFilterState;
-  beforeResolve?: {
-    id: string;
-    itemIds: string[];
-    sections?: CompactThreadSection[];
-    needsYouActivityTs?: ReadonlyMap<string, number>;
-  };
 };
 
 /** Filters, counts, sorts, and optionally groups already-scoped threads belonging to a Matrix Space. */
@@ -91,22 +81,20 @@ export const filterAndSortMultiRoomThreads = ({
   pinnedKeys = [],
   signalsOf,
   isThreadIgnored,
-  beforeResolveKey,
-  signalsBeforeResolve,
 }: FilterAndSortMultiRoomThreadsOptions): AllThreadsResult => {
   const roomCounts = new Map<string, number>();
   roomsById.forEach((_, roomId) => roomCounts.set(roomId, 0));
   const effective = projectThreadFilterState(filterState, hasMindroomAgents);
   const listed = listedThreadFilterState(effective, groupSections);
   const hideIgnored = effectiveIgnoredFilter(effective) === 'exclude';
-  const matcherOptions = {
+  const matcher = createCrossRoomThreadMatcher({
     state: listed,
     now: filterNow,
     roomsById,
     viewerUserId,
     userDisplayName,
-  };
-  const matcher = createCrossRoomThreadMatcher({ ...matcherOptions, signalsOf });
+    signalsOf,
+  });
 
   // Re-key records by cross-room `entry.key` so shared single-room helpers cannot collide across rooms.
   const entryByKey = new Map<string, CrossRoomThreadIndexEntry>();
@@ -154,71 +142,25 @@ export const filterAndSortMultiRoomThreads = ({
   ];
 
   const direction = effective.sortDirection === 'asc' ? 1 : -1;
-  const byActivity = (aKey: string, bKey: string) => {
+  orderedKeys.sort((aKey, bKey) => {
     const a = entryByKey.get(aKey)!;
     const b = entryByKey.get(bKey)!;
     return (a.lastActivityTs - b.lastActivityTs) * direction || aKey.localeCompare(bKey);
-  };
-  orderedKeys.sort(byActivity);
+  });
 
-  const group = (ids: string[], recordOverride?: ThreadRecord) =>
-    groupSections
-      ? buildCompactThreadSections({
-          threadRootIds: ids,
-          recordOverride,
-          recordMap: keyedRecordMap,
-          entryOf: (key) => entryByKey.get(key),
-          resolvedTsOf: (key) => {
-            const entry = entryByKey.get(key);
-            return (
-              entry && pendingResolveOrderTs(roomsById.get(entry.roomId)?.room, entry.threadRootId)
-            );
-          },
-          signalsOf: (entry, item) =>
-            entry &&
-            (item === recordOverride
-              ? signalsBeforeResolve?.({ ...entry, threadRecord: item, isResolved: false }, true)
-              : signalsOf?.(entry, true)),
-          pinnedRootIds: pinnedKeys,
-          now: snoozeNow,
-          quietNow,
-          sectionOrder,
-          keepEmpty: shouldKeepEmptyNeedsYou(listed) ? KEEP_EMPTY_NEEDS_YOU : undefined,
-        })
-      : undefined;
-
-  const grouped = group(orderedKeys);
-  const nextFilterWakeTs = matcher.nextWakeTs();
-  let beforeResolve: AllThreadsResult['beforeResolve'];
-  const sourceEntry = beforeResolveKey === undefined ? undefined : entryByKey.get(beforeResolveKey);
-  const record = sourceEntry && threadRecordBeforeResolve(keyedRecordMap.get(sourceEntry.key));
-  if (record && sourceEntry) {
-    const { entry } = overlayCrossRoomEntryWorkflow(
-      { ...sourceEntry, isResolved: false, threadRecord: record },
-      { now: snoozeNow, readSignals: signalsBeforeResolve }
-    );
-    const previewMatcher = createCrossRoomThreadMatcher({
-      ...matcherOptions,
-      signalsOf: signalsBeforeResolve,
-    });
-    const id = sourceEntry.key;
-    if (
-      (!previewMatcher.active || previewMatcher.matches(entry)) &&
-      filterThreadRecordRootIds([id], recordFilter, new Map([[id, record]]), snoozeNow, isForUser)
-        .length
-    ) {
-      const itemIds = orderedKeys.includes(id)
-        ? orderedKeys
-        : [...orderedKeys, id].sort(byActivity);
-      const sections = group(itemIds, entry.threadRecord);
-      beforeResolve = {
-        id,
-        itemIds,
-        sections: sections?.sections,
-        needsYouActivityTs: sections?.needsYouActivityTs,
-      };
-    }
-  }
+  const grouped = groupSections
+    ? buildCompactThreadSections({
+        threadRootIds: orderedKeys,
+        recordMap: keyedRecordMap,
+        entryOf: (key) => entryByKey.get(key),
+        signalsOf: (entry) => (entry ? signalsOf?.(entry, true) : undefined),
+        pinnedRootIds: pinnedKeys,
+        now: snoozeNow,
+        quietNow,
+        sectionOrder,
+        keepEmpty: shouldKeepEmptyNeedsYou(listed) ? KEEP_EMPTY_NEEDS_YOU : undefined,
+      })
+    : undefined;
 
   return {
     scopedTotalCount: scopedKeys.length,
@@ -230,10 +172,9 @@ export const filterAndSortMultiRoomThreads = ({
     sections: grouped?.sections ?? [],
     needsYouActivityTs: grouped?.needsYouActivityTs,
     nextQuietWakeTs: grouped?.nextQuietWakeTs,
-    nextFilterWakeTs,
+    nextFilterWakeTs: matcher.nextWakeTs(),
     statusCounts,
     tagCounts,
     effectiveFilterState: effective,
-    beforeResolve,
   };
 };

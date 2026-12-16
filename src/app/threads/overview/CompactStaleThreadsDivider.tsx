@@ -39,11 +39,7 @@ export function CompactStaleCleanupButton({
 export function CompactStaleThreadsDivider({ count, days, onOpen }: StaleCleanupAction) {
   const { t } = useTranslation();
   return (
-    <div
-      className={css.StaleBandDivider}
-      data-stale-threads-divider="true"
-      data-motion-row="divider:stale"
-    >
+    <div className={css.StaleBandDivider} data-stale-threads-divider="true">
       <span className={css.StaleBandHeading}>
         <Icon size="100" src={Icons.Clock} className={css.StaleBandIcon} aria-hidden="true" />
         <Text as="span" size="T200" className={css.StaleBandLabel}>

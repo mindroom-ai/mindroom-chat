@@ -168,8 +168,7 @@ vi.mock('./CompactThreadCard', () => ({
   },
 }));
 
-vi.mock('./CompactRoomView.css', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./CompactRoomView.css')>()),
+vi.mock('./CompactRoomView.css', () => ({
   Host: 'Host',
   View: 'View',
   ViewColumns: 'ViewColumns',
@@ -638,7 +637,6 @@ describe('CompactRoomView', () => {
       renderer = create(
         React.createElement(CompactRoomView, {
           room: makeRoom(['$thread-resolve']),
-          animateResolveDeparture: true,
           threadRootIds: ['$thread-resolve'],
           threadRecordMap: new Map([['$thread-resolve', makeThreadRecord('$thread-resolve')]]),
           onThreadClick,
@@ -655,7 +653,7 @@ describe('CompactRoomView', () => {
     });
 
     expect(resolveButton.props['aria-label']).toBe('Resolve');
-    expect(setResolvedMock).toHaveBeenCalledWith('$thread-resolve', true, expect.any(Function));
+    expect(setResolvedMock).toHaveBeenCalledWith('$thread-resolve', true);
     expect(onThreadClick).not.toHaveBeenCalled();
   });
 
@@ -749,7 +747,6 @@ describe('CompactRoomView', () => {
       renderer = create(
         React.createElement(CompactRoomView, {
           room: makeRoom(['$open', '$done']),
-          animateResolveDeparture: true,
           threadRootIds: ['$open', '$done'],
           threadRecordMap: new Map(),
           onThreadClick,
@@ -767,9 +764,9 @@ describe('CompactRoomView', () => {
     await act(() => done!.props.onSwipe(false));
 
     expect(setResolvedMock.mock.calls).toEqual([
-      ['$open', true, expect.any(Function)],
-      ['$done', false, expect.any(Function)],
-      ['$done', true, expect.any(Function)],
+      ['$open', true],
+      ['$done', false],
+      ['$done', true],
     ]);
     expect(onThreadClick).not.toHaveBeenCalled();
     renderer.unmount();

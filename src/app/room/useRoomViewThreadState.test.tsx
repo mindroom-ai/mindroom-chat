@@ -262,37 +262,13 @@ describe('useRoomViewThreadState', () => {
     expect(enabled(useEdgeSwipeForward)).toBe(false);
   });
 
-  it.each(['programmatic', 'keyboard', 'click'] as const)(
-    'keeps the effective thread just left and requests card return only by key (%s)',
-    (input) => {
-      const exitPath = `/home/${encodeURIComponent(ROOM_ID)}/`;
-      const request = vi
-        .spyOn(historyStack, 'requestOverviewCardReturn')
-        .mockImplementation(() => {});
-      resolvedThreadRoot.current = '$a';
-      const { store, current } = mountThreadState({
-        threadId: '$reply',
-        locationState: withRoomThreadExitTargetState(undefined, {
-          exitPath,
-          roomId: ROOM_ID,
-          threadId: '$reply',
-          useHistoryBack: false,
-        }),
-      });
+  it('keeps the record of the thread just left while the address still names it', () => {
+    const { store, current } = mountThreadState({ threadId: '$a' });
 
-      // The banner passes its click event straight to the same Back handler.
-      const signal =
-        input === 'keyboard' ? true : input === 'click' ? new MouseEvent('click') : undefined;
-      act(() => {
-        Reflect.apply(current().handleExitThread, undefined, [signal]);
-      });
+    act(() => current().handleExitThread());
 
-      expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
-      if (input === 'keyboard')
-        expect(request).toHaveBeenCalledExactlyOnceWith(expect.anything(), exitPath, '$a');
-      else expect(request).not.toHaveBeenCalled();
-    }
-  );
+    expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
+  });
 
   it.each([
     ['a legacy overview marker', undefined],

@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { useRef, type ComponentType } from 'react';
+import { useRef } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
@@ -11,7 +11,7 @@ import { AllThreadsList, type AllThreadsListProps } from '../AllThreadsList';
 import { SPACE_THREADS_TEST_NOW as NOW } from '../allThreads.test.shared';
 import { useAllThreadsCardReturn } from '../useAllThreadsCardReturn';
 
-export function AllThreadsListWithReturn(props: AllThreadsListProps) {
+function AllThreadsListWithReturn(props: AllThreadsListProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const onViewport = useAllThreadsCardReturn({
     hostRef,
@@ -34,7 +34,6 @@ export const renderAllThreadsList = ({
   props,
   store = createStore(),
   initialPath,
-  route: Route = AllThreadsListWithReturn,
 }: {
   mx: MatrixClient;
   rooms: readonly Room[];
@@ -42,7 +41,6 @@ export const renderAllThreadsList = ({
   props?: Partial<AllThreadsListProps>;
   store?: ReturnType<typeof createStore>;
   initialPath?: string;
-  route?: ComponentType<AllThreadsListProps>;
 }) => {
   const baseProps: AllThreadsListProps = {
     entryKeys: entries.map(({ key }) => key),
@@ -68,7 +66,7 @@ export const renderAllThreadsList = ({
           <Provider store={store}>
             {initialPath ? (
               <MemoryRouter initialEntries={[initialPath]}>
-                <Route {...listProps} />
+                <AllThreadsListWithReturn {...listProps} />
               </MemoryRouter>
             ) : (
               <AllThreadsList {...listProps} />

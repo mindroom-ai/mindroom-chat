@@ -2,8 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useReducer } from 'react';
 import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { RoomEvent, type Room } from 'matrix-js-sdk';
-import { threadRecordBeforeResolve } from '../../event-store/threads/threadRecordOverview';
-import { overlayCrossRoomEntryWorkflow } from '../../event-store/threads/threadWorkflowOverlay';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
@@ -11,7 +9,6 @@ import type { Unread } from '../../matrix/types/room';
 import { buildRoomThreadSignalsEntry } from '../cross-room/crossRoomThreadIndex';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
-import { pendingResolveOrderTs } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import {
   buildCompactThreadSections,
@@ -54,7 +51,6 @@ export const useCompactThreadSections = ({
   pinnedRootIds,
   sectionOrder,
   keepEmptyNeedsYou = true,
-  orderBeforeResolve,
 }: {
   room: Room;
   now: number | undefined;
@@ -63,8 +59,7 @@ export const useCompactThreadSections = ({
   pinnedRootIds: readonly string[];
   sectionOrder?: readonly CompactThreadSectionId[];
   keepEmptyNeedsYou?: boolean;
-  orderBeforeResolve?: { id: string; itemIds: string[] };
-}): (SectionSnapshot & { beforeResolve?: SectionSnapshot }) | undefined => {
+}): SectionSnapshot | undefined => {
   const enabled = now !== undefined;
   const paused = usePanePaused();
   const warm = paused && enabled ? warmSectionsByRoom.get(room) : undefined;
@@ -101,57 +96,39 @@ export const useCompactThreadSections = ({
   const quietClock = useQuietClock(running);
   const quietNow = now === undefined ? undefined : Math.max(now, quietClock.now);
 
-  const departureId = orderBeforeResolve?.id;
-  const departureOrder = orderBeforeResolve?.itemIds;
-  const { live, beforeResolve } = useMemo(() => {
-    if (warmPeek) return { live: warmPeek };
-    if (now === undefined || quietNow === undefined) return {};
+  const result = useMemo(() => {
+    if (warmPeek) return warmPeek;
+    if (now === undefined || quietNow === undefined) return undefined;
     // The client's shared signals cache, which Activity and the sidebar keep filled.
     const reader = getThreadSignalsReader(room.client);
     const tagSnapshots = room.getLiveTimeline?.() ? getRoomThreadTagSnapshotMap(room) : undefined;
-    const resolvedTs = (id: string) => tagSnapshots?.get(id)?.resolvedTs;
-    const read = (item: ThreadRecord, beforeResolve = false) => {
-      const id = item.threadRootId;
-      const target =
-        entries.get(id) ??
-        buildRoomThreadSignalsEntry(room, id, room.myUserId, item, resolvedTs(id));
-      if (!target) return undefined;
-      // Treat the source as unresolved without changing the shared signal cache.
-      return beforeResolve
-        ? reader.read(room, { ...target, isResolved: false }, room.myUserId, quietNow, {})
-        : reader.read(room, target, room.myUserId, quietNow);
-    };
-    const build = (ids: string[], recordOverride?: ThreadRecord) =>
-      buildCompactThreadSections({
-        threadRootIds: ids,
-        recordMap: threadRecordMap,
-        recordOverride,
-        entryOf: (rootId) => entries.get(rootId),
-        resolvedTsOf: (rootId) => resolvedTs(rootId) ?? pendingResolveOrderTs(room, rootId),
-        signalsOf: (_entry, item) => read(item, item === recordOverride),
-        pinnedRootIds,
-        now,
-        quietNow,
-        sectionOrder,
-        keepEmpty: keepEmptyNeedsYou ? KEEP_EMPTY_NEEDS_YOU : undefined,
-      });
-    const live = build(threadRootIds);
-    const record = departureId && threadRecordBeforeResolve(threadRecordMap.get(departureId));
-    if (!record || !departureOrder) return { live };
-    const { entry } = overlayCrossRoomEntryWorkflow(
-      { threadRecord: record },
-      {
-        now,
-        readSignals: ({ threadRecord }) => read(threadRecord, true),
-      }
-    );
-    return { live, beforeResolve: build(departureOrder, entry.threadRecord) };
+    return buildCompactThreadSections({
+      threadRootIds,
+      recordMap: threadRecordMap,
+      entryOf: (rootId) => entries.get(rootId),
+      resolvedTsOf: (rootId) => tagSnapshots?.get(rootId)?.resolvedTs,
+      signalsOf: (entry, item) => {
+        const target =
+          entry ??
+          buildRoomThreadSignalsEntry(
+            room,
+            item.threadRootId,
+            room.myUserId,
+            item,
+            tagSnapshots?.get(item.threadRootId)?.resolvedTs
+          );
+        return target ? reader.read(room, target, room.myUserId, quietNow) : undefined;
+      },
+      pinnedRootIds,
+      now,
+      quietNow,
+      sectionOrder,
+      keepEmpty: keepEmptyNeedsYou ? KEEP_EMPTY_NEEDS_YOU : undefined,
+    });
     // roomUnread and unreadVersion trigger the rebuild; the signals read the counts themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     entries,
-    departureId,
-    departureOrder,
     keepEmptyNeedsYou,
     now,
     pinnedRootIds,
@@ -166,17 +143,12 @@ export const useCompactThreadSections = ({
   ]);
   useLayoutEffect(() => {
     if (paused) return;
-    if (live)
-      warmSectionsByRoom.set(room, {
-        threadRootIds,
-        sectionOrder,
-        keepEmptyNeedsYou,
-        result: live,
-      });
+    if (result)
+      warmSectionsByRoom.set(room, { threadRootIds, sectionOrder, keepEmptyNeedsYou, result });
     else warmSectionsByRoom.delete(room);
-  }, [keepEmptyNeedsYou, live, paused, room, sectionOrder, threadRootIds]);
+  }, [keepEmptyNeedsYou, paused, result, room, sectionOrder, threadRootIds]);
 
-  useQuietClockDeadline(quietClock, running ? live?.nextQuietWakeTs : undefined);
+  useQuietClockDeadline(quietClock, running ? result?.nextQuietWakeTs : undefined);
 
-  return live && (beforeResolve ? { ...live, beforeResolve } : live);
+  return result;
 };

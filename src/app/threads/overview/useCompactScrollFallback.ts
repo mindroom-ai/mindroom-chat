@@ -140,9 +140,7 @@ export const useCompactScrollFallback = (
   viewRef: RefObject<HTMLElement | null>,
   sectionOfRow?: SectionOfRow,
   sectionRowKey?: SectionRowKey,
-  getRowId?: (row: Element) => string | undefined,
-  onAnchorScroll?: (view: HTMLElement, previousTop: number) => void,
-  enabled = true
+  getRowId?: (row: Element) => string | undefined
 ): void => {
   // The scroll listener needs the latest committed rows. This ref does not decide their order.
   const latestRowsRef = useRef(rows);
@@ -153,7 +151,7 @@ export const useCompactScrollFallback = (
   useLayoutEffect(() => {
     latestRowsRef.current = rows;
     const view = viewRef.current;
-    if (!view || !enabled) {
+    if (!view) {
       layoutRef.current = rowsInViewRef.current = undefined;
       return;
     }
@@ -175,10 +173,7 @@ export const useCompactScrollFallback = (
       const moved = anchor?.element
         ? anchor.element.getBoundingClientRect().top - paddingTop - anchor.top
         : 0;
-      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) {
-        view.scrollTop = before.scrollTop + moved;
-        onAnchorScroll?.(view, before.scrollTop);
-      }
+      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
     }
     layoutRef.current = layout;
     rowsInViewRef.current =
@@ -196,7 +191,7 @@ export const useCompactScrollFallback = (
   // The reader's own scrolling moves the rows; the next commit compares from there.
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || !enabled) return undefined;
+    if (!view) return undefined;
     const record = () => {
       const { scrollTop } = view;
       if (scrollTop <= 0) {
@@ -237,7 +232,7 @@ export const useCompactScrollFallback = (
     };
     view.addEventListener('scroll', record, { passive: true });
     return () => view.removeEventListener('scroll', record);
-  }, [enabled, getRowId, sectionRowKey, viewRef]);
+  }, [getRowId, sectionRowKey, viewRef]);
 };
 
 export const MOUSE_REST_HOLD_MS = 700;
@@ -271,7 +266,6 @@ export const usePointerPressOverCards = () => {
 
   return {
     pointerPressed,
-    pressRef: releaseRef,
     mouseHovering,
     onPointerEnter: holdHover,
     onPointerMove: holdHover,

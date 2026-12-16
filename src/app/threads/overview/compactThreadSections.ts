@@ -82,7 +82,6 @@ export type CompactThreadSection = { id: CompactThreadSectionId; rootIds: string
 type BuildCompactThreadSectionsInput = {
   threadRootIds: readonly string[];
   recordMap: ReadonlyMap<string, ThreadRecord>;
-  recordOverride?: ThreadRecord;
   entryOf: (rootId: string) => CrossRoomThreadIndexEntry | undefined;
   resolvedTsOf?: (rootId: string) => number | undefined;
   signalsOf: (
@@ -108,7 +107,6 @@ type Compare = (left: ThreadRecord, right: ThreadRecord) => number;
 export const buildCompactThreadSections = ({
   threadRootIds,
   recordMap,
-  recordOverride,
   entryOf,
   resolvedTsOf,
   signalsOf,
@@ -134,7 +132,7 @@ export const buildCompactThreadSections = ({
   let nextQuietWakeTs: number | undefined;
 
   threadRootIds.forEach((rootId) => {
-    const item = recordOverride?.threadRootId === rootId ? recordOverride : recordMap.get(rootId);
+    const item = recordMap.get(rootId);
     if (!item) return;
     const bucket = classifyThreadWorkflow(item.status, now);
     if (bucket !== 'needsYou') {

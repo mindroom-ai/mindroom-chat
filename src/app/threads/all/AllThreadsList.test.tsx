@@ -2,8 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
 import { createClient, EventType, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
-import { useRef, useState } from 'react';
-import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bindHomeserverReachability,
@@ -23,18 +22,12 @@ import {
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
-import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
-import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
-import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
-import { prepareResolveReturn, useResolveReturnVisit } from '../overview/resolveReturnVisit';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
 import {
   resetPendingThreadTagsForTests,
@@ -43,7 +36,7 @@ import {
 } from '../tags/threadTagPending';
 import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
 import type { AllThreadsListProps } from './AllThreadsList';
-import { AllThreadsListWithReturn, renderAllThreadsList } from './test-utils/renderAllThreadsList';
+import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
 
 const ROOM_A = '!eng:example.org';
 const ROOM_B = '!des:example.org';
@@ -154,155 +147,6 @@ describe('AllThreadsList', () => {
     tickFrames(12);
     expect(document.activeElement).toBe(restore ? card : document.body);
   });
-
-  it.each(['expanded', 'offscreen', 'folded', 'elsewhere'])(
-    'handles resolve return (%s)',
-    (destination) => {
-      const offscreen = destination === 'offscreen';
-      const expanded = destination === 'expanded' || offscreen;
-      const elsewhere = destination === 'elsewhere';
-      vi.useFakeTimers();
-      stubCompactLayout({ viewAttr: 'data-space-threads-list', clientHeight: 600 });
-      const { rects } = standInForListMotion();
-      const rect = rects.getMockImplementation()!;
-      rects.mockImplementation(function (this: HTMLElement) {
-        return this.closest('[data-motion-row]') || this.hasAttribute('data-scroll-anchor')
-          ? rect.call(this)
-          : new DOMRect(0, 0, 300, 600);
-      });
-      const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
-      const room = new Room(ROOM_A, mx, ME);
-      const roomsById = new Map([[ROOM_A, { room, name: 'Engineering', kind: 'room' as const }]]);
-      const next = makeEntry(ROOM_A, '$next', 'Next card', NOW - 1);
-      const working = [
-        next,
-        ...(offscreen
-          ? Array.from({ length: 8 }, (_, i) =>
-              makeEntry(ROOM_A, `$other-${i}`, 'Other working card', NOW - i - 2)
-            )
-          : []),
-      ];
-      const done = makeEntry(ROOM_A, '$done', 'Done card', NOW - 2, { isResolved: true });
-      const path = '/threads/';
-      function Overview() {
-        useHistoryStackRecorder(ME);
-        useResolveReturnVisit(ME);
-        const location = useLocation();
-        const navigate = useNavigate();
-        const scrollMemory = useRef<ScrollAnchorMemory>(new Map());
-        const [resolved, setResolved] = useState(false);
-        const [settled, setSettled] = useState(true);
-        const origin = makeEntry(ROOM_A, '$origin', 'Origin card', NOW, { isResolved: resolved });
-        if (location.search)
-          return (
-            <button
-              type="button"
-              onClick={() => {
-                prepareResolveReturn(location, room, '$origin', true, () => true)?.(true);
-                setResolved(true);
-                if (elsewhere) setSettled(false);
-                else requestOverviewCardReturn(mx, path, origin.key);
-                void navigate(-1);
-              }}
-            >
-              Resolve and return
-            </button>
-          );
-        const entries = elsewhere
-          ? resolved
-            ? [next]
-            : [origin, next]
-          : [origin, ...working, done];
-        const workingKeys = working.map(({ key }) => key);
-        return (
-          <>
-            {!settled && (
-              <button type="button" onClick={() => setSettled(true)}>
-                Finish loading
-              </button>
-            )}
-            <AllThreadsListWithReturn
-              entryKeys={entries.map(({ key }) => key)}
-              entryByKey={new Map(entries.map((entry) => [entry.key, entry]))}
-              beforeResolve={
-                resolved && !elsewhere
-                  ? {
-                      id: origin.key,
-                      itemIds: entries.map(({ key }) => key),
-                      sections: [
-                        { id: 'working', rootIds: [origin.key, ...workingKeys] },
-                        { id: 'done', rootIds: [done.key] },
-                      ],
-                    }
-                  : undefined
-              }
-              sections={
-                elsewhere
-                  ? undefined
-                  : [
-                      {
-                        id: 'working',
-                        rootIds: resolved ? workingKeys : [origin.key, ...workingKeys],
-                      },
-                      { id: 'done', rootIds: resolved ? [origin.key, done.key] : [done.key] },
-                    ]
-              }
-              expandDone={expanded}
-              foldedSections={['done']}
-              onToggleSectionFold={vi.fn()}
-              onReorderSections={vi.fn()}
-              roomsById={roomsById}
-              showRoomBadge={false}
-              snoozeNow={NOW}
-              metaVersion={1}
-              showLoading={false}
-              isSettled={settled}
-              scrollMemory={scrollMemory.current}
-              scrollMemoryKey="all-threads"
-              onOpenThread={() => {
-                void navigate(`${path}?threadId=$origin`, {
-                  state: withRoomThreadExitTargetState(undefined, {
-                    roomId: ROOM_A,
-                    threadId: '$origin',
-                    exitPath: path,
-                    overviewCard: origin.key,
-                    ...(elsewhere && { returnToOrigin: true }),
-                  }),
-                });
-              }}
-            />
-          </>
-        );
-      }
-      const { container } = render(
-        <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <MatrixClientProvider value={mx}>
-            <MemoryRouter initialEntries={[path]}>
-              <Overview />
-            </MemoryRouter>
-          </MatrixClientProvider>
-        </ScreenSizeProvider>
-      );
-      const card = () => screen.getByRole('button', { name: /^Open thread: Origin card/ });
-      fireEvent.click(card());
-      fireEvent.click(screen.getByRole('button', { name: 'Resolve and return' }));
-      const departure = () => container.querySelector('[data-resolve-return-departure]');
-      if (elsewhere) fireEvent.click(screen.getByRole('button', { name: 'Finish loading' }));
-      expect(departure() === null).toBe((expanded && !offscreen) || elsewhere);
-      tickFrames(12);
-      if (expanded && !offscreen) {
-        expect(departure()).toBeNull();
-        const doneRow = container.querySelector<HTMLElement>(
-          '[data-scroll-anchor="$done"] [data-motion-row]'
-        );
-        expect(doneRow?.style.translate).toBe('');
-        expect(document.activeElement).toBe(card());
-      } else {
-        expect(departure()?.hasAttribute('data-resolve-return-playing') ?? false).toBe(!elsewhere);
-        expect(document.activeElement).toBe(document.body);
-      }
-    }
-  );
 
   it('keeps warm Back placement when the checkpoint starts reporting the viewport', () => {
     vi.useFakeTimers();
@@ -1000,20 +844,17 @@ describe('AllThreadsList', () => {
     }
   );
 
-  it('glides time bands with an ordinary List membership change', () => {
-    standInForListMotion();
-    const first = makeEntry(ROOM_A, '$first', 'First thread', NOW + 1);
+  it('bands List only when timeBands is enabled and never reorders pinned cards', () => {
     const today = makeEntry(ROOM_B, '$today', 'Today thread', NOW);
     const pinnedWeek = makeEntry(ROOM_A, '$pinned', 'Pinned week thread', NOW - 2 * DAY_MS);
     const older = makeEntry(ROOM_B, '$older', 'Older thread', NOW - 8 * DAY_MS);
-    const { container, rerenderProps } = renderList([first, today, pinnedWeek, older], {
+    const { container, rerenderProps } = renderList([today, pinnedWeek, older], {
       pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pinned')],
       timeBands: true,
     });
 
     expect(bandAndCardOrder(container)).toEqual([
       'today',
-      '$first',
       '$today',
       'thisWeek',
       '$pinned',
@@ -1022,13 +863,7 @@ describe('AllThreadsList', () => {
     ]);
     expect(container.querySelector('[data-pinned-threads]')).toBeNull();
 
-    const survivors = [today.key, pinnedWeek.key, older.key];
-    rerenderProps({ entryKeys: survivors });
-    const week = container.querySelector<HTMLElement>('[data-time-band="thisWeek"]');
-    expect(week?.style.transition).toContain('translate');
-
     rerenderProps({
-      entryKeys: survivors,
       pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pinned')],
       timeBands: false,
     });
@@ -1059,10 +894,6 @@ describe('AllThreadsList', () => {
         ? ['$pin', 'today', '$today', 'thisWeek', '$week', 'older', '$older']
         : ['needsYou', '$pin', 'today', '$today', 'thisWeek', '$week', 'older', '$older'];
       expect(bandAndCardOrder(container)).toEqual(expected);
-      const motionRows = [...container.querySelectorAll('[data-motion-row]')];
-      expect(new Set(motionRows.map((row) => row.getAttribute('data-motion-row'))).size).toBe(
-        motionRows.length
-      );
 
       rerenderProps({
         columns,

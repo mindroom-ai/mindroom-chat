@@ -22,7 +22,7 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
 import { isLiveThreadBucket, isLiveThreadRoom } from '../page/liveThreadWorkflow';
-import { findCompactCard, navigationIn } from './compactCardKeys';
+import { findCompactCard } from './compactCardKeys';
 import { focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
 
 const ThreadActionsMenu = lazy(() =>
@@ -90,7 +90,6 @@ export type ThreadActionsMenuState = {
   rootId: string;
   anchor: RectCords;
   trigger?: HTMLElement;
-  focusIndex?: number;
   viewModel: CompactThreadCardViewModel;
   initialDialog?: 'snooze';
 };
@@ -136,11 +135,6 @@ export function useThreadActionsMenu({
     const trigger = selected.trigger?.isConnected
       ? selected.trigger
       : findCompactCard(list, cardKey);
-    // Resolve can remove the keyboard trigger while its menu still owns focus.
-    if (!trigger && selected.focusIndex !== undefined) {
-      const nav = navigationIn(list);
-      if (nav?.focus(nav.ids[Math.min(selected.focusIndex, nav.ids.length - 1)])) return;
-    }
     (trigger ?? list?.querySelector<HTMLElement>(listSelector))?.focus();
   };
   return { menu, openMenu, clearMenu, closeMenu };

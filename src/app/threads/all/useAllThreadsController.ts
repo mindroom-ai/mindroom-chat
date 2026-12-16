@@ -44,7 +44,6 @@ import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThr
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
-  type CrossRoomThreadIndexEntry,
 } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
   getThreadSignalChangeReader,
@@ -54,14 +53,12 @@ import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSe
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { useDebouncedThreadSearch } from '../../threads/overview/useDebouncedThreadSearch';
 import { useQuietClock, useQuietClockDeadline } from '../../threads/overview/useQuietClock';
-import { useArmedResolveReturn } from '../overview/resolveReturnVisit';
 import { useThreadTimeNow } from '../../threads/overview/useThreadTimeNow';
 import { useThreadSortFreezeController } from '../../threads/overview/threadSortFreezeController';
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
@@ -97,8 +94,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
-  const peeking = useIsAllThreadsPassive();
-  const armedReturn = useArmedResolveReturn(scopeKey, peeking);
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
@@ -118,7 +113,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     standalonesReady,
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
-    resolveReturn: armedReturn?.write?.stillResolved() ? armedReturn : undefined,
   });
   const { outsideNeedsYou: outsideThreads } = useLiveThreadWorkflow(needsYouOutside, {
     enabled: outsideView,
@@ -345,10 +339,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     invalidateCheckpoint?.();
   }, [invalidateCheckpoint]);
 
-  const beforeResolveKey =
-    armedReturn && roomsById.get(armedReturn.room.roomId)?.room === armedReturn.room
-      ? armedReturn.id
-      : undefined;
   const [highlightVersion, refreshHighlights] = useForceUpdate();
   const highlightSignal = sectionsEnabled && !paused ? highlightVersion : undefined;
   const { result, highlights } = useMemo(() => {
@@ -357,23 +347,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     void [filterSignalsVersion, waitingDeadline];
     const observation = highlightSignal !== undefined ? collectSectionHighlights() : undefined;
     const filterNow = Math.max(timeNow, Date.now());
-    const readSignals = (
-      entry: CrossRoomThreadIndexEntry,
-      forGrouping?: boolean,
-      beforeResolve?: boolean
-    ) => {
-      const room = roomsById.get(entry.roomId)?.room;
-      if (!room) return undefined;
-      const roots = checkpoint.roots?.get(entry.key);
-      return getThreadSignalsReader(mx).read(
-        room,
-        entry,
-        myUserId,
-        filterNow,
-        roots ?? (beforeResolve ? {} : undefined),
-        forGrouping ? observation?.read(room, entry.threadRootId) : undefined
-      );
-    };
     const result = measureDeepTracePhase('spaceThreads.filterSort', () =>
       filterAndSortMultiRoomThreads({
         entries: allEntries,
@@ -391,15 +364,24 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         pinnedKeys: sectionPinnedKeys,
         isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
           isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
-        beforeResolveKey,
-        signalsBeforeResolve: (entry, forGrouping) => readSignals(entry, forGrouping, true),
-        signalsOf: readSignals,
+        signalsOf: (entry, forGrouping) => {
+          const room = roomsById.get(entry.roomId)?.room;
+          return room
+            ? getThreadSignalsReader(mx).read(
+                room,
+                entry,
+                myUserId,
+                filterNow,
+                checkpoint.roots?.get(entry.key),
+                forGrouping ? observation?.read(room, entry.threadRootId) : undefined
+              )
+            : undefined;
+        },
       })
     );
     return { result, highlights: observation?.highlights };
   }, [
     allEntries,
-    beforeResolveKey,
     checkpoint.roots,
     allowedRoomIds,
     filterSignalsVersion,
@@ -444,14 +426,12 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     threadSortControlSignature: sortControlSignature,
     threadSortFreezeState: effectiveSortFreezeState,
   });
-  const frozenKeys =
-    effectiveSortFreezeState?.controlSignature === sortControlSignature
-      ? effectiveSortFreezeState.orderedRootIds
-      : undefined;
   const displayKeys = useMemo(
     () =>
-      frozenKeys ? applyFrozenThreadOrder(frozenKeys, result.orderedKeys) : result.orderedKeys,
-    [frozenKeys, result.orderedKeys]
+      effectiveSortFreezeState && effectiveSortFreezeState.controlSignature === sortControlSignature
+        ? applyFrozenThreadOrder(effectiveSortFreezeState.orderedRootIds, result.orderedKeys)
+        : result.orderedKeys,
+    [effectiveSortFreezeState, result.orderedKeys, sortControlSignature]
   );
   // A live-only view is not a completed restore, even if a card was opened from it.
   const { restored } = checkpoint;
@@ -565,12 +545,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     result,
     activeRoomIds,
     displayKeys,
-    beforeResolve: result.beforeResolve && {
-      ...result.beforeResolve,
-      itemIds: frozenKeys
-        ? applyFrozenThreadOrder(frozenKeys, result.beforeResolve.itemIds)
-        : result.beforeResolve.itemIds,
-    },
     matchedRoomIds,
     roomLatestActivityTs,
     compactSections,

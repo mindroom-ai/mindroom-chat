@@ -3,17 +3,12 @@ import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { useCallback, useMemo } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { EventTimeline, Room } from 'matrix-js-sdk';
 import { StateEvent } from '../matrix/types/room';
 import { useDirectUsers } from '../matrix/hooks/useDirectUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
-import {
-  conversationBehindPanelAtom,
-  conversationCoveredAtom,
-  conversationUnderThreadAtom,
-} from '../navigation/conversationCover';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { isRoomInClassicView } from '../navigation/useRoomViewMode';
 import { useHomeSelected } from '../routes/useHomeSelected';
@@ -47,7 +42,6 @@ import { getRecentRoomsAtom } from '../navigation/recentRooms';
 import { useMarkRoomsRead } from '../notifications/useMarkRoomsRead';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
 import { isThreadPinned } from '../event-store/threads/threadPinning';
-import { prepareResolveReturn } from '../threads/overview/resolveReturnVisit';
 import { useThreadResolution, useToggleThreadResolution } from '../threads/tags/useRoomThreadTags';
 import {
   type CommandPaletteQuickActionId,
@@ -135,10 +129,8 @@ export const useCommandPaletteSource = ({
     keepHomeDms: inHome,
   });
   const selectedRoomId = useSelectedRoom();
-  const location = useLocation();
-  const selectedThreadId = selectedRoomId
-    ? (new URLSearchParams(location.search).get('threadId') ?? undefined)
-    : undefined;
+  const [searchParams] = useSearchParams();
+  const selectedThreadId = selectedRoomId ? (searchParams.get('threadId') ?? undefined) : undefined;
   const selectedSpaceId = useSelectedSpace();
   const allRoomIds = useAtomValue(allRoomsAtom);
   const directRoomIds = useAtomValue(mDirectAtom);
@@ -300,20 +292,9 @@ export const useCommandPaletteSource = ({
     const inCurrentRoom = (action: (room: Room) => void) =>
       currentRoom ? () => action(currentRoom) : undefined;
     const markCurrentThread = (resolved: boolean) =>
-      canResolveThread
+      canResolveThread && currentThreadId
         ? () => {
-            void setResolved(currentThreadId, resolved, (stillResolved, clearsSnooze) => {
-              if (store.get(conversationBehindPanelAtom) || store.get(conversationCoveredAtom))
-                return undefined;
-              return prepareResolveReturn(
-                location,
-                currentRoom,
-                currentThreadId,
-                store.get(conversationUnderThreadAtom),
-                stillResolved,
-                clearsSnooze
-              );
-            });
+            void setResolved(currentThreadId, resolved);
           }
         : undefined;
     const copyRoomLink = (room: Room) => {
@@ -381,7 +362,6 @@ export const useCommandPaletteSource = ({
     currentThreadId,
     currentThreadResolved,
     client,
-    location,
     markRoomsRead,
     navigate,
     onLogout,

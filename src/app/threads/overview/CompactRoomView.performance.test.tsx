@@ -57,8 +57,7 @@ vi.mock('../ThreadActionsMenu', () => ({
   ThreadActionsMenu: () => null,
 }));
 
-vi.mock('./CompactRoomView.css', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./CompactRoomView.css')>()),
+vi.mock('./CompactRoomView.css', () => ({
   Host: 'Host',
   View: 'View',
   ViewColumns: 'ViewColumns',
@@ -156,7 +155,6 @@ const roots = new Map(
   ])
 );
 const makeProps = (): CompactRoomViewProps => ({
-  animateResolveDeparture: true,
   room: {
     roomId: '!room:server',
     getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
@@ -265,7 +263,7 @@ describe('CompactRoomView row rendering', () => {
       hostButtons.find((button) => button.props['data-compact-thread-pin'])!.props.onClick();
     });
 
-    expect(latestSetResolved).toHaveBeenCalledWith('$first', true, expect.any(Function));
+    expect(latestSetResolved).toHaveBeenCalledWith('$first', true);
     expect(latestSetPinned).toHaveBeenCalledWith('$first', true);
     expect(firstSetResolved).not.toHaveBeenCalled();
     expect(firstSetPinned).not.toHaveBeenCalled();

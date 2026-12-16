@@ -1,6 +1,6 @@
 import { useCompactHistoryAtEnd } from '../overview/useCompactHistoryAtEnd';
 import { useThreadListFind } from '../overview/useThreadListFind';
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
@@ -14,7 +14,7 @@ import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThr
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
-import { FilterBarSlot } from '../../ui/FilterBarSlot';
+import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { footerInset } from '../../ui/styles/RoomOverlay.css';
@@ -65,7 +65,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     result,
     activeRoomIds,
     displayKeys,
-    beforeResolve,
     matchedRoomIds,
     roomLatestActivityTs,
     compactSections,
@@ -141,6 +140,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     canPaginateBack: checkpoint.hasMore,
     paginateBack: checkpoint.loadMore,
   });
+  const [barHeight, setBarHeight] = useState<number>();
   const showOverview = !outsideView && (rooms.length > 0 || scopeActive);
   const find = useThreadListFind({
     containerRef: pageRef,
@@ -149,13 +149,17 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     flushSearch,
   });
   const columnsAvailable = useCompactColumnsAvailable(pageRef);
-  const columnsOffered = hasMindroomAgents && columnsAvailable === true;
-  const columns = sectionsEnabled && compactSections.columns ? (columnsAvailable ?? null) : false;
+  const columnsOffered = hasMindroomAgents && columnsAvailable;
+  const columnsEnabled = sectionsEnabled && columnsOffered && compactSections.columns;
   const { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted } =
     threadMembers;
   const { effectiveFilterState } = result;
   const { scope: scopeRules, resolved, sortBy, sortDirection, statusMode } = effectiveFilterState;
-  const layout: CompactThreadLayout = columns ? 'columns' : sectionsEnabled ? 'group' : 'list';
+  const layout: CompactThreadLayout = columnsEnabled
+    ? 'columns'
+    : sectionsEnabled
+      ? 'group'
+      : 'list';
   const labelOf = (id: ScopeRuleId) =>
     getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
   const roomsFacet =
@@ -185,9 +189,13 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         totalRoomCount={rooms.length}
       />
 
-      <div key={scopeKey} className={css.ThreadPage}>
+      <div
+        key={scopeKey}
+        className={css.ThreadPage}
+        style={showOverview && barHeight !== undefined ? overviewInsetStyle(barHeight) : undefined}
+      >
         {showOverview && (
-          <FilterBarSlot>
+          <FilterBarSlot onHeight={setBarHeight}>
             <RoomThreadOverview
               crossRoomDsl
               view="space"
@@ -283,14 +291,13 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           findListRef={find.listRef}
           freeText={effectiveFilterState.freeText}
           entryKeys={displayKeys}
-          beforeResolve={beforeResolve}
           entryByKey={result.entryByKey}
           sections={sectionsEnabled ? result.sections : undefined}
           emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
           needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
           foldedSections={compactSections.folded}
           sectionOrder={compactSections.order}
-          columns={columns}
+          columns={columnsEnabled}
           expandDone={resolved === 'include' && statusMode !== 'or'}
           timeBands={
             sortBy === 'lastReply' && sortDirection === 'desc' && !effectiveSortFreezeState

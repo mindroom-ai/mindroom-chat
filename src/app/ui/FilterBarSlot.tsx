@@ -8,29 +8,31 @@ export const overviewInsetStyle = (height: number | string) =>
   }) as CSSProperties;
 
 /**
- * Publishes the floating filter bar height before the following list measures its viewport.
+ * Holds the thread filter bar where it floats, under the header, and reports the height it takes
+ * there (margins included) whenever that changes.
  */
 export function FilterBarSlot({
   onHeight,
   children,
 }: {
-  onHeight?: (height: number) => void;
+  onHeight: (height: number) => void;
   children: ReactNode;
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const slot = slotRef.current;
     if (!slot) return undefined;
-    const area = slot.closest<HTMLElement>(`[${ROOM_AREA_ATTRIBUTE}]`) ?? slot.parentElement;
+    const area = slot.closest<HTMLElement>(`[${ROOM_AREA_ATTRIBUTE}]`);
     let lastHeight: number | undefined;
     const report = () => {
       const next = slot.offsetHeight;
       if (next === lastHeight) return;
       lastHeight = next;
-      // Rooms share the inset with the upload cap; All Threads shares it with its own dock.
+      // Share the visible height with the footer's upload cap, outside the timeline box.
+      // All Threads has no conversation area and still uses its own local inset.
       area?.style.setProperty(ROOM_OVERVIEW_HEIGHT, `${next}px`);
       // Only a slot with layout updates the timeline's local measurement or warm cache.
-      if (next > 0) onHeight?.(next);
+      if (next > 0) onHeight(next);
     };
     report();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(report);

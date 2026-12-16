@@ -87,7 +87,6 @@ const room = {
 } as unknown as Room;
 const list = (threadRootIds: string[], onThreadClick = vi.fn()) => (
   <CompactRoomView
-    animateResolveDeparture
     room={room}
     threadRootIds={threadRootIds}
     threadRecordMap={new Map()}
@@ -166,7 +165,7 @@ describe('a long press on a compact thread card', () => {
     expect(menuProps).not.toHaveBeenCalled();
     pointer('pointerup', 90);
     expect(fireEvent.touchEnd(track, { touches: [] })).toBe(true);
-    expect(setResolved).toHaveBeenCalledWith('$a', true, expect.any(Function));
+    expect(setResolved).toHaveBeenCalledWith('$a', true);
     expect(track.style.transform).toBe('');
     fireEvent.click(track.querySelector<HTMLButtonElement>('[data-thread-root-id]')!, {
       detail: 1,
@@ -270,5 +269,5 @@ it('keeps another card swipeable while the pressed card menu is open', async () 
   pointer('pointermove', 290);
   pointer('pointermove', 90);
   pointer('pointerup', 90);
-  expect(setResolved).toHaveBeenCalledWith('$b', true, expect.any(Function));
+  expect(setResolved).toHaveBeenCalledWith('$b', true);
 });

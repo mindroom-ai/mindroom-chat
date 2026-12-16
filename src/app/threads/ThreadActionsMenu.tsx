@@ -30,7 +30,7 @@ import { ThreadTagOptions } from './tags/ThreadTagPicker';
 import { AddTag } from './tags/ThreadTagPicker.css';
 import { ThreadTagPill } from './tags/ThreadTagPill';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
-import { useMutateThreadTags, type PrepareResolveWrite } from './tags/useMutateThreadTags';
+import { useMutateThreadTags } from './tags/useMutateThreadTags';
 import { useThreadTags } from './tags/useThreadTags';
 import {
   hasActiveRoomMindroomAgent,
@@ -78,7 +78,6 @@ import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
 
 export type ThreadActionsMenuProps = ThreadMoveActions & {
-  prepareResolve?: PrepareResolveWrite;
   room: Room;
   rootId: string;
   threadRecord?: ThreadRecord | undefined;
@@ -117,7 +116,6 @@ type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom
  * (tool calls, layout, hide details).
  */
 export function ThreadActionsMenu({
-  prepareResolve,
   room,
   rootId,
   threadRecord,
@@ -673,8 +671,7 @@ export function ThreadActionsMenu({
     onEditSummary: () => openDialog('editSummary'),
     onRegenerate: () => openDialog('regenerate'),
     onResolve: () => {
-      if (prepareResolve) void mutations.setResolved(rootId, !tags.isResolved, prepareResolve);
-      else void mutations.setResolved(rootId, !tags.isResolved);
+      void mutations.setResolved(rootId, !tags.isResolved);
     },
     onSnooze: () => {
       if (snoozed) void mutations.unsnooze(rootId);
