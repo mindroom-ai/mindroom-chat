@@ -770,11 +770,9 @@ test.describe.serial('Space Threads overview', () => {
     }
   });
 
-  test('keeps the phone destination caption while an attachment send locks the picker', async ({
-    browser,
-  }) => {
+  test('keeps the locked phone destination caption while sending', async ({ browser }) => {
     const { user } = workspace;
-    const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Paper Studio' });
+    const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Studio' });
     const roomId = await createPrivateRoom(HOMESERVER, user.accessToken, { name: 'Notes' });
     await addRoomToSpace(HOMESERVER, user.accessToken, spaceId, roomId);
     // Room mode leaves the editor visible during a send instead of opening the pending thread.
@@ -783,15 +781,9 @@ test.describe.serial('Space Threads overview', () => {
     });
 
     const { context, page } = await openInContext(browser, PHONE, 'dark-theme', user);
-    let releaseUpload!: () => void;
-    const uploadGate = new Promise<void>((resolve) => {
-      releaseUpload = resolve;
-    });
     try {
-      await page.route('**/_matrix/media/*/upload**', async (route) => {
-        await uploadGate;
-        await route.continue();
-      });
+      // Hold the media request until the context closes so the send stays cancellable.
+      await page.route('**/_matrix/media/*/upload**', () => undefined);
       await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
       const composer = page.locator('[data-space-composer]');
       const header = composer.locator('[data-composer-header]');
@@ -806,11 +798,13 @@ test.describe.serial('Space Threads overview', () => {
       await expect(header.getByText('Notes', { exact: true })).toBeVisible();
       await expect(caption).toBeVisible();
 
-      releaseUpload();
+      await composer
+        .locator('[data-pending-submission]')
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .tap();
       await expect(picker).toBeVisible();
       await expect(caption).toBeHidden();
     } finally {
-      releaseUpload();
       await context.close();
     }
   });
