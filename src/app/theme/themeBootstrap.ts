@@ -12,6 +12,7 @@ import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
 import { CUSTOM_THEME_ID } from '../preferences/themeNames';
+import { primaryColors } from './colors.css';
 
 const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
 
@@ -117,6 +118,10 @@ export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   setInlineVar('--font-mono', theme.fonts?.mono);
   setInlineVar('--app-primary-color', theme.themePalette?.primary);
   const frame = theme.workspace ?? theme;
+  setInlineVar(
+    '--app-frame-accent-color',
+    frame.themePalette?.primary ?? (frame.name === 'custom' ? undefined : primaryColors[frame.name])
+  );
   html.style.setProperty('--app-frame-bg-color', frame.pageColor);
   html.style.setProperty('--app-bg-color', theme.pageColor);
   html.style.backgroundColor = theme.pageColor;

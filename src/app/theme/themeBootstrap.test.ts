@@ -14,6 +14,7 @@ import { applyAppTheme, subscribeAppliedTheme } from './appliedTheme';
 import { BUILTIN_DARK_THEMES, inDarkTheme } from '../preferences/themeNames';
 import { SESSION_STORE_KEY } from '../matrix/session/sessions';
 import { applyThemeToDom, resolveInitialTheme } from './themeBootstrap';
+import { primaryColors } from './colors.css';
 
 const ACTIVE_SESSION_STORE = {
   version: 1,
@@ -521,6 +522,16 @@ describe('themeBootstrap', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('keeps a light frame accent for the gutters while reading uses dark accents', () => {
+    setCachedConfig({ defaultTheme: 'silver' });
+    setStoredSessionStore(ACTIVE_SESSION_STORE);
+    setMatchMedia(true);
+    expectInitialTheme('dark-theme', '/');
+    const { style } = document.documentElement;
+    expect(style.getPropertyValue('--app-frame-accent-color')).toBe(primaryColors.silver);
+    expect(style.getPropertyValue('--app-primary-color')).not.toBe(primaryColors.silver);
   });
 
   it('matches dark controls in the nearest theme, with Custom spared built-in colors', () => {
