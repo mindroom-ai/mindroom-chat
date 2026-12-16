@@ -10,12 +10,19 @@ import { useCompactBlocks } from './useCompactBlocks';
 
 type VirtualListOptions = Parameters<typeof useCompactBlocks>[0] & {
   keyScope?: string;
+  departingId?: string;
 };
 
-export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptions) {
+export function useVirtualCompactList({ keyScope, departingId, ...options }: VirtualListOptions) {
   const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
   const scope = keyScope ?? roomId;
-  const ids = useMemo(() => groups.flatMap(({ rootIds }) => rootIds), [groups]);
+  const ids = useMemo(
+    () =>
+      groups.flatMap(({ rootIds }) =>
+        departingId ? rootIds.filter((id) => id !== departingId) : rootIds
+      ),
+    [departingId, groups]
+  );
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
     id: string;

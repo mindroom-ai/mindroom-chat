@@ -155,125 +155,154 @@ describe('AllThreadsList', () => {
     expect(document.activeElement).toBe(restore ? card : document.body);
   });
 
-  it.each(['expanded', 'folded', 'elsewhere'])('handles resolve return (%s)', (destination) => {
-    const expanded = destination === 'expanded';
-    const elsewhere = destination === 'elsewhere';
-    vi.useFakeTimers();
-    stubCompactLayout({ viewAttr: 'data-space-threads-list', clientHeight: 600 });
-    const { rects } = standInForListMotion();
-    const rect = rects.getMockImplementation()!;
-    rects.mockImplementation(function (this: HTMLElement) {
-      return this.closest('[data-motion-row]') || this.hasAttribute('data-scroll-anchor')
-        ? rect.call(this)
-        : new DOMRect(0, 0, 300, 600);
-    });
-    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
-    const room = new Room(ROOM_A, mx, ME);
-    const roomsById = new Map([[ROOM_A, { room, name: 'Engineering', kind: 'room' as const }]]);
-    const next = makeEntry(ROOM_A, '$next', 'Next card', NOW - 1);
-    const done = makeEntry(ROOM_A, '$done', 'Done card', NOW - 2, { isResolved: true });
-    const path = '/threads/';
-    function Overview() {
-      useHistoryStackRecorder(ME);
-      useResolveReturnVisit(ME);
-      const location = useLocation();
-      const navigate = useNavigate();
-      const scrollMemory = useRef<ScrollAnchorMemory>(new Map());
-      const [resolved, setResolved] = useState(false);
-      const [settled, setSettled] = useState(true);
-      const origin = makeEntry(ROOM_A, '$origin', 'Origin card', NOW, { isResolved: resolved });
-      if (location.search)
-        return (
-          <button
-            type="button"
-            onClick={() => {
-              prepareResolveReturn(location, room, '$origin', true, () => true)?.(true);
-              setResolved(true);
-              if (elsewhere) setSettled(false);
-              else requestOverviewCardReturn(mx, path, origin.key);
-              void navigate(-1);
-            }}
-          >
-            Resolve and return
-          </button>
-        );
-      const entries = elsewhere ? (resolved ? [next] : [origin, next]) : [origin, next, done];
-      return (
-        <>
-          {!settled && (
-            <button type="button" onClick={() => setSettled(true)}>
-              Finish loading
+  it.each(['expanded', 'offscreen', 'folded', 'elsewhere'])(
+    'handles resolve return (%s)',
+    (destination) => {
+      const offscreen = destination === 'offscreen';
+      const expanded = destination === 'expanded' || offscreen;
+      const elsewhere = destination === 'elsewhere';
+      vi.useFakeTimers();
+      stubCompactLayout({ viewAttr: 'data-space-threads-list', clientHeight: 600 });
+      const { rects } = standInForListMotion();
+      const rect = rects.getMockImplementation()!;
+      rects.mockImplementation(function (this: HTMLElement) {
+        return this.closest('[data-motion-row]') || this.hasAttribute('data-scroll-anchor')
+          ? rect.call(this)
+          : new DOMRect(0, 0, 300, 600);
+      });
+      const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+      const room = new Room(ROOM_A, mx, ME);
+      const roomsById = new Map([[ROOM_A, { room, name: 'Engineering', kind: 'room' as const }]]);
+      const next = makeEntry(ROOM_A, '$next', 'Next card', NOW - 1);
+      const working = [
+        next,
+        ...(offscreen
+          ? Array.from({ length: 8 }, (_, i) =>
+              makeEntry(ROOM_A, `$other-${i}`, 'Other working card', NOW - i - 2)
+            )
+          : []),
+      ];
+      const done = makeEntry(ROOM_A, '$done', 'Done card', NOW - 2, { isResolved: true });
+      const path = '/threads/';
+      function Overview() {
+        useHistoryStackRecorder(ME);
+        useResolveReturnVisit(ME);
+        const location = useLocation();
+        const navigate = useNavigate();
+        const scrollMemory = useRef<ScrollAnchorMemory>(new Map());
+        const [resolved, setResolved] = useState(false);
+        const [settled, setSettled] = useState(true);
+        const origin = makeEntry(ROOM_A, '$origin', 'Origin card', NOW, { isResolved: resolved });
+        if (location.search)
+          return (
+            <button
+              type="button"
+              onClick={() => {
+                prepareResolveReturn(location, room, '$origin', true, () => true)?.(true);
+                setResolved(true);
+                if (elsewhere) setSettled(false);
+                else requestOverviewCardReturn(mx, path, origin.key);
+                void navigate(-1);
+              }}
+            >
+              Resolve and return
             </button>
-          )}
-          <AllThreadsListWithReturn
-            entryKeys={entries.map(({ key }) => key)}
-            entryByKey={new Map(entries.map((entry) => [entry.key, entry]))}
-            sections={
-              elsewhere
-                ? undefined
-                : [
-                    { id: 'working', rootIds: resolved ? [next.key] : [origin.key, next.key] },
-                    { id: 'done', rootIds: resolved ? [origin.key, done.key] : [done.key] },
-                  ]
-            }
-            expandDone={expanded}
-            foldedSections={['done']}
-            onToggleSectionFold={vi.fn()}
-            onReorderSections={vi.fn()}
-            roomsById={roomsById}
-            showRoomBadge={false}
-            snoozeNow={NOW}
-            metaVersion={1}
-            showLoading={false}
-            isSettled={settled}
-            scrollMemory={scrollMemory.current}
-            scrollMemoryKey="all-threads"
-            onOpenThread={() => {
-              void navigate(`${path}?threadId=$origin`, {
-                state: withRoomThreadExitTargetState(undefined, {
-                  roomId: ROOM_A,
-                  threadId: '$origin',
-                  exitPath: path,
-                  overviewCard: origin.key,
-                  ...(elsewhere && { returnToOrigin: true }),
-                }),
-              });
-            }}
-          />
-        </>
+          );
+        const entries = elsewhere
+          ? resolved
+            ? [next]
+            : [origin, next]
+          : [origin, ...working, done];
+        const workingKeys = working.map(({ key }) => key);
+        return (
+          <>
+            {!settled && (
+              <button type="button" onClick={() => setSettled(true)}>
+                Finish loading
+              </button>
+            )}
+            <AllThreadsListWithReturn
+              entryKeys={entries.map(({ key }) => key)}
+              entryByKey={new Map(entries.map((entry) => [entry.key, entry]))}
+              beforeResolve={
+                resolved && !elsewhere
+                  ? {
+                      id: origin.key,
+                      itemIds: entries.map(({ key }) => key),
+                      sections: [
+                        { id: 'working', rootIds: [origin.key, ...workingKeys] },
+                        { id: 'done', rootIds: [done.key] },
+                      ],
+                    }
+                  : undefined
+              }
+              sections={
+                elsewhere
+                  ? undefined
+                  : [
+                      {
+                        id: 'working',
+                        rootIds: resolved ? workingKeys : [origin.key, ...workingKeys],
+                      },
+                      { id: 'done', rootIds: resolved ? [origin.key, done.key] : [done.key] },
+                    ]
+              }
+              expandDone={expanded}
+              foldedSections={['done']}
+              onToggleSectionFold={vi.fn()}
+              onReorderSections={vi.fn()}
+              roomsById={roomsById}
+              showRoomBadge={false}
+              snoozeNow={NOW}
+              metaVersion={1}
+              showLoading={false}
+              isSettled={settled}
+              scrollMemory={scrollMemory.current}
+              scrollMemoryKey="all-threads"
+              onOpenThread={() => {
+                void navigate(`${path}?threadId=$origin`, {
+                  state: withRoomThreadExitTargetState(undefined, {
+                    roomId: ROOM_A,
+                    threadId: '$origin',
+                    exitPath: path,
+                    overviewCard: origin.key,
+                    ...(elsewhere && { returnToOrigin: true }),
+                  }),
+                });
+              }}
+            />
+          </>
+        );
+      }
+      const { container } = render(
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <MatrixClientProvider value={mx}>
+            <MemoryRouter initialEntries={[path]}>
+              <Overview />
+            </MemoryRouter>
+          </MatrixClientProvider>
+        </ScreenSizeProvider>
       );
+      const card = () => screen.getByRole('button', { name: /^Open thread: Origin card/ });
+      fireEvent.click(card());
+      fireEvent.click(screen.getByRole('button', { name: 'Resolve and return' }));
+      const departure = () => container.querySelector('[data-resolve-return-departure]');
+      if (elsewhere) fireEvent.click(screen.getByRole('button', { name: 'Finish loading' }));
+      expect(departure() === null).toBe((expanded && !offscreen) || elsewhere);
+      tickFrames(12);
+      if (expanded && !offscreen) {
+        expect(departure()).toBeNull();
+        const doneRow = container.querySelector<HTMLElement>(
+          '[data-scroll-anchor="$done"] [data-motion-row]'
+        );
+        expect(doneRow?.style.translate).toBe('');
+        expect(document.activeElement).toBe(card());
+      } else {
+        expect(departure()?.hasAttribute('data-resolve-return-playing') ?? false).toBe(!elsewhere);
+        expect(document.activeElement).toBe(document.body);
+      }
     }
-    const { container } = render(
-      <ScreenSizeProvider value={ScreenSize.Desktop}>
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter initialEntries={[path]}>
-            <Overview />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      </ScreenSizeProvider>
-    );
-    const card = () => screen.getByRole('button', { name: /^Open thread: Origin card/ });
-    fireEvent.click(card());
-    fireEvent.click(screen.getByRole('button', { name: 'Resolve and return' }));
-    const departure = () => container.querySelector('[data-resolve-return-departure]');
-    if (elsewhere) {
-      expect(departure()).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Finish loading' }));
-    }
-    expect(departure() === null).toBe(expanded);
-    tickFrames(12);
-    if (expanded) {
-      expect(departure()).toBeNull();
-      const doneRow = container.querySelector<HTMLElement>(
-        '[data-scroll-anchor="$done"] [data-motion-row]'
-      );
-      expect(doneRow?.style.translate).toBe('');
-      expect(document.activeElement).toBe(card());
-    } else {
-      expect(departure()?.hasAttribute('data-resolve-return-playing')).toBe(true);
-      expect(document.activeElement).toBe(document.body);
-    }
-  });
+  );
 
   it('keeps warm Back placement when the checkpoint starts reporting the viewport', () => {
     vi.useFakeTimers();

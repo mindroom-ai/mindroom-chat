@@ -65,6 +65,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     result,
     activeRoomIds,
     displayKeys,
+    beforeResolve,
     matchedRoomIds,
     roomLatestActivityTs,
     compactSections,
@@ -287,6 +288,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           findListRef={find.listRef}
           freeText={effectiveFilterState.freeText}
           entryKeys={displayKeys}
+          beforeResolve={beforeResolve}
           entryByKey={result.entryByKey}
           sections={sectionsEnabled ? result.sections : undefined}
           emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}

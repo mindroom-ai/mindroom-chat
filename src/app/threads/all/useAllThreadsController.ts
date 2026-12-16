@@ -44,6 +44,7 @@ import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThr
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
+  type CrossRoomThreadIndexEntry,
 } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
   getThreadSignalChangeReader,
@@ -53,6 +54,7 @@ import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSe
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { useDebouncedThreadSearch } from '../../threads/overview/useDebouncedThreadSearch';
 import { useQuietClock, useQuietClockDeadline } from '../../threads/overview/useQuietClock';
+import { useArmedResolveReturn } from '../overview/resolveReturnVisit';
 import { useThreadTimeNow } from '../../threads/overview/useThreadTimeNow';
 import { useThreadSortFreezeController } from '../../threads/overview/threadSortFreezeController';
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
@@ -339,6 +341,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     invalidateCheckpoint?.();
   }, [invalidateCheckpoint]);
 
+  const armedReturn = useArmedResolveReturn(scopeKey);
+  const beforeResolveKey =
+    armedReturn && roomsById.get(armedReturn.room.roomId)?.room === armedReturn.room
+      ? armedReturn.id
+      : undefined;
   const [highlightVersion, refreshHighlights] = useForceUpdate();
   const highlightSignal = sectionsEnabled && !paused ? highlightVersion : undefined;
   const { result, highlights } = useMemo(() => {
@@ -347,6 +354,23 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     void [filterSignalsVersion, waitingDeadline];
     const observation = highlightSignal !== undefined ? collectSectionHighlights() : undefined;
     const filterNow = Math.max(timeNow, Date.now());
+    const readSignals = (
+      entry: CrossRoomThreadIndexEntry,
+      forGrouping?: boolean,
+      beforeResolve?: boolean
+    ) => {
+      const room = roomsById.get(entry.roomId)?.room;
+      if (!room) return undefined;
+      const roots = checkpoint.roots?.get(entry.key);
+      return getThreadSignalsReader(mx).read(
+        room,
+        entry,
+        myUserId,
+        filterNow,
+        roots ?? (beforeResolve ? {} : undefined),
+        forGrouping ? observation?.read(room, entry.threadRootId) : undefined
+      );
+    };
     const result = measureDeepTracePhase('spaceThreads.filterSort', () =>
       filterAndSortMultiRoomThreads({
         entries: allEntries,
@@ -364,24 +388,15 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         pinnedKeys: sectionPinnedKeys,
         isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
           isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
-        signalsOf: (entry, forGrouping) => {
-          const room = roomsById.get(entry.roomId)?.room;
-          return room
-            ? getThreadSignalsReader(mx).read(
-                room,
-                entry,
-                myUserId,
-                filterNow,
-                checkpoint.roots?.get(entry.key),
-                forGrouping ? observation?.read(room, entry.threadRootId) : undefined
-              )
-            : undefined;
-        },
+        beforeResolveKey,
+        signalsBeforeResolve: (entry, forGrouping) => readSignals(entry, forGrouping, true),
+        signalsOf: readSignals,
       })
     );
     return { result, highlights: observation?.highlights };
   }, [
     allEntries,
+    beforeResolveKey,
     checkpoint.roots,
     allowedRoomIds,
     filterSignalsVersion,
@@ -545,6 +560,16 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     result,
     activeRoomIds,
     displayKeys,
+    beforeResolve: result.beforeResolve && {
+      ...result.beforeResolve,
+      itemIds:
+        effectiveSortFreezeState?.controlSignature === sortControlSignature
+          ? applyFrozenThreadOrder(
+              effectiveSortFreezeState.orderedRootIds,
+              result.beforeResolve.itemIds
+            )
+          : result.beforeResolve.itemIds,
+    },
     matchedRoomIds,
     roomLatestActivityTs,
     compactSections,

@@ -1,7 +1,7 @@
 import { LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, motionAllowed } from '../../ui/listMotion';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
-import { compactCardClipBounds, navigationIn } from './compactCardKeys';
+import { compactCardClipBounds } from './compactCardKeys';
 import * as css from './resolveReturn.css';
 
 const ROW = 'data-motion-row';
@@ -66,12 +66,7 @@ const measure = (nodes: HTMLElement[], viewport: DOMRect) =>
     : [];
 
 /** Capture geometry, not membership: the live layout remains the source of scroll and focus. */
-export const captureResolveDeparture = (
-  host: HTMLElement,
-  row: HTMLElement,
-  view: HTMLElement,
-  direct: boolean
-) => {
+export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, view: HTMLElement) => {
   const id = row.getAttribute(ROW);
   const origin = host.getBoundingClientRect();
   const source = row.getBoundingClientRect();
@@ -87,22 +82,24 @@ export const captureResolveDeparture = (
     );
   const rowsBefore = positions(ROW);
   const columnsBefore = positions(COLUMN);
-  const snapshot = row.cloneNode(true) as HTMLElement;
-  snapshot.removeAttribute(ROW);
-  snapshot.style.cssText = '';
-  snapshot.querySelector('[data-compact-card-swipe="action"]')?.remove();
-  snapshot
+  const copy = row.cloneNode(true) as HTMLElement;
+  copy.removeAttribute(ROW);
+  copy.removeAttribute(css.SOURCE);
+  copy.querySelector('[data-compact-card-resolved-badge]')?.remove();
+  copy.style.cssText = '';
+  copy.querySelector('[data-compact-card-swipe="action"]')?.remove();
+  copy
     .querySelector<HTMLElement>('[data-compact-card-swipe="track"]')
     ?.style.removeProperty('transform');
-  snapshot.querySelectorAll('[id], [data-thread-root-id]').forEach((node) => {
+  copy.querySelectorAll('[id], [data-thread-root-id]').forEach((node) => {
     node.removeAttribute('id');
     node.removeAttribute('data-thread-root-id');
   });
-  snapshot.setAttribute('inert', '');
-  snapshot.setAttribute('aria-hidden', 'true');
-  snapshot.setAttribute('data-resolve-return-departure', '');
-  snapshot.classList.add(css.Departure);
-  Object.assign(snapshot.style, {
+  copy.setAttribute('inert', '');
+  copy.setAttribute('aria-hidden', 'true');
+  copy.setAttribute('data-resolve-return-departure', '');
+  copy.classList.add(css.Departure);
+  Object.assign(copy.style, {
     position: 'absolute',
     margin: '0',
     pointerEvents: 'none',
@@ -118,16 +115,16 @@ export const captureResolveDeparture = (
   const leftCut = Math.max(0, clip.left - source.left);
   // The outer clip restores the source viewport; the fold animates the copy's inner content.
   if (topCut || rightCut || bottomCut || leftCut) {
-    snapshot.style.clipPath = `inset(${topCut}px ${rightCut}px ${bottomCut}px ${leftCut}px)`;
+    copy.style.clipPath = `inset(${topCut}px ${rightCut}px ${bottomCut}px ${leftCut}px)`;
     const blockOffset = (topCut - bottomCut) / 2;
     const endCut = getComputedStyle(row).direction === 'rtl' ? leftCut : rightCut;
     if (blockOffset)
-      snapshot.style.setProperty(css.CHECK_CENTER, `${source.height / 2 + blockOffset}px`);
+      copy.style.setProperty(css.CHECK_CENTER, `${source.height / 2 + blockOffset}px`);
     if (endCut || blockOffset)
-      snapshot.style.setProperty(css.CHECK_GUTTER, `${endCut + css.CHECK_GUTTER_PX}px`);
+      copy.style.setProperty(css.CHECK_GUTTER, `${endCut + css.CHECK_GUTTER_PX}px`);
   }
 
-  return (next: HTMLElement, stop: () => void, returningFocus: boolean, pendingWrite: boolean) => {
+  return (next: HTMLElement, stop: () => void, pendingWrite: boolean) => {
     const viewport = next.getBoundingClientRect();
     if (!viewport.width) return undefined;
     if (Math.abs(viewport.width - origin.width) > 2) return null;
@@ -190,32 +187,18 @@ export const captureResolveDeparture = (
       }
       return parts;
     };
-    const liveRow = (rows: HTMLElement[]) => rows.find((element) => element.getAttribute(ROW) === id);
+    const liveRow = (rows: HTMLElement[]) =>
+      rows.find((element) => element.getAttribute(ROW) === id);
     const stayed = (live: HTMLElement, bounds: DOMRect) => {
       const { left, top } = relativeRect(live, bounds);
       return Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5;
     };
     const rows = read(next, ROW);
     const live = liveRow(rows);
-    if (direct && live && stayed(live, viewport)) return null;
-    const roomView = next.querySelector<HTMLElement>('[data-compact-room-view]');
-    const yieldsToFocus = (live: HTMLElement | undefined) => {
-      if (!returningFocus) return false;
-      if (!roomView) return !!live; // All Threads and Space focus a mounted card without scrolling.
-      // Room Columns place the logical card before focusin, even outside the mounted window.
-      return (
-        !!board &&
-        id !== null &&
-        !(live ?? roomView).closest('[inert], [hidden], [aria-hidden="true"]') &&
-        navigationIn(roomView)?.ids.includes(id)
-      );
-    };
-    if (!direct && (next.contains(next.ownerDocument.activeElement) || yieldsToFocus(live)))
-      return null;
+    if (live && stayed(live, viewport)) return null;
     let parts = holdLayout(rows, viewport);
-    const copy = snapshot.cloneNode(true) as HTMLElement;
     next.prepend(copy);
-    // Remounts settle toolbar insets and fill the first virtual window before this frame.
+    // Let virtualizers fill the destination window after the membership change.
     const measureFrame = window.requestAnimationFrame(() => {
       // Keep transitions off through the layout read, including the global 0.01ms reduced reset.
       parts.forEach((part) => part.finish('none'));
@@ -223,7 +206,7 @@ export const captureResolveDeparture = (
       const rows = read(next, ROW);
       const live = liveRow(rows);
       // Read the real destination before holding columns at their source positions again.
-      if ((!direct && yieldsToFocus(live)) || (live && stayed(live, bounds))) return stop();
+      if (live && stayed(live, bounds)) return stop();
       parts.forEach((part) => part.finish());
       parts = holdLayout(rows, bounds);
     });

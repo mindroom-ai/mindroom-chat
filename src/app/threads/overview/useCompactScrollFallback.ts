@@ -141,7 +141,8 @@ export const useCompactScrollFallback = (
   sectionOfRow?: SectionOfRow,
   sectionRowKey?: SectionRowKey,
   getRowId?: (row: Element) => string | undefined,
-  onAnchorScroll?: (view: HTMLElement, previousTop: number) => void
+  onAnchorScroll?: (view: HTMLElement, previousTop: number) => void,
+  enabled = true
 ): void => {
   // The scroll listener needs the latest committed rows. This ref does not decide their order.
   const latestRowsRef = useRef(rows);
@@ -152,7 +153,7 @@ export const useCompactScrollFallback = (
   useLayoutEffect(() => {
     latestRowsRef.current = rows;
     const view = viewRef.current;
-    if (!view) {
+    if (!view || !enabled) {
       layoutRef.current = rowsInViewRef.current = undefined;
       return;
     }
@@ -195,7 +196,7 @@ export const useCompactScrollFallback = (
   // The reader's own scrolling moves the rows; the next commit compares from there.
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return undefined;
+    if (!view || !enabled) return undefined;
     const record = () => {
       const { scrollTop } = view;
       if (scrollTop <= 0) {
@@ -236,7 +237,7 @@ export const useCompactScrollFallback = (
     };
     view.addEventListener('scroll', record, { passive: true });
     return () => view.removeEventListener('scroll', record);
-  }, [getRowId, sectionRowKey, viewRef]);
+  }, [enabled, getRowId, sectionRowKey, viewRef]);
 };
 
 export const MOUSE_REST_HOLD_MS = 700;

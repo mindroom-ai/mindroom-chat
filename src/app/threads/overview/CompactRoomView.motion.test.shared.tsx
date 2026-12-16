@@ -66,15 +66,16 @@ vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: () => '' }));
 vi.mock('./useCompactThreadSections', () => ({
   useCompactThreadSections: ({ now }: { now?: number }) => {
     if (now === undefined) return undefined;
-    const working = state.resolved ? state.working.filter((id) => id !== '$a') : state.working;
-    const done = state.resolved ? ['$a', ...state.done] : state.done;
-    return {
-      sections: [
+    const sections = (resolved: boolean) => {
+      const working = resolved ? state.working.filter((id) => id !== '$a') : state.working;
+      const done = resolved ? ['$a', ...state.done] : state.done;
+      return [
         ...(working.length ? [{ id: 'working', rootIds: working }] : []),
         ...(state.lastInBucket ? [{ id: 'later', rootIds: ['$b'] }] : []),
         ...(done.length ? [{ id: 'done', rootIds: done }] : []),
-      ],
+      ];
     };
+    return { sections: sections(state.resolved), beforeResolve: { sections: sections(false) } };
   },
 }));
 vi.mock('react-i18next', () => ({
@@ -92,7 +93,10 @@ export const list = (
   onThreadClick: (id: string) => void = vi.fn(),
   layout: CompactThreadLayout = 'list',
   compactRoomScrollStateRef: { current: ScrollAnchorMemory } = { current: new Map() },
-  options?: Pick<CompactRoomViewProps, 'columnsMode' | 'filterScopeKey' | 'expandDone'>
+  options?: Pick<
+    CompactRoomViewProps,
+    'columnsMode' | 'filterScopeKey' | 'expandDone' | 'orderBeforeResolve'
+  >
 ) => (
   <CompactRoomView
     room={room}
@@ -179,7 +183,8 @@ export const stubResolveReturnLayout = (
     if (state.lastInBucket && this.hasAttribute('data-compact-column')) {
       const id = this.dataset.compactColumn;
       if (id === 'done') return new DOMRect(660, 0, 40, 600);
-      if (id === 'later' && state.resolved) return new DOMRect(0, 0, 650, 600);
+      if (id === 'later' && !this.parentElement?.querySelector('[data-compact-column="working"]'))
+        return new DOMRect(0, 0, 650, 600);
       return new DOMRect(id === 'working' ? 0 : 355, 0, 345, 600);
     }
     return this.matches(
@@ -187,21 +192,5 @@ export const stubResolveReturnLayout = (
     )
       ? new DOMRect(0, 0, state.lastInBucket || state.done.length ? 700 : 300, 600)
       : rect.call(this);
-  });
-};
-
-// The remounted All Threads toolbar applies its measured inset after the list's first layout read.
-export const stubBarInset = (
-  motion: ReturnType<typeof setupCompactMotion>,
-  host: HTMLElement,
-  measured: () => boolean
-) => {
-  const origin = host.querySelector('[data-compact-room-list]')!;
-  const rect = motion.rects.getMockImplementation()!;
-  motion.rects.mockImplementation(function (this: HTMLElement) {
-    const box = rect.call(this);
-    return this.matches('[data-motion-row]') && (measured() || origin.contains(this))
-      ? new DOMRect(box.x, box.y + 66, box.width, box.height)
-      : box;
   });
 };

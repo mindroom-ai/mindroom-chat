@@ -9,6 +9,7 @@ import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { PHONE_STAGE } from '../../navigation/phonePageSlide';
 import { trackpadSwipeClaimers } from '../../navigation/trackpadSwipeClaim';
+import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { getSpaceThreadsPath } from '../../routes/pathUtils';
 import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
 import { AllThreadsStage } from '../../shell/AllThreadsStage';
@@ -23,8 +24,12 @@ import {
 import { prepareResolveReturn, useResolveReturnVisit } from '../overview/resolveReturnVisit';
 import { MOUSE_REST_HOLD_MS } from '../overview/useCompactScrollFallback';
 import { deferred } from '../open/test-utils/deferred';
-import { resetPendingThreadTagsForTests, usePendingThreadTagsVersion } from '../tags/threadTagPending';
+import {
+  resetPendingThreadTagsForTests,
+  usePendingThreadTagsVersion,
+} from '../tags/threadTagPending';
 import { hasEffectiveResolvedTag, setThreadResolved } from '../tags/useMutateThreadTags';
+import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import type { AllThreadsListProps } from './AllThreadsList';
 import {
   ALL_THREADS_TEST_USER_ID as ME,
@@ -132,11 +137,23 @@ function setup(
       ),
       entryByKey: new Map(projected.map((entry) => [entry.key, entry])),
       entryKeys: (retain ? projected : open).map(({ key }) => key),
+      beforeResolve: phone
+        ? filterAndSortMultiRoomThreads({
+            entries: projected,
+            roomsById: new Map([[ROOM, { name: 'Room' }]]),
+            allowedRoomIds: new Set([ROOM]),
+            filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude' },
+            snoozeNow: NOW,
+            hasMindroomAgents: true,
+            beforeResolveKey: projected.find(({ threadRootId }) => threadRootId === '$b')?.key,
+          }).beforeResolve
+        : undefined,
       sections: grouped
         ? COMPACT_THREAD_SECTION_ORDER.flatMap((id) => {
             const members = projected
-              .filter(({ threadRootId, isResolved }) =>
-                id === (isResolved ? 'done' : (buckets?.[threadRootId] ?? 'working'))
+              .filter(
+                ({ threadRootId, isResolved }) =>
+                  id === (isResolved ? 'done' : (buckets?.[threadRootId] ?? 'working'))
               )
               .map(({ key }) => key);
             return members.length || (buckets && id === 'needsYou')
@@ -359,7 +376,8 @@ it('writes from the Compact quick action, but only acknowledges a successful dep
     .spyOn(page.mx, 'sendStateEvent')
     .mockReturnValueOnce(result.promise)
     .mockResolvedValue({ event_id: '$saved' });
-  const quick = (rootId: string) => page.row(rootId).querySelector('[data-compact-thread-resolve]')!;
+  const quick = (rootId: string) =>
+    page.row(rootId).querySelector('[data-compact-thread-resolve]')!;
   fireEvent.click(quick('$a'));
   expect(send).toHaveBeenCalledTimes(1);
   expect(page.departure()).not.toBeNull();
@@ -443,76 +461,73 @@ it.each([
   ['columns', 'touch'],
   ['columns', 'trackpad'],
   ['columns', 'parked tray'],
-] as const)(
-  'folds a %s card at rest after Resolve by %s',
-  async (layout, via) => {
-    const page = setup(layout);
-    const send = vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
-    const result = deferred<{ event_id: string }>();
-    const track = page.row('$a').querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
-    if (via === 'touch') {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      send.mockReturnValue(result.promise);
-      const pointer = (type: string, clientX: number) =>
-        fireEvent(
-          track,
-          Object.assign(new MouseEvent(type, { bubbles: true, clientX }), {
-            pointerId: 1,
-            pointerType: 'touch',
-            isPrimary: true,
+] as const)('folds a %s card at rest after Resolve by %s', async (layout, via) => {
+  const page = setup(layout);
+  const send = vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+  const result = deferred<{ event_id: string }>();
+  const track = page.row('$a').querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
+  if (via === 'touch') {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    send.mockReturnValue(result.promise);
+    const pointer = (type: string, clientX: number) =>
+      fireEvent(
+        track,
+        Object.assign(new MouseEvent(type, { bubbles: true, clientX }), {
+          pointerId: 1,
+          pointerType: 'touch',
+          isPrimary: true,
+        })
+      );
+    fireEvent.touchStart(track, { touches: [{ clientX: 400, clientY: 0, identifier: 1 }] });
+    pointer('pointerdown', 400);
+    pointer('pointermove', 370);
+    pointer('pointermove', 100);
+    await act(async () => pointer('pointerup', 100));
+  } else {
+    const path: Element[] = [];
+    for (let el: HTMLElement | null = track; el; el = el.parentElement) path.push(el);
+    act(() => {
+      const claim = [...trackpadSwipeClaimers]
+        .map((claimer) =>
+          claimer.claim({
+            path,
+            deltaX: via === 'trackpad' ? 300 : 90,
+            deltaY: 0,
+            rtl: false,
+            blockedByDom: false,
           })
-        );
-      fireEvent.touchStart(track, { touches: [{ clientX: 400, clientY: 0, identifier: 1 }] });
-      pointer('pointerdown', 400);
-      pointer('pointermove', 370);
-      pointer('pointermove', 100);
-      await act(async () => pointer('pointerup', 100));
-    } else {
-      const path: Element[] = [];
-      for (let el: HTMLElement | null = track; el; el = el.parentElement) path.push(el);
-      act(() => {
-        const claim = [...trackpadSwipeClaimers]
-          .map((claimer) =>
-            claimer.claim({
-              path,
-              deltaX: via === 'trackpad' ? 300 : 90,
-              deltaY: 0,
-              rtl: false,
-              blockedByDom: false,
-            })
-          )
-          .find(Boolean);
-        expect(claim).toBeDefined();
-        claim!.end();
-      });
-      if (via === 'parked tray') {
-        const button = page.row('$a').querySelector(
-          '[data-parked] [data-compact-card-swipe-action="resolve"]'
-        )!;
-        await act(async () => fireEvent.click(button));
-      }
+        )
+        .find(Boolean);
+      expect(claim).toBeDefined();
+      claim!.end();
+    });
+    if (via === 'parked tray') {
+      const button = page
+        .row('$a')
+        .querySelector('[data-parked] [data-compact-card-swipe-action="resolve"]')!;
+      await act(async () => fireEvent.click(button));
     }
-    expect(send).toHaveBeenCalledTimes(1);
-    page.project();
-    if (via === 'touch') {
-      // The optimistic projection must hold the departing slot even before the release timer.
-      expect(page.container.querySelector('[data-order-held]')).not.toBeNull();
-      expect(page.departure()?.textContent).toContain('$a');
-      if (layout === 'compact') {
-        const neighbor = page.row('$b').querySelector<HTMLElement>('[data-motion-row]');
-        expect(neighbor?.style.translate).toBe('0px 100px');
-      }
-      await act(() => vi.advanceTimersByTimeAsync(0));
-      vi.useRealTimers();
-      await act(async () => result.resolve({ event_id: '$saved' }));
-    }
-    await waitFor(() => expect(page.playing()?.textContent).toContain('$a'));
-    expect(page.playing()?.querySelector('[data-compact-card-swipe="action"]')).toBeNull();
-    expect(
-      page.playing()?.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')?.style.transform
-    ).toBe('');
-    if (layout === 'columns')
-      expect(page.card('$a').closest('[data-compact-column="done"]')).not.toBeNull();
-    expect(page.onOpenThread).not.toHaveBeenCalled();
   }
-);
+  expect(send).toHaveBeenCalledTimes(1);
+  page.project();
+  if (via === 'touch') {
+    // The optimistic projection must hold the departing slot even before the release timer.
+    expect(page.container.querySelector('[data-order-held]')).not.toBeNull();
+    expect(page.departure()?.textContent).toContain('$a');
+    if (layout === 'compact') {
+      const neighbor = page.row('$b').querySelector<HTMLElement>('[data-motion-row]');
+      expect(neighbor?.style.translate).toBe('0px 100px');
+    }
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    vi.useRealTimers();
+    await act(async () => result.resolve({ event_id: '$saved' }));
+  }
+  await waitFor(() => expect(page.playing()?.textContent).toContain('$a'));
+  expect(page.playing()?.querySelector('[data-compact-card-swipe="action"]')).toBeNull();
+  expect(
+    page.playing()?.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')?.style.transform
+  ).toBe('');
+  if (layout === 'columns')
+    expect(page.card('$a').closest('[data-compact-column="done"]')).not.toBeNull();
+  expect(page.onOpenThread).not.toHaveBeenCalled();
+});

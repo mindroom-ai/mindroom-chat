@@ -59,6 +59,7 @@ function AnchoredList({
   memoryKey,
   layout,
   ready,
+  restoreOffset,
   passive,
   progress,
   onViewport,
@@ -68,6 +69,7 @@ function AnchoredList({
   memoryKey: string;
   layout: { scrollRef: { current: HTMLElement }; contentRef: { current: HTMLElement } };
   ready: boolean;
+  restoreOffset?: boolean;
   passive?: boolean;
   progress?: { placed: boolean; left: boolean };
   onViewport?: ReportScrollViewport;
@@ -79,6 +81,7 @@ function AnchoredList({
     scrollRef: layout.scrollRef,
     contentRef: layout.contentRef,
     ready,
+    restoreOffset,
     passive,
     progress,
     onViewport,
@@ -123,10 +126,22 @@ describe('useScrollAnchorMemory', () => {
     contentRef: { current: layout.content },
   });
 
-  const mount = (memory: ScrollAnchorMemory, layout: Layout, ready = true, memoryKey = 'list') => {
+  const mount = (
+    memory: ScrollAnchorMemory,
+    layout: Layout,
+    ready = true,
+    memoryKey = 'list',
+    restoreOffset?: boolean
+  ) => {
     const refs = refsOf(layout);
     const render = (nextReady: boolean) =>
-      React.createElement(AnchoredList, { memory, memoryKey, layout: refs, ready: nextReady });
+      React.createElement(AnchoredList, {
+        memory,
+        memoryKey,
+        layout: refs,
+        ready: nextReady,
+        restoreOffset,
+      });
     act(() => {
       renderer = create(render(ready));
     });
@@ -182,6 +197,20 @@ describe('useScrollAnchorMemory', () => {
     expect(layout.offsetOf('row-10')).toBe(before.get('row-10'));
     expect(layout.offsetOf('row-11')).toBe(before.get('row-11'));
     expect(layout.offsetOf('row-12')).toBe(before.get('row-12'));
+  });
+
+  it('restores a requested pixel offset after late layout, subject to the browser clamp', () => {
+    const memory: ScrollAnchorMemory = new Map();
+    const keys = rowKeys(20);
+    leaveAt(memory, keys, 300);
+
+    const layout = createLayout(keys.slice(4, 14));
+    const { setReady } = mount(memory, layout, false, 'list', true);
+    setReady(true);
+    expect(layout.view.scrollTop).toBe(200);
+    layout.setRows(keys);
+    resize();
+    expect(layout.view.scrollTop).toBe(200);
   });
 
   it('does not follow the opened row when it was the first row in view', () => {

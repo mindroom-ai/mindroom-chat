@@ -1,4 +1,12 @@
-import { useCallback, useContext, useLayoutEffect, useReducer, useRef, type RefObject } from 'react';
+import {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  type RefObject,
+} from 'react';
+import { flushSync } from 'react-dom';
 import type { Room } from 'matrix-js-sdk';
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import { overviewCardReturnAt } from '../../routes/historyStack';
@@ -8,14 +16,22 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { LONGEST_PLAY_MS } from '../../ui/listMotion';
 import type { PrepareResolveWrite } from '../tags/useMutateThreadTags';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
-import { compactViewOf, findCompactCard, isVisibleCompactCard } from './compactCardKeys';
+import {
+  compactViewOf,
+  findCompactCard,
+  isCompactCardInViewport,
+  isVisibleCompactCard,
+} from './compactCardKeys';
 import { captureResolveDeparture } from './resolveReturnGeometry';
+import type { CompactThreadSection } from './compactThreadSections';
+import { SOURCE } from './resolveReturn.css';
 import {
   isResolveReturnOrigin,
   observeResolveWrite,
   rememberResolveReturn,
   resolveReturnFrame,
   threadForResolveReturn,
+  useArmedResolveReturn,
   type ReturnFrame,
 } from './resolveReturnVisit';
 
@@ -23,13 +39,14 @@ const matchesClampedOffset = (before: number, after: number, range: number) => {
   const limit = Math.max(0, range);
   // Extents round to CSS pixels; offsets can be fractional, or negative on an RTL board.
   return (
-    before === after || (Math.abs(before) > limit && Math.abs(after - Math.sign(before) * limit) < 1)
+    before === after ||
+    (Math.abs(before) > limit && Math.abs(after - Math.sign(before) * limit) < 1)
   );
 };
 
 // Child layout effects have restored these positions. Direct resolves can still shrink the scroll
 // range after we start watching, so accept the browser's clamp, not movement within that range.
-const watchScrollMovement = (host: HTMLElement, stop: () => void, allowClamp: boolean) => {
+const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
   const viewports = host.querySelectorAll<HTMLElement>(
     '[data-compact-room-view], [data-space-threads-list], [data-compact-columns-board], [data-compact-column-body]'
   );
@@ -43,7 +60,6 @@ const watchScrollMovement = (host: HTMLElement, stop: () => void, allowClamp: bo
     const { scrollLeft: left, scrollTop: top } = target;
     if (left === offset.left && top === offset.top) return;
     if (
-      allowClamp &&
       matchesClampedOffset(offset.left, left, target.scrollWidth - target.clientWidth) &&
       matchesClampedOffset(offset.top, top, target.scrollHeight - target.clientHeight)
     ) {
@@ -66,17 +82,32 @@ export type PrepareCardResolve = (
   stillResolved: () => boolean
 ) => ReturnType<PrepareResolveWrite>;
 
-type DirectFrame = ReturnFrame & { press: (() => void) | undefined };
+type Captured = ReturnType<typeof captureResolveDeparture>;
+type DirectFrame = ReturnFrame & {
+  layout: string;
+  show: Captured;
+  press: (() => void) | undefined;
+};
+
+export type ResolveDepartureLayout = {
+  id: string;
+  itemIds: readonly string[];
+  sections?: readonly CompactThreadSection[];
+  needsYouActivityTs?: ReadonlyMap<string, number>;
+};
 
 export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
   enabled: boolean,
-  scope: string | undefined,
+  scope: string,
+  layout: string | undefined,
   passive: boolean,
   pressRef: RefObject<(() => void) | undefined>,
   getRoom: (roomId: string) => Room | undefined,
   // Undefined until the list has projected the resolve; false if the card stays.
-  projectedDeparture: (id: string) => boolean | undefined
+  projectedDeparture: (id: string) => boolean | undefined,
+  beforeResolve: ResolveDepartureLayout | undefined,
+  yieldToFocus: (frame: ReturnFrame, keyboardBack: boolean) => boolean
 ) {
   const route = useContext(UNSAFE_LocationContext);
   const paused = usePanePaused() || passive;
@@ -92,48 +123,151 @@ export function useResolveReturn(
   );
   // The pending-tag store can commit at a higher priority than a trackpad callback's update.
   const directRef = useRef<DirectFrame>(undefined);
-  const [, refreshDirect] = useReducer((revision: number) => revision + 1, 0);
+  const [, render] = useReducer((revision: number) => revision + 1, 0);
   const forgetDirect = useCallback((frame: ReturnFrame) => {
     if (directRef.current !== frame) return;
     directRef.current = undefined;
-    refreshDirect();
+    render();
   }, []);
   const direct = directRef.current;
-  const candidate = direct ?? resolveReturnFrame();
-  const ownsMotion =
-    enabled &&
-    !!route &&
-    !!candidate?.write &&
-    (scope === undefined || candidate.scope === scope) &&
-    (isResolveReturnOrigin(candidate, route.location, route.navigationType) ||
-      (paused && !!threadForResolveReturn(candidate, route.location)));
+  const armed = useArmedResolveReturn(enabled ? scope : undefined);
+  const arrivedBack =
+    !!armed && !!route && isResolveReturnOrigin(armed, route.location, route.navigationType);
+  const back =
+    armed && (arrivedBack || paused) && getRoom(armed.room.roomId) === armed.room
+      ? armed
+      : undefined;
+  const preparedRef = useRef<{ frame: ReturnFrame; peek: boolean; show?: Captured }>(undefined);
+  const prepared =
+    preparedRef.current?.frame === back && preparedRef.current?.peek === paused
+      ? preparedRef.current
+      : undefined;
+  const keyboardBack = Boolean(
+    arrivedBack &&
+    back &&
+    route &&
+    overviewCardReturnAt(back.room.client, route.location)?.id === back.id
+  );
+  const backDeparture = back && projectedDeparture(back.id);
+  const stage =
+    !direct &&
+    layout !== undefined &&
+    backDeparture &&
+    back &&
+    !back.clearsSnooze &&
+    !prepared &&
+    beforeResolve?.id === back.id &&
+    back.write?.stillResolved() &&
+    !yieldToFocus(back, keyboardBack)
+      ? beforeResolve
+      : undefined;
 
   useLayoutEffect(() => {
-    const frame = direct ?? resolveReturnFrame();
-    if (!enabled || !frame?.write || !route) return undefined;
+    if (!armed || !route) return undefined;
+    const forget = () => {
+      if (resolveReturnFrame() === armed) rememberResolveReturn(undefined);
+    };
+    if (!paused && !arrivedBack && !threadForResolveReturn(armed, route.location)?.returnToOrigin) {
+      // Show beside exposed the real list without returning to its route.
+      forget();
+      return undefined;
+    }
+    if (!back || layout === undefined || backDeparture === undefined) return undefined;
+    if (prepared) {
+      if (!paused && !prepared.show) {
+        forget();
+        preparedRef.current = undefined;
+      }
+      return undefined;
+    }
+    const list = host.current;
+    if (!list?.getBoundingClientRect().width) return undefined;
+    const settle = (show?: Captured) => {
+      preparedRef.current = { frame: back, peek: paused, show };
+      render();
+    };
+    const source = () =>
+      [...list.querySelectorAll<HTMLElement>('[data-motion-row]')].find(
+        (row) => row.dataset.motionRow === stage?.id
+      );
+    const read = (row: HTMLElement | undefined) => {
+      const view = compactViewOf(row);
+      return row &&
+        view &&
+        !view.hasAttribute('data-resolve-restore-pending') &&
+        isCompactCardInViewport(row, view)
+        ? { row, view }
+        : undefined;
+    };
+    const capture = ({ row, view }: NonNullable<ReturnType<typeof read>>) => {
+      row.setAttribute(SOURCE, '');
+      const show = captureResolveDeparture(list, row, view);
+      row.removeAttribute(SOURCE);
+      return show;
+    };
+    if (stage && document.visibilityState !== 'hidden' && !list.contains(document.activeElement)) {
+      const row = source();
+      const visible = read(row);
+      if (visible) {
+        if (paused) {
+          // The phone underlay is this live presentation, not a copy of the opening card.
+          row?.setAttribute(SOURCE, '');
+          return () => row?.removeAttribute(SOURCE);
+        }
+        settle(capture(visible));
+        return undefined;
+      }
+      if (!row && list.querySelector('[data-compact-columns-board]')) {
+        // The column virtualizers mount their window after the first layout effect.
+        let marked: HTMLElement | undefined;
+        const raf = requestAnimationFrame(() => {
+          const visible =
+            resolveReturnFrame() === back && back.write?.stillResolved() && read(source());
+          if (paused && visible) {
+            marked = visible.row;
+            marked.setAttribute(SOURCE, '');
+          } else {
+            flushSync(() =>
+              settle(
+                visible && !list.contains(document.activeElement) ? capture(visible) : undefined
+              )
+            );
+          }
+        });
+        return () => {
+          cancelAnimationFrame(raf);
+          marked?.removeAttribute(SOURCE);
+        };
+      }
+    }
+    settle();
+    return undefined;
+  });
+
+  useLayoutEffect(() => {
+    const frame = direct ?? back;
+    const show = direct?.show ?? prepared?.show;
+    if (!frame?.write || !show || !route) return undefined;
     const forget = () => {
       if (direct) forgetDirect(direct);
-      else if (resolveReturnFrame() === frame) rememberResolveReturn(undefined);
+      else if (resolveReturnFrame() === frame) {
+        rememberResolveReturn(undefined);
+        render();
+      }
     };
     const { write } = frame;
     const { location, navigationType } = route;
-    const arrived = isResolveReturnOrigin(frame, location, navigationType);
-    if (direct && (!arrived || paused || frame.scope !== scope)) {
+    if (
+      !enabled ||
+      !isResolveReturnOrigin(frame, location, navigationType) ||
+      paused ||
+      frame.scope !== scope ||
+      (direct && direct.layout !== layout)
+    ) {
       forget();
       return undefined;
     }
-    if (scope === undefined) return undefined;
-    const thread = !frame.arrivalKey && threadForResolveReturn(frame, location);
-    // Show beside exposed the real list without returning to its route. A changed layout or
-    // filter on arrival likewise cannot use the old geometry, even if changed back later.
-    if ((thread && !thread.returnToOrigin && !paused) || (arrived && frame.scope !== scope)) {
-      forget();
-      return undefined;
-    }
-    if (frame.scope !== scope || (!arrived && !(paused && thread))) return undefined;
-    const returningFocus =
-      arrived && !paused && overviewCardReturnAt(frame.room.client, location)?.id === frame.id;
-    let presentation: ReturnType<typeof frame.show>;
+    let presentation: ReturnType<Captured>;
     let played = false;
     const stop = () => {
       dispose();
@@ -151,27 +285,37 @@ export function useResolveReturn(
       }
       const list = host.current;
       const press = pressRef.current;
-      const pressed = arrived && !paused && !!press && press !== direct?.press;
+      const pressed = !!press && press !== direct?.press;
       if (presentation?.holdPress(pressed) || played || !list) return;
       // Wait for a later press, not the touch or click that requested this fold.
       if (direct && !presentation && pressed) return;
       const left = latest.current(frame.id);
       if (left === false) return stop();
       if (left === undefined) return;
-      const pendingWrite = arrived && !paused && !write.written;
+      const pendingWrite = !write.written;
       if (!presentation) {
-        presentation = frame.show(list, stop, returningFocus, pendingWrite);
-        if (presentation === null && arrived && !paused) return stop();
+        if (!direct) {
+          if (list.contains(document.activeElement)) return stop();
+          // Cross-room focus only takes a visible card. Test the real destination, not the
+          // logical membership or the staged row in its outgoing section.
+          if (overviewCardReturnAt(frame.room.client, location)?.id === frame.id) {
+            const card = findCompactCard(list, frame.id);
+            const view = compactViewOf(card);
+            if (view?.hasAttribute('data-space-threads-list') && isVisibleCompactCard(card, view))
+              return stop();
+          }
+        }
+        presentation = show(list, stop, pendingWrite);
+        if (presentation === null) return stop();
         if (presentation?.holdPress(pressed)) return;
       }
-      if (presentation && arrived && !paused && write.written) {
+      if (presentation && write.written) {
         played = true;
-        if (!direct) forget();
         presentation.play();
       }
     };
-    const view = arrived && !paused ? host.current : null;
-    const scrollWatch = view && watchScrollMovement(view, stop, !!direct);
+    const view = host.current;
+    const scrollWatch = view && watchScrollMovement(view, stop);
     const active = {
       refresh,
       acceptAnchorScroll: (view: HTMLElement, previousTop: number) => {
@@ -202,34 +346,43 @@ export function useResolveReturn(
       scrollWatch?.dispose();
       presentation?.finish();
     };
-    // Activity disconnects layout effects but retains refs. Only the Back frame can survive it.
-    return direct ? stop : dispose;
-  }, [direct, enabled, forgetDirect, host, latest, paused, pressRef, route, scope]);
+    return () => {
+      if (direct) stop();
+      else {
+        dispose();
+        if (preparedRef.current?.frame === frame) preparedRef.current = undefined;
+      }
+    };
+  }, [
+    back,
+    direct,
+    enabled,
+    forgetDirect,
+    host,
+    latest,
+    layout,
+    paused,
+    prepared?.show,
+    pressRef,
+    route,
+    scope,
+  ]);
 
   // React commits the optimistic membership change before we need to paint the held frame.
   useLayoutEffect(() => activeRef.current?.refresh());
 
-  const capture = (card: HTMLElement | undefined, direct = false) => {
+  const identify = (card: HTMLElement | undefined) => {
     const root = card?.dataset.threadRootId;
     const roomId = card?.closest<HTMLElement>('[data-room-id][data-scroll-anchor]')?.dataset.roomId;
     const room = roomId && getRoom(roomId);
-    const list = host.current;
-    const view = compactViewOf(card);
-    const row = card?.closest<HTMLElement>('[data-motion-row]');
-    const id = row?.dataset.motionRow;
+    const id = card?.closest<HTMLElement>('[data-motion-row]')?.dataset.motionRow;
     if (
       !route ||
-      scope === undefined ||
       paused ||
-      document.visibilityState === 'hidden' ||
       !root ||
       !room ||
-      !row ||
       !id ||
-      !list ||
-      !view ||
-      card?.querySelector('[data-compact-card-resolved-badge]') ||
-      !isVisibleCompactCard(card, view, direct ? row : undefined)
+      card.querySelector('[data-compact-card-resolved-badge]')
     )
       return;
     return {
@@ -239,35 +392,55 @@ export function useResolveReturn(
       room,
       root,
       id,
-      show: captureResolveDeparture(list, row, view, direct),
     } satisfies ReturnFrame;
   };
-  const captureRef = useLatestRef(capture);
+  const captureRef = useLatestRef((card: HTMLElement | undefined) => {
+    const identity = identify(card);
+    const list = host.current;
+    const view = compactViewOf(card);
+    const row = card?.closest<HTMLElement>('[data-motion-row]');
+    if (
+      !identity ||
+      !list ||
+      !view ||
+      !row ||
+      layout === undefined ||
+      document.visibilityState === 'hidden' ||
+      !isVisibleCompactCard(card, view, row)
+    )
+      return;
+    return { ...identity, layout, show: captureResolveDeparture(list, row, view) };
+  });
   const prepare = useCallback<PrepareCardResolve>(
     (card, stillResolved) => {
       const captured = captureRef.current(
-        typeof card === 'string' ? findCompactCard(host.current, card) : card,
-        true
+        typeof card === 'string' ? findCompactCard(host.current, card) : card
       );
       if (!captured) return undefined;
-      const frame: DirectFrame = { ...captured, arrivalKey: captured.openingKey, press: pressRef.current };
+      const frame: DirectFrame = {
+        ...captured,
+        arrivalKey: captured.openingKey,
+        press: pressRef.current,
+      };
       rememberResolveReturn(undefined);
       directRef.current = frame;
-      refreshDirect();
+      render();
       return observeResolveWrite(frame, stillResolved, () => forgetDirect(frame));
     },
     [captureRef, forgetDirect, host, pressRef]
   );
   const remember = (card?: HTMLElement) => {
-    const frame = capture(card);
+    const frame = identify(card);
     if (frame) rememberResolveReturn(frame);
   };
   return {
-    ownsMotion,
+    ownsMotion: enabled && !!(direct || back),
     remember: enabled ? remember : undefined,
     prepare: enabled ? prepare : undefined,
-    directId: ownsMotion ? direct?.id : undefined,
+    directId: enabled ? direct?.id : undefined,
     originPressed: !!direct?.press && direct.press === pressRef.current,
     acceptAnchorScroll,
+    restoreOffset: !!back,
+    stage,
   };
 }

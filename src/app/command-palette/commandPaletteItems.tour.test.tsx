@@ -126,7 +126,6 @@ it.each(['full', 'overview', 'beside', 'covered'] as const)(
       root: '$root',
       id: '$root',
       scope: 'threads',
-      show: vi.fn(),
     });
     try {
       const { store, actions } = renderSource(i18next, undefined, {

@@ -1,9 +1,14 @@
-import { useLayoutEffect } from 'react';
+import { useContext, useLayoutEffect } from 'react';
 import type { Room } from 'matrix-js-sdk';
-import { NavigationType, useLocation, useNavigationType, type Location } from 'react-router-dom';
+import {
+  NavigationType,
+  UNSAFE_LocationContext,
+  useLocation,
+  useNavigationType,
+  type Location,
+} from 'react-router-dom';
 import { joinPathComponent } from '../../routes/pathUtils';
 import { getLocationRoomThreadExitTarget } from '../../routes/roomNavigateState';
-import type { captureResolveDeparture } from './resolveReturnGeometry';
 
 export type ReturnFrame = {
   path: string;
@@ -12,13 +17,13 @@ export type ReturnFrame = {
   root: string;
   id: string;
   scope: string;
-  show: ReturnType<typeof captureResolveDeparture>;
   arrivalKey?: string;
   write?: { written: boolean; stillResolved: () => boolean };
+  clearsSnooze?: boolean;
   refresh?: () => void;
 };
 
-// One in-memory card snapshot, scoped to the existing thread exit target and its return visit.
+// Identity and write receipt only. Geometry belongs to the list that is actually returning.
 let pending: ReturnFrame | undefined;
 export const resolveReturnFrame = () => pending;
 export const rememberResolveReturn = (frame: ReturnFrame | undefined) => {
@@ -44,6 +49,17 @@ export const isResolveReturnOrigin = (
     : joinPathComponent(location) === frame.path &&
       (location.key === frame.openingKey || action === NavigationType.Replace);
 
+/** The scoped receipt also identifies a live phone Back underlay before its route commits. */
+export function useArmedResolveReturn(scope: string | undefined) {
+  const route = useContext(UNSAFE_LocationContext);
+  const frame = pending;
+  if (!route || !frame?.write || frame.scope !== scope) return undefined;
+  return isResolveReturnOrigin(frame, route.location, route.navigationType) ||
+    (!frame.arrivalKey && threadForResolveReturn(frame, route.location))
+    ? frame
+    : undefined;
+}
+
 export function useResolveReturnVisit(sessionId: string | undefined) {
   const location = useLocation();
   const action = useNavigationType();
@@ -67,13 +83,15 @@ export function prepareResolveReturn(
   room: Room,
   root: string,
   fills: boolean,
-  stillResolved: () => boolean
+  stillResolved: () => boolean,
+  clearsSnooze?: boolean
 ) {
   const frame = pending;
   if (!location || document.visibilityState === 'hidden') return;
   if (!frame || frame.arrivalKey || frame.room !== room || frame.root !== root) return;
   const target = threadForResolveReturn(frame, location);
   if (!target || (!fills && !target.returnToOrigin)) return;
+  frame.clearsSnooze = clearsSnooze;
   return observeResolveWrite(frame, stillResolved, () => {
     if (pending === frame) pending = undefined;
   });

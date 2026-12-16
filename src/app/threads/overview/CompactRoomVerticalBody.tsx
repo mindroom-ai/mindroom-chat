@@ -39,6 +39,7 @@ export type CompactListBodyProps = {
   cards: CompactBodyCards;
   getRowId?: (row: Element) => string | undefined;
   memory: ScrollAnchorMemory;
+  restoreOffset?: boolean;
   onViewport?: ReportScrollViewport;
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
@@ -58,6 +59,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   resolveOwnsMotion: boolean;
   onAnchorScroll?: (view: HTMLElement, previousTop: number) => void;
   groupDescriptors: readonly CompactBlockGroup[];
+  departingId?: string;
   shownRows: readonly string[];
   pinnedIds: readonly string[];
   records: ReadonlyMap<string, unknown>;
@@ -82,6 +84,7 @@ export function CompactRoomVerticalBody({
   onAnchorScroll,
   quietStaleAction,
   groupDescriptors,
+  departingId,
   folded,
   sectionCounts,
   countPending,
@@ -92,6 +95,7 @@ export function CompactRoomVerticalBody({
   records,
   getRowId,
   memory,
+  restoreOffset,
   focusRequest,
   focusScope,
   filterBarShown = false,
@@ -113,7 +117,16 @@ export function CompactRoomVerticalBody({
   const contentRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
 
-  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId, onAnchorScroll);
+  useCompactScrollFallback(
+    shownRows,
+    viewRef,
+    sectionOfRow,
+    sectionRowKey,
+    getRowId,
+    onAnchorScroll,
+    !restoreOffset
+  );
+
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);
@@ -128,6 +141,7 @@ export function CompactRoomVerticalBody({
     !!pushed && groupDescriptors.some(({ rootIds }) => rootIds.includes(focusRequest.eventId));
   const blocks = useVirtualCompactList({
     groups: groupDescriptors,
+    departingId,
     scrollRef: viewRef,
     contentRef,
     memory,
@@ -139,6 +153,7 @@ export function CompactRoomVerticalBody({
     getRowId,
     indexPending,
     deferRestore,
+    restoreOffset,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -146,8 +161,7 @@ export function CompactRoomVerticalBody({
     visibleIds: blocks.liveIds,
   });
 
-  const motionEnabled =
-    !passive && !resolveOwnsMotion && shownRows.length <= MOST_ROWS_IN_MOTION;
+  const motionEnabled = !passive && !resolveOwnsMotion && shownRows.length <= MOST_ROWS_IN_MOTION;
   const offWindow = useMemo(() => {
     if (!motionEnabled || blocks.liveIds.length >= blocks.ids.length) return undefined;
     // Cards represented by a spacer are still in the list, not leaving it.
@@ -167,6 +181,7 @@ export function CompactRoomVerticalBody({
   const placeList = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
+    restoreOffset: blocks.restoreOffset,
     passive: variant === 'room' || onViewport ? passivePeek : undefined,
     onViewport: passive ? undefined : onViewport,
     viewportRevision: onViewport ? records : undefined,
@@ -227,6 +242,7 @@ export function CompactRoomVerticalBody({
       // For e2e: the cards the list has, which is more than it mounts.
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentComplete || undefined}
+      data-resolve-restore-pending={(restoreOffset && !blocks.placeReady) || undefined}
       tabIndex={-1}
       style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
       inert={placingCheckpoint || undefined}

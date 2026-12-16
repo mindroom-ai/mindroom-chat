@@ -62,12 +62,15 @@ it('does not turn an undecrypted room audit into a zero-reply thread in All Thre
     state(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts: [rosteredAgent] }),
     state('m.room.member', rosteredAgent, { membership: 'join' }, rosteredAgent),
   ]);
-  room.getLiveTimeline().getEvents().push(
-    encrypted('$silent-audit', 'io.mindroom.silent_scheduled', '@mindroom_helper:example.org'),
-    encrypted('$rostered-audit', 'io.mindroom.silent_scheduled', rosteredAgent),
-    encrypted('$member-message', 'io.mindroom.silent_scheduled'),
-    encrypted('$quiet-message', 'io.mindroom.suppress_push')
-  );
+  room
+    .getLiveTimeline()
+    .getEvents()
+    .push(
+      encrypted('$silent-audit', 'io.mindroom.silent_scheduled', '@mindroom_helper:example.org'),
+      encrypted('$rostered-audit', 'io.mindroom.silent_scheduled', rosteredAgent),
+      encrypted('$member-message', 'io.mindroom.silent_scheduled'),
+      encrypted('$quiet-message', 'io.mindroom.suppress_push')
+    );
   expect(
     scanStandaloneThreadEntries(room, sender).entries.map((entry) => entry.threadRootId)
   ).toEqual(['$member-message', '$quiet-message']);
@@ -166,14 +169,13 @@ it('places a pending resolve before older Done threads without changing confirme
       })
   );
   const project = () => {
-    const entries = roots.map(
-      (threadRootEvent) =>
-        buildCrossRoomThreadIndexEntry({
-          room,
-          threadRootId: threadRootEvent.getId()!,
-          threadRootEvent,
-          currentUserId: sender,
-        })!
+    const entries = roots.map((threadRootEvent) =>
+      buildCrossRoomThreadIndexEntry({
+        room,
+        threadRootId: threadRootEvent.getId()!,
+        threadRootEvent,
+        currentUserId: sender,
+      })!
     );
     const { sections, orderedKeys } = filterAndSortMultiRoomThreads({
       entries,
@@ -442,6 +444,52 @@ it('lifts List exclusions in groups without changing the stored visibility or Ti
     });
   expect(runGrouped({ resolved: 'include' }).sections).toEqual([grouped.sections[2]]);
   expect(runGrouped({ freeText: 'no match' })).toMatchObject({ orderedKeys: [], sections: [] });
+});
+
+it('presents only the departing thread in its current bucket without changing the live model', () => {
+  const roomId = '!paper:example.org';
+  const entry = (id: string, activity: number, isResolved = false) =>
+    makeSpaceThreadEntry({
+      roomId,
+      threadRootId: id,
+      rootTs: NOW - activity,
+      lastActivityTs: NOW - activity,
+      isResolved,
+      scheduledTaskCount: isResolved ? 1 : 0,
+    });
+  const [departing, newest, oldest] = [entry('$a', 2, true), entry('$b', 1), entry('$c', 3)];
+  const options = {
+    entries: [oldest, departing, newest],
+    roomsById: new Map([[roomId, { name: 'Paper' }]]),
+    allowedRoomIds: new Set([roomId]),
+    filterState: createDefaultThreadFilterState(),
+    snoozeNow: NOW,
+    hasMindroomAgents: true,
+    groupSections: true,
+  };
+  const { beforeResolve, ...live } = filterAndSortMultiRoomThreads({
+    ...options,
+    beforeResolveKey: departing.key,
+    signalsBeforeResolve: () => ({
+      mentionedMe: false,
+      newCount: 0,
+      newSenderIds: [],
+      automation: false,
+      pendingQuestion: {
+        eventId: '$question',
+        senderId: '@bot:example.org',
+        text: 'Continue?',
+        options: [],
+      },
+    }),
+  });
+  expect(live).toEqual(filterAndSortMultiRoomThreads(options));
+  expect(beforeResolve?.sections).toContainEqual({
+    id: 'needsYou',
+    rootIds: [newest.key, departing.key, oldest.key],
+  });
+  expect(beforeResolve?.sections?.some(({ id }) => id === 'done')).toBe(false);
+  expect(live.entryByKey.get(departing.key)?.threadRecord.status.isResolved).toBe(true);
 });
 
 it('matches free text in the room and thread before reading waiting signals', () => {

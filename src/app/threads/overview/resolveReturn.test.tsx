@@ -11,7 +11,6 @@ import {
   setupCompactMotion,
   state,
   stubResolveReturnLayout,
-  stubBarInset,
 } from './CompactRoomView.motion.test.shared';
 import { prepareResolveReturn, useResolveReturnVisit } from './resolveReturnVisit';
 import { useThreadKeys } from '../../room/useThreadKeys';
@@ -33,6 +32,7 @@ import { clearPendingThreadTag, setPendingThreadTag } from '../tags/threadTagPen
 import { LONGEST_PLAY_MS } from '../../ui/listMotion';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { CompactThreadLayout } from './compactRoomSections';
+import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import { useCompactColumnsAvailable } from './useCompactColumnsAvailable';
 
 let motion: ReturnType<typeof setupCompactMotion>;
@@ -62,6 +62,7 @@ type ReturnOptions = {
   includeDone?: boolean;
   measureColumns?: boolean;
   changedFilter?: boolean;
+  activityOrder?: string[];
   stillResolved?: () => boolean;
 };
 
@@ -137,6 +138,7 @@ function ReturningList({
   includeDone,
   measureColumns,
   changedFilter,
+  activityOrder,
   stillResolved = () => state.resolved,
 }: ReturnOptions) {
   useResolveReturnVisit(undefined);
@@ -167,7 +169,11 @@ function ReturningList({
   const ids = [...state.working, ...(state.lastInBucket ? ['$b'] : []), ...state.done];
   const overviewList = (columnsMode: boolean | null = layout === 'columns') =>
     list(
-      agedOut || (resolved && layout === 'list' && !includeDone) ? ['$b'] : ids,
+      agedOut
+        ? ['$b']
+        : resolved && layout === 'list' && !includeDone
+          ? ids.filter((id) => id !== '$a')
+          : ids,
       false,
       (rootId) => {
         void navigate(`${ROOM_PATH}?threadId=${rootId}`, {
@@ -185,6 +191,7 @@ function ReturningList({
         columnsMode,
         expandDone: !!state.done.length,
         filterScopeKey: changedFilter && resolved ? 'last-week' : '',
+        orderBeforeResolve: resolved && !changedFilter ? { id: '$a', itemIds: ids } : undefined,
       }
     );
   const overview = measureColumns ? (
@@ -208,6 +215,16 @@ function ReturningList({
     return (
       <div ref={areaRef}>
         {inThread && controls}
+        {inThread && activityOrder && (
+          <button
+            type="button"
+            onClick={() => {
+              state.working = activityOrder;
+            }}
+          >
+            Receive activity
+          </button>
+        )}
         {(!inThread || besideShown) && overview}
         {includeDone && !inThread && (
           <button type="button" onClick={() => setAgedOut(true)}>
@@ -245,6 +262,71 @@ const resolveAndBack = (page: ReturnType<typeof render>) => {
   click(page, 'Resolve');
   click(page, 'Back');
 };
+
+it.each([true, false])(
+  'shows current order at the saved offset when the updated source is visible: %s',
+  async (visible) => {
+    vi.useFakeTimers();
+    // jsdom cannot interpolate CSS; the static motion alternative paints the same first frame.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    }));
+    // A measured list with a virtualized window well below the top.
+    const prefix = Array.from({ length: 24 }, (_, i) => `$prefix-${i}`);
+    const suffix = Array.from({ length: 24 }, (_, i) => `$suffix-${i}`);
+    state.working = [...prefix, '$b', '$a', '$c', '$d', '$e', ...suffix];
+    const view = '[data-compact-room-view]';
+    const layout = stubCompactLayout({ clientHeight: 300 });
+    const rect = motion.rects.getMockImplementation()!;
+    motion.rects.mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-compact-room-list')) return new DOMRect(0, 0, 300, 300);
+      return rect.call(this.closest<HTMLElement>('[data-scroll-anchor]') ?? this);
+    });
+    const activityOrder = [
+      ...prefix,
+      ...(visible ? ['$d', '$c', '$a', '$b'] : ['$a', '$d', '$c', '$b']),
+      '$e',
+      ...suffix,
+    ];
+    const page = render(
+      <MemoryRouter initialEntries={[ROOM_PATH]}>
+        <ReturningList activityOrder={activityOrder} />
+      </MemoryRouter>
+    );
+    tickFrames(16);
+    const viewportBefore = page.container.querySelector<HTMLElement>(view)!;
+    layout.scroll(viewportBefore, 2500);
+    expect(viewportBefore.querySelectorAll('[data-motion-row]').length).toBeLessThan(
+      state.working.length
+    );
+    fireEvent.click(viewportBefore.querySelector('[data-thread-root-id="$a"]')!);
+    click(page, 'Receive activity');
+    resolveAndBack(page);
+    await act(() => vi.advanceTimersByTimeAsync(32));
+
+    const viewport = page.container.querySelector<HTMLElement>(view)!;
+    const cue = page.container.querySelector<HTMLElement>(PLAYING);
+    const painted = [...viewport.querySelectorAll<HTMLElement>('[data-motion-row]')].map((row) => ({
+      id: row.dataset.motionRow,
+      top:
+        row.getBoundingClientRect().top +
+        (Number.parseFloat(row.style.translate.split(' ')[1] ?? '') || 0),
+    }));
+    if (cue)
+      painted.push({
+        id: cue.textContent?.includes('$a') ? '$a' : undefined,
+        top: Number.parseFloat(cue.style.top),
+      });
+    expect(viewport.scrollTop).toBe(2500);
+    expect(
+      painted
+        .filter(({ top }) => top >= 0 && top < 300)
+        .sort((a, b) => a.top - b.top)
+        .map(({ id }) => id)
+    ).toEqual(visible ? ['$c', '$a', '$b'] : ['$c', '$b', '$e']);
+    expect(cue !== null).toBe(visible);
+  }
+);
 
 it.each(['list', 'group', 'columns'] as const)(
   'shows the card before its neighbour glides after returning to %s',
@@ -300,12 +382,8 @@ it.each([
 ] as const)('%s Done folds only when its slot moves (Later: %s)', async (layout, later) => {
   vi.useFakeTimers();
   Object.assign(state, { working: ['$a'], lastInBucket: later, done: ['$c'] });
-  let toolbarMeasured = false;
-  const page = startReturn({ layout, delayed: true }, (host) => {
-    if (layout === 'group') stubBarInset(motion, host, () => toolbarMeasured);
-  });
+  const page = startReturn({ layout, delayed: true });
   resolveAndBack(page);
-  toolbarMeasured = true;
   await act(() => vi.advanceTimersByTimeAsync(32));
   const live = page.container.querySelector<HTMLElement>('[data-motion-row="$a"]')!;
   expect(live.style.opacity).toBe(later ? '0' : '');
@@ -354,9 +432,11 @@ it.each(['pending', 'queued', 'gliding', 'reduced'])(
     frame.translate = painted;
     const style =
       phase === 'gliding'
-        ? vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
-            element === row ? frame : readStyle(element, pseudo)
-          )
+        ? vi
+            .spyOn(window, 'getComputedStyle')
+            .mockImplementation((element, pseudo) =>
+              element === row ? frame : readStyle(element, pseudo)
+            )
         : undefined;
     try {
       fireEvent.pointerDown(card, pointer);
@@ -384,7 +464,7 @@ it.each(['pending', 'queued', 'gliding', 'reduced'])(
 
 it.each(['mounted', 'scrolled', 'folded'] as const)(
   'yields to room keyboard Back before placing a reachable Done card (%s)',
-  (mode) => {
+  async (mode) => {
     const doneBody = '[data-compact-column-body="done"]';
     const scrolled = mode === 'scrolled';
     const doneCount = mode === 'folded' ? 0 : scrolled ? 40 : 1;
@@ -416,8 +496,10 @@ it.each(['mounted', 'scrolled', 'folded'] as const)(
       expect(runShortcut('leaveThread', key)).toBe(true);
     });
     if (mode === 'folded') {
+      await waitFor(() =>
+        expect(page.container.querySelector(PLAYING)?.textContent).toContain('$a')
+      );
       expect(scroll).not.toHaveBeenCalled();
-      expect(page.container.querySelector(DEPARTURE)?.textContent).toContain('$a');
       return;
     }
     expect(scroll).toHaveBeenCalled();
@@ -432,8 +514,8 @@ it('holds then glides the old Done card below a newly resolved card in Columns',
   state.done = ['$c'];
   const page = startReturn({ layout: 'columns' });
   resolveAndBack(page);
+  await act(() => vi.advanceTimersByTimeAsync(64));
   const done = page.container.querySelector<HTMLElement>('[data-motion-row="$c"]')!;
-  await act(() => vi.advanceTimersByTimeAsync(32));
   expect(done.style.transition).toMatch(/translate.*710ms/);
   expect(done.style.translate).toBe('none');
 });
@@ -541,23 +623,23 @@ it.each([false, true])(
   }
 );
 
-it('holds the old card through a cancelled phone swipe and the live Back slide', async () => {
+it('uses the live source, not a snapshot, during the phone Back slide', async () => {
   vi.useFakeTimers();
   const page = startReturn({ phone: true });
   act(() => skipActiveLiveSlide()); // Finish the forward navigation before resolving.
   click(page, 'Resolve');
   click(page, 'Peek');
   const departure = () => page.container.querySelector(DEPARTURE);
-  expect(departure()?.textContent).toContain('$a');
+  expect(page.container.querySelector('[data-resolve-return-source]')?.textContent).toContain('$a');
   await act(() => vi.advanceTimersByTimeAsync(1200));
-  expect(departure()?.hasAttribute('inert')).toBe(true);
+  expect(departure()).toBeNull();
   expect(page.container.querySelector(PLAYING)).toBeNull();
   act(() => settleSwipe());
   expect(departure()).toBeNull();
 
   click(page, 'Back');
-  expect(departure()?.textContent).toContain('$a');
-  expect(page.container.querySelector(PLAYING)).toBeNull();
+  expect(departure()).toBeNull();
+  expect(page.container.querySelector('[data-resolve-return-source]')?.textContent).toContain('$a');
   await act(async () => {
     for (const layer of page.container.querySelectorAll('[data-swiping]')) {
       fireEvent.transitionEnd(layer);
@@ -572,10 +654,8 @@ it('holds the old card through a cancelled phone swipe and the live Back slide',
 
 it('retains the first frame beyond 220 ms for the matching write acknowledgement', async () => {
   vi.useFakeTimers();
-  let measured = false;
-  const page = startReturn({ delayed: true }, (host) => stubBarInset(motion, host, () => measured));
+  const page = startReturn({ delayed: true });
   resolveAndBack(page);
-  measured = true;
   await act(() => vi.advanceTimersByTimeAsync(600));
   const neighbor = page.container.querySelector<HTMLElement>('[data-motion-row="$b"]')!;
   expect(neighbor.style.translate).toMatch(/^0px 100px$/);
@@ -619,12 +699,13 @@ it('does not replay if Show beside already exposed the overview', async () => {
   expect(page.container.querySelector(DEPARTURE)).toBeNull();
 });
 
-it('holds the Later column in its old position and width when Working becomes the first Done rail', async () => {
+it('holds the Later column in its pre-resolve position and width when Working becomes the first Done rail', async () => {
   vi.useFakeTimers();
   state.lastInBucket = true;
   state.working = ['$a'];
   const page = startReturn({ layout: 'columns', delayed: true });
   resolveAndBack(page);
+  await act(() => vi.advanceTimersByTimeAsync(32));
   expect(page.container.querySelector(DEPARTURE)?.textContent).toContain('$a');
   const later = page.container.querySelector<HTMLElement>('[data-compact-column="later"]')!;
   expect(later.style.translate).toMatch(/^355px( 0px)?$/);
@@ -641,27 +722,6 @@ it('holds the Later column in its old position and width when Working becomes th
   expect(later.style.inlineSize).toBe('');
   expect(later.style.translate).toBe('');
   expect(page.container.querySelector(DEPARTURE)).toBeNull();
-});
-
-it.each([0, 500])('only retries the return when hidden (width: %s)', async (arrivalWidth) => {
-  vi.useFakeTimers();
-  let width = 300;
-  const page = startReturn({ delayed: true }, () => {
-    const rect = motion.rects.getMockImplementation()!;
-    motion.rects.mockImplementation(function (this: HTMLElement) {
-      return this.hasAttribute('data-compact-room-list')
-        ? new DOMRect(0, 0, width, 600)
-        : rect.call(this);
-    });
-  });
-  click(page, 'Resolve');
-  width = arrivalWidth;
-  click(page, 'Back');
-  expect(page.container.querySelector(DEPARTURE)).toBeNull();
-  width = 300;
-  act(() => acknowledge(true));
-  await act(() => vi.advanceTimersByTimeAsync(32));
-  expect(page.container.querySelector(PLAYING) !== null).toBe(arrivalWidth === 0);
 });
 
 it('drops a held departure when its write fails', async () => {
@@ -693,6 +753,7 @@ it.each(['list', 'columns'] as const)(
     vi.useFakeTimers();
     const page = startReturn({ layout, delayed: true });
     resolveAndBack(page);
+    await act(() => vi.advanceTimersByTimeAsync(32));
     expect(page.container.querySelector(DEPARTURE)).not.toBeNull();
     const selector =
       layout === 'list' ? '[data-compact-room-view]' : '[data-compact-column-body="working"]';
@@ -706,47 +767,30 @@ it.each(['list', 'columns'] as const)(
   }
 );
 
-it.each([
-  { direction: 'ltr', top: 0, bottom: 60, inline: 20, center: '20px', gutter: '48px' },
-  { direction: 'rtl', top: 60, bottom: 0, inline: 20, center: '80px', gutter: '48px' },
-  { direction: 'ltr', top: 60, bottom: 0, inline: 0, center: '80px', gutter: '28px' },
-])(
-  'restores board scroll and centers the check in the clipped fold ($direction, $top, $inline)',
-  async ({ direction, top, bottom, inline, center, gutter }) => {
-    vi.useFakeTimers();
-    const boardIn = (host: HTMLElement) =>
-      host.querySelector<HTMLElement>('[data-compact-columns-board]')!;
-    const page = startReturn({ layout: 'columns' }, (host) => {
-      const board = boardIn(host);
-      const row = host.querySelector<HTMLElement>('[data-motion-row="$a"]')!;
-      const body = host.querySelector('[data-compact-column-body="working"]')!;
-      row.style.direction = direction;
-      Object.defineProperty(board, 'getBoundingClientRect', {
-        value: () => new DOMRect(direction === 'rtl' ? inline : 0, 0, 300 - inline, 600),
-      });
-      Object.defineProperty(body, 'getBoundingClientRect', {
-        value: () => new DOMRect(0, top, 320, bottom ? 100 - bottom : 600 - top),
-      });
-      board.scrollLeft = 180;
-      fireEvent.scroll(board);
+it('uses the returning Columns viewport to clip and center the check at saved scroll', async () => {
+  vi.useFakeTimers();
+  const boardIn = (host: HTMLElement) =>
+    host.querySelector<HTMLElement>('[data-compact-columns-board]')!;
+  const page = startReturn({ layout: 'columns' }, (host) => {
+    const board = boardIn(host);
+    const rect = motion.rects.getMockImplementation()!;
+    motion.rects.mockImplementation(function (this: HTMLElement) {
+      if (this !== board && this.matches('[data-compact-columns-board]'))
+        return new DOMRect(20, 0, 280, 600);
+      if (this.matches('[data-compact-column-body="working"]')) return new DOMRect(0, 40, 320, 560);
+      return rect.call(this);
     });
-    expect(boardIn(page.container)).toBeNull();
-    resolveAndBack(page);
-    const board = boardIn(page.container);
-    expect(board.scrollLeft).toBe(180);
-    const cue = page.container.querySelector<HTMLElement>(DEPARTURE);
-    const clip = document.createElement('div').style;
-    clip.clipPath = `inset(${top}px ${direction === 'ltr' ? inline : 0}px ${bottom}px ${direction === 'rtl' ? inline : 0}px)`;
-    expect(cue?.style.clipPath).toBe(clip.clipPath);
-    expect(cue?.style.getPropertyValue('--resolve-return-check-center')).toBe(center);
-    expect(cue?.style.getPropertyValue('--resolve-return-check-gutter')).toBe(gutter);
-    // jsdom does not queue the native scroll notification for the board's layout-effect write.
+    board.scrollLeft = 180;
     fireEvent.scroll(board);
-    await act(() => vi.advanceTimersByTimeAsync(32));
-    expect(page.container.querySelector(PLAYING)).not.toBeNull();
-
-    board.scrollLeft = 120;
-    fireEvent.scroll(board);
-    expect(page.container.querySelector(DEPARTURE)).toBeNull();
-  }
-);
+  });
+  resolveAndBack(page);
+  const board = boardIn(page.container);
+  expect(board.scrollLeft).toBe(180);
+  await act(() => vi.advanceTimersByTimeAsync(64));
+  const cue = page.container.querySelector<HTMLElement>(PLAYING);
+  expect(cue?.style.clipPath).toBe('inset(40px 0px 0px 20px)');
+  expect(cue?.style.getPropertyValue('--resolve-return-check-center')).toBe('70px');
+  board.scrollLeft = 120;
+  fireEvent.scroll(board);
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+});

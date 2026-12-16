@@ -37,6 +37,7 @@ import { useCompactThreadSections } from './useCompactThreadSections';
 export type CompactRoomViewProps = {
   room: Room;
   threadRootIds: string[];
+  orderBeforeResolve?: { id: string; itemIds: string[] };
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   onThreadClick: (threadRootId: string, summaryText?: string) => void;
   compactRoomScrollStateRef: MutableRefObject<ScrollAnchorMemory>;
@@ -76,6 +77,7 @@ export type CompactRoomViewProps = {
 export function CompactRoomView({
   room,
   threadRootIds,
+  orderBeforeResolve,
   threadRecordMap,
   onThreadClick,
   compactRoomScrollStateRef,
@@ -104,6 +106,7 @@ export function CompactRoomView({
     threadRootIds,
     threadRecordMap,
     pinnedRootIds,
+    orderBeforeResolve,
     sectionOrder: sectionsChoice.order,
     keepEmptyNeedsYou: shouldKeepEmptyNeedsYou(effectiveFilterState),
   });
@@ -197,6 +200,11 @@ export function CompactRoomView({
       hostRef={viewRef}
       singleRoom={{ room, records: threadRecordMap, viewModelByRootRef }}
       itemIds={threadRootIds}
+      beforeResolve={
+        orderBeforeResolve && (sectionsNow === undefined || sectionResult?.beforeResolve)
+          ? { ...orderBeforeResolve, ...sectionResult?.beforeResolve }
+          : undefined
+      }
       pinnedIds={pinnedRootIds}
       records={threadRecordMap}
       getRecord={getRecord}
@@ -231,7 +239,11 @@ export function CompactRoomView({
       }}
       onOpenFindCard={handleCardClick}
       onOpenThread={({ rootId }) => handleCardClick(rootId)}
-      renderCard={(rootId, scrollRootRef, { pinned, menuOpen, openMenu, prepareWrite, viewModel }) =>
+      renderCard={(
+        rootId,
+        scrollRootRef,
+        { pinned, menuOpen, openMenu, prepareWrite, viewModel }
+      ) =>
         viewModel && (
           <CompactThreadCardRow
             key={rootId}

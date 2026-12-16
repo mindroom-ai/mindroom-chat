@@ -486,9 +486,16 @@ export function ThreadContextBanner({
 
   const location = useContext(UNSAFE_LocationContext)?.location;
   const prepareResolve = useCallback<PrepareResolveWrite>(
-    (stillResolved) => {
+    (stillResolved, clearsSnooze) => {
       if (!mutableThreadRootId || onClose) return undefined;
-      return prepareResolveReturn(location, room, mutableThreadRootId, fillsPage, stillResolved);
+      return prepareResolveReturn(
+        location,
+        room,
+        mutableThreadRootId,
+        fillsPage,
+        stillResolved,
+        clearsSnooze
+      );
     },
     [fillsPage, location, mutableThreadRootId, onClose, room]
   );

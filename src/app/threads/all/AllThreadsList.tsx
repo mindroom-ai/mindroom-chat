@@ -74,6 +74,7 @@ export function AllThreadsNotice({
 
 export type AllThreadsListProps = {
   entryKeys: readonly string[];
+  beforeResolve?: ComponentProps<typeof CompactThreadListShell>['beforeResolve'];
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   sections?: readonly CompactThreadSection[];
   emptyNeedsYouFiltered?: boolean;
@@ -112,6 +113,7 @@ export type AllThreadsListProps = {
 
 export function AllThreadsList({
   entryKeys,
+  beforeResolve,
   entryByKey,
   sections,
   emptyNeedsYouFiltered,
@@ -254,6 +256,7 @@ export function AllThreadsList({
       contentStyle={contentInsetStop}
       scopeKey={scrollMemoryKey}
       itemIds={entryKeys}
+      beforeResolve={beforeResolve}
       pinnedIds={pinnedKeys}
       records={entryByKey}
       getRecord={getRecord}

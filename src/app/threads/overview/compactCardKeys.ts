@@ -172,8 +172,12 @@ export const isVisibleCompactCard = (
     card.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false
   )
     return false;
-  const { top, right, bottom, left } = compactCardClipBounds(card, view);
-  const rect = (boundsElement ?? card).getBoundingClientRect();
+  return isCompactCardInViewport(boundsElement ?? card, view);
+};
+
+export const isCompactCardInViewport = (element: HTMLElement, view: HTMLElement): boolean => {
+  const { top, right, bottom, left } = compactCardClipBounds(element, view);
+  const rect = element.getBoundingClientRect();
   return (
     Math.max(top, rect.top) < Math.min(bottom, rect.bottom) &&
     Math.max(left, rect.left) < Math.min(right, rect.right)

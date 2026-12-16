@@ -23,6 +23,7 @@ import {
   matchesThreadPeopleFilter,
 } from './threadPeopleFilter';
 import { isSnoozedAt } from './threadSnooze';
+import { RESOLVED_TAG } from './threadTags';
 import type { ThreadRecord } from './types';
 
 import { DAY_MS } from './threadTimeFilter';
@@ -193,6 +194,19 @@ export const sortThreadRecordRootIds = (
   });
 };
 
+/** For a departure presentation only. Never publish this record back to the index. */
+export const threadRecordBeforeResolve = (record: ThreadRecord | undefined) =>
+  record?.status.isResolved
+    ? {
+        ...record,
+        status: {
+          ...record.status,
+          isResolved: false,
+          tags: record.status.tags.filter((tag) => tag !== RESOLVED_TAG),
+        },
+      }
+    : undefined;
+
 export const resolveThreadRecordOverviewRootIds = ({
   threadRootIds,
   pinnedThreadRootIds = [],
@@ -204,6 +218,7 @@ export const resolveThreadRecordOverviewRootIds = ({
   agentContext,
   threadSortFreezeState,
   threadSortControlSignature,
+  beforeResolve,
   now = Date.now(),
 }: {
   threadRootIds: string[];
@@ -216,12 +231,14 @@ export const resolveThreadRecordOverviewRootIds = ({
   agentContext?: ThreadAgentContext | undefined;
   threadSortFreezeState: ThreadSortFreezeState | null;
   threadSortControlSignature: string;
+  beforeResolve?: ThreadRecord;
   /** The clock for the snoozed and updated filters. */
   now?: number;
 }): {
   filteredIds: string[];
   liveOrderedIds: string[];
   displayOrderedIds: string[];
+  beforeResolveOrder?: string[];
 } => {
   const matchingIds = filterThreadRecordsBySearch(
     filterThreadRecordRootIds(
@@ -236,27 +253,47 @@ export const resolveThreadRecordOverviewRootIds = ({
     recordMap,
     displayName
   );
-  const pins = [...new Set(pinnedThreadRootIds)].filter((id) => matchingIds.includes(id));
-  const prependPins = (ids: string[]) => [...pins, ...ids.filter((id) => !pins.includes(id))];
-  const filteredIds = prependPins(matchingIds);
-  const liveOrderedIds = prependPins(
-    sortThreadRecordRootIds(
-      filteredIds,
-      threadFilterState.sortBy,
-      threadFilterState.sortDirection,
-      recordMap
-    )
-  );
-  const displayOrderedIds =
-    threadSortFreezeState && threadSortFreezeState.controlSignature === threadSortControlSignature
-      ? prependPins(applyFrozenThreadOrder(threadSortFreezeState.orderedRootIds, liveOrderedIds))
-      : liveOrderedIds;
-
-  return {
-    filteredIds,
-    liveOrderedIds,
-    displayOrderedIds,
+  const order = (matches: string[]) => {
+    const pins = [...new Set(pinnedThreadRootIds)].filter((id) => matches.includes(id));
+    const prependPins = (ids: string[]) => [...pins, ...ids.filter((id) => !pins.includes(id))];
+    const filteredIds = prependPins(matches);
+    const liveOrderedIds = prependPins(
+      sortThreadRecordRootIds(
+        filteredIds,
+        threadFilterState.sortBy,
+        threadFilterState.sortDirection,
+        recordMap
+      )
+    );
+    const displayOrderedIds =
+      threadSortFreezeState?.controlSignature === threadSortControlSignature
+        ? prependPins(applyFrozenThreadOrder(threadSortFreezeState.orderedRootIds, liveOrderedIds))
+        : liveOrderedIds;
+    return { filteredIds, liveOrderedIds, displayOrderedIds };
   };
+  const result = order(matchingIds);
+  const id = beforeResolve?.threadRootId;
+  if (
+    !beforeResolve ||
+    id === undefined ||
+    !threadRootIds.includes(id) ||
+    !matchesThreadRecordFilterState(
+      beforeResolve,
+      threadFilterState,
+      now,
+      isForUser,
+      agentContext
+    ) ||
+    filterThreadRecordsBySearch([id], searchQuery, recordMap, displayName).length === 0
+  )
+    return result;
+  // Only the source's membership changes. Use the same natural/activity order and sort freeze.
+  if (matchingIds.includes(id)) return { ...result, beforeResolveOrder: result.displayOrderedIds };
+  const matches = new Set(matchingIds).add(id);
+  const beforeResolveOrder = order(
+    threadRootIds.filter((key) => matches.has(key))
+  ).displayOrderedIds;
+  return { ...result, beforeResolveOrder };
 };
 
 export const countIgnoredThreadRecords = (

@@ -25,7 +25,11 @@ import {
   type CompactStaleBoundary,
 } from './compactBlockGroups';
 import { findCompactCard } from './compactCardKeys';
-import { useResolveReturn, type PrepareCardResolve } from './resolveReturn';
+import {
+  useResolveReturn,
+  type PrepareCardResolve,
+  type ResolveDepartureLayout,
+} from './resolveReturn';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
@@ -68,6 +72,7 @@ type CompactThreadListShellProps = {
   hostClassName?: string;
   contentStyle?: CSSProperties;
   itemIds: readonly string[];
+  beforeResolve?: ResolveDepartureLayout;
   pinnedIds?: readonly string[];
   sections?: readonly CompactThreadSection[];
   sectionOrder?: readonly CompactThreadSectionId[];
@@ -151,8 +156,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     variant,
     scopeKey,
     singleRoom,
-    itemIds,
-    sections,
+    itemIds: liveIds,
+    sections: liveSections,
     sectionOrder,
     foldedSections,
     filterScopeKey = '',
@@ -218,7 +223,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       stopPins();
     };
   }, [getCardId, orderHeld, resolveRoom, room, roomId]);
-  const doneForcedOpen = Boolean(sections && props.expandDone);
+  const doneForcedOpen = Boolean(liveSections && props.expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
     [doneForcedOpen, foldedSections]
@@ -226,11 +231,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const projectedDeparture = (id: string) => {
     if (pins.has(id)) return false;
     const record = props.getRecord(id);
-    const absent = !itemIds.includes(id);
+    const absent = !liveIds.includes(id);
     // Needs you can drop the record: absence only counts once that projection has settled.
     if (!record) return props.countsSettled && absent ? true : undefined;
     if (!record.status.isResolved) return undefined;
-    return absent || !!sections?.find((section) => section.id === 'done')?.rootIds.includes(id);
+    return absent || !!liveSections?.find((section) => section.id === 'done')?.rootIds.includes(id);
   };
   const {
     ownsMotion,
@@ -239,18 +244,33 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     directId,
     originPressed,
     acceptAnchorScroll,
+    restoreOffset,
+    stage,
   } = useResolveReturn(
     resolvedHostRef,
     props.animateResolveDeparture ?? false,
+    scopeKey,
     // A remount can render temporary vertical sections before measuring for Columns.
     props.columnsMode === null
       ? undefined
-      : JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
+      : JSON.stringify([filterScopeKey, !!liveSections, props.columnsMode ?? false, folded]),
     passive,
     pressRef,
     (id) => (room?.roomId === id ? room : resolveRoom?.(id)),
-    projectedDeparture
+    projectedDeparture,
+    props.beforeResolve,
+    ({ id }, keyboardBack) =>
+      Boolean(props.focusRequest) ||
+      (variant === 'room' &&
+        keyboardBack &&
+        (liveSections
+          ? liveSections.some(
+              (section) => !folded.includes(section.id) && section.rootIds.includes(id)
+            )
+          : liveIds.includes(id)))
   );
+  const itemIds = stage?.itemIds ?? liveIds;
+  const sections = stage?.sections ?? liveSections;
   useFocusedThreadCardKeys({
     hostRef: resolvedHostRef,
     listSelector,
@@ -269,10 +289,14 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
-    return orderHeld && shown?.scopeKey === scopeKey && shown.filterScopeKey === filterScopeKey
+    // Resolve Back starts from today's order; no pointer from the old visit owns it.
+    return !restoreOffset &&
+      orderHeld &&
+      shown?.scopeKey === scopeKey &&
+      shown.filterScopeKey === filterScopeKey
       ? shown
       : undefined;
-  }, [filterScopeKey, orderHeld, scopeKey]);
+  }, [filterScopeKey, orderHeld, restoreOffset, scopeKey]);
   const held = getHeldOrder();
   // Defer discoveries until release, even if the catalogue finishes during this hold.
   const deferArrivals = held && (held.provisional || (restorePending && held.rows.length > 0));
@@ -320,6 +344,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
   }, [bypassIds, deferArrivals, flat, getHeldOrder, listedRows, pins, variant]);
   useLayoutEffect(() => {
+    if (stage) return;
     shownRef.current = {
       scopeKey,
       filterScopeKey,
@@ -328,14 +353,23 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       provisional: deferArrivals || (restorePending && shownRows.length > 0),
       tiers,
     };
-  }, [deferArrivals, filterScopeKey, heldSections, restorePending, scopeKey, shownRows, tiers]);
+  }, [
+    deferArrivals,
+    filterScopeKey,
+    heldSections,
+    restorePending,
+    scopeKey,
+    shownRows,
+    stage,
+    tiers,
+  ]);
 
   const columnsShown = Boolean(
-    props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0
+    props.columnsMode && heldSections && (stage || !props.suppressColumns) && itemIds.length > 0
   );
   // Only show the folded notice when no cards are displayed, including while the order is held.
   const notice =
-    props.notice ??
+    (stage ? undefined : props.notice) ??
     (props.noticeWhenAllFolded && heldSections?.length && listedRows.length === heldSections.length
       ? props.noticeWhenAllFolded
       : undefined);
@@ -352,7 +386,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     [getActivityTs, shownRows, tiers]
   );
   const roomStaleCleanup = props.staleCleanup;
-  const staleScopeIds = props.scopeStaleCleanup ? itemIds : undefined;
+  const staleScopeIds = props.scopeStaleCleanup ? liveIds : undefined;
   const staleCleanup = useMemo(() => {
     if (!roomStaleCleanup || !staleScopeIds) return roomStaleCleanup;
     return {
@@ -368,8 +402,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       countsSettled: props.countsSettled ?? false,
       timeBands: props.timeBands,
       staleCleanup,
-      needsYouActivityTs: props.needsYouActivityTs,
-      countSections: sections,
+      needsYouActivityTs: stage?.needsYouActivityTs ?? props.needsYouActivityTs,
+      countSections: liveSections,
       layoutSections: heldSections,
       columnsShown,
       folded,
@@ -418,7 +452,9 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         rememberCard &&
         ((event) => {
           if (!(event.target instanceof Element)) return;
-          rememberCard(event.target.closest<HTMLElement>('button[data-thread-root-id]') ?? undefined);
+          rememberCard(
+            event.target.closest<HTMLElement>('button[data-thread-root-id]') ?? undefined
+          );
         })
       }
     >
@@ -430,10 +466,12 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           getRowId={props.getRowId}
           getRecord={props.getRecord}
           memory={props.memory}
+          restoreOffset={restoreOffset}
           focusRequest={props.focusRequest}
           pinError={props.pinError}
           notice={notice}
           sections={heldSections}
+          departingId={stage?.id}
           sectionOrder={sectionOrder}
           folded={folded}
           sectionCounts={sectionCounts}
@@ -457,6 +495,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           getRowId={props.getRowId}
           records={props.records}
           memory={props.memory}
+          restoreOffset={restoreOffset}
           focusRequest={props.focusRequest}
           focusScope={props.focusScope}
           pinError={props.pinError}
@@ -467,6 +506,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           deferRestore={deferArrivals === true}
           onViewport={props.onViewport}
           groupDescriptors={groupDescriptors}
+          departingId={stage?.id}
           folded={folded}
           sectionCounts={sectionCounts}
           countPending={props.countPending}
@@ -476,7 +516,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           pinnedIds={tiers?.find(({ id }) => id === 'pinned')?.rootIds ?? pinnedIds}
           filterBarShown={props.filterBarShown}
           menuProtectedId={menuKey}
-          emptyContent={props.emptyContent}
+          emptyContent={stage ? undefined : props.emptyContent}
           centerEmptyContent={props.centerEmptyContent}
           notice={notice}
           listProps={sharedInteractionProps}

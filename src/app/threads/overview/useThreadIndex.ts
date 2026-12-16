@@ -52,6 +52,7 @@ import {
   getThreadRecordActivityTs,
   computeThreadRecordTagCounts,
   resolveThreadRecordOverviewRootIds,
+  threadRecordBeforeResolve,
 } from '../../event-store/threads/threadRecordOverview';
 import {
   useThreadOverviewCacheHydration,
@@ -95,6 +96,7 @@ import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { buildThreadIndexRecordMaps, type ThreadIndexRecordMaps } from './threadIndexRecords';
 import { isDeepTraceRecording, measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { useThreadTimeNow } from './useThreadTimeNow';
+import { useArmedResolveReturn } from './resolveReturnVisit';
 import { useRoomTriggers } from '../../triggers/useRoomTriggers';
 import { useRoomWorkflowOverlay } from '../cross-room/useRoomWorkflowOverlay';
 import {
@@ -111,6 +113,7 @@ type ThreadIndexOrdering = {
   filteredIds: string[];
   liveOrderedIds: string[];
   displayOrderedIds: string[];
+  beforeResolveOrder?: string[];
 };
 
 const EMPTY_RECORD_MAPS: ThreadIndexRecordMaps = {
@@ -131,6 +134,7 @@ type WarmThreadIndexEntry = {
   relatedAttachmentForksByThread: ReturnType<typeof useRoomThreadForks>;
   result: Omit<
     UseThreadIndexResult,
+    | 'compactOrderBeforeResolve'
     | 'standaloneRoots'
     | 'threadListLoading'
     | 'threadListReady'
@@ -198,6 +202,7 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   threadListLoading: boolean;
   refreshRoomThreadList: () => Promise<void>;
   applyThreadOverviewRelationEvents: (options: FetchedRelationOverviewUpdateOptions) => void;
+  compactOrderBeforeResolve?: { id: string; itemIds: string[] };
   /** The time the list was filtered at, renewed when a snooze ends (Compact's sections use it). */
   snoozeNow: number;
   /** Each thread's live background jobs and approvals, as the jobs bar lists them. */
@@ -226,6 +231,7 @@ export type ResolveThreadIndexSnapshotOptions = {
   threadSortControlSignature: string;
   focusedRoomOverviewRequested: boolean;
   focusedRoomOverviewRootId: string | undefined;
+  resolveDepartureId?: string;
   /** The clock the snoozed filter reads. */
   now?: number;
 };
@@ -319,6 +325,7 @@ export const resolveThreadIndexSnapshot = ({
   threadSortControlSignature,
   focusedRoomOverviewRequested,
   focusedRoomOverviewRootId,
+  resolveDepartureId,
   now = Date.now(),
 }: ResolveThreadIndexSnapshotOptions): ThreadIndexSnapshot => {
   const isForUser =
@@ -365,6 +372,9 @@ export const resolveThreadIndexSnapshot = ({
           threadRootIds: compactThreadRootIds,
           pinnedThreadRootIds,
           recordMap: compactThreadRecordMap,
+          beforeResolve: resolveDepartureId
+            ? threadRecordBeforeResolve(compactThreadRecordMap.get(resolveDepartureId))
+            : undefined,
         });
   const roomOverviewOrderActive = roomThreadFilterActive || showCompactRoomView;
   const activeLiveOverviewThreadRootIds = showCompactRoomView
@@ -486,7 +496,15 @@ export const useThreadIndex = ({
   }\0${compactViewRequested}\0${isAgentDm}\0${trustVersion}\0${threadSortControlSignature}\0${
     requestedThreadFilterState.unsupportedQuery
   }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}\0${JSON.stringify(relatedAttachmentKeys)}`;
-  const bypassWarmPeek = focusedRoomOverviewRequested || Boolean(focusEventInRoom && eventId);
+  const armedReturn = useArmedResolveReturn(
+    compactViewRequested && !threadId ? room.roomId : undefined
+  );
+  // A Back slide for a resolve needs the current activity, not the pre-open warm index.
+  const resolveDepartureId = armedReturn?.room === room ? armedReturn.root : undefined;
+  const bypassWarmPeek =
+    resolveDepartureId !== undefined ||
+    focusedRoomOverviewRequested ||
+    Boolean(focusEventInRoom && eventId);
   const cachedWarm =
     paused && !threadId && !bypassWarmPeek && lastWarmThreadIndex?.room === room
       ? lastWarmThreadIndex
@@ -910,6 +928,7 @@ export const useThreadIndex = ({
         threadSortControlSignature,
         focusedRoomOverviewRequested,
         focusedRoomOverviewRootId,
+        resolveDepartureId,
         now: Math.max(snoozeNow, timeNow),
       })
     );
@@ -931,12 +950,17 @@ export const useThreadIndex = ({
     threadSortControlSignature,
     focusedRoomOverviewRequested,
     focusedRoomOverviewRootId,
+    resolveDepartureId,
     snoozeNow,
     timeNow,
   ]);
 
+  const { beforeResolveOrder, ...compactOverviewOrdering } = snapshot.compactOverviewOrdering;
   const data: WarmThreadIndexEntry['result'] = warmPeek ?? {
     ...snapshot,
+    compactOverviewOrdering: beforeResolveOrder
+      ? compactOverviewOrdering
+      : snapshot.compactOverviewOrdering,
     roomSurfaceEventEntries,
     visibleThreadRootData,
     compactThreadRootData,
@@ -985,6 +1009,10 @@ export const useThreadIndex = ({
 
   return {
     ...data,
+    compactOrderBeforeResolve:
+      resolveDepartureId && beforeResolveOrder
+        ? { id: resolveDepartureId, itemIds: beforeResolveOrder }
+        : undefined,
     relatedAttachments,
     // A frozen index does not prove the server list finished paging.
     threadListLoading: roomThreadListLoading,

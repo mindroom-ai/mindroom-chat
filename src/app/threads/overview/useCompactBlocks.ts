@@ -67,6 +67,7 @@ type Options = {
   records?: ReadonlyMap<string, unknown>;
   indexPending?: boolean;
   deferRestore?: boolean;
+  restoreOffset?: boolean;
   peekTarget?: string;
   getRowId?: (row: Element) => string | undefined;
 };
@@ -92,6 +93,7 @@ export function useCompactBlocks(options: Options) {
       reachable: undefined as string | undefined,
       placed: false,
       left: false,
+      restoreOffset: false,
       allowProbe: true,
       end: false,
       input: 0,
@@ -105,7 +107,10 @@ export function useCompactBlocks(options: Options) {
   if (!state.placed) {
     const latestSaved = memory.get(roomId);
     if (latestSaved) state.saved = latestSaved;
+    // A cold window may still be measuring after the list decides to skip the cue.
+    state.restoreOffset ||= options.restoreOffset === true;
   }
+  const restoreOffset = options.restoreOffset || (!state.placed && state.restoreOffset);
   const { geometry, saved } = state;
   const savedScrollTopRef = useRef<{ roomId: string; scrollTop: number } | undefined>(undefined);
   const restoredScrollTopRef = useRef<number | undefined>(undefined);
@@ -148,7 +153,7 @@ export function useCompactBlocks(options: Options) {
   // layout finds every card down to the saved screen measured (`reachable`, like the range).
   const follows = !!saved?.scrollTop && !state.left;
   const back = follows && !state.placed;
-  const savedKeys = saved?.anchors.map(({ key }) => key) ?? [];
+  const savedKeys = restoreOffset ? [] : (saved?.anchors.map(({ key }) => key) ?? []);
   const survivors = savedKeys.filter((id) => index.has(id));
   const backSlot = slots(survivors).at(-1);
   const warm = survivors.some((id) => geometry.visible.includes(id));
@@ -169,7 +174,7 @@ export function useCompactBlocks(options: Options) {
   const indexedPreview = peekTarget !== undefined && targetSlot !== undefined;
   const previewNeedsLayout = indexedPreview && (!targetReady || !placeReady);
   const awaitingPeekWrite = paused && indexedPreview && back && !warm;
-  const freezeDiscovery = paused && !previewNeedsLayout && !awaitingPeekWrite;
+  const freezeDiscovery = paused && !restoreOffset && !previewNeedsLayout && !awaitingPeekWrite;
   // A new order, and a new mount, is drawn where the list is, or where Back puts it: the block
   // `here`, by the heights there are. The cards that were in view stay mounted wherever they
   // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
@@ -234,7 +239,7 @@ export function useCompactBlocks(options: Options) {
   // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
   // Refresh occupied heights at the top, or measure the shells as they enter the window.
   let probe = -1;
-  if (!paused || previewNeedsLayout) {
+  if (!paused || restoreOffset || previewNeedsLayout) {
     probe =
       missing >= 0 || reader[0]! > 0
         ? missing
@@ -413,6 +418,7 @@ export function useCompactBlocks(options: Options) {
       restoredScrollTopRef.current = undefined;
       state.placed = false;
       state.left = false;
+      state.restoreOffset = false;
       state.reachable = undefined;
       state.allowProbe = true;
     };
@@ -620,6 +626,7 @@ export function useCompactBlocks(options: Options) {
     liveIds,
     extentComplete,
     placeReady,
+    restoreOffset,
     targetReady,
     prepareEnd,
     retireBack,

@@ -125,6 +125,7 @@ type RestoreState = {
   memoryKey: string;
   /** Cleared once the restore is done following late layout. */
   snapshot?: ScrollAnchorSnapshot;
+  explicit?: true;
   /** The rows the last write put back in place. */
   placedRows: string[];
   /** Every row's key, in order, at the last write. */
@@ -172,6 +173,8 @@ type ScrollAnchorMemoryOptions = {
   contentRef: RefObject<HTMLElement | null>;
   /** False until the rows to restore against have rendered. */
   ready: boolean;
+  /** Resolve Back reopens the current order at the saved offset, not at a saved row. */
+  restoreOffset?: boolean;
   /** Opt in to saving on departure into a live passive layer, before Activity hides it. */
   passive?: boolean;
   /** Optional handoff for a window that waits for the first write. */
@@ -198,6 +201,7 @@ export function useScrollAnchorMemory({
   scrollRef,
   contentRef,
   ready,
+  restoreOffset,
   passive,
   progress,
   getRowId = getAnchorKey,
@@ -240,6 +244,14 @@ export function useScrollAnchorMemory({
     const restore = () => {
       const { snapshot } = state;
       if (!snapshot) return;
+      if (restoreOffset && !state.explicit) {
+        if (view.scrollTop === state.lastAppliedScrollTop) {
+          view.scrollTop = snapshot.scrollTop;
+          stopFollowing();
+          progress?.onWrite?.();
+        } else stopFollowing();
+        return;
+      }
       const placement = placeRows(view, snapshot, state.placedRows, getRowId);
       const rowOrder = getRowKeys(view, getRowId);
       // A reader who left at the top stays at the top, where rows that moved
@@ -274,7 +286,18 @@ export function useScrollAnchorMemory({
       observer?.disconnect();
       view.removeEventListener('scroll', handleScroll);
     };
-  }, [contentRef, getRowId, memory, memoryKey, passive, progress, ready, restarts, scrollRef]);
+  }, [
+    contentRef,
+    getRowId,
+    memory,
+    memoryKey,
+    passive,
+    progress,
+    ready,
+    restoreOffset,
+    restarts,
+    scrollRef,
+  ]);
 
   const scheduleViewport = useRef<() => void>(undefined);
   useLayoutEffect(() => {
@@ -345,6 +368,7 @@ export function useScrollAnchorMemory({
       restoreRef.current = {
         memoryKey,
         snapshot: place,
+        explicit: true,
         placedRows: [],
         rowOrder: [],
         lastAppliedScrollTop,

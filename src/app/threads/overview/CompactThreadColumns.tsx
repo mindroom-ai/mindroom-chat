@@ -257,6 +257,7 @@ export function CompactThreadColumns({
   fullOrder,
   scopeKey,
   positions,
+  restoreOffset,
   placers,
   onWindowLayout,
   menuProtectedId,
@@ -401,6 +402,7 @@ export function CompactThreadColumns({
                 touchSwipeEnabled={!boardScrollsX}
                 scopeKey={scopeKey}
                 positions={positions}
+                restoreOffset={restoreOffset}
                 placers={placers}
                 onWindowLayout={onWindowLayout}
                 menuProtectedId={menuProtectedId}

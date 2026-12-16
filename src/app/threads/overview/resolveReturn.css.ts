@@ -23,6 +23,8 @@ const FOLD_DURATION_MS = 254;
 export const LEAVE_DELAY_MS = FOLD_START_MS + FOLD_DURATION_MS;
 const CHECK_SIZE = 18;
 export const ENTERING = 'data-resolve-return-entering';
+export const SOURCE = 'data-resolve-return-source';
+globalStyle(`[${SOURCE}] [data-compact-card-resolved-badge]`, { display: 'none' });
 export const CHECK_CENTER = '--resolve-return-check-center';
 export const CHECK_GUTTER = '--resolve-return-check-gutter';
 export const CHECK_GUTTER_PX = CHECK_SIZE + 10;

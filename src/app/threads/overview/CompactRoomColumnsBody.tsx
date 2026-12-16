@@ -14,6 +14,7 @@ import { useCompactColumnsBoard } from './useCompactColumnsBoard';
 export type CompactRoomColumnsBodyProps = CompactListBodyProps & {
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   sections: readonly CompactThreadSection[];
+  departingId?: string;
   sectionOrder?: readonly CompactThreadSectionId[];
   getRecord: (id: string) => ThreadRecord | undefined;
   menuProtectedId?: string;
@@ -30,6 +31,7 @@ export function CompactRoomColumnsBody({
   scopeKey,
   cards,
   sections,
+  departingId,
   folded,
   sectionOrder,
   sectionCounts,
@@ -40,6 +42,7 @@ export function CompactRoomColumnsBody({
   getRecord,
   getRowId,
   memory,
+  restoreOffset,
   focusRequest,
   pinError,
   notice,
@@ -57,6 +60,7 @@ export function CompactRoomColumnsBody({
     viewRef,
     scopeKey,
     sections,
+    departingId,
     folded,
     scrollMemory: memory,
     getRowId,
@@ -116,6 +120,7 @@ export function CompactRoomColumnsBody({
         scopeKey={scopeKey}
         placers={board.placers}
         positions={board.positions}
+        restoreOffset={restoreOffset}
         onWindowLayout={onViewport ? board.onWindowLayout : undefined}
         menuProtectedId={menuProtectedId}
         bucketMotion={bucketMotion}

@@ -78,6 +78,7 @@ export type UseCompactColumnsBoardOptions = {
   viewRef: RefObject<HTMLElement | null>;
   scopeKey: string;
   sections: readonly CompactThreadSection[];
+  departingId?: string;
   folded: readonly CompactThreadSectionId[];
   scrollMemory: ScrollAnchorMemory;
   onViewport?: ReportScrollViewport;
@@ -89,6 +90,7 @@ export const useCompactColumnsBoard = ({
   viewRef,
   scopeKey,
   sections,
+  departingId,
   folded,
   scrollMemory,
   onViewport,
@@ -119,8 +121,10 @@ export const useCompactColumnsBoard = ({
   const cancelPlacement = useRef<() => void>(undefined);
   const allOpenIds = useMemo(() => {
     const foldedSet = new Set(folded);
-    return sections.flatMap((section) => (foldedSet.has(section.id) ? [] : section.rootIds));
-  }, [folded, sections]);
+    return sections.flatMap((section) =>
+      foldedSet.has(section.id) ? [] : section.rootIds.filter((id) => id !== departingId)
+    );
+  }, [departingId, folded, sections]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const placeCard = useCallback<PlaceColumnCard>(
     (id, complete) => {
