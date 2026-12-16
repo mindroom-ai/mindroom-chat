@@ -2,7 +2,6 @@ import { DISCLOSURE_KEY_PREFIX } from '../ui/manualExpansionState';
 
 export {
   DISCLOSURE_KEY_PREFIX,
-  MANUAL_EXPANSION_STATE_LIMIT,
   ManualExpansionStateContext,
   rememberManualExpansionState,
   usePersistedDisclosure,

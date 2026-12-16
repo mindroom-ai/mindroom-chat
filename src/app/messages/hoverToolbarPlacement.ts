@@ -83,26 +83,10 @@ const TRAVEL_GAP_PX = 6;
 // The lowest a toolbar moved into its row goes: this far above the row's bottom.
 const ROW_END_GAP_PX = 4;
 
-/**
- * The lowest point of what floats over the top of a scroller where a toolbar spanning `left` to
- * `right` would sit, including the sticky header and any top controls. In the reading
- * layout, the pill can use the transparent gap that the banner reserves in scroll padding.
- */
-const coveredUntilY = (
-  scroller: HTMLElement,
-  left: number,
-  right: number,
-  reading: boolean
-): number => {
+/** The toolbar can use the reading layout's transparent gap inside the scroll padding. */
+const coveredUntilY = (scroller: HTMLElement, reading: boolean): number => {
   const inset = reading ? readVisibleTopInset(scroller) : readTopInset(scroller);
-  let bottom = scroller.getBoundingClientRect().top + inset + TRAVEL_GAP_PX;
-  scroller.querySelectorAll(`[${TIMELINE_OVERLAY_ATTRIBUTE}]`).forEach((overlay) => {
-    const rect = overlay.getBoundingClientRect();
-    if (rect.width > 0 && rect.left < right && rect.right > left) {
-      bottom = Math.max(bottom, rect.bottom + CONTROL_GAP_PX);
-    }
-  });
-  return bottom;
+  return scroller.getBoundingClientRect().top + inset + TRAVEL_GAP_PX;
 };
 
 /** A control's top and bottom, relative to the top of the toolbar's row. */
@@ -349,7 +333,7 @@ export const useToolbarClearance = (
         );
         const sender = row.querySelector(SENDER_LINE);
         const [senderLine] = sender ? controlSpan(sender) : [];
-        const covered = coveredUntilY(scroller, left, right, !!readingBody) - rowRect.top;
+        const covered = coveredUntilY(scroller, !!readingBody) - rowRect.top;
         const top =
           toolbarOffset(
             resting,
