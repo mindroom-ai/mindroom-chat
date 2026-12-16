@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { setTimeout as wait } from 'node:timers/promises';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { fireEvent } from '@testing-library/react';
+import { fireEvent, within } from '@testing-library/react';
 import parse from 'html-react-parser';
 import { useCallback, useLayoutEffect, useReducer, useRef, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalDecisionControls } from '../approvals/ApprovalDecisionControls';
 import * as attachments from '../event-store/cache/attachmentRepository';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { RunErrorCard } from '../messages/agent-run/RunErrorCard';
@@ -17,6 +18,7 @@ import { getReactCustomHtmlParser } from '../messages/html/react-custom-html-par
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { WorkflowQuestionCard } from '../messages/workflow-run/WorkflowQuestionCard';
 import { FootnoteItem, FootnoteLink, FootnoteScopeProvider } from '../rich-text/Footnote';
+import { ScrollableTable } from '../rich-text/ScrollableTable';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { TodoPokeMarker } from '../messages/TodoPokeMarker';
@@ -845,6 +847,46 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       expect(bottomFollow.isOpeningThread('$thread-1')).toBe(!chosen);
     }
   );
+
+  it('keeps the phone table in view when Read by row makes the same reply taller', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(700);
+    const { scrollElement, render, getVirtualizer, bottomFollow } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      <ScreenSizeProvider value={ScreenSize.Mobile}>
+        <ScrollableTable readRows={() => ({ headers: ['Month'], rows: [['April']] })}>
+          <tbody>
+            <tr>
+              <td>April</td>
+            </tr>
+          </tbody>
+        </ScrollableTable>
+      </ScreenSizeProvider>
+    );
+    const reply = within(scrollElement);
+    const press = async (name: string) => {
+      const button = reply.getByRole('button', { name });
+      fireEvent.pointerDown(button, { pointerId: 1 });
+      fireEvent.pointerUp(button, { pointerId: 1 });
+      await Promise.resolve();
+      flushSync(() => button.click());
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    };
+
+    await press('Show table'); // Pressing the already-selected chip is not a reading choice.
+    expect(reply.getByRole('table')).toBeTruthy();
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+
+    await press('Read by row');
+    expect(reply.getByRole('listitem').textContent).toBe('MonthApril');
+    // Model the taller layout of the reply already on screen. No events were added.
+    getVirtualizer().resizeItem(1, ROW_HEIGHT + 720);
+    render();
+    expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBeGreaterThan(500);
+    expect(scrollElement.scrollTop).toBe(0);
+  });
 
   it.each(['summary', 'default-details', 'show-full', 'fade', 'todo'] as const)(
     'keeps the chosen %s reply visible when older history lands after the root',

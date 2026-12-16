@@ -232,6 +232,7 @@ export function CodeBlockView({
         aria-label={t('messageCodeBlock.wrap')}
         title={t('messageCodeBlock.wrap')}
         aria-pressed={wrap}
+        data-message-disclosure-toggle=""
         onClick={() => setWrap((value) => !value)}
       >
         <WrapTextIcon />

@@ -202,6 +202,9 @@ export function MermaidBlock({
               className={classNames(css.CodeBlockAction, mermaidCss.MermaidToggle)}
               aria-label={toggleLabel}
               title={toggleLabel}
+              data-message-disclosure-toggle={
+                showingDiagram || preferredView === 'source' ? '' : undefined
+              }
               onClick={() =>
                 setViewOverride({ searchMatch, view: showingDiagram ? 'source' : 'diagram' })
               }
