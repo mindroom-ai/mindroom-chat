@@ -30,9 +30,8 @@ const fixture = () => {
     baseUrl: 'https://example.org',
     userId: VIEWER,
     store: new MemoryStore(),
-    timelineSupport: true,
   });
-  const room = new Room(ROOM, mx, VIEWER);
+  const room = new Room(ROOM, mx, VIEWER, { timelineSupport: true });
   mx.store.storeRoom(room);
   const event = (type: string, id: string, content: object, offset = 0) =>
     new MatrixEvent({
