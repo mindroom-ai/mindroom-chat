@@ -467,9 +467,13 @@ it.each(['list', 'columns'] as const)(
   }
 );
 
-it.each(['ltr', 'rtl'])(
-  'restores board scroll and keeps the check in the %s clipped fold',
-  async (direction) => {
+it.each([
+  { direction: 'ltr', top: 0, bottom: 60, inline: 20, center: '20px', gutter: '48px' },
+  { direction: 'rtl', top: 60, bottom: 0, inline: 20, center: '80px', gutter: '48px' },
+  { direction: 'ltr', top: 60, bottom: 0, inline: 0, center: '80px', gutter: '28px' },
+])(
+  'restores board scroll and centers the check in the clipped fold ($direction, $top, $inline)',
+  async ({ direction, top, bottom, inline, center, gutter }) => {
     vi.useFakeTimers();
     const boardIn = (host: HTMLElement) =>
       host.querySelector<HTMLElement>('[data-compact-columns-board]')!;
@@ -479,10 +483,10 @@ it.each(['ltr', 'rtl'])(
       const body = host.querySelector('[data-compact-column-body="working"]')!;
       row.style.direction = direction;
       Object.defineProperty(board, 'getBoundingClientRect', {
-        value: () => new DOMRect(direction === 'rtl' ? 20 : 0, 0, 280, 600),
+        value: () => new DOMRect(direction === 'rtl' ? inline : 0, 0, 300 - inline, 600),
       });
       Object.defineProperty(body, 'getBoundingClientRect', {
-        value: () => new DOMRect(0, 40, 320, 560),
+        value: () => new DOMRect(0, top, 320, bottom ? 100 - bottom : 600 - top),
       });
       board.scrollLeft = 180;
       fireEvent.scroll(board);
@@ -493,9 +497,10 @@ it.each(['ltr', 'rtl'])(
     expect(board.scrollLeft).toBe(180);
     const cue = page.container.querySelector<HTMLElement>(DEPARTURE);
     expect(cue?.style.clipPath).toBe(
-      direction === 'rtl' ? 'inset(40px 0px 0px 20px)' : 'inset(40px 20px 0px 0px)'
+      `inset(${top}px ${direction === 'ltr' ? inline : 0}px ${bottom}px ${direction === 'rtl' ? inline : 0}px)`
     );
-    expect(cue?.style.getPropertyValue('--resolve-return-check-gutter')).toBe('48px');
+    expect(cue?.style.getPropertyValue('--resolve-return-check-center')).toBe(center);
+    expect(cue?.style.getPropertyValue('--resolve-return-check-gutter')).toBe(gutter);
     // jsdom does not queue the native scroll notification for the board's layout-effect write.
     fireEvent.scroll(board);
     await act(() => vi.advanceTimersByTimeAsync(32));

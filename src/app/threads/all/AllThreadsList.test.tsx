@@ -4,7 +4,7 @@ import { createStore } from 'jotai';
 import { createClient, EventType, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { useRef, useState } from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bindHomeserverReachability,
   createHomeserverReachability,
@@ -155,7 +155,7 @@ describe('AllThreadsList', () => {
     expect(document.activeElement).toBe(restore ? card : document.body);
   });
 
-  it('restores keyboard focus to the visible card that moves to expanded Done', () => {
+  it.each([true, false])('honors a keyboard return (expanded Done: %s)', (expanded) => {
     vi.useFakeTimers();
     stubCompactLayout({ viewAttr: 'data-space-threads-list', clientHeight: 600 });
     const { rects } = standInForListMotion();
@@ -165,23 +165,6 @@ describe('AllThreadsList', () => {
         ? rect.call(this)
         : new DOMRect(0, 0, 300, 600);
     });
-    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'checkVisibility');
-    Object.defineProperty(HTMLElement.prototype, 'checkVisibility', {
-      configurable: true,
-      value(this: HTMLElement, options?: CheckVisibilityOptions) {
-        const style = this.closest<HTMLElement>('[data-motion-row]')?.style;
-        // jsdom does not apply the browser's opacity transition delay.
-        return (
-          !options?.opacityProperty ||
-          (style?.opacity !== '0' && !style?.transition.startsWith('opacity'))
-        );
-      },
-    });
-    onTestFinished(() => {
-      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'checkVisibility', descriptor);
-      else Reflect.deleteProperty(HTMLElement.prototype, 'checkVisibility');
-    });
-
     const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
     const room = new Room(ROOM_A, mx, ME);
     const roomsById = new Map([[ROOM_A, { room, name: 'Engineering', kind: 'room' as const }]]);
@@ -218,8 +201,8 @@ describe('AllThreadsList', () => {
             { id: 'working', rootIds: resolved ? [next.key] : [origin.key, next.key] },
             { id: 'done', rootIds: resolved ? [origin.key, done.key] : [done.key] },
           ]}
-          expandDone
-          foldedSections={[]}
+          expandDone={expanded}
+          foldedSections={['done']}
           onToggleSectionFold={vi.fn()}
           onReorderSections={vi.fn()}
           roomsById={roomsById}
@@ -255,11 +238,20 @@ describe('AllThreadsList', () => {
     const card = () => screen.getByRole('button', { name: /^Open thread: Origin card/ });
     fireEvent.click(card());
     fireEvent.click(screen.getByRole('button', { name: 'Resolve and return by keyboard' }));
+    const departure = () => container.querySelector('[data-resolve-return-departure]');
+    expect(departure() === null).toBe(expanded);
     tickFrames(12);
-    expect(container.querySelector('[data-resolve-return-playing]')?.textContent).toContain(
-      'Origin card'
-    );
-    expect(document.activeElement).toBe(card());
+    if (expanded) {
+      expect(departure()).toBeNull();
+      const doneRow = container.querySelector<HTMLElement>(
+        '[data-scroll-anchor="$done"] [data-motion-row]'
+      );
+      expect(doneRow?.style.translate).toBe('');
+      expect(document.activeElement).toBe(card());
+    } else {
+      expect(departure()?.hasAttribute('data-resolve-return-playing')).toBe(true);
+      expect(document.activeElement).toBe(document.body);
+    }
   });
 
   it('keeps warm Back placement when the checkpoint starts reporting the viewport', () => {

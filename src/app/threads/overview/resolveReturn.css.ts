@@ -21,6 +21,7 @@ const FOLD_START_MS = 456;
 const FOLD_DURATION_MS = 254;
 export const LEAVE_DELAY_MS = FOLD_START_MS + FOLD_DURATION_MS;
 const CHECK_SIZE = 18;
+export const CHECK_CENTER = '--resolve-return-check-center';
 export const CHECK_GUTTER = '--resolve-return-check-gutter';
 export const CHECK_GUTTER_PX = CHECK_SIZE + 10;
 export const Departure = style({
@@ -61,7 +62,7 @@ globalStyle(`${playing} > *`, {
 });
 const surface = `${playing} .${Card}`;
 globalStyle(surface, {
-  // Only a clipped copy moves its check inward and reserves that space from its content.
+  // A clipped copy reserves a gutter even when its check shifts onto the title or metadata.
   paddingInlineEnd: `var(${CHECK_GUTTER}, ${config.space.S300})`,
   backgroundColor: `color-mix(in srgb, ${color.Success.Container} 78%, ${color.SurfaceVariant.Container})`,
   borderColor: color.Success.ContainerLine,
@@ -75,7 +76,7 @@ globalStyle(`${surface}::before`, {
   content: "''",
   position: 'absolute',
   insetInlineEnd: `calc(var(${CHECK_GUTTER}, ${CHECK_GUTTER_PX}px) - ${CHECK_SIZE}px)`,
-  insetBlockStart: '50%',
+  insetBlockStart: `var(${CHECK_CENTER}, 50%)`,
   translate: '0 -50%',
   inlineSize: CHECK_SIZE,
   blockSize: CHECK_SIZE,

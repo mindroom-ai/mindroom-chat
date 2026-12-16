@@ -2,13 +2,13 @@ import { LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, motionAllowed } from '../../ui/li
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import { compactCardClipBounds } from './compactCardKeys';
-import { CHECK_GUTTER, CHECK_GUTTER_PX, Departure, LEAVE_DELAY_MS } from './resolveReturn.css';
+import * as css from './resolveReturn.css';
 
 const ROW = 'data-motion-row';
 const COLUMN = 'data-compact-column';
 const BOARD = '[data-compact-columns-board]';
 const STATIC_HOLD_MS = 790;
-const delayedEasing = `${motion.easing.Standard} ${LEAVE_DELAY_MS}ms`;
+const delayedEasing = `${motion.easing.Standard} ${css.LEAVE_DELAY_MS}ms`;
 const columnTransition = transition(
   ['translate', 'inline-size', 'margin-inline-end'],
   motion.duration.Slower,
@@ -81,7 +81,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
   snapshot.setAttribute('inert', '');
   snapshot.setAttribute('aria-hidden', 'true');
   snapshot.setAttribute('data-resolve-return-departure', '');
-  snapshot.classList.add(Departure);
+  snapshot.classList.add(css.Departure);
   Object.assign(snapshot.style, {
     position: 'absolute',
     margin: '0',
@@ -92,20 +92,22 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     width: `${source.width}px`,
     height: `${source.height}px`,
   });
-  const insets = [
-    clip.top - source.top,
-    source.right - clip.right,
-    source.bottom - clip.bottom,
-    clip.left - source.left,
-  ] as const;
+  const topCut = Math.max(0, clip.top - source.top);
+  const rightCut = Math.max(0, source.right - clip.right);
+  const bottomCut = Math.max(0, source.bottom - clip.bottom);
+  const leftCut = Math.max(0, clip.left - source.left);
   // The outer clip restores the source viewport; the fold animates the copy's inner content.
-  if (insets.some((inset) => inset > 0)) {
-    snapshot.style.clipPath = `inset(${insets.map((inset) => `${Math.max(0, inset)}px`).join(' ')})`;
-    const endCut = insets[getComputedStyle(row).direction === 'rtl' ? 3 : 1];
-    if (endCut > 0) snapshot.style.setProperty(CHECK_GUTTER, `${endCut + CHECK_GUTTER_PX}px`);
+  if (topCut || rightCut || bottomCut || leftCut) {
+    snapshot.style.clipPath = `inset(${topCut}px ${rightCut}px ${bottomCut}px ${leftCut}px)`;
+    const blockOffset = (topCut - bottomCut) / 2;
+    const endCut = getComputedStyle(row).direction === 'rtl' ? leftCut : rightCut;
+    if (blockOffset)
+      snapshot.style.setProperty(css.CHECK_CENTER, `${source.height / 2 + blockOffset}px`);
+    if (endCut || blockOffset)
+      snapshot.style.setProperty(css.CHECK_GUTTER, `${endCut + css.CHECK_GUTTER_PX}px`);
   }
 
-  return (next: HTMLElement, stop: () => void, keepLiveCardVisible: boolean) => {
+  return (next: HTMLElement, stop: () => void, returningFocus: boolean) => {
     const viewport = next.getBoundingClientRect();
     if (!viewport.width) return undefined;
     if (Math.abs(viewport.width - origin.width) > 2) return null;
@@ -113,15 +115,10 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     const rtl = board && getComputedStyle(board).direction === 'rtl';
     const holdLayout = (rows: HTMLElement[], bounds: DOMRect) => {
       const parts: ReturnType<typeof hold>[] = [];
-      const focusRow = keepLiveCardVisible && rows.find((row) => row.getAttribute(ROW) === id);
-      const fadeIn = (element: HTMLElement) => {
-        if (!focusRow || !element.contains(focusRow))
-          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
-      };
       for (const { element, rect } of measure(read(next, COLUMN), bounds)) {
         const was = columnsBefore.get(element.getAttribute(COLUMN));
         if (!was) {
-          fadeIn(element);
+          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
           continue;
         }
         // Let CSS keep the destination's flex footprint while the visible width interpolates.
@@ -148,7 +145,8 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       for (const { element, rect } of measure(rows, bounds)) {
         const key = element.getAttribute(ROW);
         const was = rowsBefore.get(key);
-        if (key === id) fadeIn(element);
+        if (key === id)
+          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
         else if (was) {
           const dx = board ? 0 : was.left - rect.left;
           const dy = was.top - rect.top;
@@ -160,7 +158,11 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       }
       return parts;
     };
-    let parts = holdLayout(read(next, ROW), viewport);
+    const liveRow = (rows: HTMLElement[]) => rows.find((element) => element.getAttribute(ROW) === id);
+    const rows = read(next, ROW);
+    // Leave the keyboard destination and its neighbors entirely to native placement and focus.
+    if (returningFocus && liveRow(rows)) return null;
+    let parts = holdLayout(rows, viewport);
     const copy = snapshot.cloneNode(true) as HTMLElement;
     next.prepend(copy);
     // Remounts settle toolbar insets and fill the first virtual window before this frame.
@@ -169,8 +171,9 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       parts.forEach((part) => part.finish('none'));
       const bounds = next.getBoundingClientRect();
       const rows = read(next, ROW);
-      const live = rows.find((element) => element.getAttribute(ROW) === id);
+      const live = liveRow(rows);
       if (live) {
+        if (returningFocus) return stop();
         // Read the real destination before holding columns at their source positions again.
         const { left, top } = relativeRect(live, bounds);
         if (Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5) return stop();

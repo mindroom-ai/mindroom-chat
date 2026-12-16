@@ -83,6 +83,7 @@ vi.mock('react-i18next', () => ({
 
 export const room = {
   roomId: ROOM_ID,
+  client: {},
   getLiveTimeline: () => ({ getState: () => undefined }),
 } as unknown as Room;
 export const list = (

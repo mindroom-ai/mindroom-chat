@@ -1,7 +1,6 @@
-import { useContext, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { useContext, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { UNSAFE_LocationContext } from 'react-router-dom';
-import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { overviewCardReturnAt } from '../../routes/historyStack';
 import { joinPathComponent } from '../../routes/pathUtils';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
@@ -43,12 +42,6 @@ export function useResolveReturn(
   projectedDeparture: (id: string) => boolean | undefined
 ) {
   const route = useContext(UNSAFE_LocationContext);
-  const mx = useOptionalMatrixClient();
-  // Keep the card paintable even if the focus owner consumes its request during placement.
-  const focusReturnId = useMemo(
-    () => mx && route && overviewCardReturnAt(mx, route.location)?.id,
-    [mx, route]
-  );
   const paused = usePanePaused() || passive;
   const departure = useLatestRef(projectedDeparture);
   const refreshRef = useRef<() => void>(undefined);
@@ -74,6 +67,8 @@ export function useResolveReturn(
       return undefined;
     }
     if (frame.scope !== scope || (!arrived && !(paused && thread))) return undefined;
+    const returningFocus =
+      arrived && !paused && overviewCardReturnAt(frame.room.client, location)?.id === frame.id;
     let presentation: ReturnType<typeof frame.show>;
     let played = false;
     const stop = () => {
@@ -92,7 +87,7 @@ export function useResolveReturn(
       const left = departure.current(frame.id);
       if (left === false) return stop();
       if (left === undefined) return;
-      presentation ??= frame.show(list, stop, focusReturnId === frame.id);
+      presentation ??= frame.show(list, stop, returningFocus);
       if (presentation === null && arrived && !paused) return stop();
       if (presentation && arrived && !paused && write.written) {
         played = true;
@@ -117,7 +112,7 @@ export function useResolveReturn(
       unwatchScroll?.();
       presentation?.finish();
     };
-  }, [departure, focusReturnId, host, paused, route, scope]);
+  }, [departure, host, paused, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.
   useLayoutEffect(() => refreshRef.current?.());
