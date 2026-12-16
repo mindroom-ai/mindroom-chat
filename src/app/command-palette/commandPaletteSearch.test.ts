@@ -88,6 +88,9 @@ describe('commandPaletteSearchConfig', () => {
     expect(shape(commandPaletteSearchConfig.actions)).toEqual([
       ['title', 1, true],
       ['keywords', 0.7, false],
+      ['spaceName', 1, true],
+      ['spaceCommand', 0.95, false],
+      ['title', 0.5, false],
       ['description', 0.5, false],
       ['tag', 0.5, false],
     ]);
