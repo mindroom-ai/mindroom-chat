@@ -156,6 +156,7 @@ export function useRoomExit(preview = false) {
       const joined = store.get(allRoomsAtom);
       const inSection = (id: string) => {
         if (!params.spaceIdOrAlias) {
+          if (section === ACTIVITY_PATH || section === THREADS_PATH) return false;
           return section === DIRECT_PATH
             ? directs.has(id)
             : section !== HOME_PATH || !directs.has(id);

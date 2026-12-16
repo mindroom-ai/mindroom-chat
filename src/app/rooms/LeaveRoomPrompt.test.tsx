@@ -222,8 +222,8 @@ describe('LeaveRoomPrompt', () => {
     [`/${SPACE}/`, 'cached left subspace', SPACE_ROOM_PATH, false],
     ['/direct/', 'direct', DIRECT_ROOM_PATH, true],
     ['/direct/', 'ordinary', DIRECT_ROOM_PATH, false],
-    ['/threads/', 'ordinary', THREADS_ROOM_PATH, true],
-    ['/activity/', 'ordinary', ACTIVITY_ROOM_PATH, true],
+    ['/threads/', 'ordinary', THREADS_ROOM_PATH, false],
+    ['/activity/', 'ordinary', ACTIVITY_ROOM_PATH, false],
   ] as const)('leaves %s with a %s parent', async (section, kind, pattern, opensParent) => {
     const store = createStore();
     const parent = '!parent:test';
@@ -256,6 +256,7 @@ describe('LeaveRoomPrompt', () => {
         rooms: new Set(pattern === DIRECT_ROOM_PATH ? ['!r:test', parent] : [parent]),
       });
     }
+    const hasEvent = pattern === THREADS_ROOM_PATH || pattern === ACTIVITY_ROOM_PATH;
     const router = createMemoryRouter(
       [
         {
@@ -268,7 +269,7 @@ describe('LeaveRoomPrompt', () => {
           ],
         },
       ],
-      { initialEntries: [`${section}!r:test/`] }
+      { initialEntries: [`${section}!r:test/${hasEvent ? '$event:test/' : ''}`] }
     );
     leave.mockResolvedValue({});
     act(() =>
