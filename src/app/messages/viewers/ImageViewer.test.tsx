@@ -155,7 +155,12 @@ it.each(['loading', 'retry'])('drops pinch and ignores zoom without a picture (%
     deltaY: -100,
   });
   fireEvent(surface, wheel);
-  expect(wheel.defaultPrevented).toBe(false);
+  expect(wheel.defaultPrevented).toBe(true);
+  openMenu();
+  expect(screen.getByRole('menuitem', { name: 'Fit image (100%)' }).hasAttribute('disabled')).toBe(
+    true
+  );
+  openMenu();
 
   rerender(<ImageViewer {...props} src="blob:b" />);
   expect(screen.getByRole('img').style.transform).toContain('scale(1)');

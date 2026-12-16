@@ -93,7 +93,6 @@ export const useZoom = (
   useEffect(() => {
     if (!target) return undefined;
     const touchListenerTarget = touchTarget?.current ?? target;
-    const wheelListenerTarget = wheelTarget?.current ?? target;
     let pinch: { distance: number; zoom: number; centre: ZoomOffset } | undefined;
     const touchCentre = (touches: TouchList): ZoomOffset => {
       const [first, second] = [touches[0]!, touches[1]!];
@@ -126,29 +125,35 @@ export const useZoom = (
       pinch = undefined;
       setIsZooming(false);
     };
+    touchListenerTarget.addEventListener('touchstart', handleTouchStart, { passive: true });
+    touchListenerTarget.addEventListener('touchmove', handleTouchMove, { passive: false });
+    touchListenerTarget.addEventListener('touchend', handleTouchEnd);
+    touchListenerTarget.addEventListener('touchcancel', handleTouchEnd);
+    return () => {
+      touchListenerTarget.removeEventListener('touchstart', handleTouchStart);
+      touchListenerTarget.removeEventListener('touchmove', handleTouchMove);
+      touchListenerTarget.removeEventListener('touchend', handleTouchEnd);
+      touchListenerTarget.removeEventListener('touchcancel', handleTouchEnd);
+    };
+  }, [target, touchTarget, setZoom]);
+
+  useEffect(() => {
+    const wheelListenerTarget = wheelTarget?.current ?? target;
+    if (!wheelListenerTarget) return undefined;
     const handleWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
+      // Don't let the browser zoom the page, even while the picture isn't available.
       event.preventDefault();
+      if (!target) return;
       zoomAtPoint(
         (current) => (event.deltaY < 0 ? current + step : current - step),
         event.clientX,
         event.clientY
       );
     };
-
-    touchListenerTarget.addEventListener('touchstart', handleTouchStart, { passive: true });
-    touchListenerTarget.addEventListener('touchmove', handleTouchMove, { passive: false });
-    touchListenerTarget.addEventListener('touchend', handleTouchEnd);
-    touchListenerTarget.addEventListener('touchcancel', handleTouchEnd);
     wheelListenerTarget.addEventListener('wheel', handleWheel, { passive: false });
-    return () => {
-      touchListenerTarget.removeEventListener('touchstart', handleTouchStart);
-      touchListenerTarget.removeEventListener('touchmove', handleTouchMove);
-      touchListenerTarget.removeEventListener('touchend', handleTouchEnd);
-      touchListenerTarget.removeEventListener('touchcancel', handleTouchEnd);
-      wheelListenerTarget.removeEventListener('wheel', handleWheel);
-    };
-  }, [target, touchTarget, wheelTarget, setZoom, zoomAtPoint, step]);
+    return () => wheelListenerTarget.removeEventListener('wheel', handleWheel);
+  }, [target, wheelTarget, zoomAtPoint, step]);
 
   return { zoom, zoomIn, zoomOut, setZoom, zoomAtPoint, zoomTargetRef, isZooming, aimed };
 };
