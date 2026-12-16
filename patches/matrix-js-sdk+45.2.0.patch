@@ -2550,7 +2550,7 @@ index 5f6d1e4..285809d 100644
  import { MAIN_ROOM_TIMELINE } from "../@types/read_receipts.js";
  import { threadIdForReceipt } from "../client.js";
  import { RoomEvent } from "./room.js";
-+import { readsNothingForSender } from "./read-receipt.js";
++import { isThreadLinkMarker, readsNothingForSender } from "./read-receipt.js";
  import { logger } from "../logger.js";
  
  /**
@@ -2646,8 +2646,8 @@ index 5f6d1e4..285809d 100644
 -    if (event.getSender() === userId && !event.status) {
 -      return event.getId();
 -    }
-+    // MindRoom: an event of the user that reads nothing for them (readsNothingForSender) is passed over.
-+    const latest = timeline?.findLast(event => event.getSender() !== userId || !readsNothingForSender(event));
++    // MindRoom: pass over every link marker and the reader's own events that read nothing.
++    const latest = timeline?.findLast(event => event.getSender() === userId ? !readsNothingForSender(event) : !isThreadLinkMarker(event));
 +    return latest?.getSender() === userId;
    }
 -  return undefined;
@@ -8879,7 +8879,7 @@ index f91afa6..d384b73 100644
  import { threadIdForReceipt } from "../client.ts";
  import { type Room, RoomEvent } from "./room.ts";
  import { type MatrixEvent } from "./event.ts";
-+import { readsNothingForSender } from "./read-receipt.ts";
++import { isThreadLinkMarker, readsNothingForSender } from "./read-receipt.ts";
  import { logger } from "../logger.ts";
  
  /**
@@ -8953,8 +8953,8 @@ index f91afa6..d384b73 100644
  
 -        const latestEventId = latestEventIdSentByUser(timeline, userId);
 -        return !!latestEventId && isAfterOrSame(latestEventId, eventId, this.room);
-+        // MindRoom: an event of the user that reads nothing for them (readsNothingForSender) is passed over.
-+        const latest = timeline?.findLast((event) => event.getSender() !== userId || !readsNothingForSender(event));
++        // MindRoom: pass over every link marker and the reader's own events that read nothing.
++        const latest = timeline?.findLast((event) => event.getSender() === userId ? !readsNothingForSender(event) : !isThreadLinkMarker(event));
 +        return latest?.getSender() === userId;
      }
 -

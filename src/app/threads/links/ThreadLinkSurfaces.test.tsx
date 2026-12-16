@@ -4,9 +4,11 @@ import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
   createClient,
+  Direction,
   EventType,
   KnownMembership,
   MatrixEvent,
+  MatrixEventEvent,
   Room,
   RoomEvent,
   SyncState,
@@ -18,6 +20,7 @@ import {
   observeThreadLinks,
   threadLinkIndex,
 } from '../../event-store/thread-links/threadLinkIndex';
+import { loadRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
 import {
   clearThreadSummarySharedState,
   storeThreadSummaryInState,
@@ -113,13 +116,51 @@ it('searches live-only standalone roots outside the first 80 without fetching hi
   for (let i = 0; i < 81; i += 1) append(root(`$recent-${i}`, i + 2));
   expect(room.getThread('$old')).toBeNull();
   expect(room.getKnownEvent('$old')).toBeUndefined();
-  show(<ThreadLinkPicker room={room} threadId="$source" discover={false} onClose={vi.fn()} />);
+  const close = vi.fn();
+  show(<ThreadLinkPicker room={room} threadId="$source" discover={false} onClose={close} />);
   expect(screen.getAllByRole('menuitemradio')).toHaveLength(80);
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'The only exact match' } });
   expect(screen.getByRole('menuitemradio', { name: /The only exact match/ })).toBeTruthy();
   ignoreAuthor();
   expect(screen.queryByRole('menuitemradio', { name: /The only exact match/ })).toBeNull();
   expect(unreadNetwork).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(close).toHaveBeenCalledExactlyOnceWith();
+});
+
+it('refreshes an open picker for live decryption and standalone catalog publication', async () => {
+  const { mx, room, root, append, title, show } = setup();
+  const live = new MatrixEvent({ ...root('$live', 2).event, type: EventType.RoomMessageEncrypted });
+  append(live);
+  title('$live', 'Live choice');
+  const raw: IEvent = {
+    event_id: '$catalog',
+    origin_server_ts: 1,
+    room_id: ROOM,
+    sender: AUTHOR,
+    type: EventType.RoomMessage,
+    content: { msgtype: 'm.text', body: 'Catalog choice' },
+    unsigned: {},
+  };
+  // Already known, so cataloging it won't emit KnownEventsChanged.
+  room.addKnownEvent(new MatrixEvent(raw));
+  title('$catalog', 'Catalog choice');
+  show(<ThreadLinkPicker room={room} threadId="$source" discover={false} onClose={vi.fn()} />);
+  expect(screen.queryAllByRole('menuitemradio')).toEqual([]);
+  act(() => {
+    live['setClearData']({ clearEvent: { type: EventType.RoomMessage, content: raw.content } });
+    mx.emit(MatrixEventEvent.Decrypted, live);
+  });
+  expect(screen.getByRole('menuitemradio', { name: /Live choice/ })).toBeTruthy();
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({ start: 'edge', chunk: [raw] });
+  const lifetime = new AbortController();
+  onTestFinished(() => {
+    lifetime.abort();
+    mx.emit(ClientEvent.DeleteRoom, ROOM);
+  });
+  await act(() => loadRoomStandaloneRoots({ room, sessionId: SESSION, signal: lifetime.signal }));
+  expect(screen.getByRole('menuitemradio', { name: /Catalog choice/ })).toBeTruthy();
 });
 
 it('recovers historical links after live sync resumes without reopening the cached thread', async () => {

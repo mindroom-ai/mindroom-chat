@@ -53,7 +53,8 @@ export const isLinkableMessage = (event: MatrixEvent) =>
   (isVisibleThreadTextMessageEventType(event.getType()) ||
     matchesEnum(event.getType(), EventType.Sticker));
 
-const threadForMessage = (event: MatrixEvent) => {
+const threadForMessage = (event: MatrixEvent | undefined) => {
+  if (!event || !isLinkableMessage(event)) return undefined;
   const relation = event.getRelation();
   if (relation?.rel_type === RelationType.Replace) return undefined;
   return (
@@ -102,8 +103,7 @@ export async function resolvePastedThread(
       ).room_id;
     const room = mx.getRoom(roomId);
     if (!canWriteThreadLink(mx, room)) return undefined;
-    const event = await findMessage(mx, room, ref.eventId, deadline.signal);
-    const threadId = event && isLinkableMessage(event) ? threadForMessage(event) : undefined;
+    const threadId = threadForMessage(await findMessage(mx, room, ref.eventId, deadline.signal));
     return isEventId(threadId) && !deadline.signal.aborted && isJoinedRoom(room)
       ? { roomId, threadId }
       : undefined;
@@ -111,11 +111,6 @@ export async function resolvePastedThread(
     deadline.stop();
   }
 }
-
-const connectionTo = (mx: MatrixClient, source: ThreadEndpoint, target: ThreadEndpoint) =>
-  threadLinkIndex(mx)
-    .connections(source)
-    .find(({ other }) => endpointKey(other) === endpointKey(target));
 
 async function write(
   mx: MatrixClient,
@@ -159,29 +154,27 @@ export async function addThreadLink(
   signal: AbortSignal
 ) {
   if (endpointKey(first) === endpointKey(second)) throw new Error('Cannot link a thread to itself');
-  if (connectionTo(mx, first, second)) return;
-  const deadline = abortDeadline(8_000, signal);
+  const index = threadLinkIndex(mx);
+  if (index.connectionTo(first, second)) return;
+  const validation = new AbortController();
+  const deadline = abortDeadline(8_000, signal, validation.signal);
   try {
     await Promise.all(
       [first, second].map(async ({ roomId, threadId }) => {
         const room = mx.getRoom(roomId);
         if (!canWriteThreadLink(mx, room)) throw new Error('Unavailable room');
-        const lease = threadLinkIndex(mx).roomSignal(roomId);
+        const lease = index.roomSignal(roomId);
         const root = await findMessage(mx, room, threadId, deadline.signal);
-        if (
-          !root ||
-          !isLinkableMessage(root) ||
-          threadForMessage(root) !== threadId ||
-          lease.aborted
-        )
+        if (threadForMessage(root) !== threadId || lease.aborted)
           throw new Error('Unavailable thread');
       })
     );
     deadline.signal.throwIfAborted();
   } finally {
+    validation.abort();
     deadline.stop();
   }
-  if (connectionTo(mx, first, second)) return;
+  if (index.connectionTo(first, second)) return;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
     byte.toString(16).padStart(2, '0')
   ).join('');
@@ -198,7 +191,7 @@ export async function unlinkThreads(
   first: ThreadEndpoint,
   second: ThreadEndpoint
 ) {
-  const ids = connectionTo(mx, first, second)?.ids ?? [];
+  const ids = threadLinkIndex(mx).connectionTo(first, second)?.ids ?? [];
   const writable = [first, second].filter(({ roomId }) =>
     canWriteThreadLink(mx, mx.getRoom(roomId))
   );

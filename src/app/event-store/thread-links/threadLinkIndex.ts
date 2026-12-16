@@ -13,6 +13,7 @@ import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { onClientClose } from '../../matrix/client/closeClient';
 import {
+  isThreadLinkCandidate,
   isThreadLinkMarker,
   MINDROOM_THREAD_LINK,
   readLinkRecord,
@@ -28,6 +29,7 @@ export const endpointKey = ({ roomId, threadId }: ThreadEndpoint) =>
 type Marker = LinkRecord & { roomId: string; sender: string };
 type RoomMarkers = {
   lifetime: AbortController;
+  pending: WeakSet<MatrixEvent>;
   markers: Map<string, Marker>;
   redacted: Set<string>;
 };
@@ -44,7 +46,12 @@ function createIndex(mx: MatrixClient) {
   const roomData = (roomId: string) => {
     let data = rooms.get(roomId);
     if (!data) {
-      data = { lifetime: new AbortController(), markers: new Map(), redacted: new Set() };
+      data = {
+        lifetime: new AbortController(),
+        pending: new WeakSet(),
+        markers: new Map(),
+        redacted: new Set(),
+      };
       rooms.set(roomId, data);
     }
     return data;
@@ -137,6 +144,22 @@ function createIndex(mx: MatrixClient) {
   };
   return {
     record,
+    observe: (event: MatrixEvent) => {
+      const roomId = event.getRoomId();
+      if (
+        roomId &&
+        event.isEncrypted() &&
+        !event.isState() &&
+        isThreadLinkCandidate(event) &&
+        isJoinedRoom(mx.getRoom(roomId))
+      ) {
+        roomData(roomId).pending.add(event);
+      }
+      record(event);
+    },
+    recordDecrypted: (event: MatrixEvent) => {
+      if (rooms.get(event.getRoomId() ?? '')?.pending.has(event)) record(event);
+    },
     redact,
     redactDetached: (event: MatrixEvent) => {
       if (event.status || event.isState() || !isEventId(event.getId())) return;
@@ -163,6 +186,8 @@ function createIndex(mx: MatrixClient) {
       const data = rooms.get(roomId);
       if (!data) return;
       data.markers.clear();
+      // SDK key retries can emit after the timeline and its evidence are gone.
+      data.pending = new WeakSet();
       // Even an empty room projection can have a discovery request in flight.
       gapRevision += 1;
       refresh();
@@ -171,6 +196,8 @@ function createIndex(mx: MatrixClient) {
     forget,
     clear: () => [...rooms.keys()].forEach(forget),
     roomSignal: (roomId: string) => roomData(roomId).lifetime.signal,
+    connectionTo: (source: ThreadEndpoint, target: ThreadEndpoint) =>
+      project(source).connections.get(endpointKey(target)),
     connections: (source: ThreadEndpoint) => [...project(source).connections.values()],
     unpairedIds: (source: ThreadEndpoint) => project(source).unpaired,
     getRevision: () => revision,
@@ -196,9 +223,9 @@ export function threadLinkIndex(mx: MatrixClient) {
 /** Start with the client, before sync. Only marker content is retained. */
 export function observeThreadLinks(mx: MatrixClient) {
   const index = threadLinkIndex(mx);
-  const { record, forget } = index;
+  const { observe, recordDecrypted, forget } = index;
   const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (event, _room, _older, removed) => {
-    if (!removed) record(event);
+    if (!removed) observe(event);
   };
   const onRedaction = (event: MatrixEvent, room: Room) => {
     const id = event.getAssociatedId();
@@ -210,7 +237,7 @@ export function observeThreadLinks(mx: MatrixClient) {
   };
   const onSyncEvent = (event: MatrixEvent) => {
     if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) index.redactDetached(event);
-    else record(event);
+    else observe(event);
     if (
       !event.isState() &&
       isEventId(event.getId()) &&
@@ -236,7 +263,7 @@ export function observeThreadLinks(mx: MatrixClient) {
   mx.on(RoomEvent.MyMembership, membership);
   mx.on(ClientEvent.DeleteRoom, forget);
   mx.on(ClientEvent.AccountData, accountData);
-  mx.on(MatrixEventEvent.Decrypted, record);
+  mx.on(MatrixEventEvent.Decrypted, recordDecrypted);
   const stop = () => {
     mx.removeListener(ClientEvent.Event, onSyncEvent);
     mx.removeListener(RoomEvent.Timeline, onTimeline);
@@ -245,7 +272,7 @@ export function observeThreadLinks(mx: MatrixClient) {
     mx.removeListener(RoomEvent.MyMembership, membership);
     mx.removeListener(ClientEvent.DeleteRoom, forget);
     mx.removeListener(ClientEvent.AccountData, accountData);
-    mx.removeListener(MatrixEventEvent.Decrypted, record);
+    mx.removeListener(MatrixEventEvent.Decrypted, recordDecrypted);
     index.clear();
   };
   const unregister = onClientClose(mx, stop);

@@ -84,6 +84,25 @@ it('does not publish a failed pair or send a marker for a non-root endpoint', as
   expect(send).not.toHaveBeenCalled();
 });
 
+it('aborts the sibling endpoint fetch when parallel validation fails', async () => {
+  const { mx, fetch, send } = setup();
+  const cancelled = vi.fn();
+  fetch.mockRejectedValueOnce(new Error('Root lookup failed'));
+  fetch.mockImplementationOnce((_roomId, _eventId, options) =>
+    new Promise((_resolve, reject) => {
+      options?.abortSignal?.addEventListener('abort', () => {
+        cancelled();
+        reject(new Error('Sibling fetch aborted'));
+      });
+    })
+  );
+  await expect(addThreadLink(mx, first, second, new AbortController().signal)).rejects.toThrow(
+    'Root lookup failed'
+  );
+  expect(cancelled).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it('resolves a pasted reply permalink without using its server hints or crossing membership', async () => {
   const { mx, rooms, fetch } = setup();
   const signal = new AbortController().signal;

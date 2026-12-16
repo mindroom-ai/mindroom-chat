@@ -313,6 +313,15 @@ it('decrypts a quiet cached-sync marker even without its root or a timeline plac
 
 it('rechecks the counterpart after a limited sync skips a one-sided unlink', async () => {
   const gap = deferred<Response>();
+  const encrypted = {
+    ...b,
+    type: EventType.RoomMessageEncrypted,
+    content: {
+      ciphertext: 'opaque',
+      [SUPPRESS_PUSH_KEY]: true,
+      'm.relates_to': b.content['m.relates_to'],
+    },
+  };
   const counterpart = `/rooms/${encodeURIComponent(b.room_id)}/messages`;
   const lookups: string[] = [];
   let recent: IEvent[] = [b];
@@ -328,16 +337,19 @@ it('rechecks the counterpart after a limited sync skips a one-sided unlink', asy
     if (!since) {
       return json({
         next_batch: 'joined',
-        rooms: { join: { [a.room_id]: joined(), [b.room_id]: joined() } },
+        rooms: { join: { [a.room_id]: joined(), [b.room_id]: joined([encrypted]) } },
       });
     }
     return since === 'joined' ? gap.promise : waitForSync();
   });
 
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
   await mx.startClient({ initialSyncLimit: 1 });
-  await vi.waitFor(() =>
-    expect(mx.getRoom(b.room_id)?.getMyMembership()).toBe(KnownMembership.Join)
-  );
+  const pending = await vi.waitFor(() => {
+    const event = decrypt.mock.calls.find(([event]) => event.getId() === b.event_id)?.[0];
+    expect(event).toBeDefined();
+    return event!;
+  });
   const index = threadLinkIndex(mx);
   const work = mx.getRoom(a.room_id)!;
   const notes = mx.getRoom(b.room_id)!;
@@ -367,6 +379,9 @@ it('rechecks the counterpart after a limited sync skips a one-sided unlink', asy
     })
   );
   await vi.waitFor(() => expect(notes.getLiveTimeline()).not.toBe(previous));
+  expect(index.connections(source)).toEqual([]);
+  pending['setClearData']({ clearEvent: { type: b.type, content: b.content } });
+  pending.emit(MatrixEventEvent.Decrypted, pending);
   expect(index.connections(source)).toEqual([]);
   expect(index.unpairedIds(source)).toEqual(new Set([a.content.id]));
   expect(roomSignal.aborted).toBe(false);

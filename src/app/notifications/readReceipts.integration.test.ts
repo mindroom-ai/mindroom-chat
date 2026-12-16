@@ -153,6 +153,33 @@ describe('thread receipt unread state with SDK models', () => {
     );
   });
 
+  it('skips link markers by other members when finding the latest message', async () => {
+    const { room } = await setupRoom();
+    const append = (event: MatrixEvent) =>
+      room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+    append(new MatrixEvent({ ...message('$mine', 2000).event, sender: USER_ID }));
+    expect(room.hasUserReadEvent(USER_ID, '$root')).toBe(true);
+
+    const content = linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: '$root' });
+    append(
+      new MatrixEvent({ ...message('$link', 4000).event, type: MINDROOM_THREAD_LINK, content })
+    );
+    append(
+      new MatrixEvent({
+        ...message('$sealed', 5000).event,
+        type: EventType.RoomMessageEncrypted,
+        content: {
+          ciphertext: 'opaque',
+          [SUPPRESS_PUSH_KEY]: true,
+          'm.relates_to': content['m.relates_to'],
+        },
+      })
+    );
+    expect(room.hasUserReadEvent(USER_ID, '$root')).toBe(true);
+    append(message('$later', 6000));
+    expect(room.hasUserReadEvent(USER_ID, '$root')).toBe(false);
+  });
+
   it.each([false, true])(
     'keeps an unopened destination unread on a link echo (encrypted: %s)',
     async (encrypted) => {

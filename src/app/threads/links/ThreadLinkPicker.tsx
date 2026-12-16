@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { RoomEvent, ThreadEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEventEvent, RoomEvent, ThreadEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { endpointKey } from '../../event-store/thread-links/threadLinkIndex';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
-import { getRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
+import {
+  getRoomStandaloneRoots,
+  subscribeRoomStandaloneRoots,
+} from '../../event-store/threads/roomStandaloneRoots';
 import {
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,
@@ -34,6 +37,13 @@ import { getThreadLinkDetail, getThreadLinkTitle } from './threadLinkTitle';
 import { useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
+const ROOM_CHANGES = [
+  ThreadEvent.New,
+  ThreadEvent.Update,
+  RoomEvent.KnownEventsChanged,
+  RoomEvent.Timeline,
+] as const;
+
 export function ThreadLinkPicker({
   room,
   threadId,
@@ -58,22 +68,26 @@ export function ThreadLinkPicker({
   const [error, setError] = useState<'invalid' | 'failed'>();
   const attempt = useRef<AbortController>(undefined);
   useEffect(() => {
+    const onDecrypted = (event: MatrixEvent) => {
+      const roomId = event.getRoomId();
+      if (roomId && joinedRooms.includes(roomId) && isLinkableMessage(event)) refresh();
+    };
+    mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     const stops = joinedRooms.map((id) => {
       const candidate = mx.getRoom(id);
-      candidate?.on(ThreadEvent.New, refresh);
-      candidate?.on(ThreadEvent.Update, refresh);
-      candidate?.on(RoomEvent.KnownEventsChanged, refresh);
-      candidate?.on(RoomEvent.Timeline, refresh);
+      const stopRoots = candidate && subscribeRoomStandaloneRoots(candidate, refresh);
+      ROOM_CHANGES.forEach((change) => candidate?.on(change, refresh));
       const stopTitle = subscribeToThreadSummaryState(sessionId, id, refresh);
       return () => {
-        candidate?.off(ThreadEvent.New, refresh);
-        candidate?.off(ThreadEvent.Update, refresh);
-        candidate?.off(RoomEvent.KnownEventsChanged, refresh);
-        candidate?.off(RoomEvent.Timeline, refresh);
+        ROOM_CHANGES.forEach((change) => candidate?.off(change, refresh));
+        stopRoots?.();
         stopTitle();
       };
     });
-    return () => stops.forEach((stop) => stop());
+    return () => {
+      mx.off(MatrixEventEvent.Decrypted, onDecrypted);
+      stops.forEach((stop) => stop());
+    };
   }, [joinedRooms, mx, refresh, sessionId]);
   useEffect(() => () => attempt.current?.abort(), []);
 
@@ -153,7 +167,7 @@ export function ThreadLinkPicker({
     <FormSheet
       title={t('threadLinks.choose')}
       closeLabel={t('sharedUi.textViewer.close')}
-      onClose={onClose}
+      onClose={() => onClose()}
       footer={
         <SheetActions>
           <KitButton
