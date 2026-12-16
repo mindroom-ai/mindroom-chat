@@ -385,7 +385,7 @@ export function CompactOpenColumnBody({
         className={css.CardTile}
         ref={virtual.measureElement}
       >
-        {band && <CompactTimeBandDivider band={band} />}
+        {band && <CompactTimeBandDivider band={band} motionRow={`divider:${id}:${band}`} />}
         {key !== undefined
           ? render(key)
           : quietStaleAction && (
