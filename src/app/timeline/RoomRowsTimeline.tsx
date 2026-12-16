@@ -210,6 +210,7 @@ export function RoomRowsTimeline({
     onOpenThread: state.openThread,
     scrollRef,
     showThreadRepliesInRoom,
+    recommendationShortcut: state.liveTimelineLinked,
     getReaderScrollWait,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
