@@ -15,6 +15,7 @@ import { useDocumentFocusChange } from '../lib/hooks/useDocumentFocusChange';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useConversationOutOfSightAtom } from '../navigation/conversationView';
 import { getAiRunInfo, readOwnStreamStatus } from '../matrix/protocol/aiRun';
+import { onReceiptProofHydrated } from '../matrix/receiptReadTs';
 import { getEditedEvent, getEventReactions } from '../matrix/room';
 import { receiptThreadIds } from '../threads/overview/threadOverviewRefreshCounter';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
@@ -308,8 +309,14 @@ export const useThreadReplyAbove = ({
       if (!ids || ids.includes(threadId)) refreshRef.current();
     };
     room.on(RoomEvent.Receipt, onReceipt);
+    const stopReceiptProof =
+      room.client &&
+      onReceiptProofHydrated(room.client, (roomId) => {
+        if (roomId === room.roomId) refreshRef.current();
+      });
     return () => {
       room.removeListener(RoomEvent.Receipt, onReceipt);
+      stopReceiptProof?.();
     };
   }, [room, threadId, viewerId, refreshRef]);
   useLayoutEffect(refresh);

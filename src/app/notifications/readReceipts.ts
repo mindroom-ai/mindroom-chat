@@ -18,6 +18,7 @@ import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { isClientClosed } from '../matrix/client/closeClient';
 import { exactThreadReceiptState } from '../matrix/receiptReadTs';
 import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
 import { rememberThreadReceiptTargets } from '../matrix/threadReceiptTargets';
@@ -277,6 +278,7 @@ const sendThreadReceipt = (
   hideActivity: boolean,
   parent?: MatrixEvent
 ) => {
+  if (isClientClosed(mx)) return undefined;
   const type = receiptTypeFor(hideActivity);
   const userId = mx.getUserId();
   if (userId) {

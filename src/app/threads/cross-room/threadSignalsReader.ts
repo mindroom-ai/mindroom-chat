@@ -22,7 +22,7 @@ import {
   onSyncedEditForgotten,
   type EditTargetOwner,
 } from '../../matrix/client/syncedEdits';
-import { receiptEventsVersion } from '../../matrix/receiptReadTs';
+import { onReceiptProofHydrated, receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { changedThreadIds, receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import {
@@ -246,6 +246,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       if (threadIds) threadIds.forEach((threadId) => mark(room.roomId, threadId, true));
       else mark(room.roomId, undefined, true);
     });
+    onReceiptProofHydrated(mx, (roomId) => mark(roomId, undefined, true));
     // The kept edit a thread's signals read of a message is gone, and no event tells of it. Every
     // client shares the store of kept edits, where this listener would keep its client in memory:
     // it stops when the client is closed. The listeners above are the client's own.

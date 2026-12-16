@@ -11,6 +11,7 @@ import {
 import { MAIN_ROOM_TIMELINE, ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../lib/isRecord';
+import { isClientClosed, onClientClose } from './client/closeClient';
 import { readSavedReceiptEventTs } from './client/savedSyncReceipts';
 import {
   confirmedReceiptTarget,
@@ -59,6 +60,14 @@ const rememberReceipts = (
     if (data.thread_id === undefined) unthreadedReceiptEvents.set(data, eventId);
     // Only acknowledged receipts can replace the receipts we keep following as events hydrate.
     if (synthetic) continue;
+    // A saved threaded receipt can carry the timestamp a later unthreaded receipt needs.
+    // This map resolves room receipt timestamps; it never proves thread ownership.
+    const savedTs = readSavedReceiptEventTs(data);
+    if (savedTs !== undefined) {
+      const saved = savedReceiptEventTs.get(room) ?? new Map<string, number>();
+      saved.set(eventId, savedTs);
+      savedReceiptEventTs.set(room, saved);
+    }
     const threadId = typeof data.thread_id === 'string' ? data.thread_id : '';
     const kept = namedEventsOf(room);
     const key = seenReceiptKey(userId, type, threadId);
@@ -74,13 +83,6 @@ const rememberReceipts = (
         )
       );
       targets.push({ threadId, raw: find(eventId), find });
-    } else if (threadId === '' || threadId === MAIN_ROOM_TIMELINE) {
-      const savedTs = readSavedReceiptEventTs(data);
-      if (savedTs !== undefined) {
-        const saved = savedReceiptEventTs.get(room) ?? new Map<string, number>();
-        saved.set(eventId, savedTs);
-        savedReceiptEventTs.set(room, saved);
-      }
     }
     const receipt = { eventId, ts, threadId };
     kept.seen.set(key, receipt);
@@ -103,9 +105,10 @@ const rememberReceipts = (
 /** Capture before receipt and hydration listeners update their views. */
 export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
   const userId = mx.getUserId();
-  if (!userId) return () => undefined;
-  const onReceipt = (event: MatrixEvent, room: Room, synthetic?: boolean) =>
-    rememberReceipts(event, room, userId, synthetic === true);
+  if (!userId || isClientClosed(mx)) return () => undefined;
+  const onReceipt = (event: MatrixEvent, room: Room, synthetic?: boolean) => {
+    if (!isClientClosed(mx)) rememberReceipts(event, room, userId, synthetic === true);
+  };
   const observe = (event: MatrixEvent) => {
     const room = mx.getRoom(event.getRoomId());
     if (room) captureReceiptTargets(room, event);
@@ -114,7 +117,7 @@ export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
     const room = mx.getRoom(roomId);
     if (!room) return;
     namedEventsOf(room).version += 1;
-    proofHydrated.get(mx)?.(roomId);
+    proofHydrated.get(mx)?.forEach((notify) => notify(roomId));
   });
   mx.prependListener(RoomEvent.Receipt, onReceipt);
   mx.prependListener(ClientEvent.Event, observe);
@@ -139,20 +142,27 @@ const namedEvents = new WeakMap<Room, NamedEvents>();
 /** Invalidates cached boundaries when hydration or a reset changes named events. */
 export const receiptEventsVersion = (room: Room): number => namedEvents.get(room)?.version ?? 0;
 
-const proofHydrated = new WeakMap<MatrixClient, (roomId: string) => void>();
+const proofHydrated = new WeakMap<MatrixClient, Set<(roomId: string) => void>>();
 
 /** Hydration can change a read boundary without a new sync or receipt. */
 export const onReceiptProofHydrated = (mx: MatrixClient, notify: (roomId: string) => void) => {
-  proofHydrated.set(mx, notify);
+  const listeners = proofHydrated.get(mx) ?? new Set<(roomId: string) => void>();
+  proofHydrated.set(mx, listeners);
+  listeners.add(notify);
+  const unsubscribe = () => {
+    listeners.delete(notify);
+  };
+  const unbindClose = onClientClose(mx, unsubscribe);
   return () => {
-    proofHydrated.delete(mx);
+    unbindClose();
+    unsubscribe();
   };
 };
 
 /** Capture evidence brought by timeline events or local cache hydration, never by reads. */
 export const captureReceiptTargets = (room: Room, event: MatrixEvent) => {
   const kept = namedEvents.get(room);
-  if (!kept?.asked.size) return;
+  if (!kept?.asked.size || isClientClosed(room.client)) return;
   const raw = confirmedReceiptTarget(event);
   if (!raw) return;
   const targets = [...receiptTargetEvents(raw)];

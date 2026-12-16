@@ -11,7 +11,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { SAVED_RECEIPT_EVENT_TS_KEY } from './client/savedSyncReceipts';
-import { clearThreadReceiptTargets } from './threadReceiptTargets';
+import { clearThreadReceiptTargets, getRoomReceiptTargetTs } from './threadReceiptTargets';
 import {
   contextReceiptReadTs,
   exactThreadReceiptState,
@@ -51,6 +51,28 @@ beforeEach(() => {
 afterEach(() => clearThreadReceiptTargets(room.myUserId));
 
 describe('receiptReadTs', () => {
+  it('uses a replayed threaded receipt timestamp only when a later room receipt names its target', () => {
+    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    const userId = room.myUserId;
+    const receipt = (data: Record<string, unknown>) =>
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: room.roomId,
+        content: { $trimmed: { 'm.read': { [userId]: data } } },
+      });
+
+    room.addEphemeralEvents([
+      receipt({ ts: 5000, thread_id: '$root', [SAVED_RECEIPT_EVENT_TS_KEY]: 1200 }),
+    ]);
+    expect(getRoomReceiptTargetTs(userId, room.roomId, '$trimmed')).toBeUndefined();
+    expect(exactThreadReceiptState(room, userId, '$root').readUpToTs).toBeUndefined();
+
+    room.addReceipt(receipt({ ts: 5100 }));
+    expect(unthreadedReceiptReadTs(room, userId)).toBe(1200);
+    expect(exactThreadReceiptState(room, userId, '$other-thread').readUpToTs).toBe(1200);
+  });
+
   it('reuses room lookups, including misses, but prefers the thread and keeps per-receipt fallbacks', async () => {
     await room.addLiveEvents([message('$named', 1000)], { addToState: false });
     const find = vi.spyOn(room, 'findEventById');

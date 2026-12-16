@@ -34,6 +34,7 @@ import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsCont
 import { onSyncedEditForgotten } from '../../matrix/client/syncedEdits';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
+import { onReceiptProofHydrated } from '../../matrix/receiptReadTs';
 
 /**
  * The thread whose record an event of the room may change: the thread it is in, else the thread
@@ -200,6 +201,12 @@ export const listenThreadOverview = (
   const stopSeenRoots = onSeenThreadRootsChange((roomId, eventId) => {
     if (roomId === room.roomId) mark(eventId);
   });
+  // A newly known target can move an unthreaded boundary for every thread in the room.
+  const stopReceiptProof =
+    room.client &&
+    onReceiptProofHydrated(room.client, (roomId) => {
+      if (roomId === room.roomId) mark();
+    });
 
   // The events of a batch decrypt one by one: they are marked at once and counted once.
   let decryptedBump: ReturnType<typeof setTimeout> | undefined;
@@ -241,6 +248,7 @@ export const listenThreadOverview = (
     overviewChanges.listened = false;
     stopForgotten();
     stopSeenRoots();
+    stopReceiptProof?.();
     stopThreadListChanges();
   };
 };

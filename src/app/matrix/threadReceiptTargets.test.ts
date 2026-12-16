@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { createClient, EventStatus, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { markThreadAsRead } from '../notifications/readReceipts';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { onClientClose, markClientClosed } from './client/closeClient';
 import {
   exactThreadReceiptState,
@@ -119,7 +121,9 @@ it.each(['$other', 'main'])(
 it('invalidates an active receipt on cross-tab writes and stops notifying on close', () => {
   const { mx, room, receive } = activeRoom();
   const hydrated = vi.fn();
-  onClientClose(mx, onReceiptProofHydrated(mx, hydrated));
+  const otherSubscriber = vi.fn();
+  onReceiptProofHydrated(mx, hydrated);
+  const stopOtherSubscriber = onReceiptProofHydrated(mx, otherSubscriber);
   receive('$target');
   const before = receiptEventsVersion(room);
   const read = () => exactThreadReceiptState(room, ME, ROOT).readUpToTs;
@@ -134,13 +138,41 @@ it('invalidates an active receipt on cross-tab writes and stops notifying on clo
   expect(read()).toBe(2400);
   expect(receiptEventsVersion(room)).toBe(before + 1);
   expect(hydrated).toHaveBeenCalledExactlyOnceWith(ROOM);
+  expect(otherSubscriber).toHaveBeenCalledExactlyOnceWith(ROOM);
   pushStorage(facts);
   expect(hydrated).toHaveBeenCalledOnce();
-  markClientClosed(mx);
+  stopOtherSubscriber();
   pushStorage(null);
-  expect(read()).toBeUndefined();
-  expect(receiptEventsVersion(room)).toBe(before + 1);
-  expect(hydrated).toHaveBeenCalledOnce();
+  expect(hydrated).toHaveBeenCalledTimes(2);
+  expect(otherSubscriber).toHaveBeenCalledOnce();
+  markClientClosed(mx);
+  pushStorage(facts);
+  expect(read()).toBe(2400);
+  expect(receiptEventsVersion(room)).toBe(before + 2);
+  expect(hydrated).toHaveBeenCalledTimes(2);
+});
+
+it('does not recreate the cleared cache when a thread tail fetch completes after close', async () => {
+  const { mx } = activeRoom();
+  rememberThreadReceiptTargets(ME, ROOM, [evidence('$existing', 100)]);
+  expect(localStorage.getItem(KEY)).not.toBeNull();
+  const tail = deferred<Awaited<ReturnType<typeof mx.fetchRelations>>>();
+  const fetch = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockReturnValueOnce(tail.promise)
+    .mockResolvedValue({ chunk: [] });
+  const send = vi.spyOn(mx, 'sendReceipt').mockResolvedValue({});
+
+  const read = markThreadAsRead(mx, ROOM, ROOT, false);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  markClientClosed(mx);
+  clearThreadReceiptTargets(ME);
+  tail.resolve({ chunk: [evidence('$fetched-reply', 200).raw] });
+  await read;
+
+  expect(send).not.toHaveBeenCalled();
+  expect(localStorage.getItem(KEY)).toBeNull();
+  expect(timestamp('$fetched-reply')).toBeUndefined();
 });
 
 it('merges other tabs before writing and retains facts through quota failures', () => {

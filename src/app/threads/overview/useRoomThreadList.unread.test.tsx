@@ -13,7 +13,7 @@ import {
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { SyncEngineProvider } from '../../event-store/engine/engineContext';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
@@ -227,6 +227,21 @@ describe('useRoomThreadList unread marks', () => {
     ).toEqual(IDS);
     expect(Object.fromEntries(unreads())).toEqual({ $a: true, $b: true, $c: true });
     stop();
+  });
+
+  it('updates mounted unread marks when another tab learns a receipt target', async () => {
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    mx.emit(RoomEvent.Receipt, receipt('$off-timeline', 9000, '$a'), room);
+    const unreads = await renderList();
+
+    const key = `mindroom.threadReceiptTargets:${encodeURIComponent(ME)}`;
+    const newValue = JSON.stringify([[ROOM_ID, '$a', '$off-timeline', 2500]]);
+    await checkedBy(() => {
+      localStorage.setItem(key, newValue);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+    });
+
+    expect(Object.fromEntries(unreads())).toEqual({ $a: false, $b: true, $c: true });
   });
 
   it('checks the thread of a reply whose kept edits a full store drops, which no event tells of', async () => {
