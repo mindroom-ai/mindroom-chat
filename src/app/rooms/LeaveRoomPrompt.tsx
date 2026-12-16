@@ -68,12 +68,15 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
         finish?.(true);
         if (isMounted()) onLeft();
         if (forget && !isClientDeactivated(client)) {
+          // A Join or DeleteRoom can retire this attempt before its request settles.
+          const attempt = { client, label };
+          store.set(forgetRoomIssueAtom, (issues) => new Map(issues).set(roomId, attempt));
           void client.forget(roomId).catch((error: unknown) => {
-            if (!isClientDeactivated(client)) {
-              store.set(forgetRoomIssueAtom, (issues) =>
-                new Map(issues).set(roomId, { client, label, error })
-              );
-            }
+            store.set(forgetRoomIssueAtom, (issues) =>
+              issues.get(roomId) === attempt && !isClientDeactivated(client)
+                ? new Map(issues).set(roomId, { ...attempt, error })
+                : issues
+            );
           });
         }
       },

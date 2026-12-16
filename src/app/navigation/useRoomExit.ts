@@ -1,6 +1,6 @@
-import { useContext } from 'react';
+import { useContext, useLayoutEffect } from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
-import { UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router-dom';
+import { UNSAFE_DataRouterContext, UNSAFE_LocationContext, useLocation } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -36,7 +36,23 @@ export function sectionPathOf(
   return roomId ? `${root}${encodeURIComponent(roomId)}` : root;
 }
 
-export const pendingRoomExitAtom = atom<{ client: MatrixClient; key: string; preview: boolean }>();
+type ExitTarget = { client: MatrixClient; key: string; roomId: string };
+const routeTargets = { room: atom<ExitTarget>(), space: atom<ExitTarget>() };
+export const pendingRoomExitAtom = atom<ExitTarget & { preview: boolean }>();
+
+/** Share a directory-resolved target with the sidebar for the lifetime of the displayed route. */
+export function useRoomExitTarget(roomId?: string, kind: keyof typeof routeTargets = 'room') {
+  const client = useMatrixClient();
+  const { key } = useLocation();
+  const store = useStore();
+  const target = routeTargets[kind];
+  useLayoutEffect(() => {
+    if (!roomId) return undefined;
+    const entry = { client, key, roomId };
+    store.set(target, entry);
+    return () => store.set(target, (current) => (current === entry ? undefined : current));
+  }, [client, key, roomId, store, target]);
+}
 
 export function usePendingRoomExit() {
   const client = useMatrixClient();
@@ -87,7 +103,13 @@ export function useRoomExit(preview = false) {
     const activeRoute = router.state.matches.at(-1);
     const params = activeRoute?.params ?? {};
     const first = routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias);
-    const spaceId = params.spaceIdOrAlias ? resolveKnownRoomId(client, first) : undefined;
+    const resolved = (kind: keyof typeof routeTargets, address?: string) => {
+      const target = store.get(routeTargets[kind]);
+      return target?.client === client && target.key === location.key
+        ? target.roomId
+        : resolveKnownRoomId(client, address);
+    };
+    const spaceId = params.spaceIdOrAlias ? resolved('space', first) : undefined;
     // A space preview replaces its outlet, even when the URL also names a child room.
     const spacePreview =
       preview &&
@@ -101,12 +123,13 @@ export function useRoomExit(preview = false) {
         : undefined;
     const active = previewAddress
       ? targetAddress === previewAddress
-      : resolveKnownRoomId(client, targetAddress) === roomId;
+      : (spacePreview ? spaceId : resolved('room', targetAddress)) === roomId;
     if (!targetAddress || !active) return complete;
+    addresses.add(targetAddress);
 
     const section = `/${first?.toLowerCase() ?? ''}/`;
     const before = store.get(roomToParentsAtom).get(roomId);
-    const pending = { client, key: location.key, preview };
+    const pending = { client, key: location.key, roomId, preview };
     const clear = () => {
       if (store.get(pendingRoomExitAtom) === pending) store.set(pendingRoomExitAtom, undefined);
     };
@@ -130,7 +153,11 @@ export function useRoomExit(preview = false) {
       const visible = store.get(navigationRoomsAtom);
       const joined = store.get(allRoomsAtom);
       const inSection = (id: string) => {
-        if (!params.spaceIdOrAlias) return section !== DIRECT_PATH || directs.has(id);
+        if (!params.spaceIdOrAlias) {
+          return section === DIRECT_PATH
+            ? directs.has(id)
+            : section !== HOME_PATH || !directs.has(id);
+        }
         if (!selectedSpace || directs.has(id)) return false;
         // The Space list doesn't follow cached ancestry through a left subspace.
         return reachesSpaceDirectly(

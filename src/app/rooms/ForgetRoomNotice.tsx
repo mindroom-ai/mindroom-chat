@@ -12,7 +12,7 @@ import {
 } from 'matrix-js-sdk';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { useForgetRoom } from '../navigation/useRoomExit';
+import { useForgetRoom, usePendingRoomExit } from '../navigation/useRoomExit';
 import { AsyncStatus, useAsyncCallback } from '../lib/hooks/useAsyncCallback';
 import { matchesEnum } from '../lib/matchesEnum';
 import { revealDirectionControls } from '../ui/directional';
@@ -22,7 +22,7 @@ import { KitButton } from '../ui/kit/Button';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
 import { noticeCard } from '../ui/noticeSlots.css';
 
-type ForgetIssue = { client: MatrixClient; label?: string; error: unknown };
+type ForgetIssue = { client: MatrixClient; label?: string; error?: unknown };
 export const forgetRoomIssueAtom = atom<ReadonlyMap<string, ForgetIssue>>(new Map());
 
 /** A failed optional Forget is not a failed Leave; retry only Forget, from the next page. */
@@ -33,6 +33,7 @@ export function ForgetRoomNotice() {
   const coverSlot = useAtomValue(coverNoticeSlotAtom);
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   const slot = coverSlot ?? pageSlot;
+  const pending = usePendingRoomExit();
   const [retry, forget] = useAsyncCallback(useForgetRoom());
   useEffect(() => {
     const clearIssue = (roomId: string) =>
@@ -53,7 +54,7 @@ export function ForgetRoomNotice() {
       client.removeListener(RoomEvent.MyMembership, onMembership);
     };
   }, [client, setIssues]);
-  const entry = [...issues].find(([, issue]) => issue.client === client);
+  const entry = [...issues].find(([, issue]) => issue.client === client && 'error' in issue);
   if (!slot || !entry) return null;
   const [roomId, issue] = entry;
   const busy = retry.status === AsyncStatus.Loading;
@@ -84,7 +85,7 @@ export function ForgetRoomNotice() {
         <Box gap="200" wrap="Wrap">
           <KitButton
             size="sm"
-            disabled={busy}
+            disabled={busy || (pending?.preview && pending.roomId === roomId)}
             onClick={() =>
               void forget(roomId).catch((error: unknown) => update({ ...issue, error }))
             }

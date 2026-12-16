@@ -19,6 +19,7 @@ import { makeNavToActivePathAtom } from '../../routes/navToActivePath';
 import { HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { getDirectRoomPath, getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
 import { NavToActivePathProvider } from '../../routes/useNavToActivePath';
+import { pendingRoomExitAtom } from '../../navigation/useRoomExit';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from '../ForgetRoomNotice';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
@@ -280,6 +281,16 @@ it.each([
         );
     const forgetButton = findForget();
     expect(forgetButton).toBeDefined();
+    act(() =>
+      store.set(pendingRoomExitAtom, {
+        client,
+        key: router.state.location.key,
+        roomId,
+        preview: true,
+      })
+    );
+    expect(findForget()?.props.disabled).toBe(true);
+    act(() => store.set(pendingRoomExitAtom, undefined));
     act(() => {
       forgetButton?.props.onClick();
     });

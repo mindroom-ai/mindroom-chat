@@ -132,6 +132,7 @@ function KnownRoomActions({ roomId, address }: { roomId: string; address: string
   const client = useMatrixClient();
   const { navigatePath } = useRoomNavigate();
   const forgetRoom = useForgetRoom();
+  const pending = usePendingRoomExit();
   const alive = useAlive();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -176,7 +177,7 @@ function KnownRoomActions({ roomId, address }: { roomId: string; address: string
         fill="Soft"
         radii="300"
         size="400"
-        disabled={busy}
+        disabled={busy || (!action.critical && pending?.preview && pending.roomId === roomId)}
         onClick={action.onClick}
       >
         <Text size="B400">{action.label}</Text>
