@@ -1,5 +1,7 @@
 import { EventType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { useMemo } from 'react';
 import { isEventOrderedAfter } from '../matrix/editEvent';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
 import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
 import { useStateEvents } from '../matrix/hooks/useStateEvents';
@@ -8,6 +10,20 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isMemberJoinedOrUnloaded } from '../matrix/protocol/roomAgentTrust';
 import { readRunningSilentRun, type RunningSilentRun } from '../matrix/protocol/silentScheduleRun';
 import { getRoomStatePermissions } from '../matrix/room';
+
+export const useRoomRunningSilentRuns = (
+  room: Room | undefined,
+  events: readonly MatrixEvent[],
+  decryptions?: number
+) => {
+  const { leases, fallbackPowerLevels } = useSilentRunLeases(room);
+  const trustVersion = useAgentTrustVersion(room?.roomId, room?.client);
+  return useMemo(() => {
+    void decryptions;
+    void trustVersion;
+    return room ? selectRunningSilentRuns(room, events, leases, null, fallbackPowerLevels) : [];
+  }, [decryptions, events, fallbackPowerLevels, leases, room, trustVersion]);
+};
 
 export const useSilentRunLeases = (room: Room | undefined) => {
   const { runs: leases } = useRoomActiveRuns(room ?? null);

@@ -42,6 +42,7 @@ export type CompactListBodyProps = {
   onViewport?: ReportScrollViewport;
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
+  leadingContent?: ReactNode;
   notice?: ReactNode;
   folded: readonly CompactThreadSectionId[];
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
@@ -96,6 +97,7 @@ export function CompactRoomVerticalBody({
   onViewport,
   menuProtectedId,
   pinError,
+  leadingContent,
   emptyContent,
   centerEmptyContent,
   notice,
@@ -227,6 +229,7 @@ export function CompactRoomVerticalBody({
       inert={placingCheckpoint || undefined}
     >
       {focusSnapshot}
+      {leadingContent}
       <CompactCardList
         ref={contentRef}
         scrollRef={viewRef}

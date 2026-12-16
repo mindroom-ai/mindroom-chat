@@ -14,8 +14,7 @@ import type { Virtualizer } from '@tanstack/react-virtual';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import { selectRunningSilentRuns, useSilentRunLeases } from './silentRunPresentation';
+import { useRoomRunningSilentRuns } from './silentRunPresentation';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
@@ -86,18 +85,15 @@ export const useMembershipFolds = ({
     };
   }, [enabled, isSkippedRef, mx, roomId]);
 
-  const room = enabled ? (mx.getRoom?.(roomId) ?? null) : null;
-  const { leases, fallbackPowerLevels } = useSilentRunLeases(room ?? undefined);
-  const trustVersion = useAgentTrustVersion(roomId, mx);
-  const live = useMemo(() => {
-    void decryptions;
-    void trustVersion;
-    return room
-      ? selectRunningSilentRuns(room, events, leases, null, fallbackPowerLevels)
-          .filter(({ event }) => !isSkipped(event))
-          .map((run) => liveSilentRunFold(run, room))
-      : [];
-  }, [decryptions, events, fallbackPowerLevels, isSkipped, leases, room, trustVersion]);
+  const room = enabled ? (mx.getRoom?.(roomId) ?? undefined) : undefined;
+  const running = useRoomRunningSilentRuns(room, events, decryptions);
+  const live = useMemo(
+    () =>
+      room
+        ? running.filter(({ event }) => !isSkipped(event)).map((run) => liveSilentRunFold(run, room))
+        : [],
+    [isSkipped, room, running]
+  );
   const breakIds = useMemo(() => new Set(live.map(({ key }) => key)), [live]);
   const folds = useMemo(() => {
     void decryptions;

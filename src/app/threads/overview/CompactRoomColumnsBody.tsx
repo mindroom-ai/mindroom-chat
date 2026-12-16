@@ -42,6 +42,7 @@ export function CompactRoomColumnsBody({
   memory,
   focusRequest,
   pinError,
+  leadingContent,
   notice,
   boardProps,
   menuProtectedId,
@@ -104,6 +105,7 @@ export function CompactRoomColumnsBody({
       tabIndex={-1}
     >
       {board.focusSnapshot}
+      {leadingContent}
       {pinError && <PinFailedAlert />}
       {notice}
       <CompactThreadColumns

@@ -88,6 +88,7 @@ type CompactThreadListShellProps = {
   onViewport?: ReportScrollViewport;
   scrollbarClassName?: string;
   emptyContent?: ReactNode;
+  leadingContent?: ReactNode;
   centerEmptyContent?: boolean;
   notice?: ReactNode;
   noticeWhenAllFolded?: ReactNode;
@@ -380,6 +381,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           memory={props.memory}
           focusRequest={props.focusRequest}
           pinError={props.pinError}
+          leadingContent={props.leadingContent}
           notice={notice}
           sections={heldSections}
           sectionOrder={sectionOrder}
@@ -423,6 +425,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           filterBarShown={props.filterBarShown}
           menuProtectedId={menuKey}
           emptyContent={props.emptyContent}
+          leadingContent={props.leadingContent}
           centerEmptyContent={props.centerEmptyContent}
           notice={notice}
           listProps={sharedInteractionProps}

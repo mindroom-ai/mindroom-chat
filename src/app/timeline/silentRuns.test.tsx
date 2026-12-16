@@ -81,7 +81,7 @@ import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
 import { SilentRunBreak } from './SilentRunAuditCard';
-import { selectRunningSilentRuns } from './silentRunPresentation';
+import { selectRunningSilentRuns, useRoomRunningSilentRuns } from './silentRunPresentation';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
 import { useMembershipFolds } from './useMembershipFolds';
@@ -334,7 +334,7 @@ const liveRun = (id = '$live', body = 'Checking sample sensor', offset = 0) =>
     }
   );
 
-const working = (room: Room, parent: MatrixEvent, active = true) => {
+const working = (room: Room, parent: MatrixEvent, active = true, threadId: string | null = ROOT) => {
   const sender = parent.getSender()!;
   room.currentState.setStateEvents([
     new MatrixEvent({
@@ -342,7 +342,7 @@ const working = (room: Room, parent: MatrixEvent, active = true) => {
         event('$working', 0, MINDROOM_ACTIVE_RUNS_EVENT, {
           version: 1,
           updated_at: Date.now(),
-          threads: active ? [{ thread_id: ROOT }] : [],
+          threads: active ? [{ thread_id: threadId }] : [],
         })
       ),
       origin_server_ts: Date.now(),
@@ -393,6 +393,22 @@ function ThreadLiveHistory({ room }: { room: Room }) {
 }
 
 describe('live silent replies', () => {
+  it('projects only leased room-scoped progress for the Compact cards surface', () => {
+    const { room } = fixture();
+    const parent = liveRun();
+    delete parent.getOriginalContent()[RUN].thread_id;
+    delete parent.getOriginalContent()['m.relates_to'];
+    const nested = liveRun('$nested', 'Nested checkpoint', 10);
+    const events = [run('$audit', -10), parent, nested];
+    working(room, nested);
+    const { result } = renderHook(() => useRoomRunningSilentRuns(room, events));
+    expect(result.current).toEqual([]);
+    act(() => working(room, parent, true, null));
+    expect(result.current.map(({ id }) => id)).toEqual(['$live']);
+    act(() => working(room, parent, false));
+    expect(result.current).toEqual([]);
+  });
+
   it.each(['$trigger', 'job-follow-up:0123456789abcdef:fedcba9876543210:1'])(
     'opens collapsed and Stops the exact original for trigger %s',
     async (trigger) => {
