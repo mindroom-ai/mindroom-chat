@@ -7,6 +7,7 @@ import {
   Direction,
   EventType,
   KnownMembership,
+  MatrixError,
   MatrixEvent,
   MatrixEventEvent,
   Room,
@@ -47,17 +48,19 @@ const marker = (threadId: string, roomId = ROOM): IEvent => ({
   content: linkRecordContent({ op: 'link', id: 'b'.repeat(64), threadId }),
 });
 const cachedRoot = vi.hoisted(() => vi.fn());
+const navigateRoomThread = vi.hoisted(() => vi.fn());
 vi.mock('../../event-store/sdk/cachedThreadRoots', () => ({ useCachedThreadRoot: cachedRoot }));
 vi.mock('../../matrix/session/useSessionStore', () => ({
   useActiveSession: () => ({ sessionId: 'thread-link-surfaces' }),
 }));
 vi.mock('../../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({ navigateRoomThread: vi.fn() }),
+  useRoomNavigate: () => ({ navigateRoomThread }),
 }));
 
 afterEach(() => {
   clearThreadSummarySharedState(SESSION);
   cachedRoot.mockReset();
+  navigateRoomThread.mockClear();
 });
 
 function setup() {
@@ -220,6 +223,64 @@ it.each(['live', 'cached', 'unloaded'])(
     expect(screen.getByRole('button', { name: 'Untitled thread' })).toBeTruthy();
   }
 );
+
+it.each([
+  'forbidden',
+  'missing',
+  'encrypted',
+  'offline',
+  'dismissed',
+  'unmounted',
+  'cached',
+  'replies',
+])('opens a linked destination only when appropriate: %s', async (outcome) => {
+  const { mx, room, root, show } = setup();
+  for (const id of ['$source', '$target']) threadLinkIndex(mx).record(new MatrixEvent(marker(id)));
+  const target = root('$target', 1);
+  if (outcome === 'cached')
+    cachedRoot.mockImplementation((_room, id: string) => (id === '$target' ? target : undefined));
+  if (outcome === 'replies') {
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const reply = root('$reply', 2);
+    reply.event.content = {
+      ...reply.event.content,
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$target' },
+    };
+    room.createThread('$target', undefined, [reply], true, true);
+  }
+  const pending = deferred<Partial<IEvent>>();
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(pending.promise);
+  const view = show(<LinkedThreadsChip room={room} threadId="$source" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Untitled thread/ }));
+  if (outcome === 'cached' || outcome === 'replies') {
+    expect(fetch).not.toHaveBeenCalled();
+  } else {
+    expect(fetch).toHaveBeenCalledOnce();
+    const signal = fetch.mock.calls[0]?.[2]?.abortSignal;
+    if (outcome === 'dismissed') fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    if (outcome === 'unmounted') view.unmount();
+    if (outcome === 'dismissed' || outcome === 'unmounted') expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      if (outcome === 'forbidden') pending.reject(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+      else if (outcome === 'missing')
+        pending.reject(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
+      else if (outcome === 'offline') pending.reject(new Error('Offline'));
+      else pending.resolve({ ...target.event, type: EventType.RoomMessageEncrypted });
+    });
+  }
+  if (outcome === 'forbidden' || outcome === 'missing') {
+    expect(screen.getByRole('alert').textContent).toBe('This linked thread is unavailable.');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Unlink thread' }).disabled).toBe(
+      false
+    );
+  }
+  if (['cached', 'encrypted', 'offline', 'replies'].includes(outcome)) {
+    expect(navigateRoomThread).toHaveBeenCalledExactlyOnceWith(ROOM, '$target', undefined, {
+      preserveOverviewOrigin: true,
+    });
+  } else expect(navigateRoomThread).not.toHaveBeenCalled();
+});
 
 it.each(['source', 'counterpart', 'source during initial discovery', 'source during reconnect'])(
   'rediscovers a mounted link chip after a reset of the %s',

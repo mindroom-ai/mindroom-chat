@@ -63,18 +63,24 @@ const threadForMessage = (event: MatrixEvent | undefined) => {
   );
 };
 
-const findMessage = async (mx: MatrixClient, room: Room, eventId: string, signal: AbortSignal) => {
+export const findMessage = async (
+  mx: MatrixClient,
+  room: Room,
+  eventId: string,
+  signal: AbortSignal,
+  decrypt = true
+) => {
   const known =
     getThreadRootCandidate(room, eventId) ??
     getRoomStandaloneRoots(room).find((event) => event.getId() === eventId);
-  if (known && !isUnreadableYet(known)) return known;
+  if (known && (!decrypt || !isUnreadableYet(known))) return known;
   const raw = known
     ? undefined
     : await mx.fetchRoomEvent(room.roomId, eventId, { abortSignal: signal });
   if (!known && (!raw || raw.event_id !== eventId || (raw.room_id && raw.room_id !== room.roomId)))
     return undefined;
   const event = known ?? new MatrixEvent({ ...raw, room_id: room.roomId });
-  await untilAborted(mx.decryptEventIfNeeded(event), signal);
+  if (decrypt) await untilAborted(mx.decryptEventIfNeeded(event), signal);
   return event;
 };
 
