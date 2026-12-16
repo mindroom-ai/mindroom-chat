@@ -317,14 +317,21 @@ it.each(['queued', 'gliding', 'reduced'])(
     const painted = phase === 'gliding' ? '0px 60px' : '0px 100px';
     const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
     const readStyle = window.getComputedStyle.bind(window);
-    const style = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
-      const result = readStyle(element, pseudo);
-      // jsdom jumps CSS transitions to their destination instead of painting intermediate frames.
-      if (element === row && phase === 'gliding') result.translate = painted;
-      return result;
-    });
-    fireEvent.pointerDown(card, pointer);
-    style.mockRestore();
+    // jsdom jumps CSS transitions to their destination instead of painting intermediate frames.
+    const frame = document.createElement('div').style;
+    frame.cssText = row.style.cssText;
+    frame.translate = painted;
+    const style =
+      phase === 'gliding'
+        ? vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
+            element === row ? frame : readStyle(element, pseudo)
+          )
+        : undefined;
+    try {
+      fireEvent.pointerDown(card, pointer);
+    } finally {
+      style?.mockRestore();
+    }
     await act(() => vi.advanceTimersByTimeAsync(750));
     expect(row.style.translate).toBe(painted);
     expect(row.style.transition).toBe('none');
