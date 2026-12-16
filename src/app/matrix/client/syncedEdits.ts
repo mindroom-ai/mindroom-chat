@@ -2,6 +2,7 @@ import {
   ClientEvent,
   MatrixEventEvent,
   RelationType,
+  type EventTimeline,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -15,6 +16,7 @@ import {
   type ReplyPhase,
 } from '../protocol/aiRun';
 import { isEventOrderedAfter, isEventOrderedAfterKey } from '../editEvent';
+import { isSilentRunAuditCandidate } from '../protocol/silentScheduleRun';
 import { canReadAgentWireMetadata, getEventTrustRoomId } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 
@@ -107,6 +109,19 @@ const keepNewest = <Value>(
 
 // By message ID, which no two rooms or accounts share for different events.
 const newestEdits = new Map<string, MatrixEvent>();
+const quietSyncSegments = new WeakMap<EventTimeline, WeakSet<MatrixEvent>>();
+
+/** Discovery hints only: the original raw sync segment, never late decryption or retained text. */
+export function* getUnplacedQuietSyncEdits(room: Room) {
+  if (room.client !== client) return;
+  const set = room.getUnfilteredTimelineSet();
+  const edits = quietSyncSegments.get(set.getLiveTimeline());
+  if (!edits) return;
+  for (const edit of newestEdits.values()) {
+    if (edits.has(edit) && !set.getTimelineForEvent(edit.getId() ?? '')) yield edit;
+  }
+}
+
 const finishingEdits = new Map<string, MatrixEvent>();
 // Keep a finish even after the edit is redacted. A wrong-sender edit must not overwrite it.
 const finishKey = (messageId: string, sender: string) => `${messageId}\0${sender}`;
@@ -287,11 +302,23 @@ export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
       if (edit.getRoomId() === roomId) newestEdits.delete(messageId);
     });
   };
-  mx.on(ClientEvent.Event, remember);
+  const onEvent = (event: MatrixEvent) => {
+    // Thread-aware SDK routing may never place a raw sync replacement in the timeline.
+    if (isSilentRunAuditCandidate(event.event) && replacementTarget(event)) {
+      const timeline = mx.getRoom(event.getRoomId())?.getLiveTimeline();
+      if (timeline) {
+        let edits = quietSyncSegments.get(timeline);
+        if (!edits) quietSyncSegments.set(timeline, (edits = new WeakSet()));
+        edits.add(event);
+      }
+    }
+    remember(event);
+  };
+  mx.on(ClientEvent.Event, onEvent);
   mx.on(MatrixEventEvent.Decrypted, remember);
   mx.on(ClientEvent.DeleteRoom, forgetRoom);
   return () => {
-    mx.removeListener(ClientEvent.Event, remember);
+    mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, remember);
     mx.removeListener(ClientEvent.DeleteRoom, forgetRoom);
   };

@@ -14,7 +14,9 @@ import { fetchDetachedRoomEvent } from '../event-store/cache/useRoomEvent';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isEventId } from '../lib/matrixIds';
 import { STARTUP_SYNC_TIMELINE_LIMIT } from '../matrix/client/clientSyncPolicy';
+import { getUnplacedQuietSyncEdits } from '../matrix/client/syncedEdits';
 import { isEventOrderedAfter } from '../matrix/editEvent';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
   isSilentRunAuditCandidate,
   isSilentRunCheckpoint,
@@ -22,6 +24,8 @@ import {
 
 const EMPTY: readonly MatrixEvent[] = [];
 type Lookup = { edit: MatrixEvent; parent?: MatrixEvent };
+const oldest = (lookups: Map<string, Lookup>) =>
+  [...lookups].reduce((a, b) => (isEventOrderedAfter(a[1].edit, b[1].edit) ? b : a));
 
 const isLiveLinked = (set: EventTimelineSet, id: string) => {
   const timeline = set.getTimelineForEvent(id);
@@ -33,7 +37,7 @@ export const liveLinkedRoomEvent = (room: Room, id: string): MatrixEvent | undef
   return isLiveLinked(set, id) ? set.findEventById(id) : undefined;
 };
 
-/** The raw live segment can have a checkpoint but not the parent. Never insert the read into history. */
+/** Recover a missing parent from current sync or hydration. Never insert the read into history. */
 export function useRecoveredRoomSilentRuns(
   room: Room | undefined,
   canShow: (sender: string) => boolean
@@ -56,34 +60,10 @@ export function useRecoveredRoomSilentRuns(
       byId.get(id)?.parent?.off(MatrixEventEvent.Decrypted, publish);
       byId.delete(id);
     };
-    const observe = (event: MatrixEvent) => {
-      if (event.status || event.getRoomId() !== room.roomId) return;
-      const redaction = event.isRedaction();
-      const id: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
-      if (!isEventId(id)) return;
-      const previous = byId.get(id);
-      const edit = redaction ? previous?.edit : event;
-      if (
-        !edit ||
-        (!redaction &&
-          (!isSilentRunAuditCandidate(edit.event) || !edit.isRelation(RelationType.Replace)))
-      )
-        return;
-      if (redaction) {
-        forget(id);
-        publish();
-      } else if (
-        previous ||
-        set.getTimelineForEvent(edit.getId() ?? '') !== set.getLiveTimeline() ||
-        isLiveLinked(set, id)
-      )
-        return;
-      if (!eligibility.current(edit.getSender() ?? '')) return;
+    const recover = (id: string, edit: MatrixEvent, redaction = false) => {
       if (byId.size >= STARTUP_SYNC_TIMELINE_LIMIT) {
-        const [oldestId, oldest] = [...byId].reduce((a, b) =>
-          isEventOrderedAfter(a[1].edit, b[1].edit) ? b : a
-        );
-        if (!isEventOrderedAfter(edit, oldest.edit)) return;
+        const [oldestId, oldestLookup] = oldest(byId);
+        if (!isEventOrderedAfter(edit, oldestLookup.edit)) return;
         forget(oldestId);
         publish();
       }
@@ -120,21 +100,66 @@ export function useRecoveredRoomSilentRuns(
       publish();
     };
     publish();
-    rescan.current = () => {
-      const events = set.getLiveTimeline().getEvents();
-      // Bound detached reads, not the raw events already in memory.
-      for (let i = events.length - 1; i >= 0 && byId.size < STARTUP_SYNC_TIMELINE_LIMIT; i -= 1) {
-        const edit = events[i]!;
-        if (edit.isRelation(RelationType.Replace) && !edit.isRedaction()) observe(edit);
+    const observe = (event: MatrixEvent, accept = recover) => {
+      if (event.status || event.getRoomId() !== room.roomId) return;
+      const redaction = event.isRedaction();
+      const id: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
+      if (!isEventId(id)) return;
+      const previous = byId.get(id);
+      const edit = redaction ? previous?.edit : event;
+      if (!edit) return;
+      if (redaction) {
+        forget(id);
+        publish();
+      } else {
+        const editId = edit.getId() ?? '';
+        const timeline = set.getTimelineForEvent(editId);
+        if (
+          previous ||
+          (timeline && timeline !== set.getLiveTimeline()) ||
+          !isSilentRunAuditCandidate(edit.event) ||
+          !edit.isRelation(RelationType.Replace) ||
+          edit.isRedacted() ||
+          isKnownRedactedEventId(room, editId) ||
+          isLiveLinked(set, id)
+        )
+          return;
       }
+      if (eligibility.current(edit.getSender() ?? '')) accept(id, edit, redaction);
     };
-    mx.on(ClientEvent.Event, observe);
+    const onEvent = (event: MatrixEvent) => observe(event);
+    rescan.current = () => {
+      const limit = STARTUP_SYNC_TIMELINE_LIMIT - byId.size;
+      if (!limit) return;
+      const candidates = new Map<string, Lookup>();
+      const collect = (id: string, edit: MatrixEvent) => {
+        const previous = candidates.get(id);
+        if (previous && !isEventOrderedAfter(edit, previous.edit)) return;
+        if (!previous && candidates.size >= limit) {
+          const [oldestId, oldestLookup] = oldest(candidates);
+          if (!isEventOrderedAfter(edit, oldestLookup.edit)) return;
+          candidates.delete(oldestId);
+        }
+        candidates.set(id, { edit });
+      };
+      const events = set.getLiveTimeline().getEvents();
+      for (let i = events.length - 1; i >= 0 && candidates.size < limit; i -= 1) {
+        const edit = events[i]!;
+        if (edit.isRelation(RelationType.Replace) && !edit.isRedaction()) observe(edit, collect);
+      }
+      for (const edit of getUnplacedQuietSyncEdits(room)) observe(edit, collect);
+      for (const [id, { edit }] of [...candidates].sort((a, b) =>
+        isEventOrderedAfter(a[1].edit, b[1].edit) ? -1 : 1
+      ))
+        recover(id, edit);
+    };
+    mx.on(ClientEvent.Event, onEvent);
     room.on(RoomEvent.TimelineReset, onReset);
     return () => {
       controller.abort();
       clear();
       rescan.current = undefined;
-      mx.off(ClientEvent.Event, observe);
+      mx.off(ClientEvent.Event, onEvent);
       room.off(RoomEvent.TimelineReset, onReset);
     };
   }, [eligibility, room]);

@@ -262,7 +262,9 @@ parent retirement if current room power levels prohibit that agent from publishi
 The disclosure disappears when the agent leaves or is removed from the room, even without a lease.
 It shows elapsed time and tool count, and expands to show progress from same-type replacements
 and ordinary live frames. If recent sync contains a quiet checkpoint but its room-mode parent
-is missing from the live-linked timeline, Chat can fetch the parent without putting it in history.
+is missing from the live-linked timeline, Chat can fetch the parent without putting it in history,
+even when the SDK did not place the checkpoint in the timeline. Only the checkpoint's original
+sync segment can supply that hint; retained checkpoint text is not rendered.
 A room timeline gap clears the disclosure's checkpoints and makes live frames from older
 snapshots ineligible, even when the disclosure opens after the gap. This is visibility only:
 there is no cancellation action on the disclosure. Stop on ordinary visible replies is unchanged.

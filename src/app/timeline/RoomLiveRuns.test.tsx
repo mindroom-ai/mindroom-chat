@@ -4,6 +4,7 @@ import {
   ClientEvent,
   createClient,
   MatrixEvent,
+  MatrixEventEvent,
   MemoryStore,
   Room,
   SyncState,
@@ -14,6 +15,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
 import { STARTUP_SYNC_TIMELINE_LIMIT } from '../matrix/client/clientSyncPolicy';
+import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
 import { LIVE_FRAME_EVENT_TYPE } from '../matrix/protocol/liveFrame';
@@ -149,6 +151,68 @@ it.each([false, true])(
       mx.emit(ClientEvent.Event, event('m.room.redaction', '$redaction', { redacts: '$parent' }));
     });
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  }
+);
+
+it.each([false, true])(
+  'recovers a pre-mount unplaced room checkpoint from sync (cached: %s) only before its gap',
+  async (fromCache) => {
+    const { mx, room, event, parent, working, renderCards } = fixture();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const sync = vi.spyOn(mx, 'getSyncStateData').mockReturnValue({ fromCache });
+    const stopEdits = keepSyncedEdits(mx);
+    const fetchParent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(parent.event);
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const checkpoint = (id: string, offset: number) =>
+      event(
+        RUN,
+        id,
+        {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
+          'm.new_content': { ...parent.getContent(), body: 'Retained text must not render' },
+        },
+        offset
+      );
+    const receive = async (edit: MatrixEvent, cached: boolean) => {
+      await room.addLiveEvents([edit], { fromCache: cached, addToState: false });
+      expect(room.findTimelineEventById('$parent')).toBeUndefined();
+      expect(room.findTimelineEventById(edit.getId()!)).toBeUndefined();
+      mx.emit(ClientEvent.Event, edit);
+    };
+    try {
+      const edit = checkpoint('$before-gap', 10);
+      await receive(edit, fromCache);
+      const routingReads = fetchParent.mock.calls.length;
+      const view = renderCards();
+      if (fromCache) {
+        expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+        expect(fetchParent).toHaveBeenCalledTimes(routingReads);
+        act(() => {
+          sync.mockReturnValue({ fromCache: false });
+          mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, { fromCache: false });
+        });
+      }
+      fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+      expect(screen.getByText('Sample progress')).toBeTruthy();
+      expect(screen.queryByText('Retained text must not render')).toBeNull();
+      expect(fetchParent).toHaveBeenCalledTimes(routingReads + 1);
+
+      act(() => {
+        room.resetLiveTimeline('gap', null);
+        working();
+        mx.emit(MatrixEventEvent.Decrypted, edit, undefined);
+      });
+      view.unmount();
+      renderCards();
+      await act(async () => {});
+      expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+      expect(fetchParent).toHaveBeenCalledTimes(routingReads + 1);
+
+      await act(() => receive(checkpoint('$after-gap', 20), false));
+      expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
+    } finally {
+      stopEdits();
+    }
   }
 );
 
