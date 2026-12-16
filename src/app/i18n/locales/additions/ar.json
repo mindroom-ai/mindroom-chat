@@ -3153,6 +3153,7 @@
       "settingDescription": "اضغط مطولًا على إرسال للاختيار لرسالة واحدة."
     },
     "replyInThread": "الرد في سلسلة المحادثة…",
+    "newThread": "سلسلة جديدة…",
     "newThreadIn": "سلسلة محادثة جديدة في ⁨{{room}}⁩…",
     "newThreadWith": "سلسلة محادثة جديدة مع ⁨{{name}}⁩…",
     "aiEdit": {

@@ -2874,6 +2874,7 @@
       "settingDescription": "Tieni premuto Invia per scegliere per un solo messaggio."
     },
     "replyInThread": "Rispondi nel thread…",
+    "newThread": "Nuovo thread…",
     "newThreadIn": "Nuovo thread in {{room}}…",
     "newThreadWith": "Nuovo thread con {{name}}…",
     "aiEdit": {

@@ -2,17 +2,29 @@
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import {
+  act as domAct,
+  cleanup as cleanupDom,
+  fireEvent,
+  render as renderDom,
+  screen,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isTag } from 'domhandler';
 import type { HTMLReactParserOptions } from 'html-react-parser';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { getDefaultStore } from 'jotai';
 import { ClientConfigProvider } from '../../config/useClientConfig';
+import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { getSettings, settingsAtom } from '../../preferences/settings';
+import { CheckedMessageLink } from '../../rich-text/CheckedMessageLink';
 import {
   renderAgentMessageContent,
   type RenderAgentMessageContentOptions,
 } from './renderAgentMessageContent';
 import { ToolCallsFold } from '../agent-run/ToolCallsFold';
+import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
+import { ManualExpansionStateContext } from '../manualExpansionState';
 import { showToolCalls } from '../../../test/utils/showToolCalls';
 import { LIVE_COMPACTIONS_KEY, LIVE_REASONING_KEY } from '../live/useLiveReplyContent';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
@@ -39,29 +51,12 @@ vi.mock('../../matrix/protocol/longText', async (importOriginal) => {
 });
 vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
-  hydrateCachedLongText: async (
-    _mx: unknown,
-    source: { mxcUri: string; previewContent: Record<string, unknown> }
-  ) => sidecars.get(source.mxcUri) ?? source.previewContent,
+  hydrateCachedLongText: vi.fn(
+    async (_mx: unknown, source: { mxcUri: string; previewContent: Record<string, unknown> }) =>
+      sidecars.get(source.mxcUri) ?? source.previewContent
+  ),
 }));
 
-// The real RenderBody and its memo, under an MText (and an MNotice like it) that passes the body
-// alone, as a reply that arrives without its HTML does, so the agent's Markdown body renders as
-// MindRoom writes it.
-vi.mock('./MsgTypeRenderers', async () => {
-  const MText = ({ content, renderBody, renderAfterBody }: any) =>
-    React.createElement(
-      'div',
-      null,
-      renderBody({ body: content.body, customBody: content.formatted_body }),
-      renderAfterBody
-    );
-  return { MEmote: () => null, MNotice: MText, MText };
-});
-vi.mock('./RenderBody', async () => {
-  const { RenderBody } = await import('./RenderBody');
-  return { RenderBody };
-});
 vi.mock('./BrokenContent', async () => ({ BrokenContent: () => null }));
 // A seam's card in place of folds' portal, which the test renderer cannot hold.
 vi.mock('../../ui/directional', async (importOriginal) => ({
@@ -230,29 +225,34 @@ const createNodeMock = (element: React.ReactElement) =>
     ? { getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }), contains: () => false }
     : null;
 
-const render = (
+const replyTree = (
   content: Record<string, unknown>,
   overrides: Partial<RenderAgentMessageContentOptions> = {}
+) => (
+  <ClientConfigProvider value={{}}>
+    {/* As RenderMessageContent wraps a reply: its cog folds the calls while hidden. */}
+    <ToolCallsFold>
+      {renderAgentMessageContent({
+        mEvent,
+        eventId: replyId,
+        fromMindroomAgent: true,
+        displayName: 'Agent',
+        msgType: 'm.text',
+        content,
+        htmlReactParserOptions,
+        linkifyOpts,
+        ...overrides,
+      })}
+    </ToolCallsFold>
+  </ClientConfigProvider>
+);
+
+const render = (
+  content: Record<string, unknown>,
+  overrides?: Partial<RenderAgentMessageContentOptions>
 ) =>
   act(() => {
-    const tree = (
-      <ClientConfigProvider value={{}}>
-        {/* As RenderMessageContent wraps a reply: its cog folds the calls while hidden. */}
-        <ToolCallsFold>
-          {renderAgentMessageContent({
-            mEvent,
-            eventId: replyId,
-            fromMindroomAgent: true,
-            displayName: 'Agent',
-            msgType: 'm.text',
-            content,
-            htmlReactParserOptions,
-            linkifyOpts,
-            ...overrides,
-          })}
-        </ToolCallsFold>
-      </ClientConfigProvider>
-    );
+    const tree = replyTree(content, overrides);
     if (renderer) renderer.update(tree);
     else renderer = create(tree, { createNodeMock });
   });
@@ -263,6 +263,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.getSelection()?.removeAllRanges();
+  cleanupDom();
   act(() => renderer?.unmount());
   renderer = undefined;
 });
@@ -557,6 +559,304 @@ describe('compaction seams in a reply', () => {
 });
 
 describe('compaction seams in finished and live replies', () => {
+  const completed = {
+    'io.mindroom.stream_status': 'completed',
+    'io.mindroom.ai_run': { version: 1, status: 'completed' },
+  };
+
+  const compactions = [entry('c1', 0), entry('c2', 0)];
+  const hasWorkedRow = () => screen.queryByRole('button', { name: /^Worked for / }) !== null;
+
+  it.each(['focus', 'selection', 'scroll', 'expanded link'] as const)(
+    'preserves answer %s across a status-only completion',
+    (interaction) => {
+      const content = reply(
+        paragraphs('[The answer.](https://example.org)', '```\ncode\n```'),
+        compactions
+      );
+      const { container, rerender } = renderDom(replyTree(content));
+      const answer = screen.getByRole('link', { name: ANSWER });
+      const code = container.querySelector('pre')!;
+      const selection = window.getSelection()!;
+      if (interaction === 'focus') domAct(() => answer.focus());
+      if (interaction === 'selection') {
+        const range = document.createRange();
+        range.selectNodeContents(answer);
+        selection.addRange(range);
+      }
+      if (interaction === 'scroll') {
+        code.scrollLeft = 45;
+        fireEvent.scroll(code);
+      }
+      if (interaction === 'expanded link') {
+        // The room sets this on the rendered link while its hover preview is open.
+        answer.setAttribute('aria-expanded', 'true');
+      }
+
+      rerender(replyTree({ ...content, ...completed }));
+
+      if (interaction === 'focus') expect(document.activeElement).toBe(answer);
+      if (interaction === 'selection') expect(selection.toString()).toBe(ANSWER);
+      if (interaction === 'scroll') expect(container.querySelector('pre')?.scrollLeft).toBe(45);
+      expect(screen.getByRole('link', { name: ANSWER })).toBe(answer);
+      expect(hasWorkedRow()).toBe(false);
+    }
+  );
+
+  it.each(['details', 'spoiler click', 'spoiler key'] as const)(
+    'keeps an activated %s on completion',
+    async (kind) => {
+      const { getReactCustomHtmlParser } = await vi.importActual<
+        typeof import('../html/react-custom-html-parser')
+      >('../html/react-custom-html-parser');
+      const parser = getReactCustomHtmlParser({} as MatrixClient, undefined, { linkifyOpts });
+      const label = 'Reveal answer';
+      const content = reply(ANSWER, compactions, {
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          kind === 'details'
+            ? `<details><summary>${label}</summary><p>${ANSWER}</p></details>`
+            : `<p><span data-mx-spoiler="${label}">${ANSWER}</span></p>`,
+      });
+      const tree = (current: Record<string, unknown>) => (
+        <>
+          {replyTree(current, { htmlReactParserOptions: parser })}
+          <textarea aria-label="Composer" />
+        </>
+      );
+      const { rerender } = renderDom(tree(content));
+      const trigger =
+        kind === 'details' ? screen.getByText(label) : screen.getByRole('button', { name: label });
+      domAct(() => trigger.focus());
+      if (kind === 'spoiler key') fireEvent.keyDown(trigger, { key: 'Enter' });
+      else fireEvent.click(trigger);
+      const composer = screen.getByRole('textbox', { name: 'Composer' });
+      domAct(() => composer.focus());
+      expect(document.activeElement).toBe(composer);
+      const answer = screen.getByText(ANSWER);
+
+      rerender(tree({ ...content, ...completed }));
+
+      expect(screen.getByText(ANSWER)).toBe(answer);
+      expect(hasWorkedRow()).toBe(false);
+      if (kind === 'details') expect(answer.closest('details')?.open).toBe(true);
+      else expect(trigger.getAttribute('aria-pressed')).toBe('false');
+    }
+  );
+
+  it('keeps an open link confirmation but folds after incidental movement on regeneration', () => {
+    const label = 'https://shown.example/';
+    const href = 'https://actual.example/';
+    const content = reply(`[${label}](${href})`, compactions);
+    const parser: HTMLReactParserOptions = {
+      replace: (node) =>
+        isTag(node) && node.name === 'a' ? (
+          <CheckedMessageLink href={href}>{label}</CheckedMessageLink>
+        ) : undefined,
+    };
+    const tree = (current: Record<string, unknown>) =>
+      replyTree(current, { htmlReactParserOptions: parser });
+    const { container, rerender } = renderDom(tree(content));
+    fireEvent.click(screen.getByRole('link', { name: label }));
+    const dialog = screen.getByRole('dialog');
+    expect(container.contains(dialog)).toBe(false);
+
+    rerender(tree({ ...content, ...completed }));
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+    expect(hasWorkedRow()).toBe(false);
+
+    const regenerated = reply(ANSWER, compactions);
+    rerender(tree(regenerated));
+    const answer = screen.getByText(ANSWER);
+    fireEvent.pointerOver(answer, { pointerType: 'mouse' });
+    fireEvent.wheel(answer, { deltaY: 30 });
+    fireEvent.pointerOver(answer, { pointerType: 'touch' });
+    fireEvent.pointerDown(answer, { pointerType: 'touch' });
+    fireEvent.pointerMove(answer, { pointerType: 'touch' });
+    fireEvent.scroll(container);
+    rerender(tree({ ...regenerated, ...completed }));
+    expect(hasWorkedRow()).toBe(true);
+    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
+  });
+
+  it('still folds narrated work open when Thinking has focus at completion', () => {
+    const content = reply(paragraphs(WORK, markerLines(1, 2), ANSWER), [
+      entry('c1', 1),
+      entry('c2', 2),
+    ]);
+    const reasoning = 'Checking the sample.';
+    const expansion = new Map<string, boolean>();
+    const tree = (current: Record<string, unknown>) => (
+      <ManualExpansionStateContext value={expansion}>
+        <ToolCallMessageContext value={{ eventId: replyId, roomId: mEvent.getRoomId() }}>
+          {replyTree(current)}
+        </ToolCallMessageContext>
+      </ManualExpansionStateContext>
+    );
+    const { rerender } = renderDom(tree({ ...content, [LIVE_REASONING_KEY]: reasoning }));
+    const thinking = screen.getByRole('button', { name: /^Thinking/ });
+    domAct(() => thinking.focus());
+    fireEvent.click(thinking);
+    expect(document.activeElement).toBe(thinking);
+    expect(screen.getByText(reasoning)).toBeDefined();
+
+    rerender(tree({ ...content, ...completed, 'io.mindroom.reasoning': { text: reasoning } }));
+
+    const worked = screen.getByRole('button', { name: /^Worked for / });
+    expect(worked.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(reasoning)).toBeDefined();
+    fireEvent.click(worked);
+    expect(worked.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText(ANSWER)).toBeDefined();
+  });
+
+  it('keeps a hovered seam card when the answer arrives with completion', () => {
+    const seams = [entry('c1', 1), entry('c2', 2)];
+    const markers = markerLines(1, 2);
+    const { container, rerender } = renderDom(replyTree(reply(paragraphs(markers), seams)));
+    const trigger = container.querySelectorAll('[data-compaction-seam] button').item(1);
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+    const card = screen.getByRole('tooltip');
+    expect(document.activeElement).toBe(document.body);
+
+    rerender(replyTree(reply(paragraphs(markers, ANSWER), seams, completed)));
+
+    expect(screen.queryByRole('tooltip')).toBe(card);
+    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
+    expect(hasWorkedRow()).toBe(false);
+  });
+
+  it.each([true, false])(
+    'folds a finished sidecar on hydration only if the preview was untouched (opened: %s)',
+    async (opened) => {
+      let finishDownload!: (content: Record<string, unknown>) => void;
+      vi.mocked(hydrateCachedLongText).mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishDownload = resolve;
+        })
+      );
+      const preview = reply('Preview.', compactions, {
+        ...completed,
+        url: 'mxc://example.org/finished-preview',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
+      const { container } = renderDom(replyTree(preview));
+      const seam = container.querySelector('[data-compaction-seam][data-state="success"] button')!;
+      expect(hasWorkedRow()).toBe(false);
+      if (opened) fireEvent.click(seam, { detail: 1 });
+      const card = screen.queryByRole('tooltip');
+      expect(card !== null).toBe(opened);
+
+      await domAct(async () => {
+        finishDownload({
+          msgtype: 'm.text',
+          ...completed,
+          body: ANSWER,
+          format: 'org.matrix.custom.html',
+          formatted_body: `<p>${ANSWER}</p>`,
+        });
+      });
+
+      expect(screen.getAllByText(ANSWER)).toHaveLength(1);
+      expect(screen.queryByRole('tooltip')).toBe(card);
+      expect(hasWorkedRow()).toBe(!opened);
+    }
+  );
+
+  it.each(['shown', 'hidden', 'header', 'inline'] as const)('folds seams (%s)', (scenario) => {
+    const shown = scenario !== 'hidden';
+    getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });
+    const reasoning = 'Checking the sample.';
+    const content = reply(paragraphs(markerLines(1, 2), ANSWER), [entry('c1', 1), entry('c2', 2)], {
+      'io.mindroom.reasoning': { text: reasoning },
+    });
+    const tree = (current: Record<string, unknown>) => (
+      <>
+        {replyTree(current)}
+        <textarea aria-label="Composer" />
+      </>
+    );
+    const { container, rerender } = renderDom(tree(content));
+    const seamsInBody = () => container.querySelectorAll('[data-compaction-seam]');
+    expect(seamsInBody()).toHaveLength(2);
+    if (scenario === 'header' || scenario === 'inline') {
+      const thinking = screen.getByRole('button', { name: /^Th(ought|inking)/ });
+      domAct(() => thinking.focus());
+      fireEvent.click(thinking);
+      expect(thinking.getAttribute('aria-expanded')).toBe('true');
+      const close =
+        scenario === 'inline'
+          ? screen.getAllByRole('button', { name: 'Hide thinking' })[0]!
+          : thinking;
+      fireEvent.click(close);
+      expect(thinking.getAttribute('aria-expanded')).toBe('false');
+      const composer = screen.getByRole('textbox', { name: 'Composer' });
+      domAct(() => composer.focus());
+      expect(document.activeElement).toBe(composer);
+    }
+
+    rerender(tree({ ...content, ...completed }));
+    const worked = screen.getByRole('button', { name: /^Worked for / });
+    expect(worked.getAttribute('aria-expanded')).toBe('false');
+    expect(seamsInBody()).toHaveLength(0);
+    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
+
+    fireEvent.click(worked);
+    fireEvent.click(screen.getByRole('button', { name: /^Th(ought|inking)/ }));
+    expect(seamsInBody()).toHaveLength(2);
+    expect(container.querySelectorAll('.activity-detail')).toHaveLength(shown ? 2 : 0);
+    expect(screen.getByText(reasoning)).toBeDefined();
+  });
+
+  it('folds repeated seams above an answer without tools', () => {
+    const compactions = [entry('c1', 0), entry('c2', 0)];
+    const content = (finished: boolean) =>
+      reply(ANSWER, compactions, {
+        'io.mindroom.tool_trace': undefined,
+        ...(finished ? completed : undefined),
+      });
+    render(content(false));
+    expect(seamStates()).toEqual(['success', 'success']);
+    render(content(true));
+    expect(seams()).toHaveLength(0);
+    expect(textOf(renderer!.root).split(ANSWER)).toHaveLength(2);
+    act(() => {
+      workedRow().props.onClick();
+    });
+    expect(seamStates()).toEqual(['success', 'success']);
+    expect(textOf(renderer!.root).split(ANSWER)).toHaveLength(2);
+  });
+
+  it.each([
+    ['failed', 'failed'],
+    ['timeout', 'timeout'],
+    ['running', 'interrupted'],
+  ])('keeps repeated seams visible with a %s compaction', (status, state) => {
+    render(
+      reply(
+        paragraphs(markerLines(1, 2), ANSWER),
+        [entry('c1', 0), entry('c2', 1), entry('c3', 2, { status, after_tokens: undefined })],
+        completed
+      )
+    );
+    expect(sequence()).toEqual(['seam', 'tools:t1', 'seam', 'tools:t2', 'seam', ANSWER]);
+    expect(seamStates()).toEqual(['success', 'success', state]);
+  });
+
+  it.each([
+    ['<p>🔧 <code>t1</code> [1]</p><p>⏳</p>', '⏳'],
+    ['<div><p>🔧 <code>t1</code> [1]</p><p>The answer.</p></div>', ANSWER],
+  ])('keeps repeated seams visible when the body has no safe cut: %s', (html, tail) => {
+    render(
+      reply(paragraphs(markerLine('t1', 1), tail), [entry('c1', 0), entry('c2', 1)], {
+        ...completed,
+        format: 'org.matrix.custom.html',
+        formatted_body: html,
+      })
+    );
+    expect(sequence()).toEqual(['seam', 'tools:t1', 'seam', tail]);
+  });
+
   it('keeps every seam in the folded work of a finished reply, none in the answer', () => {
     const answer = ANSWER;
     render(

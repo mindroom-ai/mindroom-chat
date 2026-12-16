@@ -2688,6 +2688,7 @@
       "settingDescription": "送信を長押しすると、1 件ごとに選べます。"
     },
     "replyInThread": "スレッドに返信…",
+    "newThread": "新しいスレッド…",
     "newThreadIn": "{{room}} に新しいスレッド…",
     "newThreadWith": "{{name}} との新しいスレッド…",
     "aiEdit": {

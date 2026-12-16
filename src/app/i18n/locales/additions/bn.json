@@ -2781,6 +2781,7 @@
       "settingDescription": "একটি বার্তার জন্য বেছে নিতে পাঠান চেপে ধরে রাখুন।"
     },
     "replyInThread": "থ্রেডে উত্তর দিন…",
+    "newThread": "নতুন থ্রেড…",
     "newThreadIn": "{{room}}-এ নতুন থ্রেড…",
     "newThreadWith": "{{name}}-এর সাথে নতুন থ্রেড…",
     "aiEdit": {

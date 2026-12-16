@@ -2874,6 +2874,7 @@
       "settingDescription": "Mantenha Enviar pressionado para escolher em uma só mensagem."
     },
     "replyInThread": "Responder no tópico…",
+    "newThread": "Novo tópico…",
     "newThreadIn": "Novo tópico em {{room}}…",
     "newThreadWith": "Novo tópico com {{name}}…",
     "aiEdit": {

@@ -2781,6 +2781,7 @@
       "settingDescription": "Tek bir mesaj için seçmek üzere Gönder'e basılı tutun."
     },
     "replyInThread": "Konuda yanıtla…",
+    "newThread": "Yeni konu…",
     "newThreadIn": "{{room}} içinde yeni konu…",
     "newThreadWith": "{{name}} ile yeni konu…",
     "aiEdit": {

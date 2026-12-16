@@ -2688,6 +2688,7 @@
       "settingDescription": "Tahan Kirim untuk memilih bagi satu pesan."
     },
     "replyInThread": "Balas di utas…",
+    "newThread": "Utas baru…",
     "newThreadIn": "Utas baru di {{room}}…",
     "newThreadWith": "Utas baru dengan {{name}}…",
     "aiEdit": {

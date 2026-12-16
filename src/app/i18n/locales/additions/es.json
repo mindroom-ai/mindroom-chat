@@ -2874,6 +2874,7 @@
       "settingDescription": "Mantén pulsado Enviar para elegir en un solo mensaje."
     },
     "replyInThread": "Responder en el hilo…",
+    "newThread": "Nuevo hilo…",
     "newThreadIn": "Nuevo hilo en {{room}}…",
     "newThreadWith": "Nuevo hilo con {{name}}…",
     "aiEdit": {
