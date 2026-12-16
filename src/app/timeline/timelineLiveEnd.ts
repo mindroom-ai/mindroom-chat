@@ -234,7 +234,7 @@ const followDirectLiveEnd = (
   return writeScrollTop(bottom);
 };
 
-export interface TimelinePinGeometry {
+export interface TimelineLiveEndOptions {
   /** Scroll movement owned by row measurement, including already rendered corrections. */
   readMeasurementCorrectionPx?: () => number;
   /** Whether this commit keeps the list's old height over rows that changed size. */
@@ -248,14 +248,6 @@ export interface TimelinePinGeometry {
   contentRef?: RefObject<HTMLElement | null>;
   /** Whether the list is start-aligned inside `contentRef`. */
   startAligned?: boolean;
-}
-
-export type TimelineLiveEndViewState = {
-  view: string | undefined;
-  roomId: string | undefined;
-};
-
-export interface TimelineLiveEndOptions extends TimelinePinGeometry {
   /** The rows pinned at the latest end: the room's, an open thread's, or none. */
   surface?: 'room' | 'thread';
   threadOpening?: {
@@ -264,6 +256,7 @@ export interface TimelineLiveEndOptions extends TimelinePinGeometry {
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
   };
+  recordTabFocus?: TimelineScrollLedgerController['recordTabFocus'];
   itemCount?: number;
   virtualizer?: Pick<Virtualizer<HTMLDivElement, Element>, 'scrollToIndex' | 'cancelScroll'>;
   /** Whether opening this room shows its newest row (not its unread marker or an event). */
@@ -293,6 +286,11 @@ export interface TimelineLiveEndOptions extends TimelinePinGeometry {
   /** Live streaming reply frame store for the current client. */
   liveReplies?: LiveReplyStore;
 }
+
+export type TimelineLiveEndViewState = {
+  view: string | undefined;
+  roomId: string | undefined;
+};
 
 type LiveEndPin = {
   count: number;
@@ -779,7 +777,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     };
     let contact:
       | {
-          token: object;
           pointerId: number;
           touch: boolean;
           waitsForTouchEnd?: boolean;
@@ -789,6 +786,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       | undefined;
     const listeners = new AbortController();
     const capture = { passive: true, capture: true, signal: listeners.signal };
+    let tab: KeyboardEvent | undefined;
     const endContact = (event: Event) => {
       const active = contact;
       if (!active || active.ending) return;
@@ -805,7 +803,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         if (listeners.signal.aborted) return;
         const reconcile = () => {
           if (contact === active) contact = undefined;
-          if (listeners.signal.aborted || !bottomFollow.endContact(active.token)) return;
+          if (listeners.signal.aborted || !bottomFollow.endContact(active)) return;
           if (!isOpening()) return;
           if (hasSelection() || active.click?.defaultPrevented) release();
           else placeThreadOpening(scrollElement);
@@ -843,10 +841,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         ) {
           if (!contact || contact.ending || !bottomFollow.isContactHeld()) {
             contact = {
-              token: bottomFollow.pauseForContact(),
               pointerId: (event as PointerEvent).pointerId,
               touch,
             };
+            bottomFollow.pauseForContact(contact);
             latestRef.current.virtualizer?.cancelScroll();
             resetGrowthFollow();
           }
@@ -863,7 +861,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         if (press && (header || editable)) return;
         if ((isThread || header) && event.type === 'keydown') {
           const { key } = event as KeyboardEvent;
-          const button = isThread ? 'button, [role="button"], [role="menuitem"]' : 'button, [role="button"]';
+          const button = isThread
+            ? 'button, [role="button"], [role="menuitem"]'
+            : 'button, [role="button"]';
           const scrolls = VERTICAL_SCROLL_KEYS.has(key) || (key === ' ' && !target?.closest(button));
           if (editable || !scrolls) return; // The ledger qualifies the destination of Tab.
         }
@@ -874,6 +874,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       release();
     };
     if (isThread) {
+      doc?.addEventListener(
+        'focusin',
+        ({ target }) => {
+          const destination = tab && !tab.defaultPrevented ? target : null;
+          tab = undefined;
+          if (latestRef.current.recordTabFocus?.(destination) && isOpening()) release();
+        },
+        capture
+      );
       doc?.addEventListener('selectionchange', onSelection, capture);
       doc?.addEventListener(
         'click',
@@ -895,6 +904,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     // Listen on document capture so reader intent releases pins before capture listeners on
     // scrollElement (such as timeline selection) can flush a synchronous React commit mid-click.
     const onDocumentReaderIntent = (event: Event) => {
+      if (isThread && event.type === 'keydown') {
+        const key = event as KeyboardEvent;
+        tab = key.key === 'Tab' && !key.altKey && !key.ctrlKey && !key.metaKey ? key : undefined;
+        // Only the native default-action turn can qualify its actual focus destination.
+        if (tab)
+          setTimeout(() => {
+            if (tab === event) tab = undefined;
+          }, 0);
+      } else if (event.type === 'pointerdown') tab = undefined;
       const target = event.target as Node | null;
       if (
         target &&
@@ -917,7 +935,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     return () => {
       observer?.disconnect();
       listeners.abort();
-      if (contact) bottomFollow.endContact(contact.token);
+      if (contact) bottomFollow.endContact(contact);
       READER_INTENT_EVENTS.forEach((name) => {
         doc?.removeEventListener(name, onDocumentReaderIntent, true);
         scrollElement.removeEventListener(name, onReaderIntent, true);

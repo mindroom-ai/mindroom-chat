@@ -166,6 +166,7 @@ export type TimelineScrollLedgerController = {
   /** Bounds to keep during room window pagination, including any retained editor row. */
   getPinnedSelectionRange: () => ItemRange | undefined;
   registerLiveEndPin: (follow: DirectLiveEndPinFollow) => () => void;
+  recordTabFocus: (target: EventTarget | null) => boolean;
   heldEndSpacerRef: RefObject<HTMLDivElement | null>;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
@@ -212,6 +213,19 @@ export const useTimelineScrollLedgerController = ({
     };
   }, []);
   const tabFocus = useRef<{ element: Element; visit: string }>(undefined);
+  const recordTabFocus = (target: EventTarget | null) => {
+    if (
+      threadId &&
+      threadOpeningVisit !== undefined &&
+      target instanceof Element &&
+      focusedReplyTile(virtualInnerRef.current, target, threadId)
+    ) {
+      tabFocus.current = { element: target, visit: threadOpeningVisit };
+      return true;
+    }
+    tabFocus.current = undefined;
+    return false;
+  };
   const latestAtTopRef = useRef(latestAtTop);
   const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
   const viewKeyRef = useRef(viewKey);
@@ -625,9 +639,7 @@ export const useTimelineScrollLedgerController = ({
     const lookupOffset =
       el && listTop != null ? baseOffset + readVisibleTopInset(el) - listTop : baseOffset;
     const firstIndex = prev.getVirtualItemForOffset(Math.max(0, lookupOffset))?.index ?? 0;
-    const nativeSelection = el?.ownerDocument?.getSelection();
-    const selection =
-      nativeSelection?.isCollapsed === false ? readSelectionRange(false) : undefined;
+    const selection = readSelectionRange('reading');
     if (el && selection) {
       const index = Math.max(firstIndex, selection.start);
       const row = prev.measurementsCache[index];
@@ -811,57 +823,6 @@ export const useTimelineScrollLedgerController = ({
     // Stable across scroll renders; row or estimate changes invalidate virtual-core's cache.
     getItemKey,
   });
-  useLayoutEffect(() => {
-    const el = getScrollElement();
-    if (!el || !threadId || threadOpeningVisit === undefined) return undefined;
-    const doc = el.ownerDocument;
-    if (!doc) return undefined;
-    const bindings = new AbortController();
-    const options = { capture: true, signal: bindings.signal };
-    let tab: KeyboardEvent | undefined;
-    const resetTab = () => { tab = undefined; };
-    doc.addEventListener(
-      'keydown',
-      (event) => {
-        resetTab();
-        if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
-        tab = event;
-        // Keep the native default-action turn, not the last input modality.
-        setTimeout(() => { if (tab === event) resetTab(); }, 0);
-      },
-      options
-    );
-    doc.addEventListener('pointerdown', resetTab, options);
-    doc.addEventListener(
-      'focusin',
-      ({ target }) => {
-        const viaTab = tab !== undefined && !tab.defaultPrevented;
-        resetTab();
-        tabFocus.current = undefined;
-        if (
-          !viaTab ||
-          !(target instanceof Element) ||
-          !focusedReplyTile(virtualInnerRef.current, target, threadId)
-        )
-          return;
-        tabFocus.current = { element: target, visit: threadOpeningVisit };
-        if (bottomFollow?.isOpeningThread(threadOpeningVisit)) {
-          bottomFollow.disarm();
-          virtualizer.cancelScroll();
-        }
-      },
-      options
-    );
-    el.addEventListener(
-      'focusout',
-      ({ target }) => { if (tabFocus.current?.element === target) tabFocus.current = undefined; },
-      options
-    );
-    return () => {
-      tabFocus.current = undefined;
-      bindings.abort();
-    };
-  }, [bottomFollow, getScrollElement, threadId, threadOpeningVisit, virtualizer]);
   virtualizerRef.current = virtualizer;
   if (staleKeys?.size) {
     for (const key of staleKeys) virtualizer.itemSizeCache.delete(key);
@@ -1282,6 +1243,7 @@ export const useTimelineScrollLedgerController = ({
     retainRow,
     getPinnedSelectionRange,
     registerLiveEndPin,
+    recordTabFocus,
     heldEndSpacerRef,
     virtualInnerRef,
     virtualizer,

@@ -134,7 +134,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     } = scrollGeometry(() => HEADER_PX + renderedListHeight + COMPOSER_PX, VIEWPORT_HEIGHT);
     scrollElement.scrollTop = initialScrollTop ?? 0;
     const controlRect = (node: HTMLElement | null, start: number) => {
-      if (node) node.getBoundingClientRect = () => domRect(HEADER_PX + start - scrollElement.scrollTop, 20);
+      if (node)
+        node.getBoundingClientRect = () => domRect(HEADER_PX + start - scrollElement.scrollTop, 20);
     };
 
     const root = createRoot(scrollElement);
@@ -260,6 +261,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           setAtBottom: () => undefined,
         },
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
+        recordTabFocus: controller.recordTabFocus,
         itemCount,
         virtualizer: controller.virtualizer,
         roomId: '!room:example.org',
@@ -399,7 +401,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     ['wheel', false, new WheelEvent('wheel', { bubbles: true, deltaY: -3 })],
     ['touch move', false, new Event('touchmove', { bubbles: true })],
     ['PageUp', false, new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' })],
-    ['Shift+Tab without message focus', true, new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true })],
+    [
+      'Shift+Tab without message focus',
+      true,
+      new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true }),
+    ],
   ])('opens after %s in the sticky header (keep opening pin: %s)', async (_, keepPin, event) => {
     const { scrollElement, render } = await mountThread(undefined, true, 'visible');
     const header = document.createElement('div');
@@ -428,54 +434,91 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
   });
 
-  it.each(['link', 'editor'] as const)('preserves the focused %s and its visible reply through hydration', async (reader) => {
-    const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible', reader);
-    const sibling = document.createElement('button');
-    document.body.append(sibling);
-    sibling.focus();
-    const control = scrollElement.querySelector<HTMLElement>(reader === 'link' ? 'a' : '[contenteditable]')!;
-    if (reader === 'link') {
-      sibling.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true }));
-    } else {
-      // The pencil and ArrowUp take over via onStartEdit before the inline editor receives focus.
-      bottomFollow.disarm();
+  it.each(['link', 'editor'] as const)(
+    'preserves the focused %s and its visible reply through hydration',
+    async (reader) => {
+      const { scrollElement, render, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        reader
+      );
+      const sibling = document.createElement('button');
+      document.body.append(sibling);
+      sibling.focus();
+      const control = scrollElement.querySelector<HTMLElement>(
+        reader === 'link' ? 'a' : '[contenteditable]'
+      )!;
+      if (reader === 'link') {
+        sibling.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true })
+        );
+      } else {
+        // The pencil and ArrowUp take over via onStartEdit before the inline editor receives focus.
+        bottomFollow.disarm();
+      }
+      control.focus(); // jsdom does not perform the browser's default focus navigation.
+      expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+      expect(document.activeElement).toBe(control);
+      const top = control.getBoundingClientRect().top;
+      expect(top).toBeLessThan(VIEWPORT_HEIGHT);
+
+      render(['$root', ...PAGE_ONE, ...PAGE_ONE.map((key) => `${key}-older`), '$latest']);
+      expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
+      expect(document.activeElement).toBe(control);
+      expect(control.isConnected).toBe(true);
+      // There is no more range below the last reply to maintain the underfilled preview's Y.
+      expect(control.getBoundingClientRect().top).toBe(
+        Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
+      );
     }
-    control.focus(); // jsdom does not perform the browser's default focus navigation.
-    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
-    expect(document.activeElement).toBe(control);
-    const top = control.getBoundingClientRect().top;
-    expect(top).toBeLessThan(VIEWPORT_HEIGHT);
+  );
 
-    render(['$root', ...PAGE_ONE, ...PAGE_ONE.map((key) => `${key}-older`), '$latest']);
-    expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
-    expect(document.activeElement).toBe(control);
-    expect(control.isConnected).toBe(true);
-    // There is no more range below the last reply to maintain the underfilled preview's Y.
-    expect(control.getBoundingClientRect().top).toBe(
-      Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
-    );
-  });
+  it.each([false, true])(
+    'holds a bare press through hydration with a collapsed caret (composer previously focused: %s)',
+    async (withComposer) => {
+      const { scrollElement, render, scrollTo, writes } = await mountThread(
+        undefined,
+        true,
+        'visible'
+      );
+      const inner = scrollElement.firstElementChild;
+      if (!(inner instanceof HTMLElement)) throw new Error('Virtual inner element never mounted');
+      const reply = appendMeasuredRow(inner, 1, ROW_HEIGHT);
+      reply.dataset.messageId = '$latest';
+      reply.textContent = 'Example reply text';
+      const composer = document.createElement('textarea');
+      document.body.append(composer);
+      if (withComposer) composer.focus();
+      reply.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      if (withComposer) composer.blur();
+      document.getSelection()!.collapse(reply.firstChild!, 0);
+      scrollTo.mockClear();
 
-  it.each([false, true])('holds a bare press through hydration with a collapsed caret (composer previously focused: %s)', async (withComposer) => {
-    const { scrollElement, render, scrollTo, writes } = await mountThread(undefined, true, 'visible');
-    const inner = scrollElement.firstElementChild!;
-    const reply = appendMeasuredRow(inner as HTMLElement, 1, ROW_HEIGHT);
-    reply.dataset.messageId = '$latest';
-    reply.textContent = 'Example reply text';
-    const composer = document.createElement('textarea');
-    document.body.append(composer);
-    if (withComposer) composer.focus();
-    reply.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
-    if (withComposer) composer.blur();
-    document.getSelection()!.collapse(reply.firstChild!, 0);
-    scrollTo.mockClear();
+      render(['$root', ...PAGE_ONE, '$latest']);
+      expect(writes()).toEqual([]);
+      expect(scrollElement.scrollTop).toBe(0);
 
+      document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    }
+  );
+
+  it('does not treat pointer focus of a reply link as keyboard takeover', async () => {
+    const { scrollElement, bottomFollow, render } = await mountThread(undefined, true, 'visible', 'link');
+    const link = scrollElement.querySelector('a')!;
+    link.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    link.focus();
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
     render(['$root', ...PAGE_ONE, '$latest']);
-    expect(writes()).toEqual([]);
     expect(scrollElement.scrollTop).toBe(0);
-
-    document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
-    await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); });
+    link.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
     expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
   });
 

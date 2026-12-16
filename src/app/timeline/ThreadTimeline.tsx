@@ -1441,6 +1441,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomId: room.roomId,
     surface: 'thread',
     threadOpening: { visit, hasRows: threadEvents.length > 0, scrollThreadToEnd, setAtBottom },
+    recordTabFocus: ledger.recordTabFocus,
     itemCount,
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,

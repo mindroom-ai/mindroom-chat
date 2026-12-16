@@ -47,10 +47,10 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     // Only the render planning the next visit can use the route's initial destination.
     isOpeningThread: (visit: string, nextVisitOpensAtLatest = false) =>
       threadVisit === visit ? opening : nextVisitOpensAtLatest,
-    pauseForContact: () => {
+    pauseForContact: (token: object) => {
       intent = undefined;
       canceledThrough = readCount();
-      return (contact = {});
+      contact = token;
     },
     endContact: (token: object) => {
       if (contact !== token) return false;
