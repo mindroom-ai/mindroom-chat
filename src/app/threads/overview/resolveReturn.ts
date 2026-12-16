@@ -38,12 +38,13 @@ export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
   scope: string | undefined,
   passive: boolean,
+  pointerPressed: boolean,
   // Undefined until the list has projected the resolve; false if the card stays.
   projectedDeparture: (id: string) => boolean | undefined
 ) {
   const route = useContext(UNSAFE_LocationContext);
   const paused = usePanePaused() || passive;
-  const departure = useLatestRef(projectedDeparture);
+  const latest = useLatestRef({ projectedDeparture, pointerPressed });
   const refreshRef = useRef<() => void>(undefined);
   const candidate = resolveReturnFrame();
   const returning =
@@ -83,13 +84,17 @@ export function useResolveReturn(
         return;
       }
       const list = host.current;
-      if (played || !list) return;
-      const left = departure.current(frame.id);
+      const pressed = arrived && !paused && latest.current.pointerPressed;
+      if (presentation?.holdPress(pressed, played) || played || !list) return;
+      const left = latest.current.projectedDeparture(frame.id);
       if (left === false) return stop();
       if (left === undefined) return;
       const pendingWrite = arrived && !paused && !write.written;
-      presentation ??= frame.show(list, stop, returningFocus, pendingWrite);
-      if (presentation === null && arrived && !paused) return stop();
+      if (!presentation) {
+        presentation = frame.show(list, stop, returningFocus, pendingWrite);
+        if (presentation === null && arrived && !paused) return stop();
+        if (presentation?.holdPress(pressed, false)) return;
+      }
       if (presentation && arrived && !paused && write.written) {
         played = true;
         rememberResolveReturn(undefined);
@@ -116,7 +121,7 @@ export function useResolveReturn(
       presentation?.finish();
     };
     return dispose;
-  }, [departure, host, paused, route, scope]);
+  }, [host, latest, paused, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.
   useLayoutEffect(() => refreshRef.current?.());

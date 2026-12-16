@@ -39,6 +39,12 @@ const hold = (element: HTMLElement, first: Styles, final: Styles, glide: string)
   Object.assign(element.style, first, { transition: 'none' });
   return {
     play: () => Object.assign(element.style, final, { transition: glide }),
+    freeze: () => {
+      const computed = getComputedStyle(element);
+      const shown: Styles = {};
+      for (const key of Object.keys(final) as (keyof Styles)[]) shown[key] = computed[key];
+      return () => Object.assign(element.style, shown, { transition: 'none' });
+    },
     finish: (transition = initial.transition) => {
       Object.assign(element.style, { ...initial, transition });
       if (entering) element.removeAttribute(css.ENTERING);
@@ -196,6 +202,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     let timer = pendingWrite ? window.setTimeout(stop, LONGEST_PLAY_MS) : undefined;
     let raf = 0;
     let finished = false;
+    let heldForPress = false;
     const revealOnFocus = ({ target }: FocusEvent) => {
       // A visible neighbor may receive focus on pointer-down; keep its hit target in place.
       if (target instanceof Element && target.closest(`[${css.ENTERING}]`)) stop();
@@ -213,6 +220,23 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     next.addEventListener('focusin', revealOnFocus);
     return {
       finish,
+      // Like listMotion, glides must not move between native pointerdown and click.
+      holdPress: (pressed: boolean, played: boolean) => {
+        if (heldForPress) {
+          if (!pressed) stop();
+          return true;
+        }
+        if (!pressed) return false;
+        heldForPress = true;
+        window.cancelAnimationFrame(measureFrame);
+        window.cancelAnimationFrame(raf);
+        parts.map((part) => part.freeze()).forEach((apply) => apply());
+        if (!pendingWrite || played) {
+          window.clearTimeout(timer);
+          timer = window.setTimeout(stop, LONGEST_PLAY_MS);
+        }
+        return true;
+      },
       play: () => {
         window.clearTimeout(timer);
         const mark = () => copy.setAttribute('data-resolve-return-playing', '');

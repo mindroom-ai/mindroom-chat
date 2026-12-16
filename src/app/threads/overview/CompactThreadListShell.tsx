@@ -345,6 +345,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       ? undefined
       : JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
     passive,
+    pointerPressed,
     (id) => {
       if (pins.has(id)) return false;
       const record = props.getRecord(id);

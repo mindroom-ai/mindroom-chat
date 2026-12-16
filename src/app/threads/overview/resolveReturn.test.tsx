@@ -300,6 +300,49 @@ it('keeps a visible neighbor under the pointer when pressing it focuses the card
   expect(page.getByRole('button', { name: 'Back' })).toBeTruthy();
 });
 
+it.each(['queued', 'gliding', 'reduced'])(
+  'holds a pressed card through %s return motion',
+  async (phase) => {
+    vi.useFakeTimers();
+    if (phase === 'reduced') {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+      }));
+    }
+    const page = startReturn();
+    resolveAndBack(page);
+    if (phase !== 'queued') await act(() => vi.advanceTimersByTimeAsync(740));
+    const card = page.container.querySelector<HTMLElement>('[data-thread-root-id="$b"]')!;
+    const row = card.closest<HTMLElement>('[data-motion-row]')!;
+    const painted = phase === 'gliding' ? '0px 60px' : '0px 100px';
+    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
+    const readStyle = window.getComputedStyle.bind(window);
+    const style = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const result = readStyle(element, pseudo);
+      // jsdom jumps CSS transitions to their destination instead of painting intermediate frames.
+      if (element === row && phase === 'gliding') result.translate = painted;
+      return result;
+    });
+    fireEvent.pointerDown(card, pointer);
+    style.mockRestore();
+    await act(() => vi.advanceTimersByTimeAsync(750));
+    expect(row.style.translate).toBe(painted);
+    expect(row.style.transition).toBe('none');
+    if (phase === 'queued') {
+      fireEvent.pointerCancel(card, pointer);
+      expect(page.container.querySelector(DEPARTURE)).toBeNull();
+    } else {
+      fireEvent.pointerUp(card, pointer);
+      const atClick = vi.fn(() => row.style.translate);
+      card.addEventListener('click', atClick, { once: true });
+      fireEvent.click(card);
+      expect(atClick).toHaveReturnedWith(painted);
+      expect(page.getByRole('button', { name: 'Back' })).toBeTruthy();
+    }
+    expect(row.style.translate).toBe('');
+  }
+);
+
 it('releases the held frame when the room keyboard shortcut focuses expanded Done', () => {
   state.done = ['$c'];
   const page = startReturn({ layout: 'group' });
