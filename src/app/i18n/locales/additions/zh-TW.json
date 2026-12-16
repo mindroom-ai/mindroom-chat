@@ -617,6 +617,7 @@
       },
       "sidebar": {
         "title": "側邊欄",
+        "tabUnavailable": "目前無法使用。",
         "navigation": "導覽",
         "direct": "在側邊欄顯示私訊",
         "directDescription": "在側邊欄單獨的分頁中顯示私訊。隱藏後，可從首頁或首頁的 ⋮ 選單開啟。",

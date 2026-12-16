@@ -647,6 +647,7 @@
       },
       "sidebar": {
         "title": "Barra laterale",
+        "tabUnavailable": "Al momento non disponibile.",
         "navigation": "Navigazione",
         "direct": "Mostra Messaggi diretti nella barra laterale",
         "directDescription": "I messaggi diretti nella propria scheda della barra laterale. Se nascosti, aprili dalla Home o dal menu ⋮ della Home.",

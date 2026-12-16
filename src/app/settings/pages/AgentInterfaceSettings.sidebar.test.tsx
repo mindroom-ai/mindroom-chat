@@ -1,10 +1,32 @@
-import React from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render as renderView,
+  screen,
+  within,
+} from '@testing-library/react';
+import { atom, createStore, Provider, useAtomValue } from 'jotai';
+import { use } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../../config/useClientConfig';
 import type { AccountSettingsPatch } from '../../matrix/hooks/useAccountSettings';
 import { DEFAULT_MINDROOM_ACCOUNT_SETTINGS } from '../../preferences/accountSettings';
+import { translateFromEn } from '../../../test/utils/i18n';
+import { revealSetting } from '../revealSetting';
+import { searchSettings } from '../settingsSearchIndex';
 import { AgentInterfaceSettings } from './AgentInterfaceSettings';
+
+const reviewsState = atom<{ visible: boolean; failure?: Error | Promise<void> }>({ visible: true });
+function useReviewsState() {
+  const { visible, failure } = useAtomValue(reviewsState);
+  if (failure instanceof Error) throw failure;
+  if (failure) use(failure);
+  return { visible };
+}
+const reportBoundaryError = vi.hoisted(() => vi.fn());
+vi.mock('../../bug-reports/error-reporting/errorReporting', () => ({ reportBoundaryError }));
 
 const state = vi.hoisted(() => ({
   config: {},
@@ -25,7 +47,13 @@ vi.mock('../../plugins/pluginEntries', () => ({
       version: '1.0.0',
       plugin: {
         railTabs: [
-          { id: 'reviews', label: 'Reviews', description: 'Review requests', icon: () => null },
+          {
+            id: 'reviews',
+            label: 'Reviews',
+            description: 'Review requests',
+            icon: () => null,
+            useState: useReviewsState,
+          },
           { id: 'builds', label: 'Builds', icon: () => null },
         ],
       },
@@ -60,63 +88,42 @@ vi.mock('react-i18next', async (original) => {
     useTranslation: () => ({ t: translateFromEn, i18n: { exists: () => false } }),
   };
 });
-vi.mock('folds', () => ({
-  Box: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
-  Switch: ({ value, onChange }: { value: boolean; onChange: (next: boolean) => void }) =>
-    React.createElement('button', {
-      role: 'switch',
-      'aria-checked': value,
-      onClick: () => onChange(!value),
-    }),
-  Text: ({ children, role }: { children?: React.ReactNode; role?: string }) =>
-    React.createElement('span', { role }, children),
-  color: { Critical: { Main: 'red' } },
-}));
-vi.mock('../../ui/SequenceCard', () => ({
-  SequenceCard: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('section', null, children),
-}));
-vi.mock('../../ui/SettingTile', () => ({
-  SettingTile: ({
-    focusId,
-    title,
-    description,
-    after,
-    children,
-  }: {
-    focusId?: string;
-    title: string;
-    description: string;
-    after: React.ReactNode;
-    children?: React.ReactNode;
-  }) =>
-    React.createElement(
-      'div',
-      { 'data-setting-id': focusId, 'data-title': title, 'data-description': description },
-      after,
-      children
-    ),
-}));
-
-const render = (config: ClientConfig = {}) => {
+const render = (config: ClientConfig = {}, visible = true) => {
   state.config = config;
-  let renderer!: ReactTestRenderer;
-  act(() => {
-    renderer = create(<AgentInterfaceSettings />);
-  });
-  return renderer;
+  const store = createStore();
+  store.set(reviewsState, { visible });
+  return {
+    ...renderView(
+      <Provider store={store}>
+        <AgentInterfaceSettings />
+      </Provider>
+    ),
+    store,
+  };
 };
 
-const titles = (renderer: ReactTestRenderer) =>
-  renderer.root
-    .findAll((node) => typeof node.props['data-title'] === 'string')
-    .map((node) => node.props['data-title'] as string);
+const toggle = (name: string) => screen.getByRole('switch', { name });
 
-const tile = (renderer: ReactTestRenderer, title: string) =>
-  renderer.root.find((node) => node.props['data-title'] === title);
+function expectReveal(container: HTMLElement, id: string) {
+  const target = toggle('Reviews').closest<HTMLElement>('[data-setting-id]')!;
+  const scroll = vi.fn();
+  Object.defineProperty(target, 'scrollIntoView', { value: scroll });
+  vi.stubGlobal('CSS', { escape: (value: string) => value });
+  const clear = revealSetting(container, id);
+  try {
+    expect(scroll).toHaveBeenCalled();
+    expect(document.activeElement).toBe(target);
+  } finally {
+    clear();
+  }
+}
 
 describe('Settings > Sidebar', () => {
   afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    reportBoundaryError.mockClear();
     state.localMindroom = true;
     state.showPluginTabs = false;
     state.shownPluginRailTabs = [];
@@ -124,18 +131,19 @@ describe('Settings > Sidebar', () => {
   });
 
   it('splits offered rail button switches into Navigation and MindRoom sections', () => {
-    const renderer = render({ mindroom: { canvas: { enabled: true } } });
-    expect(renderer.root.findAllByType('span').map((node) => node.children[0])).toEqual([
-      'Navigation',
-      'MindRoom',
-    ]);
-    const sectionTitles = renderer.root
-      .findAllByType('section')
-      .map((section) =>
-        section
-          .findAll((node) => typeof node.props['data-title'] === 'string')
-          .map((node) => node.props['data-title'] as string)
-      );
+    const { container } = render({ mindroom: { canvas: { enabled: true } } });
+    expect(
+      Array.from(container.querySelectorAll('[data-settings-heading]'), (el) => el.textContent)
+    ).toEqual(['Navigation', 'MindRoom']);
+    const sectionTitles = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-sequence-card]'),
+      (section) =>
+        within(section)
+          .getAllByRole('switch')
+          .map(
+            (el) => document.getElementById(el.getAttribute('aria-labelledby') ?? '')?.textContent
+          )
+    );
     expect(sectionTitles).toEqual([
       [
         'Show Direct Messages in the sidebar',
@@ -155,21 +163,23 @@ describe('Settings > Sidebar', () => {
 
   it('leaves out the switches of buttons the deployment or the account cannot show', () => {
     state.localMindroom = false;
-    const renderer = render({
+    render({
       sidebar: { showThreads: false, showExploreCommunity: false },
       mindroom: { canvas: { enabled: false } },
     });
-    expect(titles(renderer)).toEqual([
-      'Show Direct Messages in the sidebar',
-      'Show Search in the sidebar',
-      'Show Help & guides in the sidebar',
-      'Show Usage in the sidebar',
+    expect(screen.getAllByRole('switch')).toEqual([
+      toggle('Show Direct Messages in the sidebar'),
+      toggle('Show Search in the sidebar'),
+      toggle('Show Help & guides in the sidebar'),
+      toggle('Show Usage in the sidebar'),
     ]);
+    expect(screen.queryByRole('switch', { name: 'Reviews' })).toBeNull();
   });
 
   it('says where each hidden page stays reachable', () => {
-    const renderer = render({ mindroom: { canvas: { enabled: true } } });
-    const description = (title: string) => tile(renderer, title).props['data-description'];
+    render({ mindroom: { canvas: { enabled: true } } });
+    const description = (name: string) =>
+      document.getElementById(toggle(name).getAttribute('aria-describedby') ?? '')?.textContent;
     expect(description('Show Direct Messages in the sidebar')).toContain('⋮ menu in Home');
     expect(description('Show Threads in the sidebar')).toContain('⋮ menu in Home');
     expect(description('Show Canvases in the sidebar')).toContain('⋮ menu in Home');
@@ -190,69 +200,116 @@ describe('Settings > Sidebar', () => {
   });
 
   it('shows each stored value and writes the switch that was turned', async () => {
-    const renderer = render();
-    const toggle = (title: string) => tile(renderer, title).findByType('button');
-    expect(toggle('Show Threads in the sidebar').props['aria-checked']).toBe(true);
-    expect(toggle('Show Search in the sidebar').props['aria-checked']).toBe(false);
-    expect(toggle('Show Explore Community in the sidebar').props['aria-checked']).toBe(false);
-    expect(toggle('Show Direct Messages in the sidebar').props['aria-checked']).toBe(true);
-    expect(toggle('Show Help & guides in the sidebar').props['aria-checked']).toBe(true);
+    render();
+    expect(toggle('Show Threads in the sidebar').getAttribute('aria-checked')).toBe('true');
+    expect(toggle('Show Search in the sidebar').getAttribute('aria-checked')).toBe('false');
+    expect(toggle('Show Explore Community in the sidebar').getAttribute('aria-checked')).toBe(
+      'false'
+    );
+    expect(toggle('Show Direct Messages in the sidebar').getAttribute('aria-checked')).toBe('true');
+    expect(toggle('Show Help & guides in the sidebar').getAttribute('aria-checked')).toBe('true');
 
-    await act(async () => {
-      toggle('Show Create Space in the sidebar').props.onClick();
-    });
-    expect(state.write).toHaveBeenCalledWith({ showCreateSpaceInSidebar: false });
-    await act(async () => {
-      toggle('Show Search in the sidebar').props.onClick();
-    });
-    expect(state.write).toHaveBeenLastCalledWith({ showSearchInSidebar: true });
-    await act(async () => {
-      toggle('Show Help & guides in the sidebar').props.onClick();
-    });
-    expect(state.write).toHaveBeenLastCalledWith({ showHelpInSidebar: false });
-    await act(async () => {
-      toggle('Show Direct Messages in the sidebar').props.onClick();
-    });
-    expect(state.write).toHaveBeenLastCalledWith({ showDirectInSidebar: false });
+    for (const [name, patch] of [
+      ['Show Create Space in the sidebar', { showCreateSpaceInSidebar: false }],
+      ['Show Search in the sidebar', { showSearchInSidebar: true }],
+      ['Show Help & guides in the sidebar', { showHelpInSidebar: false }],
+      ['Show Direct Messages in the sidebar', { showDirectInSidebar: false }],
+    ] as const) {
+      await act(async () => {
+        fireEvent.click(toggle(name));
+      });
+      expect(state.write).toHaveBeenLastCalledWith(patch);
+    }
   });
 
-  it('shows plugin descriptions and snaps a failed plugin toggle back to the saved value', async () => {
+  it('keeps the unavailable switch reachable from search without allowing a new pin', async () => {
+    state.showPluginTabs = true;
+    const { container, store } = render({}, false);
+    expect(toggle('Reviews').matches(':disabled')).toBe(true);
+    expect(
+      screen.getByRole('switch', { name: 'Reviews', description: 'Currently unavailable.' })
+    ).toBeTruthy();
+    await act(async () => {
+      toggle('Reviews').click();
+    });
+    expect(state.write).not.toHaveBeenCalled();
+    expect(toggle('Builds').matches(':disabled')).toBe(false);
+
+    const [result] = searchSettings(
+      'review requests',
+      [],
+      translateFromEn,
+      {},
+      [],
+      [{ key: 'example/reviews', label: 'Reviews', description: 'Review requests' }]
+    );
+    expect(result?.setting.page).toBe('sidebar');
+    expectReveal(container, result!.setting.id);
+
+    act(() => store.set(reviewsState, { visible: true }));
+    expect(toggle('Reviews').matches(':disabled')).toBe(false);
+    expect(screen.getByText('Review requests')).toBeTruthy();
+    expect(state.write).not.toHaveBeenCalled();
+  });
+
+  it('lets users unpin unavailable tabs and restores the pin on save failure', async () => {
     state.showPluginTabs = true;
     let rejectWrite!: (error: Error) => void;
-    state.write
-      .mockImplementationOnce(async (update) => {
-        const { shownPluginRailTabs } =
-          typeof update === 'function' ? update(accountSettings()) : update;
-        state.shownPluginRailTabs = shownPluginRailTabs ?? [];
-      })
-      .mockImplementationOnce(
-        () =>
-          new Promise((_, reject) => {
-            rejectWrite = reject;
-          })
-      );
-    const renderer = render();
-    const reviews = tile(renderer, 'Reviews');
-    const toggle = reviews.findByType('button');
-    expect(reviews.props['data-setting-id']).toBe('plugin-rail-tab:example/reviews');
-    expect(reviews.props['data-description']).toBe('Review requests');
-    expect(tile(renderer, 'Builds').props['data-description']).toBe('Show in sidebar');
-    expect(toggle.props['aria-checked']).toBe(false);
-
+    state.write.mockImplementation(async (update) => {
+      const { shownPluginRailTabs } =
+        typeof update === 'function' ? update(accountSettings()) : update;
+      state.shownPluginRailTabs = shownPluginRailTabs ?? [];
+    });
+    const { store } = render();
+    expect(
+      screen.getByRole('switch', { name: 'Builds', description: 'Show in sidebar' })
+    ).toBeTruthy();
     await act(async () => {
-      toggle.props.onClick();
+      toggle('Reviews').click();
     });
-    expect(toggle.props['aria-checked']).toBe(true);
+    act(() => store.set(reviewsState, { visible: false }));
+    expect(toggle('Reviews').getAttribute('aria-checked')).toBe('true');
+    expect(state.write).toHaveBeenCalledTimes(1);
 
-    act(() => {
-      toggle.props.onClick();
-    });
-    expect(toggle.props['aria-checked']).toBe(false);
+    state.write.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectWrite = reject;
+        })
+    );
+    fireEvent.click(toggle('Reviews'));
+    expect(toggle('Reviews').getAttribute('aria-checked')).toBe('false');
+    expect(toggle('Reviews').matches(':disabled')).toBe(true);
 
     await act(async () => rejectWrite(new Error('offline')));
-    expect(toggle.props['aria-checked']).toBe(true);
-    expect(
-      reviews.findAllByType('span').find((node) => node.props.role === 'alert')?.children
-    ).toEqual(['Could not save the change. Check your connection and try again.']);
+    expect(toggle('Reviews').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toContain('Could not save the change');
+
+    await act(async () => {
+      toggle('Reviews').click();
+    });
+    expect(state.shownPluginRailTabs).toEqual([]);
+    expect(toggle('Reviews').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it.each(['throws', 'suspends'] as const)('isolates a tab whose hook %s', async (failure) => {
+    state.showPluginTabs = true;
+    const { store, container } = render();
+    if (failure === 'throws') vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await act(async () => {
+      store.set(reviewsState, {
+        visible: true,
+        failure: failure === 'throws' ? new Error('not ready') : new Promise<void>(() => undefined),
+      });
+    });
+    expect(toggle('Reviews').matches(':disabled')).toBe(true);
+    expect(toggle('Builds').matches(':disabled')).toBe(false);
+    expectReveal(container, 'plugin-rail-tab:example/reviews');
+    if (failure === 'throws') {
+      expect(reportBoundaryError).toHaveBeenCalledWith(
+        expect.objectContaining({ message: '[plugin example@1.0.0] not ready' }),
+        expect.any(String)
+      );
+    }
   });
 });

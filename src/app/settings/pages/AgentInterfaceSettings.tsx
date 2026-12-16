@@ -15,6 +15,7 @@ import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { type RegisteredRailTab, usePluginRailTabs } from '../../plugins/railTabs';
 import { registeredPlugins } from '../../plugins/registry';
 import { pluginRailTabSettingId } from '../settingsSearchIndex';
+import { PluginRailTabAvailability } from '../PluginRailTabAvailability';
 
 type AgentInterfaceSettingsProps = {
   className?: string;
@@ -30,16 +31,22 @@ function SidebarSettingSwitch({
   focusId,
   title,
   description,
+  available = true,
   toggle: { checked, saveFailed, setChecked },
-}: SidebarSettingSwitchProps & { toggle: ReturnType<typeof useRailButtonToggle> }) {
+}: SidebarSettingSwitchProps & {
+  available?: boolean;
+  toggle: ReturnType<typeof useRailButtonToggle>;
+}) {
   const { t } = useTranslation();
+  const disabled = !available && !checked;
 
   return (
     <SettingTile
       focusId={focusId}
       title={title}
-      description={description}
-      after={<Switch variant="Primary" value={checked} onChange={setChecked} />}
+      description={available ? description : t('featureUi.settings.sidebar.tabUnavailable')}
+      tabIndex={disabled ? -1 : undefined}
+      after={<Switch variant="Primary" value={checked} onChange={setChecked} disabled={disabled} />}
     >
       {saveFailed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
@@ -59,13 +66,19 @@ function AccountSettingSwitch({
 
 function PluginSettingSwitch({ tab }: { tab: RegisteredRailTab }) {
   const { t } = useTranslation();
+  const toggle = usePluginRailTabToggle(tab.key);
   return (
-    <SidebarSettingSwitch
-      focusId={pluginRailTabSettingId(tab.key)}
-      title={tab.label}
-      description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
-      toggle={usePluginRailTabToggle(tab.key)}
-    />
+    <PluginRailTabAvailability tab={tab}>
+      {(available) => (
+        <SidebarSettingSwitch
+          focusId={pluginRailTabSettingId(tab.key)}
+          title={tab.label}
+          description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
+          toggle={toggle}
+          available={available}
+        />
+      )}
+    </PluginRailTabAvailability>
   );
 }
 

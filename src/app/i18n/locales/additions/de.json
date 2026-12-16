@@ -632,6 +632,7 @@
       },
       "sidebar": {
         "title": "Seitenleiste",
+        "tabUnavailable": "Derzeit nicht verfügbar.",
         "navigation": "Navigation",
         "direct": "Direktnachrichten in der Seitenleiste anzeigen",
         "directDescription": "Direktnachrichten als eigener Reiter in der Seitenleiste. Ausgeblendet öffnest du sie auf der Startseite oder über das ⋮-Menü auf der Startseite.",

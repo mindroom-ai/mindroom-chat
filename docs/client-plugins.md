@@ -547,7 +547,9 @@ An address `/p/<id>/...` that no page of an enabled plugin takes shows "Page not
 Tabs are hidden from the rail by default. Each account can show or hide them in Settings → Sidebar or by right-clicking or long-pressing the rail to open its visibility menu. Tabs hidden from the rail remain accessible from Home's `⋮` menu when the plugin lets them show.
 Clicking opens `path` under `/p/<id>/` via `pluginRoutePath` (use a concrete path, not a route pattern). The default `''` opens the plugin's root and stays active anywhere under that plugin's route. A non-empty path is active at that path or on its sub-routes.
 
-An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`. If a user opts in to a tab, it stays on the rail while active even when the hook returns `visible: false`. If a user leaves the tab hidden, the hook runs only when Home's menu is open, where `visible: false` suppresses the entry. `dot: true` shows an activity indicator on the rail. A hook or icon that throws hides only its own tab and is reported under its plugin's tag. Disabled plugins contribute no rail tabs.
+An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`. When it is `false`, the tab won't appear in Home's menu or accept a new pin. Settings → Sidebar still lists it, and users can remove a saved pin there or in the rail's visibility menu. Temporary unavailability never removes a saved pin, and a pinned tab stays on the rail while its page is active. `dot: true` shows an activity indicator on the rail.
+
+Keep the hook cheap: it can run in separate instances for the pinned rail tab, Home's open menu for unpinned tabs, the open rail visibility menu, and Settings → Sidebar. Ordinary Settings search does not run it. A hook or icon that throws is isolated to its tab and reported under its plugin's tag. Disabled plugins contribute no rail tabs.
 
 ## Public files
 

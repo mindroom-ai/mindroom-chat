@@ -4,7 +4,7 @@ const HIGHLIGHT_MS = 2000;
 const HIGHLIGHT_ATTRIBUTE = 'data-settings-highlight';
 
 // Controls that take focus without opening a phone's keyboard.
-const CONTROL = 'button:not([disabled]), [role="switch"], input[type="checkbox"]';
+const CONTROL = ':is(button, [role="switch"], input[type="checkbox"]):not(:disabled)';
 
 /**
  * Scrolls the setting `id` inside `container` into view, highlights it for a moment and moves
@@ -14,10 +14,12 @@ const CONTROL = 'button:not([disabled]), [role="switch"], input[type="checkbox"]
 export const revealSetting = (container: HTMLElement | null, id: string): (() => void) => {
   let attempts = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let found: Element | null = null;
+  let found: HTMLElement | undefined;
 
   const look = () => {
-    found = container?.querySelector(`[data-setting-id="${CSS.escape(id)}"]`) ?? null;
+    const tiles = container?.querySelectorAll<HTMLElement>(`[data-setting-id="${CSS.escape(id)}"]`);
+    // Suspense can keep a previous tile hidden in the DOM beside the current fallback.
+    found = tiles && Array.from(tiles).find((tile) => tile.style.display !== 'none');
     if (!found) {
       attempts += 1;
       if (attempts < FIND_ATTEMPTS) timer = setTimeout(look, FIND_INTERVAL_MS);
@@ -26,7 +28,8 @@ export const revealSetting = (container: HTMLElement | null, id: string): (() =>
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     found.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
     found.setAttribute(HIGHLIGHT_ATTRIBUTE, '');
-    found.querySelector<HTMLElement>(CONTROL)?.focus({ preventScroll: true });
+    const focus = found.querySelector<HTMLElement>(CONTROL) ?? found;
+    focus.focus({ preventScroll: true });
     timer = setTimeout(() => found?.removeAttribute(HIGHLIGHT_ATTRIBUTE), HIGHLIGHT_MS);
   };
   look();
