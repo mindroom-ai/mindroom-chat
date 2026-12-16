@@ -59,6 +59,7 @@ type ReturnOptions = {
   undo?: boolean;
   delayed?: boolean;
   phone?: boolean;
+  pinnedReply?: boolean;
   beside?: boolean;
   includeDone?: boolean;
   measureColumns?: boolean;
@@ -143,6 +144,7 @@ function ReturningList({
   undo,
   delayed,
   phone,
+  pinnedReply,
   beside,
   includeDone,
   measureColumns,
@@ -165,7 +167,8 @@ function ReturningList({
   const origin = phone ? OVERVIEW : ROOM_PATH;
   const leave = (byKey?: true) => {
     if (byKey) requestOverviewCardReturn(room.client, origin, '$a');
-    void navigate(-1);
+    // Contextual Back skips the extra same-thread entry made by the pin.
+    void navigate(pinnedReply ? -2 : -1);
   };
   useThreadKeys({
     roomId: ROOM_ID,
@@ -247,6 +250,22 @@ function ReturningList({
     return (
       <div ref={areaRef}>
         {inThread && controls}
+        {inThread && pinnedReply && (
+          <button
+            type="button"
+            onClick={() =>
+              void navigate(`${ROOM_PATH}%24reply?threadId=%24a`, {
+                state: withRoomThreadExitTargetState(undefined, {
+                  roomId: ROOM_ID,
+                  threadId: '$a',
+                  exitPath: location.pathname + location.search,
+                }),
+              })
+            }
+          >
+            Pinned reply
+          </button>
+        )}
         {inThread && undo && (
           <button
             type="button"
@@ -390,6 +409,15 @@ it.each([
     expect(cue !== null).toBe(visible);
   }
 );
+
+it('folds back to the Compact room after resolving from a pinned reply', () => {
+  const page = startReturn({ pinnedReply: true, delayed: true });
+  click(page, 'Pinned reply');
+  resolveAndBack(page);
+
+  expect(page.container.querySelector('[data-thread-root-id="$b"]')).not.toBeNull();
+  expect(page.container.querySelector(DEPARTURE)?.textContent).toBe('$a');
+});
 
 it.each(['list', 'group', 'columns'] as const)(
   'shows the card before its neighbour glides after returning to %s',
