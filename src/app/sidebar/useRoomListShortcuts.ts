@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 import { useAtomCallback } from 'jotai/utils';
 import { useNavigate } from 'react-router-dom';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
-import { THREADS_PATH } from '../routes/paths';
 import { stepRoom, stepUnreadRoom } from '../shortcuts/roomSteps';
 import { useShortcut } from '../shortcuts/useShortcut';
 
@@ -30,12 +29,8 @@ export const useRoomListShortcuts = (
   useShortcut('previousRoom', () => {
     if (allThreads?.selected) return false;
     if (allThreads && selectedRoomId !== undefined && selectedRoomId === roomIds[0]) {
-      // Global All threads unmounts this list, so carry the return route on this jump only.
-      const state =
-        allThreads.path === THREADS_PATH
-          ? { roomShortcutReturnPath: pathOf(selectedRoomId) }
-          : undefined;
-      void navigate(allThreads.path, { state });
+      // The first room may disappear from the list when the overview clears its selection.
+      void navigate(allThreads.path, { state: { roomShortcutReturnPath: pathOf(selectedRoomId) } });
       return true;
     }
     return open(stepRoom(roomIds, selectedRoomId, -1));

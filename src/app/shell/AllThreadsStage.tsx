@@ -16,7 +16,7 @@ import * as css from '../navigation/liveUnderLayerStage.css';
 import { canPlayLiveSlide } from '../navigation/phonePageSlide';
 import { getResolvingOverviewOrigin } from '../navigation/threadNavigation';
 import { useLiveUnderLayerStage } from '../navigation/useLiveUnderLayerStage';
-import { historyPageOf, isAllThreadsPage } from '../routes/historyStack';
+import { historyPageOf, isAllThreadsPage, isThreadOverviewPage } from '../routes/historyStack';
 import { decodeRouteParam, isRoomIdOrAliasSegment } from '../routes/pathUtils';
 import { getLocationRoomThreadExitTarget } from '../routes/roomNavigateState';
 import { useShortcut } from '../shortcuts/useShortcut';
@@ -68,15 +68,20 @@ export function AllThreadsStage({
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const sessionId = useActiveSession()?.sessionId;
   const active = isAllThreadsPage(location);
-  const returnPath = isRecord(location.state) ? location.state.roomShortcutReturnPath : undefined;
+  const returnPath =
+    isRecord(location.state) && isThreadOverviewPage(location)
+      ? location.state.roomShortcutReturnPath
+      : undefined;
   useShortcut(
     'nextRoom',
     () => {
-      if (!active || typeof returnPath !== 'string') return false;
+      if (typeof returnPath !== 'string') return false;
       void navigate(returnPath);
       return true;
     },
-    active && typeof returnPath === 'string'
+    typeof returnPath === 'string',
+    // The Space list stays mounted, but its first visible room may have changed.
+    { priority: 1 }
   );
   const [warm, setWarm] = useState(active);
   const [previous, setPrevious] = useState({ active, phone, sessionId });
