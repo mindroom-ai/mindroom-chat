@@ -267,7 +267,7 @@ describe('useDirectRooms', () => {
     const raw = { ...structuredClone(titleLastSummary), room_id: ada.roomId };
     const summary = raw.unsigned['m.relations']['m.thread'];
     const reply = summary['io.mindroom.latest_reply'];
-    const title = new MatrixEvent({ ...summary.latest_event, room_id: ada.roomId });
+    const title = summary.latest_event;
     const earlier = new MatrixEvent({
       ...raw,
       unsigned: { 'm.relations': { 'm.thread': { ...summary, latest_event: reply } } },
@@ -278,17 +278,14 @@ describe('useDirectRooms', () => {
     const stop = keepUnopenedThreadEditsShown(mx);
     try {
       ada.processListedThreadRoots([new MatrixEvent(raw)], false, [raw]);
-      expect(thread.replyToEvent?.getId()).toBe(title.getId());
-      await add(bo, event(bo.roomId, reply.origin_server_ts + 1));
+      expect(thread.replyToEvent?.getId()).toBe(title.event_id);
+      await add(bo, event(bo.roomId, raw.origin_server_ts));
       const subscriptions = ada.listenerCount(ThreadEvent.Update);
-      const { order, snapshots } = mount(mx, [ada.roomId, bo.roomId]);
+      const { order, snapshots } = mount(mx, [bo.roomId, ada.roomId]);
       expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
-      expect(order()).toEqual([bo.roomId, ada.roomId]);
+      expect(order()).toEqual([ada.roomId, bo.roomId]);
       const renders = snapshots.length;
 
-      await act(() => add(ada, title));
-      expect(thread.events).toContain(title);
-      expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
       const scans = vi.spyOn(ada, 'getThreads');
       // Streamed edits can signal an update without changing the thread's activity evidence.
       await act(async () => {
@@ -296,16 +293,29 @@ describe('useDirectRooms', () => {
       });
       expect(scans).not.toHaveBeenCalled();
       expect(snapshots).toHaveLength(renders);
+      const redact = (target: typeof title | typeof reply) => {
+        const redaction = wireEvent(ada.roomId, target.origin_server_ts + 10, 'm.room.redaction');
+        const next = new MatrixEvent({
+          ...redaction,
+          redacts: target.event_id,
+          sender: target.sender,
+        });
+        return act(() => add(ada, next));
+      };
+      expect(peekRetainedThreadSummaryReply(thread)?.getId()).toBe(reply.event_id);
+      expect(thread.findEventById(title.event_id)).toBeUndefined();
+      await redact(title);
+      expect(thread.replyToEvent?.isRedacted()).toBe(true);
+      expect(order()).toEqual([ada.roomId, bo.roomId]);
+      expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
+
+      await redact(reply);
+      expect(order()).toEqual([bo.roomId, ada.roomId]);
+      expect(getRoomActivityTimestamp(ada)).toBe(raw.origin_server_ts);
+
       act(() => renderer?.unmount());
       renderer = undefined;
       expect(ada.listenerCount(ThreadEvent.Update)).toBe(subscriptions);
-
-      const retained = peekRetainedThreadSummaryReply(thread);
-      expect(retained?.getId()).toBe(reply.event_id);
-      // A detached copy remains intact after the SDK records its redaction.
-      ada.redactedBundledEdits.add(reply.event_id);
-      expect(retained?.isRedacted()).toBe(false);
-      expect(getRoomActivityTimestamp(ada)).toBeLessThan(reply.origin_server_ts);
     } finally {
       stop();
       Thread.hasServerSideSupport = hasServerSideSupport;

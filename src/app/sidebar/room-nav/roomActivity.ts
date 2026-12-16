@@ -73,16 +73,17 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
       const reply = thread.replyToEvent;
       if (reply && isActivityMessageEvent(reply, room)) {
         maxTs = Math.max(maxTs, validTs(reply.getTs?.()));
-      } else if (reply && isThreadSummaryEvent(reply)) {
-        // A title can displace a conversational reply the SDK never put on a timeline.
-        const retained = peekRetainedThreadSummaryReply(thread);
-        const retainedId = retained?.getId();
+      } else if (reply && (reply.isRedacted?.() || isThreadSummaryEvent(reply))) {
+        // A title can displace a detached reply, and redacting it erases its title marker.
+        const redactedId = reply.isRedacted?.() ? reply.getId() : undefined;
         for (const previous of [
-          retainedId && isKnownRedactedEventId(room, retainedId) ? undefined : retained,
+          peekRetainedThreadSummaryReply(thread),
           getBundledThreadPreviews(room, thread.rootEvent).reply,
         ]) {
-          if (previous && isActivityMessageEvent(previous, room))
-            maxTs = Math.max(maxTs, validTs(previous.getTs()));
+          if (!previous || !isActivityMessageEvent(previous, room)) continue;
+          const id = previous.getId();
+          if (id && (id === redactedId || isKnownRedactedEventId(room, id))) continue;
+          maxTs = Math.max(maxTs, validTs(previous.getTs()));
         }
       }
       // Cached thread roots can be known without ever appearing on the room timeline.
