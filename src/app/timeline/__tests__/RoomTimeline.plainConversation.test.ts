@@ -1,18 +1,22 @@
 import React from 'react';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, RoomEvent } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import { workflowContent } from '../../messages/workflow-run/workflowRunEvents.test-utils';
 import {
   create,
   flushAsyncWork,
   getRenderedEventIds,
+  groupRendererMock,
   ignoredUsersMock,
   makeEvent,
   makeRoom,
+  reactionOrEditEventMock,
   roomThreadOverviewType,
   stateEventsByTypeMock,
   threadLastActivityTsMapMock,
@@ -20,6 +24,18 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
+
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'example-archive',
+      version: '1.0.0',
+      plugin: {
+        matchHistoricalActivity: ({ eventId }: { eventId: string }) => eventId === '$activity',
+      },
+    },
+  ],
+}));
 
 const ignoredGardenThreads = vi.hoisted(() => ({
   $lavender: { ignored_at: 3, watermark_ts: 1 },
@@ -83,6 +99,20 @@ const renderThreadedView = async (
 
 importBeforeTests(() => import('../RoomTimeline'));
 
+const markImportedRoom = () => {
+  stateEventsByTypeMock.set('m.room.create', [
+    new MatrixEvent({
+      event_id: '$create',
+      room_id: '!room:example.org',
+      sender: '@alice:example.org',
+      origin_server_ts: 10,
+      type: 'm.room.create',
+      state_key: '',
+      content: { 'org.example.archive': true },
+    }),
+  ]);
+};
+
 describe('RoomTimeline threaded view and the filter bar', () => {
   it('sorts the threads by their latest reply under the bar in a room with agents', async () => {
     const renderer = await renderThreadedView(true);
@@ -120,6 +150,139 @@ describe('RoomTimeline threaded view and the filter bar', () => {
 
     expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(0);
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
+  });
+
+  it.each(['threaded', 'classic', 'compact'] as const)(
+    'renders a historical notice between two ordinary messages in %s',
+    async (viewMode) => {
+      const stored = (id: string, ts: number, body: string) =>
+        new MatrixEvent({
+          event_id: id,
+          room_id: '!room:example.org',
+          sender: '@alice:example.org',
+          origin_server_ts: ts,
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body },
+        }) as unknown as ReturnType<typeof makeEvent>;
+      const { RoomRowsTimeline } = await import('../RoomRowsTimeline');
+      markImportedRoom();
+      // Pre-epoch timestamps keep these plain messages out of Compact's standalone cards.
+      const room = makeRoom({
+        liveEvents: [
+          stored('$before', -3, 'Before'),
+          stored('$activity', -2, 'Archive opened'),
+          stored('$after', -1, 'After'),
+        ],
+      });
+      // Natural order keeps the fallback's ordinary messages in the row list.
+      const filterState: ThreadFilterState = {
+        ...createDefaultThreadFilterState(),
+        sortBy: 'natural',
+      };
+      const renderer = await renderThreadedView(false, filterState, { room, viewMode });
+      try {
+        expect(renderer.root.findAllByType(RoomRowsTimeline)).toHaveLength(1);
+        const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
+        const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
+        expect(activity?.props.historicalActivityBody).toBe('Archive opened');
+        expect(after?.props.collapse).toBe(false);
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
+
+  it.each(['renderer group', 'workflow shelf'] as const)(
+    'keeps a historical notice out of a %s until a late edit arrives',
+    async (kind) => {
+      markImportedRoom();
+      if (kind === 'renderer group') {
+        groupRendererMock.renderer = {
+          match: ({ content }) => content.batch === 'archive',
+          Component: () => null,
+          group: { key: () => 'archive', Component: () => null },
+        };
+      }
+      const sender = '@mindroom_sample:example.org';
+      const row = (id: string, ts: number) => {
+        const content =
+          kind === 'renderer group'
+            ? { msgtype: 'm.text', body: `Archive note ${ts}`, batch: 'archive' }
+            : workflowContent(ts);
+        return makeEvent(id, {
+          ts,
+          sender,
+          content:
+            id === '$activity' ? { ...content, msgtype: 'm.text', body: 'Archive opened' } : content,
+        });
+      };
+      const target = row('$activity', 2);
+      const room = makeRoom({ liveEvents: [row('$before', 1), target, row('$after', 3)] });
+      const edit = makeEvent('$edit', {
+        ts: 11,
+        sender,
+        relation: { rel_type: 'm.replace', event_id: '$activity' },
+        content: { 'm.new_content': target.getContent() },
+      });
+      let arrived = false;
+      reactionOrEditEventMock.mockImplementation((event) => event.getId() === '$edit');
+      Object.assign(room.getUnfilteredTimelineSet(), {
+        relations: {
+          getChildEventsForEvent: (id: string, relation: string) =>
+            arrived && id === '$activity' && relation === 'm.replace'
+              ? { getRelations: () => [edit] }
+              : undefined,
+        },
+      });
+      const renderer = await renderThreadedView(false, undefined, { room });
+      try {
+        expect(getRenderedEventIds(renderer)).toEqual(['$before', '$activity', '$after']);
+        const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
+        const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
+        expect(activity?.props.historicalActivityBody).toBe('Archive opened');
+        expect(after?.props.collapse).toBe(false);
+
+        // The relation reaches sync without adding a visible row or replacing the target object.
+        await act(async () => {
+          arrived = true;
+          room.__listeners.get(RoomEvent.Timeline)?.(edit, room, false, false, { liveEvent: true });
+          await flushAsyncWork(2);
+        });
+        expect(getRenderedEventIds(renderer)).toEqual(['$before']);
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
+
+  it.each([
+    ['$activity', ['$upload', '$activity']],
+    ['$caption', ['$caption']],
+  ] as const)('preserves paste visibility for %s', async (captionId, expectedRows) => {
+    markImportedRoom();
+    const fileName = 'mindroom-paste-a3f19c.txt';
+    const body = createPasteMarker({ id: 'paste-a3f19c', chars: 24000, fileName });
+    const room = makeRoom({
+      liveEvents: [
+        makeEvent('$upload', {
+          ts: 1,
+          content: { msgtype: 'm.file', body: fileName, url: 'mxc://example.org/paste' },
+        }),
+        makeEvent(captionId, { ts: 2, content: { msgtype: 'm.text', body } }),
+      ],
+    });
+    Object.assign(room.getUnfilteredTimelineSet(), {
+      relations: { getChildEventsForEvent: () => undefined },
+    });
+    const renderer = await renderThreadedView(false, undefined, { room });
+    try {
+      const caption = renderer.root.findAllByProps({ 'data-message-id': captionId })[0];
+      const historicalBody = captionId === '$activity' ? body : undefined;
+      expect(caption?.props.historicalActivityBody).toBe(historicalBody);
+      expect(getRenderedEventIds(renderer)).toEqual(expectedRows);
+    } finally {
+      act(() => renderer.unmount());
+    }
   });
 
   it('hides ignored roots in plain Threads, but keeps a linked root and Classic visible', async () => {

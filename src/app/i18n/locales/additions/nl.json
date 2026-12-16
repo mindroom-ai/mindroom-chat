@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Gekoppelde threads",
+    "count": "Gekoppelde threads ({{count}})",
+    "choose": "Een thread koppelen…",
+    "link": "Thread koppelen",
+    "unlink": "Thread ontkoppelen",
+    "untitled": "Thread zonder titel",
+    "paste": "Of plak een threadlink",
+    "invalid": "Kies een andere thread in een ruimte die je kunt gebruiken.",
+    "failed": "De actie kon niet worden voltooid. Probeer het opnieuw."
+  },
   "options": {
     "themeName": {
       "custom": "Aangepast"
@@ -1825,6 +1836,7 @@
       "messageReactionActions": {
         "reactionFailed": "Je reactie kon niet worden gewijzigd. Probeer het opnieuw."
       },
+      "historicalActivity": "Historische activiteit",
       "pinHistory": {
         "pinnedBy": "{{name}} heeft een bericht vastgemaakt",
         "pinned": "Een bericht is vastgemaakt",

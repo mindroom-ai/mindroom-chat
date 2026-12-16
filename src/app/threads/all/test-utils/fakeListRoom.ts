@@ -78,6 +78,8 @@ export const makeFakeListRoom = (
     name,
     myUserId: ME,
     getMyMembership: () => 'join',
+    isSpaceRoom: () => false,
+    hasEncryptionStateEvent: () => false,
     getCanonicalAlias: () => null,
     getMxcAvatarUrl: () => null,
     membersLoaded: () => true,

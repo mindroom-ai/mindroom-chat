@@ -17,6 +17,7 @@ import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeClient } from './closeClient';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
@@ -735,6 +736,30 @@ describe('unread counts of an encrypted room', () => {
     expect(inItsThread.threadCount()).toBe(0);
     expect(inItsThread.room().getRoomUnreadNotificationCount()).toBe(1);
   });
+
+  it.each(['clear', 'encrypted'] as const)(
+    'keeps the writer’s unopened main timeline unread through a %s link marker echo',
+    async (encoding) => {
+      const f = await fixture(true);
+      await f.deliver([encrypted(ROOT, AGENT, 2)]);
+      await f.decrypt(f.find(ROOT), { msgtype: 'm.text', body: 'An unread destination' });
+      expect(f.room().getRoomUnreadNotificationCount()).toBe(1);
+
+      const marker = encrypted('$marker', ME, 3, { rel_type: 'm.reference', event_id: ROOT });
+      await f.deliver([
+        encoding === 'clear'
+          ? {
+              ...marker,
+              type: MINDROOM_THREAD_LINK,
+              content: linkRecordContent({ op: 'link', threadId: ROOT, id: 'a'.repeat(64) }),
+            }
+          : { ...marker, content: { ...marker.content, 'io.mindroom.suppress_push': true } },
+      ]);
+      expect(f.room().getReadReceiptForUserId(ME)).toBeNull();
+      expect(f.room().hasUserReadEvent(ME, ROOT)).toBe(false);
+      expect(f.room().getRoomUnreadNotificationCount()).toBe(1);
+    }
+  );
 
   // The server (mindroom-tuwunel #140, v1.9.4-mindroom.31) reads a context up to the event a
   // receipt names, not up to when it took the receipt: a reader who stopped at the thread's first

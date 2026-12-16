@@ -14,9 +14,6 @@ vi.mock('../../event-store/cache/useRoomEvent', () => ({
   // The quoted event as the room has it; nothing is fetched.
   useRoomEvent: (_room: Room, _id: string, getLocal: () => MatrixEvent) => getLocal(),
 }));
-vi.mock('../ThreadIndicator', () => ({
-  ThreadIndicator: () => null,
-}));
 
 const SENDER = '@bob:server';
 

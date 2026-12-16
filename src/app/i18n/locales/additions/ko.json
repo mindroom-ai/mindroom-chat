@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "연결된 스레드",
+    "count": "연결된 스레드 ({{count}})",
+    "choose": "스레드 연결…",
+    "link": "스레드 연결",
+    "unlink": "스레드 연결 해제",
+    "untitled": "제목 없는 스레드",
+    "paste": "또는 스레드 링크 붙여넣기",
+    "invalid": "사용할 수 있는 방에서 다른 스레드를 선택하세요.",
+    "failed": "작업을 완료하지 못했습니다. 다시 시도하세요."
+  },
   "options": {
     "themeName": {
       "custom": "사용자 지정"
@@ -1795,6 +1806,7 @@
       "messageReactionActions": {
         "reactionFailed": "반응을 변경하지 못했습니다. 다시 시도하세요."
       },
+      "historicalActivity": "과거 활동",
       "pinHistory": {
         "pinnedBy": "{{name}} 님이 메시지를 고정했습니다",
         "pinned": "메시지가 고정되었습니다",

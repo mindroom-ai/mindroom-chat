@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Linked threads",
+    "count": "Linked threads ({{count}})",
+    "choose": "Link a thread…",
+    "link": "Link thread",
+    "unlink": "Unlink thread",
+    "untitled": "Untitled thread",
+    "paste": "Or paste a thread link",
+    "invalid": "Choose a different thread in a room you can use.",
+    "failed": "Could not complete the action. Try again."
+  },
   "options": {
     "themeName": {
       "custom": "Custom"
@@ -1825,6 +1836,7 @@
       "messageReactionActions": {
         "reactionFailed": "Couldn't change your reaction. Try again."
       },
+      "historicalActivity": "Historical activity",
       "pinHistory": {
         "pinnedBy": "{{name}} pinned a message",
         "pinned": "A message was pinned",

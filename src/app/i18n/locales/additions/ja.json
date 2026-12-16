@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "リンクされたスレッド",
+    "count": "リンクされたスレッド（{{count}}）",
+    "choose": "スレッドをリンク…",
+    "link": "スレッドをリンク",
+    "unlink": "スレッドのリンクを解除",
+    "untitled": "無題のスレッド",
+    "paste": "またはスレッドのリンクを貼り付け",
+    "invalid": "利用できるルームから別のスレッドを選択してください。",
+    "failed": "操作を完了できませんでした。もう一度お試しください。"
+  },
   "options": {
     "themeName": {
       "custom": "カスタム"
@@ -1795,6 +1806,7 @@
       "messageReactionActions": {
         "reactionFailed": "反応を変更できませんでした。もう一度試してください。"
       },
+      "historicalActivity": "過去のアクティビティ",
       "pinHistory": {
         "pinnedBy": "{{name}}さんがメッセージをピン留めしました",
         "pinned": "メッセージがピン留めされました",

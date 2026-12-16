@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Fils liés",
+    "count": "Fils liés ({{count}})",
+    "choose": "Lier un fil…",
+    "link": "Lier le fil",
+    "unlink": "Dissocier le fil",
+    "untitled": "Fil sans titre",
+    "paste": "Ou collez le lien d’un fil",
+    "invalid": "Choisissez un autre fil dans un salon auquel vous avez accès.",
+    "failed": "Impossible de terminer l’action. Réessayez."
+  },
   "options": {
     "themeName": {
       "custom": "Personnalisé"
@@ -1855,6 +1866,7 @@
       "messageReactionActions": {
         "reactionFailed": "Impossible de modifier votre réaction. Réessayez."
       },
+      "historicalActivity": "Activité historique",
       "pinHistory": {
         "pinnedBy": "{{name}} a épinglé un message",
         "pinned": "Un message a été épinglé",

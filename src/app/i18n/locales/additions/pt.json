@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Conversas vinculadas",
+    "count": "Conversas vinculadas ({{count}})",
+    "choose": "Vincular uma conversa…",
+    "link": "Vincular conversa",
+    "unlink": "Desvincular conversa",
+    "untitled": "Conversa sem título",
+    "paste": "Ou cole o link de uma conversa",
+    "invalid": "Escolha outra conversa em uma sala que você pode usar.",
+    "failed": "Não foi possível concluir a ação. Tente novamente."
+  },
   "options": {
     "themeName": {
       "custom": "Personalizado"
@@ -1855,6 +1866,7 @@
       "messageReactionActions": {
         "reactionFailed": "Não foi possível alterar sua reação. Tente novamente."
       },
+      "historicalActivity": "Atividade histórica",
       "pinHistory": {
         "pinnedBy": "{{name}} fixou uma mensagem",
         "pinned": "Uma mensagem foi fixada",

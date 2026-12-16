@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "المحادثات المرتبطة",
+    "count": "المحادثات المرتبطة (⁨{{count}}⁩)",
+    "choose": "ربط محادثة…",
+    "link": "ربط المحادثة",
+    "unlink": "إزالة ربط المحادثة",
+    "untitled": "محادثة بلا عنوان",
+    "paste": "أو الصق رابط محادثة",
+    "invalid": "اختر محادثة أخرى في غرفة يمكنك استخدامها.",
+    "failed": "تعذّر إكمال الإجراء. حاول مجددًا."
+  },
   "options": {
     "themeName": {
       "custom": "مخصص"
@@ -1945,6 +1956,7 @@
       "messageReactionActions": {
         "reactionFailed": "تعذر تغيير تفاعلك. حاول مرة أخرى."
       },
+      "historicalActivity": "نشاط تاريخي",
       "pinHistory": {
         "pinnedBy": "ثبّت ⁨{{name}}⁩ رسالة",
         "pinned": "تم تثبيت رسالة",

@@ -9,7 +9,6 @@ import {
   MessageDeletedContent,
   MessageFailedContent,
 } from '../content/FallbackContent';
-import { ThreadIndicator } from '../ThreadIndicator';
 import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { getReplyPreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
@@ -80,32 +79,13 @@ type ReplyProps = {
   replyEventId: string;
   /** The thread the replied-to event belongs to, when known. */
   threadRootId?: string;
-  /** Display count from the timeline, when it has folded loaded replies. */
-  threadReplyCount?: number;
   timelineSet?: EventTimelineSet;
-  /** Hides the thread indicator, for replies shown inside that thread. */
-  hideThreadIndicator?: boolean;
   onClick?: MouseEventHandler;
-  onThreadClick?: MouseEventHandler;
 };
 
 /** The quoted message above a reply: sender and a one-line preview of what was replied to. */
 export const Reply = as<'div', ReplyProps>(
-  (
-    {
-      room,
-      replyEventId,
-      threadRootId,
-      threadReplyCount,
-      timelineSet,
-      hideThreadIndicator,
-      onClick,
-      onThreadClick,
-      className,
-      ...props
-    },
-    ref
-  ) => {
+  ({ room, replyEventId, threadRootId, timelineSet, onClick, className, ...props }, ref) => {
     const getFromLocalTimeline = useCallback(
       () =>
         (timelineSet?.findEventById(replyEventId) ?? room.findEventById(replyEventId)) || undefined,
@@ -116,25 +96,12 @@ export const Reply = as<'div', ReplyProps>(
       threadId: threadRootId,
     });
 
-    // The quote itself carries the replied-to event's ID; the wrapper around it and the thread
-    // indicator is wider than the quote, so a click on its middle would miss the quote.
+    // The quote itself carries the replied-to event's ID, not its wider wrapper.
     const wrapperProps: Record<string, unknown> = { ...props };
     delete wrapperProps['data-event-id'];
 
     return (
       <Box direction="Column" alignItems="Start" {...wrapperProps} ref={ref}>
-        {threadRootId && !hideThreadIndicator ? (
-          <ThreadIndicator
-            as="button"
-            data-thread-root-id={threadRootId}
-            data-event-id={threadRootId}
-            room={room}
-            threadRootId={threadRootId}
-            threadReplyCount={threadReplyCount}
-            timelineSet={timelineSet}
-            onClick={onThreadClick}
-          />
-        ) : null}
         {onClick ? (
           <Box
             as="button"
