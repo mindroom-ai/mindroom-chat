@@ -2,11 +2,12 @@ import { testMatrixTo } from '../../matrix/matrix-to';
 import { CHAT_UI_ACTION_KEY } from '../../matrix/protocol/chatUiProtocol';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { trimReplyFromBody } from '../../matrix/room';
-import { extractVisibleBodyUrls, getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
+import { getFormattedMessageBody } from '../../rich-text/parseHtml';
+import { extractVisibleBodyUrls } from '../../rich-text/visibleBodyUrls';
 import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { readCanvasResponse } from '../canvas/canvasMessages';
 
-export { getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
+export { getFormattedMessageBody } from '../../rich-text/parseHtml';
 
 // Finding links tokenizes the whole body, which costs far more than rendering a short message.
 // A message renders again on every update of its row and mounts again each time it scrolls back

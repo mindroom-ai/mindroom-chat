@@ -5,13 +5,11 @@ import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
+import { getLocalizedLinkedThreadPreviewText } from '../../event-store/thread-links/linkedThreadPreview';
 import { endpointKey, hasManualLink } from '../../event-store/thread-links/threadLinkEvidence';
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import {
-  getLocalizedLinkedThreadPreviewText,
-  replaceMatrixUserIdsWithDisplayNames,
-} from '../../event-store/threads/threadMessagePreview';
+import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import {
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,

@@ -10,7 +10,7 @@ import {
   type ThreadEndpoint,
 } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { getLocalizedLinkedThreadPreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getLocalizedLinkedThreadPreviewText } from '../../event-store/thread-links/linkedThreadPreview';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useMatrixClient, useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { BottomSheet } from '../../ui/BottomSheet';

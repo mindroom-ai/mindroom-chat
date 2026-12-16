@@ -4,7 +4,7 @@ import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { primeThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
 import type { ThreadEndpoint } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { getLocalizedLinkedThreadPreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getLocalizedLinkedThreadPreviewText } from '../../event-store/thread-links/linkedThreadPreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { useThreadTitle } from '../fork/ThreadForkDivider';

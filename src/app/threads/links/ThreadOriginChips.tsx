@@ -3,7 +3,7 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import type { ThreadConnection } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { getLocalizedLinkedThreadPreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getLocalizedLinkedThreadPreviewText } from '../../event-store/thread-links/linkedThreadPreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ownDirectionLine } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';

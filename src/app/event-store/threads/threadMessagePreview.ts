@@ -14,11 +14,7 @@ import { isRecord } from '../../lib/isRecord';
 import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
-import { parseHtmlToDom } from '../../rich-text/parseHtml';
-import {
-  getDisclosedPreviewSource,
-  getFormattedMessageBody,
-} from '../../rich-text/visibleBodyUrls';
+import { getFormattedMessageBody, parseHtmlToDom } from '../../rich-text/parseHtml';
 
 export const VOICE_MESSAGE_PREVIEW_TEXT = 'Voice message';
 export const ENCRYPTED_MESSAGE_PREVIEW: ThreadPreview = {
@@ -347,8 +343,7 @@ const getMediaFallbackPreview = (content: Record<string, unknown>): ThreadPrevie
   }
 };
 
-const hasFormattedSpoiler = (content: Record<string, unknown>): boolean => {
-  const html = getFormattedMessageBody(content);
+const hasFormattedSpoiler = (html: string | undefined): boolean => {
   if (!html || !/data-mx-spoiler/i.test(html)) return false;
   try {
     return containsSpoiler(parseHtmlToDom(html));
@@ -363,7 +358,7 @@ const resolvePreview = (
   content: Record<string, unknown> | null | undefined,
   tidy: (text: string) => string,
   allowPostToolAnswer: boolean,
-  passiveLink?: 'linked-thread'
+  discloseFormattedBody?: (html: string) => string | undefined
 ): ThreadPreview => {
   if (!content || !isRecord(content)) return NO_PREVIEW;
 
@@ -384,8 +379,9 @@ const resolvePreview = (
   const question = readPollQuestionText(previewContent);
   if (question) return { text: tidy(question), localization: undefined };
 
+  const html = getFormattedMessageBody(previewContent);
   // The plain fallback can repeat text hidden by the formatted body.
-  if (hasFormattedSpoiler(previewContent))
+  if (hasFormattedSpoiler(html))
     return (
       getMediaFallbackPreview(previewContent) ?? {
         text: 'Spoiler',
@@ -393,8 +389,7 @@ const resolvePreview = (
       }
     );
 
-  const disclosed =
-    passiveLink && getDisclosedPreviewSource(getFormattedMessageBody(previewContent) ?? '');
+  const disclosed = html && discloseFormattedBody?.(html);
   const body = disclosed ?? previewContent.body;
   if (typeof body === 'string') {
     const isAgentContent = hasMindroomAgentMessageMetadata(content);
@@ -485,17 +480,11 @@ export const localizeThreadPreview = (
 export const getLocalizedThreadMessagePreviewText = (
   content: Record<string, unknown> | null | undefined,
   t?: TFunction,
-  surface?: 'linked-thread'
+  discloseFormattedBody?: (html: string) => string | undefined
 ): string | undefined => {
-  const { text, localization } = resolvePreview(content, toOneLine, true, surface);
+  const { text, localization } = resolvePreview(content, toOneLine, true, discloseFormattedBody);
   return localizeThreadPreview(text, localization, t);
 };
-
-/** Linked-thread titles, excerpts and tooltips are passive views of the checked content. */
-export const getLocalizedLinkedThreadPreviewText = (
-  content: Record<string, unknown>,
-  t: TFunction
-) => getLocalizedThreadMessagePreviewText(content, t, 'linked-thread');
 
 const MATRIX_USER_ID_CANDIDATE = /@[^\s:]+:\S+/;
 const MATRIX_USER_ID_CANDIDATE_GLOBAL = new RegExp(MATRIX_USER_ID_CANDIDATE, 'g');

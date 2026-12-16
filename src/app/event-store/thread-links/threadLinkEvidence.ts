@@ -11,7 +11,8 @@ import {
 } from '../../matrix/protocol/threadLinks';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isHiddenReferenceEvent, trimReplyFromBody } from '../../matrix/room';
-import { extractVisibleBodyUrls, getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
+import { getFormattedMessageBody } from '../../rich-text/parseHtml';
+import { extractVisibleBodyUrls } from '../../rich-text/visibleBodyUrls';
 import { parseThreadForkRef } from '../threads/threadFork';
 import {
   isVisibleThreadReplyEvent,

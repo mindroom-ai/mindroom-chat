@@ -1,7 +1,7 @@
 import { EventType, MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getLocalizedThreadMessagePreviewText } from '../threads/threadMessagePreview';
 import * as htmlParser from '../../rich-text/parseHtml';
+import { getLocalizedLinkedThreadPreviewText } from './linkedThreadPreview';
 import { readCitationReferences, readLinkEvidence } from './threadLinkEvidence';
 
 const readReferences = (formatted_body: string) => {
@@ -72,9 +72,7 @@ it.each(['think', 'debug', 'system', 'plan', 'analysis', 'research'])(
     expect(readCitationReferences(content)).toEqual([
       { roomIdOrAlias: '!room', eventId: '$visible' },
     ]);
-    expect(getLocalizedThreadMessagePreviewText(content, undefined, 'linked-thread')).toBe(
-      'Public prose'
-    );
+    expect(getLocalizedLinkedThreadPreviewText(content)).toBe('Public prose');
   }
 );
 
@@ -91,21 +89,15 @@ it('keeps only the visible post-tool answer when agent blocks and native details
       `<p>Pre-tool progress</p><p>🔧 <code>look</code> [1]</p><p><a href="${visible}">Final answer</a></p>` +
       `<details><summary>Summary</summary>Hidden detail</details><details open>Open body</details>`,
   };
-  expect(getLocalizedThreadMessagePreviewText(content, undefined, 'linked-thread')).toBe(
-    'Final answer Summary Open body'
-  );
+  expect(getLocalizedLinkedThreadPreviewText(content)).toBe('Final answer Summary Open body');
   expect(readCitationReferences(content)).toEqual([
     { roomIdOrAlias: '!room', eventId: '$visible' },
   ]);
   // If HTML loses the tool boundary, neither that text nor the raw fallback is safe.
   expect(
-    getLocalizedThreadMessagePreviewText(
-      {
-        ...content,
-        formatted_body: content.formatted_body.replace('<code>look</code>', 'look'),
-      },
-      undefined,
-      'linked-thread'
-    )
+    getLocalizedLinkedThreadPreviewText({
+      ...content,
+      formatted_body: content.formatted_body.replace('<code>look</code>', 'look'),
+    })
   ).toBeUndefined();
 });
