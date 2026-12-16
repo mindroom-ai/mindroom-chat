@@ -39,7 +39,8 @@ export type CommandPaletteSearchField<T> = {
   context?: boolean;
   /**
    * A field matched only by its start, of at least this many letters or all of it: "spa" is
-   * Space, "sp" and "pace" are not. Infinity allows only the complete field.
+   * Space, "sp" and "pace" are not. Infinity allows only the complete field, which can match
+   * the whole query without a separate command word.
    */
   shortest?: number;
 };
@@ -273,6 +274,23 @@ const scoreRow = <T>(
   words: readonly string[],
   phrase: string | undefined
 ): Scored<T> | undefined => {
+  // A complete exact-only phrase is an anchor even if its localized words cannot match alone.
+  if (phrase) {
+    const exact = findBest(
+      phrase,
+      texts.filter(({ shortest }) => shortest === Number.POSITIVE_INFINITY),
+      true
+    );
+    if (exact) {
+      return {
+        item,
+        score: exact.score,
+        detail: exact.detail + PHRASE_DETAIL,
+        found: [exact],
+        index,
+      };
+    }
+  }
   const found: Found[] = [];
   for (const word of words) {
     const best = findBest(word, texts);

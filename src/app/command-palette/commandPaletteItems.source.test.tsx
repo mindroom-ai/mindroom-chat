@@ -15,8 +15,14 @@ import {
 } from '../event-store/threads/threadSummaryState';
 import ar from '../i18n/locales/ar.json';
 import de from '../i18n/locales/de.json';
+import ja from '../i18n/locales/ja.json';
+import zh from '../i18n/locales/zh.json';
+import zhTW from '../i18n/locales/zh-TW.json';
 import arAdditions from '../i18n/locales/additions/ar.json';
 import deAdditions from '../i18n/locales/additions/de.json';
+import jaAdditions from '../i18n/locales/additions/ja.json';
+import zhAdditions from '../i18n/locales/additions/zh.json';
+import zhTWAdditions from '../i18n/locales/additions/zh-TW.json';
 import { mergeLocaleTrees } from '../i18n/englishResources';
 import { putSession, removeSession } from '../matrix/session/sessions';
 import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
@@ -141,6 +147,13 @@ const makeSpace = (id: string, name: string, alias?: string) => {
   return room;
 };
 
+const scopedCommandLocales = {
+  ar: [ar, arAdditions],
+  ja: [ja, jaAdditions],
+  zh: [zh, zhAdditions],
+  'zh-TW': [zhTW, zhTWAdditions],
+} as const;
+
 it.each([
   ['en', 'threads Product Design', getSpaceThreadsPath],
   ['en', 'Product Design threads', getSpaceThreadsPath],
@@ -148,14 +161,21 @@ it.each([
   ['en', 'overview Product Design', getSpaceLobbyPath],
   ['ar', 'كل سلاسل الرسائل في Product Design', getSpaceThreadsPath],
   ['ar', 'نظرة عامة على Product Design', getSpaceLobbyPath],
+  ['ja', 'Product Design のすべてのスレッド', getSpaceThreadsPath],
+  ['ja', 'Product Design の概要', getSpaceLobbyPath],
+  ['zh', 'Product Design 中的所有话题', getSpaceThreadsPath],
+  ['zh', 'Product Design 的概览', getSpaceLobbyPath],
+  ['zh-TW', 'Product Design 中的所有討論串', getSpaceThreadsPath],
+  ['zh-TW', 'Product Design 的概覽', getSpaceLobbyPath],
 ] as const)(
   'opens the exact named space in %s for "%s" ahead of the longer current name',
   async (language, searchText, path) => {
-    const i18n = language === 'ar' ? createInstance() : i18next;
-    if (language === 'ar') {
+    const i18n = language === 'en' ? i18next : createInstance();
+    if (language !== 'en') {
+      const [base, additions] = scopedCommandLocales[language];
       await i18n.init({
-        lng: 'ar',
-        resources: { ar: { translation: mergeLocaleTrees(ar, arAdditions) } },
+        lng: language,
+        resources: { [language]: { translation: mergeLocaleTrees(base, additions) } },
       });
     }
     const current = makeSpace('a-ops', 'Product Design Ops');
@@ -177,6 +197,8 @@ it.each([
         const title = searchText.replace('Product Design', '\u2068Product Design\u2069');
         expect(item).toMatchObject({ kind: 'action', title });
         expect(firstMatch(title)).toBe(item);
+      } else if (language !== 'en') {
+        expect(item).toMatchObject({ kind: 'action', title: searchText });
       }
     } finally {
       cleanup();
