@@ -31,6 +31,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let opening = false;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
+  let onRowLayersClosed: (() => void) | undefined;
   const canAutoWrite = () => !contact && rowLayers.size === 0;
   const cancelPins = () => {
     intent = undefined;
@@ -69,7 +70,13 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       opening = false;
       cancelPins();
       return () => {
-        rowLayers.delete(layer);
+        if (rowLayers.delete(layer) && rowLayers.size === 0) onRowLayersClosed?.();
+      };
+    },
+    onRowLayersClosed: (notify: () => void) => {
+      onRowLayersClosed = notify;
+      return () => {
+        onRowLayersClosed = undefined;
       };
     },
     canAutoWrite,

@@ -1017,28 +1017,17 @@ export function Message({
   const menuOpener = useRef<{
     element: HTMLElement;
     fromTap: boolean;
-    fromToolbarFit?: boolean;
     retainForReaction?: boolean;
     keyboardReaction?: boolean;
   }>(undefined);
-  const openMenu = useCallback(
-    (at: RectCords, element: HTMLElement, fromTap = false, fromToolbarFit = false) => {
-      menuOpener.current = { element, fromTap, fromToolbarFit };
-      setMenuAnchor(at);
-    },
-    []
-  );
+  const openMenu = useCallback((at: RectCords, element: HTMLElement, fromTap = false) => {
+    menuOpener.current = { element, fromTap };
+    setMenuAnchor(at);
+  }, []);
   const [forwardOpen, setForwardOpen] = useState(false);
   const [remindOpen, setRemindOpen] = useState<MindroomTransport>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
-  useRowInteraction(
-    Boolean(
-      (!edit && menuAnchor && !menuOpener.current?.fromToolbarFit) ||
-      emojiAnchor ||
-      forwardOpen ||
-      remindOpen
-    )
-  );
+  useRowInteraction(Boolean((!edit && menuAnchor) || emojiAnchor || forwardOpen || remindOpen));
   // The menu's entries keep the dialogs they open: the menu hides while one is open rather than
   // stay open behind it, and the entry closes the menu with its dialog.
   const [menuDialogs, setMenuDialogs] = useState(0);
@@ -1240,8 +1229,7 @@ export function Message({
     (width?: number) => {
       setPhoneTap(width);
       if (width === undefined && typeof phoneTap === 'object' && baseRef.current) {
-        // A bare tap still shows the toolbar, even when it only fits as a pop-out.
-        openMenu(phoneTap, baseRef.current, true, true);
+        openMenu(phoneTap, baseRef.current, true);
       }
     },
     [phoneTap, openMenu]

@@ -11,7 +11,7 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalDecisionControls } from '../approvals/ApprovalDecisionControls';
@@ -364,7 +364,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         atLiveEndRef: useRef(true),
         contentRef: controller.virtualInnerRef,
         liveReplies,
-        matchesReply: (id) => id === '$m-49',
+        matchesReply: (id) => id === (paginatable ? '$latest' : '$m-49'),
         committedView: visit,
         focusItem: undefined,
         onReaderGesture,
@@ -1605,6 +1605,70 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       grow(1, '$m-49');
       expect(scrollElement.scrollTop).toBe(moved ? readerTop : REAL_BOTTOM + 240);
       stream.clear();
+    }
+  );
+
+  it.each(['fresh', 'stale', 'grew while open'] as const)(
+    'follows only fresh edge growth after Escape closes a row menu (%s)',
+    async (scenario) => {
+      function Actions() {
+        const [open, setOpen] = useState(false);
+        useRowInteraction(open);
+        return (
+          <>
+            <button onClick={() => setOpen(true)}>More options</button>
+            {open &&
+              createPortal(
+                <button
+                  onKeyDown={(evt) => {
+                    if (evt.key === 'Escape') setOpen(false);
+                  }}
+                >
+                  Reply
+                </button>,
+                document.body
+              )}
+          </>
+        );
+      }
+      const ro = stubResizeObserver();
+      const stream = new LiveReplyStore();
+      const { scrollElement, growContent } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <Actions />,
+        undefined,
+        stream
+      );
+      const opener = within(scrollElement).getByRole('button', { name: 'More options' });
+      const content = scrollElement.firstElementChild as HTMLElement;
+      const report = () => ro.resize(contentResizeEntries(content, scrollElement.scrollHeight));
+      const frame = (seq: number) => ingestLiveFrame(stream, '!room:example.org', seq, '$latest');
+      report();
+      opener.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      opener.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      flushSync(() => opener.click());
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+      if (scenario !== 'fresh') frame(0);
+      if (scenario === 'grew while open') {
+        growContent(240);
+        report();
+        expect(scrollElement.scrollTop).toBe(0);
+      }
+      const entry = within(document.body).getByRole('button', { name: 'Reply' });
+      entry.focus();
+      flushSync(() => fireEvent.keyDown(entry, { key: 'Escape' }));
+      expect(entry.isConnected).toBe(false);
+      if (scenario !== 'stale') frame(1);
+      growContent(240);
+      report();
+      expect(scrollElement.scrollTop).toBe(
+        scenario === 'fresh' ? scrollElement.scrollHeight - scrollElement.clientHeight : 0
+      );
+      if (scenario === 'fresh') expect(scrollElement.scrollTop).toBeGreaterThan(0);
     }
   );
 

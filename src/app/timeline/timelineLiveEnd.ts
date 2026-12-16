@@ -647,8 +647,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       (liveReplies?.hasFrameSince(roomId, framesAtGesture, latestRef.current.matchesReply) ??
         false);
     const followsNow = () => bottomFollow.isFollowing(scrollElement, latestRef.current.latestAtTop);
-    const autoFollowHeld = () =>
-      isThread && (!bottomFollow.canAutoWrite() || !canWriteScroll(latestRef.current.virtualizer));
+    const heldByContact = () =>
+      isThread && (bottomFollow.isContactHeld() || !canWriteScroll(latestRef.current.virtualizer));
     const hasLivePin = () =>
       resolveActivePin(scrollElement, latestRef.current.pendingListShrinkPx, true);
     let pinned = followsNow();
@@ -669,6 +669,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       atObservedEdge = atEdge;
       framesAtGesture = roomFrameCount();
     };
+    // Sample the actual edge and frame baseline at dismissal, before another frame arrives.
+    const stopWatchingRowLayers = bottomFollow.onRowLayersClosed(() =>
+      resetGrowthFollow(isAtLatestEdge(scrollElement, latestRef.current.latestAtTop))
+    );
     const release = (keepReaderChoice = false) => {
       const cur = latestRef.current;
       if (!keepReaderChoice) cur.recordReaderChoice?.(null);
@@ -713,7 +717,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       else if (atEdge || pendingShrink) {
         markPinned(scrollElement);
       }
-      if (!grew && (top !== lastTop || !autoFollowHeld())) atObservedEdge = atEdge;
+      if (!grew && (top !== lastTop || !heldByContact())) atObservedEdge = atEdge;
       lastTop = top;
       lastViewportHeight = clientHeight;
     };
@@ -741,11 +745,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
               pinned = followsNow();
             } else if (
               grew &&
-              autoFollowHeld() &&
+              heldByContact() &&
               atObservedEdge &&
               scrollElement.scrollTop === lastTop
             ) {
-              // Blocked growth did not move the reader. Keep edge eligibility,
+              // Growth during a clamped contact did not move the reader. Keep edge eligibility,
               // but consume the blocked frame: only fresh matching growth may follow at rest.
               framesAtGesture = roomFrameCount();
               return;
@@ -971,6 +975,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     }
     return () => {
       observer?.disconnect();
+      stopWatchingRowLayers();
       listeners.abort();
       if (contact) bottomFollow.endContact(contact);
       READER_INTENT_EVENTS.forEach((name) => {
