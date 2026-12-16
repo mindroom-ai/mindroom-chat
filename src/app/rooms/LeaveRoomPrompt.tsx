@@ -18,6 +18,7 @@ import { ErrorDetail } from '../ui/ErrorDetail';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { useRoomExit } from '../navigation/useRoomExit';
 import { forgetRoomIssueAtom } from './ForgetRoomNotice';
+import { knownPreviewName } from './roomPreviewName';
 import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 
 type LeaveRoomPromptProps = {
@@ -60,6 +61,7 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
   const confirmLeave = () => {
     if (leaving) return;
     setLeaveState({ kind: 'leaving' });
+    const label = forget ? knownPreviewName(room) : undefined;
     const finish = space ? undefined : startExit(roomId);
     void leaveRoom(roomId).then(
       () => {
@@ -68,7 +70,9 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
         if (forget && !isClientDeactivated(client)) {
           void client.forget(roomId).catch((error: unknown) => {
             if (!isClientDeactivated(client)) {
-              store.set(forgetRoomIssueAtom, { client, roomId, error });
+              store.set(forgetRoomIssueAtom, (issues) =>
+                new Map(issues).set(roomId, { client, label, error })
+              );
             }
           });
         }

@@ -8,10 +8,22 @@ import { MatrixError, type MatrixClient } from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
 import { LeaveRoomPrompt } from './LeaveRoomPrompt';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from './ForgetRoomNotice';
+import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
+import { mDirectAtom } from '../matrix/state/mDirectList';
+import { replacedRoomsAtom } from '../matrix/state/replacedRooms';
+import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { pendingRoomExitAtom } from '../navigation/useRoomExit';
 import { makeNavToActivePathAtom } from '../routes/navToActivePath';
+import {
+  ACTIVITY_ROOM_PATH,
+  DIRECT_ROOM_PATH,
+  HOME_ROOM_PATH,
+  SPACE_PATH,
+  SPACE_ROOM_PATH,
+  THREADS_ROOM_PATH,
+} from '../routes/paths';
 import { NavToActivePathProvider } from '../routes/useNavToActivePath';
 import { activeCallAtom, type ActiveCall } from '../calls/callStore';
 import { drawerNoticeSlotAtom } from '../ui/noticeSlots';
@@ -169,24 +181,48 @@ describe('LeaveRoomPrompt', () => {
     expect(store.get(remembered).get(SPACE)).toEqual(interruption === 'reset' ? alias : undefined);
   });
 
-  it('keeps the current space and goes to the still-joined parent there', async () => {
+  it.each([
+    ['/home/', 'ordinary', HOME_ROOM_PATH, true],
+    ['/home/', 'archived', HOME_ROOM_PATH, false],
+    ['/home/', 'replaced', HOME_ROOM_PATH, false],
+    [`/${SPACE}/`, 'ordinary', SPACE_ROOM_PATH, true],
+    [`/${SPACE}/`, 'direct', SPACE_ROOM_PATH, false],
+    ['/direct/', 'direct', DIRECT_ROOM_PATH, true],
+    ['/direct/', 'ordinary', DIRECT_ROOM_PATH, false],
+    ['/threads/', 'ordinary', THREADS_ROOM_PATH, true],
+    ['/activity/', 'ordinary', ACTIVITY_ROOM_PATH, true],
+  ] as const)('leaves %s with a %s parent', async (section, kind, pattern, opensParent) => {
     const store = createStore();
     const parent = '!parent:test';
+    const elsewhere = '!elsewhere:test';
+    const inSpace = pattern === SPACE_ROOM_PATH;
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: ['!r:test', parent, elsewhere, SPACE] });
     store.set(roomToParentsAtom, {
       type: 'INITIALIZE',
       roomToParents: new Map([
-        ['!r:test', new Set([parent, '!elsewhere:test'])],
+        ['!r:test', new Set(inSpace ? [parent, elsewhere] : [parent])],
         [parent, new Set([SPACE])],
       ]),
     });
+    if (kind === 'direct') {
+      store.set(mDirectAtom, {
+        type: 'INITIALIZE',
+        rooms: new Set(inSpace ? [parent] : ['!r:test', parent]),
+      });
+    }
     const router = createMemoryRouter(
       [
         {
-          path: '/:spaceIdOrAlias/:roomIdOrAlias',
-          element: <LeaveRoomPrompt roomId="!r:test" onLeft={vi.fn()} requestClose={vi.fn()} />,
+          path: inSpace ? SPACE_PATH : section,
+          children: [
+            {
+              path: pattern,
+              element: <LeaveRoomPrompt roomId="!r:test" onLeft={vi.fn()} requestClose={vi.fn()} />,
+            },
+          ],
         },
       ],
-      { initialEntries: [`/${SPACE}/!r:test/`] }
+      { initialEntries: [`${section}!r:test/`] }
     );
     leave.mockResolvedValue({});
     act(() =>
@@ -197,8 +233,15 @@ describe('LeaveRoomPrompt', () => {
       )
     );
     expect(screen.getByText(/that listing stays in place/)).toBeTruthy();
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Leave' })));
-    expect(decodeURIComponent(router.state.location.pathname)).toBe(`/${SPACE}/${parent}`);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      if (kind === 'archived') store.set(archivedRoomsAtom, new Set([parent]));
+      if (kind === 'replaced') store.set(replacedRoomsAtom, new Set([parent]));
+    });
+    expect(decodeURIComponent(router.state.location.pathname).replace(/\/$/, '')).toBe(
+      opensParent ? `${section}${parent}` : section.slice(0, -1)
+    );
+    expect(router.state.historyAction).toBe('REPLACE');
   });
 
   it("ends this device's call in the room before leaving it, so its membership is withdrawn", async () => {
@@ -244,17 +287,30 @@ describe('LeaveRoomPrompt', () => {
     expect(second.onLeft).toHaveBeenCalledOnce();
   });
 
-  it('announces a failed optional Forget in the phone cover and retries only Forget', async () => {
+  it('keeps sequential Forget failures actionable in the phone cover and retries their exact rooms', async () => {
     const store = createStore();
     leave.mockResolvedValue({});
-    const error = new Error('Forget failed');
-    forget.mockRejectedValueOnce(error).mockResolvedValue({});
-    const { onLeft } = show(store);
-    fireEvent.click(screen.getByRole('switch', { name: 'Forget this room' }));
-    await act(async () => screen.getByRole('button', { name: 'Leave and forget' }).click());
-    expect(onLeft).toHaveBeenCalledOnce();
-    expect(store.get(forgetRoomIssueAtom)).toMatchObject({ roomId: '!r:test', error });
-    expect(screen.queryByRole('alert')).toBeNull();
+    const first = '!r:test';
+    const second = '!notes:test';
+    roomNames.set(first, 'Planning \u202Enotes');
+    roomNames.set(second, second);
+    let finishRetry!: () => void;
+    forget
+      .mockRejectedValueOnce(new Error('First forget failed'))
+      .mockRejectedValueOnce(new Error('Second forget failed'))
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishRetry = resolve;
+        })
+      )
+      .mockResolvedValue({});
+    for (const roomId of [first, second]) {
+      const { onLeft } = show(store, roomId);
+      fireEvent.click(screen.getByRole('switch', { name: 'Forget this room' }));
+      await act(async () => screen.getByRole('button', { name: 'Leave and forget' }).click());
+      expect(onLeft).toHaveBeenCalledOnce();
+      act(() => root.render(null));
+    }
 
     const cover = document.createElement('div');
     store.set(drawerNoticeSlotAtom, cover);
@@ -265,13 +321,22 @@ describe('LeaveRoomPrompt', () => {
         </Provider>
       )
     );
-    expect(within(cover).getByRole('alert').textContent).toContain('Forget failed');
-    await act(async () =>
-      fireEvent.click(within(cover).getByRole('button', { name: 'Retry forget' }))
-    );
-    expect(leave).toHaveBeenCalledOnce();
-    expect(forget.mock.calls).toEqual([['!r:test'], ['!r:test']]);
-    expect(cover.querySelector('[role="alert"]')).toBeNull();
+    const alert = () => within(cover).getByRole('alert');
+    const retry = () => within(cover).getByRole('button', { name: 'Retry forget' });
+    expect(alert().textContent).toContain('First forget failed');
+    expect(alert().querySelector('bdi')?.textContent).toBe('Planning <U+202E>notes');
+    fireEvent.click(retry());
+    expect(retry()).toHaveProperty('disabled', true);
+    expect(alert().textContent).toContain('First forget failed');
+    expect(forget.mock.calls).toEqual([[first], [second], [first]]);
+
+    await act(async () => finishRetry());
+    expect(alert().textContent).toContain('Second forget failed');
+    expect(alert().textContent).not.toContain(second);
+    await act(async () => fireEvent.click(retry()));
+    expect(leave.mock.calls).toEqual([[first], [second]]);
+    expect(forget.mock.calls).toEqual([[first], [second], [first], [second]]);
+    expect(within(cover).queryByRole('alert')).toBeNull();
   });
 
   it('does not start optional Forget if the client deactivates during Leave', async () => {
@@ -292,7 +357,7 @@ describe('LeaveRoomPrompt', () => {
     expect(forget).not.toHaveBeenCalled();
   });
 
-  it('does not publish a late Forget failure after the account deactivates', async () => {
+  it('does not overwrite another account’s Forget issue for the same room after deactivation', async () => {
     const store = createStore();
     leave.mockResolvedValue({});
     let reject: (error: Error) => void;
@@ -310,9 +375,19 @@ describe('LeaveRoomPrompt', () => {
     // The old client may still be draining requests after its account's pages are gone.
     act(() => root.render(null));
     markClientDeactivated(client as unknown as MatrixClient);
+    client = makeClient();
+    forget.mockRejectedValueOnce(new Error('New account forget failed'));
+    show(store);
+    fireEvent.click(screen.getByRole('switch', { name: 'Forget this room' }));
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Leave and forget' }))
+    );
+    const current = store.get(forgetRoomIssueAtom);
+    expect(current.size).toBe(1);
+
     await act(async () => reject(new Error('Forget failed')));
 
-    expect(store.get(forgetRoomIssueAtom)).toBeUndefined();
+    expect(store.get(forgetRoomIssueAtom)).toBe(current);
   });
 
   it('keeps the prompt open with the reason, translated, when leaving fails', async () => {

@@ -5,10 +5,12 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isRoomAlias } from '../matrix/matrix';
+import { isEmojiRoom } from '../matrix/room';
 import { getActiveSession } from '../matrix/session/sessions';
+import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { isInSpace } from '../matrix/state/spaceAncestors';
 import { mDirectAtom } from '../matrix/state/mDirectList';
+import { getSpaceSearchRooms } from '../matrix/state/useSpaceSearchRooms';
 import {
   ACTIVITY_PATH,
   DIRECT_PATH,
@@ -20,7 +22,7 @@ import { getSpacePath, getSpaceRoomPath } from '../routes/pathUtils';
 import { useOptionalNavToActivePathAtom } from '../routes/useNavToActivePath';
 import { isJoinedRoom } from './routeVisibility';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
-import { routeSegment } from './useRoomRouteParams';
+import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
 /** The list for a room's section, or the path to a room within that same section. */
 export function sectionPathOf(
@@ -68,7 +70,7 @@ export function useRoomExit() {
       // The phone list remembers its last room even if the leave came from an inactive row.
       if (rememberedPaths) {
         for (const [navId, { pathname }] of store.get(rememberedPaths)) {
-          const address = routeSegment(pathname, 2);
+          const address = routeSegment(pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias);
           if (address && addresses.has(address)) {
             store.set(rememberedPaths, { type: 'DELETE', navId });
           }
@@ -83,13 +85,13 @@ export function useRoomExit() {
     // The sidebar is rendered by an ancestor route, outside the active room outlet.
     const activeRoute = router.state.matches.at(-1);
     const params = activeRoute?.params ?? {};
-    const first = routeSegment(location.pathname, 1);
+    const first = routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias);
     // A space preview replaces its outlet, even when the URL also names a child room.
     const targetAddress =
       params.spaceIdOrAlias && first === previewAddress
         ? first
         : params.roomIdOrAlias
-          ? routeSegment(location.pathname, 2)
+          ? routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias)
           : undefined;
     const active = previewAddress
       ? targetAddress === previewAddress
@@ -120,18 +122,24 @@ export function useRoomExit() {
       const selectedSpace = space?.isSpaceRoom() && isJoinedRoom(space) ? space.roomId : undefined;
       const parents = store.get(roomToParentsAtom);
       const directs = store.get(mDirectAtom);
-      const matches = [...(before ?? [])].filter((id) => {
+      const visible = store.get(navigationRoomsAtom);
+      const candidates = [...(before ?? [])].filter((id) => {
+        if (id === roomId || !parents.get(roomId)?.has(id) || !visible.includes(id)) return false;
         const parent = client.getRoom(id);
         return (
-          id !== roomId &&
-          parents.get(roomId)?.has(id) &&
           parent &&
           !parent.isSpaceRoom() &&
+          !isEmojiRoom(parent) &&
           isJoinedRoom(parent) &&
-          (!spaceId || (selectedSpace && isInSpace(parents, id, selectedSpace))) &&
           (section !== DIRECT_PATH || directs.has(id))
         );
       });
+      // Use the same room filter as the Space list, not just its room-to-space ancestry.
+      const matches = selectedSpace
+        ? getSpaceSearchRooms(client, selectedSpace, candidates, directs, parents)
+        : spaceId
+          ? []
+          : candidates;
       const parent =
         matches.length === 1 && activeRoute?.route.path !== ROOM_LINK_PATH ? matches[0] : undefined;
       void router
