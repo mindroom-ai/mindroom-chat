@@ -502,7 +502,9 @@ it('holds the old card through a cancelled phone swipe and the live Back slide',
   });
   await act(() => vi.advanceTimersByTimeAsync(32));
   expect(page.queryByRole('button', { name: 'Back' })).toBeNull();
-  expect(page.container.querySelector(PLAYING)).toBe(departure());
+  const returned = departure();
+  expect(returned).not.toBeNull();
+  expect(page.container.querySelector(PLAYING)).toBe(returned);
 });
 
 it('retains the first frame beyond 220 ms for the matching write acknowledgement', async () => {
