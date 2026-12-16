@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -72,17 +72,25 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
     }
     await route.continue();
   });
-  const acknowledged: string[] = [];
-  page.on('response', (response) => {
-    const request = response.request();
+  const receiptTarget = (request: Request) => {
     const id = /\/receipt\/[^/]+\/([^/?]+)/.exec(request.url())?.[1];
     if (
       id &&
       request.method() === 'POST' &&
-      (request.postDataJSON() as { thread_id: string }).thread_id === root &&
-      response.ok()
+      (request.postDataJSON() as { thread_id: string }).thread_id === root
     )
-      acknowledged.push(decodeURIComponent(id));
+      return decodeURIComponent(id);
+    return undefined;
+  };
+  const dispatched: string[] = [];
+  const acknowledged: string[] = [];
+  page.on('request', (request) => {
+    const id = receiptTarget(request);
+    if (id) dispatched.push(id);
+  });
+  page.on('response', (response) => {
+    const id = receiptTarget(response.request());
+    if (id && response.ok()) acknowledged.push(id);
   });
   if (receipt === 'recent') {
     await page.addInitScript(
@@ -138,6 +146,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
     send,
     releaseOlder,
     acknowledged,
+    dispatched,
     rows,
     row,
     first: row(replies.at(-2)!),
@@ -211,6 +220,36 @@ test('Load Older retires the gap warning and manual reading restores acknowledge
     const next = await thread.send('One more note after catching up');
     await expect(thread.row(next)).toBeInViewport({ ratio: 1 });
     await expect.poll(() => thread.acknowledged).toEqual([thread.newest, next]);
+  } finally {
+    thread.releaseOlder();
+  }
+});
+
+test('recovering history at the fallback edge does not read it for the reader', async ({ page }) => {
+  const thread = await seed(page, 'older');
+  try {
+    await thread.open();
+    await expect(thread.warning).toBeVisible();
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+    expect(thread.dispatched).toEqual([]);
+
+    // No Load Older click or scroller input: only the original refresh resumes.
+    thread.releaseOlder();
+    await expect(thread.loadOlder).toHaveCount(0);
+    await expect(thread.warning).toHaveCount(0);
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+    // Give even an incorrectly unlocked end receipt time to settle and dispatch.
+    await wait(600);
+    expect(thread.dispatched).toEqual([]);
+
+    const box = await scrollBox(page).boundingBox();
+    if (!box) throw new Error('Missing thread scroller');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -450);
+    await expect.poll(() => gapBelow(page)).toBeGreaterThan(200);
+    expect(thread.dispatched).toEqual([]);
+    await page.mouse.wheel(0, 10_000);
+    await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
   } finally {
     thread.releaseOlder();
   }
