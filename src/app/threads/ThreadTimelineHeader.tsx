@@ -5,6 +5,7 @@ import {
   THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_VAR,
+  THREAD_HEADER_EDGE_ATTRIBUTE,
   THREAD_HEADER_HEIGHT,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
   threadHeaderInsetOwner,
@@ -17,6 +18,7 @@ export function ThreadTimelineHeader({
   children,
   gapAbove = false,
   onResize,
+  overlay,
   scrollRef,
 }: {
   children: ReactNode;
@@ -24,6 +26,8 @@ export function ThreadTimelineHeader({
   gapAbove?: boolean;
   /** Gets each height change, and the offset before it, ahead of the layout that moves the rows. */
   onResize: (deltaPx: number, scrollTop: number) => void;
+  /** An absolutely positioned control that doesn't affect the banner measurement. */
+  overlay?: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const headerRef = useRef<HTMLDivElement>(null);
@@ -44,12 +48,11 @@ export function ThreadTimelineHeader({
       // bottom, a layout of the shrunk header clamps it.
       const next = content.offsetHeight;
       const banner = content.querySelector<HTMLElement>(`[${THREAD_HEADER_BANNER_ATTRIBUTE}]`);
-      const gap = banner
+      const edge = banner?.querySelector(`[${THREAD_HEADER_EDGE_ATTRIBUTE}]`) ?? banner;
+      const gap = edge
         ? Math.max(
             0,
-            Math.round(
-              content.getBoundingClientRect().bottom - banner.getBoundingClientRect().bottom
-            )
+            Math.round(content.getBoundingClientRect().bottom - edge.getBoundingClientRect().bottom)
           )
         : 0;
       if (scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE) !== String(gap)) {
@@ -108,6 +111,7 @@ export function ThreadTimelineHeader({
       >
         {children}
       </div>
+      {overlay}
     </div>
   );
 }

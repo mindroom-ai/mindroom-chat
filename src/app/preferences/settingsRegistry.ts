@@ -629,6 +629,14 @@ export const SETTINGS = [
     scope: 'device',
   },
   {
+    id: 'stickyThreadPrompt',
+    page: 'chats',
+    group: 'settings.general.messages.sectionTitle',
+    labelKey: 'featureUi.settings.stickyPrompt.title',
+    descriptionKey: 'featureUi.settings.stickyPrompt.description',
+    scope: 'account',
+  },
+  {
     id: 'personalPack',
     page: 'chats',
     group: `${PACKS}.userPack.title`,

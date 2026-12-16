@@ -1,13 +1,29 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
-import { color, config, toRem } from 'folds';
+import { DefaultReset, color, config, toRem } from 'folds';
 import { footerInset, jumpInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
+import {
+  THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_BANNER_ATTRIBUTE,
+  THREAD_HEADER_BOTTOM_GAP_VAR,
+  THREAD_STICKY_PROMPT_HEIGHT,
+  scrollerWithStickyPrompt,
+} from '../ui/styles/threadHeaderInset';
+import {
+  THREAD_BANNER_BOTTOM_MARGIN,
+  THREAD_BANNER_PROMPT_EXTENSION,
+  THREAD_HEADER_BOTTOM_GAP,
+  THREAD_PROMPT_CONTROL_CLEARANCE,
+} from '../ui/styles/threadHeaderSpacing';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { corner } from '../ui/styles/corners';
+import { shortViewport } from '../ui/styles/shortViewport';
 import { rowSpacingScale } from '../messages/layout/layout.css';
 import { MessageBase } from '../messages/styles.css';
 import { BlockQuote, List, Paragraph } from '../rich-text/CustomHtml.css';
 import { TaskList } from '../rich-text/TaskList.css';
+import { NarrowPhoneTitleRow } from '../threads/ThreadContextBanner.css';
 
 export const ChronologicalRows = style({ vars: { [rowSpacingScale]: '0.5' } });
 globalStyle(`${ChronologicalRows} ${MessageBase}[data-message-id]`, { paddingBlock: toRem(2) });
@@ -105,6 +121,89 @@ export const FloatingAction = style([
     },
   },
 ]);
+
+const threadHeaderGap = `var(${THREAD_HEADER_BOTTOM_GAP_VAR}, calc(${THREAD_HEADER_BOTTOM_GAP} + ${THREAD_BANNER_BOTTOM_MARGIN}))`;
+// Keep the pinned activity offset the same. The row also borrows some of the banner's padding.
+const stickyPromptHeight = toRem(20);
+globalStyle(scrollerWithStickyPrompt, {
+  vars: { [THREAD_STICKY_PROMPT_HEIGHT]: stickyPromptHeight },
+});
+
+const expandedBanner = `[${THREAD_HEADER_ATTRIBUTE}]:has(> div > [data-thread-context-banner][${THREAD_HEADER_BANNER_ATTRIBUTE}=""])`;
+const reclaim = createVar();
+// A pixel of slack covers the rounding of the measured header edge.
+const touchReclaim = (padding: string) =>
+  `calc(${padding} - ${THREAD_PROMPT_CONTROL_CLEARANCE} - 1px)`;
+const promptTint = (alpha: number) => `color-mix(in srgb, currentColor ${alpha}%, transparent)`;
+export const StickyPrompt = style([
+  DefaultReset,
+  {
+    vars: { [reclaim]: toRem(11) },
+    position: 'absolute',
+    insetBlockStart: `calc(100% - ${threadHeaderGap} + ${toRem(1)})`,
+    insetInlineStart: config.space.S300,
+    blockSize: stickyPromptHeight,
+    maxInlineSize: `min(42rem, calc(100% - 2 * ${config.space.S300}))`,
+    display: 'none',
+    alignItems: 'center',
+    gap: toRem(6),
+    paddingInline: config.space.S300,
+    borderRadius: corner.control,
+    backgroundColor: color.SurfaceVariant.Container,
+    color: `color-mix(in srgb, ${color.SurfaceVariant.OnContainer} 82%, ${color.SurfaceVariant.Container})`,
+    fontSize: toRem(13),
+    cursor: 'pointer',
+    pointerEvents: 'auto',
+    selectors: {
+      [`${scrollerWithStickyPrompt} > [${THREAD_HEADER_ATTRIBUTE}] > &`]: { display: 'flex' },
+      [`${expandedBanner} > &`]: {
+        insetBlockStart: `calc(100% - ${threadHeaderGap} - ${reclaim})`,
+        insetBlockEnd: `calc(${threadHeaderGap} - ${THREAD_BANNER_PROMPT_EXTENSION} + 1px)`,
+        insetInline: `calc(${config.space.S300} + ${config.space.S100})`,
+        blockSize: 'auto',
+        maxInlineSize: 'none',
+        paddingInlineStart: toRem(52),
+        paddingInlineEnd: toRem(17),
+        backgroundColor: 'transparent',
+      },
+      [`[data-phone-stage] ${expandedBanner} > &`]: { paddingInlineStart: toRem(56) },
+      [`${expandedBanner}:has(> div ${NarrowPhoneTitleRow}) > &`]: {
+        paddingInlineStart: config.space.S200,
+      },
+      '&&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
+      '&&&&:active': { backgroundColor: promptTint(11) },
+    },
+    '@media': {
+      '(hover: hover)': {
+        selectors: { '&&&&:hover:not(:active)': { backgroundColor: promptTint(6) } },
+      },
+      '(pointer: coarse)': {
+        vars: { [reclaim]: touchReclaim(config.space.S300) },
+        // The collapsed row has less bottom padding than the Back button's overhang.
+        insetBlockStart: `calc(100% - ${threadHeaderGap} - ${touchReclaim(config.space.S100)})`,
+      },
+      [shortViewport]: {
+        vars: { [reclaim]: touchReclaim(config.space.S200) },
+      },
+    },
+  },
+]);
+
+export const StickyPromptLabel = style({
+  flexShrink: 0,
+  fontWeight: config.fontWeight.W500,
+  color: `color-mix(in srgb, ${color.Primary.Main} 50%, ${color.SurfaceVariant.OnContainer})`,
+});
+
+export const StickyPromptText = style({
+  display: 'block',
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+});
+
+export const StickyPromptArrow = style({ marginInlineStart: 'auto', flexShrink: 0, opacity: 0.72 });
 
 export const ReplyAboveFloat = style({
   bottom: `calc(${footerInset} + ${config.space.S400})`,

@@ -62,6 +62,7 @@ export const ROAMING_SETTINGS = {
   midTurnSend: 'midTurnSend',
   mediaCompression: 'mediaCompression',
   autoZipLargeFiles: 'autoZipLargeFiles',
+  stickyThreadPrompt: 'stickyThreadPrompt',
 } as const satisfies Record<string, keyof Settings>;
 
 type RoamingKey = (typeof ROAMING_SETTINGS)[keyof typeof ROAMING_SETTINGS];

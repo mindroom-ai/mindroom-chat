@@ -799,6 +799,10 @@
       "threadLayout": {
         "title": "Open threads beside messages",
         "description": "On wide screens, open threads in a column beside the room instead of filling the page."
+      },
+      "stickyPrompt": {
+        "title": "Sticky prompt",
+        "description": "Show a preview of your prompt above the agent’s answer when you scroll it out of view."
       }
     },
     "createChat": {
@@ -3095,7 +3099,8 @@
     "image": "Image",
     "video": "Video",
     "file": "File",
-    "you": "You"
+    "you": "You",
+    "jumpToPrompt": "Jump to your prompt: {{prompt}}"
   },
   "threadsPage": {
     "title": "Threads",

@@ -783,6 +783,10 @@
       "threadLayout": {
         "title": "메시지 옆에 스레드 열기",
         "description": "넓은 화면에서는 스레드가 페이지 전체를 채우는 대신 대화방 메시지 옆의 열에 열립니다."
+      },
+      "stickyPrompt": {
+        "title": "질문을 계속 표시",
+        "description": "에이전트의 답변을 읽는 중 내 메시지가 스크롤로 화면에서 벗어나면 미리보기를 표시합니다."
       }
     },
     "createChat": {
@@ -2990,7 +2994,8 @@
     "image": "이미지",
     "video": "동영상",
     "file": "파일",
-    "you": "나"
+    "you": "나",
+    "jumpToPrompt": "내 메시지로 이동: {{prompt}}"
   },
   "threadsPage": {
     "title": "스레드",

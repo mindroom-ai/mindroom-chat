@@ -19,7 +19,7 @@ import { readTriggerHealth } from '../matrix/protocol/triggerHealth';
 import type { ClientConfig } from '../config/useClientConfig';
 import { pickRenderer } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
-import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { getAiRunInfo, readReplyPhase } from '../matrix/protocol/aiRun';
 import {
   readInteractiveQuestion,
   readRoomQuestionAnswer,
@@ -76,20 +76,24 @@ export const turnRowWaits = (
 };
 
 /**
- * Whether a row can answer its turn (`ThreadTurnRules.isAnswer`): an agent's message, as it shows
- * now, that is not redacted, not a notice and not a quiet marker.
+ * An answer is a visible agent message that is not redacted or quiet. Fold planning excludes
+ * notices; sticky prompts opt into notices that are live in the current revision.
  */
 export const isTurnAnswer = (
   event: MatrixEvent,
   getContent: (event: MatrixEvent) => Record<string, unknown>,
   isQuietMarker: (event: MatrixEvent) => boolean,
   viewerId?: string,
-  room?: RoomTrustContext
-): boolean =>
-  threadRowAuthor(event, viewerId, room) === 'agent' &&
-  !event.isRedacted() &&
-  !isQuietMarker(event) &&
-  getContent(event).msgtype !== 'm.notice';
+  room?: RoomTrustContext,
+  options?: { liveNotice: boolean }
+): boolean => {
+  if (threadRowAuthor(event, viewerId, room) !== 'agent' || event.isRedacted()) return false;
+  if (isQuietMarker(event)) return false;
+  const content = getContent(event);
+  return (
+    content.msgtype !== 'm.notice' || (!!options?.liveNotice && readReplyPhase(content) === 'live')
+  );
+};
 
 const ATTACHMENT_MSGTYPES: readonly unknown[] = ['m.image', 'm.file', 'm.video', 'm.audio'];
 
@@ -110,6 +114,15 @@ export const turnAnswerRank = (
 const WAKE_UP_KINDS =
   /^(scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch)$/;
 
+export const isTurnWake = (event: MatrixEvent): boolean => {
+  const content = event.getOriginalContent();
+  const kind = content['com.mindroom.source_kind'];
+  return (
+    typeof kind === 'string' &&
+    (WAKE_UP_KINDS.test(kind) || (kind === 'hook' && 'com.mindroom.original_sender' in content))
+  );
+};
+
 /**
  * Whether a row starts its turn (`ThreadTurnRules.startsTurn`): a person's message, or MindRoom's
  * wake-up, rowless or hidden too: a schedule, an external trigger, a hook's dispatch, a plugin's
@@ -122,13 +135,10 @@ export const startsTurn = (
 ): boolean => {
   // As sent: an edit does not move a turn's start, nor start one.
   if (reactionOrEditEvent(event)) return false;
-  const content = event.getOriginalContent();
-  const kind = content['com.mindroom.source_kind'];
-  if (typeof kind === 'string') {
-    const relay = kind === 'hook' && 'com.mindroom.original_sender' in content;
-    if (relay || WAKE_UP_KINDS.test(kind)) return true;
-  }
-  return !isRowlessTimelineEvent(event) && threadRowAuthor(event, viewerId, room) === 'person';
+  return (
+    isTurnWake(event) ||
+    (!isRowlessTimelineEvent(event) && threadRowAuthor(event, viewerId, room) === 'person')
+  );
 };
 
 /**

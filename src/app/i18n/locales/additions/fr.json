@@ -815,6 +815,10 @@
       "threadLayout": {
         "title": "Ouvrir les fils à côté des messages",
         "description": "Sur les écrans larges, les fils s’ouvrent dans une colonne à côté des messages du salon, au lieu d’occuper toute la page."
+      },
+      "stickyPrompt": {
+        "title": "Garder la demande en vue",
+        "description": "Affiche un aperçu de votre message pendant la lecture de la réponse de l’agent si votre message a défilé hors de l’écran."
       }
     },
     "createChat": {
@@ -3200,7 +3204,8 @@
     "image": "Image",
     "video": "Vidéo",
     "file": "Fichier",
-    "you": "Vous"
+    "you": "Vous",
+    "jumpToPrompt": "Aller à votre message : {{prompt}}"
   },
   "threadsPage": {
     "title": "Fils",

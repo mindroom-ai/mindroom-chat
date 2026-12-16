@@ -783,6 +783,10 @@
       "threadLayout": {
         "title": "在訊息旁開啟討論串",
         "description": "在寬螢幕上，討論串會在聊天室訊息旁的一欄中開啟，而不是佔滿整個頁面。"
+      },
+      "stickyPrompt": {
+        "title": "讓提問保持可見",
+        "description": "閱讀代理程式的回答時，如果自己的訊息已捲動到畫面之外，則顯示訊息預覽。"
       }
     },
     "createChat": {
@@ -2990,7 +2994,8 @@
     "image": "圖片",
     "video": "影片",
     "file": "檔案",
-    "you": "你"
+    "you": "你",
+    "jumpToPrompt": "跳到你的訊息：{{prompt}}"
   },
   "threadsPage": {
     "title": "討論串",

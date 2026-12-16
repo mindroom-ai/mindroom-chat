@@ -78,6 +78,7 @@ const BOOLEAN_SETTING_KEYS = [
   'urlPreview', // Show link previews in unencrypted rooms.
   'encUrlPreview', // Show link previews in encrypted rooms too; the homeserver then sees the links.
   'threadBannerCollapsed',
+  'stickyThreadPrompt', // Keep your scrolled-away prompt in view while reading its answer.
   'showToolCalls', // Agent replies list the tools they ran, not only a cog; a room or thread can differ.
   'showUsageDetails', // Show calls, tokens, cost and current activity; show models in the jobs bar.
   // Keyboard

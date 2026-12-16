@@ -13,6 +13,7 @@ import { getEventElementById } from '../event-store/timeline/timelineScrollUtils
 import * as css from './RoomTimeline.css';
 import { overviewInsetStyle } from '../ui/FilterBarSlot';
 import * as overlay from '../ui/styles/RoomOverlay.css';
+import { THREAD_STICKY_PROMPT_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { ThreadStreamingDot } from '../threads/ThreadStreamingDot';
 import type { ThreadReplyAboveStatus } from './useThreadReplyAbove';
 
@@ -192,6 +193,26 @@ export const focusReplyAboveTarget = (scroll: HTMLElement | null, replyId: strin
   if (!reply.hasAttribute('tabindex') && reply.tabIndex < 0) reply.tabIndex = -1;
   reply.focus({ preventScroll: true });
 };
+
+export function StickyPrompt({ text, onView }: { text: string; onView: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      className={css.StickyPrompt}
+      data-timeline-overlay=""
+      {...{ [THREAD_STICKY_PROMPT_ATTRIBUTE]: '' }}
+      onClick={onView}
+      aria-label={t('threadPreview.jumpToPrompt', { prompt: text })}
+    >
+      <span className={css.StickyPromptLabel}>{t('threadPreview.you')}</span>{' '}
+      <span className={css.StickyPromptText}>
+        <bdi>{text}</bdi>
+      </span>
+      <Icon className={css.StickyPromptArrow} src={Icons.ArrowTop} size="50" aria-hidden />
+    </button>
+  );
+}
 
 export function ReplyAboveAction({
   kind,

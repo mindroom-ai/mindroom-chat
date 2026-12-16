@@ -799,6 +799,10 @@
       "threadLayout": {
         "title": "Threads neben den Nachrichten öffnen",
         "description": "Auf breiten Bildschirmen werden Threads in einer Spalte neben den Raumnachrichten geöffnet, statt die ganze Seite einzunehmen."
+      },
+      "stickyPrompt": {
+        "title": "Frage im Blick behalten",
+        "description": "Zeigt beim Lesen einer Agentenantwort eine Vorschau deiner Nachricht, wenn sie nach oben aus dem Sichtfeld gescrollt ist."
       }
     },
     "createChat": {
@@ -3095,7 +3099,8 @@
     "image": "Bild",
     "video": "Video",
     "file": "Datei",
-    "you": "Du"
+    "you": "Du",
+    "jumpToPrompt": "Zu deiner Nachricht springen: {{prompt}}"
   },
   "threadsPage": {
     "title": "Threads",

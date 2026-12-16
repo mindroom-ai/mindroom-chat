@@ -815,6 +815,10 @@
       "threadLayout": {
         "title": "Abrir hilos junto a los mensajes",
         "description": "En pantallas anchas, abre los hilos en una columna junto a los mensajes de la sala en lugar de ocupar toda la página."
+      },
+      "stickyPrompt": {
+        "title": "Mantener visible la pregunta",
+        "description": "Muestra una vista previa de tu mensaje al leer la respuesta del agente si has desplazado el mensaje fuera de la vista."
       }
     },
     "createChat": {
@@ -3200,7 +3204,8 @@
     "image": "Imagen",
     "video": "Vídeo",
     "file": "Archivo",
-    "you": "Tú"
+    "you": "Tú",
+    "jumpToPrompt": "Ir a tu mensaje: {{prompt}}"
   },
   "threadsPage": {
     "title": "Hilos",

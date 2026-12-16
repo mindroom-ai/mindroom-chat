@@ -815,6 +815,10 @@
       "threadLayout": {
         "title": "Apri i thread accanto ai messaggi",
         "description": "Su schermi ampi, apri i thread in una colonna accanto ai messaggi della stanza invece di occupare tutta la pagina."
+      },
+      "stickyPrompt": {
+        "title": "Tieni la domanda in vista",
+        "description": "Mostra un’anteprima del tuo messaggio quando leggi la risposta dell’agente e il messaggio non è più visibile."
       }
     },
     "createChat": {
@@ -3200,7 +3204,8 @@
     "image": "Immagine",
     "video": "Video",
     "file": "File",
-    "you": "Tu"
+    "you": "Tu",
+    "jumpToPrompt": "Vai al tuo messaggio: {{prompt}}"
   },
   "threadsPage": {
     "title": "Thread",

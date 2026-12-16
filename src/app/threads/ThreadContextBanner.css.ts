@@ -1,4 +1,4 @@
-import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
+import { createVar, globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
 import { config, color, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
@@ -10,8 +10,13 @@ import {
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
   TIMELINE_SELECTION_DRAG_ATTRIBUTE,
+  scrollerWithStickyPrompt,
 } from '../ui/styles/threadHeaderInset';
-import { THREAD_BANNER_BOTTOM_MARGIN } from '../ui/styles/threadHeaderSpacing';
+import {
+  THREAD_BANNER_BOTTOM_MARGIN,
+  THREAD_BANNER_PROMPT_EXTENSION,
+  THREAD_PROMPT_CONTROL_CLEARANCE,
+} from '../ui/styles/threadHeaderSpacing';
 import { toolbarButtonRestFill } from '../messages/styles.css';
 
 // Collapsed, the banner shrinks to a pill with back and Show details at the
@@ -36,23 +41,40 @@ const whenCompact = (compact: CSSProperties) => ({
   '@media': { [shortViewport]: { selectors: { '&&': compact } } },
 });
 
+const bannerPadding = createVar();
+const promptExtension = createVar();
+
 // No top margin: under the room header, a strip between them would show the scrolled messages, cut
 // in half. Beside the messages, with no room header, its header draws the gap (`GapAbove`).
 const BannerLayout = style({
-  margin: `0 ${config.space.S300} ${THREAD_BANNER_BOTTOM_MARGIN}`,
-  padding: config.space.S300,
+  vars: { [bannerPadding]: config.space.S300, [promptExtension]: '0px' },
+  marginBlock: `0 calc(${THREAD_BANNER_BOTTOM_MARGIN} - ${promptExtension})`,
+  marginInline: config.space.S300,
+  padding: bannerPadding,
+  paddingBlockEnd: `calc(${bannerPadding} + ${promptExtension})`,
   borderRadius: corner.dialog,
   position: 'relative',
   pointerEvents: 'auto',
   selectors: {
     [`&${Collapsed}`]: {
+      vars: { [bannerPadding]: config.space.S100 },
       width: 'fit-content',
-      padding: config.space.S100,
       borderRadius: corner.card,
     },
+    [`${scrollerWithStickyPrompt} > [${THREAD_HEADER_ATTRIBUTE}] &:not(${Collapsed})`]: {
+      vars: { [promptExtension]: THREAD_BANNER_PROMPT_EXTENSION },
+    },
   },
-  '@media': { [shortViewport]: { padding: config.space.S200, borderRadius: corner.composer } },
+  '@media': {
+    [shortViewport]: {
+      vars: { [bannerPadding]: config.space.S200 },
+      borderRadius: corner.composer,
+    },
+  },
 });
+
+// The glass extends into the gap, but the header measures the original edge.
+export const BannerEdge = style({ position: 'absolute', insetBlockEnd: promptExtension });
 
 export const CompactHidden = style(whenCompact({ display: 'none' }));
 
@@ -104,6 +126,12 @@ const stackedButtons = `[data-thread-context-banner] ${StackedPhoneTitleRow} > $
 const halfGap = `calc(-0.5 * ${config.space.S100})`;
 const outward = 'min(0px, calc((100% - 44px) / 2))';
 const coarse = (rule: CSSProperties) => ({ '@media': { '(pointer: coarse)': rule } });
+// Trim only the touch overhang below the controls, including stacked or plugin buttons.
+// Leave the real Back button, and the targets on the other three sides, intact.
+globalStyle(
+  `${scrollerWithStickyPrompt} > [${THREAD_HEADER_ATTRIBUTE}] [data-thread-context-banner] > [data-thread-banner-row]`,
+  coarse({ clipPath: `inset(-22px -22px calc(-1 * ${THREAD_PROMPT_CONTROL_CLEARANCE}) -22px)` })
+);
 globalStyle(`${stackedButtons} button::after`, coarse({ insetBlock: halfGap }));
 globalStyle(
   `${stackedButtons} > button:first-child::after, ${stackedButtons} > :first-child button::after`,

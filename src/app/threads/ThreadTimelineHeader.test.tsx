@@ -100,6 +100,37 @@ describe('ThreadTimelineHeader', () => {
     expect(scroll.style.scrollPaddingTop).toBe('calc(var(--room-header-height, 0px) + 102px)');
   });
 
+  it('adds and removes the overlay without remounting the measured banner', () => {
+    const scrollRef = createRef<HTMLDivElement>();
+    const onResize = vi.fn();
+    const render = (showOverlay: boolean) =>
+      act(() =>
+        root.render(
+          <div ref={scrollRef}>
+            <ThreadTimelineHeader
+              scrollRef={scrollRef}
+              onResize={onResize}
+              overlay={showOverlay ? <button type="button">Prompt</button> : undefined}
+            >
+              <div {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: '' }} />
+            </ThreadTimelineHeader>
+          </div>
+        )
+      );
+    const getBanner = () => host.querySelector(`[${THREAD_HEADER_BANNER_ATTRIBUTE}]`)!;
+    render(false);
+    const banner = getBanner();
+
+    render(true);
+    expect(host.querySelector('button')?.parentElement).toBe(banner.parentElement?.parentElement);
+    expect(getBanner()).toBe(banner);
+
+    render(false);
+    expect(host.querySelector('button')).toBeNull();
+    expect(getBanner()).toBe(banner);
+    expect(onResize).not.toHaveBeenCalled();
+  });
+
   it('shares the measured banner height with the conversation and clears it on unmount', () => {
     host.setAttribute(ROOM_AREA_ATTRIBUTE, '');
     const scrollRef = createRef<HTMLDivElement>();

@@ -799,6 +799,10 @@
       "threadLayout": {
         "title": "Konuları mesajların yanında aç",
         "description": "Geniş ekranlarda konular tüm sayfayı kaplamak yerine odadaki mesajların yanında bir sütunda açılır."
+      },
+      "stickyPrompt": {
+        "title": "Soruyu görünür tut",
+        "description": "Aracının yanıtını okurken mesajınız ekranın dışına kaydırıldığında önizlemesini gösterir."
       }
     },
     "createChat": {
@@ -3095,7 +3099,8 @@
     "image": "Görsel",
     "video": "Video",
     "file": "Dosya",
-    "you": "Siz"
+    "you": "Siz",
+    "jumpToPrompt": "Mesajınıza git: {{prompt}}"
   },
   "threadsPage": {
     "title": "Konular",

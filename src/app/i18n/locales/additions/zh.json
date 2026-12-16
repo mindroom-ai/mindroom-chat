@@ -783,6 +783,10 @@
       "threadLayout": {
         "title": "在消息旁打开讨论串",
         "description": "在宽屏上，讨论串会在房间消息旁的一栏中打开，而不是占据整个页面。"
+      },
+      "stickyPrompt": {
+        "title": "让提问保持可见",
+        "description": "阅读智能体的回答时，如果自己的消息已滚动到屏幕之外，则显示消息预览。"
       }
     },
     "createChat": {
@@ -2990,7 +2994,8 @@
     "image": "图片",
     "video": "视频",
     "file": "文件",
-    "you": "你"
+    "you": "你",
+    "jumpToPrompt": "跳转到你的消息：{{prompt}}"
   },
   "threadsPage": {
     "title": "讨论串",
