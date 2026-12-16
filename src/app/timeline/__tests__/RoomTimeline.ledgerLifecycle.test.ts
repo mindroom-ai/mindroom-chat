@@ -30,7 +30,6 @@ import {
   roomTimelineVirtualizerState,
   scrollType,
   threadRenderStateMock,
-  waitForCondition,
 } from '../test-utils/RoomTimeline.test.shared';
 
 type MockEvent = ReturnType<typeof makeEvent>;
@@ -79,6 +78,8 @@ const setThreadEvents = (events: MockEvent[]) => {
     events.map((event, index) => [event.getId(), index])
   );
 };
+
+import { THREAD_REVEAL_AFTER_MS } from '../useThreadOpeningReveal';
 
 importBeforeTests(() => import('../RoomTimeline'));
 
@@ -220,6 +221,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
     const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
     let renderer: ReturnType<typeof create> | undefined;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       scrollToBottomMock.mockClear();
       await act(async () => {
@@ -236,7 +238,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         );
         await flushAsyncWork(10);
       });
-      await act(() => waitForCondition(() => scrollToBottomMock.mock.calls.length > 0));
+      await act(() => vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS));
+      expect(scrollToBottomMock).toHaveBeenCalled();
 
       scrollToBottomMock.mockClear();
       await act(async () => {
@@ -273,11 +276,13 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         renderer!.update(React.createElement(ControlledRoomTimeline, { room, threadId: threadA }));
         await flushAsyncWork(5);
       });
-      await act(() => waitForCondition(() => scrollToBottomMock.mock.calls.length > 0));
+      await act(() => vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS));
+      expect(scrollToBottomMock).toHaveBeenCalled();
     } finally {
       act(() => {
         renderer?.unmount();
       });
+      vi.useRealTimers();
     }
   });
 

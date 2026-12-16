@@ -16,6 +16,7 @@ import {
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
+import { deferred } from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // First useful frames and real receipt requests for bare thread links, on desktop and phone.
@@ -28,7 +29,11 @@ const REPLIES = 12;
 /** How far from the bottom a landed view may stay: subpixel rounding only. */
 const LANDED_PX = 4;
 
-test.use({ viewport: { width: 1440, height: 900 }, launchOptions: CHROMIUM_WITH_SCROLLBARS });
+test.use({
+  viewport: { width: 1440, height: 900 },
+  launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  serviceWorkers: 'block',
+});
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
@@ -130,8 +135,20 @@ const seedThread = async (
   return { rootId, firstId, newestId: last };
 };
 
-type Opening = { rootId: string; firstId: string; newestId: string; finishId?: string };
-type Frame = { gap: number; firstShown: boolean; newestShown: boolean; dividerTop: number | null };
+type Opening = {
+  rootId: string;
+  firstId: string;
+  newestId: string;
+  finishId?: string;
+  lastParagraph?: string;
+};
+type Frame = {
+  gap: number;
+  firstShown: boolean;
+  newestShown: boolean;
+  dividerTop: number | null;
+  wholeAnswerLoaded: boolean;
+};
 type Receipt = { id: string; rootId?: string; status: number };
 const TARGETS_KEY = 'e2e-opening-targets';
 
@@ -156,10 +173,11 @@ const recordFrames = (key: string) => {
     const top = Math.max(rect.top, banner?.bottom ?? rect.top);
     const composer = document.querySelector('[contenteditable="true"]')?.getBoundingClientRect();
     const bottom = Math.min(rect.bottom, composer?.top ?? rect.bottom);
-    const row = (id: string) =>
-      inner.querySelector(`[data-message-id="${id}"]`)?.getBoundingClientRect();
-    const first = row(ids.firstId);
-    const newest = row(!receiptId || receiptId === ids.finishId ? ids.newestId : receiptId);
+    const row = (id: string) => inner.querySelector(`[data-message-id="${id}"]`);
+    const first = row(ids.firstId)?.getBoundingClientRect();
+    const newest = row(
+      !receiptId || receiptId === ids.finishId ? ids.newestId : receiptId
+    )?.getBoundingClientRect();
     const divider = inner
       .querySelector('[role="separator"][aria-label="New Messages"]')
       ?.getBoundingClientRect();
@@ -168,6 +186,8 @@ const recordFrames = (key: string) => {
       firstShown: !!first && first.top >= top - 2 && first.top < bottom,
       newestShown: !!newest && newest.bottom <= bottom + 2 && newest.bottom > top,
       dividerTop: divider ? Math.round(divider.top - top) : null,
+      wholeAnswerLoaded:
+        !ids.lastParagraph || !!row(ids.firstId)?.textContent?.includes(ids.lastParagraph),
     };
   };
   Object.assign(window, { landingFrames: frames, readThreadFrame });
@@ -234,12 +254,35 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     msgtype: 'm.text',
     'io.mindroom.stream_status': 'completed',
   };
+  const bytes = Buffer.from(JSON.stringify(fullAnswer));
+  const upload = await fetch(`${HOMESERVER}/_matrix/media/v3/upload?filename=verification.json`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${agent.accessToken}`, 'Content-Type': 'application/json' },
+    body: bytes,
+  });
+  expect(upload.ok).toBe(true);
+  const { content_uri: url } = (await upload.json()) as { content_uri: string };
+  const preview = {
+    msgtype: 'm.file',
+    body: firstParagraph,
+    filename: 'verification.json',
+    info: { mimetype: 'application/json', size: bytes.length },
+    url,
+    'io.mindroom.stream_status': 'completed',
+    'io.mindroom.long_text': {
+      version: 2,
+      encoding: 'matrix_event_content_json',
+      original_event_size: bytes.length,
+      preview_size: firstParagraph.length,
+      is_complete_content: true,
+    },
+  };
   const finishId = await send(agent, {
-    ...fullAnswer,
-    'm.new_content': fullAnswer,
+    ...preview,
+    'm.new_content': preview,
     'm.relates_to': { rel_type: 'm.replace', event_id: answer },
   });
-  const tall = { rootId: tallRoot, firstId: answer, newestId: answer, finishId };
+  const tall = { rootId: tallRoot, firstId: answer, newestId: answer, finishId, lastParagraph };
   const short = { rootId: shortRoot, firstId: shortId, newestId: shortId };
   // Use a real main-scoped receipt, which must not read any replies.
   await matrixFetch(
@@ -252,6 +295,11 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     }
   );
 
+  const { promise: sidecar, resolve: releaseSidecar } = deferred<void>();
+  await page.route((requestUrl) => requestUrl.pathname.endsWith(`/download/${url.slice(6)}`), async (route) => {
+    await sidecar;
+    await route.continue();
+  });
   await page.addInitScript(recordFrames, TARGETS_KEY);
   await page.addInitScript((themeId) => {
     localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
@@ -317,9 +365,10 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   };
   const checkStart = async (label: string) => {
     const data = await frames(label);
-    expect(data[0]).toMatchObject({ firstShown: true, newestShown: false });
+    const whole = data.filter((frame) => frame.wholeAnswerLoaded);
+    expect(whole[0]).toMatchObject({ firstShown: true, newestShown: false });
     for (const frame of data) {
-      expect(frame.gap).toBeGreaterThan(LANDED_PX);
+      if (frame.wholeAnswerLoaded) expect(frame.gap).toBeGreaterThan(LANDED_PX);
       expect(frame.firstShown).toBe(true);
       expect(frame.dividerTop).not.toBeNull();
       expect(frame.dividerTop).toBeGreaterThanOrEqual(-2);
@@ -358,13 +407,32 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     await waitForEndReceipt({ ...backlog, newestId });
   });
   await test.step('a finished long answer stays unread on reopen until its end is reached', async () => {
-    await open(tall);
+    try {
+      await open(tall);
+      const answerRow = page.locator(`[data-message-id="${answer}"]`);
+      await expect(answerRow).toContainText(firstParagraph);
+      expect(forThread(tall)).toEqual([]);
+    } finally {
+      releaseSidecar();
+    }
     await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
+    await expect(page.getByText(lastParagraph, { exact: true })).toBeAttached();
     await checkStart('long-answer');
     expect(forThread(tall)).toEqual([]);
     await page.reload();
     await checkStart('long-answer-reopen');
     expect(forThread(tall)).toEqual([]);
+    if (browserName === 'chromium' || browserName === 'webkit') {
+      const view = await scroller.boundingBox();
+      if (!view) throw new Error('Missing thread scroller');
+      const position = () => scroller.evaluate((node) => node.scrollTop);
+      const start = await position();
+      await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+      await page.mouse.wheel(0, 450);
+      await expect.poll(position).toBeGreaterThan(start + 200);
+      await expect(page.getByText(lastParagraph, { exact: true })).not.toBeInViewport();
+      expect(forThread(tall)).toEqual([]);
+    }
     await scrollToEnd();
     await expect(page.getByText(lastParagraph, { exact: true })).toBeInViewport();
     await waitForEndReceipt(tall);
@@ -424,6 +492,7 @@ test('a bare thread link places the unread boundary before acknowledging replies
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,
+    serviceWorkers: 'block',
     baseURL,
   });
   try {
