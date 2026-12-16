@@ -11,6 +11,7 @@ import {
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
 import { isRecord } from '../lib/isRecord';
+import { isConversationAppearance, type ConversationAppearance } from '../lib/conversationAppearance';
 import { isMidTurnMode, type MidTurnMode } from './midTurnModes';
 import {
   DEFAULT_MEDIA_COMPRESSION,
@@ -93,11 +94,6 @@ const BOOLEAN_SETTING_KEYS = [
 ] as const;
 
 export type BooleanSettingKey = (typeof BOOLEAN_SETTING_KEYS)[number];
-
-export type ConversationAppearance = 'system' | 'light' | 'dark';
-
-export const isConversationAppearance = (value: unknown): value is ConversationAppearance =>
-  value === 'system' || value === 'light' || value === 'dark';
 
 /** `themeId` applies while `useSystemTheme` is off; the other two are the system's light and dark picks. */
 type ThemePicks = Partial<Record<'themeId' | 'lightThemeId' | 'darkThemeId', string>>;
@@ -186,7 +182,9 @@ const sanitizeSettings = (value: unknown): Settings => {
   const settings: Settings = {
     ...DEFAULT_SETTINGS,
     applyThemeToConversations:
-      typeof record.applyThemeToConversations === 'boolean' ? record.applyThemeToConversations : undefined,
+      typeof record.applyThemeToConversations === 'boolean'
+        ? record.applyThemeToConversations
+        : undefined,
     conversationAppearance: isConversationAppearance(record.conversationAppearance)
       ? record.conversationAppearance
       : undefined,

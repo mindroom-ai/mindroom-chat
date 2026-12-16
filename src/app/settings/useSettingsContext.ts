@@ -21,7 +21,8 @@ export const useSettingsContext = (): SettingsContext => {
   const localMindroom = useShowLocalMindroom();
   const railButtons = useOfferedRailButtons();
   // As the Appearance page shows it, with the deployment's defaults.
-  const { developerTools, useSystemTheme, applyThemeToConversations } = useAtomValue(themeSettingsAtom);
+  const { developerTools, useSystemTheme, applyThemeToConversations } =
+    useAtomValue(themeSettingsAtom);
   const clientConfig = useClientConfig();
   const errorReporting = parseDsn(clientConfig.errorReporting?.dsn) !== undefined;
   const serverAdmin = isServerAdmin(useCapabilities());

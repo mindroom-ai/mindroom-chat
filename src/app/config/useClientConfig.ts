@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { color } from 'folds';
-import type { ConversationAppearance } from '../preferences/settings';
+import type { ConversationAppearance } from '../lib/conversationAppearance';
 
 const configContext = createContext<ClientConfig | undefined>(undefined);
 configContext.displayName = 'ClientConfig';

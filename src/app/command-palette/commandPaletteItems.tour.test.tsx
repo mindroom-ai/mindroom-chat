@@ -112,13 +112,20 @@ describe('useCommandPaletteSource tour actions', () => {
 
 it('toggles the workspace through the quick action when the deployment uses full theming', () => {
   const { store, actions } = renderSource();
-  act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultApplyThemeToConversations: true })));
+  act(() =>
+    store.set(
+      deploymentThemesAtom,
+      resolveDeploymentThemes({ defaultApplyThemeToConversations: true })
+    )
+  );
   act(() => actions.find(({ id }) => id === 'toggle-theme')?.onSelect?.());
   const saved = store.get(settingsAtom);
   localStorage.removeItem('settings');
   expect(saved).toMatchObject({
-    themeId: 'dark-theme', useSystemTheme: false,
-    applyThemeToConversations: undefined, conversationAppearance: undefined,
+    themeId: 'dark-theme',
+    useSystemTheme: false,
+    applyThemeToConversations: undefined,
+    conversationAppearance: undefined,
   });
 });
 

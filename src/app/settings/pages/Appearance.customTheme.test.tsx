@@ -90,7 +90,14 @@ it('lets the user turn off the system fallback after fixed Custom is removed', (
 
 it('stores a reading choice independently of the workspace and restores it after turning off full theming', () => {
   const store = createStore();
-  store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green', defaultApplyThemeToConversations: true, defaultConversationAppearance: 'dark' }));
+  store.set(
+    deploymentThemesAtom,
+    resolveDeploymentThemes({
+      defaultTheme: 'green',
+      defaultApplyThemeToConversations: true,
+      defaultConversationAppearance: 'dark',
+    })
+  );
   render(
     <Provider store={store}>
       <Appearance requestClose={() => undefined} />

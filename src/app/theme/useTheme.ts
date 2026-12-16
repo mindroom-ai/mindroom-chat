@@ -3,7 +3,8 @@ import { atom, useAtomValue } from 'jotai';
 import { color } from 'folds';
 import { selectAtom } from 'jotai/utils';
 import { arePlainValuesEqual } from '../lib/arePlainValuesEqual';
-import { isConversationAppearance, type Settings, settingsAtom } from '../preferences/settings';
+import { isConversationAppearance } from '../lib/conversationAppearance';
+import { type Settings, settingsAtom } from '../preferences/settings';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
 import {
@@ -102,10 +103,13 @@ export const resolveDeploymentThemes = (config: ClientConfig | undefined): Deplo
   const themes = {
     customTheme,
     deploymentTheme,
-    applyThemeToConversations: typeof config.defaultApplyThemeToConversations === 'boolean'
-      ? config.defaultApplyThemeToConversations : undefined,
+    applyThemeToConversations:
+      typeof config.defaultApplyThemeToConversations === 'boolean'
+        ? config.defaultApplyThemeToConversations
+        : undefined,
     conversationAppearance: isConversationAppearance(config.defaultConversationAppearance)
-      ? config.defaultConversationAppearance : undefined,
+      ? config.defaultConversationAppearance
+      : undefined,
   };
   checked.set(config, themes);
   return themes;
@@ -168,8 +172,10 @@ const effectiveConversationSettings = (
   device: ConversationSettings,
   deployment: ConversationSettings
 ): Required<ConversationSettings> => ({
-  applyThemeToConversations: device.applyThemeToConversations ?? deployment.applyThemeToConversations ?? false,
-  conversationAppearance: device.conversationAppearance ?? deployment.conversationAppearance ?? 'system',
+  applyThemeToConversations:
+    device.applyThemeToConversations ?? deployment.applyThemeToConversations ?? false,
+  conversationAppearance:
+    device.conversationAppearance ?? deployment.conversationAppearance ?? 'system',
 });
 
 // Start with a single cached snapshot until the app shell supplies the fresh one.
@@ -284,10 +290,15 @@ export const resolveAppTheme = (
       systemKind,
       customTheme
     );
-  const { applyThemeToConversations, conversationAppearance } = effectiveConversationSettings(settings, deployment);
+  const { applyThemeToConversations, conversationAppearance } = effectiveConversationSettings(
+    settings,
+    deployment
+  );
   if (applyThemeToConversations) return workspace;
   const reading =
-    conversationAppearance === 'system' ? (systemKind ?? readSystemThemeKind()) : conversationAppearance;
+    conversationAppearance === 'system'
+      ? (systemKind ?? readSystemThemeKind())
+      : conversationAppearance;
   return withReadingAccent(reading === ThemeKind.Dark ? DarkTheme : LightTheme, workspace);
 };
 

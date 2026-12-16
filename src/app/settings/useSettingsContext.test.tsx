@@ -62,11 +62,17 @@ describe('useSettingsContext', () => {
 
   it('hides the conversation appearance from search until the device turns full theming off', () => {
     const store = createStore();
-    store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultApplyThemeToConversations: true }));
-    const showsReading = () => getShownSettings(captured!).some(({ id }) => id === 'conversationAppearance');
+    store.set(
+      deploymentThemesAtom,
+      resolveDeploymentThemes({ defaultApplyThemeToConversations: true })
+    );
+    const showsReading = () =>
+      getShownSettings(captured!).some(({ id }) => id === 'conversationAppearance');
     read(store);
     expect(showsReading()).toBe(false);
-    act(() => store.set(settingsAtom, { ...store.get(settingsAtom), applyThemeToConversations: false }));
+    act(() =>
+      store.set(settingsAtom, { ...store.get(settingsAtom), applyThemeToConversations: false })
+    );
     localStorage.removeItem('settings');
     expect(showsReading()).toBe(true);
   });

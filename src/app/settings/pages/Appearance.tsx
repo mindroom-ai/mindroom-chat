@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { SettingTile } from '../../ui/SettingTile';
 import { useSetting } from '../../preferences/useSetting';
 import {
-  type ConversationAppearance,
   MessageLayout,
   type MessageSpacing,
   PAGE_ZOOM_DEFAULT,
@@ -22,6 +21,7 @@ import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { AdvancedFold } from '../../ui/settings/AdvancedFold';
 import { ChoiceButton, type Choice } from '../../ui/settings/ChoiceButton';
 import { SettingScopeLabel } from '../../ui/settings/SettingScopeLabel';
+import type { ConversationAppearance } from '../../lib/conversationAppearance';
 import { AppearanceChoice } from './Appearance.css';
 
 export const LAYOUT_CHOICES = [
@@ -177,7 +177,8 @@ const CONVERSATION_CHOICES = [
 
 function ConversationSection() {
   const { t } = useTranslation();
-  const { applyThemeToConversations: themed, conversationAppearance: appearance } = useAtomValue(themeSettingsAtom);
+  const { applyThemeToConversations: themed, conversationAppearance: appearance } =
+    useAtomValue(themeSettingsAtom);
   const [, setThemed] = useSetting(settingsAtom, 'applyThemeToConversations');
   const [, setAppearance] = useSetting(settingsAtom, 'conversationAppearance');
   const label = t('featureUi.settings.appearance.applyThemeToConversations');
