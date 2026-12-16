@@ -181,10 +181,9 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
       const candidate =
         event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
         silentRunWireReference(event) === threadId;
-      if (!candidate && (!readSilentRun(event) || !silentRunTargets(event).includes(threadId))) return;
-      const target = pendingRedactions.has(id)
-        ? catchUpRedactions(register(event, id), id)
-        : event;
+      if (!candidate && (!readSilentRun(event) || !silentRunTargets(event).includes(threadId)))
+        return;
+      const target = pendingRedactions.has(id) ? catchUpRedactions(register(event, id), id) : event;
       if (target.isRedacted()) return;
       watch(target);
       byId.set(id, target);
@@ -376,7 +375,10 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
     void syncReadiness;
     return {
       audits: events.filter((event) => !!readSilentRun(event)),
-      live: threadId && events.length ? selectRunningSilentRuns(room, events, leases, threadId) : EMPTY_LIVE,
+      live:
+        threadId && events.length
+          ? selectRunningSilentRuns(room, events, leases, threadId)
+          : EMPTY_LIVE,
     };
   }, [events, leaseOwners, leases, room, syncReadiness, threadId, trustVersion]);
 }
@@ -403,7 +405,10 @@ export const projectThreadSilentRuns = (
     ...ordinary.slice(0, rootAt + 1),
     ...ordinary
       .slice(rootAt + 1)
-      .concat(runs.filter((event) => !!readSilentRun(event) && inScope(event)), live.map(({ live: run }) => run.event))
+      .concat(
+        runs.filter((event) => !!readSilentRun(event) && inScope(event)),
+        live.map(({ live: run }) => run.event)
+      )
       .sort(compareThreadRenderOrder),
   ];
   const view = viewMembershipFolds([], () => false, [

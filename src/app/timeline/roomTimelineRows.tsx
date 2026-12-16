@@ -80,7 +80,10 @@ import {
 import { SilentRunLiveCard } from './SilentRunLiveCard';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
+import {
+  isSilentScheduledEvent,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+} from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
 
 /**
@@ -209,8 +212,7 @@ const estimateDayDivider = (
   startsTimelineDay(event, above, chronologicalRoom)
     ? DAY_DIVIDER_ESTIMATE_PX - (chronologicalRoom ? 8 : 0)
     : 0;
-const isDatedFold = (state: MembershipFoldState | undefined) =>
-  !!state && 'runs' in state.fold;
+const isDatedFold = (state: MembershipFoldState | undefined) => !!state && 'runs' in state.fold;
 const isUndatedBreak = (state: MembershipFoldState | undefined) =>
   state?.open === false && !isDatedFold(state);
 
@@ -380,10 +382,16 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      if (!isSilentRunFold(membershipFold.fold)) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
+      if (!isSilentRunFold(membershipFold.fold))
+        return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
       return SILENT_BREAK_ESTIMATE_PX + (isDatedFold(membershipFold) ? dayPx() : 0);
     }
-    if (o.hiddenIds?.has(id)) return 0;
+    if (
+      o.hiddenIds?.has(id) ||
+      (event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE && isRowlessTimelineEvent(event))
+    ) {
+      return 0;
+    }
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
@@ -443,7 +451,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       }
     );
     if (silentFold) {
-      return SILENT_BREAK_ESTIMATE_PX + (isDatedFold(silentFold) ? estimateDayDivider(event, above) : 0);
+      return (
+        SILENT_BREAK_ESTIMATE_PX + (isDatedFold(silentFold) ? estimateDayDivider(event, above) : 0)
+      );
     }
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
     const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });

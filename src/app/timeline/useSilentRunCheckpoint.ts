@@ -38,7 +38,8 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
             .map((raw) => map({ ...raw, room_id: raw.room_id ?? room.roomId }))
             .filter((edit) => isSilentRunCheckpoint(parent, edit));
           refresh();
-          for (const edit of fetched.current) void mx.decryptEventIfNeeded(edit).catch(() => undefined);
+          for (const edit of fetched.current)
+            void mx.decryptEventIfNeeded(edit).catch(() => undefined);
         },
         () => undefined
       );

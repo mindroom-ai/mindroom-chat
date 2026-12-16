@@ -451,14 +451,22 @@ describe('live silent replies', () => {
     const parent = new MatrixEvent({ ...wire(liveRun()), sender: ROSTER_AGENT });
     working(room, parent);
     const older = deferPage();
-    const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id, _, __, opts) => {
-      if (id !== ROOT) return { chunk: [] };
-      return opts?.from ? older.promise : { chunk: [wire(parent)], next_batch: 'older' };
-    });
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockImplementation(async (_room, id, _, __, opts) => {
+        if (id !== ROOT) return { chunk: [] };
+        return opts?.from ? older.promise : { chunk: [wire(parent)], next_batch: 'older' };
+      });
     render(<ThreadLiveHistory room={room} />);
-    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
-      ROOM, ROOT, 'm.reference', null, expect.objectContaining({ from: 'older' })
-    ));
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        ROOM,
+        ROOT,
+        'm.reference',
+        null,
+        expect.objectContaining({ from: 'older' })
+      )
+    );
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     act(() => setKnownMindroomAgents(ME, new Set([ROSTER_AGENT])));
     expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
@@ -477,8 +485,10 @@ describe('live silent replies', () => {
     const live = await screen.findByRole('button', { name: /working/i });
     const auditLabel = screen.getByRole('button', { name: /1 silent run/ });
     const date = screen.getByRole('separator');
-    expect(date.closest('[data-room-row-index]')).not.toBe(live.closest('[data-room-row-index]'));
-    expect(date.closest('[data-room-row-index]')).toBe(auditLabel.closest('[data-room-row-index]'));
+    const dateTile = date.closest('[data-index]');
+    expect(dateTile).not.toBeNull();
+    expect(dateTile).not.toBe(live.closest('[data-index]'));
+    expect(dateTile).toBe(auditLabel.closest('[data-index]'));
   });
 
   it('only displays the newest trusted, readable target under the matching Working lease', async () => {
@@ -581,6 +591,12 @@ describe('live silent replies', () => {
     expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);
     expect(result.current.view.breaks.has('$live')).toBe(false);
     expect(isRowlessTimelineEvent(parent)).toBe(true);
+    const sizing = roomTimelineRowSizing({
+      compactLayout: false,
+      roomRowsRef: { current: result.current.rows.rows },
+      membershipFoldsRef: { current: result.current.view },
+    });
+    expect(sizing.estimateSize(0)).toBe(0);
   });
 });
 

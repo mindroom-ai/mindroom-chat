@@ -497,7 +497,15 @@ export const useThreadRenderState = ({
   const audits = useMemo(
     () =>
       events.length > 0 && (silentAudits.length > 0 || live.length > 0)
-        ? projectThreadSilentRuns(events, silentAudits, threadId, forkEnd, ignoredUsersSet, room, live)
+        ? projectThreadSilentRuns(
+            events,
+            silentAudits,
+            threadId,
+            forkEnd,
+            ignoredUsersSet,
+            room,
+            live
+          )
         : undefined,
     [events, forkEnd, ignoredUsersSet, live, room, silentAudits, threadId]
   );
