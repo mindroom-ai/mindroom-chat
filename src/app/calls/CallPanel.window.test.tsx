@@ -749,7 +749,7 @@ describe('the control bar', () => {
     agentCall({ roomId: room.roomId });
     calls.state = { ...calls.state!, copilotStatus: 'selecting' };
     const { rerender } = renderPanel();
-    const instruction = 'Choose what to share directly on this Mac with its mouse or trackpad.';
+    const instruction = 'When prompted, choose what to share with this Mac’s mouse or trackpad.';
     expect(screen.getByText(instruction)).toBeTruthy();
     expect(screen.queryByText('Connecting screen share…')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel sharing request' }));

@@ -908,7 +908,7 @@
         "resize": "Cambiar el tamaño del panel de la llamada",
         "screenOf": "Pantalla de {{name}}",
         "fullScreen": "Pantalla completa",
-        "shareSelecting": "Elige qué compartir directamente en este Mac con su ratón o trackpad.",
+        "shareSelecting": "Cuando se te pida, elige qué compartir con el ratón o el trackpad de este Mac.",
         "shareCancel": "Cancelar solicitud para compartir",
         "shareAgentError": "Se dejó de compartir la pantalla. No se pudo verificar la conexión cifrada para compartir la pantalla con el agente. Espera a que se una y vuelve a intentarlo.",
         "shareWithAgent": "Compartir con {{agent}}",

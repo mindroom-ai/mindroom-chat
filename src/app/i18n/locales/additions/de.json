@@ -891,7 +891,7 @@
         "resize": "Größe der Anrufansicht ändern",
         "screenOf": "Bildschirm von {{name}}",
         "fullScreen": "Vollbild",
-        "shareSelecting": "Wähle direkt an diesem Mac mit der Maus oder dem Trackpad aus, was du teilen möchtest.",
+        "shareSelecting": "Wähle bei Aufforderung mit der Maus oder dem Trackpad dieses Macs aus, was du teilen möchtest.",
         "shareCancel": "Freigabeanfrage abbrechen",
         "shareAgentError": "Bildschirmfreigabe beendet. Die verschlüsselte Bildschirmverbindung zum Agenten konnte nicht bestätigt werden. Warte, bis der Agent beitritt, und versuche es erneut.",
         "shareWithAgent": "Mit {{agent}} teilen",
