@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { NavigateOptions } from 'react-router-dom';
+import { createMemoryRouter, type NavigateOptions } from 'react-router-dom';
 import {
+  getLocationRoomThreadExitTarget,
   getRoomThreadExitTargetFromHistoryState,
   ROOM_THREAD_EXIT_TARGET_STATE_KEY,
   withRoomThreadExitTargetState,
@@ -193,6 +194,47 @@ describe('navigateToRoomThread', () => {
       opts
     );
     expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Compact room origin in the route state of a pinned reply jump', async () => {
+    const roomId = '!room:example.org';
+    const threadId = '$a';
+    const pathname = `/home/${roomId}/`;
+    const search = '?threadId=%24a';
+    const target = { roomId, threadId, exitPath: pathname, sessionId: 'a', useHistoryBack: true };
+    const router = createMemoryRouter([{ path: '*' }], {
+      initialEntries: [
+        pathname,
+        { pathname, search, state: withRoomThreadExitTargetState(null, target) },
+      ],
+    });
+    const { location } = router.state;
+    const replyPath = `/home/${roomId}/%24reply${search}`;
+    let navigation: Promise<void> | undefined;
+    navigateToRoomThread({
+      roomId,
+      threadId,
+      eventId: '$reply',
+      location,
+      overviewRoute: {
+        location,
+        mx: {} as MatrixClient,
+        roomToParents: new Map(),
+        directRooms: new Set(),
+      },
+      navigateRoomThreadDirect: (_roomId, _threadId, _eventId, opts) => {
+        navigation = router.navigate(replyPath, opts);
+      },
+      getHistoryState: () => null,
+      getSessionId: () => 'a',
+      isNativeIOSDevice: () => false,
+      schedule: () => undefined,
+    });
+    await navigation;
+
+    expect(router.state.historyAction).toBe('PUSH');
+    expect(router.state.location.pathname + router.state.location.search).toBe(replyPath);
+    expect(getLocationRoomThreadExitTarget(router.state.location)).toEqual(target);
   });
 
   it('caches a same-overview replacement only for the entry that committed it', () => {
