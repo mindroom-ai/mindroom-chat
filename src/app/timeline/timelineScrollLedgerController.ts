@@ -159,7 +159,7 @@ export type TimelineScrollLedgerController = {
   /** Bounds to keep during room window pagination, including any retained editor row. */
   getPinnedSelectionRange: () => ItemRange | undefined;
   registerLiveEndPin: (follow: DirectLiveEndPinFollow) => () => void;
-  recordReaderChoice: (target: EventTarget | null, viaTab?: boolean) => boolean;
+  recordReaderChoice: (target: EventTarget | null, viaFocus?: boolean) => boolean;
   /** Whether selection, focus, editing or a disclosure owns the thread position. */
   hasThreadReaderChoice: () => boolean;
   heldEndSpacerRef: RefObject<HTMLDivElement | null>;
@@ -219,7 +219,7 @@ export const useTimelineScrollLedgerController = ({
   const [, setCommitTick] = useState(0);
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
   const readerChoice = useRef<{ key: VirtualItemKey; visit: string; focus?: Element }>(undefined);
-  const recordReaderChoice = (target: EventTarget | null, viaTab = false) => {
+  const recordReaderChoice = (target: EventTarget | null, viaFocus = false) => {
     if (threadOpeningVisit !== undefined && target && target instanceof Element) {
       const tile = target.closest('[data-index]');
       const v = virtualizerRef.current;
@@ -229,13 +229,13 @@ export const useTimelineScrollLedgerController = ({
           readerChoice.current = {
             key: row.key,
             visit: threadOpeningVisit,
-            focus: viaTab ? target : undefined,
+            focus: viaFocus ? target : undefined,
           };
           return true;
         }
       }
     }
-    if (!viaTab || readerChoice.current?.focus) readerChoice.current = undefined;
+    if (!viaFocus || readerChoice.current?.focus) readerChoice.current = undefined;
     return false;
   };
   const readReaderChoiceKey = (element: HTMLElement | null) => {

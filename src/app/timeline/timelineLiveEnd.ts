@@ -18,6 +18,7 @@ import {
 } from './bottomFollowOwner';
 import { scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { isTextEditor } from '../lib/textEditor';
 import type { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
@@ -43,6 +44,9 @@ import {
 const AT_HELD_LIST_END_PX = 2;
 
 const VERTICAL_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+// Inspect the activated control, not an enclosing disclosure or a popup's aria-expanded state.
+const CLICK_CONTROL =
+  'summary, button, a[href], input, select, textarea, [role="button"], [role="link"], [role="menuitem"]';
 
 const distanceBelowView = (element: HTMLElement): number =>
   element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -641,6 +645,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       (liveReplies?.hasFrameSince(roomId, framesAtGesture, latestRef.current.matchesReply) ??
         false);
     const followsNow = () => bottomFollow.isFollowing(scrollElement, latestRef.current.latestAtTop);
+    const heldByContact = () =>
+      isThread && (bottomFollow.isContactHeld() || !canWriteScroll(latestRef.current.virtualizer));
     const hasLivePin = () =>
       resolveActivePin(scrollElement, latestRef.current.pendingListShrinkPx, true);
     let pinned = followsNow();
@@ -671,7 +677,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       cur.virtualizer?.cancelScroll();
       cur.onReaderGesture?.();
       // Cancel explicit ownership, but a gesture clamped at the edge need not emit a scroll.
-      resetGrowthFollow(isAtLatestEdge(scrollElement, cur.latestAtTop));
+      resetGrowthFollow(!keepReaderChoice && isAtLatestEdge(scrollElement, cur.latestAtTop));
     };
     // Run before the virtualizer's synchronous scroll render can replay a pin. Only an already
     // pinned reader can be clamped by the composer shrinking in the same pass as a live frame.
@@ -705,7 +711,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       else if (atEdge || pendingShrink) {
         markPinned(scrollElement);
       }
-      if (!grew) atObservedEdge = atEdge;
+      if (!grew && (top !== lastTop || !heldByContact())) atObservedEdge = atEdge;
       lastTop = top;
       lastViewportHeight = clientHeight;
     };
@@ -733,12 +739,27 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
               pinned = followsNow();
             } else if (
               grew &&
+              heldByContact() &&
+              atObservedEdge &&
+              scrollElement.scrollTop === lastTop
+            ) {
+              // Growth during a clamped contact did not move the reader. Keep edge eligibility,
+              // but consume the blocked frame: only fresh matching growth may follow at rest.
+              framesAtGesture = roomFrameCount();
+              return;
+            } else if (
+              grew &&
               atLiveEndRef.current &&
               !held &&
               (!isThread || threadWriteSafe(scrollElement))
             ) {
               const explicitPin = bottomFollow.isArmed() || hasLivePin();
-              const framed = (explicitPin || pinned || atObservedEdge) && hasNewFrame();
+              const stayedAtEdge =
+                atObservedEdge && (!isThread || scrollElement.scrollTop === lastTop);
+              const framed =
+                (explicitPin ||
+                  ((pinned || stayedAtEdge) && !latestRef.current.hasThreadReaderChoice?.())) &&
+                hasNewFrame();
               if (explicitPin || framed) {
                 scrollElement.scrollTo({
                   top: latestRef.current.latestAtTop ? 0 : listEnd(),
@@ -756,7 +777,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
             } else if (shrank || grew) {
               pinned = followsNow();
             }
-            atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
+            if (!isThread || grew || shrank || scrollElement.scrollTop !== lastTop)
+              atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
           }
         }
         if (probe && !held && (!isThread || threadWriteSafe(scrollElement))) {
@@ -835,7 +857,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         const target =
           typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
         const header = target?.closest(`[${THREAD_HEADER_ATTRIBUTE}]`);
-        const editable = isThread && target?.closest('input, textarea, [contenteditable="true"]');
+        const editable = isThread && isTextEditor(target);
         const threadIsOpening = isThread && isOpening();
         const press = event.type === 'pointerdown' || event.type === 'touchstart';
         const touch =
@@ -879,9 +901,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       doc?.addEventListener(
         'focusin',
         ({ target }) => {
-          const destination = tab && !tab.defaultPrevented ? target : null;
+          const destination = target instanceof Element ? target : null;
+          const readerFocus = (tab && !tab.defaultPrevented) || isTextEditor(destination);
           tab = undefined;
-          if (latestRef.current.recordReaderChoice?.(destination, true)) release(true);
+          if (latestRef.current.recordReaderChoice?.(readerFocus ? destination : null, true))
+            release(true);
         },
         capture
       );
@@ -892,12 +916,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
           const target = event.target;
           if (!(target instanceof Element) || !scrollElement.contains(target)) return;
           // The UA's default summary retargets to the details element, not its children.
-          const control = target.matches('details')
-            ? target
-            : target.closest('summary, button, a[href], input, select, textarea');
+          const control = target.matches('details') ? target : target.closest(CLICK_CONTROL);
           if (
             control?.matches(
-              'details:not(:has(> summary)), details > summary:first-of-type, button[data-message-disclosure-toggle]'
+              'details:not(:has(> summary)), details > summary:first-of-type, [data-message-disclosure-toggle]'
             ) &&
             latestRef.current.recordReaderChoice?.(control)
           )

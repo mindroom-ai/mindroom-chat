@@ -359,7 +359,12 @@ export const ImageContent = as<'div', ImageContentProps>(
         )}
         {!spoilerRevealed && src && !loadFailed && (
           <CenteredLayer>
-            <Chip variant="Secondary" radii="Pill" onClick={() => setSpoilerRevealed(true)}>
+            <Chip
+              variant="Secondary"
+              radii="Pill"
+              data-message-disclosure-toggle=""
+              onClick={() => setSpoilerRevealed(true)}
+            >
               <Text size="B300">{t('sharedUi.imageContent.spoiler')}</Text>
             </Chip>
           </CenteredLayer>
@@ -372,6 +377,7 @@ export const ImageContent = as<'div', ImageContentProps>(
               radii="300"
               size="300"
               aria-labelledby={showFilename ? `${filenameId}-view ${filenameId}` : undefined}
+              data-message-disclosure-toggle=""
               onClick={load}
             >
               <Text id={`${filenameId}-view`} size="B300">
@@ -394,6 +400,7 @@ export const ImageContent = as<'div', ImageContentProps>(
               radii="300"
               size="300"
               aria-labelledby={showFilename ? `${filenameId}-retry ${filenameId}` : undefined}
+              data-message-disclosure-toggle=""
               onClick={() => {
                 setFailed(false);
                 setLoaded(false);
