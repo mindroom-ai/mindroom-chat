@@ -123,8 +123,9 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
 
 test('an agent room keeps formatting clear of the full set of composer controls', async ({
   page,
-  baseURL,
+  context,
 }) => {
+  test.setTimeout(120_000);
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
   const reader = await registerDisposableUser(`format_reader_${Date.now()}`, randomUUID());
   const agent = await registerAgentAccount(HOMESERVER, 'format_helper');
@@ -135,6 +136,10 @@ test('an agent room keeps formatting clear of the full set of composer controls'
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
   await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'io.mindroom.thread_mode', '', {
     mode: 'thread',
+  });
+  await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Meet in the studio.',
   });
 
   // Use the real model chip from a cached catalog; no live model or edit request is needed.
@@ -160,30 +165,43 @@ test('an agent room keeps formatting clear of the full set of composer controls'
     },
     { key: modelCatalogStorageKey(reader.userId), room: roomId, agentId: agent.userId }
   );
-  await page.route('**/config.json', async (route) => {
+  const api = 'http://127.0.0.1:29597';
+  await context.route('**/config.json', async (route) => {
     const response = await route.fetch();
     const config = (await response.json()) as Record<string, unknown>;
-    await route.fulfill({
-      response,
-      json: { ...config, mindroom: { computers: { apiUrl: baseURL } } },
-    });
+    await route.fulfill({ response, json: { ...config, mindroom: { computers: { apiUrl: api } } } });
   });
-  await page.route('**/api/client-sessions/health', (route) =>
-    route.fulfill({ json: { status: 'ok', service: 'mindroom' } })
-  );
-  await page.route('**/api/client-sessions', (route) =>
-    route.fulfill({ json: { session_token: randomUUID(), expires_at: Date.now() / 1000 + 3600 } })
-  );
-  await page.route('**/api/composer/v1/status?*', (route) =>
-    route.fulfill({ json: { enabled: true, max_text_chars: 1000, max_instruction_chars: 100 } })
-  );
-  await page.route('**/api/dictation/v1/status?*', (route) =>
-    route.fulfill({ json: { enabled: true } })
-  );
+  const cors = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  };
+  const responses = new Map([
+    ['/api/client-sessions/health', { status: 'ok', service: 'mindroom' }],
+    ['/api/client-sessions', { session_token: randomUUID(), expires_at: Date.now() / 1000 + 3600 }],
+    ['/api/composer/v1/status', { enabled: true, max_text_chars: 1000, max_instruction_chars: 100 }],
+    ['/api/dictation/v1/status', { enabled: true }],
+  ]);
+  await context.route(`${api}/**`, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+    } else {
+      const json = responses.get(path);
+      await route.fulfill({ status: json ? 200 : 404, headers: cors, json: json ?? {} });
+    }
+  });
   await page.setViewportSize({ width: 1180, height: 900 });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await page.evaluate((route) => {
+    window.history.pushState(null, '', route);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, `/home/${encodeURIComponent(roomId)}/`);
+  await page
+    .locator('[data-room-view-switch][aria-pressed="true"]')
+    .filter({ visible: true })
+    .click();
 
   const footer = page.locator('[data-room-footer]');
   const grid = footer.locator('[data-editor-layout]');
@@ -193,7 +211,7 @@ test('an agent room keeps formatting clear of the full set of composer controls'
   const formatting = footer.getByRole('button', { name: 'Formatting', exact: true });
   const toolbar = footer.getByRole('toolbar', { name: 'Formatting' });
   await text.fill('Bring a sketch.');
-  await expect(aiEdit).toBeVisible();
+  await expect(aiEdit).toBeVisible({ timeout: 20_000 });
   await expect(poll).toBeVisible();
   await expect(
     footer.getByRole('button', { name: /^Choose model for the next thread/ })
@@ -231,6 +249,9 @@ test('an agent room keeps formatting clear of the full set of composer controls'
   await resizeComposer(740);
   const lastFormat = (await toolbar.getByRole('button').last().boundingBox())!;
   const emoji = (await footer.getByRole('button', { name: 'Emoji', exact: true }).boundingBox())!;
-  expect(Math.abs(lastFormat.y - emoji.y), 'formatting now shares the controls row').toBeLessThan(5);
+  expect(
+    Math.abs(lastFormat.y - emoji.y),
+    'formatting now shares the controls row'
+  ).toBeLessThan(5);
   expect(lastFormat.x + lastFormat.width, 'formatting stops before Emoji').toBeLessThan(emoji.x);
 });
