@@ -15,6 +15,7 @@ import {
 } from '../event-store/threads/threadSummaryState';
 import ar from '../i18n/locales/ar.json';
 import de from '../i18n/locales/de.json';
+import arAdditions from '../i18n/locales/additions/ar.json';
 import deAdditions from '../i18n/locales/additions/de.json';
 import { mergeLocaleTrees } from '../i18n/englishResources';
 import { putSession, removeSession } from '../matrix/session/sessions';
@@ -141,29 +142,48 @@ const makeSpace = (id: string, name: string, alias?: string) => {
 };
 
 it.each([
-  ['threads Product Design', getSpaceThreadsPath],
-  ['Product Design threads', getSpaceThreadsPath],
-  ['All threads in Product Design', getSpaceThreadsPath],
-  ['overview Product Design', getSpaceLobbyPath],
-])('opens the exact named space for "%s" ahead of the longer current name', (searchText, path) => {
-  const current = makeSpace('a-ops', 'Product Design Ops');
-  const exact = makeSpace('z-design', 'Product Design');
-  const roomIds = [current.roomId, exact.roomId];
-  const store = createStore();
-  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
-  try {
-    const source = renderSource(i18next, undefined, {
-      store,
-      initialPath: getSpaceLobbyPath(current.roomId),
-    });
-    const [first] = getCommandPaletteLocalSections({ source, tab: 'all', searchText });
-    act(() => first?.items[0]?.onSelect?.());
-    expect(source.getPath()).toBe(path(exact.roomId));
-  } finally {
-    cleanup();
-    roomIds.forEach((roomId) => client.store.removeRoom(roomId));
+  ['en', 'threads Product Design', getSpaceThreadsPath],
+  ['en', 'Product Design threads', getSpaceThreadsPath],
+  ['en', 'All threads in Product Design', getSpaceThreadsPath],
+  ['en', 'overview Product Design', getSpaceLobbyPath],
+  ['ar', 'كل سلاسل الرسائل في Product Design', getSpaceThreadsPath],
+  ['ar', 'نظرة عامة على Product Design', getSpaceLobbyPath],
+] as const)(
+  'opens the exact named space in %s for "%s" ahead of the longer current name',
+  async (language, searchText, path) => {
+    const i18n = language === 'ar' ? createInstance() : i18next;
+    if (language === 'ar') {
+      await i18n.init({
+        lng: 'ar',
+        resources: { ar: { translation: mergeLocaleTrees(ar, arAdditions) } },
+      });
+    }
+    const current = makeSpace('a-ops', 'Product Design Ops');
+    const exact = makeSpace('z-design', 'Product Design');
+    const roomIds = [current.roomId, exact.roomId];
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
+    try {
+      const source = renderSource(i18n, undefined, {
+        store,
+        initialPath: getSpaceLobbyPath(current.roomId),
+      });
+      const firstMatch = (text: string) =>
+        getCommandPaletteLocalSections({ source, tab: 'all', searchText: text })[0]?.items[0];
+      const item = firstMatch(searchText);
+      act(() => item?.onSelect?.());
+      expect(source.getPath()).toBe(path(exact.roomId));
+      if (language === 'ar') {
+        const title = searchText.replace('Product Design', '\u2068Product Design\u2069');
+        expect(item).toMatchObject({ kind: 'action', title });
+        expect(firstMatch(title)).toBe(item);
+      }
+    } finally {
+      cleanup();
+      roomIds.forEach((roomId) => client.store.removeRoom(roomId));
+    }
   }
-});
+);
 
 it('finds named space list and overview shortcuts without replacing ordinary space results', () => {
   const alias = '#cedar-lab:example.org';

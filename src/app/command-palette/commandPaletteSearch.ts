@@ -104,16 +104,19 @@ export const commandPaletteSearchConfig = {
       // Keep them below an exact ordinary name (in particular the global All threads action).
       {
         key: 'spaceCommand',
-        get: ({ spaceName, title, keywords }) =>
-          spaceName
-            ? [
-                title,
-                ...(keywords ?? []).flatMap((keyword) => [
-                  `${keyword} ${spaceName}`,
-                  `${spaceName} ${keyword}`,
-                ]),
-              ]
-            : undefined,
+        get: ({ spaceName, title, keywords }) => {
+          if (!spaceName) return undefined;
+          // Translations can isolate the name. Match both the typed and the copied label.
+          const visibleTitle = title.replace(/[\u2066-\u2069]/g, '');
+          return [
+            title,
+            ...(visibleTitle === title ? [] : [visibleTitle]),
+            ...(keywords ?? []).flatMap((keyword) => [
+              `${keyword} ${spaceName}`,
+              `${spaceName} ${keyword}`,
+            ]),
+          ];
+        },
         weight: 0.95,
         shortest: Number.POSITIVE_INFINITY,
       },
