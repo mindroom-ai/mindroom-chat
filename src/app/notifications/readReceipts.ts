@@ -521,8 +521,12 @@ const fetchLatestRoomEvent = async (
     let from: string | null = null;
     const visited = new Set<string>();
     while (!deadline.signal.aborted) {
-      const request: ReturnType<MatrixClient['createMessagesRequest']> =
-        mx.createMessagesRequest(roomId, from, from ? 30 : 1, Direction.Backward);
+      const request: ReturnType<MatrixClient['createMessagesRequest']> = mx.createMessagesRequest(
+        roomId,
+        from,
+        from ? 30 : 1,
+        Direction.Backward
+      );
       // eslint-disable-next-line no-await-in-loop
       const { chunk, end } = await untilAborted(request, deadline.signal);
       for (const event of chunk ?? []) {
