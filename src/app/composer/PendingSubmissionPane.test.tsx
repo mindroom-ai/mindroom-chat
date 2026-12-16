@@ -103,7 +103,11 @@ describe('PendingSubmissionPane', () => {
     });
     const browserPreview = tree.root.findByType('img');
     expect(browserPreview.props).toMatchObject({ alt: '', src: expect.stringMatching(/^blob:/) });
-    expect(tree.root.findByType('p').props.children).toBe(bytesToSize(originalFile.size));
+    expect(
+      tree.root
+        .findAllByType('span')
+        .some((span) => span.children.includes(bytesToSize(originalFile.size)))
+    ).toBe(true);
     const hasCheck = () =>
       tree.root.findAllByType(Icon).some((icon) => icon.props.src === Icons.Check);
     expect(hasCheck()).toBe(false);

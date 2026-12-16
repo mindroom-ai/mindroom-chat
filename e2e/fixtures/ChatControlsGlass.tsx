@@ -11,8 +11,12 @@ import {
   UploadCardError,
   UploadCardProgress,
 } from '../../src/app/composer/upload/UploadCard';
+import { UploadBoard, UploadBoardContent } from '../../src/app/composer/upload/UploadBoard';
 import { PasteAttachmentContent } from '../../src/app/messages/content/PasteAttachmentContent';
 import { MsgType } from 'matrix-js-sdk';
+
+const workbookMimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const archiveName = 'ridge-survey-observations-and-photos-from-the-north-trail.json.zip';
 
 export function ChatControlsGlass() {
   const [paused, setPaused] = useState(false);
@@ -105,9 +109,9 @@ export function ChatControlsGlass() {
               outlined
               content={{
                 msgtype: MsgType.File,
-                body: 'release-notes.txt',
-                url: 'mxc://example.org/notes',
-                info: { mimetype: 'text/plain', size: 2400 },
+                body: 'a.xlsx',
+                url: 'mxc://example.org/workbook',
+                info: { mimetype: workbookMimeType, size: 2400 },
               }}
               renderFileContent={(_file, renderRow) =>
                 renderRow(
@@ -140,21 +144,24 @@ export function ChatControlsGlass() {
             />
           </div>
           <div data-testid="upload">
-            <UploadCard
-              outlined
-              before={<Icon src={Icons.File} />}
-              bottom={<UploadCardProgress sentBytes={640} totalBytes={1000} />}
-            >
-              <Text size="T300">Uploading notes.txt</Text>
-            </UploadCard>
-          </div>
-          <div data-testid="upload-error">
-            <UploadCard
-              outlined
-              bottom={<UploadCardError>Upload interrupted. Retry.</UploadCardError>}
-            >
-              <Text size="T300">draft.txt</Text>
-            </UploadCard>
+            <UploadBoard header={null}>
+              <UploadBoardContent>
+                <UploadCard name={archiveName} mimeType="application/zip">
+                  <UploadCardProgress value={640} total={1000} label={archiveName}>
+                    1.0 KB
+                  </UploadCardProgress>
+                </UploadCard>
+                <UploadCard
+                  name="a.xlsx"
+                  mimeType={workbookMimeType}
+                  bottom={<UploadCardError>Upload interrupted. Retry.</UploadCardError>}
+                >
+                  <Text as="span" size="T200" priority="300">
+                    42 KB
+                  </Text>
+                </UploadCard>
+              </UploadBoardContent>
+            </UploadBoard>
           </div>
         </section>
       </div>
