@@ -379,18 +379,15 @@ function AgentReplyBody({
     !foldCompactions || question
       ? undefined
       : (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY]);
-  const fold = useMemo(
-    () =>
-      shouldFold && displayDom && !plan?.bodyEmpty
-        ? splitFinishedWorkDom(
-            displayDom,
-            htmlReactParserOptions,
-            readReplyCompactions(compactionsForFold).filter(({ status }) => status === 'success')
-              .length > 1
-          )
-        : undefined,
-    [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]
-  );
+  const fold = useMemo(() => {
+    if (!shouldFold || !displayDom || plan?.bodyEmpty) return undefined;
+    const compactions = readReplyCompactions(compactionsForFold);
+    return splitFinishedWorkDom(
+      displayDom,
+      htmlReactParserOptions,
+      compactions.length > 1 && compactions.every(({ status }) => status === 'success')
+    );
+  }, [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]);
 
   const plainStripped =
     canonicalDom === undefined && runErrorEnabled && runError && plainBody !== undefined

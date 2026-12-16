@@ -827,16 +827,20 @@ describe('compaction seams in finished and live replies', () => {
     expect(textOf(renderer!.root).split(ANSWER)).toHaveLength(2);
   });
 
-  it('keeps a single success and a failed seam visible above the answer', () => {
+  it.each([
+    ['failed', 'failed'],
+    ['timeout', 'timeout'],
+    ['running', 'interrupted'],
+  ])('keeps repeated seams visible with a %s compaction', (status, state) => {
     render(
       reply(
-        paragraphs(markerLine('t1', 1), ANSWER),
-        [entry('c1', 0), entry('c2', 1, { status: 'failed' })],
+        paragraphs(markerLines(1, 2), ANSWER),
+        [entry('c1', 0), entry('c2', 1), entry('c3', 2, { status, after_tokens: undefined })],
         completed
       )
     );
-    expect(sequence()).toEqual(['seam', 'tools:t1', 'seam', ANSWER]);
-    expect(seamStates()).toEqual(['success', 'failed']);
+    expect(sequence()).toEqual(['seam', 'tools:t1', 'seam', 'tools:t2', 'seam', ANSWER]);
+    expect(seamStates()).toEqual(['success', 'success', state]);
   });
 
   it.each([
