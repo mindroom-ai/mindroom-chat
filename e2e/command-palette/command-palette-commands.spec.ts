@@ -79,8 +79,7 @@ test('a theme from the Theme page, with an unclipped page chip @webkit', async (
   await expect(palette(page)).toHaveCount(0);
 
   await page.reload();
-  await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
-  await expect(frame(page)).toHaveClass(/\bdracula-theme\b/);
+  await expect(frame(page)).toHaveClass(/\bdracula-theme\b/, { timeout: 60_000 });
   await expect(page.locator('body')).not.toHaveClass(/\bdracula-theme\b/);
 });
 

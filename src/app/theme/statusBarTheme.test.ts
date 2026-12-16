@@ -34,11 +34,13 @@ describe('syncNativeStatusBarTheme', () => {
   });
 
   it.each([
-    ['light', Style.Light, '#FFFFFF'],
-    ['dark', Style.Dark, '#042018'],
+    ['light', '#FFFFFF', Style.Light],
+    ['dark', '#042018', Style.Dark],
+    ['dark', '#FFFFFF', Style.Light],
+    ['light', '#000000', Style.Dark],
   ] as const)(
-    'uses %s theme status icons on iOS without changing native webview geometry',
-    (scheme, style, color) => {
+    'uses contrasting icons for %s with %s on iOS without changing webview geometry',
+    (scheme, color, style) => {
       vi.mocked(isNativeIOS).mockReturnValue(true);
 
       syncNativeStatusBarTheme(scheme, color);
@@ -51,11 +53,14 @@ describe('syncNativeStatusBarTheme', () => {
   );
 
   it.each([
-    ['light', SystemBarsStyle.Light, Style.Light, '#FFFFFF'],
-    ['dark', SystemBarsStyle.Dark, Style.Dark, '#042018'],
+    ['light', '#FFFFFF', SystemBarsStyle.Light, Style.Light],
+    ['dark', '#042018', SystemBarsStyle.Dark, Style.Dark],
+    ['dark', '#FFFFFF', SystemBarsStyle.Light, Style.Light],
+    ['light', '#000000', SystemBarsStyle.Dark, Style.Dark],
+    ['dark', '#767676', SystemBarsStyle.Light, Style.Light],
   ] as const)(
-    'syncs SystemBars and StatusBar %s theme on Android',
-    (scheme, systemBarsStyle, statusBarStyle, color) => {
+    'syncs SystemBars and StatusBar for %s with %s on Android',
+    (scheme, color, systemBarsStyle, statusBarStyle) => {
       vi.mocked(isNativeAndroid).mockReturnValue(true);
 
       syncNativeStatusBarTheme(scheme, color);

@@ -129,6 +129,25 @@ it('toggles the workspace through the quick action when the deployment uses full
   });
 });
 
+it('toggles neutral reading, not its opposite-kind workspace or deployment defaults', () => {
+  const { store, actions } = renderSource();
+  act(() =>
+    store.set(
+      deploymentThemesAtom,
+      resolveDeploymentThemes({ defaultTheme: 'green', defaultConversationAppearance: 'light' })
+    )
+  );
+  act(() => actions.find(({ id }) => id === 'toggle-theme')?.onSelect?.());
+  const saved = store.get(settingsAtom);
+  localStorage.removeItem('settings');
+  expect(saved).toMatchObject({
+    themeId: undefined,
+    useSystemTheme: true,
+    applyThemeToConversations: undefined,
+    conversationAppearance: 'dark',
+  });
+});
+
 it('matches and marks the localized thread title in the palette', async () => {
   const i18n = createInstance();
   await i18n.init({ lng: 'de', resources: { de: { translation: de } } });
