@@ -85,7 +85,7 @@ const ROW_END_GAP_PX = 4;
 
 /**
  * The lowest point of what floats over the top of a scroller where a toolbar spanning `left` to
- * `right` would sit, including the sticky header and any top controls (`[+all]`). In the reading
+ * `right` would sit, including the sticky header and any top controls. In the reading
  * layout, the pill can use the transparent gap that the banner reserves in scroll padding.
  */
 const coveredUntilY = (
@@ -270,7 +270,7 @@ export const useReadingToolbarFit = (
  * Where the hover toolbar sits relative to the top of its row, in pixels, or `undefined` in its
  * usual place. Modern headered rows dock above the body at the end of the sender line; follow-ups
  * straddle their top-end edge. The toolbar travels to clear the floating room header, sticky
- * thread banner, `[+all]`, fold buttons, a preceding inline canvas, content actions, and wide
+ * thread banner, fold buttons, a preceding inline canvas, content actions, and wide
  * sender lines. In the phone reading layout it clears the message body without moving it.
  * Measured on scroll/resize while shown.
  */

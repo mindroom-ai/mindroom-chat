@@ -2176,8 +2176,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> 移除了主题"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "展开所有长消息",
-        "collapseAllLong": "折叠所有长消息",
         "showFullMessage": "显示完整消息"
       },
       "compactRoomEmptyState": {

@@ -65,8 +65,8 @@ afterEach(() => {
 });
 
 /**
- * A scroller whose visible rows start at y=100 (its scroll padding), with an `[+all]`-like
- * control from y=110 to 130 at the right, and a row at `rowTop` whose toolbar normally sits 30 px
+ * A scroller whose visible rows start at y=100 (its scroll padding), with an unread
+ * action from y=110 to 130 at the right, and a row at `rowTop` whose toolbar normally sits 30 px
  * above it at the right edge. With `senderRight`, the row has a sender line from 4 to 26 px into it,
  * from x=60 to `senderRight`. With `codeActionsAt`, the row holds a code block whose buttons
  * span 24 px from that far into it, from x=900 to 980; `actionsAttribute` marks them as another
@@ -138,7 +138,7 @@ const renderRow = (
     );
     return (
       <div data-testid="scroller" style={{ overflowY: 'auto', scrollPaddingTop: '100px' }}>
-        <div {...{ [TIMELINE_OVERLAY_ATTRIBUTE]: '' }} data-testid="overlay" />
+        <div {...{ [TIMELINE_OVERLAY_ATTRIBUTE]: 'unread' }} data-testid="overlay" />
         {!cardBelow && canvas}
         {readingAside ? (
           <div data-timeline-rows="">
@@ -249,12 +249,12 @@ describe('useToolbarClearance', () => {
     }
   );
 
-  it('moves the toolbar of the row right under the [+all] toggle below the toggle', () => {
-    // The toggle ends at 130, plus an 8 px gap; the row starts at 140.
+  it('moves the toolbar of the row right under an unread pill below the pill', () => {
+    // The pill ends at 130, plus an 8 px gap; the row starts at 140.
     expect(renderRow(140)).toBe(-2);
   });
 
-  it('moves the toolbar of the row under the [+all] toggle below its sender line too', () => {
+  it('moves the toolbar of the row under an unread pill below its sender line too', () => {
     // The sender line ends at 166, plus an 8 px gap; the row starts at 140.
     expect(renderRow(140, 900, 1000)).toBe(34);
     // A sender line that ends before the toolbar's span starts, as in Compact, is no reason.
@@ -263,7 +263,7 @@ describe('useToolbarClearance', () => {
 
   it('does not request body padding when moving a reading toolbar', () => {
     const onClearance = vi.fn();
-    // Below the toggle and sender, a pill at 34 would overlap the body starting at 30.
+    // Below the pill and sender, a pill at 34 would overlap the body starting at 30.
     renderRow(140, 900, 1000, undefined, undefined, { readingBodyTop: 30, onClearance });
     // The pill moves to the row end without requesting any inset for the body.
     expect(onClearance).toHaveBeenLastCalledWith({ offset: 80, placement: undefined });
@@ -271,19 +271,19 @@ describe('useToolbarClearance', () => {
 
   it('stays over the sender line where the buttons of a code block are further down', () => {
     // Below the sender line (34) it would cover the code block's buttons at 46 to 70, so it stays
-    // below the toggle, over the sender line.
+    // below the pill, over the sender line.
     expect(renderRow(140, 900, 1000, 46)).toBe(-2);
     // Buttons right under the sender line, with no room below them in the 80 px row, do not push
-    // it up under the toggle either.
+    // it up under the pill either.
     expect(renderRow(140, 900, 1000, 30)).toBe(-2);
     // Buttons further down leave it below the sender line.
     expect(renderRow(140, 900, 1000, 80)).toBe(34);
   });
 
   it('moves below the buttons of a code block at the top of a row without a sender line', () => {
-    // Below the toggle (-2) it would cover the buttons at 4 to 28; it goes 8 px below them.
+    // Below the pill (-2) it would cover the buttons at 4 to 28; it goes 8 px below them.
     expect(renderRow(140, 900, undefined, 4)).toBe(36);
-    // Buttons it is clear of leave it below the toggle.
+    // Buttons it is clear of leave it below the pill.
     expect(renderRow(140, 900, undefined, 48)).toBe(-2);
     // When the resting toolbar edge overlaps code block buttons at the top of the row, it moves
     // below them instead of covering them, and stays in place when clear.

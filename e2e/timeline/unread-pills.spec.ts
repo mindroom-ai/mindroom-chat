@@ -19,20 +19,10 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// A room with unread messages, scrolled to the top of the rows it opened with while its older
-// history is still loading: the floating Jump to Unread and Mark as Read pills sit under the room
-// header, and "[+all]" (Expand all long messages) sits in the first line of the timeline, at the
-// same height. Neither may cover the other: on a phone, where the centered pills reach past the
-// line's end, "[+all]" moves to the line's start edge while they show (the pills keep clear of
-// it) and returns when they go. Nothing above the rows changes height when the pills come or go,
-// so no row moves. Checked on a phone (390 by 844, touch) and on desktop windows 1280 and 1440
-// wide, where "[+all]" keeps its place, in light and dark, in English and Arabic (right to left),
-// in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit.
-// Set UNREAD_PILLS_SHOTS=<directory> to save each screen. On a phone the pills also fit the screen
-// in every language the app offers, each label whole and inside its pill.
-const PASSWORD = 'unread-pills-expand-all-spec-password';
+// The centered unread actions stay on screen and leave rows in place when dismissed, including
+// in RTL and while older history is held. On a phone, the pills also fit every app language.
+const PASSWORD = 'unread-pills-spec-password';
 const RUN = Date.now().toString(36);
-const SHOTS = process.env.UNREAD_PILLS_SHOTS;
 const READ = 30;
 const UNREAD = 30;
 /** Read messages that start a thread of `REPLIES` replies. */
@@ -185,59 +175,8 @@ const scrollToTop = async (page: Page) => {
 
 type Box = { left: number; right: number; top: number; bottom: number };
 
-/** The boxes of "[+all]", its line, the pills (grown to their 44 px touch height), the area. */
-const measure = (page: Page, labels: Labels) =>
-  page.evaluate(({ jump, mark }) => {
-    const box = (rect: DOMRect) => ({
-      left: rect.left,
-      right: rect.right,
-      top: rect.top,
-      bottom: rect.bottom,
-    });
-    const toggle = document.querySelector<HTMLElement>('[data-timeline-overlay=""] > button');
-    let scroller = toggle?.parentElement ?? null;
-    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
-      scroller = scroller.parentElement;
-    }
-    const line = toggle?.parentElement?.parentElement;
-    const inner = document.querySelector<HTMLElement>('[data-testid="room-virtual-inner"]');
-    const pills = [...document.querySelectorAll<HTMLElement>('button')]
-      .filter((button) => [jump, mark].includes(button.textContent?.trim() ?? ''))
-      .map((button) => {
-        const rect = button.getBoundingClientRect();
-        // The pill's touch layer reaches out until its area is 44 px tall.
-        const grow = Math.max(0, (44 - rect.height) / 2);
-        return { ...box(rect), top: rect.top - grow, bottom: rect.bottom + grow };
-      });
-    if (!toggle || !scroller || !line || !inner) throw new Error('Timeline parts missing');
-    const lineBox = box(line.getBoundingClientRect());
-    return {
-      dir: document.documentElement.dir,
-      toggle: box(toggle.getBoundingClientRect()),
-      name: toggle.getAttribute('aria-label') ?? '',
-      line: lineBox,
-      area: box(scroller.getBoundingClientRect()),
-      pills,
-      // The rows follow the line: a line that changes height moves every row.
-      rowsGap:
-        (
-          inner.querySelector<HTMLElement>('[data-room-row-index="0"]')?.parentElement ?? inner
-        ).getBoundingClientRect().top - lineBox.bottom,
-      lineHeight: lineBox.bottom - lineBox.top,
-    };
-  }, labels);
-
-type Measured = Awaited<ReturnType<typeof measure>>;
-
 const intersects = (a: Box, b: Box) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-
-/** Which half of the line "[+all]" is in: its start (left, or right in right to left) or end. */
-const toggleSide = (m: Measured) => {
-  const middle = (m.line.left + m.line.right) / 2;
-  const center = (m.toggle.left + m.toggle.right) / 2;
-  return center < middle === (m.dir !== 'rtl') ? 'start' : 'end';
-};
 
 const fmt = (b: Box) =>
   `${b.left.toFixed(0)}..${b.right.toFixed(0)} x ${b.top.toFixed(0)}..${b.bottom.toFixed(0)}`;
@@ -264,68 +203,32 @@ const rowPlaces = (page: Page) =>
 
 const report: string[] = [];
 
-/** The room at its start, pills shown: nothing intersects, in each color scheme. */
-const checkStart = async (page: Page, where: string, labels: Labels, phone: boolean) => {
+/** The pills are centered in the room, in each color scheme. */
+const checkStart = async (page: Page, where: string, labels: Labels) => {
   for (const scheme of ['light', 'dark'] as const) {
     // eslint-disable-next-line no-await-in-loop
     await page.emulateMedia({ colorScheme: scheme });
     // eslint-disable-next-line no-await-in-loop
-    await page.waitForTimeout(200);
-    // eslint-disable-next-line no-await-in-loop
-    const m = await measure(page, labels);
+    const { area, pills } = await measurePills(page, labels);
     const at = `${where}, ${scheme}`;
-    report.push(
-      `${at}: toggle ${fmt(m.toggle)} (${toggleSide(m)}), pills ${m.pills
-        .map(fmt)
-        .join(' / ')}, line ${m.lineHeight.toFixed(1)} px, area ${fmt(m.area)}`
-    );
-    expect(m.pills.length, `both pills show (${at})`).toBe(2);
-    expect(m.name.length, `"[+all]" keeps its name (${at})`).toBeGreaterThan(0);
-    m.pills.forEach((pill, index) => {
-      expect
-        .soft(
-          intersects(m.toggle, pill),
-          `"[+all]" ${fmt(m.toggle)} clear of pill ${index} ${fmt(pill)} (${at})`
-        )
-        .toBe(false);
-      expect
-        .soft(
-          pill.left >= m.area.left && pill.right <= m.area.right,
-          `pill ${index} ${fmt(pill)} on screen (${at})`
-        )
-        .toBe(true);
-    });
-    // Desktop keeps "[+all]" at the end of its line; a phone moves it to the start.
-    expect.soft(toggleSide(m), `"[+all]" side (${at})`).toBe(phone ? 'start' : 'end');
-    if (SHOTS) {
-      // eslint-disable-next-line no-await-in-loop
-      await page.screenshot({ path: `${SHOTS}/${where.replace(/, /g, '-')}-${scheme}.png` });
-    }
+    expect(pills, `both pills show (${at})`).toHaveLength(2);
+    const [first, second] = pills;
+    expect(intersects(first!.pill, second!.pill), `pills do not overlap (${at})`).toBe(false);
+    const left = Math.min(first!.pill.left, second!.pill.left);
+    const right = Math.max(first!.pill.right, second!.pill.right);
+    expect(Math.abs(left + right - area.left - area.right), `centered (${at})`).toBeLessThanOrEqual(2);
+    expect(left, `stays inside the room (${at})`).toBeGreaterThanOrEqual(area.left);
+    expect(right, `stays inside the room (${at})`).toBeLessThanOrEqual(area.right);
   }
 };
 
-/**
- * Mark as Read hides the pills: "[+all]" is back at its line's end, the line keeps its height,
- * and no row in view moves on screen. Coming back is the same change in reverse.
- */
+/** Mark as Read hides both actions without moving the rows. */
 const checkMarkAsRead = async (page: Page, where: string, labels: Labels) => {
   const before = await rowPlaces(page);
-  const shown = await measure(page, labels);
   await page.getByRole('button', { name: labels.mark, exact: true }).click();
-  await expect(page.getByRole('button', { name: labels.mark, exact: true })).toHaveCount(0, {
-    timeout: 20_000,
-  });
-  const hidden = await measure(page, labels);
+  await expect(page.getByRole('button', { name: labels.mark, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: labels.jump, exact: true })).toHaveCount(0);
   const after = await rowPlaces(page);
-  expect.soft(toggleSide(hidden), `"[+all]" back at the end (${where})`).toBe('end');
-  expect
-    .soft(hidden.toggle.top, `"[+all]" keeps its line (${where})`)
-    .toBeCloseTo(shown.toggle.top, 1);
-  expect
-    .soft(hidden.lineHeight, `the line keeps its height (${where})`)
-    .toBeCloseTo(shown.lineHeight, 1);
-  expect.soft(shown.rowsGap, `rows follow the line (${where})`).toBeCloseTo(0, 1);
-  expect.soft(hidden.rowsGap, `rows follow the line without pills (${where})`).toBeCloseTo(0, 1);
   const shared = Object.keys(before).filter((id) => id in after);
   expect(shared.length, `rows in view both times (${where})`).toBeGreaterThan(0);
   shared.forEach((id) => {
@@ -333,7 +236,6 @@ const checkMarkAsRead = async (page: Page, where: string, labels: Labels) => {
       .soft(Math.abs((after[id] ?? 0) - (before[id] ?? 0)), `row ${id} keeps its place (${where})`)
       .toBeLessThanOrEqual(0.5);
   });
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${where.replace(/, /g, '-')}-read.png` });
 };
 
 const run = async (browser: Browser, engine: string, baseURL: string | undefined) => {
@@ -420,7 +322,7 @@ const runDevices = async (
           timeout: 30_000,
         });
         // eslint-disable-next-line no-await-in-loop
-        await checkStart(page, where, labels, device === 'phone');
+        await checkStart(page, where, labels);
         // eslint-disable-next-line no-await-in-loop
         await checkMarkAsRead(page, where, labels);
         // eslint-disable-next-line no-await-in-loop
@@ -507,7 +409,7 @@ test('phone message actions yield to the floating unread pills', async ({ browse
   }
 });
 
-test('the unread pills and "[+all]" never cover each other (Chromium)', async ({
+test('the unread pills are centered and dismiss without shifting rows (Chromium)', async ({
   browser,
   baseURL,
 }) => {
@@ -515,7 +417,7 @@ test('the unread pills and "[+all]" never cover each other (Chromium)', async ({
   await run(browser, 'chromium', baseURL);
 });
 
-test('the unread pills and "[+all]" never cover each other (WebKit)', async ({ baseURL }) => {
+test('the unread pills are centered and dismiss without shifting rows (WebKit)', async ({ baseURL }) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
   test.setTimeout(480_000);
   const browser = await launchWebKit();
@@ -623,10 +525,6 @@ const checkEveryLanguage = async (
       const [first, second] = m.pills;
       if (first && second && intersects(first.pill, second.pill)) {
         problems.push(`${code}: the pills overlap`);
-      }
-      if (SHOTS && ['de', 'ru', 'bn'].includes(code)) {
-        // eslint-disable-next-line no-await-in-loop
-        await page.screenshot({ path: `${SHOTS}/${engine}-phone-${code}-pills.png` });
       }
     }
     expect(problems).toEqual([]);

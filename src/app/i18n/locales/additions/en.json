@@ -2230,8 +2230,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> removed the topic"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Expand all long messages",
-        "collapseAllLong": "Collapse all long messages",
         "showFullMessage": "Show full message"
       },
       "compactRoomEmptyState": {

@@ -2856,12 +2856,6 @@
         "jumpToMessage": "跳轉至訊息",
         "message": "訊息"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> 變更了房間名稱",
         "changedRoomTopic": "<sender>{{sender}}</sender> 變更了房間主題",

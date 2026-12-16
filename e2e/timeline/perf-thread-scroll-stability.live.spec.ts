@@ -16,7 +16,7 @@ import {
 import { startRideSampling, stopRideSampling } from '../helpers/rideRecorder';
 
 /**
- * Wheel probe through expanded history in a chronological, agentless room.
+ * Wheel probe through folded history in a chronological, agentless room.
  * Offset-vs-anchor residuals are diagnostic: offset and visual motion can
  * disagree without a user-visible jump.
  */
@@ -29,7 +29,7 @@ const MIN_RIDE_TRAVEL_PX = 5_000;
 const EDGE_ALIGNMENT_PX = 2;
 const MIN_OLDER_DEPTH = Math.min(40, MESSAGE_COUNT - 1); // Target twice the 20-event startup tail.
 
-test.describe('PERF: timeline scroll stability under expand-all', () => {
+test.describe('PERF: timeline scroll stability with folded long messages', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
   test.setTimeout(600_000);
 
@@ -78,7 +78,6 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     await page.goto(`/home/${encodeURIComponent(roomId)}`);
     const inner = page.getByTestId('room-virtual-inner');
     const message = (id: string) => inner.locator(`[data-message-id="${id}"]`);
-    const oldest = message(messageIds[0]!);
     const latest = message(messageIds.at(-1)!);
     const clippedPixels = (row: Locator, expanded: boolean) =>
       row
@@ -91,13 +90,25 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       await expect.poll(() => clippedPixels(row, true)).toBeLessThanOrEqual(1);
     };
     await expect(latest).toBeInViewport({ timeout: 30_000 });
+    await expect(
+      page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ })
+    ).toHaveCount(0);
     const showFull = latest.getByRole('button', { name: 'Show full message', exact: true });
     await expect(showFull).toBeVisible();
     await expect.poll(() => clippedPixels(latest, false)).toBeGreaterThan(1);
 
-    const readWheelTarget = (probe?: { ids: string[]; expanded?: boolean }) =>
+    await showFull.click();
+    await expectExpanded(latest);
+    await expect(inner.getByRole('button', { name: 'Show less', exact: true })).toHaveCount(1);
+    await expect(
+      inner.getByRole('button', { name: 'Show full message', exact: true }).first()
+    ).toBeVisible();
+    await latest.getByRole('button', { name: 'Show less', exact: true }).click();
+    await expect(showFull).toBeVisible();
+
+    const readWheelTarget = (ids?: string[]) =>
       inner.evaluate(
-        (list, witness) => {
+        (list, targetIds) => {
           let scroller = list.parentElement;
           while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY))
             scroller = scroller.parentElement;
@@ -111,54 +122,40 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
           const bottomGapPx = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
           const bottom = top + scroller.clientHeight;
           const row =
-            witness &&
+            targetIds &&
             Array.from(list.querySelectorAll('[data-message-id]')).find((item) => {
-              if (!witness.ids.includes(item.getAttribute('data-message-id') ?? '')) return false;
-              const content = witness.expanded
-                ? item.querySelector('[data-expanded="true"]')
-                : item;
-              if (!content?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+              if (!targetIds.includes(item.getAttribute('data-message-id') ?? '')) return false;
+              if (!item.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
                 return false;
-              const rect = content.getBoundingClientRect();
-              return (
-                Math.min(rect.bottom, bottom) - Math.max(rect.top, top) >= 1 &&
-                (!witness.expanded || content.scrollHeight - content.clientHeight <= 1)
-              );
+              const rect = item.getBoundingClientRect();
+              return Math.min(rect.bottom, bottom) - Math.max(rect.top, top) >= 1;
             });
           return { x, y, bottomGapPx, visibleId: row?.getAttribute('data-message-id') ?? null };
         },
-        probe,
+        ids,
         { timeout: 1_000 }
       );
     const wheelUp = async () => {
       await page.mouse.wheel(0, WHEEL_DELTA_PX);
       await page.waitForTimeout(35);
     };
-    // Expand All leads any loaded window. Only the seed root proves we reached the start.
-    const expandAll = inner.getByRole('button', { name: 'Expand all long messages', exact: true });
     const setupDeadline = Date.now() + 15_000;
-    let setup = await readWheelTarget({ ids: [rootId] });
+    let setup = await readWheelTarget([rootId]);
     await page.mouse.move(setup.x, setup.y);
     while (!setup.visibleId && Date.now() < setupDeadline) {
       // eslint-disable-next-line no-await-in-loop
       await wheelUp();
       // eslint-disable-next-line no-await-in-loop
-      setup = await readWheelTarget({ ids: [rootId] });
+      setup = await readWheelTarget([rootId]);
     }
     expect(setup.visibleId, 'Wheel preflight did not reach the seed root in 15 seconds').toBe(
       rootId
     );
-    await expandAll.click({ timeout: 5_000 });
-    await expect(
-      inner.getByRole('button', { name: 'Collapse all long messages', exact: true })
-    ).toBeVisible();
-    await expect(oldest).toBeInViewport();
-    await expectExpanded(oldest);
     const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
     await jump.click({ timeout: 5_000 });
     await expect(jump).toBeHidden();
     await expect(latest).toBeInViewport();
-    await expectExpanded(latest);
+    await expect(showFull).toBeVisible();
     // Jump to Latest hides near the end; the wheel stream starts at the actual end.
     await expect
       .poll(async () => Math.abs((await readWheelTarget()).bottomGapPx), {
@@ -176,7 +173,7 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       await wheelUp();
     }
     await page.waitForTimeout(2_000);
-    const settled = await readWheelTarget({ ids: messageIds, expanded: true });
+    const settled = await readWheelTarget(messageIds);
     const { frames } = await stopRideSampling(page);
     const report = {
       frames: frames.length,
@@ -189,7 +186,7 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       totalJumpPx: 0,
       signedVisualTravelPx: 0,
       movingComparisons: 0,
-      settledExpandedDepth: settled.visibleId
+      settledMessageDepth: settled.visibleId
         ? messageIds.length - 1 - messageIds.indexOf(settled.visibleId)
         : null,
     };
@@ -238,8 +235,8 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       expect(report.movingComparisons).toBeGreaterThanOrEqual(MIN_RIDE_TRAVEL_PX / -WHEEL_DELTA_PX);
     }
     expect(
-      report.settledExpandedDepth ?? -1,
-      'The real wheel ride settles on unclipped seeded content older than the startup tail'
+      report.settledMessageDepth ?? -1,
+      'The real wheel ride settles on seeded rows older than the startup tail'
     ).toBeGreaterThanOrEqual(MIN_OLDER_DEPTH);
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'perf-thread-scroll-stability');
   });

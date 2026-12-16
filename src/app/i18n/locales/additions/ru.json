@@ -2338,8 +2338,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> удалил(а) тему"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Развернуть все длинные сообщения",
-        "collapseAllLong": "Свернуть все длинные сообщения",
         "showFullMessage": "Показать сообщение полностью"
       },
       "compactRoomEmptyState": {

@@ -44,7 +44,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 type Device = 'desktop' | 'phone';
 /** Rows touch; this absorbs subpixel rounding only. */
 const MAX_ROW_GAP_PX = 2;
-/** Above the oldest loaded row, the reader may see the "[+all]" line and the loading sentinel. */
+/** The loading sentinel sits above the oldest loaded row. */
 const MAX_BLANK_ABOVE_ROWS_PX = 80;
 
 // Deterministic text of realistic lengths: a person's notes and an agent's formatted answers.

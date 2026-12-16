@@ -32,10 +32,8 @@ const hasDeployedFixtureEnv =
 const DEPLOYED_BASE_URL = process.env.E2E_DEPLOYED_BASE_URL ?? 'http://127.0.0.1:28090';
 const SETTINGS_EVENT_TYPE = 'io.mindroom.settings';
 const REPLY_COUNT = 180;
-const ANCHOR_DRIFT_BUDGET_PX = 2;
 const MIN_RIDE_TRAVEL_PX = 5_000;
 const EDGE_ALIGNMENT_PX = 2;
-const TOGGLE_HEADROOM_PX = 1_000;
 const WHEEL_STEPS = 45;
 const WHEEL_DELTA_PX = -700;
 
@@ -60,7 +58,6 @@ const seedLongMessages = async (homeserver: string, accessToken: string) => {
     // eslint-disable-next-line no-await-in-loop
     lastId = await sendRoomMessage(homeserver, accessToken, roomId, {
       msgtype: 'm.text',
-      // In the room, not a thread: only the room has the expand-all toggle.
       body: `Long live reply ${reply}\n${lines}`,
     });
   }
@@ -92,32 +89,6 @@ const readView = (inner: Locator, scroller: ElementHandle<HTMLElement>) =>
     scroller,
     { timeout: 5_000 }
   );
-
-// Same reader band and fully-visible preference as the app. Keep the raw top for the after read.
-const pickAnchor = (view: Awaited<ReturnType<typeof readView>>) =>
-  view.rows
-    .flatMap((row) => {
-      const visibleTop = Math.max(row.top, view.readerTop);
-      const visibleBottom = Math.min(row.bottom, view.readerBottom);
-      if (visibleTop >= visibleBottom) return [];
-      const fullyVisible = visibleTop === row.top && visibleBottom === row.bottom;
-      const distance = Math.abs((visibleTop + visibleBottom) / 2 - view.center.y);
-      return [{ ...row, visibleTop, fullyVisible, distance }];
-    })
-    .sort((a, b) => Number(b.fullyVisible) - Number(a.fullyVisible) || a.distance - b.distance)[0];
-
-const settleBulkLayout = (page: Page) =>
-  page.evaluate(async () => {
-    // Let restoration and the ensuing paint finish, rather than polling for a passing drift.
-    const restorationFrames = 30;
-    const paintFrames = 2;
-    for (let frame = 0; frame < restorationFrames + paintFrames; frame += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => resolve());
-      });
-    }
-  });
 
 const auditNativeWheel = (scroller: ElementHandle<HTMLElement>) =>
   scroller.evaluateHandle((scroll) => {
@@ -152,16 +123,14 @@ const expectLongMessage = async (row: Locator, expanded: boolean) => {
 
 test.use({ baseURL: DEPLOYED_BASE_URL });
 
-test.describe('live long-message expand-all and collapse-all', () => {
+test.describe('live long-message folding and scrolling', () => {
   test.skip(
     !hasDeployedFixtureEnv,
     'Deployed preview, Matrix homeserver, and live account credentials are required.'
   );
   test.setTimeout(600_000);
 
-  test('long messages fold by default, the toggles keep the anchor, and expanded scrolling stays stable', async ({
-    page,
-  }, testInfo) => {
+  test('long messages fold individually and scroll smoothly', async ({ page }, testInfo) => {
     const diagnostics = attachBrowserDiagnostics(page);
     const homeserver = getRequiredEnv('E2E_DEPLOYED_HOMESERVER');
     const username = getRequiredEnv('E2E_DEPLOYED_USERNAME');
@@ -184,11 +153,6 @@ test.describe('live long-message expand-all and collapse-all', () => {
     const message = (id: string) => inner.locator(`[data-message-id=${JSON.stringify(id)}]`);
     const latest = message(seeded.lastId);
     const intro = inner.locator('[data-room-intro]');
-    const expandAll = inner.getByRole('button', { name: 'Expand all long messages', exact: true });
-    const collapseAll = inner.getByRole('button', {
-      name: 'Collapse all long messages',
-      exact: true,
-    });
     const showMore = inner.getByRole('button', { name: 'Show full message', exact: true });
     const showLess = inner.getByRole('button', { name: 'Show less', exact: true });
 
@@ -198,17 +162,17 @@ test.describe('live long-message expand-all and collapse-all', () => {
     const foldedShowMoreCount = await showMore.count();
     expect(foldedShowMoreCount).toBeGreaterThan(1);
 
-    const screenshot = async (name: string) => {
-      const path = testInfo.outputPath(name);
-      await page.screenshot({ path });
-      await testInfo.attach(name, { path, contentType: 'image/png' });
-    };
     const attachResult = (name: string, result: unknown) =>
       testInfo.attach(name, {
         body: JSON.stringify(result, null, 2),
         contentType: 'application/json',
       });
-    await screenshot('folded-by-default.png');
+    await latest.getByRole('button', { name: 'Show full message', exact: true }).click();
+    await expectLongMessage(latest, true);
+    await expect(showLess).toHaveCount(1);
+    await expect(showMore.first()).toBeVisible();
+    await latest.getByRole('button', { name: 'Show less', exact: true }).click();
+    await expectLongMessage(latest, false);
 
     const scroller = await inner.evaluateHandle(findThreadScroller);
     const view = () => readView(inner, scroller);
@@ -220,7 +184,6 @@ test.describe('live long-message expand-all and collapse-all', () => {
     };
     const wheelToStart = async () => {
       await aimWheel();
-      // The leading control also mounts at the start of a partial history window.
       const deadline = Date.now() + 15_000;
       let last;
       /* eslint-disable no-await-in-loop */
@@ -241,87 +204,12 @@ test.describe('live long-message expand-all and collapse-all', () => {
       throw new Error(`Native wheel did not reach the room start: ${JSON.stringify(last)}`);
     };
 
-    const toggleFromHistory = async (expanding: boolean) => {
-      const control = expanding ? expandAll : collapseAll;
-      const nextControl = expanding ? collapseAll : expandAll;
-      await wheelToStart();
-      await expect(intro).toBeInViewport();
-      await expect(control).toBeInViewport();
-      await intro.click({ timeout: 5_000 });
-      await page.keyboard.press('Tab');
-      await expect(control).toBeFocused();
-      const start = await aimWheel();
-      const { center, readerTop, readerBottom } = start;
-      // Stay in the first few rows so overscan retains focused item 0. Center a folded row;
-      // for collapse, place the bottom of a tall row in the band with its top already clipped.
-      const edge = expanding ? center.y : readerTop;
-      const target = start.rows.find((row) => row.top - edge > TOGGLE_HEADROOM_PX);
-      if (!target) throw new Error('No mounted early message with room to wheel down');
-      const tallVisibleHeight =
-        0.75 * Math.min(target.bottom - target.top, readerBottom - readerTop);
-      const wheelDownPx = expanding
-        ? (target.top + target.bottom) / 2 - center.y
-        : target.bottom - readerTop - tallVisibleHeight;
-      await page.mouse.wheel(0, Math.round(wheelDownPx));
-      const wheelLanded = async () => {
-        const landing = await view();
-        if (pickAnchor(landing)?.id !== target.id) return false;
-        await settlePaint(page);
-        return (await view()).scrollTop === landing.scrollTop;
-      };
-      await expect.poll(wheelLanded, { message: 'Wheel settles on the target anchor' }).toBe(true);
-      await expectLongMessage(message(target.id), !expanding);
-      await expect(control).not.toBeInViewport();
-      await expect(control).toBeFocused();
-
-      const before = await view();
-      expect(before.scrollTop).toBeGreaterThan(TOGGLE_HEADROOM_PX);
-      expect(before.bottomGapPx).toBeGreaterThan(TOGGLE_HEADROOM_PX);
-      const anchor = pickAnchor(before);
-      if (!anchor) throw new Error('No reader-visible message to anchor');
-      expect(anchor.id).toBe(target.id);
-      expect(anchor.fullyVisible).toBe(expanding);
-      if (!expanding) {
-        expect(
-          anchor.visibleTop - anchor.top,
-          'Tall anchor is clipped at the reader top'
-        ).toBeGreaterThan(ANCHOR_DRIFT_BUDGET_PX);
-      }
-      // The button remains focused offscreen. A locator press or click could move the reader.
-      await page.keyboard.press('Enter');
-
-      await expect(nextControl).toBeVisible();
-      await expect(expanding ? showMore : showLess).toHaveCount(0);
-      await expect.poll(() => (expanding ? showLess : showMore).count()).toBeGreaterThan(1);
-      await expectLongMessage(message(anchor.id), expanding);
-      await settleBulkLayout(page);
-      const after = await view();
-      const restored = after.rows.find(({ id }) => id === anchor.id);
-      if (!restored) throw new Error('The same anchor message was not mounted after remeasurement');
-      const expectedTop = expanding ? anchor.top : anchor.visibleTop;
-      const driftPx = Math.abs(restored.top - expectedTop);
-      await attachResult(expanding ? 'expand-anchor.json' : 'collapse-anchor.json', {
-        beforeScrollTop: before.scrollTop,
-        afterScrollTop: after.scrollTop,
-        anchor,
-        restored,
-        driftPx,
-      });
-      const growthPx = restored.bottom - restored.top - (anchor.bottom - anchor.top);
-      expect(expanding ? growthPx : -growthPx, 'The same row was remeasured').toBeGreaterThan(0);
-      expect(driftPx, 'Settled drift of the same message').toBeLessThan(ANCHOR_DRIFT_BUDGET_PX);
-      return driftPx;
-    };
-
-    const toggleAnchorDriftPx = await toggleFromHistory(true);
-    await screenshot('expanded-all.png');
-
     const jumpToLatest = async () => {
       const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
       await jump.click({ timeout: 5_000 });
       await expect(jump).toBeHidden();
       await expect(latest).toBeInViewport();
-      await expectLongMessage(latest, true);
+      await expectLongMessage(latest, false);
       await expect
         .poll(async () => Math.abs((await view()).bottomGapPx))
         .toBeLessThanOrEqual(EDGE_ALIGNMENT_PX);
@@ -332,8 +220,10 @@ test.describe('live long-message expand-all and collapse-all', () => {
         EDGE_ALIGNMENT_PX
       );
 
+    await wheelToStart();
+    await expect(intro).toBeInViewport();
     await jumpToLatest();
-    const realWheelStart = await aimWheel();
+    await aimWheel();
     await startRideSampling(page, { measureVisualTravel: true });
     const wheelAudit = await auditNativeWheel(scroller);
     await settlePaint(page);
@@ -354,9 +244,7 @@ test.describe('live long-message expand-all and collapse-all', () => {
       0
     );
     const realWheelInputPx = inputs.reduce((sum, input) => sum + input.deltaY, 0);
-    await attachResult('expanded-real-wheel-measurements.json', {
-      realWheelStart,
-      realWheelEnd,
+    await attachResult('folded-real-wheel-measurements.json', {
       realWheelTravelPx,
       realWheelInputPx,
       wheelSampling,
@@ -369,9 +257,8 @@ test.describe('live long-message expand-all and collapse-all', () => {
     expect(wheelSampling.frames.length).toBeGreaterThan(FULL_RIDE_BUDGETS.minFrames);
     expect(wheelIntervals.every((frame) => Number.isFinite(frame.visualDeltaPx))).toBe(true);
     expect(realWheelTravelPx).toBeGreaterThan(MIN_RIDE_TRAVEL_PX);
-    await expect(showMore).toHaveCount(0);
-    await expect(showLess.first()).toBeVisible();
-    await screenshot('expanded-real-wheel-ride.png');
+    await expect(showLess).toHaveCount(0);
+    await expect(showMore.first()).toBeVisible();
 
     await jumpToLatest();
     const ride = await runFlickRide(page, {
@@ -380,7 +267,7 @@ test.describe('live long-message expand-all and collapse-all', () => {
     const rideAnalysis = analyzeRide(ride, FULL_RIDE_BUDGETS);
     const deterministicTravelPx =
       (ride.frames[0]?.scrollTop ?? 0) - (ride.frames.at(-1)?.scrollTop ?? 0);
-    await attachResult('expanded-paced-ride.json', { ride, rideAnalysis, deterministicTravelPx });
+    await attachResult('folded-paced-ride.json', { ride, rideAnalysis, deterministicTravelPx });
     expect(ride.error).toBeUndefined();
     expectRideStart(ride.frames[0]?.distFromBottom);
     expect(deterministicTravelPx).toBeGreaterThan(10_000);
@@ -388,15 +275,10 @@ test.describe('live long-message expand-all and collapse-all', () => {
     expect(rideAnalysis.violations).toEqual([]);
     expect(ride.appWrites).toEqual([]);
 
-    const collapseAnchorDriftPx = await toggleFromHistory(false);
-    await screenshot('folded-from-tall-message.png');
-
     const report = {
       replyCount: REPLY_COUNT,
       foldedShowMoreCount,
-      toggleAnchorDriftPx,
-      collapseAnchorDriftPx,
-      expandedMountedRows: realWheelEnd.rows.length,
+      mountedRows: realWheelEnd.rows.length,
       realWheelInputPx,
       realWheelTravelPx,
       realWheelAppScrollWrites: appWrites.length,
@@ -409,18 +291,8 @@ test.describe('live long-message expand-all and collapse-all', () => {
     };
     // eslint-disable-next-line no-console
     console.log(`LONG-MESSAGE-DEFAULT-LIVE ${JSON.stringify(report)}`);
-    await attachResult('long-message-default-live.json', {
-      report: {
-        ...report,
-        productionBaseUrl: DEPLOYED_BASE_URL,
-        homeserver,
-        roomId: seeded.roomId,
-        firstId: seeded.firstId,
-        lastId: seeded.lastId,
-      },
-      ride,
-    });
-    await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'long-message expand-all live');
+    await attachResult('long-message-default-live.json', report);
+    await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'long-message folding live');
     // Visible motion must account for every trusted notch, even if Chromium coalesces them.
     const invalidWheelIntervals = wheelIntervals.filter(
       ({ visualDeltaPx: delta }) => delta === undefined || delta < 0 || delta % WHEEL_DELTA_PX !== 0

@@ -1,4 +1,3 @@
-import { createRef } from 'react';
 import { MatrixEvent, MatrixEventEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { createEditor } from 'slate';
 import { act } from 'react-test-renderer';
@@ -51,7 +50,6 @@ const renderRow = async (
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
   const room = makeRoom({ liveEvents: [] }) as unknown as Room;
   const editor = createEditor();
-  const scrollRef = createRef<HTMLDivElement>();
   const row = {
     eventId: event.getId()!,
     event,
@@ -65,7 +63,6 @@ const renderRow = async (
       room,
       editor,
       threadId,
-      scrollRef,
       showThreadRepliesInRoom: false,
       messageLayout: MessageLayout.Compact,
       messageSpacing: '400',

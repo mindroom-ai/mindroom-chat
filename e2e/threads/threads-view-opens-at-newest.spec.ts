@@ -257,6 +257,9 @@ const checkWaysIn = async (page: Page, seeded: Seeded, label: string, phone: boo
   await expect(lastReply).toHaveAttribute('data-sort-direction', 'desc');
   await expectShown(page, newest, `at the top in Last Reply (${label})`);
   await expectOrder(80, 79);
+  await expect(
+    page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ })
+  ).toHaveCount(0);
   await lastReply.click();
   await expect(lastReply).toHaveAttribute('data-sort-direction', 'asc');
   await toggleRoomView(page);
