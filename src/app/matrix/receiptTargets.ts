@@ -47,7 +47,7 @@ function* receiptEdits(roomId: string, parent: MatrixEvent) {
 /** A new event can establish ownership of a detached receipt target, including a retained edit. */
 export function* receiptTargetEvents(
   roomId: string,
-  event: MatrixEvent | undefined
+  event: MatrixEvent | null | undefined
 ): Generator<Record<string, unknown>> {
   if (!event) return;
   const raw = confirmedReceiptTarget(event);
