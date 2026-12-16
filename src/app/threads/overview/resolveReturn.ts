@@ -152,7 +152,7 @@ export function useResolveReturn(
       const list = host.current;
       const press = pressRef.current;
       const pressed = arrived && !paused && !!press && press !== direct?.press;
-      if (presentation?.holdPress(pressed, played) || played || !list) return;
+      if (presentation?.holdPress(pressed) || played || !list) return;
       // Wait for a later press, not the touch or click that requested this fold.
       if (direct && !presentation && pressed) return;
       const left = latest.current(frame.id);
@@ -162,7 +162,7 @@ export function useResolveReturn(
       if (!presentation) {
         presentation = frame.show(list, stop, returningFocus, pendingWrite);
         if (presentation === null && arrived && !paused) return stop();
-        if (presentation?.holdPress(pressed, false)) return;
+        if (presentation?.holdPress(pressed)) return;
       }
       if (presentation && arrived && !paused && write.written) {
         played = true;

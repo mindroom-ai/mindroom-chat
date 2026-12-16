@@ -248,8 +248,9 @@ export const captureResolveDeparture = (
     next.addEventListener('focusin', revealOnFocus);
     return {
       finish,
-      // Like listMotion, glides must not move between native pointerdown and click.
-      holdPress: (pressed: boolean, played: boolean) => {
+      // A press takes over the deadline to keep geometry still through click, capped
+      // at LONGEST_PLAY_MS from the start of the hold for long presses or lost releases.
+      holdPress: (pressed: boolean) => {
         if (heldForPress) {
           if (!pressed) stop();
           return true;
@@ -259,10 +260,8 @@ export const captureResolveDeparture = (
         window.cancelAnimationFrame(measureFrame);
         window.cancelAnimationFrame(raf);
         parts.map((part) => part.freeze()).forEach((apply) => apply());
-        if (!pendingWrite || played) {
-          window.clearTimeout(timer);
-          timer = window.setTimeout(stop, LONGEST_PLAY_MS);
-        }
+        window.clearTimeout(timer);
+        timer = window.setTimeout(stop, LONGEST_PLAY_MS);
         return true;
       },
       play: () => {

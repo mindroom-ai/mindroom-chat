@@ -330,7 +330,7 @@ it('keeps a visible neighbor under the pointer when pressing it focuses the card
   expect(page.getByRole('button', { name: 'Back' })).toBeTruthy();
 });
 
-it.each(['queued', 'gliding', 'reduced'])(
+it.each(['pending', 'queued', 'gliding', 'reduced'])(
   'holds a pressed card through %s return motion',
   async (phase) => {
     vi.useFakeTimers();
@@ -339,9 +339,10 @@ it.each(['queued', 'gliding', 'reduced'])(
         matches: query === '(prefers-reduced-motion: reduce)',
       }));
     }
-    const page = startReturn();
+    const page = startReturn({ delayed: phase === 'pending' });
     resolveAndBack(page);
-    if (phase !== 'queued') await act(() => vi.advanceTimersByTimeAsync(740));
+    if (phase === 'pending') await act(() => vi.advanceTimersByTimeAsync(LONGEST_PLAY_MS - 50));
+    else if (phase !== 'queued') await act(() => vi.advanceTimersByTimeAsync(740));
     const card = page.container.querySelector<HTMLElement>('[data-thread-root-id="$b"]')!;
     const row = card.closest<HTMLElement>('[data-motion-row]')!;
     const painted = phase === 'gliding' ? '0px 60px' : '0px 100px';
@@ -362,7 +363,8 @@ it.each(['queued', 'gliding', 'reduced'])(
     } finally {
       style?.mockRestore();
     }
-    await act(() => vi.advanceTimersByTimeAsync(750));
+    // The short pending press spans the original write deadline.
+    await act(() => vi.advanceTimersByTimeAsync(phase === 'pending' ? 100 : 750));
     expect(row.style.translate).toBe(painted);
     expect(row.style.transition).toBe('none');
     if (phase === 'queued') {
