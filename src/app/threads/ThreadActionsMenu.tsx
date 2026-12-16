@@ -25,6 +25,7 @@ import type { ThreadRecord } from '../event-store/threads/types';
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { useToggleThreadIgnore } from './ignore/useThreadIgnoreActions';
 import { getResolvableThreadRootEvent } from '../event-store/threads/threadResolvableRoot';
+import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
 import { ThreadTagOptions } from './tags/ThreadTagPicker';
 import { AddTag } from './tags/ThreadTagPicker.css';
 import { ThreadTagPill } from './tags/ThreadTagPill';
@@ -465,7 +466,10 @@ export function ThreadActionsMenu({
   }
 
   if (dialog === 'threadLink') {
-    return <ThreadLinkPicker room={room} threadId={rootId} onClose={() => onClose()} />;
+    // The open thread's header already owns discovery; an overview card has no header.
+    return (
+      <ThreadLinkPicker room={room} threadId={rootId} discover={!!onOpenThread} onClose={onClose} />
+    );
   }
 
   if (dialog === 'forkToRoom') {
@@ -602,7 +606,11 @@ export function ThreadActionsMenu({
     });
   }
 
-  if (isConfirmedMatrixEventId(rootId) && canWriteThreadLink(mx, room)) {
+  if (
+    isConfirmedMatrixEventId(rootId) &&
+    canWriteThreadLink(mx, room) &&
+    !getThreadRootCandidate(room, rootId)?.isRedacted()
+  ) {
     forkItems.push({
       action: 'threadLink',
       label: t('threadLinks.choose'),

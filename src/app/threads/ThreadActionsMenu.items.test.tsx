@@ -4,11 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { Icons, type IconSrc } from 'folds';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ThreadActionsMenu, type ThreadActionsMenuProps } from './ThreadActionsMenu';
 import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
 import { ExpandIcon, ShrinkIcon } from '../ui/panels/panelIcons';
 import { ForkIcon } from '../messages/ForkIcon';
+import * as threadLinkActions from './links/threadLinkActions';
 import { getDefaultStore } from 'jotai';
 import { getSettings, settingsAtom } from '../preferences/settings';
 import type { RegisteredPlugin } from '../plugins/registry';
@@ -174,6 +175,18 @@ const menuLayout = () => {
 };
 
 describe('ThreadActionsMenu rows', () => {
+  it('offers linking for an unknown root but not a known redacted root', () => {
+    const writable = vi.spyOn(threadLinkActions, 'canWriteThreadLink').mockReturnValue(true);
+    onTestFinished(() => {
+      writable.mockRestore();
+    });
+    const renderCardMenu = (event?: MatrixEvent) =>
+      renderMenu({ room: { ...room, findEventById: () => event }, onOpenThread: vi.fn() });
+    expect(rowOf(renderCardMenu(), 'threadLink')).toBeDefined();
+    const redacted = new MatrixEvent({ ...rootEvent.event, unsigned: { redacted_because: {} } });
+    expect(rowOf(renderCardMenu(redacted), 'threadLink')).toBeUndefined();
+  });
+
   it('lists the banner menu as triage, details, fork & share, view, each with a leading icon', () => {
     const items = renderMenu({ onHideDetails: () => undefined });
 

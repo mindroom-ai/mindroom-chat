@@ -37,10 +37,12 @@ import * as css from './ThreadLinks.css';
 export function ThreadLinkPicker({
   room,
   threadId,
+  discover,
   onClose,
 }: {
   room: Room;
   threadId: string;
+  discover: boolean;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -48,7 +50,7 @@ export function ThreadLinkPicker({
   const sessionId = useActiveSession()?.sessionId;
   const joinedRooms = useAtomValue(allRoomsAtom);
   const ignored = useIgnoredUsers();
-  const links = useThreadLinks(room, threadId);
+  const links = useThreadLinks(room, threadId, discover);
   const [, refresh] = useForceUpdate();
   const [selected, select] = useState<string>();
   const [href, setHref] = useState('');

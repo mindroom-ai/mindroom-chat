@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
@@ -8,6 +8,7 @@ import {
   KnownMembership,
   MatrixEvent,
   Room,
+  SyncState,
 } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -27,6 +28,14 @@ const SESSION = 'thread-link-surfaces';
 const ME = '@me:example.org';
 const AUTHOR = '@author:example.org';
 const ROOM = '!room:example.org';
+const marker = (threadId: string) => ({
+  room_id: ROOM,
+  sender: ME,
+  event_id: `$link${threadId}`,
+  origin_server_ts: 1,
+  type: MINDROOM_THREAD_LINK,
+  content: linkRecordContent({ op: 'link', id: 'b'.repeat(64), threadId }),
+});
 const cachedRoot = vi.hoisted(() => vi.fn());
 vi.mock('../../event-store/sdk/cachedThreadRoots', () => ({ useCachedThreadRoot: cachedRoot }));
 vi.mock('../../matrix/session/useSessionStore', () => ({
@@ -97,13 +106,49 @@ it('searches live-only standalone roots outside the first 80 without fetching hi
   for (let i = 0; i < 81; i += 1) append(root(`$recent-${i}`, i + 2));
   expect(room.getThread('$old')).toBeNull();
   expect(room.getKnownEvent('$old')).toBeUndefined();
-  show(<ThreadLinkPicker room={room} threadId="$source" onClose={vi.fn()} />);
+  show(<ThreadLinkPicker room={room} threadId="$source" discover={false} onClose={vi.fn()} />);
   expect(screen.getAllByRole('menuitemradio')).toHaveLength(80);
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'The only exact match' } });
   expect(screen.getByRole('menuitemradio', { name: /The only exact match/ })).toBeTruthy();
   ignoreAuthor();
   expect(screen.queryByRole('menuitemradio', { name: /The only exact match/ })).toBeNull();
   expect(unreadNetwork).not.toHaveBeenCalled();
+});
+
+it('recovers historical links after live sync resumes without reopening the cached thread', async () => {
+  const { mx, room, root, show, unreadNetwork } = setup();
+  cachedRoot.mockReturnValue(root('$source', 1));
+  unreadNetwork
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValue({ chunk: [marker('$source')] });
+  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [marker('$target')] });
+  const view = show(<LinkedThreadsChip room={room} threadId="$source" />);
+  expect(screen.queryByRole('button', { name: 'Linked threads (1)' })).toBeNull();
+  await act(async () => {
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
+  });
+  expect(await screen.findByRole('button', { name: 'Linked threads (1)' })).toBeTruthy();
+  act(() => {
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+  });
+  view.unmount();
+  act(() => {
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
+  });
+  expect(unreadNetwork).toHaveBeenCalledTimes(2);
+});
+
+it('omits an existing historical pair when opened from a cold overview card', async () => {
+  const { mx, room, root, append, title, show, unreadNetwork } = setup();
+  append(root('$target', 1));
+  title('$target', 'Already linked');
+  unreadNetwork.mockResolvedValue({ chunk: [marker('$source')] });
+  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [marker('$target')] });
+  show(<ThreadLinkPicker room={room} threadId="$source" discover onClose={vi.fn()} />);
+  await waitFor(() =>
+    expect(screen.queryByRole('menuitemradio', { name: /Already linked/ })).toBeNull()
+  );
+  expect(unreadNetwork).toHaveBeenCalledTimes(1);
 });
 
 it.each([false, true])(
@@ -115,17 +160,8 @@ it.each([false, true])(
       cachedRoot.mockImplementation((_room, id: string) => (id === '$target' ? target : undefined));
     else append(target);
     title('$target', 'Shared state title');
-    for (const threadId of ['$source', '$target']) {
-      threadLinkIndex(mx).record(
-        new MatrixEvent({
-          room_id: ROOM,
-          sender: ME,
-          event_id: `$link${threadId}`,
-          type: MINDROOM_THREAD_LINK,
-          content: linkRecordContent({ op: 'link', id: 'b'.repeat(64), threadId }),
-        })
-      );
-    }
+    for (const threadId of ['$source', '$target'])
+      threadLinkIndex(mx).record(new MatrixEvent(marker(threadId)));
     show(<LinkedThreadsChip room={room} threadId="$source" />);
     fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
     expect(await screen.findByRole('button', { name: 'Shared state title' })).toBeTruthy();
