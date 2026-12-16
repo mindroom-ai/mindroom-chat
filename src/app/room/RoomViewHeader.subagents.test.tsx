@@ -51,7 +51,10 @@ const { screen, view, mx, schedules, pins, currentRoom } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => vi.fn(),
+  useSearchParams: () => [new URLSearchParams()],
+}));
 // TestRenderer cannot render portals. DOM tests use folds' real PopOut and positioning.
 vi.mock('folds', async (importOriginal) => {
   const folds = await importOriginal<typeof import('folds')>();
