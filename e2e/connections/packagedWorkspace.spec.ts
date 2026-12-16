@@ -10,6 +10,11 @@ for (const dark of [false, true]) {
     const directory = workspace.getByRole('region', { name: 'Connections', exact: true });
     await expect(workspace).toHaveCSS('color-scheme', dark ? 'dark' : 'light');
     await expect(directory).toBeVisible();
+    const [paneBottom, workspaceBottom] = await directory.evaluate((pane) => [
+      pane.getBoundingClientRect().bottom,
+      pane.closest('.mr-connections-root')?.getBoundingClientRect().bottom,
+    ]);
+    expect(paneBottom).toBe(workspaceBottom);
     await expect(workspace.getByRole('main')).toHaveCount(0);
     await expect(page.getByText('Outside the workspace')).toBeVisible();
     await expect(page.getByText('Outside the workspace')).toHaveCSS(
@@ -18,9 +23,8 @@ for (const dark of [false, true]) {
     );
     await expect(page.getByText('Outside the workspace')).toHaveCSS('margin-top', '9px');
 
-    await expect(
-      directory.getByRole('heading', { name: 'Agents & tools', level: 1 })
-    ).toBeVisible();
+    const agentsHeading = directory.getByRole('heading', { name: 'Agents & tools', level: 1 });
+    await expect(agentsHeading).toBeVisible();
     const search = directory.getByRole('searchbox', { name: 'Search agents, tools, or services' });
     const grouping = directory.getByRole('radiogroup', { name: 'Group connections by' });
     const byService = grouping.getByRole('radio', { name: 'By service' });
@@ -43,16 +47,22 @@ for (const dark of [false, true]) {
 
     if (dark) {
       const picker = workspace.getByRole('button', { name: 'Connections sections', exact: true });
-      await expect(picker).toHaveText('Agents & tools');
+      await expect(picker).toHaveText('Connections');
+      await expect(picker).toHaveAccessibleDescription('Agents & tools');
+      await expect(agentsHeading).toBeVisible();
       await picker.click();
       const menu = page.getByRole('menu', { name: 'Connections sections' });
       await expect(menu.getByRole('menuitemradio', { name: 'Agents & tools' })).toBeChecked();
       await menu.getByRole('menuitemradio', { name: 'External apps' }).click();
-      await expect(picker).toHaveText('External apps');
+      await expect(picker).toHaveText('Connections');
+      await expect(picker).toHaveAccessibleDescription('External apps');
     } else {
       const sections = workspace.getByRole('navigation', { name: 'Connections sections' });
       await sections.getByRole('button', { name: 'External apps' }).click();
     }
+    const sectionHeading = directory.getByRole('heading', { level: 1 });
+    await expect(sectionHeading).toHaveText('External apps');
+    await expect(sectionHeading).toBeVisible();
     await expect(workspace.getByRole('heading', { name: 'MindRoom MCP gateway' })).toBeVisible();
     const opener = workspace.getByRole('button', { name: 'Disconnect all' });
     await opener.click();

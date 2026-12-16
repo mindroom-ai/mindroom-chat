@@ -16,7 +16,7 @@ export const HostSurface = style({
   minInlineSize: 0,
   overflow: 'auto',
   vars: {
-    '--mindroom-connections-background': `color-mix(in srgb, ${color.Background.Container} 82%, ${color.Primary.Container})`,
+    '--mindroom-connections-background': `color-mix(in srgb, ${color.Background.Container} 55%, ${color.SurfaceVariant.Container})`,
     '--mindroom-connections-card': color.Surface.Container,
     '--mindroom-connections-foreground': color.Surface.OnContainer,
     '--mindroom-connections-muted': `color-mix(in srgb, ${color.Surface.OnContainer} 87%, ${color.Surface.Container})`,
