@@ -42,7 +42,7 @@ const decode = (data: Uint8Array, shareId: string) => {
   return undefined;
 };
 
-export type LiveState = 'connecting' | 'on' | 'unconfirmed' | 'stopped';
+export type LiveState = 'connecting' | 'on' | 'stopping' | 'unconfirmed' | 'stopped';
 
 /** A single protected publication. No second room, generic share or alternate transport. */
 export function startLiveDesktop(
@@ -104,7 +104,7 @@ export function startLiveDesktop(
 
   let closed = false;
   let pending = 0;
-  const finish = (state?: 'stopped' | 'unconfirmed') => {
+  const finish = (state?: 'stopped' | 'stopping') => {
     if (closed) return;
     closed = true;
     clearTimeout(startup);
@@ -115,13 +115,16 @@ export function startLiveDesktop(
   };
   const stop = () => {
     if (closed) return;
-    finish('unconfirmed');
+    finish('stopping');
+    // Main bounds the helper close. Its reply belongs to this attempt even after capture ends.
     void ipc
       .request({ kind: 'stop', shareId })
+      .catch(() => undefined)
       .then((result) => {
-        if (result.ok && current()) update('stopped');
-      })
-      .catch(() => undefined);
+        const live = call.getState().liveDesktop;
+        if (live?.shareId === shareId && live.state === 'stopping')
+          update(result?.ok ? 'stopped' : 'unconfirmed');
+      });
   };
   const check = () => {
     if (!closed && !current()) stop();

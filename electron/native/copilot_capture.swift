@@ -659,6 +659,7 @@ private final class Share: NSObject {
         picker.title = "MindRoom Chat"
         picker.hidesOnDeactivate = false
         picker.level = .modalPanel
+        picker.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let choices = scene.choices
         let rowHeight: CGFloat = 54
         let height = CGFloat(choices.count) * rowHeight

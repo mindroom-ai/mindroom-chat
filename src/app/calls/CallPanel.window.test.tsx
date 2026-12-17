@@ -695,15 +695,51 @@ describe('the control bar', () => {
     fireEvent.click(cancel);
     expect(callMethods.setLiveDesktop).toHaveBeenCalledWith(false);
     expect(setScreenShare).not.toHaveBeenCalled();
-    calls.state = { ...calls.state, liveDesktop: { state: 'unconfirmed', shareId: share.shareId } };
+    calls.state = { ...calls.state, liveDesktop: { state: 'stopping', shareId: share.shareId } };
     rerender(panel());
     expect(document.activeElement).toBe(button('Stop Screenshare'));
+    expect(button('Allow live desktop actions')).toBeNull();
+    expect(screen.queryByText(/Computer Access/)).toBeNull();
+    calls.state = { ...calls.state, liveDesktop: { state: 'unconfirmed', shareId: share.shareId } };
+    rerender(panel());
     expect(screen.getByText(/Chat stopped forwarding live actions.*Computer Access/)).toBeTruthy();
     expect(screen.queryByText(/Live actions are off/)).toBeNull();
     expect(button('Allow live desktop actions')).toBeNull();
     calls.state = { ...calls.state, liveDesktop: { state: 'stopped', shareId: share.shareId } };
     rerender(panel());
     expect(screen.getByText(/Live actions are off/)).toBeTruthy();
+    calls.state = { ...calls.state, screenShare: false, copilotShare: undefined };
+    rerender(panel());
+    expect(screen.queryByText(/Computer Access/)).toBeNull();
+  });
+
+  it.each([
+    ['stopped', share, /Live actions are off/],
+    ['unconfirmed', undefined, /Chat stopped forwarding live actions.*Computer Access/],
+  ] as const)('expands once for a %s live notice', (state, copilotShare, notice) => {
+    agentCall({ roomId: room.roomId });
+    calls.state = {
+      ...calls.state!,
+      screenShare: true,
+      copilotShare: share,
+      liveDesktop: { state: 'on', shareId: share.shareId },
+    };
+    const bar = frame(true);
+    const { rerender } = renderPanel({ frame: bar });
+    expect(bar.expand).not.toHaveBeenCalled();
+    calls.state = {
+      ...calls.state,
+      screenShare: !!copilotShare,
+      copilotShare,
+      liveDesktop: { state, shareId: share.shareId },
+    };
+    rerender(panel({ frame: bar }));
+    expect(bar.expand).toHaveBeenCalledOnce();
+    rerender(panel({ frame: { ...bar, bar: false } }));
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(button('Stop live desktop actions')).toBeNull();
+    rerender(panel({ frame: bar }));
+    expect(bar.expand).toHaveBeenCalledOnce();
   });
 
   it.each([true, false])('restores lost live focus only when held: %s', (focused) => {

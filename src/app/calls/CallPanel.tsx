@@ -216,7 +216,7 @@ function JoinedCall({
 }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const { call } = active;
+  const { call, agentUserId } = active;
   const state = useCallState(call);
   const phaseLabel = usePhaseLabel(state);
   const title = revealDirectionControls(useRoomName(call.room));
@@ -241,12 +241,24 @@ function JoinedCall({
   const selectingShare = state.copilotStatus === 'selecting';
   const startingShare = selectingShare || state.copilotStatus === 'publishing';
   const shareProblem = startingShare ? undefined : state.copilotStatus;
+  const liveShare =
+    agentCall && state.copilotShare?.agentUserId === agentUserId ? state.copilotShare : undefined;
+  const live =
+    state.liveDesktop?.shareId === liveShare?.shareId ? state.liveDesktop?.state : undefined;
+  // Controls belong to the current share. An unconfirmed helper close outlives its capture.
+  const liveNotice =
+    live === 'stopped'
+      ? 'featureUi.calls.panel.liveDesktopStopped'
+      : agentCall && state.liveDesktop?.state === 'unconfirmed'
+        ? 'featureUi.calls.panel.liveDesktopUnconfirmed'
+        : undefined;
   useEffect(() => {
-    if (failureId || state.audioBlocked || stopNotice || shareProblem) expandWindow?.();
-  }, [expandWindow, failureId, state.audioBlocked, stopNotice, shareProblem]);
+    if (failureId || state.audioBlocked || stopNotice || shareProblem || liveNotice) {
+      expandWindow?.();
+    }
+  }, [expandWindow, failureId, state.audioBlocked, stopNotice, shareProblem, liveNotice]);
   // The called agent shows from the start, waiting until it joins: a call in which nobody seems
   // to be coming gets ended before the agent arrives.
-  const { agentUserId } = active;
   const awaitedAgent: CallParticipant | undefined =
     agentCall && agentUserId && !state.participants.some(({ userId }) => userId === agentUserId)
       ? {
@@ -367,11 +379,6 @@ function JoinedCall({
     );
   }
 
-  const liveShare =
-    agentCall && state.copilotShare?.agentUserId === agentUserId ? state.copilotShare : undefined;
-  const live =
-    state.liveDesktop?.shareId === liveShare?.shareId ? state.liveDesktop?.state : undefined;
-  const liveEnded = live === 'stopped' || live === 'unconfirmed';
   const liveLabel = t(
     live === 'connecting'
       ? 'featureUi.calls.panel.liveDesktopCancel'
@@ -389,6 +396,7 @@ function JoinedCall({
     };
   }, []);
   const [eligibleShare, setEligibleShare] = useState<LiveShare>();
+  const showLive = live ? live === 'connecting' || live === 'on' : eligibleShare === liveShare;
   useEffect(() => {
     const shell = desktopBridge();
     const bridge = shell?.liveDesktop;
@@ -441,7 +449,7 @@ function JoinedCall({
           onClick={() => void call.setCamera(!state.camera)}
         />
         {agentCall ? <Box ref={shareControl}>{screenShareControl}</Box> : screenShareControl}
-        {liveShare && (live || eligibleShare === liveShare) && !liveEnded && (
+        {liveShare && showLive && (
           <Button
             ref={liveControl}
             className={css.LiveButton}
@@ -578,15 +586,7 @@ function JoinedCall({
           )}`}
         </Notice>
       )}
-      {liveEnded && (
-        <Notice>
-          {t(
-            live === 'stopped'
-              ? 'featureUi.calls.panel.liveDesktopStopped'
-              : 'featureUi.calls.panel.liveDesktopUnconfirmed'
-          )}
-        </Notice>
-      )}
+      {liveNotice && <Notice>{t(liveNotice)}</Notice>}
       {startingShare && (
         <Notice info>
           {selectingShare

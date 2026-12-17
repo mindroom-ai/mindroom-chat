@@ -6,7 +6,7 @@ import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { DisconnectReason } from 'livekit-client';
 import { MatrixRTCSessionEvent } from 'matrix-js-sdk/lib/matrixrtc';
 import type { DesktopResult } from '../lib/desktopBridge';
-import type { LiveDesktopBridge } from '../lib/liveDesktop';
+import type { LiveDesktopBridge, LiveEvent } from '../lib/liveDesktop';
 import { RoomCall, type RoomCallOptions } from './RoomCall';
 import { getLivekitServiceUrl, requestSfuGrant } from './rtcFocus';
 import {
@@ -3081,7 +3081,7 @@ describe('opt-in live desktop relay', () => {
     const changeShare = (copilotShare?: typeof share) =>
       (call as unknown as { update: (changes: object) => void }).update({ copilotShare });
     changeShare(share);
-    let receive: ((event: { shareId: string; packet?: string }) => void) | undefined;
+    let receive: ((event: LiveEvent) => void) | undefined;
     const request = vi
       .fn<LiveDesktopBridge['request']>()
       .mockResolvedValue({ ok: true, value: undefined });
@@ -3104,7 +3104,7 @@ describe('opt-in live desktop relay', () => {
       publication,
       publishData,
       emit,
-      host: (data?: string) => receive?.({ shareId, packet: data }),
+      host: (event: LiveEvent) => receive?.(event),
     };
   }
 
@@ -3144,7 +3144,7 @@ describe('opt-in live desktop relay', () => {
     expect(request).toHaveBeenCalledTimes(1);
     emit();
     expect(request).toHaveBeenLastCalledWith({ kind: 'packet', shareId, packet });
-    host(packet);
+    host({ shareId, packet });
     await settle();
     expect(publishData).toHaveBeenCalledExactlyOnceWith(payload, {
       destinationIdentities: [identity],
@@ -3153,9 +3153,9 @@ describe('opt-in live desktop relay', () => {
     });
     expect(request).toHaveBeenLastCalledWith({ kind: 'ack', shareId });
     call.setLiveDesktop(false);
-    expect(call.getState().liveDesktop?.state).toBe('unconfirmed');
+    expect(call.getState().liveDesktop?.state).toBe('stopping');
     emit();
-    host(packet);
+    host({ shareId, packet });
     expect(request).toHaveBeenLastCalledWith({ kind: 'stop', shareId });
     expect(publishData).toHaveBeenCalledTimes(1);
     expect(media.disconnect).not.toHaveBeenCalled();
@@ -3176,6 +3176,37 @@ describe('opt-in live desktop relay', () => {
     await settle();
     call.setLiveDesktop(true);
     expect(request.mock.calls.map(([msg]) => msg.kind)).toEqual(['open', 'open', 'stop']);
+    await call.leave();
+  });
+
+  it.each([true, false])('reports the actual Stop result after capture ends: %s', async (ok) => {
+    const { call, changeShare, request, emit } = await liveCall();
+    call.setLiveDesktop(true);
+    await settle();
+    const wait = pending<DesktopResult<void>>();
+    request.mockReturnValueOnce(wait.promise);
+    changeShare();
+    emit();
+    expect(request).toHaveBeenLastCalledWith({ kind: 'stop', shareId });
+    const pendingState = call.getState().liveDesktop?.state;
+    wait.resolve(ok ? { ok, value: undefined } : { ok, code: 'LIVE_UNAVAILABLE' });
+    await settle();
+    expect(call.getState().liveDesktop).toEqual({ shareId, state: ok ? 'stopped' : 'unconfirmed' });
+    expect(pendingState).toBe('stopping');
+    await call.leave();
+  });
+
+  it('accepts confirmed helper close without a Stop RPC or revival from delayed open', async () => {
+    const { call, request, host } = await liveCall();
+    const wait = pending<DesktopResult<void>>();
+    request.mockReturnValueOnce(wait.promise);
+    call.setLiveDesktop(true);
+    host({ shareId, closed: true });
+    expect(call.getState().liveDesktop?.state).toBe('stopped');
+    wait.resolve({ ok: true, value: undefined });
+    await settle();
+    expect(call.getState().liveDesktop?.state).toBe('stopped');
+    expect(request.mock.calls.map(([msg]) => msg.kind)).toEqual(['open']);
     await call.leave();
   });
 
@@ -3202,7 +3233,7 @@ describe('opt-in live desktop relay', () => {
     await call.leave();
   });
 
-  it.each(['member', 'share', 'mute', 'reconnect', 'helper', 'send failure', 'leave'])(
+  it.each(['member', 'share', 'mute', 'reconnect', 'detach', 'send failure', 'leave'])(
     'stops without automatic retry on %s and fences delayed open',
     async (reason) => {
       const { call, request, changeShare, media, session, emit, publication, host, publishData } =
@@ -3218,10 +3249,10 @@ describe('opt-in live desktop relay', () => {
         media.emit('TrackMuted', publication);
       }
       if (reason === 'reconnect') media.emit('Reconnecting');
-      if (reason === 'helper') host();
+      if (reason === 'detach') host({ shareId });
       if (reason === 'send failure') {
         publishData.mockRejectedValueOnce(new Error('transport down'));
-        host(packet);
+        host({ shareId, packet });
         await settle();
       }
       if (reason === 'leave') await call.leave();
@@ -3229,7 +3260,7 @@ describe('opt-in live desktop relay', () => {
       await settle();
       emit();
       expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'packet' }));
-      if (reason !== 'helper') expect(request).toHaveBeenLastCalledWith({ kind: 'stop', shareId });
+      expect(request).toHaveBeenLastCalledWith({ kind: 'stop', shareId });
       expect(call.getState().liveDesktop?.state).not.toBe('on');
       if (reason !== 'leave') expect(media.disconnect).not.toHaveBeenCalled();
       await call.leave();
