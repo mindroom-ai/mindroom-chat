@@ -132,7 +132,7 @@ export const readRoomQuestionAnswer = (
   question: InteractiveQuestion,
   viewerId: string | undefined,
   shown?: ShownQuestion,
-  timelineSet = room?.getUnfilteredTimelineSet()
+  timelineSet: Pick<EventTimelineSet, 'relations'> | undefined = room?.getUnfilteredTimelineSet()
 ): QuestionAnswer | undefined => {
   const sender = shown?.event.getSender();
   const revision = shown && (shown.edit ?? shown.event);
