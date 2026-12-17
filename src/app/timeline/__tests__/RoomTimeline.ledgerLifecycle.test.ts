@@ -450,6 +450,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       const threadA = '$latch-key-a';
       const threadB = '$latch-key-b';
       const a = buildThread(threadA, '$ka-');
+      // Give A a connected SDK tail so it chooses Latest, not the gap fallback.
+      Object.assign(a.model, { initialize: () => undefined, initialEventsFetched: true });
       const b = buildThread(threadB, '$kb-');
       const room = makeRoom({ liveEvents: [] });
       room.getThread = (eventId: string) =>
