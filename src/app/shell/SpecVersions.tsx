@@ -29,7 +29,7 @@ const EMPTY_SPEC_VERSIONS: ServerSpecVersions = { versions: [] };
 type ProbeScope = { baseUrl: string; userId: string | undefined };
 type ProbeOutcome =
   | { status: 'ready'; versions: ServerSpecVersions }
-  | { status: 'failed'; background: boolean }
+  | { status: 'failed'; background: boolean; request: typeof fetch }
   | { status: 'continued' };
 
 type SpecVersionsProps = {
@@ -179,33 +179,50 @@ export function SpecVersions({
   const recoverAfterRestore =
     showWithoutProbe &&
     (outcome?.status === 'continued' || (outcome?.status === 'failed' && !outcome.background));
+  // A token rotation can recover a failed foreground attempt, not restart a settled success.
+  // Keep its reason when room restoration arrives while the new credential's request is pending.
+  const retryAfterCredentials =
+    outcome?.status === 'failed' && !outcome.background && outcome.request !== request;
   const probeReason =
     cancelling || (!userId && showWithoutProbe)
       ? undefined
-      : recoverAfterRestore
-        ? 'restore'
-        : outcome === undefined
-          ? 'startup'
-          : undefined;
+      : retryAfterCredentials
+        ? 'credentials'
+        : recoverAfterRestore
+          ? 'restore'
+          : outcome === undefined
+            ? 'startup'
+            : undefined;
 
-  const acceptProbe = useEffectEvent((scope: ProbeScope, result: ServerSpecVersions | null) => {
-    if (cancelling || scope.baseUrl !== baseUrl || scope.userId !== userId) return;
-    if (!result) {
-      setProbe({ ...scope, outcome: { status: 'failed', background: showWithoutProbe } });
-      return;
+  const acceptProbe = useEffectEvent(
+    (scope: ProbeScope, startedWith: typeof fetch, result: ServerSpecVersions | null) => {
+      if (
+        cancelling ||
+        scope.baseUrl !== baseUrl ||
+        scope.userId !== userId ||
+        startedWith !== request
+      )
+        return;
+      if (!result) {
+        setProbe({
+          ...scope,
+          outcome: { status: 'failed', background: showWithoutProbe, request: startedWith },
+        });
+        return;
+      }
+      if (userId && result.versions.length > 0) writeCachedSpecVersions(baseUrl, userId, result);
+      // A background refresh that lists no versions cannot enable features.
+      const versions =
+        showWithoutProbe && result.versions.length === 0 ? EMPTY_SPEC_VERSIONS : result;
+      setProbe({ ...scope, outcome: { status: 'ready', versions } });
     }
-    if (userId && result.versions.length > 0) writeCachedSpecVersions(baseUrl, userId, result);
-    // A background refresh that lists no versions cannot enable features.
-    const versions =
-      showWithoutProbe && result.versions.length === 0 ? EMPTY_SPEC_VERSIONS : result;
-    setProbe({ ...scope, outcome: { status: 'ready', versions } });
-  });
+  );
 
   useEffect(() => {
     if (!probeReason) return undefined;
     const controller = new AbortController();
     const settle = (result: ServerSpecVersions | null) => {
-      if (!controller.signal.aborted) acceptProbe({ baseUrl, userId }, result);
+      if (!controller.signal.aborted) acceptProbe({ baseUrl, userId }, request, result);
     };
     void specVersions(request, baseUrl, undefined, controller.signal).then(settle, () =>
       settle(null)
@@ -239,7 +256,7 @@ export function SpecVersions({
   }
 
   if (!showWithoutProbe) {
-    if (!outcome) return <ConnectingSplash onCancel={handleCancel} />;
+    if (!outcome || retryAfterCredentials) return <ConnectingSplash onCancel={handleCancel} />;
     if (outcome.status === 'failed') {
       return (
         <ConnectionError
