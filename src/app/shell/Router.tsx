@@ -1,4 +1,4 @@
-import { type ComponentType, lazy, Suspense, useState } from 'react';
+import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Navigate,
@@ -77,57 +77,25 @@ import { Login } from '../account/auth/login/Login';
 import { Register } from '../account/auth/register/Register';
 import { ResetPassword } from '../account/auth/reset-password/ResetPassword';
 import { ClientRoot } from './ClientRoot';
+import { routeModule } from './routeModule';
 import { SettingsDeepLink } from '../settings/SettingsDeepLink';
 
 // The signed-in pages load as their own chunks, so the sign-in pages start without them.
 // ProtectedRoutes asks for them as soon as a signed-in route renders: they load while ClientRoot
 // starts the account, which takes longer, so its splash never waits for them.
-type ClientPages = typeof import('./clientPages');
-type RoomModule = typeof import('../room/Room');
-let clientPages: ClientPages | undefined;
-let roomModule: RoomModule | undefined;
-const loadClientPages = () =>
-  import('./clientPages').then((pages) => {
-    if (!clientPages) markPageStartup('pages.loaded');
-    clientPages = pages;
-    return pages;
-  });
-const loadRoom = () =>
-  import('../room/Room').then((room) => {
-    if (!roomModule) markPageStartup('room.loaded');
-    roomModule = room;
-    return room;
-  });
+const { page: fromPages, load: loadClientPages } = routeModule(
+  () => import('./clientPages'),
+  () => markPageStartup('pages.loaded')
+);
+const { page: fromRoom, load: loadRoom } = routeModule(
+  () => import('../room/Room'),
+  () => markPageStartup('room.loaded')
+);
 
 const preloadSignedInPages = (): void => {
   loadClientPages().catch(() => undefined);
   loadRoom().catch(() => undefined);
 };
-
-/**
- * A component from a lazily loaded module. Once the module is in, it renders directly: a
- * React.lazy component suspends on its first render even then, and the nested pages would each
- * suspend in turn, leaving the page empty for a few renders.
- */
-const fromModule = <M, P extends object>(
-  loaded: () => M | undefined,
-  load: () => Promise<M>,
-  pick: (module: M) => ComponentType<P>
-): ComponentType<P> => {
-  // React.lazy's exotic component renders like the component it loads.
-  const Lazy = lazy(async () => ({ default: pick(await load()) })) as unknown as ComponentType<P>;
-  function LazyPage(props: P) {
-    const [Component] = useState(() => {
-      const module = loaded();
-      return module ? pick(module) : Lazy;
-    });
-    return <Component {...props} />;
-  }
-  return LazyPage;
-};
-
-const fromPages = <P extends object>(pick: (pages: ClientPages) => ComponentType<P>) =>
-  fromModule(() => clientPages, loadClientPages, pick);
 
 const SignedInChrome = fromPages((pages) => pages.SignedInChrome);
 const SectionPage = fromPages((pages) => pages.SectionPage);
@@ -159,39 +127,18 @@ const ActivityEmpty = fromPages((pages) => pages.ActivityEmpty);
 const ExploreNav = fromPages((pages) => pages.ExploreNav);
 const PluginPageRoute = fromPages((pages) => pages.PluginPageRoute);
 const InvitePage = fromPages((pages) => pages.InvitePage);
-const Room = fromModule(
-  () => roomModule,
-  loadRoom,
-  (room) => room.Room
+const Room = fromRoom((room) => room.Room);
+
+// Only the local-device pairing route needs its page on a cold start.
+const ConnectPage = routeModule(() => import('../local-mindroom/ConnectPage')).page(
+  (page) => page.ConnectPage
 );
 
-// The quick capture widget runs no Matrix client, so it loads on its own, outside ClientRoot.
-type QuickCaptureModule = typeof import('../quick-capture/QuickCapturePage');
-let quickCaptureModule: QuickCaptureModule | undefined;
-// Only the local-device pairing route needs its page on a cold start.
-const ConnectPage = lazy(() =>
-  import('../local-mindroom/ConnectPage').then((page) => ({ default: page.ConnectPage }))
-);
-const QuickCapturePage = fromModule(
-  () => quickCaptureModule,
-  () =>
-    import('../quick-capture/QuickCapturePage').then((page) => {
-      quickCaptureModule = page;
-      return page;
-    }),
+// These floating windows run no Matrix client and load independently, outside ClientRoot.
+const QuickCapturePage = routeModule(() => import('../quick-capture/QuickCapturePage')).page(
   (page) => page.QuickCapturePage
 );
-
-// The floating shell-approval window runs no Matrix client, so it loads on its own, outside ClientRoot.
-type ShellApprovalModule = typeof import('../desktop-access/ShellApprovalView');
-let shellApprovalModule: ShellApprovalModule | undefined;
-const ShellApprovalView = fromModule(
-  () => shellApprovalModule,
-  () =>
-    import('../desktop-access/ShellApprovalView').then((page) => {
-      shellApprovalModule = page;
-      return page;
-    }),
+const ShellApprovalView = routeModule(() => import('../desktop-access/ShellApprovalView')).page(
   (page) => page.ShellApprovalView
 );
 

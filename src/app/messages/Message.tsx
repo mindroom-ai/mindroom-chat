@@ -27,7 +27,6 @@ import {
   IconButton,
   Icons,
   Text,
-  color,
   config,
   toRem,
   type IconSrc,
@@ -37,9 +36,6 @@ import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
 import { useRowInteraction } from '../ui/rowInteraction';
 import { Line, Menu } from '../ui/glass/GlassPrimitives';
-import { ActionDialog } from '../ui/ActionDialog';
-import { KitButton } from '../ui/kit/Button';
-import { TextField } from '../ui/kit/TextField';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { ForkIcon } from './ForkIcon';
 import { RunStatsIcon } from './RunStatsIcon';
@@ -107,6 +103,7 @@ import {
   type ReactionHandler,
 } from './reactions/MessageReactionActions';
 import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspectionActions';
+import { MessageModerationItem } from './MessageModerationItem';
 import * as css from './styles.css';
 import * as copyCss from './MessageCopyActions.css';
 import * as stateCss from './roomStateChange.css';
@@ -171,72 +168,6 @@ function ToolbarAction({
         </IconButton>
       )}
     </IconTooltip>
-  );
-}
-
-/** A small modal for the message actions that need a confirmation or a reason. */
-function MessageActionDialog({
-  title,
-  description,
-  confirmLabel,
-  busyLabel,
-  reasonLabel,
-  error,
-  done,
-  busy,
-  onConfirm,
-  onClose,
-}: {
-  title: string;
-  description: string;
-  confirmLabel: string;
-  busyLabel: string;
-  reasonLabel?: string;
-  error?: string;
-  done?: string;
-  busy: boolean;
-  onConfirm: (reason: string) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const [reason, setReason] = useState('');
-  return (
-    <ActionDialog label={title} onClose={onClose} busy={busy}>
-      <Text size="T300">{description}</Text>
-      {reasonLabel && (
-        <TextField
-          label={reasonLabel}
-          value={reason}
-          disabled={busy}
-          onChange={(evt) => setReason(evt.target.value)}
-        />
-      )}
-      {error && (
-        <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
-          {error}
-        </Text>
-      )}
-      {done && (
-        <Text role="status" size="T200" style={{ color: color.Success.Main }}>
-          {done}
-        </Text>
-      )}
-      <Box justifyContent="End" gap="200">
-        <KitButton disabled={busy} onClick={onClose}>
-          {t('threadActions.cancel')}
-        </KitButton>
-        {!done && (
-          <KitButton
-            tone="critical"
-            fill="Solid"
-            disabled={busy}
-            onClick={() => onConfirm(reason.trim())}
-          >
-            {busy ? busyLabel : confirmLabel}
-          </KitButton>
-        )}
-      </Box>
-    </ActionDialog>
   );
 }
 
@@ -367,147 +298,6 @@ function MessagePinItem({
       disabled={updating}
       onSelect={() => void handlePin()}
     />
-  );
-}
-
-type ActionState = { busy: boolean; error?: string; done?: string };
-
-/** A message menu entry that acts on one event and closes the menu when it is done. */
-type EventActionItemProps = {
-  room: Room;
-  mEvent: MatrixEvent;
-  onClose?: () => void;
-};
-
-/** "Delete": redacts the message after a confirmation, with an optional reason. */
-function MessageDeleteItem({
-  room,
-  mEvent,
-  onClose,
-  onDeleted,
-  firstAttachmentName,
-}: EventActionItemProps & { onDeleted: () => void; firstAttachmentName?: string | null }) {
-  const mx = useMatrixClient();
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [state, setState] = useState<ActionState>({ busy: false });
-  const eventId = mEvent.getId();
-  if (!eventId) return null;
-  const close = () => {
-    setOpen(false);
-    setState({ busy: false });
-    onClose?.();
-  };
-  const handleDelete = async (reason: string) => {
-    setState({ busy: true });
-    try {
-      await mx.redactEvent(room.roomId, eventId, undefined, reason ? { reason } : undefined);
-      onDeleted();
-    } catch {
-      setState({
-        busy: false,
-        error: t(
-          'mindroomUi.messages.messageModerationActions.failedToDeleteMessagePleaseTryAgain'
-        ),
-      });
-    }
-  };
-  return (
-    <>
-      <MenuEntry
-        label={t('mindroomUi.messages.messageModerationActions.delete')}
-        icon={Icons.Delete}
-        critical
-        onSelect={() => setOpen(true)}
-      />
-      {open && (
-        <MessageActionDialog
-          title={
-            firstAttachmentName === undefined
-              ? t('mindroomUi.messages.messageModerationActions.deleteMessage')
-              : t('mindroomUi.messages.messageModerationActions.deleteFirstAttachment')
-          }
-          description={
-            firstAttachmentName === undefined
-              ? t(
-                  'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
-                )
-              : t('mindroomUi.messages.messageModerationActions.deleteFirstAttachmentDescription', {
-                  filename: firstAttachmentName?.trim()
-                    ? revealDirectionControls(firstAttachmentName)
-                    : t('sharedUi.msgTypeRenderers.unnamedFile'),
-                })
-          }
-          reasonLabel={`${t('mindroomUi.messages.messageModerationActions.reason')} ${t(
-            'mindroomUi.messages.messageModerationActions.optional'
-          )}`}
-          confirmLabel={t('mindroomUi.messages.messageModerationActions.delete')}
-          busyLabel={t('mindroomUi.messages.messageModerationActions.deleting')}
-          busy={state.busy}
-          error={state.error}
-          onConfirm={(reason) => void handleDelete(reason)}
-          onClose={close}
-        />
-      )}
-    </>
-  );
-}
-
-/** "Report Message": reports the message to the homeserver with a reason. */
-function MessageReportItem({ room, mEvent, onClose }: EventActionItemProps) {
-  const mx = useMatrixClient();
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [state, setState] = useState<ActionState>({ busy: false });
-  const eventId = mEvent.getId();
-  if (!eventId) return null;
-  const close = () => {
-    setOpen(false);
-    setState({ busy: false });
-    onClose?.();
-  };
-  const handleReport = async (reason: string) => {
-    setState({ busy: true });
-    try {
-      await mx.reportEvent(room.roomId, eventId, -100, reason);
-      setState({
-        busy: false,
-        done: t('mindroomUi.messages.messageModerationActions.messageHasBeenReportedToServer'),
-      });
-    } catch {
-      setState({
-        busy: false,
-        error: t(
-          'mindroomUi.messages.messageModerationActions.failedToReportMessagePleaseTryAgain'
-        ),
-      });
-    }
-  };
-  return (
-    <>
-      <MenuEntry
-        label={t('mindroomUi.messages.messageModerationActions.reportMessage')}
-        icon={Icons.Warning}
-        critical
-        onSelect={() => setOpen(true)}
-      />
-      {open && (
-        <MessageActionDialog
-          title={t('mindroomUi.messages.messageModerationActions.reportMessage')}
-          description={t(
-            'mindroomUi.messages.messageModerationActions.reportThisMessageToServerWhichMayThenNotifyThe'
-          )}
-          reasonLabel={t('mindroomUi.messages.messageModerationActions.reason')}
-          confirmLabel={t('mindroomUi.messages.messageModerationActions.report')}
-          busyLabel={t('mindroomUi.messages.messageModerationActions.reporting')}
-          busy={state.busy}
-          error={state.error}
-          done={state.done}
-          onConfirm={(reason) => void handleReport(reason)}
-          onClose={close}
-        />
-      )}
-    </>
   );
 }
 
@@ -817,17 +607,24 @@ function MessageMenu(props: MessageMenuProps) {
       id: 'critical',
       items: [
         confirmed && props.canDelete && (
-          <MessageDeleteItem
+          <MessageModerationItem
             key="delete"
-            room={room}
-            mEvent={mEvent}
+            action="delete"
+            roomId={room.roomId}
+            eventId={eventId}
             onClose={onClose}
             onDeleted={dismissMenu}
             firstAttachmentName={props.firstAttachmentName}
           />
         ),
         confirmed && senderId !== client.getUserId() && (
-          <MessageReportItem key="report" room={room} mEvent={mEvent} onClose={onClose} />
+          <MessageModerationItem
+            key="report"
+            action="report"
+            roomId={room.roomId}
+            eventId={eventId}
+            onClose={onClose}
+          />
         ),
       ],
     },
@@ -1244,7 +1041,8 @@ export function Message({
     baseRef,
     toolbarRef,
     floatingToolbar,
-    reading && focusInside
+    reading && focusInside,
+    sourceIsThreadRoot
   );
 
   const eventId = mEvent.getId() ?? '';

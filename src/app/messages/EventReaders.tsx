@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Avatar, Box, Icon, Icons, Text, config } from 'folds';
-import { type Room, RoomEvent, RoomStateEvent, ThreadEvent } from 'matrix-js-sdk';
+import type { Room } from 'matrix-js-sdk';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { Header, MenuItem } from '../ui/glass/GlassPrimitives';
 import { PageScroll } from '../ui/page/PageScroll';
@@ -11,7 +11,7 @@ import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { getMemberAvatarMxc, getMemberRawDisplayName, withoutNameDisguises } from '../matrix/room';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { ownDirectionLine } from '../ui/directional';
-import { getEventReadersById, sameReaders } from './receiptReaders';
+import { getEventReadersById, observeReceiptReaders, sameReaders } from './receiptReaders';
 
 /** The ID is shown separately, so there is no need to scan the room for name clashes. */
 const getReaderName = (room: Room, userId: string): string =>
@@ -29,35 +29,10 @@ const useEventReaders = (
 
   useLayoutEffect(() => {
     if (!enabled) return undefined;
-    let subscribed = true;
-    let pending = false;
-    const refresh = () => {
+    return observeReceiptReaders(room, () => {
       const next = getEventReadersById(room, eventId, myUserId);
       setReaders((previous) => (sameReaders(previous, next) ? previous : next));
-    };
-    // Scan once per batch, after the SDK sets new members' membership and adds timeline events.
-    const refreshSoon = () => {
-      if (pending) return;
-      pending = true;
-      queueMicrotask(() => {
-        pending = false;
-        if (subscribed) refresh();
-      });
-    };
-    refresh();
-    room.on(RoomEvent.Receipt, refreshSoon);
-    room.on(RoomEvent.Timeline, refreshSoon);
-    room.on(ThreadEvent.Update, refreshSoon);
-    room.on(RoomStateEvent.NewMember, refreshSoon);
-    room.on(RoomStateEvent.Members, refreshSoon);
-    return () => {
-      subscribed = false;
-      room.removeListener(RoomEvent.Receipt, refreshSoon);
-      room.removeListener(RoomEvent.Timeline, refreshSoon);
-      room.removeListener(ThreadEvent.Update, refreshSoon);
-      room.removeListener(RoomStateEvent.NewMember, refreshSoon);
-      room.removeListener(RoomStateEvent.Members, refreshSoon);
-    };
+    });
   }, [room, eventId, myUserId, enabled]);
 
   return enabled ? readers : [];

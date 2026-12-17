@@ -174,11 +174,9 @@ export const ReactionsTooltipText = style({ maxWidth: toRem(240), wordBreak: 'br
 // Banner action buttons (ThreadBannerChrome, ThreadContextBanner, CrossRoomForkDraftBanner) keep
 // their 32 px square geometry via MessageOptionsButton below.
 const toolbarButtonSize = toRem(32);
-const toolbarButtonRadius = config.radii.R400;
 
 // The message hover toolbar's compact buttons are 26 px square inside 2 px of padding, 2 px apart.
 const compactToolbarButtonSize = toRem(26);
-const compactToolbarButtonRadius = corner.control;
 const compactToolbarPadding = toRem(2);
 
 /**
@@ -252,7 +250,7 @@ export const MessageOptionsBar = style([
     padding: compactToolbarPadding,
     selectors: {
       '&&&': {
-        borderRadius: `calc(${compactToolbarButtonRadius} + ${compactToolbarPadding} + ${config.borderWidth.B300})`,
+        borderRadius: `calc(${corner.control} + ${compactToolbarPadding} + ${config.borderWidth.B300})`,
       },
     },
   },
@@ -272,7 +270,7 @@ export const MessageToolbarButton = style({
       blockSize: compactToolbarButtonSize,
       padding: 0,
       flexShrink: 0,
-      borderRadius: compactToolbarButtonRadius,
+      borderRadius: corner.control,
     },
   },
   '@media': {
@@ -354,7 +352,7 @@ export const MessageOptionsButton = style([
         blockSize: toolbarButtonSize,
         padding: 0,
         flexShrink: 0,
-        borderRadius: toolbarButtonRadius,
+        borderRadius: corner.control,
       },
     },
     '@media': {

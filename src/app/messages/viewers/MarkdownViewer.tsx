@@ -39,7 +39,7 @@ const MARKDOWN_VIEWER_SANITIZE_POLICY: SanitizeCustomHtmlOptions['policy'] = {
   },
 };
 
-function MarkdownPage({ text }: { text: string }) {
+export function MarkdownPage({ text, compact = false }: { text: string; compact?: boolean }) {
   const client = useMatrixClient();
   const sanitizeOptions = useBodySanitizeOptions();
   const content = useMemo(() => {
@@ -54,12 +54,13 @@ function MarkdownPage({ text }: { text: string }) {
       mxcImages: false,
       matrixMentions: false,
       showLinkFavicons: false,
+      noninteractive: compact,
     });
     return parseHtml(sanitized, parserOptions);
-  }, [client, sanitizeOptions, text]);
+  }, [client, compact, sanitizeOptions, text]);
 
   return (
-    <div className={css.MarkdownPage} dir="auto">
+    <div className={compact ? css.CompactMarkdownPage : css.MarkdownPage} dir="auto">
       {/* The viewer portal still inherits room context. Keep attachment links out of room cards. */}
       <MessageLinkCardContext value={undefined}>
         <MessageLinkHostContext value={undefined}>

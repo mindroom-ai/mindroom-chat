@@ -91,6 +91,8 @@ const mountMessage = async (
       | 'historicalActivity'
       | 'groupedEventIds'
       | 'messageLayout'
+      | 'canDelete'
+      | 'firstAttachmentName'
       | 'canSendReaction'
       | 'canReplyInThread'
     >
@@ -508,6 +510,52 @@ describe('Message toolbar on a phone', () => {
     expect(document.activeElement).not.toBe(message);
     await press(text, 'touch', message);
     expect(toolbarShown()).toBe(true);
+  });
+
+  it('confirms first-attachment deletion and omits a whitespace-only reason', async () => {
+    allowMenuFocus();
+    const { mx, room, text } = await mountMessage(false, undefined, undefined, {
+      canDelete: true,
+      firstAttachmentName: 'photo.jpg',
+    });
+    const redact = vi.spyOn(mx, 'redactEvent').mockResolvedValue({ event_id: '$redaction' });
+    await press(text, 'touch', row());
+    await press(screen.getByRole('button', { name: 'More Options' }), 'touch');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Delete first attachment' }));
+    expect(
+      dialog.getByText('Only the first attachment (photo.jpg)', { exact: false })
+    ).toBeTruthy();
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '  ' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(redact).toHaveBeenCalledExactlyOnceWith(room.roomId, '$event', undefined, undefined);
+  });
+
+  it('keeps a failed report editable and shows confirmation instead of a second submit', async () => {
+    allowMenuFocus();
+    const { mx, room, text } = await mountMessage(false, undefined, undefined, undefined, {
+      sender: agentId,
+    });
+    const report = vi
+      .spyOn(mx, 'reportEvent')
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValue({});
+    await press(text, 'touch', row());
+    await press(screen.getByRole('button', { name: 'More Options' }), 'touch');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Report Message' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Report Message' }));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '  spam  ' } });
+    const submit = dialog.getByRole('button', { name: 'Report' });
+    fireEvent.click(submit);
+    expect(dialog.getByRole('textbox').hasAttribute('disabled')).toBe(true);
+    expect((await dialog.findByRole('alert')).textContent).toContain('Failed to report message');
+    fireEvent.click(submit);
+    expect((await dialog.findByRole('status')).textContent).toContain('Message has been reported');
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenLastCalledWith(room.roomId, '$event', -100, 'spam');
+    expect(dialog.queryByRole('alert')).toBeNull();
+    expect(dialog.queryByRole('button', { name: 'Report' })).toBeNull();
   });
 
   it('offers Save or Remove from Saved through the phone toolbar menu', async () => {

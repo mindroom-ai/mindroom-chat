@@ -316,4 +316,24 @@ describe('ensureActiveRunsPowerLevel', () => {
     expect(getStateEvent).not.toHaveBeenCalled();
     expect(sendStateEvent).not.toHaveBeenCalled();
   });
+
+  it('retries after a failed write and remembers the successful retry', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const levels = {
+      users: { [ME]: 100 },
+      events: { 'io.mindroom.background_jobs': 0, 'm.room.power_levels': 100 },
+    };
+    const room = await makeRoomWithLevels('!write-retry:example.org', levels, mx);
+    const getStateEvent = vi.spyOn(mx, 'getStateEvent').mockResolvedValue(levels);
+    const sendStateEvent = vi
+      .spyOn(mx, 'sendStateEvent')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ event_id: '$ok' });
+
+    await expect(ensureActiveRunsPowerLevel(mx, room)).resolves.toBe(false);
+    await expect(ensureActiveRunsPowerLevel(mx, room)).resolves.toBe(true);
+    await expect(ensureActiveRunsPowerLevel(mx, room)).resolves.toBe(false);
+    expect(getStateEvent).toHaveBeenCalledTimes(2);
+    expect(sendStateEvent).toHaveBeenCalledTimes(2);
+  });
 });

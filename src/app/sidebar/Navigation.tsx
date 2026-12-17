@@ -156,7 +156,7 @@ type SectionPageRootProps = {
   children: ReactNode;
 };
 
-/** Remembers what a section shows, also while a phone hides the section's own list. */
+/** The page, not its room list, remembers the section's current visit. */
 function RememberSectionPath({ navId }: { navId: string }) {
   useNavToActivePathMapper(navId, true);
   return null;
@@ -189,6 +189,9 @@ export function SectionPageRoot({
 /** A space's page: also remembers the content open in the space, like the other sections. */
 export function SpacePageRoot({ nav, children }: SectionPageRootProps) {
   const space = useSpace();
-  useNavToActivePathMapper(space.roomId, true);
-  return <SectionPageRoot nav={nav}>{children}</SectionPageRoot>;
+  return (
+    <SectionPageRoot navId={space.roomId} nav={nav}>
+      {children}
+    </SectionPageRoot>
+  );
 }

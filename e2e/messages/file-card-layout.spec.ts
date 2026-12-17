@@ -73,6 +73,13 @@ const row = (page: Page, eventId: string) => page.locator(`[data-message-id="${e
 const button = (scope: Locator, name: string) => scope.getByRole('button', { name, exact: true });
 const cardFor = (scope: Locator, name: string) =>
   button(scope, `Download ${name}`).locator('xpath=ancestor::*[@data-file-actions]/../..');
+const csvPeek = (card: Locator) =>
+  card.getByRole('region', { name: CSV.name, exact: true }).getByRole('table');
+const expectCsvPeek = async (card: Locator) => {
+  const table = csvPeek(card);
+  await expect(table.getByRole('columnheader', { name: 'id', exact: true })).toBeVisible();
+  await expect(table.getByRole('cell', { name: '1', exact: true })).toBeVisible();
+};
 const widths = (cards: Locator) =>
   cards.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
 const rem = (el: Element) =>
@@ -216,13 +223,13 @@ async function checkMixedCards(page: Page, layout: number, narrow = false) {
   } else {
     await preview.click();
   }
-  await expect(card.locator('pre code')).toHaveText(CSV.source);
+  await expectCsvPeek(card);
   await expectExpanded(card, bubble, narrow);
   expect((await widths(card))[0]!).toBeGreaterThanOrEqual(collapsedWidth + (narrow ? 0 : 1));
   await expect.poll(() => widths(siblings)).toEqual(Array<number>(4).fill(collapsedWidth));
   await expectActionsClickable(target, card);
   await hide.click();
-  await expect(card.locator('pre code')).toHaveCount(0);
+  await expect(csvPeek(card)).toHaveCount(0);
   await expectCollapsed();
   await preview.hover();
   await expectActionsClickable(target, card);
@@ -264,7 +271,7 @@ test('an own bubble keeps its collapsed card at the start of a wider caption', a
   expect(textBox.width).toBeGreaterThan(collapsedWidth);
   expect((await card.boundingBox())!.x).toBe(textBox.x);
   await button(card, 'Preview').click();
-  await expect(card.locator('pre code')).toHaveText(CSV.source);
+  await expectCsvPeek(card);
   await expectExpanded(card, true);
   expect((await widths(card))[0]!).toBeGreaterThan(collapsedWidth);
 });

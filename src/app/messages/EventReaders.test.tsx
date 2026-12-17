@@ -13,13 +13,13 @@ const setup = () => {
   const { mx, room, join } = readerRoom();
   const target = message('$message', 1);
   room.getUnfilteredTimelineSet().addLiveEvent(target, { addToState: false });
-  const show = (readers?: string[]) =>
-    render(
-      <MatrixClientProvider value={mx}>
-        <EventReaders room={room} eventId="$message" readers={readers} requestClose={vi.fn()} />
-      </MatrixClientProvider>
-    );
-  return { room, target, join, show };
+  const pane = (readers?: string[]) => (
+    <MatrixClientProvider value={mx}>
+      <EventReaders room={room} eventId="$message" readers={readers} requestClose={vi.fn()} />
+    </MatrixClientProvider>
+  );
+  const show = (readers?: string[]) => render(pane(readers));
+  return { room, target, join, pane, show };
 };
 
 it('explains an empty list and updates for receipts and membership changes', async () => {
@@ -66,6 +66,30 @@ it('explains an empty list and updates for receipts and membership changes', asy
   unmount();
   expect(room.listenerCount(RoomEvent.Receipt)).toBe(listeners);
   expect(room.listenerCount(RoomStateEvent.Members)).toBe(memberListeners);
+});
+
+it('drops queued reads after the room changes or the dialog closes', async () => {
+  const previous = setup();
+  const next = setup();
+  next.join(SAM, 'Sam');
+  next.room.addReceipt(synthesizeReceipt(SAM, next.target, ReceiptType.Read));
+  const prevReceipt = synthesizeReceipt(AVERY, previous.target, ReceiptType.Read);
+  const nextReceipt = synthesizeReceipt(AVERY, next.target, ReceiptType.Read);
+  const { rerender, unmount } = previous.show();
+  const previousScans = vi.spyOn(previous.room, 'getJoinedMembers');
+
+  previous.room.emit(RoomEvent.Receipt, prevReceipt, previous.room);
+  rerender(next.pane());
+  await act(async () => {});
+  expect(previousScans).not.toHaveBeenCalled();
+  expect(screen.getByText('Sam')).toBeDefined();
+  expect(screen.queryByText('Avery')).toBeNull();
+
+  const nextScans = vi.spyOn(next.room, 'getJoinedMembers');
+  next.room.emit(RoomEvent.Receipt, nextReceipt, next.room);
+  unmount();
+  await act(async () => {});
+  expect(nextScans).not.toHaveBeenCalled();
 });
 
 it('uses the supplied readers without subscribing or scanning the room', () => {

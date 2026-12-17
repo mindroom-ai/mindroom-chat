@@ -1,8 +1,14 @@
 import {
   MAIN_ROOM_TIMELINE,
+  type EventTimeline,
   type MatrixEvent,
   ReceiptType,
   type Room,
+  RoomEvent,
+  type RoomEventHandlerMap,
+  RoomStateEvent,
+  type Thread,
+  ThreadEvent,
   threadIdForReceipt,
 } from 'matrix-js-sdk';
 
@@ -123,3 +129,82 @@ export const getEventReadersById = (
 
 export const sameReaders = (a: string[], b: string[]): boolean =>
   a.length === b.length && a.every((userId, index) => userId === b[index]);
+
+/** The live timeline the row follows: the open thread's, else the room's. */
+export const receiptLiveTimeline = (room: Room, threadId?: string): EventTimeline | undefined =>
+  threadId ? room.getThread(threadId)?.liveTimeline : room.getLiveTimeline();
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object';
+
+/**
+ * Whether a receipt event holds a receipt of the shown timeline: an unthreaded one, or one of the
+ * open thread (of the main timeline in the room view). A thread's every event gives its sender a
+ * receipt there, so while agents stream these come many a second.
+ */
+const hasShownTimelineReceipt = (receiptEvent: MatrixEvent | undefined, threadId?: string) => {
+  // Without the event (the SDK always passes one) the receipt may be any.
+  if (!receiptEvent) return true;
+  const shown = threadId ?? MAIN_ROOM_TIMELINE;
+  const receipts = Object.values(receiptEvent.getContent())
+    .flatMap((byType) => (isRecord(byType) ? Object.values(byType) : []))
+    .flatMap((byUser) => (isRecord(byUser) ? Object.values(byUser) : []));
+  return receipts.some(
+    (receipt) => !isRecord(receipt) || !receipt.thread_id || receipt.thread_id === shown
+  );
+};
+
+/**
+ * Refreshes once per SDK batch, after the SDK has added the events and set membership.
+ * A historical event can depend on receipts and history anywhere in the room. A live
+ * view watches its own timeline (main when threadId is absent), plus redactions that
+ * can change its newest event in place.
+ */
+export const observeReceiptReaders = (
+  room: Room,
+  refresh: () => void,
+  liveView?: { threadId?: string }
+): (() => void) => {
+  let subscribed = true;
+  let queued = false;
+  const refreshSoon = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (subscribed) refresh();
+    });
+  };
+  const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (...[, , , , data]) => {
+    if (
+      liveView &&
+      data?.timeline &&
+      data.timeline !== receiptLiveTimeline(room, liveView.threadId)
+    ) {
+      return;
+    }
+    refreshSoon();
+  };
+  const onThread = (thread: Thread) => {
+    if (!liveView || thread.id === liveView.threadId) refreshSoon();
+  };
+  const onReceipt = (receiptEvent: MatrixEvent | undefined) => {
+    if (!liveView || hasShownTimelineReceipt(receiptEvent, liveView.threadId)) refreshSoon();
+  };
+  refresh();
+  room.on(RoomEvent.Receipt, onReceipt);
+  room.on(RoomEvent.Timeline, onTimeline);
+  room.on(ThreadEvent.Update, onThread);
+  room.on(RoomStateEvent.NewMember, refreshSoon);
+  room.on(RoomStateEvent.Members, refreshSoon);
+  if (liveView) room.on(RoomEvent.Redaction, refreshSoon);
+  return () => {
+    subscribed = false;
+    room.removeListener(RoomEvent.Receipt, onReceipt);
+    room.removeListener(RoomEvent.Timeline, onTimeline);
+    room.removeListener(ThreadEvent.Update, onThread);
+    room.removeListener(RoomStateEvent.NewMember, refreshSoon);
+    room.removeListener(RoomStateEvent.Members, refreshSoon);
+    if (liveView) room.removeListener(RoomEvent.Redaction, refreshSoon);
+  };
+};

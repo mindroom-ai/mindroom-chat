@@ -2,13 +2,13 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { SETTINGS, SIDEBAR_SWITCH_SETTINGS, type SettingsPageId } from './settingsRegistry';
+import { SETTINGS, type SettingsPageId } from './settingsRegistry';
 
 const APP = fileURLToPath(new URL('../', import.meta.url));
 const read = (path: string) => readFileSync(join(APP, path), 'utf8');
 
 /** The source files each page is built from: its own component and the parts it shows. */
-const PAGE_FILES: Record<Exclude<SettingsPageId, 'sidebar'>, string[]> = {
+const PAGE_FILES: Record<SettingsPageId, string[]> = {
   account: [
     'account/settings/Account.tsx',
     'account/settings/Profile.tsx',
@@ -38,6 +38,7 @@ const PAGE_FILES: Record<Exclude<SettingsPageId, 'sidebar'>, string[]> = {
     'emoji/settings/GlobalPacks.tsx',
     'emoji/settings/ServerPack.tsx',
   ],
+  sidebar: ['settings/pages/InterfaceSettings.tsx', 'settings/pages/AgentInterfaceSettings.tsx'],
   plugins: ['settings/pages/Plugins.tsx'],
   language: ['settings/pages/LanguageRegion.tsx', 'settings/pages/DateFormatSetting.tsx'],
   mindroom: [
@@ -70,10 +71,12 @@ const sourceFiles = (dir: string): string[] =>
   });
 
 describe('every registry setting has a page that renders it', () => {
+  // The Sidebar page builds its tiles dynamically. AgentInterfaceSettings.sidebar.test.tsx
+  // checks their focus ids by following search results to the rendered switches.
   it.each(SETTINGS.filter((setting) => setting.page !== 'sidebar').map((s) => [s.id, s.page]))(
     '%s is a tile on %s',
     (id, page) => {
-      const files = PAGE_FILES[page as Exclude<SettingsPageId, 'sidebar'>];
+      const files = PAGE_FILES[page];
       const quoted = new RegExp(`['"]${id}['"]`);
       expect(
         files.some((file) => quoted.test(read(file))),
@@ -89,17 +92,6 @@ describe('every registry setting has a page that renders it', () => {
       reached.forEach((file) => imports(file).forEach((target) => reached.add(target)));
       parts.forEach((part) => expect(reached.has(part), `${page} shows ${part}`).toBe(true));
     });
-  });
-
-  it('gives each sidebar switch its setting', () => {
-    const sidebarIds = SETTINGS.filter((setting) => setting.page === 'sidebar').map((s) => s.id);
-    expect(sidebarIds.sort()).toEqual(Object.values(SIDEBAR_SWITCH_SETTINGS).sort());
-    expect(read('settings/pages/AgentInterfaceSettings.tsx')).toContain(
-      'focusId={SIDEBAR_SWITCH_SETTINGS[button]}'
-    );
-    expect(imports('settings/pages/InterfaceSettings.tsx')).toContain(
-      'settings/pages/AgentInterfaceSettings.tsx'
-    );
   });
 
   it('uses no focus id the registry does not list', () => {

@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  SUBMISSION_CONTENT_KEY,
+  type SubmissionPart,
+} from '../../src/app/matrix/protocol/submission';
 import { loginWithPassword } from '../helpers/auth';
 import {
   attachBrowserDiagnostics,
@@ -11,6 +15,7 @@ import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
+  type DisposableUser,
 } from '../helpers/disposableAccounts';
 import {
   joinRoom,
@@ -49,6 +54,11 @@ const PYTHON = {
     '',
   ].join('\n'),
 };
+const CSV = {
+  name: 'queue-counts.csv',
+  mimeType: 'text/csv',
+  source: 'queue,count\nready,4\nwaiting,2\n',
+};
 const LOG_START = 'INFO queue monitor started';
 const LOG_END = 'INFO queue monitor stopped';
 const LOG = {
@@ -62,7 +72,8 @@ type FileFixture = { name: string; mimeType: string; source: string };
 const sendFile = async (
   writer: MatrixSession,
   roomId: string,
-  { name, mimeType, source }: FileFixture
+  { name, mimeType, source }: FileFixture,
+  part?: SubmissionPart
 ) => {
   const response = await fetch(`${HOMESERVER}/_matrix/media/v3/upload`, {
     method: 'POST',
@@ -76,6 +87,7 @@ const sendFile = async (
     body: name,
     url,
     info: { mimetype: mimeType, size: Buffer.byteLength(source) },
+    ...(part && { [SUBMISSION_CONTENT_KEY]: part }),
   });
   return { eventId, mediaId: url.slice(url.lastIndexOf('/') + 1) };
 };
@@ -84,6 +96,24 @@ const row = (page: Page, eventId: string) => page.locator(`[data-message-id="${e
 const button = (scope: Locator, name: string) => scope.getByRole('button', { name, exact: true });
 const code = (scope: Locator) => scope.locator('pre code');
 const actions = (scope: Locator) => scope.locator('[data-code-block-actions]');
+
+const openPreviewRoom = async (page: Page, reader: DisposableUser, roomId: string) => {
+  await seedSettings(page, {
+    mediaAutoLoad: true,
+    useSystemTheme: true,
+    lightThemeId: 'light-theme',
+    darkThemeId: 'dark-theme',
+  });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+  await page.evaluate(
+    (path) => {
+      window.history.pushState(null, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    },
+    `/home/${encodeURIComponent(roomId)}/`
+  );
+};
 
 const capturePreviews = async (
   page: Page,
@@ -158,7 +188,70 @@ const capturePreviews = async (
 
 test.use({ viewport: VIEWPORT });
 
-test('small file previews open inline and a large log waits for Preview', async ({
+test('a single small source file opens its inline preview automatically', async ({ page }) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  test.setTimeout(90_000);
+  const reader = await registerDisposableUser(`preview_single_${randomUUID()}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: ROOM_NAME });
+  const diff = await sendFile(reader, roomId, DIFF);
+
+  await openPreviewRoom(page, reader, roomId);
+  const diffRow = row(page, diff.eventId);
+  await expect(button(diffRow, 'Hide preview')).toHaveAttribute('aria-expanded', 'true', {
+    timeout: 30_000,
+  });
+  await expect(code(diffRow)).toHaveText(DIFF.source);
+});
+
+for (const { title, manual } of [
+  { title: 'keeps a manually opened preview', manual: true },
+  { title: 'returns focus from an automatic preview to its toggle', manual: false },
+]) {
+  test(`${title} when the final attachment completes its send`, async ({ page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    test.setTimeout(90_000);
+    const reader = await registerDisposableUser(`preview_partial_${randomUUID()}`, PASSWORD);
+    const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: ROOM_NAME });
+    const part: SubmissionPart = {
+      id: randomUUID(),
+      version: 2,
+      index: 0,
+      total: 2,
+      role: 'attachment',
+      more: true,
+    };
+    const csv = await sendFile(reader, roomId, CSV, part);
+    await openPreviewRoom(page, reader, roomId);
+    const csvRow = row(page, csv.eventId);
+    const region = csvRow.getByRole('region', { name: CSV.name, exact: true });
+    await expect(region).toBeVisible({ timeout: 30_000 });
+    const preview = button(csvRow, 'Preview');
+    const hidePreview = button(csvRow, 'Hide preview');
+    if (manual) {
+      await hidePreview.click();
+      await preview.click();
+      await expect(region).toBeVisible();
+    } else {
+      await region.focus();
+      await expect(region).toBeFocused();
+    }
+
+    const python = await sendFile(reader, roomId, PYTHON, { ...part, index: 1, more: false });
+    await expect(csvRow.getByText(PYTHON.name, { exact: true })).toBeVisible();
+    await expect(row(page, python.eventId)).toHaveCount(0);
+    if (manual) {
+      await expect(region).toBeVisible();
+      await expect(hidePreview).toHaveAttribute('aria-expanded', 'true');
+      await expect(preview).toHaveAttribute('aria-expanded', 'false');
+    } else {
+      await expect(region).toHaveCount(0);
+      await expect(preview).toHaveCount(2);
+      await expect(preview.first()).toBeFocused();
+    }
+  });
+}
+
+test('grouped source files stay collapsed until their previews are opened', async ({
   page,
   context,
 }) => {
@@ -195,25 +288,20 @@ test('small file previews open inline and a large log waits for Preview', async 
     downloads.filter((downloaded) => downloaded === mediaId).length;
 
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await seedSettings(page, {
-    mediaAutoLoad: true,
-    useSystemTheme: true,
-    lightThemeId: 'light-theme',
-    darkThemeId: 'dark-theme',
-  });
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-  await page.evaluate(
-    (path) => {
-      window.history.pushState(null, '', path);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    },
-    `/home/${encodeURIComponent(roomId)}/`
-  );
+  await openPreviewRoom(page, reader, roomId);
 
   const diffRow = row(page, diff.eventId);
   const pythonRow = row(page, python.eventId);
   const logRow = row(page, log.eventId);
+  for (const fileRow of [diffRow, pythonRow, logRow]) {
+    await expect(button(fileRow, 'Preview')).toHaveAttribute('aria-expanded', 'false', {
+      timeout: 30_000,
+    });
+    await expect(code(fileRow)).toHaveCount(0);
+  }
+  expect([countDownloads(diff), countDownloads(python), countDownloads(log)]).toEqual([0, 0, 0]);
+  await button(diffRow, 'Preview').click();
+  await button(pythonRow, 'Preview').click();
   const diffCode = code(diffRow);
   const pythonCode = code(pythonRow);
   await expect(diffCode).toBeVisible({ timeout: 30_000 });

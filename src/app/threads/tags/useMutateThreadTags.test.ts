@@ -18,6 +18,7 @@ import {
   observePendingThreadTagEcho,
   resetPendingThreadTagsForTests,
   setPendingThreadTag,
+  settlePendingThreadTags,
 } from './threadTagPending';
 import {
   buildPerTagStateKey,
@@ -37,6 +38,7 @@ import {
   useMutateThreadTags,
   writeThreadTag,
 } from './useMutateThreadTags';
+import { useRoomThreadResolutionMap, type ThreadResolutionState } from './useRoomThreadTags';
 
 vi.mock('../../i18n/i18n', async () => ({
   default: (await import('i18next')).default,
@@ -305,6 +307,98 @@ describe('useMutateThreadTags', () => {
       );
       expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
     });
+
+    it.each(['before ACK', 'after ACK', 'superseded after ACK'])(
+      'keeps Undo snooze optimistic until the exact receipt and state echo arrive (%s)',
+      async (delivery) => {
+        const userId = '@alice:example.org';
+        const sdk = new MatrixClient({ baseUrl: 'https://example.org', userId });
+        const room = new Room('!room:example.org', sdk, userId, { timelineSupport: true });
+        await room.addLiveEvents([makeStandaloneMessageEvent('$root')], { addToState: false });
+        const snooze = { set_by: userId, set_at: ISO_1, data: { until: '2099-01-01T00:00:00Z' } };
+        const update = (id: string, content: Record<string, unknown>, replacesState?: string) =>
+          room.currentState.setStateEvents([
+            new MatrixEvent({
+              type: MINDROOM_THREAD_TAGS_EVENT,
+              state_key: buildPerTagStateKey('$root', 'snoozed'),
+              room_id: room.roomId,
+              event_id: id,
+              sender: userId,
+              content,
+              unsigned: replacesState ? { replaces_state: replacesState } : undefined,
+            }),
+          ]);
+        update('$previous-snooze', snooze);
+        const store = createStore();
+        const mx = makeClient(room);
+        let row: ThreadResolutionState | undefined;
+        function RoomView() {
+          row = useRoomThreadResolutionMap(room).get('$root');
+          return null;
+        }
+        let renderer!: ReturnType<typeof create>;
+        act(() => {
+          renderer = create(React.createElement(RoomView));
+        });
+        try {
+          const pending = () => hasPendingThreadTags(room, '$root', 'snoozed');
+          const status = () => ({ pending: pending(), setAt: row?.tags?.snoozed?.set_at });
+          const optimistic = { pending: true, setAt: snooze.set_at };
+          await act(async () => setThreadResolved(mx, room, '$root', true, store));
+          expect(store.get(threadResolveUndoStackAtom).at(-1)?.snooze?.metadata).toEqual(snooze);
+          expect(row?.tags?.snoozed).toBeUndefined();
+
+          if (delivery === 'superseded after ACK') act(() => update('$write-2', {}));
+          const put = deferred<{ event_id: string }>();
+          sendStateEvent
+            .mockResolvedValueOnce({ event_id: '$reopened' })
+            .mockReturnValueOnce(put.promise);
+          let undo!: Promise<void>;
+          await act(async () => {
+            undo = pop(mx, store);
+            await vi.waitFor(() => expect(sendStateEvent).toHaveBeenCalledTimes(4));
+          });
+          expect(sendStateEvent).toHaveBeenLastCalledWith(
+            room.roomId,
+            MINDROOM_THREAD_TAGS_EVENT,
+            snooze,
+            buildPerTagStateKey('$root', 'snoozed')
+          );
+          // Resolve's earlier empty sync arrives after Undo has started a byte-identical restore.
+          const whileOld = status();
+          if (delivery !== 'superseded after ACK') act(() => update('$write-2', {}));
+          const afterClear = status();
+
+          if (delivery === 'before ACK') act(() => update('$restored-snooze', snooze));
+          await act(async () => {
+            put.resolve({ event_id: '$restored-snooze' });
+            await undo;
+          });
+          const afterAck = status();
+          if (delivery === 'after ACK') {
+            act(() => update('$older-same-content', snooze));
+            expect.soft(status()).toEqual(optimistic);
+            act(() => update('$restored-snooze', snooze));
+          }
+          if (delivery === 'superseded after ACK')
+            act(() => update('$later-unsnooze', {}, '$restored-snooze'));
+
+          expect.soft(whileOld).toEqual(optimistic);
+          expect.soft(afterClear).toEqual(optimistic);
+          expect
+            .soft(afterAck)
+            .toEqual(
+              delivery === 'before ACK' ? { pending: false, setAt: snooze.set_at } : optimistic
+            );
+          expect(status()).toEqual({
+            pending: false,
+            setAt: delivery === 'superseded after ACK' ? undefined : snooze.set_at,
+          });
+        } finally {
+          act(() => renderer.unmount());
+        }
+      }
+    );
 
     it.each(['before acknowledgment', 'after acknowledgment', 'without an index observer'])(
       'Undo preserves a same-sync draft reopen delivered %s',
@@ -1077,6 +1171,20 @@ describe('useMutateThreadTags', () => {
       '@bob:example.org'
     );
     expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
+  });
+
+  it('keeps an incomplete state response unconfirmed even when old metadata matches', async () => {
+    vi.useFakeTimers();
+    const snooze = { set_by: '@alice:example.org', set_at: ISO_1, data: { until: ISO_2 } };
+    const room = makeRoom([makePerTagEvent('$root', 'snoozed', snooze)]);
+    sendStateEvent.mockResolvedValueOnce(undefined);
+
+    await writeThreadTag(makeClient(room), room, '$root', 'snoozed', true, snooze);
+    settlePendingThreadTags(room, '$root', { tags: { snoozed: snooze } });
+
+    expect(hasPendingThreadTags(room, '$root', 'snoozed')).toBe(true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(hasPendingThreadTags(room, '$root', 'snoozed')).toBe(false);
   });
 
   it.each(['rejection', 'expiry'])('rolls back a pending Reopen on %s', async (outcome) => {

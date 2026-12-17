@@ -1,5 +1,5 @@
-import { appUrl, ensureBasePathTrailingSlash, getAppBasePath } from '../lib/basePath';
-import { createServiceWorkerUrl } from './serviceWorkerRegistration';
+import { appUrl } from '../lib/basePath';
+import { registerAppServiceWorker } from './serviceWorkerRegistration';
 
 declare const __MINDROOM_BUILD_VERSION__: string;
 declare const __MINDROOM_RELEASE_VERSION__: string;
@@ -76,12 +76,7 @@ export const startAppVersionMonitor = ({
       )
         return;
 
-      const swUrl = createServiceWorkerUrl(publishedVersion);
-      await navigator.serviceWorker.register(swUrl, {
-        scope: ensureBasePathTrailingSlash(getAppBasePath()),
-        type: 'classic',
-        updateViaCache: 'none',
-      });
+      await registerAppServiceWorker(navigator.serviceWorker, publishedVersion);
       stagedVersion = publishedVersion;
       // Activation may replace the controller, but it must not navigate this
       // document. The new shell takes over on the user's next reload or visit.

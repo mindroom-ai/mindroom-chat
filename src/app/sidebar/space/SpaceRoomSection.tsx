@@ -33,7 +33,6 @@ import {
 import {
   type RenderedSpaceRoomSection,
   buildRenderedSpaceSections,
-  collectInheritedOrders,
   toActivityTrackedSection,
   useSpaceEditPermissions,
   useSpaceRoomDragMove,
@@ -205,15 +204,7 @@ export function useSpaceRoomSections(
     mode: roomOrders.modeOf(spaceId, rootInheritFrom),
     showTimes: roomOrders.showTimes,
     hasSavedOrder: roomOrders.hasSavedOrder(spaceId),
-    setMode: (nextMode) =>
-      roomOrders.setMode(
-        spaceId,
-        nextMode,
-        rootSection?.orderedTop,
-        nextMode === 'manual'
-          ? collectInheritedOrders(sections, spaceId, roomOrders.hasExplicitMode)
-          : undefined
-      ),
+    setMode: (nextMode) => roomOrders.setMode(spaceId, nextMode, rootSection?.orderedTop, sections),
     setShowTimes: roomOrders.setShowTimes,
   };
 

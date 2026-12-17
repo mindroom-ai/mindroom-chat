@@ -371,27 +371,30 @@ describe('useRoomOrders', () => {
   it('snapshots inheriting sub-spaces on first switch to Custom without breaking inheritance', async () => {
     const harness = mount({
       lists: { '!savedSub': ['!p', '!q'] },
-      modes: { '!root': 'recent', '!overridden': 'name', '!savedSub': 'inherit' },
+      modes: { '!overridden': 'name', '!savedSub': 'inherit' },
     });
 
-    // Empty root + inheriting !sub with no saved list freezes !sub with mode "inherit" atomically,
-    // leaving explicitly overridden and already-saved sub-spaces untouched.
-    await act(async () =>
-      harness.orders.setMode('!root', 'manual', [], {
-        '!sub': ['!zebra', '!alder'],
-        '!overridden': ['!y', '!x'],
-        '!savedSub': ['!q', '!p'],
-        '!emptySub': [],
-      })
-    );
+    // The root has no explicit mode yet. A saved list marked "inherit" does not block
+    // its descendants, but a nearer explicit sort does.
+    const sections = [
+      { spaceId: '!sub', inheritFrom: ['!root'], orderedTop: ['!zebra', '!alder'] },
+      { spaceId: '!overridden', inheritFrom: ['!root'], orderedTop: ['!y', '!x'] },
+      { spaceId: '!blocked', inheritFrom: ['!overridden', '!root'], orderedTop: ['!b'] },
+      { spaceId: '!savedSub', inheritFrom: ['!root'], orderedTop: ['!q', '!p'] },
+      { spaceId: '!leaf', inheritFrom: ['!savedSub', '!root'], orderedTop: ['!l'] },
+      { spaceId: '!emptySub', inheritFrom: ['!root'], orderedTop: [] },
+      { spaceId: '!unrelated', inheritFrom: ['!other'], orderedTop: ['!u'] },
+    ];
+    await act(async () => harness.orders.setMode('!root', 'manual', [], sections));
     expect(harness.setAccountData).toHaveBeenCalledTimes(1);
     expect(harness.setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
-      lists: { '!savedSub': ['!p', '!q'], '!sub': ['!zebra', '!alder'] },
+      lists: { '!savedSub': ['!p', '!q'], '!sub': ['!zebra', '!alder'], '!leaf': ['!l'] },
       modes: {
         '!root': 'manual',
         '!overridden': 'name',
         '!savedSub': 'inherit',
         '!sub': 'inherit',
+        '!leaf': 'inherit',
       },
     });
     expect(harness.orders.hasExplicitMode('!sub')).toBe(false);

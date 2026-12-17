@@ -308,6 +308,8 @@
       "previewByteLimit": "File ini melebihi batas pratinjau. Unduh untuk melihatnya.",
       "invalidDelimitedText": "Teks berpemisah tidak valid. Menampilkan teks mentah.",
       "filterTable": "Filter baris…",
+      "peekTotalRows": "Baris: {{rows}}",
+      "peekShownRows": "Menampilkan {{shown}} dari {{rows}} baris",
       "tableCounts": "Baris: {{rows}} · Kolom: {{columns}} · Hasil: {{matches}}",
       "tableTruncated": "Hanya bagian awal tabel yang ditampilkan. Unduh file untuk melihat semua baris dan kolom.",
       "invalidJson": "JSON tidak valid. Menampilkan teks mentah.",

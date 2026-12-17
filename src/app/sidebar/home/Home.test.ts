@@ -513,9 +513,6 @@ vi.mock('../space/SpaceRoomSection', () => {
 vi.mock('../../ui/nav/useCategoryHandler', async (importOriginal) =>
   importOriginal<typeof import('../../ui/nav/useCategoryHandler')>()
 );
-vi.mock('../../routes/useNavToActivePathMapper', () => ({
-  useNavToActivePathMapper: vi.fn(),
-}));
 vi.mock('../../ui/page/Page', async () => {
   const reactModule = await import('react');
   const passthrough = ({ children }: { children?: React.ReactNode }) =>

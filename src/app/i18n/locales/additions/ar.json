@@ -333,6 +333,8 @@
       "previewByteLimit": "يتجاوز هذا الملف حدود المعاينة. نزّله لعرضه.",
       "invalidDelimitedText": "تنسيق النص المفصول غير صالح. يُعرض المصدر الخام.",
       "filterTable": "تصفية الصفوف…",
+      "peekTotalRows": "الصفوف: ⁨{{rows}}⁩",
+      "peekShownRows": "عرض ⁨{{shown}}⁩ من ⁨{{rows}}⁩ صفوف",
       "tableCounts": "الصفوف: ⁨{{rows}}⁩ · الأعمدة: ⁨{{columns}}⁩ · التطابقات: ⁨{{matches}}⁩",
       "tableTruncated": "يُعرض الجزء الأول من الجدول. نزّل الملف للاطّلاع على كل الصفوف والأعمدة.",
       "invalidJson": "JSON غير صالح. يُعرض المصدر الخام.",

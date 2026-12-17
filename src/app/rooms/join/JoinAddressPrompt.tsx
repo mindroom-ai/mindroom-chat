@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
-import { JoinRule, MatrixError } from 'matrix-js-sdk';
+import { JoinRule, MatrixError, type IPublicRoomsChunkRoom } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import classNames from 'classnames';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
@@ -12,6 +12,7 @@ import { ModalLayer } from '../../ui/ModalLayer';
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { RoomSummaryLoader } from '../RoomSummaryLoader';
+import { filterDirectoryChatRooms, readDirectoryRoomListing } from '../publicRoomDirectory';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useDebounce } from '../../lib/hooks/useDebounce';
@@ -21,12 +22,7 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { getExplorePath } from '../../routes/pathUtils';
 import { JoinRoomRow, ROW_ACTION_ATTRIBUTE } from './JoinRoomRow';
-import {
-  type DirectoryRoom,
-  type JoinAddress,
-  filterDirectoryRooms,
-  parseJoinAddress,
-} from './joinAddress';
+import { type JoinAddress, parseJoinAddress } from './joinAddress';
 import * as dialogCss from '../../ui/DialogChrome.css';
 import * as modalCss from '../../ui/Modal500.css';
 import * as css from './JoinRoom.css';
@@ -88,8 +84,8 @@ type DirectoryRoomsProps = {
 /** The public rooms of the user's own server, paged, narrowed by the search text. */
 function DirectoryRooms({ search, term, onOpen }: DirectoryRoomsProps) {
   const { t } = useTranslation();
-  const avatarUrl = useAvatarUrl();
   const mx = useMatrixClient();
+  const useAuthentication = useMediaAuthentication();
   const allRooms = useAtomValue(allRoomsAtom);
 
   const directory = useInfiniteQuery({
@@ -107,11 +103,11 @@ function DirectoryRooms({ search, term, onOpen }: DirectoryRoomsProps) {
   });
 
   const rooms = useMemo(() => {
-    const byId = new Map<string, DirectoryRoom>();
+    const byId = new Map<string, IPublicRoomsChunkRoom>();
     directory.data?.pages.forEach((page) =>
       page.chunk.forEach((room) => byId.set(room.room_id, room))
     );
-    return filterDirectoryRooms([...byId.values()], search);
+    return filterDirectoryChatRooms([...byId.values()], search);
   }, [directory.data, search]);
 
   const labelId = 'join-room-directory-label';
@@ -137,13 +133,9 @@ function DirectoryRooms({ search, term, onOpen }: DirectoryRoomsProps) {
           {rooms.map((room) => (
             <JoinRoomRow
               key={room.room_id}
+              {...readDirectoryRoomListing(mx, useAuthentication, room)}
               roomIdOrAlias={room.room_id}
-              roomId={room.room_id}
               name={room.name || room.canonical_alias || room.room_id}
-              topic={room.topic}
-              avatarUrl={avatarUrl(room.avatar_url)}
-              memberCount={room.num_joined_members}
-              joinRule={(room.join_rule as JoinRule | undefined) ?? JoinRule.Public}
               allRooms={allRooms}
               onOpen={onOpen}
             />
