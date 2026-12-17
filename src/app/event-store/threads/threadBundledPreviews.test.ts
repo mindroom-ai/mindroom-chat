@@ -366,15 +366,21 @@ describe('fresh-device bundled thread presentation', () => {
       const card = () =>
         buildCompactThreadCardViewModelFromRecord({
           record: buildThreadRecord({ room, threadRootId: rootId, currentUserId: userId }),
-          room, mx, useAuthentication: false,
+          room,
+          mx,
+          useAuthentication: false,
         });
       expect(card().previewText).toContain('Public finding');
       expect(card().isUnread).toBe(true);
-      room.addReceipt(new MatrixEvent({
-        type: 'm.receipt',
-        room_id: roomId,
-        content: { $earlier: { [ReceiptType.Read]: { [userId]: { ts: 4100, thread_id: rootId } } } },
-      }));
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: roomId,
+          content: {
+            $earlier: { [ReceiptType.Read]: { [userId]: { ts: 4100, thread_id: rootId } } },
+          },
+        })
+      );
       expect(card().isUnread).toBe(false);
       // The same wire flags on a non-agent's reply cannot hide that newer unread reply.
       setKnownMindroomAgents(userId, new Set());
@@ -387,21 +393,29 @@ describe('fresh-device bundled thread presentation', () => {
     }
   });
 
-  it('does not make a quiet-only sender a contributor on a loaded thread card', () => {
-    const { room, root, mx } = fixture({});
+  it('does not make a quiet-only sender a contributor on a loaded thread card', async () => {
+    const { room, root, mx } = fixture({ count: 1 });
     const support = Thread.hasServerSideSupport;
     const threads = vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     Thread.hasServerSideSupport = FeatureSupport.None;
     const draft = new MatrixEvent({ ...quietReply(), room_id: roomId });
     try {
+      room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
       room.createThread(rootId, root, [draft], false);
       const writer = '@writer:example.org';
-      const record = () => buildThreadRecord({
-        room, threadRootId: rootId, fallbackParticipantIds: [writer],
-      });
+      const record = () =>
+        buildThreadRecord({
+          room,
+          threadRootId: rootId,
+          threadRootEvent: root,
+          fallbackParticipantIds: [writer],
+        });
       const avatars = (value: ReturnType<typeof record>) =>
         buildCompactThreadCardViewModelFromRecord({
-          record: value, room, mx, useAuthentication: false,
+          record: value,
+          room,
+          mx,
+          useAuthentication: false,
         }).participants.map(({ userId: id }) => id);
       const before = record();
       expect(avatars(before)).toContain(author);
@@ -414,6 +428,14 @@ describe('fresh-device bundled thread presentation', () => {
       expect(matchesThreadPeopleFilter(after, [writer])).toBe(true);
       expect(after.status.replyCount).toBe(1);
       expect(after.presentation.messageCount).toBe(1);
+
+      const publicReply = new MatrixEvent({
+        ...reply('$public', 'Public finding', 4000), room_id: roomId,
+      });
+      await room.addLiveEvents([publicReply], { addToState: false });
+      const posted = record();
+      expect(avatars(posted)).toContain(author);
+      expect(matchesThreadPeopleFilter(posted, [author])).toBe(true);
     } finally {
       Thread.hasServerSideSupport = support;
       threads.mockRestore();

@@ -166,7 +166,6 @@ it('shows live frames only in expanded Working and retires the disclosure on ord
   }
 });
 
-
 it('stops abandoned progress after the newest durable checkpoint ages out, including on reload', async () => {
   vi.useFakeTimers();
   const { room, parent, checkpoint, cards } = fixture();
@@ -187,42 +186,65 @@ it('stops abandoned progress after the newest durable checkpoint ages out, inclu
   view.unmount();
   render(cards());
   expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
-  expect(screen.getByText('Interrupted')).toBeTruthy();
+  expect(screen.getByText(/interrupted/i)).toBeTruthy();
 });
 
-it.each([undefined, '$thread'])('keeps old progress live only with a matching unexpired lease (thread: %s)', async (threadId) => {
-  vi.useFakeTimers();
-  const { room, parent, cards, event } = fixture(threadId);
-  if (!threadId) await room.addLiveEvents([parent], { addToState: false });
-  vi.setSystemTime(parent.getTs() + STREAM_IDLE_LIMIT_MS + 1);
-  const lease = (thread_id: string | null, sender = AGENT) => new MatrixEvent({
-    ...event(MINDROOM_ACTIVE_RUNS_EVENT, `$lease-${sender}-${thread_id}`, {
-      version: 1, updated_at: Date.now(), ttl_ms: 30_000, threads: [{ thread_id }],
-    }).event,
-    state_key: sender,
-    sender,
-  });
-  await room.addLiveEvents([lease(threadId ? null : '$other-thread'), lease(threadId ?? null, '@mindroom_other:example.org')], {
-    addToState: true,
-  });
-  render(cards());
-  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
-  await act(async () => room.addLiveEvents([lease(threadId ?? null)], { addToState: true }));
-  expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
-  act(() => vi.advanceTimersByTime(30_001));
-  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
-});
+it.each([undefined, '$thread'])(
+  'keeps old progress live only with a matching unexpired lease (thread: %s)',
+  async (threadId) => {
+    vi.useFakeTimers();
+    const { room, parent, cards, event } = fixture(threadId);
+    if (!threadId) await room.addLiveEvents([parent], { addToState: false });
+    vi.setSystemTime(parent.getTs() + STREAM_IDLE_LIMIT_MS + 1);
+    const lease = (thread_id: string | null, sender = AGENT) =>
+      new MatrixEvent({
+        ...event(MINDROOM_ACTIVE_RUNS_EVENT, `$lease-${sender}-${thread_id}`, {
+          version: 1,
+          updated_at: Date.now(),
+          ttl_ms: 30_000,
+          threads: [{ thread_id }],
+        }).event,
+        state_key: sender,
+        sender,
+      });
+    await room.addLiveEvents(
+      [
+        lease(threadId ? null : '$other-thread'),
+        lease(threadId ?? null, '@mindroom_other:example.org'),
+      ],
+      {
+        addToState: true,
+      }
+    );
+    render(cards());
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+    await act(async () => room.addLiveEvents([lease(threadId ?? null)], { addToState: true }));
+    expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
+    act(() => vi.advanceTimersByTime(30_001));
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  }
+);
 
-it.each(['leave', 'ban'])('drops Working when the sender membership changes to %s', async (membership) => {
-  vi.useFakeTimers();
-  const { room, parent, cards, event } = fixture();
-  await room.addLiveEvents([parent], { addToState: false });
-  render(cards());
-  expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
-  await act(async () => room.addLiveEvents([new MatrixEvent({
-    ...event('m.room.member', '$left', { membership }).event,
-    state_key: AGENT,
-  })], { addToState: true }));
-  act(() => vi.advanceTimersByTime(1_000));
-  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
-});
+it.each(['leave', 'ban'])(
+  'drops Working when the sender membership changes to %s',
+  async (membership) => {
+    vi.useFakeTimers();
+    const { room, parent, cards, event } = fixture();
+    await room.addLiveEvents([parent], { addToState: false });
+    render(cards());
+    expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
+    await act(async () =>
+      room.addLiveEvents(
+        [
+          new MatrixEvent({
+            ...event('m.room.member', '$left', { membership }).event,
+            state_key: AGENT,
+          }),
+        ],
+        { addToState: true }
+      )
+    );
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  }
+);

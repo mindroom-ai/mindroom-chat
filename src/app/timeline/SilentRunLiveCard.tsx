@@ -67,7 +67,11 @@ export function SilentRunLiveCard({ room, event }: { room: Room; event: MatrixEv
     return (
       <TimelineDisclosure
         kind="silent"
-        label={<>{t('mindroomUi.workflowRun.status.interrupted')} · <bdi>{displayName}</bdi></>}
+        label={
+          <>
+            {t('mindroomUi.workflowRun.status.interrupted')} · <bdi>{displayName}</bdi>
+          </>
+        }
       />
     );
   }
