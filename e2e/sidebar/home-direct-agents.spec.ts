@@ -170,51 +170,58 @@ test('Home opens the same newest agent DM that Direct Messages lists first', asy
   expect(await isArchived(older)).toBe(false);
 });
 
-test('Home keeps an Invite draft tied to its original agent DM', async ({ page }) => {
-  const [{ viewer, agent, older, newer, root }, invitee] = await Promise.all([
-    seedAgentDms('invite_draft'),
-    registerDisposableUser(`hda_invitee_${RUN}`, PASSWORD),
-  ]);
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
-  await homeNav(page)
-    .getByRole('tab', { name: /^Agents(?:,|$)/ })
-    .click();
-  const agents = page.getByTestId('home-agents-section');
-  await roomLink(agents, older).hover();
-  await agents.getByRole('button', { name: 'More Options', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Invite', exact: true }).click();
+for (const [tab, sectionId, roomName] of [
+  ['Agents', 'home-agents-section', 'Earlier DM'],
+  ['DMs', 'home-direct-section', 'Thread reply DM'],
+] as const) {
+  test(`Home keeps an Invite draft tied to its original agent DM from ${tab}`, async ({ page }) => {
+    const listName = tab.toLowerCase();
+    const [{ viewer, agent, older, newer, root }, invitee] = await Promise.all([
+      seedAgentDms(`invite_${listName}`),
+      registerDisposableUser(`hda_invitee_${listName}_${RUN}`, PASSWORD),
+    ]);
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
+    const [originalRoom, replacement] = tab === 'Agents' ? [older, newer] : [newer, older];
+    await homeNav(page)
+      .getByRole('tab', { name: new RegExp(`^${tab}(?:,|$)`) })
+      .click();
+    const section = page.getByTestId(sectionId);
+    await roomLink(section, originalRoom).hover();
+    await section.getByRole('button', { name: 'More Options', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Invite', exact: true }).click();
 
-  const dialog = page.getByRole('dialog', { name: /^Invite to .*Earlier DM/ });
-  await dialog.getByRole('button', { name: '+ Add invite note', exact: true }).click();
-  const note = dialog.getByPlaceholder('Add a note to your invite...');
-  const draft = 'Please join this conversation.';
-  await note.fill(draft);
+    const dialog = page.getByRole('dialog', { name: new RegExp(`^Invite to .*${roomName}`) });
+    await dialog.getByRole('button', { name: '+ Add invite note', exact: true }).click();
+    const note = dialog.getByPlaceholder('Add a note to your invite...');
+    const draft = 'Please join this conversation.';
+    await note.fill(draft);
 
-  await sendRoomMessage(HOMESERVER, agent.accessToken, newer, {
-    msgtype: 'm.text',
-    body: 'A thread reply makes this the primary DM',
-    ...threadRelation(root),
-  });
-  await expect(roomLink(agents, newer)).toHaveCount(1);
-  await expect(roomLink(agents, older)).toHaveCount(0);
-  await expect(note).toHaveValue(draft);
-
-  const search = dialog.getByRole('searchbox');
-  await search.fill(invitee.userId);
-  await search.press('Enter');
-  const invitationIn = async (roomId: string) => {
-    const { chunk } = await matrixFetch<{
-      chunk: { state_key: string; content: { membership: string; reason?: string } }[];
-    }>(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/members?membership=invite`, {
-      accessToken: viewer.accessToken,
+    await sendRoomMessage(HOMESERVER, agent.accessToken, newer, {
+      msgtype: 'm.text',
+      body: 'A thread reply makes this the primary DM',
+      ...threadRelation(root),
     });
-    return chunk.find((event) => event.state_key === invitee.userId)?.content;
-  };
-  await expect
-    .poll(() => invitationIn(older))
-    .toMatchObject({ membership: 'invite', reason: draft });
-  expect(await invitationIn(newer)).toBeUndefined();
-});
+    await expect(roomLink(section, replacement)).toHaveCount(1);
+    await expect(roomLink(section, originalRoom)).toHaveCount(0);
+    await expect(note).toHaveValue(draft);
+
+    const search = dialog.getByRole('searchbox');
+    await search.fill(invitee.userId);
+    await search.press('Enter');
+    const invitationIn = async (roomId: string) => {
+      const { chunk } = await matrixFetch<{
+        chunk: { state_key: string; content: { membership: string; reason?: string } }[];
+      }>(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/members?membership=invite`, {
+        accessToken: viewer.accessToken,
+      });
+      return chunk.find((event) => event.state_key === invitee.userId)?.content;
+    };
+    await expect
+      .poll(() => invitationIn(originalRoom))
+      .toMatchObject({ membership: 'invite', reason: draft });
+    expect(await invitationIn(replacement)).toBeUndefined();
+  });
+}
 
 test('browses and filters Home lists without losing conversations or Direct Messages rail preferences', async ({
   page,
