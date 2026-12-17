@@ -84,9 +84,9 @@ const TRAVEL_GAP_PX = 6;
 // The lowest a toolbar moved into its row goes: this far above the row's bottom.
 const ROW_END_GAP_PX = 4;
 
-/** The toolbar can use the reading layout's transparent gap inside the scroll padding. */
-const coveredUntilY = (scroller: HTMLElement, reading: boolean): number => {
-  const inset = reading ? readVisibleTopInset(scroller) : readTopInset(scroller);
+/** Reading toolbars and thread roots can use the transparent gap below the sticky banner. */
+const coveredUntilY = (scroller: HTMLElement, usePaintedEdge: boolean): number => {
+  const inset = usePaintedEdge ? readVisibleTopInset(scroller) : readTopInset(scroller);
   return scroller.getBoundingClientRect().top + inset + TRAVEL_GAP_PX;
 };
 
@@ -263,7 +263,8 @@ export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
   shown: boolean,
-  focused = false
+  focused = false,
+  isThreadRoot = false
 ) => {
   const [clearance, setClearance] = useState<{
     offset?: number;
@@ -335,7 +336,7 @@ export const useToolbarClearance = (
         );
         const sender = row.querySelector(SENDER_LINE);
         const [senderLine] = sender ? controlSpan(sender) : [];
-        const covered = coveredUntilY(scroller, !!readingBody) - rowRect.top;
+        const covered = coveredUntilY(scroller, !!readingBody || isThreadRoot) - rowRect.top;
         const top =
           toolbarOffset(
             resting,
@@ -447,7 +448,7 @@ export const useToolbarClearance = (
       resize?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [rowRef, toolbarRef, shown, focused]);
+  }, [rowRef, toolbarRef, shown, focused, isThreadRoot]);
 
   return clearance;
 };
