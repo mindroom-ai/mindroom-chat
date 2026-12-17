@@ -1,4 +1,3 @@
-import { useTranslation } from 'react-i18next';
 import { RefObject, useCallback, useEffect, useMemo, useState } from 'react';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
@@ -10,6 +9,8 @@ import type { OpenRoomEventHandler } from './roomEventOpenController';
 type RoomTimelineMinimapOptions = {
   threadEvents: readonly MatrixEvent[];
   attachmentSends: AttachmentSendRows;
+  getRowContent: (event: MatrixEvent) => Record<string, unknown>;
+  isHidden: (event: MatrixEvent) => boolean;
   scrollRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
   handleOpenEvent: OpenRoomEventHandler;
@@ -18,11 +19,12 @@ type RoomTimelineMinimapOptions = {
 export const useRoomTimelineMinimap = ({
   threadEvents,
   attachmentSends,
+  getRowContent,
+  isHidden,
   scrollRef,
   contentRef,
   handleOpenEvent,
 }: RoomTimelineMinimapOptions) => {
-  const { t } = useTranslation();
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
   // Fine-pointer only (like the reference implementation): touch devices
   // never see the minimap, so skip deriving items and tracking scroll there.
@@ -41,9 +43,12 @@ export const useRoomTimelineMinimap = ({
   const minimapEnabled = minimapPointerFine && threadEvents.length > 0;
   const trustVersion = useAgentTrustVersion();
   const minimapItems = useMemo(() => {
-    void trustVersion;
-    return minimapEnabled ? deriveTimelineMinimapItems(threadEvents, t, attachmentSends) : [];
-  }, [minimapEnabled, threadEvents, t, trustVersion, attachmentSends]);
+    // A data revision also invalidates the row lookup when an SDK event is redacted in place.
+    void [trustVersion, getRowContent];
+    return minimapEnabled
+      ? deriveTimelineMinimapItems(threadEvents, attachmentSends, isHidden)
+      : [];
+  }, [minimapEnabled, threadEvents, trustVersion, attachmentSends, getRowContent, isHidden]);
   useTimelineMinimapInView(scrollRef, contentRef, minimapItems, minimapStripMap, minimapEnabled);
   const handleMinimapSelect = useCallback(
     (item: TimelineMinimapItem) => {
@@ -62,5 +67,5 @@ export const useRoomTimelineMinimap = ({
     [handleOpenEvent]
   );
 
-  return { minimapStripMap, minimapItems, handleMinimapSelect, handleMinimapScrub };
+  return { minimapStripMap, minimapItems, getRowContent, handleMinimapSelect, handleMinimapScrub };
 };

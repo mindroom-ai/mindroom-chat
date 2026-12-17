@@ -1,7 +1,7 @@
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { describe, expect, it, vi } from 'vitest';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { attachmentSendRows } from './attachmentSendRows';
+import { attachmentSendRows, EMPTY_ATTACHMENT_SEND_ROWS } from './attachmentSendRows';
 import {
   deriveTimelineMinimapItems,
   resolveTimelineMinimapHeightStyle,
@@ -10,7 +10,6 @@ import {
   resolveTimelineMinimapSlotIndex,
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MAX_SLOTS,
-  TimelineMinimapEvent,
 } from './timelineMinimapViewModel';
 import {
   hasMindroomAgentMessageMetadata,
@@ -19,24 +18,27 @@ import {
 
 trustAgentsOfViewer('@viewer:server');
 
+const ROOM = '!room:server';
+const VIEWER = '@viewer:server';
+const room = new Room(ROOM, createClient({ baseUrl: 'https://example.org' }), VIEWER);
 const makeEvent = (input: {
   id?: string;
   type?: string;
   sender?: string;
   content?: Record<string, unknown>;
-  redacted?: boolean;
-}): TimelineMinimapEvent => ({
-  getId: () => input.id,
-  getType: () => input.type ?? 'm.room.message',
-  getSender: () => input.sender,
-  getContent: () => input.content ?? {},
-  isRedacted: () => input.redacted ?? false,
-});
+}) =>
+  new MatrixEvent({
+    event_id: input.id,
+    room_id: ROOM,
+    type: input.type ?? 'm.room.message',
+    sender: input.sender ?? VIEWER,
+    content: input.content ?? {},
+  });
 
-const userMessage = (id: string, body: string): TimelineMinimapEvent =>
-  makeEvent({ id, sender: '@bas:server', content: { msgtype: 'm.text', body } });
+const userMessage = (id: string, body: string) =>
+  makeEvent({ id, content: { msgtype: 'm.text', body } });
 
-const agentMessage = (id: string, body: string): TimelineMinimapEvent =>
+const agentMessage = (id: string, body: string) =>
   makeEvent({ id, sender: '@mindroom_assistant:server', content: { msgtype: 'm.text', body } });
 
 describe('minimap geometry', () => {
@@ -204,13 +206,10 @@ describe('agent identity', () => {
 });
 
 describe('deriveTimelineMinimapItems', () => {
-  it('uses the caption preview at the attachment anchor only while the send is grouped', () => {
+  it('uses the actual grouped caption at the root anchor, without creating a second tick', () => {
     const part = (index: number, content: Record<string, unknown>) =>
-      new MatrixEvent({
-        event_id: `$part${index}`,
-        room_id: '!room:example.org',
-        sender: '@sender:example.org',
-        type: 'm.room.message',
+      makeEvent({
+        id: `$part${index}`,
         content: {
           ...content,
           'io.mindroom.submission': {
@@ -226,138 +225,62 @@ describe('deriveTimelineMinimapItems', () => {
     const anchor = part(0, {
       msgtype: 'm.file',
       body: 'report.txt',
-      url: 'mxc://example.org/file',
+      url: 'mxc://server/file',
     });
-    const caption = part(1, { msgtype: 'm.text', body: 'The report is ready' });
+    const caption = part(1, {
+      msgtype: 'm.text',
+      body: 'The report is ready',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>The <em>report</em> is ready</p>',
+    });
     const rows = [anchor, caption];
-    const room = new Room(
-      '!room:example.org',
-      createClient({ baseUrl: 'https://example.org' }),
-      '@viewer:example.org'
-    );
     const events = [anchor, agentMessage('$answer', 'Thanks'), caption];
-    expect(
-      deriveTimelineMinimapItems(events, undefined, attachmentSendRows({ room, rows }))
-    ).toEqual([{ id: '$part0', userText: 'The report is ready', agentText: 'Thanks' }]);
+    const visible = () => false;
+    const grouped = attachmentSendRows({ room, rows });
+    expect(deriveTimelineMinimapItems(events, grouped, visible)).toEqual([
+      { id: '$part0', bodyEvent: caption },
+    ]);
     const separateRows = attachmentSendRows({ room, rows, keepIds: new Set([caption.getId()!]) });
-    expect(deriveTimelineMinimapItems(events, undefined, separateRows)).toEqual([
-      { id: '$part0', userText: 'report.txt', agentText: 'Thanks' },
-      { id: '$part1', userText: 'The report is ready', agentText: null },
+    expect(deriveTimelineMinimapItems(events, separateRows, visible)).toEqual([
+      { id: '$part0', bodyEvent: anchor },
+      { id: '$part1', bodyEvent: caption },
     ]);
   });
 
-  it('creates one stripe per non-agent message with the final agent reply preview', () => {
-    const items = deriveTimelineMinimapItems([
-      userMessage('$u1', 'first question'),
-      agentMessage('$a1', 'thinking...'),
-      agentMessage('$a2', 'final answer one'),
-      userMessage('$u2', 'second   question\nwith newline'),
-      agentMessage('$a3', 'final answer two'),
+  it('keeps visible human rows in order and never reads answer bodies', () => {
+    const first = userMessage('$root', 'First question');
+    const followup = makeEvent({
+      id: '$followup',
+      sender: '@bridge:server',
+      content: { msgtype: 'm.text', body: 'Follow-up', 'io.mindroom.ai_run': { version: 1 } },
+    });
+    const ignored = makeEvent({ id: '$ignored', sender: '@ignored:server' });
+    const hidden = userMessage('$hidden', 'Hidden by the timeline');
+    const redacted = userMessage('$redacted', 'Removed');
+    redacted.makeRedacted(makeEvent({ id: '$redaction', type: 'm.room.redaction' }), room);
+    const answer = agentMessage('$answer', 'Answer');
+    const readAnswer = vi.spyOn(answer, 'getContent');
+    const readQuestion = vi.spyOn(first, 'getContent');
+    expect(
+      deriveTimelineMinimapItems(
+        [
+          first,
+          answer,
+          ignored,
+          hidden,
+          redacted,
+          makeEvent({}),
+          makeEvent({ id: '$member', type: 'm.room.member' }),
+          followup,
+        ],
+        EMPTY_ATTACHMENT_SEND_ROWS,
+        (event) => event.getSender() === '@ignored:server' || event === hidden
+      )
+    ).toEqual([
+      { id: '$root', bodyEvent: first },
+      { id: '$followup', bodyEvent: followup },
     ]);
-
-    expect(items).toEqual([
-      { id: '$u1', userText: 'first question', agentText: 'final answer one' },
-      { id: '$u2', userText: 'second question with newline', agentText: 'final answer two' },
-    ]);
-  });
-
-  it('does not treat metadata from a human sender as agent identity', () => {
-    const items = deriveTimelineMinimapItems([
-      userMessage('$u1', 'question'),
-      makeEvent({
-        id: '$a1',
-        sender: '@bridge:server',
-        content: { msgtype: 'm.text', body: 'answer', 'io.mindroom.ai_run': { version: 1 } },
-      }),
-    ]);
-
-    expect(items).toEqual([
-      { id: '$u1', userText: 'question', agentText: null },
-      { id: '$a1', userText: 'answer', agentText: null },
-    ]);
-  });
-
-  it('keeps the last non-empty agent preview when trailing agent events have no text', () => {
-    const items = deriveTimelineMinimapItems([
-      userMessage('$u1', 'question'),
-      agentMessage('$a1', 'the answer'),
-      agentMessage('$a2', ''),
-    ]);
-
-    expect(items).toEqual([{ id: '$u1', userText: 'question', agentText: 'the answer' }]);
-  });
-
-  it('scans backwards per turn without reading intermediate agent content', () => {
-    const skippedGetContent = vi.fn(() => ({ msgtype: 'm.text', body: 'intermediate reply' }));
-    const intermediate: TimelineMinimapEvent = {
-      getId: () => '$a1',
-      getType: () => 'm.room.message',
-      getSender: () => '@mindroom_assistant:server',
-      getContent: skippedGetContent,
-    };
-
-    const items = deriveTimelineMinimapItems([
-      userMessage('$u1', 'question'),
-      intermediate,
-      agentMessage('$a2', 'final reply'),
-    ]);
-
-    expect(items).toEqual([{ id: '$u1', userText: 'question', agentText: 'final reply' }]);
-    expect(skippedGetContent).not.toHaveBeenCalled();
-  });
-
-  it('does not pair an agent reply across a redacted question', () => {
-    const items = deriveTimelineMinimapItems([
-      userMessage('$u1', 'first question'),
-      agentMessage('$a1', 'answer one'),
-      makeEvent({
-        id: '$u2',
-        sender: '@bas:server',
-        content: {},
-        redacted: true,
-      }),
-      agentMessage('$a2', 'answer two'),
-    ]);
-
-    expect(items).toEqual([{ id: '$u1', userText: 'first question', agentText: 'answer one' }]);
-  });
-
-  it('still pairs across redacted agent messages', () => {
-    const items = deriveTimelineMinimapItems([
-      userMessage('$u1', 'question'),
-      makeEvent({
-        id: '$a1',
-        sender: '@mindroom_assistant:server',
-        content: {},
-        redacted: true,
-      }),
-      agentMessage('$a2', 'the answer'),
-    ]);
-
-    expect(items).toEqual([{ id: '$u1', userText: 'question', agentText: 'the answer' }]);
-  });
-
-  it('ignores non-message events, redacted messages, and events without ids', () => {
-    const items = deriveTimelineMinimapItems([
-      makeEvent({ id: '$m1', type: 'm.room.member', sender: '@bas:server' }),
-      userMessage('$u1', 'question'),
-      makeEvent({
-        id: '$r1',
-        sender: '@bas:server',
-        content: { msgtype: 'm.text', body: 'redacted' },
-        redacted: true,
-      }),
-      makeEvent({ sender: '@bas:server', content: { msgtype: 'm.text', body: 'no id' } }),
-      makeEvent({
-        id: '$img',
-        sender: '@bas:server',
-        content: { msgtype: 'm.image', body: 'photo.png' },
-      }),
-    ]);
-
-    expect(items).toEqual([
-      { id: '$u1', userText: 'question', agentText: null },
-      { id: '$img', userText: 'photo.png', agentText: null },
-    ]);
+    expect(readAnswer).not.toHaveBeenCalled();
+    expect(readQuestion).not.toHaveBeenCalled();
   });
 });

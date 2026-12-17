@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { useRef, useState } from 'react';
+import { type ComponentProps, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { TimelineMinimap, useTimelineMinimapInView } from './TimelineMinimap';
+import { createClient, MatrixEvent } from 'matrix-js-sdk';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { TimelineMinimap as Rail, useTimelineMinimapInView } from './TimelineMinimap';
 import * as css from './TimelineMinimap.css';
 import {
   TIMELINE_MINIMAP_MAX_SLOTS,
@@ -22,18 +26,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const ITEMS = [
-  { id: '$a', userText: 'First turn', agentText: 'First reply' },
-  { id: '$b', userText: 'Second turn', agentText: 'Second reply' },
-  { id: '$c', userText: 'Third turn', agentText: 'Third reply' },
-];
+const ME = '@reader:example.org';
+const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+const message = (id: string, content: Record<string, unknown>) =>
+  new MatrixEvent({
+    event_id: id,
+    type: 'm.room.message',
+    room_id: '!room:example.org',
+    sender: ME,
+    content: { msgtype: 'm.text', ...content },
+  });
+const item = (id: string, body: string): TimelineMinimapItem => ({
+  id,
+  bodyEvent: message(id, { body }),
+});
+const ITEMS = [item('$a', 'First turn'), item('$b', 'Second turn'), item('$c', 'Third turn')];
+const makeItems = (count: number) =>
+  Array.from({ length: count }, (_, index) => item(`$m${index}`, `Turn ${index + 1}`));
 
-const makeItems = (count: number): TimelineMinimapItem[] =>
-  Array.from({ length: count }, (_, index) => ({
-    id: `$m${index}`,
-    userText: `Turn ${index + 1}`,
-    agentText: `Reply ${index + 1}`,
-  }));
+function TimelineMinimap(props: Omit<ComponentProps<typeof Rail>, 'getContent'>) {
+  return (
+    <MatrixClientProvider value={mx}>
+      <ClientConfigProvider value={{ messageRendering: { linkFavicons: true } }}>
+        <Rail
+          {...props}
+          getContent={(event) =>
+            getLatestMessageContent(event, getEditedEvent(event.getId()!, event, undefined))
+          }
+        />
+      </ClientConfigProvider>
+    </MatrixClientProvider>
+  );
+}
 
 const mockRailRect = (rail: HTMLElement) => {
   rail.getBoundingClientRect = () =>
@@ -75,9 +99,60 @@ function InViewHarness({ items }: { items: readonly TimelineMinimapItem[] }) {
 }
 
 describe('TimelineMinimap', () => {
+  it('mounts only the selected message, shows its formatted edit and never activates its links or disclosures', () => {
+    const bodyEvent = message('$root', { body: 'Original route' });
+    const items = [
+      { id: '$root', bodyEvent },
+      item('$b', 'Second turn\nBring https://example.org/checklist'),
+    ];
+    const show = () => <TimelineMinimap items={items} stripMap={new Map()} onSelect={vi.fn()} />;
+    const { container, rerender } = render(show());
+    const rail = screen.getByRole('slider');
+    expect(screen.queryByText('Original route')).toBeNull();
+    fireEvent.focus(rail);
+    expect(rail.getAttribute('aria-valuetext')).toBe('Original route');
+
+    bodyEvent.makeReplaced(
+      message('$edit', {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: 'Plain fallback',
+          format: 'org.matrix.custom.html',
+          formatted_body:
+            '<mx-reply>Quoted history</mx-reply><p>Check the <strong>route</strong>.</p>' +
+            '<p>See <a href="https://example.org/route">the map</a> or https://example.org/backup.</p>' +
+            '<pre><code>next_stop()</code></pre><img src="mxc://example.org/file" alt="map sketch">' +
+            '<details><summary>Notes</summary>Closed notes</details><span data-mx-spoiler>Hidden stop</span>',
+        },
+      })
+    );
+    rerender(show());
+    const preview = document.getElementById(rail.getAttribute('aria-describedby')!);
+    expect(preview?.querySelector('strong')?.textContent).toBe('route');
+    expect(preview?.querySelector('pre code')?.textContent).toBe('next_stop()');
+    expect(preview?.textContent).toContain('the map');
+    expect(preview?.textContent).toContain('map sketch');
+    expect(preview?.textContent).not.toMatch(
+      /Original route|Plain fallback|Quoted history|Closed notes|Hidden stop/
+    );
+    expect(rail.childElementCount).toBe(2); // Only the painted ticks are inside the button.
+    expect(container.querySelector('a, details, img, [tabindex], [role="button"]')).toBeNull();
+    expect(container.querySelectorAll('button')).toHaveLength(1);
+
+    fireEvent.keyDown(rail, { key: 'End' });
+    expect(container.querySelector('strong, a')).toBeNull();
+    expect(screen.getByText(/^Second turn/).textContent).toBe(
+      'Second turn\nBring https://example.org/checklist'
+    );
+    expect(rail.getAttribute('aria-valuenow')).toBe('1');
+    fireEvent.blur(rail);
+    expect(screen.queryByText(/^Second turn/)).toBeNull();
+  });
+
   it('jumps on a plain Space or Enter, never on a chord, which it still cancels, or a key another listener took', () => {
     const onSelect = vi.fn();
-    const items = ['$a', '$b'].map((id) => ({ id, userText: id, agentText: null }));
+    const items = ['$a', '$b'].map((id) => item(id, id));
     render(<TimelineMinimap items={items} stripMap={new Map()} onSelect={onSelect} />);
     const rail = screen.getByRole('slider');
     fireEvent.focus(rail);

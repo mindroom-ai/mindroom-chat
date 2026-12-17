@@ -2,16 +2,30 @@
 // apps/web/src/components/chat/TimelineMinimap.tsx), Copyright (c) 2026 T3 Tools Inc.,
 // MIT License. The license text is in licenses/T3-Code-MIT.txt; NOTICE lists the port.
 import { useTranslation } from 'react-i18next';
+import { MsgType, type MatrixEvent } from 'matrix-js-sdk';
 import {
   MouseEvent,
   PointerEvent,
   RefObject,
   useCallback,
   useEffect,
+  useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
+import { getLocalizedThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
 import { formatNumber } from '../lib/localDigits';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { trimReplyFromBody } from '../matrix/room';
+import { getFormattedMessageBody, getMediaCaption } from '../messages/content/bodyUrls';
+import { RenderBody } from '../messages/content/RenderBody';
+import { withTextBodyHtmlFallback } from '../messages/content/textBodyHtmlFallback';
+import {
+  getPassiveMessageHtmlParser,
+  LINKIFY_OPTS,
+} from '../messages/html/react-custom-html-parser';
+import { revealDirectionControls } from '../ui/directional';
 import { blockSelection } from '../ui/dragSelection';
 import {
   TIMELINE_MINIMAP_MAX_SLOTS,
@@ -158,20 +172,45 @@ export const useTimelineMinimapInView = (
 
 type TimelineMinimapProps = {
   items: readonly TimelineMinimapItem[];
+  getContent: (event: MatrixEvent) => Record<string, unknown>;
   stripMap: Map<string, HTMLSpanElement>;
   scrollRef?: RefObject<HTMLElement | null>;
   onSelect: (item: TimelineMinimapItem) => void;
   onScrub?: (item: TimelineMinimapItem) => void;
 };
 
+function MinimapMessageBody({
+  roomId,
+  body,
+  customBody,
+}: {
+  roomId?: string;
+  body: string;
+  customBody?: string;
+}) {
+  const mx = useMatrixClient();
+  const parserOptions = useMemo(() => getPassiveMessageHtmlParser(mx, roomId, true), [mx, roomId]);
+  return (
+    <RenderBody
+      body={body}
+      customBody={customBody}
+      htmlReactParserOptions={parserOptions}
+      linkifyOpts={LINKIFY_OPTS}
+      noninteractive
+    />
+  );
+}
+
 export function TimelineMinimap({
   items,
+  getContent,
   stripMap,
   scrollRef,
   onSelect,
   onScrub,
 }: TimelineMinimapProps) {
   const { t, i18n } = useTranslation();
+  const previewBodyId = useId();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const railRef = useRef<HTMLButtonElement>(null);
   const dragRef = useRef<{ pointerId: number; lastItemId: string; unblock: () => void } | null>(
@@ -253,9 +292,27 @@ export function TimelineMinimap({
     resolvedActiveIndex === null
       ? 0
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
-  let activeTooltipTranslate = '-50%';
-  if (resolvedActiveIndex === 0) activeTooltipTranslate = '0%';
-  else if (resolvedActiveIndex === items.length - 1) activeTooltipTranslate = '-100%';
+  const railHeight = resolveTimelineMinimapHeightStyle(items.length);
+  const content = activeItem && getContent(activeItem.bodyEvent);
+  const text =
+    content?.msgtype === MsgType.Text ||
+    content?.msgtype === MsgType.Notice ||
+    content?.msgtype === MsgType.Emote;
+  const body =
+    (content &&
+      (text && typeof content.body === 'string'
+        ? trimReplyFromBody(content.body)
+        : (getMediaCaption(content) ?? getLocalizedThreadMessagePreviewText(content, t)))) ||
+    t('mindroomUi.threads.timelineMinimap.message');
+  const customBody = content
+    ? getFormattedMessageBody(
+        text ? withTextBodyHtmlFallback({ ...content, body }, false) : content
+      )
+    : undefined;
+  // An HTML message's plain fallback can include text the visible body keeps hidden.
+  const valueText = customBody
+    ? undefined
+    : revealDirectionControls(body.replace(/\s+/g, ' ').trim());
 
   const resolveActiveIndexFromPointer = useCallback(
     (event: MouseEvent<HTMLElement>) => {
@@ -301,18 +358,15 @@ export function TimelineMinimap({
           type="button"
           className={css.MinimapRail}
           data-expanded={resolvedActiveIndex !== null ? 'true' : 'false'}
-          style={{ height: resolveTimelineMinimapHeightStyle(items.length) }}
+          style={{ height: railHeight }}
           role="slider"
           aria-label={t('mindroomUi.threads.timelineMinimap.jumpToMessage')}
           aria-orientation="vertical"
           aria-valuemin={0}
           aria-valuemax={items.length - 1}
           aria-valuenow={resolvedActiveIndex ?? undefined}
-          aria-valuetext={
-            activeItem
-              ? [activeItem.userText ?? 'Message', activeItem.agentText].filter(Boolean).join(' — ')
-              : 'Message'
-          }
+          aria-valuetext={valueText}
+          aria-describedby={customBody ? previewBodyId : undefined}
           onBlur={clearHover}
           onFocus={() => setActiveIndex((current) => current ?? 0)}
           onPointerDown={(event) => {
@@ -428,31 +482,38 @@ export function TimelineMinimap({
               />
             );
           })}
-          {activeItem && resolvedActiveIndex !== null && (
-            <span
-              className={css.MinimapPreviewCard}
-              style={{
-                top: `${activeTopPercent}%`,
-                transform: `translateY(${activeTooltipTranslate})`,
-              }}
-            >
-              {items.length > TIMELINE_MINIMAP_MAX_SLOTS && (
-                <span className={css.MinimapPreviewMeta}>
-                  {`${formatNumber(resolvedActiveIndex + 1, i18n?.language)} / ${formatNumber(
-                    items.length,
-                    i18n?.language
-                  )}`}
-                </span>
-              )}
-              <span className={css.MinimapPreviewTitle}>
-                {activeItem.userText ?? t('mindroomUi.threads.timelineMinimap.message')}
-              </span>
-              {activeItem.agentText && (
-                <span className={css.MinimapPreviewBody}>{activeItem.agentText}</span>
-              )}
-            </span>
-          )}
         </button>
+        {activeItem && resolvedActiveIndex !== null && (
+          <div
+            className={css.MinimapPreviewCard}
+            aria-hidden="true"
+            inert
+            style={{
+              top: `clamp(${css.previewSafeInset}, 50% + max(0px, ${railHeight}) * ${activeTopPercent / 100 - 0.5}, 100% - ${css.previewSafeInset})`,
+            }}
+          >
+            {items.length > TIMELINE_MINIMAP_MAX_SLOTS && (
+              <div className={css.MinimapPreviewMeta}>
+                {`${formatNumber(resolvedActiveIndex + 1, i18n?.language)} / ${formatNumber(
+                  items.length,
+                  i18n?.language
+                )}`}
+              </div>
+            )}
+            <div
+              className={css.MinimapPreviewBody}
+              id={previewBodyId}
+              dir="auto"
+              style={{ whiteSpace: customBody ? 'normal' : 'pre-wrap' }}
+            >
+              <MinimapMessageBody
+                roomId={activeItem.bodyEvent.getRoomId()}
+                body={body}
+                customBody={customBody}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

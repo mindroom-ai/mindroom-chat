@@ -55,7 +55,7 @@ import { getMemberAvatarMxc, getSenderName } from '../matrix/room';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
   getMessageLinkThreadTitle,
-  getReactCustomHtmlParser,
+  getPassiveMessageHtmlParser,
   LINKIFY_OPTS,
 } from '../messages/html/react-custom-html-parser';
 import { ManualExpansionStateContext } from '../messages/manualExpansionState';
@@ -302,13 +302,7 @@ export function ThreadPeek({
   const { roomPath, navigateRoomThread } = useRoomNavigate();
   const openHref = useHref(withSearchParam(roomPath(roomId, linkedReplyId), { threadId }));
   const htmlReactParserOptions = useMemo(
-    () =>
-      getReactCustomHtmlParser(mx, roomId, {
-        linkifyOpts: LINKIFY_OPTS,
-        matrixMentions: false,
-        mxcImages: false,
-        passive: true,
-      }),
+    () => getPassiveMessageHtmlParser(mx, roomId),
     [mx, roomId]
   );
   const [disclosures] = useState(() => new Map<string, boolean>());

@@ -42,6 +42,11 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
       lastQuestionId = await sendRoomMessage(homeserver, human.accessToken, roomId, {
         msgtype: 'm.text',
         body: `Question number ${turn} about the setup?`,
+        ...(turn === 1 && {
+          format: 'org.matrix.custom.html',
+          formatted_body:
+            '<p>Question number 1 about the <strong>setup</strong>?</p><p>Where does it start?</p>',
+        }),
         ...threadRelation(rootId),
       });
     }
@@ -143,12 +148,14 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
     }
   };
 
-  // Hover the second stripe: the first follow-up question and its answer share a preview.
+  // Hover the second stripe: see the formatted follow-up question, not the answer.
   await hoverStripe(1);
   await expect(
     minimap.getByText('Question number 1 about the setup?', { exact: true })
   ).toBeVisible();
-  await expect(minimap.getByText(/^Answer number 2\./)).toBeVisible();
+  await expect(minimap.locator('strong')).toHaveText('setup');
+  await expect(minimap.getByText('Where does it start?', { exact: true })).toBeVisible();
+  await expect(minimap.getByText(/^Answer number 2\./)).toHaveCount(0);
   await page.screenshot({ path: 'ui-audit/minimap-hover.png' });
   for (let index = 2; index < QUESTION_COUNT; index += 1) {
     await hoverStripe(index);
