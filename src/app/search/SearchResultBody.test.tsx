@@ -308,6 +308,13 @@ describe('SearchResultBody', () => {
   it.each(['$original', '$revision'])(
     'checks homeserver redaction of detached %s without trusting the sync hint',
     async (target) => {
+      if (target === '$revision') {
+        const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+        Reflect.deleteProperty(AbortSignal, 'any');
+        onTestFinished(() => {
+          if (any) Object.defineProperty(AbortSignal, 'any', any);
+        });
+      }
       const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
       const actualRoom = new Room(ROOM_ID, client, VIEWER);
       client.store.storeRoom(actualRoom);
@@ -415,8 +422,16 @@ describe('SearchResultBody', () => {
         await remount();
         expect(questionCard()?.textContent).toContain('GreenYou chose');
       }
+      let finishStaleRead: ((event: IEventWithRoomId) => void) | undefined;
+      if (target === '$revision') {
+        fetch.mockImplementationOnce(() => new Promise((resolve) => (finishStaleRead = resolve)));
+        await sync(redaction(target, '@another:elsewhere.org'));
+        expect(finishStaleRead).toBeDefined();
+        expect(questionCard()?.textContent).not.toContain('You chose');
+      }
       removed = true;
       await sync(redaction(target, AGENT));
+      await act(async () => finishStaleRead?.(original));
       expect(actualRoom.findEventById(target)).toBeUndefined();
       expect(actualRoom.redactedBundledEdits.has(target)).toBe(false);
       expect.soft(questionCard()?.textContent).not.toMatch(/Answered|You chose/);
