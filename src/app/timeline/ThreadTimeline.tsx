@@ -952,7 +952,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
       workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
       isHiddenBeforeFolding(event),
-    [isHiddenBeforeFolding, isSilentFoldBreak, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
+    [
+      isHiddenBeforeFolding,
+      isSilentFoldBreak,
+      threadSummaryTimeline,
+      workflowRunShelves.hiddenEventIds,
+    ]
   );
   const isTurnRowSkipped = useMemo(
     () =>

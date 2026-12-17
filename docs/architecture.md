@@ -263,11 +263,14 @@ The initially collapsed disclosure uses normal edits and live frames, exposes dr
 progress only when expanded, and has no Stop action. Normal Stop is unchanged. Ordinary history
 brings the parent and edits; a limited sync containing only a replacement does not create a row.
 
-Quiet progress is not searchable chat, new activity, unread or a notification. The first public
+Quiet progress is not searchable chat, new activity, unread or a notification. It cannot replace
+the last public preview or expose draft tools in thread details. When a key arrives, the existing
+thread projection folds the notice without waiting for another event. The first public
 finding, error or approval pause is a new ordinary message in the same room or thread. It counts
 like any other reply even if the notice was already read, and later edits use the public message's
-ID. The writer retires the notice by ordinary redaction and, when suppressing a run, records the
-immutable silent audit separately. `silent_scheduled` and `m.reference` still serve wakes/audits,
+ID. The writer retires the notice by ordinary redaction. Cached history uses the SDK's room-version
+rule for the target and respects redactions the SDK rejected. When suppressing a run the writer
+records the immutable silent audit separately. `silent_scheduled` and `m.reference` still serve wakes/audits,
 not live progress. Upgrade Chat before the writer.
 
 **Room presentation default:** `io.mindroom.default_view_mode` is room state with an empty state key

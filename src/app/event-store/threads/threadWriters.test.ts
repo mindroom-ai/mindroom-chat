@@ -103,7 +103,11 @@ describe('readRawThreadReplies', () => {
   });
 
   it('counts a quiet reply for completeness without adding its sender to People', () => {
-    const room = new Room('!room:example.org', createClient({ baseUrl: 'https://example.org', userId: ADA }), ADA);
+    const room = new Room(
+      '!room:example.org',
+      createClient({ baseUrl: 'https://example.org', userId: ADA }),
+      ADA
+    );
     const visible = reply(BEN);
     const draft = reply(CY, ROOT, {
       msgtype: 'm.notice',

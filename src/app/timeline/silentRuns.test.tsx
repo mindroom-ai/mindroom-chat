@@ -520,10 +520,18 @@ describe('live silent replies', () => {
     expect(dateTile).toBe(auditLabel.closest('[data-index]'));
     const estimate = (prior: MatrixEvent[]) => {
       const { rows, view } = projectThreadSilentRuns(
-        [event(ROOT, -100), ...prior], [audit], ROOT, undefined, new Set(), room
+        [event(ROOT, -100), ...prior],
+        [audit],
+        ROOT,
+        undefined,
+        new Set(),
+        room
       );
-      return threadTimelineRowSizing({ threadEvents: rows, compactLayout: false, silentRuns: view })
-        .estimateSize(rows.indexOf(audit));
+      return threadTimelineRowSizing({
+        threadEvents: rows,
+        compactLayout: false,
+        silentRuns: view,
+      }).estimateSize(rows.indexOf(audit));
     };
     expect(estimate([parent])).toBe(estimate([]));
   });

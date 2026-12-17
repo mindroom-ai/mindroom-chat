@@ -3,6 +3,7 @@ import {
   FeatureSupport,
   MatrixEvent,
   Room,
+  RoomEvent,
   Thread,
   type IEvent,
 } from 'matrix-js-sdk';
@@ -12,7 +13,7 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { getEditedEvent, getEditStreamFinishTs } from '../../matrix/room';
 import { createPreferLiveEventMapper } from './eventRepository';
-import { insertCachedRoomTimeline } from '../sdk/roomTimelineSdk';
+import { insertCachedRoomTimeline, prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import {
   aggregateCachedRelationEvents,
   applyCachedRedactions,
@@ -768,18 +769,32 @@ describe('a page with a redaction by someone who may not redact the event', () =
     return new MatrixEvent({ ...raw, content: { redacts } });
   };
 
-  it.each(['10', '11'])('hydrates a content-only retirement according to room v%s', (version) => {
-    const { live } = moderatedRoom(version);
-    const draft = target();
-    Object.assign(draft.getOriginalContent(), {
-      msgtype: 'm.notice',
-      'io.mindroom.stream_status': 'streaming',
-      'io.mindroom.quiet_progress': true,
-      'io.mindroom.suppress_push': true,
-    });
-    hydrateCachedEvents({ room: live, events: [draft, contentRedaction(ALICE)] });
-    expect(draft.isRedacted()).toBe(version === '11');
-  });
+  it.each(['10', '11'])(
+    'prepends a content-only retirement according to room v%s',
+    async (version) => {
+      const { live } = moderatedRoom(version);
+      const draft = target();
+      Object.assign(draft.getOriginalContent(), {
+        msgtype: 'm.notice',
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.quiet_progress': true,
+        'io.mindroom.suppress_push': true,
+      });
+      const atPlacement: boolean[] = [];
+      live.on(RoomEvent.Timeline, (event) => {
+        if (event === draft) atPlacement.push(event.isRedacted());
+      });
+      await prependCachedRoomTimeline({
+        mx: client,
+        room: live,
+        events: [contentRedaction(ALICE), draft],
+        firstTimeline: live.getLiveTimeline(),
+        beforeToken: null,
+        showThreadRepliesInRoom: false,
+      });
+      expect(atPlacement).toEqual([version === '11']);
+    }
+  );
 
   it('cannot revive a rejected room-v11 redaction from a cached copy', async () => {
     const { live, add } = moderatedRoom('11');

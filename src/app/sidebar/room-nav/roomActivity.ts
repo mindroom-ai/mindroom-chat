@@ -75,7 +75,9 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
         maxTs = Math.max(maxTs, validTs(reply.getTs?.()));
       } else if (
         reply
-          ? reply.isRedacted?.() || isThreadSummaryEvent(reply) || isQuietBeforeDelivery(reply, room)
+          ? reply.isRedacted?.() ||
+            isThreadSummaryEvent(reply) ||
+            isQuietBeforeDelivery(reply, room)
           : !hasLoadedFirstThreadPage(thread)
       ) {
         // Use the SDK bundle, not a watcher-only copy the SDK cannot redact.

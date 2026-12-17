@@ -74,7 +74,12 @@ import {
   useRoomTimelineUnread,
   useShownInScrollArea,
 } from './roomTimelineUnread';
-import { loadedRangeOfRows, roomQuietNotices, rowIndexOfLoaded, type RenderedRoomRows } from './membershipFolds';
+import {
+  loadedRangeOfRows,
+  roomQuietNotices,
+  rowIndexOfLoaded,
+  type RenderedRoomRows,
+} from './membershipFolds';
 import {
   NO_RENDERED_ROOM_ROWS,
   forgetFormedFoldHeights,
@@ -84,7 +89,12 @@ import {
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { useBodySanitizeOptions } from '../messages/content/useBodySanitizeOptions';
-import { isTimelineRowHidden, pasteFileOwnsRow, ROOM_INTRO_KEY, roomTimelineRowSizing } from './roomTimelineRows';
+import {
+  isTimelineRowHidden,
+  pasteFileOwnsRow,
+  ROOM_INTRO_KEY,
+  roomTimelineRowSizing,
+} from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
@@ -272,7 +282,7 @@ export function RoomRowsTimeline({
     eventId,
     focusEventId
   );
-  const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
+  const { trustedAccountIds, viewerId, membershipRevision } = trusted;
   // A Compact room with no cards can still mount these ordinary room rows.
   const readHistoricalActivity = useHistoricalActivity(
     room,
@@ -289,14 +299,12 @@ export function RoomRowsTimeline({
         feature.rowRepaintRevision,
         state.overviewRefreshCounter,
         decryptRevision,
-        trustVersion,
       ] as const,
     [
       state.timeline,
       feature.rowRepaintRevision,
       state.overviewRefreshCounter,
       decryptRevision,
-      trustVersion,
     ]
   );
   // Outside Find, a transcript stays readable when its voice message is outside the window.
@@ -304,7 +312,7 @@ export function RoomRowsTimeline({
   const voiceTranscripts = useVoiceTranscriptPlan(
     useMemo(() => {
       // SDK edits, decryptions and explicitly revealed echoes can change the plan in place.
-      void [rowDataRevision, membershipRevision, trustVersion];
+      void [rowDataRevision, membershipRevision];
       void eventId;
       void focusEventId;
       return {
@@ -339,7 +347,6 @@ export function RoomRowsTimeline({
       threadReplyCountMap,
       membershipRevision,
       trustedAccountIds,
-      trustVersion,
       viewerId,
       voiceEvents,
     ])
@@ -681,11 +688,17 @@ export function RoomRowsTimeline({
   const showRoomIntro =
     state.liveTimelineLinked && activeTimelineRange.start === 0 && !hasOlderRoomHistory;
   const leadingPinRows = activeTimelineRange.start === 0 ? renderAfterRoomRow() : undefined;
-  const overviewLiveRuns = threadIndex.roomOverviewOrderActive ? roomQuietNotices(room, renderableEvents) : [];
+  const overviewLiveRuns = threadIndex.roomOverviewOrderActive
+    ? roomQuietNotices(room, renderableEvents)
+    : [];
   // Keep the measured tile mounted when runs change so a surviving disclosure keeps focus.
   const roomLeadingKey = latestAtTop
-    ? overviewLiveRuns.length ? '__room_working__' : undefined
-    : showRoomIntro || leadingPinRows ? ROOM_INTRO_KEY : undefined;
+    ? overviewLiveRuns.length
+      ? '__room_working__'
+      : undefined
+    : showRoomIntro || leadingPinRows
+      ? ROOM_INTRO_KEY
+      : undefined;
   const roomLeadingOffset = roomLeadingKey ? 1 : 0;
   const roomLeadingOffsetRef = useLatestRef(roomLeadingOffset);
   const itemCount = roomWindowRows.length + roomLeadingOffset;
