@@ -1069,7 +1069,8 @@
       "external": {
         "title": "مكالمة خارجية",
         "inApp": "مكالمة في ⁨{{appName}}⁩",
-        "others": "الآخرون"
+        "others": "الآخرون",
+        "remoteSpeaker": "المتحدث ⁨{{number}}⁩"
       },
       "transcript": {
         "title": "مكالمة صوتية",

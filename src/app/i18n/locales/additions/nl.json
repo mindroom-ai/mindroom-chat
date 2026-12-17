@@ -997,7 +997,8 @@
       "external": {
         "title": "Extern gesprek",
         "inApp": "Gesprek in {{appName}}",
-        "others": "Anderen"
+        "others": "Anderen",
+        "remoteSpeaker": "Spreker {{number}}"
       },
       "transcript": {
         "title": "Spraakoproep",

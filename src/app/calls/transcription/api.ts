@@ -7,6 +7,7 @@ import {
   type MindroomFetch,
   type MindroomRequestInit,
 } from '../../lib/mindroomHttp';
+import { isRemoteSpeakerNumber } from '../../lib/remoteSpeaker';
 import type { SpeechStretch } from './speechCapture';
 
 const API_PATH = '/api/call-transcripts/v1';
@@ -29,7 +30,7 @@ export type TranscriptCall = {
 };
 
 /** One line of the live transcript: what someone said, or a gap. */
-export type TranscriptLine = {
+type TranscriptLineFields = {
   id: string;
   callId: string;
   userId: string;
@@ -38,6 +39,15 @@ export type TranscriptLine = {
   saidAt: string;
   seconds: number;
 } & ({ kind: 'speech'; text: string } | { kind: 'gap'; reason: 'paused' | 'not-transcribed' });
+
+export type TranscriptLine = TranscriptLineFields & { remoteSpeaker?: number };
+type WireTranscriptLine = TranscriptLineFields & { remoteSpeaker?: unknown };
+
+/** Ignore bad optional labels without losing any lines or moving the poll cursor. */
+const readTranscriptLine = ({ remoteSpeaker, ...line }: WireTranscriptLine): TranscriptLine =>
+  line.kind === 'speech' && line.speaker === 'others' && isRemoteSpeakerNumber(remoteSpeaker)
+    ? { ...line, remoteSpeaker }
+    : line;
 
 /** A room's live call, its lines so far and the names to show them under. */
 export type LiveCall = {
@@ -207,15 +217,15 @@ export class TranscriptionClient {
     const form = new FormData();
     form.append('audio', wav, 'speech.wav');
     form.append('startedAt', startedAt.toISOString());
-    const { line } = await this.sendJson<{ line: TranscriptLine | null }>(
+    const { line } = await this.sendJson<{ line: WireTranscriptLine | null }>(
       `/calls/${encodeURIComponent(callId)}/speech`,
       { method: 'POST', body: form, signal }
     );
-    return line;
+    return line && readTranscriptLine(line);
   }
 
   /** The room's live call, with its lines after the line `after` (all of them without it). */
-  live(
+  async live(
     roomId: string,
     after?: string,
     signal?: AbortSignal,
@@ -225,10 +235,10 @@ export class TranscriptionClient {
     const cursor = after === undefined ? '' : `after=${encodeURIComponent(after)}`;
     const params = [agentOnly ? 'agentOnly=true' : '', cursor].filter(Boolean).join('&');
     const query = params ? `?${params}` : '';
-    return this.sendJson<LiveCall>(`/rooms/${encodeURIComponent(roomId)}/call${query}`, {
-      method: 'GET',
-      signal,
-      timeoutMs,
-    });
+    const live = await this.sendJson<Omit<LiveCall, 'lines'> & { lines: WireTranscriptLine[] }>(
+      `/rooms/${encodeURIComponent(roomId)}/call${query}`,
+      { method: 'GET', signal, timeoutMs }
+    );
+    return { ...live, lines: live.lines.map(readTranscriptLine) };
   }
 }

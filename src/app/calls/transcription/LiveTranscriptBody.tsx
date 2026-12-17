@@ -8,6 +8,7 @@ import { getSenderName } from '../../matrix/room';
 import { NameWithUserId } from '../../matrix/NameWithUserId';
 import { CallMemberAvatar } from '../CallTile';
 import type { TranscriptLine } from './api';
+import { remoteSpeakerLabel } from './remoteSpeakerLabel';
 import type { LiveTranscript } from './transcriptionState';
 import { useExternalCallTitle } from './useExternalCallTitle';
 import type { LiveTranscriptView } from './useLiveTranscript';
@@ -29,6 +30,7 @@ type Item =
       key: string;
       userId: string;
       others: boolean;
+      remoteSpeaker: number | undefined;
       parts: Array<{ id: string; text: string }>;
     }
   | { kind: 'gap'; key: string; reason: keyof typeof GAP_KEYS };
@@ -52,12 +54,17 @@ const groupLines = (lines: readonly TranscriptLine[]): Item[] =>
       return items;
     }
     const last = items[items.length - 1];
-    const others = line.speaker === 'others';
-    if (last?.kind === 'speech' && last.userId === line.userId && last.others === others) {
-      last.parts.push({ id: line.id, text: joined(line.text) });
+    const { id, userId, speaker, remoteSpeaker, text } = line;
+    const others = speaker === 'others';
+    if (
+      last?.kind === 'speech' &&
+      last.userId === userId &&
+      last.others === others &&
+      last.remoteSpeaker === remoteSpeaker
+    ) {
+      last.parts.push({ id, text: joined(text) });
     } else {
-      const parts = [{ id: line.id, text: line.text }];
-      items.push({ kind: 'speech', key: line.id, userId: line.userId, others, parts });
+      items.push({ kind: 'speech', key: id, userId, others, remoteSpeaker, parts: [{ id, text }] });
     }
     return items;
   }, []);
@@ -118,7 +125,7 @@ function Lines({ room, live }: { room: Room; live: LiveTranscript }) {
                 <span className={css.NameRow} data-live-transcript-name="">
                   {item.others ? (
                     <Text as="span" size="T300" className={css.Name}>
-                      {t('featureUi.calls.external.others')}
+                      {remoteSpeakerLabel(t, item.remoteSpeaker)}
                     </Text>
                   ) : (
                     <NameWithUserId
