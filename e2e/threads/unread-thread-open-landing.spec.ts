@@ -518,10 +518,12 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
       await page.evaluate(() => localStorage.removeItem('e2e-unfocused-opening'));
       await page.reload();
       await checkStart('second-rejected-opening');
-      await expect.poll(() => read.responses).toEqual([
-        [backlog.newestId, 403],
-        [backlog.newestId, 403],
-      ]);
+      await expect
+        .poll(() => read.responses)
+        .toEqual([
+          [backlog.newestId, 403],
+          [backlog.newestId, 403],
+        ]);
       failReceipt = false;
       await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
       await expect.poll(() => read.acknowledged).toEqual([backlog.newestId]);
