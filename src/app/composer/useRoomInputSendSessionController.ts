@@ -119,8 +119,8 @@ type SessionComposer = {
   attachments: RoomInputAttachmentAccess;
   buildUploadMessageContent: UseRoomInputSendSessionControllerOptions['buildUploadMessageContent'];
   clearReplyDraft: UseRoomInputSendSessionControllerOptions['clearReplyDraft'];
-  /** Puts a caption back: in the editor while it shows `context`, else in its stored draft. */
-  restoreText: (context: ComposerContext, fragment: Descendant[]) => void;
+  /** Puts text back, or leaves a caption waiting for the promoted thread to be empty. */
+  restoreText: (context: ComposerContext, fragment: Descendant[], waitForEmpty?: true) => void;
   /**
    * Reports a sent room message, only while the composer is mounted and shows `context`: true when
    * that opened the message's thread.
@@ -466,20 +466,29 @@ export const forgetDeliveredPaste = (nodes: Descendant[] = [], fileName: string)
   });
 };
 
-const restoreComposerFallback = (session: SendSession) => {
+const restoreComposerFallback = (session: SendSession, stop?: 'dispose') => {
   // A caption that failed before it had a row of its own (its long-text file did not
   // upload, or an earlier upload of a lifecycle-complete send failed) goes back into the
   // composer instead of parking in the session: by then the uploads have left the board, so
   // the board's Send-again affordance that resumes a blocked session no longer exists.
   session.textPending = false;
   const fragment = takeSendDraftSnapshot(session.composerFallback);
-  if (fragment) session.composer.restoreText(session.composerContext, fragment);
+  if (fragment) {
+    const root =
+      stop && session.pending && !session.failFast && !session.forkStart
+        ? session.rootEventId
+        : undefined;
+    // An accepted Compact root owns the caption after exit, even if the room started the send.
+    if (root)
+      session.composer.restoreText({ roomId: session.roomId, threadId: root }, fragment, true);
+    else session.composer.restoreText(session.composerContext, fragment);
+  }
   consumeSessionText(session, fragment);
 };
 
 const disposeSessionText = (session: SendSession) => {
   if (session.textPending && (session.pending || !session.onTextConsumed))
-    restoreComposerFallback(session);
+    restoreComposerFallback(session, 'dispose');
   else
     consumeSessionText(
       session,
@@ -675,13 +684,13 @@ export const useRoomInputSendSessionController = ({
     [accountActive, clientRef, draftViewRef, mountedRef, mx, slotRef]
   );
   const restoreText = useCallback(
-    (context: ComposerContext, fragment: Descendant[]) => {
-      if (!accountActive()) {
+    (context: ComposerContext, fragment: Descendant[], waitForEmpty?: true) => {
+      if (waitForEmpty || !accountActive()) {
         if (ownerSessionId && listSessions().some((s) => s.sessionId === ownerSessionId)) {
           const key =
             stagedDraftKey ??
             getRoomInputDraftKey(mx.getUserId() ?? '', context.roomId, context.threadId);
-          restoreTextToDraft(store, key, fragment);
+          restoreTextToDraft(store, waitForEmpty ? getBlockedCaptionDraftKey(key) : key, fragment);
         }
       } else if (showsContext(context)) restoreEditorContent(editor, fragment);
       else restoreComposerFallbackForRoom?.(context.roomId, fragment, context.threadId);

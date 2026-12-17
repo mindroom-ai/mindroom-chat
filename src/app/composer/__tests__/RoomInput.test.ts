@@ -11,6 +11,7 @@ import {
   createClient,
   EventStatus,
   MatrixError,
+  type MatrixClient,
   PendingEventOrdering,
   RelationType,
   Room,
@@ -1563,6 +1564,118 @@ describe('RoomInput', () => {
       expect(store.get(text)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
       expect(store.get(parked)).toEqual([]);
       act(() => reopened.renderer.unmount());
+    }
+  );
+
+  it.each(['reject then switch', 'switch then reject'] as const)(
+    'recovers a partial Compact caption in its thread across account switch (%s)',
+    async (order) => {
+      const saved = new Map<string, string>();
+      const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: (key: string) => saved.get(key) ?? null,
+          setItem: (key: string, value: string) => saved.set(key, value),
+          removeItem: (key: string) => saved.delete(key),
+        },
+      });
+      const alice = { userId: USER_ID, sessionId: 'caption-alice' };
+      const bob = { userId: '@bob:example.org', sessionId: 'caption-bob' };
+      storedSessions.active = alice;
+      storedSessions.list = [alice, bob];
+      onTestFinished(() => {
+        storedSessions.active = undefined;
+        storedSessions.list = [];
+        if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+      });
+      const room = createRoom();
+      const sessionClient = (userId: string): MatrixClient =>
+        ({ ...mxState, getUserId: () => userId }) as unknown as MatrixClient;
+      const aliceMx = sessionClient(alice.userId);
+      const useClient = vi.spyOn(matrixClientHooks, 'useMatrixClient').mockReturnValue(aliceMx);
+      onTestFinished(() => {
+        useClient.mockRestore();
+      });
+      const onRoomMessageSent = vi.fn(() => true);
+      const store = createStore();
+      const { renderer } = await renderRoomInput(store, {
+        room,
+        pendingPane: { context: ROOM_ID },
+        onRoomMessageSent,
+      });
+      const root = '$partial-account-file-root';
+      const first = createUploadItem(new File(['first'], 'first.txt'));
+      const second = createUploadItem(new File(['second'], 'second.txt'));
+      const caption = 'Alice original unsent caption';
+      const own: Descendant[] = [
+        { type: 'paragraph', children: [{ text: 'Alice newer independent draft' }] },
+      ];
+      const recovery = [{ type: 'paragraph', children: [{ text: caption }] }];
+      const key = (account: typeof alice, threadId?: string) =>
+        getRoomInputDraftKey(account.userId, ROOM_ID, threadId);
+      const rootDraft = roomIdToMsgDraftAtomFamily(key(alice, root));
+      const originDraft = roomIdToMsgDraftAtomFamily(key(alice));
+      const bobRoot = roomIdToMsgDraftAtomFamily(key(bob, root));
+      const bobOrigin = roomIdToMsgDraftAtomFamily(key(bob));
+      act(() => stageUploadItems(store, [first, second], [first.file, second.file]));
+      const request = createDeferred<{ event_id: string }>();
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: root })
+        .mockReturnValueOnce(request.promise);
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(root);
+      expect(
+        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+      ).toEqual(['first.txt', 'second.txt']);
+      act(() => renderer.unmount());
+
+      const threadProps = {
+        threadId: root,
+        view: 'full',
+        appDraftView: 'partial-owner-thread',
+        room,
+      };
+      const initialThread = await renderRoomInput(store, threadProps);
+      act(() => initialThread.renderer.unmount());
+      store.set(rootDraft, own);
+      const rejectSecond = () =>
+        act(async () => {
+          request.reject(new Error('Matrix rejected second file'));
+          await sending;
+        });
+      if (order === 'reject then switch') await rejectSecond();
+      await act(async () => {
+        storedSessions.active = bob;
+        forgetComposerStateOfSession(store);
+        markClientDeactivated(aliceMx);
+      });
+
+      useClient.mockReturnValue(sessionClient(bob.userId));
+      const bobView = await renderRoomInput(store, threadProps);
+      if (order === 'switch then reject') await rejectSecond();
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+      expect(store.get(bobRoot)).toEqual([]);
+      expect(store.get(bobOrigin)).toEqual([]);
+      act(() => bobView.renderer.unmount());
+
+      storedSessions.active = alice;
+      forgetComposerStateOfSession(store);
+      useClient.mockReturnValue(sessionClient(alice.userId));
+      const returned = await renderRoomInput(store, threadProps);
+      expect(store.get(rootDraft), 'newer draft should stay undisturbed').toEqual(own);
+      expect(store.get(originDraft)).toEqual([]);
+      await act(async () => store.set(rootDraft, []));
+      expect(store.get(rootDraft)).toEqual(recovery);
+      await act(async () => store.set(rootDraft, []));
+      expect(store.get(rootDraft)).toEqual([]);
+      act(() => returned.renderer.unmount());
     }
   );
 
