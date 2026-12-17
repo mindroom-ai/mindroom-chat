@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from 'react';
+import { ErrorBoundary } from 'react-error-boundary';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import type { InlineAttachmentPeekProps } from './InlineAttachmentPeek';
 import { lazyPart, type PartLoadRetry } from '../../lib/lazyPart';
@@ -63,8 +64,10 @@ export function LazyInlineAttachmentPeek(
   const { loading, ...peek } = props;
   if (peek.text.length > MAX_TEXT_HIGHLIGHT_LENGTH) return <>{peek.fallback}</>;
   return (
-    <Suspense fallback={loading}>
-      <InlinePeek {...peek} />
-    </Suspense>
+    <ErrorBoundary fallback={peek.fallback} resetKeys={[peek.kind, peek.text]}>
+      <Suspense fallback={loading}>
+        <InlinePeek {...peek} />
+      </Suspense>
+    </ErrorBoundary>
   );
 }

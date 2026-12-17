@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
@@ -15,6 +15,7 @@ import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLim
 import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { DOWNLOAD_MIME_TYPE } from './attachmentDownload';
 import { InlineFilePreview } from './InlineFilePreview';
+import { MessageRowBoundary } from './MessageRowBoundary';
 
 vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -31,6 +32,18 @@ vi.mock('../../native/nativeFileSave', async (importOriginal) => ({
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock('../viewers/JsonTreeView', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../viewers/JsonTreeView')>();
+  return {
+    ...actual,
+    JsonTreeView: (props: ComponentProps<typeof actual.JsonTreeView>) => {
+      if (props.context.compact && JSON.stringify(props.value) === brokenPeekSource) {
+        throw new Error('Structured peek renderer failed');
+      }
+      return <actual.JsonTreeView {...props} />;
+    },
+  };
+});
 
 const download = vi.mocked(downloadCachedAttachment);
 const client = createClient({
@@ -46,6 +59,7 @@ const fullView = (name: string) => `Full view: ${name}`;
 const manualLimit = 1_048_576;
 const oversizeSource = 'x'.repeat(manualLimit + 1);
 const diff = '--- a/orbit.txt\n+++ b/orbit.txt\n@@ -1,3 +1,3 @@\n-old\n+new\u202e\n context\n';
+const brokenPeekSource = '{"station":"North","reading":42}';
 
 const card = (size: number | undefined, autoPreview = true, sourceUrl = url) => (
   <InlineFilePreview
@@ -245,7 +259,27 @@ it.each([
   }
 );
 
-it('closes a manual peek when its size edit exceeds the preview limit, including on remount', async () => {
+it('does not replay an unfinished manual preview for an oversized file on remount', async () => {
+  const pending = deferredFile();
+  download.mockReturnValueOnce(pending.promise);
+  download.mockRejectedValueOnce(new AttachmentByteLimitError(manualLimit));
+  provideFile(oversizeSource);
+  const attachment = (
+    <ManualExpansionStateContext value={new Map()}>{markdownCard()}</ManualExpansionStateContext>
+  );
+  const { unmount } = render(attachment);
+  click('Preview');
+  expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
+  unmount();
+
+  render(attachment);
+  await act(async () => pending.resolve(await new Response(oversizeSource).blob()));
+  expect(download).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Preview', expanded: false })).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('restores a confirmed manual peek on remount until a size edit exceeds the limit', async () => {
   const manualExpansion = new Map<string, boolean>();
   const sizedCard = (size: number) => (
     <ManualExpansionStateContext value={manualExpansion}>
@@ -254,8 +288,14 @@ it('closes a manual peek when its size edit exceeds the preview limit, including
   );
   const text = '# Release notes';
   provideFile(text);
-  const { rerender, unmount } = render(sizedCard(text.length));
+  const small = sizedCard(text.length);
+  const initial = render(small);
   click('Preview');
+  expect(await screen.findByRole('heading', { name: 'Release notes' })).toBeTruthy();
+  initial.unmount();
+
+  provideFile(text);
+  const { rerender, unmount } = render(small);
   expect(await screen.findByRole('heading', { name: 'Release notes' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
 
@@ -268,7 +308,7 @@ it('closes a manual peek when its size edit exceeds the preview limit, including
   render(oversized);
   expect(screen.queryByRole('button', { name: /preview/i })).toBeNull();
   expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
-  expect(download).toHaveBeenCalledOnce();
+  expect(download).toHaveBeenCalledTimes(2);
 });
 
 it('discards the oversized Markdown viewer payload on close instead of reusing it', async () => {
@@ -370,10 +410,10 @@ it('opens a small non-Markdown file in TextViewer and reuses it for Preview', as
   expect(download).toHaveBeenCalledOnce();
 });
 
-it('falls back to the full viewer only when the manual byte limit is exceeded', async () => {
+it('opens the full viewer when a fresh preview click exceeds the manual byte limit', async () => {
   download.mockRejectedValueOnce(new AttachmentByteLimitError(manualLimit));
   provideFile(oversizeSource);
-  const { container } = render(card(undefined));
+  const { container } = render(card(undefined, false));
 
   click('Preview');
   expect(await dialog()).toBeTruthy();
@@ -428,9 +468,14 @@ const peekCard = (name = 'report.csv', mimeType = 'text/csv', autoPreview = fals
       url={url}
       size={400}
       autoPreview={autoPreview}
-      renderRow={(actions) => <div>{actions}</div>}
+      renderRow={(actions) => (
+        <div>
+          <span>{name}</span>
+          {actions}
+        </div>
+      )}
     >
-      <span>Original download</span>
+      <button type="button">Download {name}</button>
     </InlineFilePreview>
   </MatrixClientProvider>
 );
@@ -483,6 +528,25 @@ it('renders a shallow JSON peek without hidden controls and keeps the full tree 
   click(fullView(name));
   const viewer = within(await screen.findByRole('dialog', { name }));
   expect(await viewer.findByText('"detail"')).toBeTruthy();
+});
+
+it('falls back to source without losing the attachment row and recovers when the peek kind changes', async () => {
+  provideFile(brokenPeekSource);
+  const row = (name: string) => <MessageRowBoundary render={() => peekCard(name, 'text/plain')} />;
+  const { container, rerender } = render(row('report.json'), { onCaughtError: () => undefined });
+  click('Preview');
+  await waitFor(() =>
+    expect(embedded(container)?.querySelector('code')?.textContent).toBe(brokenPeekSource)
+  );
+  expect(screen.getByText('report.json')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open report.json' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Download report.json' })).toBeTruthy();
+
+  rerender(row('report.jsonl'));
+  expect(await screen.findByRole('cell', { name: 'North' })).toBeTruthy();
+  expect(embedded(container)).toBeNull();
+  expect(download).toHaveBeenCalledOnce();
 });
 
 it.each([

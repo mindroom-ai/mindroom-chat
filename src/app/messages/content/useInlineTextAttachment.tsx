@@ -102,6 +102,7 @@ export function useInlineTextAttachment({
       if (text !== undefined) {
         if (intent === 'full' || !fits) setViewerText(text);
         else if (intent === 'auto') setAutoOpened(true);
+        else setManualPreview(true);
       }
       setFailed(undefined);
     } catch (error) {
@@ -136,10 +137,7 @@ export function useInlineTextAttachment({
   const open = (intent: ManualRequest, opener: AttachmentOpener) => {
     setReturnFocusTo(opener);
     if (intent === 'full' && text !== undefined) setViewerText(text);
-    else {
-      if (intent === 'preview') setManualPreview(true);
-      setRequested(intent);
-    }
+    else setRequested(intent);
   };
   const togglePreview = (opener: AttachmentOpener) => {
     if (drawerOpen) {
