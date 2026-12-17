@@ -2,9 +2,12 @@ import { dateTimeFormat } from '../../lib/time';
 import { revealDirectionControls } from '../../ui/directional';
 import { isValidTimestampMs, safeStringifyJson } from './eventSourceDocuments';
 
+export { sanitizeJsonValue } from './eventSourceDocuments';
+
 export const LONG_STRING_THRESHOLD = 120;
 export const LONG_STRING_SNIPPET_LENGTH = 48;
 export const MAX_TREE_NODES = 5_000;
+export const MAX_TREE_DEPTH = 64;
 export const MAX_RAW_HIGHLIGHT_LENGTH = 200_000;
 
 const DEFAULT_COLLAPSED_KEYS = new Set(['m.mentions', 'm.relates_to', 'io.mindroom.tool_trace']);
@@ -56,15 +59,20 @@ export const formatJsonStringInner = (value: string): string =>
 
 export const exceedsTreeNodeLimit = (root: unknown, limit = MAX_TREE_NODES): boolean => {
   let count = 0;
-  const visit = (node: unknown): boolean => {
-    if ((count += 1) > limit) return true;
+  const visit = (node: unknown, depth: number): boolean => {
+    if ((count += 1) > limit || depth > MAX_TREE_DEPTH) return true;
     if (node === null || typeof node !== 'object') return false;
-    return (Array.isArray(node) ? node : Object.values(node)).some(visit);
+    return (Array.isArray(node) ? node : Object.values(node)).some((child) =>
+      visit(child, depth + 1)
+    );
   };
-  return visit(root);
+  return visit(root, 0);
 };
 
-export const analyzeTreeStructure = (root: unknown): TreeStructureMeta => {
+export const analyzeTreeStructure = (
+  root: unknown,
+  { eventDefaults = true }: { eventDefaults?: boolean } = {}
+): TreeStructureMeta => {
   const allCollapsibleAtDepthGte1: string[] = [];
   const defaultCollapsed = new Set<string>();
 
@@ -81,8 +89,9 @@ export const analyzeTreeStructure = (root: unknown): TreeStructureMeta => {
 
     if (depth >= 1) allCollapsibleAtDepthGte1.push(path);
     if (
-      (depth === 1 && key === 'unsigned') ||
-      (depth === 2 &&
+      (eventDefaults && depth === 1 && key === 'unsigned') ||
+      (eventDefaults &&
+        depth === 2 &&
         parentKey === 'content' &&
         key !== undefined &&
         DEFAULT_COLLAPSED_KEYS.has(key)) ||
