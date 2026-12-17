@@ -215,7 +215,10 @@ describe('native diagnostics reader', () => {
     await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid' });
   });
 
-  const mockTerminationDetails = (data: Record<string, unknown>) => {
+  const mockTerminationDetails = (
+    data: Record<string, unknown>,
+    name = 'webview.termination_reason'
+  ) => {
     vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
     vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
@@ -223,9 +226,7 @@ describe('native diagnostics reader', () => {
       schemaVersion: 1,
       status: 'available',
       currentSessionId: sessionId,
-      events: [
-        { at: 1, monotonicMs: 1, sequence: 1, sessionId, name: 'webview.termination_reason', data },
-      ],
+      events: [{ at: 1, monotonicMs: 1, sequence: 1, sessionId, name, data }],
       droppedEventCount: 0,
     });
   };
@@ -302,6 +303,66 @@ describe('native diagnostics reader', () => {
   ])('rejects invalid WebKit termination details %o', async (invalidField) => {
     mockTerminationDetails({ osLogStatus: 'available', ...invalidField });
 
+    await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
+  });
+
+  it('round-trips a frozen pre-exit trail into the Attach app logs JSON', async () => {
+    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    const preExitResources = {
+      samples: [
+        { ageMs: 61_054, reason: 'interval', gauges: { sdk_non_live_events: 3 } },
+        { ageMs: 54, reason: 'thread_open', gauges: { sdk_non_live_events: 42 } },
+      ],
+      hostPressure: [{ ageMs: 29, level: 'critical' }],
+    };
+    const event = {
+      at: 90_000,
+      monotonicMs: 80_000,
+      sequence: 2,
+      sessionId,
+      name: 'webview.terminated',
+    };
+    nativePlugin.read.mockResolvedValue({
+      schemaVersion: 1,
+      status: 'available',
+      currentSessionId: sessionId,
+      droppedEventCount: 0,
+      events: [
+        { ...event, data: { preExitResources: { ...preExitResources, extra: 'synthetic' } } },
+      ],
+    });
+
+    const { buildDiagnosticsExport } = await import('./diagnosticsExport');
+    const { blob } = await buildDiagnosticsExport();
+    expect(JSON.parse(await blob.text())).toMatchObject({
+      nativeDiagnostics: {
+        status: 'available',
+        events: [{ ...event, data: { preExitResources } }],
+      },
+    });
+    expect(await blob.text()).not.toContain('synthetic');
+  });
+
+  it.each([
+    { samples: [{ ageMs: 0, reason: 'interval', gauges: { arbitrary: 1 } }] },
+    { samples: [{ ageMs: 0, reason: 'interval', gauges: { dom_nodes: Infinity } }] },
+    { samples: [{ ageMs: -1, reason: 'interval', gauges: { dom_nodes: 1 } }] },
+    { samples: [{ ageMs: 0, reason: 'unknown', gauges: { dom_nodes: 1 } }] },
+    {
+      samples: Array.from({ length: 25 }, () => ({
+        ageMs: 0,
+        reason: 'hidden',
+        gauges: { dom_nodes: 1 },
+      })),
+    },
+    { hostPressure: [{ ageMs: 1, level: 'uiKitWarning' }] },
+  ])('rejects untrusted resource history %o', async (invalidHistory) => {
+    mockTerminationDetails(
+      { preExitResources: { samples: [], hostPressure: [], ...invalidHistory } },
+      'webview.terminated'
+    );
     await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
   });
 

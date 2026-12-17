@@ -5,7 +5,9 @@ public final class MindRoomDiagnosticsPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "MindRoomDiagnosticsPlugin"
     public let jsName = "MindRoomDiagnostics"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recordResourceSample", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearResourceSamples", returnType: CAPPluginReturnPromise)
     ]
     private let recorder: MindRoomDiagnosticsRecorder
 
@@ -22,6 +24,31 @@ public final class MindRoomDiagnosticsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func read(_ call: CAPPluginCall) {
         recorder.read { snapshot in
             call.resolve(snapshot.capacitorValue)
+        }
+    }
+
+    @objc func recordResourceSample(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [self] in
+            guard let webView = bridge?.webView,
+                  recorder.resourceHistory.recordSample(call.jsObjectRepresentation, from: webView) else {
+                call.reject("Invalid resource sample")
+                return
+            }
+            call.resolve()
+        }
+    }
+
+    @objc func clearResourceSamples(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [self] in
+            if call.getBool("includeArchived") == true {
+                recorder.clearDeepTraceResourceSamples { cleared in
+                    if cleared { call.resolve(["archivedCleared": true]) }
+                    else { call.reject("Could not clear archived resource samples") }
+                }
+            } else {
+                recorder.resourceHistory.clearSamples(for: bridge?.webView)
+                call.resolve()
+            }
         }
     }
 }
@@ -84,6 +111,16 @@ private extension MindRoomDiagnosticState {
         if let webContentFootprintMb { value["webContentFootprintMb"] = webContentFootprintMb }
         if let webContentJsHeapMb { value["webContentJsHeapMb"] = webContentJsHeapMb }
         if let webContentFootprintAgeMs { value["webContentFootprintAgeMs"] = webContentFootprintAgeMs }
+        if let preExitResources {
+            value["preExitResources"] = [
+                "samples": preExitResources.samples.map { sample -> [String: Any] in
+                    ["ageMs": sample.ageMs, "reason": sample.reason.rawValue, "gauges": sample.gauges]
+                },
+                "hostPressure": preExitResources.hostPressure.map { observation -> [String: Any] in
+                    ["ageMs": observation.ageMs, "level": observation.level.rawValue]
+                }
+            ]
+        }
         return value
     }
 }

@@ -132,7 +132,21 @@ Download installers from [GitHub Releases](https://github.com/mindroom-ai/mindro
 
 Use **Profiles** in the desktop menu to open separate instances with their own accounts, local data, icons, and unread counts. On Linux, launcher badges require a desktop shell that supports LauncherEntry and a matching desktop entry (including for the Default AppImage launcher). While secondary profiles are open, MindRoom provides separate launcher identities and entries for them. Each profile's window title shows its own unread count even if the shell does not display launcher badges. Quit all profiles before restoring the entire MindRoom data folder or replacing a profile's account data.
 
-In an encrypted one-to-one agent call on a supported Mac, sharing a window or display does not give the agent control. Live actions are available for a shared window only. To let an already paired agent use an active Computer Access grant on that window, choose **Allow live desktop actions** in the call and physically click the confirmation shown by the Mac helper. If the helper cannot show this prompt or you do not approve within ten seconds, live actions remain off. Choose **Stop live desktop actions** to keep talking and sharing without live actions. A paused or stopped share, a participant change or a disconnect ends live actions. Start a new share to opt in again. This does not change the existing grant. Revoke Computer Access separately to remove it.
+In a private one-to-one agent call on a supported Mac, [sharing a window or display](docs/configuration.md#share-a-picture-with-a-voice-agent) does not give the agent control.
+Sharing uses the call's existing encryption mode.
+**Without end-to-end encryption, the call server can see what you share and hear the call audio.**
+
+Live actions are available for a shared window only.
+To let an already paired agent use an active Computer Access grant on that window, choose **Allow live desktop actions** in the call and physically click the confirmation shown by the Mac helper.
+Commands and replies are always end-to-end encrypted between the agent and the helper.
+If the helper cannot show this prompt or you do not approve within ten seconds, live actions remain off.
+Choose **Stop live desktop actions** to keep talking and sharing without live actions.
+A paused or stopped share, a participant change or a disconnect ends live actions.
+Start a new share to opt in again.
+If another person or device joins, sharing stays unavailable even after they leave.
+In that case, leave and rejoin with just your device and the agent's device before starting a new share.
+This does not change the existing grant.
+Revoke Computer Access separately to remove it.
 
 On the Apple Watch, MindRoom records a voice message into a room you pick with one tap, from the app, a complication or Siri, shows that room's threads with their answers, and lets you approve an agent's tool call or answer its question from your wrist, in end-to-end encrypted rooms too. Connect it from the iPhone app: Settings, Apple Watch. It needs watchOS 27 or newer.
 

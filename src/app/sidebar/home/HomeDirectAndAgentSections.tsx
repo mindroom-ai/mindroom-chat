@@ -15,10 +15,11 @@ import {
   type useRoomsNotificationPreferencesContext,
 } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { mxcUrlToHttp } from '../../matrix/matrix';
+import type { RoomActionDialog } from '../../room/useRoomActionDialog';
 import { getDirectCreatePath } from '../../routes/pathUtils';
 import { ownDirectionLine } from '../../ui/directional';
 import { NavButton, NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
-import { RoomNavItem } from '../room-nav/RoomNavItem';
+import { RoomNavRow } from '../room-nav/RoomNavItem';
 import { startDirectChat } from './homeAgents';
 import type { HomeSidebarAgent } from './homeDirectSections';
 import { HomeActionRowContent } from './HomeSectionChrome';
@@ -142,6 +143,7 @@ type HomePeopleSectionProps = {
   homeRoomPath: (roomId: string) => string;
   notificationPreferences: RoomsNotificationPreferences;
   filtered: boolean;
+  showDialog: (dialog: RoomActionDialog) => void;
 };
 
 function EmptyPeopleList({ filtered, hasItems }: { filtered: boolean; hasItems: boolean }) {
@@ -159,18 +161,20 @@ export function HomeDirectSection({
   homeRoomPath,
   notificationPreferences,
   filtered,
+  showDialog,
 }: HomePeopleSectionProps & { visibleRooms: readonly Room[] }) {
   const { t } = useTranslation();
   return (
     <NavCategory data-testid="home-direct-section">
       <EmptyPeopleList filtered={filtered} hasItems={visibleRooms.length > 0} />
       {visibleRooms.map((room) => (
-        <RoomNavItem
+        <RoomNavRow
           key={room.roomId}
           room={room}
           linkPath={homeRoomPath(room.roomId)}
           selected={room.roomId === selectedRoomId}
           notificationMode={getRoomNotificationMode(notificationPreferences, room.roomId)}
+          showDialog={showDialog}
           direct
           showAvatar
         />
@@ -195,6 +199,7 @@ export function HomeAgentsSection({
   homeRoomPath,
   notificationPreferences,
   filtered,
+  showDialog,
 }: HomePeopleSectionProps & { visibleAgents: readonly HomeSidebarAgent[] }) {
   const client = useMatrixClient();
   const navigate = useNavigate();
@@ -202,7 +207,7 @@ export function HomeAgentsSection({
   const roomVersion = useCapabilities()['m.room_versions']?.default;
 
   // Navigation lives on the section so a live m.direct sync swapping HomeAgentStartRow for
-  // RoomNavItem before startDirectChat resolves does not cancel navigation.
+  // RoomNavRow before startDirectChat resolves does not cancel navigation.
   const handleStartAgent = useCallback(
     (agent: HomeSidebarAgent): Promise<void> | undefined => {
       if (agent.directRoomId) {
@@ -225,12 +230,13 @@ export function HomeAgentsSection({
           return <HomeAgentStartRow key={agent.userId} agent={agent} onStart={handleStartAgent} />;
         }
         return (
-          <RoomNavItem
-            key={agent.userId}
+          <RoomNavRow
+            key={dmRoom.roomId}
             room={dmRoom}
             linkPath={homeRoomPath(dmRoom.roomId)}
             selected={dmRoom.roomId === selectedRoomId}
             notificationMode={getRoomNotificationMode(notificationPreferences, dmRoom.roomId)}
+            showDialog={showDialog}
             direct
             showAvatar
             nameOverride={agent.name}

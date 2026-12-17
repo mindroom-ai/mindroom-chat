@@ -1,9 +1,16 @@
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Box, Button, Spinner, Text, config } from 'folds';
 import { Dialog } from '../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { SpecVersionsLoader } from '../matrix/SpecVersionsLoader';
 import { SplashScreen } from '../ui/splash/SplashScreen';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { SpecVersionsProvider } from '../matrix/hooks/useSpecVersions';
@@ -18,6 +25,12 @@ import { cancelConnectingSession } from '../account/lifecycle/initMatrix';
 import { clearAllCacheAndReload } from '../account/lifecycle/sessionLifecycle';
 
 const EMPTY_SPEC_VERSIONS: ServerSpecVersions = { versions: [] };
+
+type ProbeScope = { baseUrl: string; userId: string | undefined };
+type ProbeAttempt = { request: typeof fetch; cachedContentAtStart: boolean };
+type ProbeOutcome =
+  | { status: 'ready'; versions: ServerSpecVersions }
+  | ({ status: 'failed'; continued: boolean } & ProbeAttempt);
 
 type SpecVersionsProps = {
   baseUrl: string;
@@ -134,27 +147,12 @@ function ConnectionError({ baseUrl, onRetry, onContinue }: ConnectionErrorProps)
   );
 }
 
-/** Records versions the loader fetched, so a cold start skips the wait next time. */
-function LoadedVersions({
-  versions,
-  onLoaded,
-  children,
-}: {
-  versions: ServerSpecVersions;
-  onLoaded: (versions: ServerSpecVersions) => void;
-  children: ReactNode;
-}) {
-  useEffect(() => {
-    onLoaded(versions);
-  }, [versions, onLoaded]);
-  return <SpecVersionsProvider value={versions}>{children}</SpecVersionsProvider>;
-}
-
 /**
  * Provides the homeserver's `/_matrix/client/versions` to the client. With a
  * cached answer for this account the client renders at once and the cache
  * refreshes in the background; otherwise it waits for the server, unless
- * cached rooms may already show.
+ * cached rooms may already show or the user chooses Continue.
+ * The same request runs even when cached rooms arrive mid-start.
  */
 export function SpecVersions({
   baseUrl,
@@ -174,43 +172,67 @@ export function SpecVersions({
     () => (userId ? readCachedSpecVersions(baseUrl, userId) : undefined),
     [baseUrl, userId]
   );
-  const [refreshedVersions, setRefreshedVersions] = useState<ServerSpecVersions>();
-  const loadedVersionsRef = useRef<ServerSpecVersions>(undefined);
-  const refreshedKeyRef = useRef<string>(undefined);
+  const [probe, setProbe] = useState<ProbeScope & { outcome: ProbeOutcome }>();
+  const outcome = probe?.baseUrl === baseUrl && probe.userId === userId ? probe.outcome : undefined;
+  const canShowCachedContent = cachedVersions !== undefined || allowCachedContent;
+  const continued = outcome?.status === 'failed' && outcome.continued;
+  const showWithoutProbe = canShowCachedContent || continued;
+  // Continue changes presentation without consuming recovery on restore or credential rotation.
+  const canRecover = outcome?.status === 'failed' && !outcome.cachedContentAtStart;
+  const recoverAfterRestore = canShowCachedContent && canRecover;
+  // Keep this reason if rooms arrive while the new credential's request is pending.
+  const retryAfterCredentials = canRecover && outcome.request !== request;
+  const probeReason =
+    cancelling || (!userId && canShowCachedContent)
+      ? undefined
+      : retryAfterCredentials
+        ? 'credentials'
+        : recoverAfterRestore
+          ? 'restore'
+          : outcome === undefined
+            ? 'startup'
+            : undefined;
 
-  const showWithoutLoader = cachedVersions !== undefined || allowCachedContent;
+  // Sample cached content at launch without making restoration restart a pending request.
+  const snapshotAttempt = useEffectEvent((startedWith: typeof fetch): ProbeAttempt => {
+    return { request: startedWith, cachedContentAtStart: canShowCachedContent };
+  });
+  const acceptProbe = useEffectEvent(
+    (scope: ProbeScope, attempt: ProbeAttempt, result: ServerSpecVersions | null) => {
+      if (
+        cancelling ||
+        scope.baseUrl !== baseUrl ||
+        scope.userId !== userId ||
+        attempt.request !== request
+      )
+        return;
+      if (!result) {
+        setProbe({
+          ...scope,
+          outcome: { status: 'failed', ...attempt, continued },
+        });
+        return;
+      }
+      if (userId && result.versions.length > 0) writeCachedSpecVersions(baseUrl, userId, result);
+      // A background refresh that lists no versions cannot enable features.
+      const versions =
+        showWithoutProbe && result.versions.length === 0 ? EMPTY_SPEC_VERSIONS : result;
+      setProbe({ ...scope, outcome: { status: 'ready', versions } });
+    }
+  );
 
   useEffect(() => {
-    if (cancelling || !showWithoutLoader || !userId) return undefined;
-    const key = `${baseUrl}::${userId}`;
-    if (refreshedKeyRef.current === key) return undefined;
+    if (!probeReason) return undefined;
     const controller = new AbortController();
-    specVersions(request, baseUrl, undefined, controller.signal)
-      .then((versions) => {
-        if (controller.signal.aborted || versions.versions.length === 0) return;
-        writeCachedSpecVersions(baseUrl, userId, versions);
-        // Cached capabilities stay as they are until the next start; empty ones update now.
-        if (!cachedVersions && !loadedVersionsRef.current) setRefreshedVersions(versions);
-      })
-      .catch(() => {
-        // Keep showing what the client has; the next start tries again.
-      })
-      .finally(() => {
-        // An aborted refresh did not finish. Let the next effect for this account try again.
-        if (!controller.signal.aborted) refreshedKeyRef.current = key;
-      });
+    const attempt = snapshotAttempt(request);
+    const settle = (result: ServerSpecVersions | null) => {
+      if (!controller.signal.aborted) acceptProbe({ baseUrl, userId }, attempt, result);
+    };
+    void specVersions(request, baseUrl, undefined, controller.signal).then(settle, () =>
+      settle(null)
+    );
     return () => controller.abort();
-  }, [cancelling, showWithoutLoader, baseUrl, userId, request, cachedVersions]);
-
-  const handleLoaded = useCallback(
-    (versions: ServerSpecVersions) => {
-      loadedVersionsRef.current = versions;
-      if (userId && versions.versions.length > 0) {
-        writeCachedSpecVersions(baseUrl, userId, versions);
-      }
-    },
-    [baseUrl, userId]
-  );
+  }, [baseUrl, probeReason, request, userId]);
 
   const handleCancel = session
     ? () => {
@@ -237,26 +259,19 @@ export function SpecVersions({
     return <ConnectingSplash onCancel={handleCancel} cancelling />;
   }
 
-  if (showWithoutLoader) {
-    const versions =
-      cachedVersions ?? refreshedVersions ?? loadedVersionsRef.current ?? EMPTY_SPEC_VERSIONS;
-    return <SpecVersionsProvider value={versions}>{children}</SpecVersionsProvider>;
+  if (!showWithoutProbe) {
+    if (!outcome || retryAfterCredentials) return <ConnectingSplash onCancel={handleCancel} />;
+    if (outcome.status === 'failed') {
+      return (
+        <ConnectionError
+          baseUrl={baseUrl}
+          onRetry={() => setProbe(undefined)}
+          onContinue={() => setProbe({ baseUrl, userId, outcome: { ...outcome, continued: true } })}
+        />
+      );
+    }
   }
 
-  return (
-    <SpecVersionsLoader
-      baseUrl={baseUrl}
-      fetchFn={request}
-      fallback={() => <ConnectingSplash onCancel={handleCancel} />}
-      error={(_error: unknown, retry: () => void, ignore: () => void) => (
-        <ConnectionError baseUrl={baseUrl} onRetry={retry} onContinue={ignore} />
-      )}
-    >
-      {(versions: ServerSpecVersions) => (
-        <LoadedVersions versions={versions} onLoaded={handleLoaded}>
-          {children}
-        </LoadedVersions>
-      )}
-    </SpecVersionsLoader>
-  );
+  const versions = outcome?.status === 'ready' ? outcome.versions : EMPTY_SPEC_VERSIONS;
+  return <SpecVersionsProvider value={cachedVersions ?? versions}>{children}</SpecVersionsProvider>;
 }

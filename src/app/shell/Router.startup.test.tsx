@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { createStore, Provider as JotaiProvider } from 'jotai';
 import { RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ClientConfigProvider } from '../config/useClientConfig';
+import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { putSession } from '../matrix/session/sessions';
+import { getSettings, settingsAtom } from '../preferences/settings';
+import { applyAppTheme } from '../theme/appliedTheme';
+import { resolveInitialTheme } from '../theme/themeBootstrap';
+import { deploymentThemesAtom, resolveDeploymentThemes } from '../theme/useTheme';
 import { PersistentParticleBackgroundProvider } from '../ui/particle-background/PersistentParticleBackground';
+import { AppTheme } from './App';
 import { ConfigConfigLoading } from './ConfigConfig';
 import { createRouter } from './Router';
 
@@ -98,3 +104,57 @@ it('keeps the canvas and line from config loading through the root replace into 
   expect(screen.getByTestId('startup-particles')).not.toBe(canvas);
   expect(screen.getByText('Second line')).toBeTruthy();
 });
+
+it.each([
+  { url: '/LOGIN/', expected: 'green' },
+  { url: '/mindroom/%6Cogin/?addAccount=1', base: '/mindroom', expected: 'green' },
+  { url: '/home/#/login?addAccount=1', expected: 'silver' },
+  { url: '/home/#/pairing/login?addAccount=1', hashBase: '/pairing', expected: 'green' },
+  { url: '/#/pairing/login/?addAccount=1', hashBase: 'pairing', expected: 'green' },
+  { url: '/#/pairing/home/', hashBase: 'pairing', expected: 'silver' },
+  { url: '/login/#/home/', hashBase: '/', expected: 'silver' },
+  { url: '/mindroom/connect?code=ABCD-EFGH', base: '/mindroom', expected: 'green' },
+])(
+  'keeps the same theme from startup to the mounted router at $url',
+  ({ url, base, hashBase, expected }) => {
+    const config: ClientConfig = {
+      defaultTheme: 'green',
+      ...(hashBase === undefined ? {} : { hashRouter: { enabled: true, basename: hashBase } }),
+    };
+    vi.stubGlobal('__APP_BASE_PATH__', base ?? '/');
+    window.history.replaceState(null, '', url);
+    localStorage.setItem('io.mindroom.client-config:/config.json', JSON.stringify(config));
+    localStorage.setItem(
+      'settings',
+      JSON.stringify({
+        useSystemTheme: false,
+        themeId: 'silver-theme',
+        applyThemeToConversations: true,
+      })
+    );
+    putSession({
+      baseUrl: 'https://example.org',
+      userId: '@alice:example.org',
+      deviceId: 'DEVICE',
+      accessToken: 'token',
+    });
+    const store = createStore();
+    store.set(deploymentThemesAtom, resolveDeploymentThemes(config));
+    store.set(settingsAtom, getSettings());
+    const router = createRouter(config);
+    try {
+      applyAppTheme(resolveInitialTheme());
+      const initial = document.documentElement.dataset.themeName;
+      const { unmount } = render(
+        <JotaiProvider store={store}>
+          <AppTheme router={router}>{null}</AppTheme>
+        </JotaiProvider>
+      );
+      expect([initial, document.documentElement.dataset.themeName]).toEqual([expected, expected]);
+      unmount();
+    } finally {
+      router.dispose();
+      vi.unstubAllGlobals();
+    }
+  }
+);

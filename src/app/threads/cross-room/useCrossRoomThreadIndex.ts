@@ -9,6 +9,7 @@ import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import {
   createExpiryTimer,
   MINDROOM_ACTIVE_RUNS_EVENT,
+  onActiveRunsLive,
   roomActiveRuns,
 } from '../../matrix/protocol/activeRunsContract';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../../matrix/protocol/backgroundJobsContract';
@@ -882,6 +883,9 @@ export const useCrossRoomThreadIndex = () => {
         }
       });
     }, mx);
+    const stopWaitingForActiveRuns = onActiveRunsLive(mx, () => {
+      if (isEffectCurrent()) activeRunsRefreshers.forEach((refresh) => refresh());
+    });
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(RoomStateEvent.Events, handleStateEvent);
     // Members fires after the SDK updates getMember(); Events fires before it.
@@ -897,6 +901,7 @@ export const useCrossRoomThreadIndex = () => {
       unsubscribePendingTags();
       unsubscribeReceiptProof();
       unsubscribeTrust();
+      stopWaitingForActiveRuns();
       if (controllerRef.current?.syncJoinedRooms === syncJoinedRooms) {
         controllerRef.current = undefined;
       }

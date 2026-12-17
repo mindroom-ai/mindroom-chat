@@ -780,29 +780,33 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     expect(mx.sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it('starts the sends queued behind a taken-over send with the composer holding it', async () => {
+  it('replays queued text and explicit files with the adopter without sending later drafts', async () => {
     const { api, mx, unmount, mountAgain } = renderHarness();
     const file = createFile('first.txt');
+    const queued = createFile('queued.txt');
     api.selectedFilesRef.current = [createUploadItem(file)];
     api.uploadsRef.current = [loadingUpload(file)];
     await act(async () => {
       await api.startSendSession();
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'queued' } });
+      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'queued text' } });
+      await api.startSendSession({ batch: { fileItems: [createUploadItem(queued)] } });
     });
     unmount();
     const again = mountAgain();
-    // Staged in the composer that took over, as the queued text goes out with it.
-    const later = createFile('later.txt');
-    again.api.selectedFilesRef.current = [
-      ...again.api.selectedFilesRef.current,
-      createUploadItem(later),
+    const later = createUploadItem(createFile('later.txt'));
+    again.api.selectedFilesRef.current = [...again.api.selectedFilesRef.current, later];
+    // The queued file's upload is ready only in the adopter.
+    again.api.uploadsRef.current = [
+      successUpload(file),
+      successUpload(queued),
+      successUpload(later.file),
     ];
-    again.api.uploadsRef.current = [successUpload(file), loadingUpload(later)];
     await act(async () => {
       await again.api.processSendSession();
     });
-    await vi.waitFor(() => expect(again.api.sendSessionFilesRef.current).toEqual([later]));
-    expect(sentBodies(mx)).toEqual(['first.txt']);
+    await vi.waitFor(() => expect(again.api.hasActiveSendSession()).toBe(false));
+    expect(sentBodies(mx)).toEqual(['first.txt', 'queued text', 'queued.txt']);
+    expect(again.api.selectedFilesRef.current).toEqual([later]);
   });
 
   it('takes a file over as the board last changed it', async () => {
@@ -958,8 +962,6 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     await act(async () => {
       await api.startSendSession();
     });
-    // Another composer of the room lists the same file, as a queued send of one that unmounted
-    // would read the room's board.
     const other = mountAgain('!other:example.org');
     other.api.selectedFilesRef.current = [item];
     other.api.uploadsRef.current = [successUpload(file)];

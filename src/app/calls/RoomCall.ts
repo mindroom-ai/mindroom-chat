@@ -1315,25 +1315,37 @@ export class RoomCall {
     );
   }
 
+  /** Sharing and every live action must stay in the media mode chosen at join. */
+  matchesShareMedia(media: MediaRoom, peer: Participant): boolean {
+    const { encrypted } = this;
+    const local = media.localParticipant;
+    return (
+      !this.stopped &&
+      this.media === media &&
+      this.state.phase === 'connected' &&
+      !this.sharedOutsideCall &&
+      this.room.hasEncryptionStateEvent() === encrypted &&
+      media.isE2EEEnabled === encrypted &&
+      local.isE2EEEnabled === encrypted &&
+      (encrypted ? this.localKeyInstalled && !!this.ownKey : !this.keyProvider && !this.ownKey) &&
+      [...local.trackPublications.values()].every((pub) => pub.isEncrypted === encrypted) &&
+      // LiveKit's peer.isEncrypted is also false for mixed or empty publication sets.
+      peer.trackPublications.size > 0 &&
+      [...peer.trackPublications.values()].every((pub) => pub.isEncrypted === encrypted)
+    );
+  }
+
   private async shareWithAgent() {
     if (this.copilot) return;
     const agent = this.options.agentUserId;
     const media = this.media;
     const capture = desktopBridge()?.copilotCapture;
-    if (
-      !agent ||
-      !media ||
-      !capture ||
-      !this.encrypted ||
-      !this.localKeyInstalled ||
-      !this.ownKey ||
-      !this.agentDevice ||
-      this.sharedOutsideCall
-    ) {
+    if (!agent || !media || !capture || !this.agentDevice || this.sharedOutsideCall) {
       this.update({ copilotStatus: 'unavailable' });
       return;
     }
-    this.ownKey.screenPeer = { userId: agent, deviceId: this.agentDevice };
+    const device = this.agentDevice;
+    if (this.encrypted && this.ownKey) this.ownKey.screenPeer = { userId: agent, deviceId: device };
     const share = new CopilotShare({
       mx: this.mx,
       room: this.room,
@@ -1341,12 +1353,9 @@ export class RoomCall {
       agent,
       media,
       capture,
-      ready: () =>
-        !this.stopped &&
-        this.media === media &&
-        this.state.phase === 'connected' &&
-        this.localKeyInstalled &&
-        !this.sharedOutsideCall,
+      encrypted: this.encrypted,
+      ready: (peer) =>
+        peer.identity === `${agent}:${device}` && this.matchesShareMedia(media, peer),
       publishing: () => this.update({ copilotStatus: 'publishing' }),
       started: (copilotShare) =>
         this.update({ copilotShare, screenShare: true, copilotStatus: undefined }),

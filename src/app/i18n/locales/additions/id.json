@@ -926,9 +926,9 @@
         "fullScreen": "Layar penuh",
         "shareSelecting": "Saat diminta, pilih apa yang ingin dibagikan dengan tetikus atau trackpad Mac ini.",
         "shareCancel": "Batalkan permintaan berbagi",
-        "shareAgentError": "Berbagi layar dihentikan. Koneksi layar terenkripsi dengan agen tidak dapat diverifikasi. Tunggu hingga agen bergabung, lalu coba lagi.",
+        "shareAgentError": "Berbagi layar dihentikan. Koneksi layar dengan agen tidak dapat diverifikasi. Tunggu hingga agen bergabung, lalu coba lagi.",
         "shareWithAgent": "Bagikan dengan {{agent}}",
-        "shareUnavailable": "Berbagi layar memerlukan aplikasi Mac di macOS 15.2 atau lebih baru, panggilan pribadi terenkripsi dengan agen dan jendela yang didukung.",
+        "shareUnavailable": "Berbagi layar memerlukan aplikasi Mac di macOS 15.2 atau lebih baru, panggilan pribadi dengan agen dan jendela yang didukung.",
         "shareProtected": "Berbagi dihentikan demi privasi. Tutup jendela yang dilindungi sebelum berbagi lagi.",
         "screenShareStoppedInBackground": "Berbagi layar berhenti saat Anda meninggalkan aplikasi.",
         "shareAgain": "Bagikan lagi",
@@ -979,7 +979,8 @@
       "external": {
         "title": "Panggilan eksternal",
         "inApp": "Panggilan di {{appName}}",
-        "others": "Orang lain"
+        "others": "Orang lain",
+        "remoteSpeaker": "Pembicara {{number}}"
       },
       "transcript": {
         "title": "Panggilan suara",

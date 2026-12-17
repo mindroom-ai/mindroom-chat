@@ -1,13 +1,16 @@
 import { createClient, EventStatus, MatrixEvent, Room } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as memorySampler from '../../diagnostics/memorySampler';
 import { getEditedEvent } from '../../matrix/room';
 import { aggregateCachedRelationEvents, hydrateCachedEvents } from './eventCacheEditUtils';
 import { mergeThreadBackfillEvents } from './threadCacheSnapshot';
 import {
+  clearRoomThreadOpenSeedSnapshots,
   clearThreadOpenSeedSnapshotsForTests,
   getThreadOpenSeedSnapshot,
+  registerThreadSeedMemoryGauge,
   saveThreadOpenSeedSnapshot,
 } from './threadOpenSeedCache';
 
@@ -76,6 +79,29 @@ const seedIds = () => getThreadOpenSeedSnapshot(room, '$root').map((event) => ev
 describe('saveThreadOpenSeedSnapshot', () => {
   afterEach(() => {
     clearThreadOpenSeedSnapshotsForTests();
+  });
+
+  it('reports event slots in the active rooms, including replacement and removal', () => {
+    const register = vi
+      .spyOn(memorySampler, 'registerMemoryGauge')
+      .mockReturnValue(() => undefined);
+    const inactive = new Room('!inactive:example.org', client, ALICE);
+    const unregister = registerThreadSeedMemoryGauge(() => [room]);
+    try {
+      const [name, read] = register.mock.calls[0]!;
+      expect(name).toBe('thread_seed_events');
+      expect(read()).toBe(0);
+      saveThreadOpenSeedSnapshot(inactive, '$root', [makeRoot()]);
+      saveThreadOpenSeedSnapshot(room, '$root', [makeRoot(), makeReply(), ...makeStreamedEdits(4)]);
+      expect(read()).toBe(3);
+      saveThreadOpenSeedSnapshot(room, '$root', [makeRoot()]);
+      expect(read()).toBe(1);
+      clearRoomThreadOpenSeedSnapshots(room);
+      expect(read()).toBe(0);
+    } finally {
+      unregister();
+      register.mockRestore();
+    }
   });
 
   it('keeps only the newest same-sender edit of a streamed reply', () => {

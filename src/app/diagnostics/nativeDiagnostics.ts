@@ -1,4 +1,13 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import {
+  RESOURCE_GAUGES,
+  SAMPLE_REASONS,
+  getMindRoomDiagnosticsPlugin,
+  isFiniteNonNegative,
+  isNativeIOSDiagnosticsAvailable,
+  isNonNegativeInteger,
+  isResourceGaugeValue,
+  type ResourceSample,
+} from './nativeDiagnosticsBridge';
 
 export const NATIVE_DIAGNOSTICS_SCHEMA_VERSION = 1;
 
@@ -67,6 +76,13 @@ const TERMINATION_REASON =
 const WEB_CONTENT_EXIT_DOMAIN =
   /^(jetsam|signal|runningboard|guard|codesigning|dyld|libxpc|springboard|watchdog|none|other|unknown\(\d{1,19}\))$/;
 
+const HOST_PRESSURE_LEVELS = ['normal', 'warning', 'critical'] as const;
+
+type PreExitResources = {
+  samples: Array<ResourceSample & { ageMs: number }>;
+  hostPressure: Array<{ ageMs: number; level: (typeof HOST_PRESSURE_LEVELS)[number] }>;
+};
+
 type NativeDiagnosticData = {
   applicationState?: number;
   sceneState?: number;
@@ -95,6 +111,7 @@ type NativeDiagnosticData = {
   webContentFootprintMb?: number;
   webContentJsHeapMb?: number;
   webContentFootprintAgeMs?: number;
+  preExitResources?: PreExitResources;
 };
 
 export type NativeDiagnosticEvent = {
@@ -122,12 +139,6 @@ export type NativeDiagnosticsSnapshot = Omit<
   currentSessionId: string | null;
 };
 
-type MindRoomDiagnosticsPlugin = {
-  read(): Promise<unknown>;
-};
-
-let mindRoomDiagnosticsPlugin: MindRoomDiagnosticsPlugin | undefined;
-
 export const createEmptyNativeDiagnosticsSnapshot = (
   status: Extract<
     NativeDiagnosticsSnapshot['status'],
@@ -144,23 +155,63 @@ export const createEmptyNativeDiagnosticsSnapshot = (
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isFiniteNonNegative = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0;
-
-const isNonNegativeInteger = (value: unknown): value is number =>
-  isFiniteNonNegative(value) && Number.isSafeInteger(value);
-
 const isUuid = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
-const normalizeData = (value: unknown): NativeDiagnosticData | undefined => {
+const hasValue = <T extends string>(values: readonly T[], value: unknown): value is T =>
+  typeof value === 'string' && (values as readonly string[]).includes(value);
+
+const normalizeTrail = <T>(
+  value: unknown,
+  limit: number,
+  normalize: (row: Record<string, unknown>, ageMs: number) => T
+): T[] => {
+  if (!Array.isArray(value) || value.length > limit)
+    throw new Error('invalid native resource trail');
+  let previousAge = Number.MAX_SAFE_INTEGER;
+  return Array.from(value, (row: unknown) => {
+    if (!isRecord(row) || !isNonNegativeInteger(row.ageMs) || row.ageMs > previousAge) {
+      throw new Error('invalid native resource age');
+    }
+    previousAge = row.ageMs;
+    return normalize(row, row.ageMs);
+  });
+};
+
+const normalizePreExitResources = (value: unknown): PreExitResources => {
+  if (!isRecord(value)) throw new Error('invalid native resource history');
+  const samples = normalizeTrail(value.samples, 24, ({ reason, gauges }, ageMs) => {
+    if (!hasValue(SAMPLE_REASONS, reason) || !isRecord(gauges)) {
+      throw new Error('invalid native resource sample');
+    }
+    const entries = Object.entries(gauges);
+    if (
+      !entries.length ||
+      !entries.every(
+        ([key, count]) => hasValue(RESOURCE_GAUGES, key) && isResourceGaugeValue(count)
+      )
+    )
+      throw new Error('invalid native resource gauges');
+    return { ageMs, reason, gauges: Object.fromEntries(entries) };
+  });
+  const hostPressure = normalizeTrail(value.hostPressure, 16, ({ level }, ageMs) => {
+    if (!hasValue(HOST_PRESSURE_LEVELS, level)) throw new Error('invalid host pressure level');
+    return { ageMs, level };
+  });
+  if (!samples.length && !hostPressure.length) throw new Error('empty native resource history');
+  return { samples, hostPressure };
+};
+
+const normalizeData = (value: unknown, name: string): NativeDiagnosticData | undefined => {
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error('invalid native diagnostic data');
 
-  const safeData: Record<string, number | boolean | string> = {};
+  const safeData: Record<string, number | boolean | string | PreExitResources> = {};
   Object.entries(value).forEach(([key, item]) => {
-    if (BOOLEAN_DATA_KEYS.has(key)) {
+    if (key === 'preExitResources' && name === 'webview.terminated') {
+      safeData[key] = normalizePreExitResources(item);
+    } else if (BOOLEAN_DATA_KEYS.has(key)) {
       if (typeof item !== 'boolean' || (TRUE_ONLY_DATA_KEYS.has(key) && !item)) {
         throw new Error('invalid native diagnostic boolean');
       }
@@ -220,7 +271,7 @@ const normalizeEvent = (value: unknown): NativeDiagnosticEvent => {
   ) {
     throw new Error('invalid native diagnostic event');
   }
-  const data = normalizeData(value.data);
+  const data = normalizeData(value.data, name);
   return {
     at,
     monotonicMs,
@@ -266,18 +317,6 @@ const normalizeSnapshot = (value: unknown): NativeDiagnosticsSnapshot => {
       droppedEventCount + countOverflow + firstRetainedIndex
     ),
   };
-};
-
-const isNativeIOSDiagnosticsAvailable = (): boolean =>
-  Capacitor.isNativePlatform() &&
-  Capacitor.getPlatform() === 'ios' &&
-  Capacitor.isPluginAvailable('MindRoomDiagnostics');
-
-const getMindRoomDiagnosticsPlugin = (): MindRoomDiagnosticsPlugin => {
-  if (!mindRoomDiagnosticsPlugin) {
-    mindRoomDiagnosticsPlugin = registerPlugin<MindRoomDiagnosticsPlugin>('MindRoomDiagnostics');
-  }
-  return mindRoomDiagnosticsPlugin;
 };
 
 export const readNativeDiagnostics = async (): Promise<NativeDiagnosticsSnapshot> => {

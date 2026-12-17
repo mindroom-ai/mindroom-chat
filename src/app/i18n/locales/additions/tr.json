@@ -943,9 +943,9 @@
         "fullScreen": "Tam ekran",
         "shareSelecting": "İstendiğinde bu Mac’in faresini veya izleme dörtgenini kullanarak ne paylaşacağını seç.",
         "shareCancel": "Paylaşım isteğini iptal et",
-        "shareAgentError": "Ekran paylaşımı durduruldu. Aracıyla şifreli ekran bağlantısı doğrulanamadı. Aracının katılmasını bekleyip tekrar deneyin.",
+        "shareAgentError": "Ekran paylaşımı durduruldu. Aracıyla ekran bağlantısı doğrulanamadı. Aracının katılmasını bekleyip tekrar deneyin.",
         "shareWithAgent": "{{agent}} ile paylaş",
-        "shareUnavailable": "Ekran paylaşımı için macOS 15.2 veya sonraki bir sürümde Mac uygulaması, aracıyla şifreli özel görüşme ve desteklenen bir pencere gerekir.",
+        "shareUnavailable": "Ekran paylaşımı için macOS 15.2 veya sonraki bir sürümde Mac uygulaması, aracıyla özel görüşme ve desteklenen bir pencere gerekir.",
         "shareProtected": "Gizlilik için paylaşım durduruldu. Yeniden paylaşmadan önce korumalı pencereleri kapatın.",
         "screenShareStoppedInBackground": "Uygulamadan ayrıldığınızda ekran paylaşımı durdu.",
         "shareAgain": "Tekrar paylaş",
@@ -997,7 +997,8 @@
       "external": {
         "title": "Harici arama",
         "inApp": "{{appName}} uygulamasında arama",
-        "others": "Diğer katılımcılar"
+        "others": "Diğer katılımcılar",
+        "remoteSpeaker": "Konuşmacı {{number}}"
       },
       "transcript": {
         "title": "Sesli arama",

@@ -74,6 +74,65 @@ describe('readCallTranscript', () => {
     ]);
   });
 
+  it.each([true, 0, 17, 1.5, '2', NaN, Infinity])(
+    'keeps remote words without an invalid label (%s)',
+    (remote_speaker) => {
+      const remote = { ...turn(PERSON, 'Still here.'), speaker: 'others' };
+      const content = withTranscript({
+        source: 'external',
+        duration_seconds: 60,
+        turns: [{ ...remote, remote_speaker }],
+      });
+      expect(readCallTranscript(content)?.turns).toStrictEqual([
+        { ...remote, offsetSeconds: undefined },
+      ]);
+    }
+  );
+
+  it('reads the legacy turn fields with or without a numbered label', () => {
+    const remote = { ...turn(PERSON, 'Still here.'), speaker: 'others', offset_seconds: 3 };
+    const content = withTranscript({
+      source: 'external',
+      duration_seconds: 60,
+      turns: [{ ...remote, remote_speaker: 2 }, remote],
+    });
+    const legacyTurn = { sender: PERSON, text: remote.text, speaker: 'others', offsetSeconds: 3 };
+    expect(readCallTranscript(content)?.turns).toMatchObject([legacyTurn, legacyTurn]);
+  });
+
+  it('groups adjacent labels and retains their first offsets, ignoring labels on self or native turns', () => {
+    const remote = { sender: PERSON, speaker: 'others' };
+    const turns = [
+      { ...remote, remote_speaker: 1, text: 'A', offset_seconds: 2 },
+      { ...remote, remote_speaker: 1, text: 'continues', offset_seconds: 3 },
+      { ...remote, remote_speaker: 16, text: 'B', offset_seconds: 4 },
+      { ...remote, remote_speaker: 1, text: 'A again', offset_seconds: 5 },
+      { ...remote, remote_speaker: 1, text: 'Self', speaker: 'self', offset_seconds: 6 },
+    ];
+    const wire = { duration_seconds: 60, turns };
+    const parsed = defined(
+      readCallTranscript(withTranscript({ ...wire, source: 'external' })),
+      'transcript'
+    );
+    const groups = groupCallTranscriptTurns(parsed.turns);
+    expect(
+      groups.map(({ remoteSpeaker, texts, offsetSeconds, index }) => [
+        remoteSpeaker,
+        texts,
+        offsetSeconds,
+        index,
+      ])
+    ).toEqual([
+      [1, ['A', 'continues'], 2, 0],
+      [16, ['B'], 4, 2],
+      [1, ['A again'], 5, 3],
+      [undefined, ['Self'], 6, 4],
+    ]);
+    expect(
+      readCallTranscript(withTranscript(wire))?.turns.map((each) => each.remoteSpeaker)
+    ).toEqual(turns.map(() => undefined));
+  });
+
   it("names the call of a people call's transcript message, whose body is the notes", () => {
     const content = {
       ...withTranscript({ duration_seconds: 720, turns: [turn(PERSON, 'Shall we ship it?')] }),

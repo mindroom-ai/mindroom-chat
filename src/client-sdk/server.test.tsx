@@ -9,7 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { Suspense, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TranscriptionClient } from '../app/calls/transcription/api';
+import { TranscriptionClient, type LiveCall } from '../app/calls/transcription/api';
 import type { AgentServer } from '../app/computer/agentServer';
 import { clientSessions } from '../app/computer/clientSessions';
 import { directMindroomTransport, MindroomTransport } from '../app/computer/mindroomTransport';
@@ -97,7 +97,13 @@ const fakeFetch = () => {
   const health = vi.fn<() => Response | Promise<Response>>(() =>
     json({ status: 'ok', service: 'mindroom' })
   );
-  const route = vi.fn((_url: string): Response | Promise<Response> => json({}));
+  const route = vi.fn((url: string, method = 'GET'): Response | Promise<Response> => {
+    const livePath = `/api/call-transcripts/v1/rooms/${encodeURIComponent(ROOM_ID)}/call`;
+    if (method === 'GET' && new URL(url).pathname === livePath) {
+      return json({ call: null, lines: [], names: {} } satisfies LiveCall);
+    }
+    return json({});
+  });
   const request = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     sent.push({ url, init });
@@ -106,7 +112,7 @@ const fakeFetch = () => {
       sessions += 1;
       return json({ session_token: `session-${sessions}`, expires_at: Date.now() / 1000 + 3600 });
     }
-    return route(url);
+    return route(url, init.method);
   });
   vi.stubGlobal('fetch', request);
   const toRoutes = () => sent.filter(({ url }) => !isSignIn(url) && !isHealth(url));
