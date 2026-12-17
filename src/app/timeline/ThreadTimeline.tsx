@@ -1430,9 +1430,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       return handleOpenEvent(target, highlight, onScroll, options);
     };
   }, [handleOpenEvent, anchorByTail, scrollRef]);
+  const isMinimapRowHidden = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      // Plugin group members still have a jump target at their group anchor.
+      return isHiddenBeforeTurnFolds(event) || (threadHiddenIds.has(id) && !anchorByTail?.has(id));
+    },
+    [anchorByTail, isHiddenBeforeTurnFolds, threadHiddenIds]
+  );
   const minimap = useRoomTimelineMinimap({
     threadEvents,
     attachmentSends,
+    getRowContent,
+    isHidden: isMinimapRowHidden,
     scrollRef,
     contentRef,
     handleOpenEvent: openMinimapEvent,

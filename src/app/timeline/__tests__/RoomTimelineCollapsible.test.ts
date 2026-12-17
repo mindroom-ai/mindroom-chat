@@ -378,8 +378,8 @@ vi.mock('../TimelineMinimap.css', () => ({
   },
   MinimapPreviewCard: 'MinimapPreviewCard',
   MinimapPreviewMeta: 'MinimapPreviewMeta',
-  MinimapPreviewTitle: 'MinimapPreviewTitle',
   MinimapPreviewBody: 'MinimapPreviewBody',
+  previewSafeInset: 'min(6.5rem, 25%)',
 }));
 
 vi.mock('../../matrix/matrix', () => ({
