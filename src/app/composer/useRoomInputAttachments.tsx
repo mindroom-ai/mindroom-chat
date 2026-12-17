@@ -138,9 +138,13 @@ type RoomInputAttachments = {
   settlePastes: () => true | Promise<boolean>;
 };
 
-// Removing a file cancels every claim on it, including sends whose composer has unmounted.
-// Handoffs release only the local claim. Register only while a send holds files.
-const claims = new Set<(files: ReadonlySet<TUploadContent>) => void>();
+type ReleaseClaim = (files: ReadonlySet<TUploadContent>) => void;
+
+// Removal reaches every claim by file identity, including sends whose composer has unmounted.
+// Keep their callbacks across Fast Refresh so new boards can still release those claims.
+const hotData = import.meta.hot?.data as { claims?: Set<ReleaseClaim> } | undefined;
+const claims = hotData?.claims ?? new Set<ReleaseClaim>();
+if (hotData) hotData.claims = claims;
 
 const createEnrollment = (store: ReturnType<typeof useStore>) => {
   const items = atom<TUploadItem[]>([]);
@@ -235,7 +239,13 @@ export const useRoomInputAttachments = ({
 
   // Which draft owns a staged paste file.
   const owners = useRef(new Map<TUploadContent, string | undefined>());
-  const enrollment = useMemo(() => createEnrollment(store), [store]);
+  // A send keeps its original enrollment even if the board refreshes or changes stores.
+  const [enrollments] = useState(
+    () => new WeakMap<ReturnType<typeof useStore>, ReturnType<typeof createEnrollment>>()
+  );
+  const existingEnrollment = enrollments.get(store);
+  const enrollment = existingEnrollment ?? createEnrollment(store);
+  if (!existingEnrollment) enrollments.set(store, enrollment);
   const enrolledFiles = useAtomValue(enrollment.files);
   const leases = useRef(new Map<TUploadContent, number>());
   const listeners = useRef(new Set<() => void>());
