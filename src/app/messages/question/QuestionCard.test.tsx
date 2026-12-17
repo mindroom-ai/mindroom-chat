@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { EventEmitter } from 'events';
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   MatrixEventEvent,
@@ -12,7 +13,8 @@ import {
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { aggregateSyncedQuestionAnswers } from '../../matrix/client/clientSyncPolicy';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
@@ -83,6 +85,7 @@ describe('QuestionCard', () => {
       recommendationShortcut,
       relationsOf,
       liveRoom,
+      registerQuestion,
       originalContent = content,
     }: {
       sender?: string;
@@ -90,6 +93,7 @@ describe('QuestionCard', () => {
       recommendationShortcut?: boolean;
       relationsOf?: () => unknown;
       liveRoom?: Room;
+      registerQuestion?: (event: MatrixEvent) => void;
       originalContent?: IContent;
     } = {}
   ) => {
@@ -106,7 +110,8 @@ describe('QuestionCard', () => {
       on: () => undefined,
       removeListener: () => undefined,
     };
-    liveRoom?.getUnfilteredTimelineSet().addLiveEvent(mEvent, { addToState: false });
+    if (registerQuestion) registerQuestion(mEvent);
+    else liveRoom?.getUnfilteredTimelineSet().addLiveEvent(mEvent, { addToState: false });
     const room = liveRoom ?? {
       roomId: ROOM_ID,
       getMember: (userId: string) =>
@@ -320,6 +325,74 @@ describe('QuestionCard', () => {
     await act(async () => room.addLiveEvents([reaction(COLLEAGUE, '🔴')], { addToState: false }));
     expect(buttons().map((button) => button.textContent)).toEqual(['🟢GreenYou chose']);
   });
+
+  it.each([true, false])(
+    'live encrypted reference reaches mounted card (SDK has question: %s)',
+    async (loaded) => {
+      const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const room = new Room(ROOM_ID, mx, VIEWER);
+      mx.store.storeRoom(room);
+      onTestFinished(aggregateSyncedQuestionAnswers(mx));
+      const rootEvent = new MatrixEvent({
+        event_id: '$root',
+        room_id: ROOM_ID,
+        sender: VIEWER,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Root' },
+      });
+      room.getUnfilteredTimelineSet().addLiveEvent(rootEvent, { addToState: false });
+      const thread = room.createThread('$root', rootEvent, [], false);
+      const content = {
+        ...questionContent(QUESTION_HTML),
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      };
+      render(content, [], {
+        liveRoom: room,
+        registerQuestion: (event) => {
+          if (loaded) thread.timelineSet.addLiveEvent(event, { addToState: false });
+        },
+      });
+      expect(!!room.findEventById('$q')).toBe(loaded);
+      const relation = { rel_type: RelationType.Reference, event_id: '$q' };
+      const sealed = mx.getEventMapper({ decrypt: false })({
+        event_id: '$winner',
+        room_id: ROOM_ID,
+        sender: AGENT,
+        type: 'm.room.encrypted',
+        origin_server_ts: 3,
+        content: {
+          'm.relates_to': relation,
+          'io.mindroom.suppress_push': true,
+          ciphertext: 'opaque',
+        },
+      });
+      await act(async () => {
+        await room.addLiveEvents([sealed], { addToState: false });
+        mx.emit(ClientEvent.Event, sealed);
+      });
+      expect(card()?.dataset.questionCard).toBe('waiting');
+      await act(async () =>
+        sealed.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: {
+              type: 'io.mindroom.interactive_answer',
+              content: {
+                version: 1,
+                'm.relates_to': relation,
+                revision_event_id: '$q',
+                selection_key: '2',
+                answerer_user_id: VIEWER,
+                'io.mindroom.suppress_push': true,
+              },
+            },
+          }),
+        } as never)
+      );
+      expect(room.relations.getAllChildEventsForEvent('$q')).toContain(sealed);
+      expect(card()?.dataset.questionCard).toBe('answered');
+    }
+  );
 
   it('follows reactions as they come and go, from the first one on', () => {
     // None until the first reaction creates them, as the SDK does.

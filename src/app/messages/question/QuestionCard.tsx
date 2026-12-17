@@ -12,6 +12,7 @@ import { getEditedEvent, getEventReactions, getMemberDisplayName } from '../../m
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import {
   getQuestionAnswerRelations,
+  onFirstQuestionAnswer,
   readRoomQuestionAnswer,
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
@@ -48,6 +49,11 @@ const useQuestionAnswerUpdates = (mEvent: MatrixEvent, room: Room | null) => {
   const timeline = room?.getUnfilteredTimelineSet();
   const reactions = timeline && eventId ? getEventReactions(timeline, eventId) : undefined;
   const answers = timeline && eventId ? getQuestionAnswerRelations(timeline, eventId) : undefined;
+  useEffect(() => {
+    if (!room || !timeline || !eventId || answers) return undefined;
+    if (getQuestionAnswerRelations(timeline, eventId)) refresh();
+    return onFirstQuestionAnswer(room, eventId, refresh);
+  }, [room, timeline, eventId, answers]);
   useEffect(() => {
     const events = new Set([mEvent, eventId ? room?.findEventById?.(eventId) : undefined]);
     events.forEach((event) => event?.on(MatrixEventEvent.RelationsCreated, refresh));

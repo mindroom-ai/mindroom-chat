@@ -1,3 +1,4 @@
+import { EventEmitter } from 'events';
 import { RelationType, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import { getEventReactions, getReadableContent } from '../room';
@@ -121,6 +122,24 @@ export const getQuestionAnswerRelations = (
     RelationType.Reference,
     INTERACTIVE_ANSWER_EVENT
   );
+
+// The SDK notifies the parent when it creates a collection, but may not hold a detached parent.
+// Only mounted readers subscribe here. Answers still live solely in the room's SDK relations.
+const firstAnswerListeners = new WeakMap<Room, EventEmitter>();
+
+export const onFirstQuestionAnswer = (room: Room, eventId: string, refresh: () => void) => {
+  const listeners = firstAnswerListeners.get(room) ?? new EventEmitter();
+  firstAnswerListeners.set(room, listeners);
+  listeners.on(eventId, refresh);
+  return () => {
+    listeners.off(eventId, refresh);
+  };
+};
+
+export const aggregateQuestionAnswer = (room: Room, event: MatrixEvent, targetId: string) => {
+  room.relations.aggregateChildEvent(event);
+  firstAnswerListeners.get(room)?.emit(targetId);
+};
 
 type ShownQuestion = { event: MatrixEvent; edit?: MatrixEvent };
 

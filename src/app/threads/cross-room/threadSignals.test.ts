@@ -725,31 +725,62 @@ describe('readThreadSignals', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('recovers a committed answer from a cold recursive thread page', async () => {
-    const prompt = question('$q', 2000);
-    const root = event({ id: ROOT, ts: 1000, sender: ME });
-    root.setUnsigned({
-      'm.relations': {
-        'm.thread': { count: 1, latest_event: prompt.event, current_user_participated: true },
-      },
-    });
-    const { mx, room, thread } = await setup(root, []);
-    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
-    const fetch = vi.spyOn(mx, 'fetchRelations');
-    vi.mocked(mx.http.authedRequest).mockResolvedValue({ chunk: [committedAnswer, prompt.event] });
-    await thread.initialize();
-    expect(fetch).toHaveBeenCalledWith(
-      ROOM_ID,
-      ROOT,
-      null,
-      null,
-      expect.objectContaining({ recurse: true })
-    );
-    const signals = readThreadSignals(room, ROOT, ME, NOW);
-    expect(signals.lastReply?.eventId).toBe('$q');
-    expect(signals.pendingQuestion).toBeUndefined();
-    expect(thread.length).toBe(1);
-  });
+  it.each([false, true])(
+    'recovers a committed answer from a cold recursive page (encrypted: %s)',
+    async (encrypted) => {
+      const prompt = question('$q', 2000);
+      const root = event({ id: ROOT, ts: 1000, sender: ME });
+      root.setUnsigned({
+        'm.relations': {
+          'm.thread': { count: 1, latest_event: prompt.event, current_user_participated: true },
+        },
+      });
+      const { mx, room, thread } = await setup(root, []);
+      vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+      onTestFinished(aggregateSyncedQuestionAnswers(mx));
+      const fetch = vi.spyOn(mx, 'fetchRelations');
+      const sealed = {
+        ...committedAnswer,
+        type: 'm.room.encrypted',
+        content: {
+          'm.relates_to': committedAnswer.content['m.relates_to'],
+          'io.mindroom.suppress_push': true,
+          ciphertext: 'opaque',
+        },
+      };
+      let sealedReceipt: MatrixEvent | undefined;
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+        if (event.getId() === '$winner') sealedReceipt = event;
+      });
+      vi.mocked(mx.http.authedRequest).mockResolvedValue({
+        chunk: [encrypted ? sealed : committedAnswer, prompt.event],
+      });
+      await thread.initialize();
+      expect(fetch).toHaveBeenCalledWith(
+        ROOM_ID,
+        ROOT,
+        null,
+        null,
+        expect.objectContaining({ recurse: true })
+      );
+      const signals = readThreadSignals(room, ROOT, ME, NOW);
+      expect(signals.lastReply?.eventId).toBe('$q');
+      if (encrypted) {
+        expect(signals.pendingQuestion?.eventId).toBe('$q');
+        expect(sealedReceipt).toBeDefined();
+        await sealedReceipt?.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: {
+              type: committedAnswer.type,
+              content: committedAnswer.content,
+            },
+          }),
+        } as never);
+      }
+      expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+      expect(thread.length).toBe(1);
+    }
+  );
 
   it('waits for the key of an encrypted winner buffered on an unopened thread', async () => {
     const { mx, room } = await setup(ME, [question('$q', 2000)]);
