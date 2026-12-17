@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AttachmentByteLimitError,
@@ -7,6 +7,7 @@ import {
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   cachedAttachmentSource,
+  sourceKey,
   toPdfObjectUrl,
   useAttachmentObjectUrl,
 } from '../content/attachmentDownload';
@@ -52,8 +53,17 @@ function usePreviewLoad<T>(
   maxBytes?: number
 ) {
   const client = useMatrixClient();
+  const key = sourceKey(source);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   const [loaded, setLoaded] = useState<{ data: T } | 'error' | 'tooLarge'>();
+  const [previousKey, setPreviousKey] = useState(key);
   const [attempt, setAttempt] = useState(0);
+  // Reset before rendering the new source, not after committing its preview.
+  if (previousKey !== key) {
+    setPreviousKey(key);
+    setLoaded(undefined);
+  }
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -61,7 +71,7 @@ function usePreviewLoad<T>(
       try {
         const blob = await downloadCachedAttachment(
           client,
-          cachedAttachmentSource(source),
+          cachedAttachmentSource(sourceRef.current),
           maxBytes === undefined ? { signal } : { signal, maxBytes }
         );
         signal.throwIfAborted();
@@ -76,7 +86,7 @@ function usePreviewLoad<T>(
     };
     void load();
     return () => controller.abort();
-  }, [attempt, client, source, maxBytes, read]);
+  }, [attempt, client, key, maxBytes, read]);
   const retry =
     loaded === 'error'
       ? () => {

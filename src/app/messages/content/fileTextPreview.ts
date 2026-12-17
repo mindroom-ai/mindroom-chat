@@ -142,7 +142,8 @@ export const isJsonLinesFile = (fileName: unknown, mimeType: unknown): boolean =
   return (
     mime === 'application/x-ndjson' ||
     mime === 'application/jsonl' ||
-    ((ext === 'jsonl' || ext === 'ndjson') && isGenericTextMime(mime))
+    ((ext === 'jsonl' || ext === 'ndjson') &&
+      (mime === 'application/json' || isGenericTextMime(mime)))
   );
 };
 

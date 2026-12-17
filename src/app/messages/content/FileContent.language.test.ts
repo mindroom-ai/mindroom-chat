@@ -254,6 +254,8 @@ describe('structured attachment kinds', () => {
     ['report', 'application/x-ndjson', 'jsonl'],
     ['report', 'application/jsonl', 'jsonl'],
     ['report.ndjson', OCTET_STREAM, 'jsonl'],
+    ['report.ndjson', 'application/json', 'jsonl'],
+    ['report.jsonl', 'application/json', 'jsonl'],
   ] as const)('classifies %s with %s', (name, mime, kind) => {
     expect(getStructuredTextKind(name, mime)).toBe(kind);
     if (kind) expect(isTextPreviewableFile(name, mime)).toBe(true);

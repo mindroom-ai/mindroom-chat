@@ -25,6 +25,24 @@ describe('readXlsx', () => {
     await expect(workbook.readSheet(1, signal())).rejects.toMatchObject({ code: 'invalid' });
   });
 
+  it('follows a safe package relationship and reads sheets relative to that workbook', async () => {
+    const workbook = await read({
+      '_rels/.rels': `<Relationships>
+        <Relationship Type="example/officeDocument" TargetMode="External" Target="ignore.xml"/>
+        <Relationship Type="example/officeDocument" Target="../outside.xml"/>
+        <Relationship Type="example/officeDocument" Target="/data/reports/quarter.xml"/>
+      </Relationships>`,
+      'data/reports/quarter.xml': workbookParts['xl/workbook.xml'],
+      'data/reports/_rels/quarter.xml.rels': workbookParts['xl/_rels/workbook.xml.rels'],
+      'data/reports/worksheets/sheet1.xml': workbookParts[first],
+      [second]: workbookParts[second],
+    });
+    await expect(workbook.readSheet(0, signal())).resolves.toMatchObject({
+      rows: [['Revenue', '42']],
+    });
+    await expect(workbook.readSheet(1, signal())).resolves.toMatchObject({ rows: [['Expenses']] });
+  });
+
   it('handles rich shared strings, ignores phonetics and formulas, and reads typed cached cells', async () => {
     const workbook = await read({
       ...workbookParts,
@@ -91,14 +109,32 @@ describe('readXlsx', () => {
     });
   });
 
+  it('uses the last custom format for an ID and ignores formats without a finite ID', async () => {
+    const workbook = await read({
+      ...workbookParts,
+      'xl/styles.xml': `<styleSheet><numFmts>
+        <numFmt numFmtId="164" formatCode="0"/>
+        <numFmt numFmtId="164" formatCode="yyyy-mm-dd"/>
+        <numFmt formatCode="yyyy-mm-dd"/>
+        <numFmt numFmtId="bad" formatCode="yyyy-mm-dd"/>
+      </numFmts><cellXfs><xf numFmtId="164"/><xf numFmtId="0"/><xf numFmtId="bad"/></cellXfs></styleSheet>`,
+      [first]: worksheet(
+        '<row><c s="0"><v>61</v></c><c s="1"><v>61</v></c><c s="2"><v>61</v></c></row>'
+      ),
+    });
+    await expect(workbook.readSheet(0, signal())).resolves.toMatchObject({
+      rows: [['1900-03-01', '61', '61']],
+    });
+  });
+
   it.each([
     [
       'a long custom format',
       `<numFmts><numFmt numFmtId="164" formatCode="${'y'.repeat(1025)}"/></numFmts>`,
     ],
     [
-      'too many custom formats',
-      `<numFmts>${Array.from({ length: 1025 }, (_, i) => `<numFmt numFmtId="${164 + i}" formatCode="0"/>`).join('')}</numFmts>`,
+      'too many custom format entries, including duplicates and missing IDs',
+      `<numFmts>${'<numFmt numFmtId="164" formatCode="0"/><numFmt/>'.repeat(513)}</numFmts>`,
     ],
     ['too many cell styles', `<cellXfs>${'<xf/>'.repeat(65_537)}</cellXfs>`],
   ])('rejects workbooks with %s', async (_, styles) => {

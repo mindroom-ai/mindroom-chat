@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDelimitedText } from './delimitedText';
+import { MAX_TABLE_COLUMNS } from './tableData';
 
 const csv = (text: string) => parseDelimitedText(text, 'csv');
 describe('parseDelimitedText', () => {
@@ -82,13 +83,34 @@ describe('parseDelimitedText', () => {
     });
   });
 
+  it('infers semicolon when the header alone has a comma', () => {
+    expect(csv('Name;Price, EUR\nPear;2\nPlum;3')).toMatchObject({
+      data: {
+        headers: ['Name', 'Price, EUR'],
+        rows: [
+          ['Pear', '2'],
+          ['Plum', '3'],
+        ],
+      },
+    });
+  });
+
+  it.each([
+    ['Plum;2;3', ['Plum', '2', '3']],
+    ['"Plum; ripe";2,50;3', ['Plum; ripe', '2,50', '3']],
+  ])('accepts decimal commas and quoted semicolons with final row %s', (last, row) => {
+    expect(csv(`Item;Price, EUR;Qty\n"Pear; fresh";1,50;2\n${last}`)).toMatchObject({
+      data: { headers: ['Item', 'Price, EUR', 'Qty'], rows: [['Pear; fresh', '1,50', '2'], row] },
+    });
+  });
+
   it('does not claim a malformed quoted record or an oversized source is a table', () => {
     expect(csv('a,b\n"unterminated')).toEqual({ status: 'invalid' });
     expect(csv('a,b\n"quoted"unexpected')).toEqual({ status: 'invalid' });
     expect(csv('x'.repeat(5_000_001))).toEqual({ status: 'tooLarge' });
   });
 
-  it('stops before reading later malformed records at the row, column, and cell limits', () => {
+  it('stops before reading later malformed records at the row and cell limits', () => {
     const rowLimit = csv(`name\n${'a\n'.repeat(50_000)}"later`);
     expect(rowLimit.status === 'ok' && rowLimit.data.rows.length).toBe(50_000);
     expect(rowLimit).toMatchObject({ data: { truncated: true } });
@@ -96,8 +118,20 @@ describe('parseDelimitedText', () => {
     const cellLimit = csv(`${wide.repeat(2500)}"later`);
     expect(cellLimit.status === 'ok' && cellLimit.data.rows.length).toBe(2499);
     expect(cellLimit).toMatchObject({ data: { truncated: true } });
-    const columnLimit = csv(`title\n${'a,'.repeat(200)}"later`);
-    expect(columnLimit.status === 'ok' && columnLimit.data.headers.length).toBe(200);
-    expect(columnLimit).toMatchObject({ data: { truncated: true } });
+  });
+
+  it('truncates each 205-column record, including discarded fields with embedded newlines', () => {
+    const columns = (prefix: string) =>
+      Array.from({ length: MAX_TABLE_COLUMNS }, (_, i) => `${prefix}${i}`);
+    const headers = columns('header');
+    const rows = [columns('first'), columns('second')];
+    const text = [headers, ...rows]
+      .map((record) => `${record.join(',')},overflow,"line\nwith ""quotes""",x,y,`)
+      .join('\r\n');
+    expect(csv(text)).toEqual({ status: 'ok', data: { headers, rows, truncated: true } });
+  });
+
+  it.each(['"unterminated', '"quoted"unexpected'])('rejects %s past the column cap', (field) => {
+    expect(csv(`title\n${'a,'.repeat(MAX_TABLE_COLUMNS)}${field}`)).toEqual({ status: 'invalid' });
   });
 });

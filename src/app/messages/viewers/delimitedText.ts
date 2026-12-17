@@ -11,7 +11,7 @@ type ParseResult = { status: 'ok'; data: TableData } | { status: 'tooLarge' | 'i
 const DELIMITERS = [',', ';', '\t'] as const;
 const SNIFF_CHARS = 65_536;
 
-function sniffDelimiter(text: string): Delimiter {
+function sniffDelimiters(text: string): { preferred: Delimiter; consistent: Delimiter[] } {
   const records: number[][] = [];
   let counts = [0, 0, 0];
   let quoted = false;
@@ -45,47 +45,58 @@ function sniffDelimiter(text: string): Delimiter {
   if (!quoted && end === text.length && recordStart < end && records.length < 20)
     records.push(counts);
   const header = records[0];
-  if (!header || records.length < 2) return ',';
-  // Prefer comma when both the header and data use it, even if records are ragged.
-  if (header[0] && records.slice(1).some((record) => record[0])) return ',';
-  // Infer alternatives only when every sampled record agrees.
-  const consistent = DELIMITERS.findIndex(
+  if (!header || records.length < 2) return { preferred: ',', consistent: [] };
+  const consistent = DELIMITERS.filter(
     (_, i) => (header[i] ?? 0) > 0 && records.every((record) => record[i] === header[i])
   );
-  return DELIMITERS[consistent] ?? ',';
+  // Keep ragged comma CSVs when every record uses commas; incidental commas may still fail parsing.
+  const preferred =
+    consistent.includes(',') || records.every((record) => (record[0] ?? 0) > 0)
+      ? ','
+      : (consistent[0] ?? ',');
+  return { preferred, consistent };
 }
 
-/** Scans each field once after a bounded delimiter sample. The first record supplies headers. */
+/** Samples the delimiter before parsing records. The first record supplies headers. */
 export function parseDelimitedText(source: string, kind: 'csv' | 'tsv'): ParseResult {
   if (source.length > MAX_TABLE_TEXT_CHARS) return { status: 'tooLarge' };
   let text = source.startsWith('\ufeff') ? source.slice(1) : source;
   const directive = /^sep=([,;\t])(?:\r\n?|\n|$)/i.exec(text);
   const declared = directive?.[1];
   if (directive) text = text.slice(directive[0].length);
-  const delimiter = kind === 'tsv' ? '\t' : (declared ?? sniffDelimiter(text));
+  if (kind === 'tsv') return parseRecords(text, '\t');
+  if (declared) return parseRecords(text, declared);
+  const { preferred, consistent } = sniffDelimiters(text);
+  const parsed = parseRecords(text, preferred);
+  if (parsed.status !== 'invalid') return parsed;
+  const alternative = consistent.find((delimiter) => delimiter !== preferred);
+  return alternative ? parseRecords(text, alternative) : parsed;
+}
 
+function parseRecords(text: string, delimiter: string): ParseResult {
   const records: string[][] = [];
   let width = 0;
   let row: string[] = [];
   let cursor = 0;
   let truncated = false;
   while (cursor < text.length) {
-    let field: string;
+    const keepField = row.length < MAX_TABLE_COLUMNS;
+    let field = '';
     if (text[cursor] === '"') {
-      const parts: string[] = [];
+      const parts: string[] | undefined = keepField ? [] : undefined;
       let start = cursor + 1;
       for (;;) {
         const quote = text.indexOf('"', start);
         if (quote < 0) return { status: 'invalid' };
         if (text[quote + 1] !== '"') {
-          parts.push(text.slice(start, quote));
+          parts?.push(text.slice(start, quote));
           cursor = quote + 1;
           break;
         }
-        parts.push(text.slice(start, quote + 1));
+        parts?.push(text.slice(start, quote + 1));
         start = quote + 2;
       }
-      field = parts.join('');
+      field = parts?.join('') ?? '';
       // Accept padding after a closed field, but never consume the TSV delimiter as padding.
       while (text[cursor] === ' ' || (delimiter !== '\t' && text[cursor] === '\t')) cursor += 1;
       const boundary = text[cursor];
@@ -105,14 +116,15 @@ export function parseDelimitedText(source: string, kind: 'csv' | 'tsv'): ParseRe
         text[cursor] !== '\n'
       )
         cursor += 1;
-      field = text.slice(start, cursor);
+      if (keepField) field = text.slice(start, cursor);
     }
-    row.push(field);
-    const moreFields = text[cursor] === delimiter;
-    if (moreFields && row.length < MAX_TABLE_COLUMNS) {
+    if (keepField) row.push(field);
+    else truncated = true;
+    if (text[cursor] === delimiter) {
       cursor += 1;
       if (cursor < text.length) continue;
-      row.push('');
+      if (row.length < MAX_TABLE_COLUMNS) row.push('');
+      else truncated = true;
     }
     const nextWidth = Math.max(width, row.length);
     if ((records.length + 1) * nextWidth > MAX_TABLE_CELLS) {
@@ -121,10 +133,6 @@ export function parseDelimitedText(source: string, kind: 'csv' | 'tsv'): ParseRe
     }
     width = nextWidth;
     records.push(row);
-    if (moreFields && cursor < text.length) {
-      truncated = true;
-      break;
-    }
     if (text[cursor] === '\r' && text[cursor + 1] === '\n') cursor += 1;
     cursor += 1;
     if (

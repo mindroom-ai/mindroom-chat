@@ -71,17 +71,32 @@ function richText(parent: Element): string {
   return runs.join('');
 }
 
-function worksheetPath(target: string): string | undefined {
+function relatedPartPath(target: string, directory: string): string | undefined {
   let decoded: string;
   try {
     decoded = decodeURIComponent(target);
   } catch {
     return undefined;
   }
-  const path = decoded.startsWith('/') ? decoded.slice(1) : `xl/${decoded}`;
-  if (!path.startsWith('xl/') || /[#?]/.test(path) || path.endsWith('/') || !isSafeZipPath(path))
-    return undefined;
-  return path;
+  const path = decoded.startsWith('/') ? decoded.slice(1) : `${directory}${decoded}`;
+  return /[#?]/.test(path) || path.endsWith('/') || !isSafeZipPath(path) ? undefined : path;
+}
+
+async function workbookPath(zip: ZipReader, signal: AbortSignal): Promise<string> {
+  const root = await xml(zip, '_rels/.rels', 'Relationships', signal, true);
+  if (root) {
+    for (const rel of elements(root, 'Relationship')) {
+      if (
+        !rel.getAttribute('Type')?.endsWith('/officeDocument') ||
+        rel.getAttribute('TargetMode')?.toLowerCase() === 'external'
+      )
+        continue;
+      const target = rel.getAttribute('Target');
+      const path = target && relatedPartPath(target, '');
+      if (path) return path;
+    }
+  }
+  return 'xl/workbook.xml';
 }
 
 function isBuiltInDateFormat(id: number): boolean {
@@ -114,12 +129,13 @@ function readDateStyles(root: Element | undefined): boolean[] {
   const formats = new Map<number, boolean>();
   const numFmts = child(root, 'numFmts');
   if (numFmts) {
+    let count = 0;
     for (const fmt of elements(numFmts, 'numFmt')) {
-      const id = Number(fmt.getAttribute('numFmtId'));
+      if (++count > MAX_CUSTOM_FORMATS) throw new ZipError('tooLarge');
+      const id = Number(fmt.getAttribute('numFmtId')?.trim() || NaN);
+      if (!Number.isFinite(id)) continue;
       const format = fmt.getAttribute('formatCode') ?? '';
-      if (formats.size >= MAX_CUSTOM_FORMATS || format.length > MAX_FORMAT_CHARS)
-        throw new ZipError('tooLarge');
-      if (formats.has(id)) throw INVALID();
+      if (format.length > MAX_FORMAT_CHARS) throw new ZipError('tooLarge');
       formats.set(id, isCustomDateFormat(format));
     }
   }
@@ -250,8 +266,12 @@ export async function readXlsx(blob: Blob, signal: AbortSignal): Promise<XlsxWor
   const bytes = await blob.arrayBuffer();
   signal.throwIfAborted();
   const zip = openZip(bytes);
-  const workbook = await xml(zip, 'xl/workbook.xml', 'workbook', signal);
-  const rels = await xml(zip, 'xl/_rels/workbook.xml.rels', 'Relationships', signal);
+  const workbookFile = await workbookPath(zip, signal);
+  const dirEnd = workbookFile.lastIndexOf('/') + 1;
+  const directory = workbookFile.slice(0, dirEnd);
+  const workbook = await xml(zip, workbookFile, 'workbook', signal);
+  const relsFile = `${directory}_rels/${workbookFile.slice(dirEnd)}.rels`;
+  const rels = await xml(zip, relsFile, 'Relationships', signal);
   const sheetRoot = workbook && child(workbook, 'sheets');
   if (!workbook || !sheetRoot || !rels) throw INVALID();
   const epoch = child(workbook, 'workbookPr')?.getAttribute('date1904');
@@ -265,7 +285,7 @@ export async function readXlsx(blob: Blob, signal: AbortSignal): Promise<XlsxWor
       continue;
     const id = rel.getAttribute('Id');
     const target = rel.getAttribute('Target');
-    const path = target && worksheetPath(target);
+    const path = target && relatedPartPath(target, directory);
     if (!id || !path || paths.has(id)) throw INVALID();
     paths.set(id, path);
   }
