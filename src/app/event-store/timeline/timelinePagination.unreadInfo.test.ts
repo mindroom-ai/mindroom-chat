@@ -11,7 +11,7 @@ const makeRoom = (
   loaded: string[],
   receiptEventId: string | undefined,
   own: string[] = [],
-  trailing?: MatrixEvent
+  ...trailing: MatrixEvent[]
 ) => {
   const timeline = {
     getEvents: () => [
@@ -19,7 +19,7 @@ const makeRoom = (
         getId: () => id,
         getSender: () => (own.includes(id) ? '@reader:x' : '@writer:x'),
       })),
-      ...(trailing ? [trailing] : []),
+      ...trailing,
     ],
     getNeighbouringTimeline: () => null,
   };
@@ -96,12 +96,22 @@ describe('getRoomUnreadInfo', () => {
         'io.mindroom.suppress_push': true,
       },
     });
-    expect(getRoomUnreadInfo(makeRoom(['$read'], '$read', [], draft), true)).toBeUndefined();
-    expect(getRoomUnreadInfo(makeRoom(['$read', '$public'], '$read', [], draft), true)).toEqual({
-      readUptoEventId: '$read',
-      inLiveTimeline: true,
-      scrollTo: true,
-    });
+    const edit = (content: Record<string, unknown>) =>
+      new MatrixEvent({
+        ...draft.event,
+        event_id: '$checkpoint',
+        content: { ...content, 'm.relates_to': { rel_type: 'm.replace', event_id: '$draft' } },
+      });
+    const quiet = draft.getOriginalContent();
+    const checkpoint = edit({ ...quiet, 'm.new_content': quiet });
+    const ordinaryEdit = edit({ ...quiet, 'm.new_content': { msgtype: 'm.text', body: 'Edited' } });
+    const unread = (loaded: string[], ...trailing: MatrixEvent[]) =>
+      getRoomUnreadInfo(makeRoom(loaded, '$read', [], ...trailing), true);
+    const jump = { readUptoEventId: '$read', inLiveTimeline: true, scrollTo: true };
+    expect(unread(['$read'], draft)).toBeUndefined();
+    expect.soft(unread(['$read'], draft, checkpoint)).toBeUndefined();
+    expect(unread(['$read', '$public'], draft, checkpoint)).toEqual(jump);
+    expect(unread(['$read'], ordinaryEdit)).toEqual(jump);
   });
 
   it.each(['io.mindroom.scheduled.run', 'm.room.encrypted'])(
