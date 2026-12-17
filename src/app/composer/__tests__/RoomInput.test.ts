@@ -45,6 +45,7 @@ import {
   IReplyDraft,
   type PendingVoiceSendContext,
   pendingVoiceSendDraftAtom,
+  composerReplyDraftAtom,
   composerUploadItemsAtom,
   composerOfferAtom,
   detachedDictationSendsAtom,
@@ -1834,12 +1835,15 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
-  it('continues a claimed thread send exactly once across closing and reopening its draft', async () => {
+  it.each([false, true])('clears only its own reply after Back (%s)', async (reselected) => {
     const store = createStore();
     const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
     const item = createUploadItem(new File(['notes'], 'slow.txt'));
     const files = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
     const media = createDeferred<{ content_uri: string }>();
+    const reply = composerReplyDraftAtom(ROOM_ID, props.appDraftView);
+    const originalReply = createReplyDraft('$reply-target');
+    store.set(reply, originalReply);
     store.set(files, { type: 'PUT', item });
     store.set(roomUploadAtomFamily(item.file), { promise: media.promise });
     const { renderer } = await renderRoomInput(store, props);
@@ -1851,14 +1855,22 @@ describe('RoomInput', () => {
     const reopened = await renderRoomInput(store, props);
     expect(store.get(files)).toEqual([item]);
     expect(mxState.cancelUpload).not.toHaveBeenCalled();
+    // Replying to the same timeline message creates a new selection object.
+    const nextReply = reselected ? { ...originalReply } : undefined;
+    if (nextReply) await act(async () => store.set(reply, nextReply));
     await act(async () => media.resolve({ content_uri: 'mxc://mindroom/slow' }));
     expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
     expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
       url: 'mxc://mindroom/slow',
-      'm.relates_to': { event_id: '$thread', rel_type: 'm.thread' },
+      'm.relates_to': {
+        event_id: '$thread',
+        rel_type: 'm.thread',
+        'm.in_reply_to': { event_id: '$reply-target' },
+      },
     });
     expect(store.get(pendingUploadSendsAtom).size).toBe(0);
     expect(store.get(files)).toEqual([]);
+    expect(store.get(reply)).toBe(nextReply);
     act(() => reopened.renderer.unmount());
   });
 

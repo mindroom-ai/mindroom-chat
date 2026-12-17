@@ -69,7 +69,11 @@ import {
 } from './roomInputDrafts';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { useConversationDraftView, useConversationHidden } from '../navigation/conversationView';
+import {
+  ConversationViewContext,
+  useAppThreadDraftView,
+  useConversationHidden,
+} from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
@@ -326,7 +330,9 @@ export function RoomInput({
   const draftKey = deferredDraft || draftThreadId ? textKey : undefined;
   // Another view of the room (a plugin's thread view) has a reply of its own. Fork and staged
   // drafts take none: a room's timeline reply stays with that room's own composer.
-  const view = useConversationDraftView();
+  const paneView = React.useContext(ConversationViewContext);
+  const appDraftView = useAppThreadDraftView();
+  const view = appDraftView ?? paneView;
   const replyAtom = composerReplyDraftAtom(roomId, view);
   const viewReplyDraft = useAtomValue(replyAtom);
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
@@ -557,13 +563,14 @@ export function RoomInput({
       if (!ownsReplyDraft()) return;
       const target = replyRoomId === roomId ? replyAtom : composerReplyDraftAtom(replyRoomId, view);
       // A reply chosen after this send started stays for the next message.
-      if (consumed && hasMatchingReplyDraft(consumed, store.get(target))) {
+      const matchesReply = appDraftView === undefined ? hasMatchingReplyDraft : Object.is;
+      if (consumed && matchesReply(consumed, store.get(target))) {
         store.set(target, undefined);
         // The composer may show another room by now; its kept reply goes too.
         if (userId && view === undefined) keepReplyDraft(userId, replyRoomId, undefined);
       }
     },
-    [ownsReplyDraft, replyAtom, roomId, store, userId, view]
+    [appDraftView, ownsReplyDraft, replyAtom, roomId, store, userId, view]
   );
 
   const restoreReplyDraft = useCallback(
