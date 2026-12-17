@@ -1002,7 +1002,8 @@
       "external": {
         "title": "Chiamata esterna",
         "inApp": "Chiamata su {{appName}}",
-        "others": "Altre persone"
+        "others": "Altre persone",
+        "remoteSpeaker": "Interlocutore {{number}}"
       },
       "transcript": {
         "title": "Chiamata vocale",

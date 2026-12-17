@@ -984,7 +984,8 @@
       "external": {
         "title": "बाहरी कॉल",
         "inApp": "{{appName}} में कॉल",
-        "others": "अन्य लोग"
+        "others": "अन्य लोग",
+        "remoteSpeaker": "वक्ता {{number}}"
       },
       "transcript": {
         "title": "वॉइस कॉल",

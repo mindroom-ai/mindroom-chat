@@ -984,7 +984,8 @@
       "external": {
         "title": "Externer Anruf",
         "inApp": "Anruf in {{appName}}",
-        "others": "Andere"
+        "others": "Andere",
+        "remoteSpeaker": "Sprecher {{number}}"
       },
       "transcript": {
         "title": "Sprachanruf",

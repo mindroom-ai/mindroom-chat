@@ -8,7 +8,7 @@ import { LiveTranscriptBody } from './LiveTranscriptBody';
 // The live transcript's scroll box: the room's side panel, which names itself, takes it as it is;
 // the floating window names it, which makes it the stop for Tab and the keys that scroll it.
 
-vi.mock('../CallTile', () => ({ CallMemberAvatar: () => null }));
+vi.mock('../CallTile', () => ({ CallMemberAvatar: () => <span data-recorder-avatar="" /> }));
 
 const room = {
   roomId: '!room:example.org',
@@ -40,6 +40,7 @@ it('keeps live remote speech apart from the recorder and does not list native pa
     seconds: 2,
     kind: 'speech',
   } as const;
+  const remote = { ...speech, speaker: 'others' } as const;
   render(
     <LiveTranscriptBody
       room={room}
@@ -52,9 +53,14 @@ it('keeps live remote speech apart from the recorder and does not list native pa
           names: {},
           lines: [
             { ...speech, id: '1', text: 'Are we ready?' },
-            { ...speech, id: '2', text: 'Almost', speaker: 'others' },
-            { ...speech, id: '3', text: '!', speaker: 'others' },
-            { ...speech, id: '4', text: 'Thanks.' },
+            { ...remote, id: '2', text: 'Almost', remoteSpeaker: 1 },
+            { ...remote, id: '3', text: '!', remoteSpeaker: 1 },
+            { ...remote, id: '4', text: 'Ready.', remoteSpeaker: 2 },
+            { ...remote, id: '5', text: 'Me too.', remoteSpeaker: 1 },
+            { ...speech, id: '6', kind: 'gap', reason: 'paused' },
+            { ...remote, id: '7', text: 'Go ahead.', remoteSpeaker: 1 },
+            { ...remote, id: '8', text: 'Yes.' },
+            { ...speech, id: '9', text: 'Thanks.' },
           ],
         },
       }}
@@ -65,10 +71,26 @@ it('keeps live remote speech apart from the recorder and does not list native pa
   const log = screen.getByRole('log');
   expect(
     [...log.querySelectorAll('[data-live-transcript-name]')].map((element) => element.textContent)
-  ).toEqual([userId, 'Others', userId]);
+  ).toEqual([userId, 'Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 1', 'Others', userId]);
   expect(
-    [...log.querySelectorAll('[data-live-transcript-text]')].map((element) => element.textContent)
-  ).toEqual(['Are we ready?', 'Almost!', 'Thanks.']);
+    [...log.querySelectorAll('[data-live-transcript-text], [data-live-transcript-gap]')].map(
+      (element) => element.textContent
+    )
+  ).toEqual([
+    'Are we ready?',
+    'Almost!',
+    'Ready.',
+    'Me too.',
+    'Paused',
+    'Go ahead.',
+    'Yes.',
+    'Thanks.',
+  ]);
+  expect(
+    [...log.querySelectorAll('li')]
+      .filter((row) => row.querySelector('[data-recorder-avatar]'))
+      .map((row) => row.querySelector('[data-live-transcript-name]')?.textContent)
+  ).toEqual([userId, userId]);
 });
 
 beforeEach(() => {

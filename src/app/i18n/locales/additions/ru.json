@@ -1020,7 +1020,8 @@
       "external": {
         "title": "Внешний звонок",
         "inApp": "Звонок в {{appName}}",
-        "others": "Другие участники"
+        "others": "Другие участники",
+        "remoteSpeaker": "Говорящий {{number}}"
       },
       "transcript": {
         "title": "Голосовой звонок",

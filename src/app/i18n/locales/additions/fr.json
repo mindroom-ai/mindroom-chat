@@ -1002,7 +1002,8 @@
       "external": {
         "title": "Appel externe",
         "inApp": "Appel dans {{appName}}",
-        "others": "Autres personnes"
+        "others": "Autres personnes",
+        "remoteSpeaker": "Intervenant {{number}}"
       },
       "transcript": {
         "title": "Appel vocal",
