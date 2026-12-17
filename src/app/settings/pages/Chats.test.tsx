@@ -15,10 +15,9 @@ import {
 import { threadLayoutAtom } from '../../room/threadLayout';
 import { Chats } from './Chats';
 
-const capture = vi.hoisted(() => ({ supported: false }));
 vi.mock('../../calls/transcription/meetingCaptureState', () => ({
   useMeetingCapture: () => ({
-    state: { status: { supported: capture.supported, permissions: {} } },
+    state: { status: { supported: true, permissions: {} } },
     controller: {},
   }),
 }));
@@ -139,7 +138,6 @@ const renderChats = () =>
   });
 
 beforeEach(() => {
-  capture.supported = false;
   localStorage.clear();
   store = createStore();
 });
@@ -218,21 +216,12 @@ describe('Chats settings page', () => {
     expect(renderer.root.findAllByProps({ 'data-focus-id': 'iosMicrophonePriority' })).toEqual([]);
   });
 
-  it.each([false, true])(
-    'shows meeting detection in its own section only with support (%s)',
-    (supported) => {
-      vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
-      capture.supported = supported;
-      renderChats();
-      const sections = renderer.root.findAllByType('section');
-      const section = sections.find(
-        (entry) => entry.findAllByProps({ 'data-focus-id': 'meetingDetection' }).length > 0
-      );
-      expect(section?.props['data-section-title']).toBe(
-        supported ? 'Meeting detection' : undefined
-      );
-    }
-  );
+  it('keeps Meeting detection off Chats even on a desktop that supports it', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    renderChats();
+    expect(renderer.root.findAllByProps({ 'data-focus-id': 'meetingDetection' })).toEqual([]);
+    expect(renderer.root.findAllByProps({ 'data-section-title': 'Meeting detection' })).toEqual([]);
+  });
 
   it('places Media compression in the Editor section right after Markdown Formatting with Off, Balanced, and Small presets', () => {
     renderChats();

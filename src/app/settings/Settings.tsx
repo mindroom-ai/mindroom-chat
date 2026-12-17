@@ -20,6 +20,8 @@ import {
 import {
   SETTINGS_GROUPS,
   getShownSettings,
+  isSettingsPageShown,
+  resolveSettingsPageId,
   type SettingsPageId,
 } from '../preferences/settingsRegistry';
 import { searchSettings, type SettingsSearchResult } from './settingsSearchIndex';
@@ -80,9 +82,7 @@ type PageContentProps = {
 };
 
 const LazyThisMacSettingsPage = lazy(() =>
-  import('../desktop-access/ThisMacSettingsPage').then((mod) => ({
-    default: mod.ThisMacSettingsPage,
-  }))
+  import('./pages/ThisMac').then((mod) => ({ default: mod.ThisMac }))
 );
 
 function SettingsPageContent({ page, requestClose, closeDialog }: PageContentProps) {
@@ -233,18 +233,13 @@ export function Settings({
   const context = useSettingsContext();
   const clientConfig = useClientConfig();
   const [activePage, setActivePage] = useState<SettingsPageId | undefined>(() =>
-    resolveSettingsInitialPage(
-      initialPage,
-      viewport,
-      context.localMindroom,
-      context.native,
-      context.serverAdmin,
-      context.nativeIOS,
-      context.hasPlugins,
-      context.desktopAccess,
-      recoveredPage
-    )
+    resolveSettingsInitialPage(initialPage, viewport, context, recoveredPage)
   );
+  const [requestedPage] = useState(() => resolveSettingsPageId(initialPage));
+  const requestedPageShown =
+    requestedPage !== undefined && isSettingsPageShown(requestedPage, context);
+  const initialPageResolvedRef = useRef(requestedPage === undefined || requestedPageShown);
+  const userNavigatedRef = useRef(false);
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<SettingsTarget | undefined>(() =>
     initialSetting ? { id: initialSetting, seq: 0 } : undefined
@@ -267,52 +262,73 @@ export function Settings({
   );
 
   const selectPage = useCallback((page: SettingsPageId) => {
+    userNavigatedRef.current = true;
     setActivePage(page);
     setTarget(undefined);
   }, []);
   const openResult = useCallback((result: SettingsSearchResult) => {
+    userNavigatedRef.current = true;
     setActivePage(result.setting.page);
     setTarget((previous) => ({ id: result.setting.id, seq: (previous?.seq ?? 0) + 1 }));
   }, []);
+
+  // A cold deep link can arrive before meeting capture support is known.
+  useEffect(() => {
+    if (initialPageResolvedRef.current || userNavigatedRef.current || !requestedPageShown) return;
+    initialPageResolvedRef.current = true;
+    setActivePage(requestedPage);
+    if (initialSetting) {
+      setTarget((previous) => ({ id: initialSetting, seq: (previous?.seq ?? 0) + 1 }));
+    }
+  }, [initialSetting, requestedPage, requestedPageShown]);
 
   useEffect(() => {
     onActivePageChange?.(activePage);
   }, [activePage, onActivePageChange]);
   useEffect(() => (target ? revealSetting(pageRef.current, target.id) : undefined), [target]);
 
+  const {
+    desktopAccess,
+    hasPlugins,
+    localMindroom,
+    meetingCapture,
+    native,
+    nativeIOS,
+    serverAdmin,
+  } = context;
   const menuItems = useMemo(
     () =>
       getSettingsMenuItems(
-        context.localMindroom,
-        t,
-        context.native,
-        context.serverAdmin,
-        context.nativeIOS,
-        context.hasPlugins,
-        context.desktopAccess
+        {
+          desktopAccess,
+          hasPlugins,
+          localMindroom,
+          meetingCapture,
+          native,
+          nativeIOS,
+          serverAdmin,
+        },
+        t
       ),
-    [
-      context.desktopAccess,
-      context.hasPlugins,
-      context.localMindroom,
-      context.native,
-      context.serverAdmin,
-      context.nativeIOS,
-      t,
-    ]
+    [desktopAccess, hasPlugins, localMindroom, meetingCapture, native, nativeIOS, serverAdmin, t]
   );
   const isMobile = viewport === ScreenSize.Mobile;
 
+  const stepBack = useCallback(() => {
+    userNavigatedRef.current = true;
+    setActivePage(undefined);
+  }, []);
+
   // On mobile a page closes back to the menu; on desktop it closes the dialog.
   const handlePageRequestClose = useCallback(
-    () => (isMobile ? setActivePage(undefined) : requestClose()),
-    [isMobile, requestClose]
+    () => (isMobile ? stepBack() : requestClose()),
+    [isMobile, stepBack, requestClose]
   );
 
   useEffect(() => {
     if (!isMobile || activePage === undefined) return undefined;
-    return registerSettingsStepBack(() => setActivePage(undefined));
-  }, [activePage, isMobile]);
+    return registerSettingsStepBack(stepBack);
+  }, [activePage, isMobile, stepBack]);
 
   // The sidebar title names the dialog. On phones its id follows the title into the page header.
   const titleId = useId();

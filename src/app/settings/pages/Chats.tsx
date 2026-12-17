@@ -3,11 +3,8 @@ import { Switch } from 'folds';
 import type { ParseKeys } from 'i18next';
 import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { MeetingDetectionSettings } from '../../calls/transcription/MeetingDetectionSettings';
-import { useMeetingCapture } from '../../calls/transcription/meetingCaptureState';
 import type { ImagePack } from '../../emoji/custom/ImagePack';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
-import { desktopBridge } from '../../lib/nativeShell';
 import { isMacOS } from '../../lib/user-agent';
 import { isNativeIOS } from '../../native/nativeSso';
 import {
@@ -106,7 +103,6 @@ function ThreadLayoutTile() {
 /** The composer's keys, what the timeline shows, and the emoji and sticker packs. */
 export function Chats({ requestClose }: SettingsPageProps) {
   const { t } = useTranslation();
-  const { state, controller } = useMeetingCapture();
   // A pack opens in place of the page; its header leads back here.
   const [viewPack, setViewPack] = useState<ImagePack>();
   const sendKey = isMacOS() ? 'Cmd' : 'Ctrl';
@@ -144,14 +140,6 @@ export function Chats({ requestClose }: SettingsPageProps) {
           description={t('featureUi.settings.autoZipLargeFiles.description')}
         />
       </SettingsSection>
-      {desktopBridge()?.meetingCapture && state?.status?.supported && controller && (
-        <SettingsSection title={t('featureUi.settings.meetingDetection.section')}>
-          <MeetingDetectionSettings
-            permissions={state.status.permissions}
-            permission={controller.permission}
-          />
-        </SettingsSection>
-      )}
       <SettingsSection title={t('settings.general.messages.sectionTitle')}>
         <SettingSwitchTile
           focusId="hideMembershipEvents"

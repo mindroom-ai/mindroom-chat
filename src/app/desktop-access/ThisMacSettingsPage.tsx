@@ -53,18 +53,32 @@ type StatusPillInfo = {
 const actionSlot = (stacked: boolean, actions: ReactNode) =>
   stacked ? { children: actions } : { after: actions };
 
-/** Settings -> This Mac: account-scoped controls and device-wide permissions and revoke-all. */
-export function ThisMacSettingsPage(props: SettingsPageProps) {
-  const mx = useMatrixClient();
-  const accountKey = activeDesktopAccountKey(mx);
-  return <ThisMacSettings key={accountKey} {...props} mx={mx} accountKey={accountKey} />;
+export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
+  const dt = useDesktopT();
+  return (
+    <SettingsPageFrame
+      title={dt('featureUi.desktopAccess.settings.title', 'This Mac')}
+      requestClose={requestClose}
+    >
+      <ThisMacDesktopAccessSections />
+    </SettingsPageFrame>
+  );
 }
 
-function ThisMacSettings({
-  requestClose,
+/** Account-scoped controls and device-wide permissions and revoke-all. */
+export function ThisMacDesktopAccessSections() {
+  const mx = useMatrixClient();
+  const accountKey = activeDesktopAccountKey(mx);
+  return <ThisMacDesktopAccessContent key={accountKey} mx={mx} accountKey={accountKey} />;
+}
+
+function ThisMacDesktopAccessContent({
   mx,
   accountKey,
-}: SettingsPageProps & { mx: MatrixClient; accountKey: string | null }) {
+}: {
+  mx: MatrixClient;
+  accountKey: string | null;
+}) {
   const dt = useDesktopT();
   const screenSize = useScreenSizeContext();
   const setModalRequest = useSetAtom(desktopAccessModalAtom);
@@ -217,10 +231,7 @@ function ThisMacSettings({
   );
 
   return (
-    <SettingsPageFrame
-      title={dt('featureUi.desktopAccess.settings.title', 'This Mac')}
-      requestClose={requestClose}
-    >
+    <>
       <SettingsSection>
         <SettingTile
           focusId="thisMacAccess"
@@ -535,6 +546,6 @@ function ThisMacSettings({
           </AdvancedFold>
         </>
       )}
-    </SettingsPageFrame>
+    </>
   );
 }

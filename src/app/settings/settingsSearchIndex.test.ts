@@ -108,7 +108,7 @@ describe('settings search', () => {
     expect(androidHit?.label).toBe('Android Push Notifications');
   });
 
-  it('finds automatic call transcription only when desktop meeting capture is supported', () => {
+  it('finds meeting detection on This Mac even without Computer Access', () => {
     const query = 'detect call';
     expect(ids(query)).not.toContain('meetingDetection');
     const results = searchSettings(
@@ -119,10 +119,18 @@ describe('settings search', () => {
     );
     expect(results).toContainEqual(
       expect.objectContaining({
-        setting: expect.objectContaining({ id: 'meetingDetection' }),
-        location: ['Chats', 'Meeting detection'],
+        setting: expect.objectContaining({ id: 'meetingDetection', page: 'thisMac' }),
+        location: ['This Mac', 'Meeting detection'],
       })
     );
+    expect(
+      searchSettings(
+        'computer access',
+        getShownSettings({ ...WEB, meetingCapture: true }),
+        english,
+        VALUES
+      ).some(({ setting }) => setting.id === 'thisMacAccess')
+    ).toBe(false);
   });
 
   it('marks a setting in an Advanced fold, and leaves out settings that are not offered', () => {

@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   handlers: new Set<string>(),
   runShortcut: vi.fn(),
   changeLanguage: vi.fn(),
+  meetingCapture: false,
 }));
 
 const CONTEXT: SettingsContext = {
@@ -71,7 +72,11 @@ vi.mock('react-i18next', async (importOriginal) => {
 });
 // A new object on every render, as the real hook returns.
 vi.mock('../settings/useSettingsContext', () => ({
-  useSettingsContext: () => ({ ...CONTEXT, railButtons: { ...CONTEXT.railButtons } }),
+  useSettingsContext: () => ({
+    ...CONTEXT,
+    meetingCapture: mocks.meetingCapture,
+    railButtons: { ...CONTEXT.railButtons },
+  }),
 }));
 vi.mock('../settings/useSettingsSearchValues', () => ({
   useSettingsSearchValues: () => SEARCH_VALUES,
@@ -152,6 +157,7 @@ afterEach(() => {
   mocks.call.mockReset();
   mocks.runShortcut.mockReset();
   mocks.changeLanguage.mockReset();
+  mocks.meetingCapture = false;
 });
 
 describe('useCommandPaletteCommands settings', () => {
@@ -201,6 +207,20 @@ describe('useCommandPaletteCommands settings', () => {
       initialPage: 'appearance',
       initialSetting: 'pageZoom',
       requestId: 'palette:pageZoom',
+    });
+  });
+
+  it('takes a meeting-only desktop directly to Meeting detection on This Mac', () => {
+    mocks.meetingCapture = true;
+    const { store, result } = render();
+    const row = find(search(result.current.commands, 'meeting'), 'setting:meetingDetection');
+    expect(row.description).toBe('This Mac › Meeting detection');
+    expect(result.current.commands.map(({ id }) => id)).not.toContain('setting:thisMacAccess');
+    act(() => row.onSelect?.());
+    expect(store.get(settingsModalAtom)).toEqual({
+      initialPage: 'thisMac',
+      initialSetting: 'meetingDetection',
+      requestId: 'palette:meetingDetection',
     });
   });
 });

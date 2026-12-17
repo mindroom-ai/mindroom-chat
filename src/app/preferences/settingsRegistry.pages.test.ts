@@ -34,7 +34,6 @@ const PAGE_FILES: Record<Exclude<SettingsPageId, 'sidebar'>, string[]> = {
   appearance: ['settings/pages/Appearance.tsx'],
   chats: [
     'settings/pages/Chats.tsx',
-    'calls/transcription/MeetingDetectionSettings.tsx',
     'emoji/settings/UserPack.tsx',
     'emoji/settings/GlobalPacks.tsx',
     'emoji/settings/ServerPack.tsx',
@@ -46,7 +45,12 @@ const PAGE_FILES: Record<Exclude<SettingsPageId, 'sidebar'>, string[]> = {
     'connections/ConnectionsShortcutTile.tsx',
     'computer/ComputerSettings.tsx',
   ],
-  thisMac: ['desktop-access/ThisMacSettingsPage.tsx', 'desktop-access/BrowserControlSection.tsx'],
+  thisMac: [
+    'settings/pages/ThisMac.tsx',
+    'desktop-access/ThisMacSettingsPage.tsx',
+    'desktop-access/BrowserControlSection.tsx',
+    'calls/transcription/MeetingDetectionSettings.tsx',
+  ],
   'mindroom.local-mindroom': ['local-mindroom/LocalMindroom.tsx'],
   'archived-rooms': ['rooms/archive/ArchivedRoomsPage.tsx'],
   'server-accounts': ['server-admin/ServerAccounts.tsx', 'server-admin/ServerAccountDetail.tsx'],

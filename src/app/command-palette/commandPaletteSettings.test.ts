@@ -87,6 +87,22 @@ describe('getCommandPaletteSettingRows', () => {
     expect(zoom).not.toHaveProperty('switch');
   });
 
+  it('offers meeting detection on This Mac as an action without offering Computer Access', () => {
+    const meetingOnly = rows({}, { ...CONTEXT, meetingCapture: true });
+    const detection = meetingOnly.find(({ setting }) => setting.id === 'meetingDetection');
+    expect(detection).toMatchObject({
+      setting: { page: 'thisMac' },
+      item: { id: 'setting:meetingDetection', kind: 'action' },
+    });
+    expect(detection?.switch).toBeUndefined();
+    expect(meetingOnly.filter(({ setting }) => setting.page === 'thisMac')).toEqual([detection]);
+    expect(
+      rows({}, { ...CONTEXT, desktopAccess: true }).some(
+        ({ setting }) => setting.id === 'meetingDetection'
+      )
+    ).toBe(false);
+  });
+
   it('leaves out the settings the pages and the tour offer, with the system theme on or off', () => {
     const covered = [
       'systemTheme',

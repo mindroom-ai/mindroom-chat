@@ -67,7 +67,13 @@ export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]['id'];
 /** What decides whether a page is offered: the platform and the account. */
 export type SettingsPageContext = Pick<
   SettingsContext,
-  'native' | 'nativeIOS' | 'localMindroom' | 'serverAdmin' | 'hasPlugins' | 'desktopAccess'
+  | 'native'
+  | 'nativeIOS'
+  | 'localMindroom'
+  | 'serverAdmin'
+  | 'hasPlugins'
+  | 'desktopAccess'
+  | 'meetingCapture'
 >;
 
 type PageDefinition = {
@@ -121,7 +127,7 @@ export const SETTINGS_PAGES = [
     group: 'mindroom',
     labelKey: 'featureUi.desktopAccess.settings.sectionTitle',
     aliases: ['mac', 'computer access', 'desktop control', 'shell'],
-    hidden: (context) => !context.desktopAccess,
+    hidden: (context) => !context.desktopAccess && !context.meetingCapture,
   },
   {
     id: 'mindroom.local-mindroom',
@@ -610,16 +616,6 @@ export const SETTINGS = [
     scope: 'account',
   },
   {
-    id: 'meetingDetection',
-    page: 'chats',
-    group: 'featureUi.settings.meetingDetection.section',
-    labelKey: 'featureUi.settings.meetingDetection.title',
-    descriptionKey: 'featureUi.settings.meetingDetection.description',
-    keywordsKey: 'featureUi.settings.meetingDetection.keywords',
-    scope: 'device',
-    hidden: (context) => !context.meetingCapture,
-  },
-  {
     id: 'hideMembershipEvents',
     page: 'chats',
     group: 'settings.general.messages.sectionTitle',
@@ -868,6 +864,16 @@ export const SETTINGS = [
     keywordsKey: 'featureUi.desktopAccess.browserControl.keywords',
     scope: 'device',
     hidden: (context) => !context.desktopAccess,
+  },
+  {
+    id: 'meetingDetection',
+    page: 'thisMac',
+    group: 'featureUi.settings.meetingDetection.section',
+    labelKey: 'featureUi.settings.meetingDetection.title',
+    descriptionKey: 'featureUi.settings.meetingDetection.description',
+    keywordsKey: 'featureUi.settings.meetingDetection.keywords',
+    scope: 'device',
+    hidden: (context) => !context.meetingCapture,
   },
   // MindRoom: Local MindRoom
   {

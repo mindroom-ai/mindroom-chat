@@ -209,12 +209,11 @@ describe('settings registry', () => {
     expect(found({ ...WEB, macApp: true }, 'homebrew')).toEqual(['macApp']);
   });
 
-  it('lists This Mac only when desktopAccess is true, where search finds access and revoke', () => {
+  it('keeps This Mac between Agents & servers and Local MindRoom, with searchable access settings', () => {
     const found = (context: SettingsContext, query: string) =>
       searchSettings(query, getShownSettings(context), (key, values) =>
         translateFromEn(key, values)
       ).map(({ setting }) => setting.id);
-    expect(getShownSettingsPages(WEB).map((page) => page.id)).not.toContain('thisMac');
     const desktopPages = getShownSettingsPages({ ...WEB, desktopAccess: true });
     expect(desktopPages.find((page) => page.id === 'thisMac')?.group).toBe('mindroom');
     const desktopPageIds = desktopPages.map((page) => page.id);
@@ -224,9 +223,6 @@ describe('settings registry', () => {
     );
     expect(resolveSettingsPageId('mac')).toBe('thisMac');
     expect(resolveSettingsPageId('computer access')).toBe('thisMac');
-    expect(getShownSettings(WEB).map((setting) => setting.id)).not.toEqual(
-      expect.arrayContaining(['thisMacAccess', 'thisMacRevokeAll'])
-    );
     expect(found({ ...WEB, desktopAccess: true }, 'computer access')).toEqual(
       expect.arrayContaining(['thisMacAccess', 'thisMacRevokeAll'])
     );
@@ -248,13 +244,26 @@ describe('settings registry', () => {
     expect(found({ ...WEB, nativeUpdate: true }, 'upgrade')).toEqual(['appUpdates']);
   });
 
-  it('offers meeting detection in Chats only on a supported desktop, with device scope', () => {
-    expect(getShownSettings({ ...WEB, native: true }).map(({ id }) => id)).not.toContain(
-      'meetingDetection'
+  it.each([
+    { desktopAccess: false, meetingCapture: false },
+    { desktopAccess: true, meetingCapture: false },
+    { desktopAccess: false, meetingCapture: true },
+    { desktopAccess: true, meetingCapture: true },
+  ])('gates This Mac settings independently with %o', ({ desktopAccess, meetingCapture }) => {
+    const context = { ...WEB, native: true, desktopAccess, meetingCapture };
+    expect(getShownSettingsPages(context).some(({ id }) => id === 'thisMac')).toBe(
+      desktopAccess || meetingCapture
     );
-    expect(getShownSettings({ ...WEB, native: true, meetingCapture: true })).toContainEqual(
-      expect.objectContaining({ id: 'meetingDetection', page: 'chats', scope: 'device' })
+    const settings = getShownSettings(context);
+    const accessIds = settings
+      .filter(({ page, id }) => page === 'thisMac' && id !== 'meetingDetection')
+      .map(({ id }) => id);
+    expect(accessIds).toEqual(
+      desktopAccess ? ['thisMacAccess', 'thisMacRevokeAll', 'thisMacBrowserControl'] : []
     );
+    const detection = settings.find(({ id }) => id === 'meetingDetection');
+    if (meetingCapture) expect(detection).toMatchObject({ page: 'thisMac', scope: 'device' });
+    else expect(detection).toBeUndefined();
   });
 
   it('lists Media compression on Chats as an account setting and finds it by media search keywords', () => {
