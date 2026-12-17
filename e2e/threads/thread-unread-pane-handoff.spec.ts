@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -20,9 +20,7 @@ const readingOffset = (row: Locator) =>
     return element.getBoundingClientRect().top - area.getBoundingClientRect().top - padding;
   });
 
-test('moving a partially read answer preserves its offset and does not acknowledge its finish', async ({
-  page,
-}) => {
+const handoffAnswer = async (page: Page, caughtUp: boolean) => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
   const tag = Date.now().toString(36);
   const reader = await registerDisposableUser(`handoff_reader_${tag}`, 'handoff-fixture-password');
@@ -44,7 +42,11 @@ test('moving a partially read answer preserves its offset and does not acknowled
   const lastParagraph = 'Last, file the finished review.';
   const paragraphs = [
     'First, review the examples.',
-    ...Array.from({ length: 72 }, (_, i) => `Step ${i + 1}: compare this note with the draft.`),
+    ...Array.from({ length: 72 }, (_, i) =>
+      caughtUp
+        ? `Step ${i + 1}: compare this note with the draft and record any differences in the review checklist.`
+        : `Step ${i + 1}: compare this note with the draft.`
+    ),
     lastParagraph,
   ];
   const complete = {
@@ -73,8 +75,40 @@ test('moving a partially read answer preserves its offset and does not acknowled
   const row = (pane: Locator) => pane.locator(`[data-message-id=${JSON.stringify(reply)}]`);
   const main = page.getByTestId('thread-column');
   const side = page.getByTestId('second-thread-panel');
+  const scroller = (pane: Locator) => pane.locator('[data-thread-header-scroller]');
+  const gap = (pane: Locator) =>
+    scroller(pane).evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+  const moveAside = async () => {
+    await main.getByRole('button', { name: 'Thread options', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
+  };
+  const readToEnd = async (pane: Locator) => {
+    await scroller(pane).hover();
+    const accepted = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        decodeURIComponent(new URL(response.url()).pathname).endsWith(`/receipt/m.read/${finish}`)
+    );
+    await page.mouse.wheel(0, 10_000);
+    await expect(row(pane).getByText(lastParagraph, { exact: true })).toBeInViewport();
+    expect((await accepted).status()).toBe(200);
+  };
   await expect(main.getByRole('separator', { name: 'New Messages' })).toBeInViewport();
   await expect(row(main)).toContainText(lastParagraph);
+  if (caughtUp) {
+    expect(dispatched).toEqual([]);
+    await readToEnd(main);
+    await expect.poll(() => gap(main)).toBeLessThanOrEqual(2);
+    const height = (pane: Locator) =>
+      row(pane).evaluate((node) => node.getBoundingClientRect().height);
+    const wideHeight = await height(main);
+    await moveAside();
+    await expect.poll(() => height(side)).toBeGreaterThan(wideHeight + 100);
+    await expect.poll(() => gap(side)).toBeLessThanOrEqual(2);
+    await expect(row(side).getByText(lastParagraph, { exact: true })).toBeInViewport();
+    expect(new Set(dispatched)).toEqual(new Set([finish]));
+    return;
+  }
   // Move a little way INTO the long row, rather than restoring the divider or its predecessor.
   await row(main).getByText('First, review the examples.', { exact: true }).hover();
   await page.mouse.wheel(0, 150);
@@ -82,21 +116,20 @@ test('moving a partially read answer preserves its offset and does not acknowled
   const offset = await readingOffset(row(main));
   expect(dispatched).toEqual([]);
 
-  await main.getByRole('button', { name: 'Thread options', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
+  await moveAside();
   await expect.poll(() => readingOffset(row(side))).toBeCloseTo(offset, 0);
   await expect(row(side).getByText(lastParagraph, { exact: true })).not.toBeInViewport();
   await settlePaint(page);
   expect(dispatched).toEqual([]);
 
-  await side.locator('[data-thread-header-scroller]').hover();
-  const accepted = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' &&
-      decodeURIComponent(new URL(response.url()).pathname).endsWith(`/receipt/m.read/${finish}`)
-  );
-  await page.mouse.wheel(0, 10_000);
-  await expect(row(side).getByText(lastParagraph, { exact: true })).toBeInViewport();
-  expect((await accepted).status()).toBe(200);
+  await readToEnd(side);
   expect(dispatched).toEqual([finish]);
-});
+};
+
+test('moving a partially read answer preserves its offset and does not acknowledge its finish', async ({
+  page,
+}) => handoffAnswer(page, false));
+
+test('moving a caught-up answer to a narrower pane keeps its actual latest edge', async ({
+  page,
+}) => handoffAnswer(page, true));

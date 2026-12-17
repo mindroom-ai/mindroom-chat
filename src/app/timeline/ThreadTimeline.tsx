@@ -1411,13 +1411,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewportSize: virtualizer.scrollRect?.height,
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
   });
-  useThreadReadingPlace(
-    threadReadingMemory,
-    scrollElement,
-    restoring || hideOpeningThreadRows,
-    atLiveEndRef,
-    getReadProtection
-  );
   useLayoutEffect(() => {
     if (hideOpeningThreadRows) return;
     if (openingDestination === 'gap' && !previewTail) bottomFollow.completeUnreadPlacement(visit);
@@ -1446,6 +1439,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const scroller = scrollRef.current;
     return showsReadableRows && !(checksPreview && scroller && hasOpeningPreview(scroller));
   }, [checksPreview, hasOpeningPreview, scrollRef, showsReadableRows]);
+  useThreadReadingPlace(
+    threadReadingMemory,
+    scrollElement,
+    restoring || hideOpeningThreadRows,
+    () => atLiveEndRef.current && canReadOpening(),
+    getReadProtection
+  );
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
     [virtualizer, pluginGroups, scrollElement]

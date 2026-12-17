@@ -824,22 +824,39 @@ it('remembers a reading place at a history edge or a protected live edge', () =>
   vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
   vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -100, 320, 300));
   const memory: ThreadReadingMemory = {};
-  const atLiveEnd = { current: false };
-  function ReadingPlace({ protectedEdge = false }: { protectedEdge?: boolean }) {
-    useThreadReadingPlace(memory, area, false, atLiveEnd, () =>
-      protectedEdge ? 'unreached' : undefined
+  let canKeepLatest = false;
+  function ReadingPlace({
+    protection,
+  }: {
+    protection?: NonNullable<ThreadReadingMemory['place']>['readProtection'];
+  }) {
+    useThreadReadingPlace(
+      memory,
+      area,
+      false,
+      () => canKeepLatest,
+      () => protection
     );
     return null;
   }
   render(<ReadingPlace />);
   memory.capture?.();
   expect(memory.place).toEqual({ eventId: '$reply', offset: -100 });
-  atLiveEnd.current = true;
+  canKeepLatest = true;
   memory.capture?.();
   expect(memory.place).toBeUndefined();
-  render(<ReadingPlace protectedEdge />);
+  for (const protection of ['unreached', 'pending-at-edge', 'gap'] as const) {
+    render(<ReadingPlace protection={protection} />);
+    memory.capture?.();
+    expect(memory.place).toEqual({ eventId: '$reply', offset: -100, readProtection: protection });
+  }
+  render(<ReadingPlace protection="end" />);
+  canKeepLatest = false; // A visible provisional body still needs protection.
   memory.capture?.();
-  expect(memory.place).toEqual({ eventId: '$reply', offset: -100, readProtection: 'unreached' });
+  expect(memory.place).toEqual({ eventId: '$reply', offset: -100, readProtection: 'end' });
+  canKeepLatest = true;
+  memory.capture?.();
+  expect(memory.place).toBeUndefined();
 });
 
 describe('jump target in an open thread', () => {

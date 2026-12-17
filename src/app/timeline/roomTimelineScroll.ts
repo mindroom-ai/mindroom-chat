@@ -1,4 +1,8 @@
-import type { ScrollToBottomState, ThreadReadProtection } from './bottomFollowOwner';
+import {
+  allowsThreadEdgeRead,
+  type ScrollToBottomState,
+  type ThreadReadProtection,
+} from './bottomFollowOwner';
 import {
   useCallback,
   useEffect,
@@ -162,17 +166,21 @@ export const useThreadReadingPlace = (
   memory: ThreadReadingMemory | undefined,
   scrollElement: HTMLElement | null,
   suspended: boolean,
-  atLiveEndRef: MutableRefObject<boolean>,
+  canKeepLatest: () => boolean,
   readProtection: () => ThreadReadProtection | undefined
 ) => {
-  const protectionRef = useLatestRef(readProtection);
+  const latest = useLatestRef({ canKeepLatest, readProtection });
   useLayoutEffect(() => {
     if (!memory || !scrollElement || suspended) return undefined;
     const capture = () => {
       const view = scrollElement.getBoundingClientRect();
       if (!view.height) return;
-      const protection = protectionRef.current();
-      if (!protection && atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
+      const protection = latest.current.readProtection();
+      if (
+        allowsThreadEdgeRead(protection) &&
+        isAtLatestEdge(scrollElement) &&
+        latest.current.canKeepLatest()
+      ) {
         memory.place = undefined;
         return;
       }
@@ -203,7 +211,7 @@ export const useThreadReadingPlace = (
       if (memory.capture === forMove) memory.capture = undefined;
       scrollElement.removeEventListener('scroll', capture);
     };
-  }, [atLiveEndRef, memory, protectionRef, scrollElement, suspended]);
+  }, [latest, memory, scrollElement, suspended]);
 };
 
 /**
