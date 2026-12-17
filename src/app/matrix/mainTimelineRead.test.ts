@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { trustAgentsOfViewer } from './protocol/untrustedContent';
 import { roomHaveUnread } from './room';
 import { isMainTimelineMessageUnread } from './mainTimelineRead';
 import { keepUnthreadedReceiptEvents } from './receiptReadTs';
@@ -82,6 +83,22 @@ const makeRoom = ({
 const client = { getUserId: () => ME } as unknown as MatrixClient;
 
 describe('main timeline read state', () => {
+  it('does not light a room dot for quiet progress or hide earlier unread', () => {
+    trustAgentsOfViewer(ME);
+    const quiet = message('$quiet', 2000, '@mindroom_fixture:example.org');
+    Object.assign(quiet.getOriginalContent(), {
+      msgtype: 'm.notice',
+      'io.mindroom.stream_status': 'pending',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+    });
+    const older = message('$older', 1000, AGENT);
+    const room = makeRoom({ main: [older, quiet], receipt: { eventId: '$older', ts: 1000 } });
+    expect(isMainTimelineMessageUnread(room, quiet, ME)).toBe(false);
+    expect(roomHaveUnread(client, room)).toBe(false);
+    expect(roomHaveUnread(client, makeRoom({ main: [older, quiet] }))).toBe(true);
+  });
+
   it('counts an unthreaded receipt on a thread reply as reading the roots before it', () => {
     // Mark as Read and Escape send one unthreaded receipt on the newest event, often a reply.
     const root = message('$root', 1000, AGENT);

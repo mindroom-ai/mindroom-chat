@@ -93,6 +93,31 @@ const fixture = ({ lease = true } = {}) => {
 
 afterEach(cleanup);
 
+it('opens room-mode quiet progress from ordinary sync history without a lease or frames', async () => {
+  const { room, event, renderCards } = fixture({ lease: false });
+  const notice = {
+    msgtype: 'm.notice',
+    body: 'Thinking...',
+    'io.mindroom.stream_status': 'pending',
+    'io.mindroom.quiet_progress': true,
+    'io.mindroom.suppress_push': true,
+  };
+  const parent = event('m.room.message', '$quiet', notice);
+  const newContent = { ...notice, body: 'The latest checkpoint', 'io.mindroom.stream_status': 'streaming' };
+  const edit = event('m.room.message', '$edit', {
+    ...newContent,
+    body: '* The latest checkpoint',
+    'm.new_content': newContent,
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$quiet' },
+  }, 10);
+  await room.addLiveEvents([parent, edit], { addToState: false });
+  renderCards();
+  const working = screen.getByRole('button', { name: /working/i });
+  expect(screen.queryByText('The latest checkpoint')).toBeNull();
+  fireEvent.click(working);
+  expect(screen.getByText('The latest checkpoint')).toBeTruthy();
+});
+
 it.each([true, false])(
   'retires a live-linked room run on a content-only redaction by its sender (room open: %s)',
   async (open) => {

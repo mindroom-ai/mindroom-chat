@@ -282,6 +282,25 @@ describe('readMessageNotice', () => {
         'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
       });
 
+    it.each(['completed', 'error'])('notifies on a quiet promotion (%s) even after its parent was read', (status) => {
+      const reply = streamed();
+      Object.assign(reply.getOriginalContent(), {
+        'io.mindroom.quiet_progress': true,
+        [SUPPRESS_PUSH_KEY]: true,
+      });
+      const checkpoint = finish(reply, 'streaming', 'm.notice', { 'io.mindroom.stream_status': 'streaming', 'io.mindroom.quiet_progress': true, [SUPPRESS_PUSH_KEY]: true }, { 'io.mindroom.quiet_progress': true, [SUPPRESS_PUSH_KEY]: true });
+      const edit = finish(reply, status, 'm.text', { 'io.mindroom.stream_status': status });
+      const { client, room } = setup(loud, [reply, checkpoint, edit], [reply.getId()!]);
+      expect(readMessageNotice(client, room, reply, NOW)).toBeUndefined();
+      expect(readMessageNotice(client, room, checkpoint, NOW)).toBeUndefined();
+      expect(readMessageNotice(client, room, edit, NOW)).toMatchObject({
+        eventId: reply.getId(),
+        threadId: '$root',
+        content: { msgtype: 'm.text', 'io.mindroom.stream_status': status },
+      });
+      expect(getCompletedAgentReply(room, finish(streamed(), 'error'))).toBeUndefined();
+    });
+
     it('notifies once it completes, for the reply and its thread, by its final text', () => {
       const reply = streamed();
       const { client, room, getPushActionsForEvent } = setup(loud, [reply]);

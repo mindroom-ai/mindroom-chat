@@ -363,10 +363,10 @@ const working = (
   ]);
 };
 
-function ThreadLiveHistory({ room }: { room: Room }) {
+function ThreadLiveHistory({ room, events = [] }: { room: Room; events?: MatrixEvent[] }) {
   const { audits, live: running } = useThreadSilentRuns(room, ROOT);
   const { rows, view } = projectThreadSilentRuns(
-    [event(ROOT, -100)],
+    [event(ROOT, -100), ...events],
     audits,
     ROOT,
     undefined,
@@ -404,6 +404,44 @@ function ThreadLiveHistory({ room }: { room: Room }) {
 }
 
 describe('live silent replies', () => {
+  it('renders an ordinary thread notice as one collapsed Working row and promotes that same row', async () => {
+    const { mx, room } = fixture();
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const parent = event('$ordinary', 0, 'm.room.message', {
+      msgtype: 'm.notice',
+      body: 'Checking sample sensor',
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+      'm.relates_to': {
+        rel_type: 'm.thread',
+        event_id: ROOT,
+        is_falling_back: true,
+        'm.in_reply_to': { event_id: ROOT },
+      },
+    });
+    const view = render(<ThreadLiveHistory room={room} events={[parent]} />);
+    const toggle = screen.getByRole('button', { name: /working/i });
+    expect(screen.queryByText('$ordinary')).toBeNull();
+    expect(screen.queryByText('Checking sample sensor')).toBeNull();
+    toggle.focus();
+    if (fireEvent.keyDown(toggle, { key: 'Enter' })) fireEvent.click(toggle, { detail: 0 });
+    expect(screen.getByText('Checking sample sensor')).toBeTruthy();
+    expect(document.activeElement).toBe(toggle);
+    expect(screen.queryByRole('button', { name: /stop/i })).toBeNull();
+
+    parent.makeReplaced(event('$finish', 20, 'm.room.message', {
+      msgtype: 'm.text',
+      body: '* Found something',
+      'io.mindroom.stream_status': 'completed',
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$ordinary' },
+      'm.new_content': { msgtype: 'm.text', body: 'Found something', 'io.mindroom.stream_status': 'completed' },
+    }));
+    view.rerender(<ThreadLiveHistory room={room} events={[parent]} />);
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+    expect(screen.getAllByText('$ordinary')).toHaveLength(1);
+  });
+
   it('projects only leased room-scoped progress for the Compact cards surface', () => {
     const { room } = fixture();
     const parent = liveRun();
