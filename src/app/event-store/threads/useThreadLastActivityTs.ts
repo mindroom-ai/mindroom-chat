@@ -3,6 +3,7 @@ import { DEFAULT_THREAD_TAIL_EVENT_COUNT, getThreadTailEvents } from '../../matr
 import { isVisibleThreadReplyEvent, isVisibleThreadReplyEventType } from './threadUtils';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent';
+import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
@@ -11,6 +12,7 @@ import { getRootThreadBundle, type ThreadBundleEvidence } from './threadBundledP
 import {
   isSilentScheduledEvent,
   isSilentScheduledRawEvent,
+  isTrustedQuietRawEvent,
 } from '../../matrix/protocol/silentScheduleRun';
 
 const isStreamingEdit = (edit: MatrixEvent, roomId: string): boolean => {
@@ -40,7 +42,7 @@ export const getThreadEventActivityTs = (
   room: Room,
   getSentTs: (event: MatrixEvent) => number = (event) => event.getTs()
 ): number | undefined => {
-  if (!event || isSilentScheduledEvent(event, room)) return undefined;
+  if (!event || isSilentScheduledEvent(event, room) || isQuietBeforeDelivery(event, room)) return undefined;
 
   return Math.max(
     getSentTs(event),
@@ -65,6 +67,8 @@ export const getBundledThreadLatestEventTs = (bundle: unknown, room: Room): numb
 
   const latestEventTs = getPositiveTs(latestEvent.origin_server_ts);
   const latestEdit = getSameSenderBundledEdit(latestEvent);
+  if (isTrustedQuietRawEvent(latestEvent, latestEdit ? latestEdit.content?.['m.new_content'] : latestEvent.content, room))
+    return undefined;
   // As for an edit put on a loaded reply: one that still streams moves no
   // card. The stream status stays outside an encrypted edit's payload.
   const latestEditTs =

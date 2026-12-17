@@ -11,7 +11,7 @@ import {
   type RoomReceiptLookup,
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
-import { isQuietLiveReply } from '../../matrix/client/syncedEdits';
+import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
@@ -36,14 +36,14 @@ const getLatestReply = (
 };
 
 export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =>
-  getLatestReply(thread, (event, room) => isVisibleThreadReplyEvent(event, room) && !isQuietLiveReply(event, room));
+  getLatestReply(thread, (event, room) => isVisibleThreadReplyEvent(event, room) && !isQuietBeforeDelivery(event, room));
 
 /**
  * A reply that can leave its thread unread: not an agent's title notice, which never counts
  * (design decision #17), as the server never counts one in a room it can read (Tuwunel #149).
  */
 const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
-  isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event) && !isQuietLiveReply(event, room);
+  isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event) && !isQuietBeforeDelivery(event, room);
 
 const extraReplies = (thread: Thread) => [
   thread.replyToEvent,
@@ -94,7 +94,7 @@ export const isReplyUnread = (
   lookup?: RoomReceiptLookup,
   detached?: MatrixEvent
 ): boolean => {
-  if (reply.getSender() === userId || isQuietLiveReply(reply, thread.room)) return false;
+  if (reply.getSender() === userId || isQuietBeforeDelivery(reply, thread.room)) return false;
   const finish = getFinishingEdit(reply, thread);
   const resolvedReadState =
     readState ?? getThreadReadState(thread, userId, lookup, undefined, detached);

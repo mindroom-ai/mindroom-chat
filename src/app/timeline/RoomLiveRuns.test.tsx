@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ClientEvent, createClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { LIVE_FRAME_EVENT_TYPE } from '../matrix/protocol/liveFrame';
@@ -46,7 +47,7 @@ const fixture = () => {
     }, 10);
   };
   const cards = () => {
-    const events = getRenderableEvents([room.getLiveTimeline()], room, undefined, new Set(), false, false, false);
+    const events = getRenderableEvents(getLinkedTimelines(room.getLiveTimeline()), room, undefined, new Set(), false, false, false);
     return (
       <MatrixClientProvider value={mx}>
         <ClientConfigProvider value={{}}>
@@ -74,7 +75,7 @@ it('opens room-mode quiet progress from ordinary sync history without a lease or
 
 it('does not invent a room row across a limited sync without the parent; normal history restores it', async () => {
   const { mx, room, parent, checkpoint, cards } = fixture();
-  const fetchParent = vi.spyOn(mx, 'fetchRoomEvent');
+  const fetchParent = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('Unexpected parent lookup'));
   await room.addLiveEvents([parent], { addToState: false });
   room.resetLiveTimeline('gap', 'forward');
   const edit = checkpoint('Post-gap checkpoint');
@@ -84,8 +85,7 @@ it('does not invent a room row across a limited sync without the parent; normal 
   expect(fetchParent).not.toHaveBeenCalled();
 
   const timeline = room.getLiveTimeline();
-  const restored = new MatrixEvent(parent.event);
-  room.getUnfilteredTimelineSet().addEventsToTimeline([restored], true, false, timeline);
+  room.getUnfilteredTimelineSet().addEventsToTimeline([parent], true, false, timeline, 'back');
   view.rerender(cards());
   fireEvent.click(screen.getByRole('button', { name: /working/i }));
   expect(screen.getByText('Post-gap checkpoint')).toBeTruthy();
@@ -109,10 +109,12 @@ it('shows live frames only in expanded Working and retires the disclosure on ord
     fireEvent.click(screen.getByRole('button', { name: /working/i }));
     expect(await screen.findByText('Frame draft')).toBeTruthy();
 
-    const redaction = mx.getEventMapper()({
-      ...event('m.room.redaction', '$retire', { redacts: '$quiet' }).event,
-      redacts: '$quiet',
-    });
+    room.currentState.setStateEvents([new MatrixEvent({
+      ...event('m.room.create', '$create', { room_version: '11' }).event,
+      state_key: '',
+    })]);
+    const raw = event('m.room.redaction', '$retire', { redacts: '$quiet' });
+    const redaction = mx.getEventMapper()(raw.event);
     await room.addLiveEvents([redaction], { addToState: false });
     expect(parent.isRedacted()).toBe(true);
     view.rerender(cards());

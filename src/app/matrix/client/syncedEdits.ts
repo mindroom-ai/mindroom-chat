@@ -1,5 +1,6 @@
 import {
   ClientEvent,
+  EventType,
   MsgType,
   MatrixEventEvent,
   RelationType,
@@ -15,8 +16,8 @@ import {
   TERMINAL_STREAM_STATUSES,
   type ReplyPhase,
 } from '../protocol/aiRun';
-import { isEventOrderedAfter, isEventOrderedAfterKey } from '../editEvent';
-import { isTrustedQuietProgress } from '../protocol/silentScheduleRun';
+import { isEventOrderedAfter, isEventOrderedAfterKey, isSameSenderEditEvent } from '../editEvent';
+import { hasPendingQuietDecryption, isTrustedQuietProgress } from '../protocol/silentScheduleRun';
 import { canReadAgentWireMetadata, getEventTrustRoomId } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 
@@ -299,17 +300,23 @@ export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
   };
 };
 
-/** For lists and unread: use the same-sender synced edit even before the SDK places it. */
+/** Use a same-sender readable revision even if the SDK has not placed it yet. */
 export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean => {
-  const content = event.getContent?.();
   const original = event.getOriginalContent?.();
   if (!original || !isTrustedQuietProgress(event, room, original)) return false;
   const latest = latestRevision(event);
-  const replacement: unknown = latest !== event && isReadable(latest)
-    ? latest.getContent()['m.new_content']
-    : undefined;
-  return isTrustedQuietProgress(event, room, isRecord(replacement) ? replacement : content);
+  for (const edit of [latest, event.replacingEvent?.()]) {
+    if (!edit || edit === event || !isReadable(edit) || edit.isRedacted() ||
+        !isSameSenderEditEvent(event, edit) || edit.getType() !== EventType.RoomMessage ||
+        (edit.getRoomId() && edit.getRoomId() !== room?.roomId) || replacementTarget(edit) !== event.getId()) continue;
+    const replacement: unknown = edit.getContent()['m.new_content'];
+    if (isRecord(replacement)) return isTrustedQuietProgress(event, room, replacement);
+  }
+  return true;
 };
+
+export const isQuietBeforeDelivery = (event: MatrixEvent, room?: Room): boolean =>
+  isQuietLiveReply(event, room) || (hasPendingQuietDecryption(event, room) && !getFinishingEdit(event));
 
 /** A quiet start can become news at an edit, even after its original position was read. */
 export const getQuietPromotionEdit = (event: MatrixEvent, room: Room): MatrixEvent | undefined => {
@@ -317,9 +324,10 @@ export const getQuietPromotionEdit = (event: MatrixEvent, room: Room): MatrixEve
   if (!original || !isTrustedQuietProgress(event, room, original) || isQuietLiveReply(event, room))
     return undefined;
   const edit = getFinishingEdit(event);
-  const content: unknown = edit?.getContent()['m.new_content'];
-  if (!edit || edit.isRedacted() || !isRecord(content) || content.msgtype !== MsgType.Text)
-    return undefined;
+  if (!edit || edit.getType() !== EventType.RoomMessage || replacementTarget(edit) !== event.getId() ||
+      (edit.getRoomId() && edit.getRoomId() !== room.roomId)) return undefined;
+  const content: unknown = edit.getContent()['m.new_content'];
+  if (!isRecord(content) || content.msgtype !== MsgType.Text) return undefined;
   const status = getStreamStatusFromContent(content);
   return status === 'completed' || status === 'error' ? edit : undefined;
 };

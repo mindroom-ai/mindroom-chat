@@ -98,6 +98,29 @@ describe('main timeline read state', () => {
     expect(roomHaveUnread(client, makeRoom({ main: [older, quiet] }))).toBe(true);
   });
 
+  it.each(['completed', 'error'])('counts a quiet promotion to %s after the notice was read', (status) => {
+    const event = message('$quiet', 2000, '@mindroom_fixture:example.org');
+    Object.assign(event.getOriginalContent(), {
+      msgtype: 'm.notice',
+      'io.mindroom.stream_status': 'pending',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+    });
+    const content = { msgtype: 'm.text', body: 'Public result', 'io.mindroom.stream_status': status };
+    const edit = new MatrixEvent({ ...event.event, event_id: '$finish', origin_server_ts: 3000, content: {
+      ...content,
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$quiet' },
+      'm.new_content': content,
+    } });
+    const main = [event, edit];
+    const room = makeRoom({ main, receipt: { eventId: '$quiet', ts: 2000 } });
+    expect(roomHaveUnread(client, room)).toBe(false);
+    event.makeReplaced(edit);
+    expect(isMainTimelineMessageUnread(room, event, ME)).toBe(true);
+    expect(roomHaveUnread(client, room)).toBe(true);
+    expect(roomHaveUnread(client, makeRoom({ main, receipt: { eventId: '$finish', ts: 3000 } }))).toBe(false);
+  });
+
   it('counts an unthreaded receipt on a thread reply as reading the roots before it', () => {
     // Mark as Read and Escape send one unthreaded receipt on the newest event, often a reply.
     const root = message('$root', 1000, AGENT);

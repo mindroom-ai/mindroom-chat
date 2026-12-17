@@ -9,6 +9,7 @@ import {
   SearchOrderBy,
 } from 'matrix-js-sdk';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
+import { isTrustedQuietRawEvent } from '../matrix/protocol/silentScheduleRun';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
@@ -194,7 +195,9 @@ export const useMessageSearch = ({
       const response = await mx.search({ body, next_batch: pageParam }, signal);
       const roomEvents = response.search_categories.room_events;
       const results = roomEvents.results ?? [];
-      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm);
+      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm).filter(({ result }) =>
+        !isTrustedQuietRawEvent(result, getSearchResultEffectiveContent(result), mx.getRoom(result.room_id) ?? undefined)
+      );
       return {
         highlights: roomEvents.highlights ?? [],
         groups: groupByRoom(

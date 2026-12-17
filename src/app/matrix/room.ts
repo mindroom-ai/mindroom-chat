@@ -1,4 +1,4 @@
-import { isSilentScheduledEvent } from './protocol/silentScheduleRun';
+import { hasQuietProgress, isSilentScheduledEvent } from './protocol/silentScheduleRun';
 import { isThreadLinkMarker } from './protocol/threadLinks';
 import {
   Direction,
@@ -45,7 +45,7 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from './mainTimelineRead';
 import { countSeenThreadRootsAfter, getSeenThreadRootIdsAfter } from './seenThreadRoots';
 import { isUnreadableYet } from './decryptionWaits';
-import { getQuietPromotionEdit, getSyncedEdit, isQuietLiveReply } from './client/syncedEdits';
+import { getQuietPromotionEdit, getSyncedEdit } from './client/syncedEdits';
 import { getPowersLevelFromMatrixEvent } from './hooks/usePowerLevels';
 import { getRoomCreators } from './hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from './hooks/useRoomPermissions';
@@ -464,6 +464,9 @@ const getBorrowableMetadata = (
   return borrowable;
 };
 
+const isQuietCheckpoint = (edit: MatrixEvent): boolean =>
+  hasQuietProgress(getNewContent(edit) ?? edit.getContent());
+
 /**
  * A large streamed reply may leave its tool trace in an earlier edit (later ones carry it only in
  * a sidecar), so the newest edit borrows MindRoom metadata it lacks from the sender's older edits,
@@ -477,13 +480,15 @@ const fillMetadataFromOlderEdits = (
   older: MatrixEvent[]
 ): void => {
   if (older.length === 0) return;
-  const borrowed = getBorrowableMetadata(older.map((edit) => edit.getContent()));
+  // Quiet checkpoints may contain drafts or hidden tools that were never published.
+  const borrowFrom = (hasQuietProgress(newContent) ? older : older.filter((edit) => !isQuietCheckpoint(edit)));
+  const borrowed = getBorrowableMetadata(borrowFrom.map((edit) => edit.getContent()));
   Object.entries(borrowed).forEach(([key, value]) => {
     if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
     newContent[key] = value;
     if (key === AI_RUN_METADATA_KEY) newContent[BORROWED_AI_RUN_KEY] = true;
     const source =
-      key === STREAM_STATUS_KEY ? older.find((edit) => carriesMetadata(edit, key)) : undefined;
+      key === STREAM_STATUS_KEY ? borrowFrom.find((edit) => carriesMetadata(edit, key)) : undefined;
     if (source) newContent[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
   });
 };
@@ -711,7 +716,7 @@ export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly Ma
   const older = olderEdits(shown, readable);
   const aiRunSource = carriesMetadata(shown, AI_RUN_METADATA_KEY)
     ? shown
-    : older.find((edit) => carriesMetadata(edit, AI_RUN_METADATA_KEY));
+    : older.find((edit) => (hasQuietProgress(content) || !isQuietCheckpoint(edit)) && carriesMetadata(edit, AI_RUN_METADATA_KEY));
   fillMetadataFromOlderEdits(content, shown.getContent(), older);
   return { shown, content, pending, aiRunSource };
 };
@@ -758,7 +763,6 @@ const UNREAD_EVENT_TYPES: ReadonlySet<string> = new Set<string>([
 const isUnreadWorthy = (mEvent: MatrixEvent, room: Room): boolean =>
   UNREAD_EVENT_TYPES.has(mEvent.getType()) &&
   !isSilentScheduledEvent(mEvent, room) &&
-  !isQuietLiveReply(mEvent, room) &&
   mEvent.getStateKey() === undefined &&
   !mEvent.isRedacted() &&
   relationType(mEvent) !== RelationType.Thread &&
@@ -790,13 +794,13 @@ export const roomHaveUnread = (
       if (eventId === readUpToId) pastRead = true;
       continue;
     }
-    const promotion = getQuietPromotionEdit(event, room);
     readTs ??= getMainTimelineReadTs(room, selfId);
     if (eventId === readUpToId || event.getSender() === selfId || event.getTs() <= readTs) {
       pastRead = true;
       if (event.getSender() === selfId) readTs = Math.max(readTs, event.getTs());
     }
-    if ((pastRead && !promotion) || (eventId && ignoredRootIds?.has(eventId))) continue;
+    if (eventId && ignoredRootIds?.has(eventId)) continue;
+    if (pastRead && !getQuietPromotionEdit(event, room)) continue;
     if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return true;
   }
   return false;

@@ -24,6 +24,7 @@ import {
   SyncState,
   type IEvent,
   type MatrixClient,
+  type Thread,
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
@@ -46,6 +47,9 @@ import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
+import { isReplyUnread } from '../event-store/threads/roomThreadList';
+import { resolveThreadPresentationSnapshot } from '../event-store/threads/threadPresentation';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { getThreadLastActivityTs } from '../event-store/threads/useThreadLastActivityTs';
 import { isQuietLiveReply } from '../matrix/client/syncedEdits';
 import { roomHaveUnread } from '../matrix/room';
@@ -446,6 +450,38 @@ describe('live silent replies', () => {
     });
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
+  });
+
+  it('keeps thread drafts out of news and previews, and does not lend private tool trace to the answer', async () => {
+    const { room } = fixture();
+    const parent = liveRun();
+    const older = event('$previous', -1, 'm.room.message', {
+      msgtype: 'm.text', body: 'Earlier result',
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+    });
+    const thread = { id: ROOT, room, events: [older, parent] } as Thread;
+    const revision = (id: string, offset: number, content: object) => event(id, offset, 'm.room.message', {
+      ...content,
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$live' },
+      'm.new_content': content,
+    });
+    const checkpoint = revision('$checkpoint', 10, {
+      ...parent.getOriginalContent(), body: 'Draft sensor readings',
+      'io.mindroom.tool_trace': { version: 3, events: [{ type: 'tool_call_started', tool_name: 'private_sensor' }] },
+    });
+    const finish = revision('$promotion', 20, { msgtype: 'm.text', body: 'Public finding', 'io.mindroom.stream_status': 'completed' });
+    const timelineSet = room.getUnfilteredTimelineSet();
+    await room.addLiveEvents([parent, checkpoint], { addToState: false });
+    const preview = () => resolveThreadPresentationSnapshot({ room, threadRootId: ROOT, thread }).latestReplyPreviewText;
+    const readParent = { readUpToTs: parent.getTs(), readPositions: new Map([['$live', parent.getTs()]]) };
+    expect(isReplyUnread(thread, ME, parent, { readUpToTs: older.getTs(), readPositions: new Map() })).toBe(false);
+    expect(preview()).toBe('Earlier result');
+    await room.addLiveEvents([finish], { addToState: false });
+    expect(isReplyUnread(thread, ME, parent, readParent)).toBe(true);
+    expect(preview()).toBe('Public finding');
+    const publicContent = getLatestMessageContent(parent, getEditedEvent('$live', parent, timelineSet));
+    expect(publicContent['io.mindroom.tool_trace']).toBeUndefined();
+    expect(publicContent['io.mindroom.quiet_progress']).toBeUndefined();
   });
 
   it('lets the first historical audit own the date after undated live progress', async () => {

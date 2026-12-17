@@ -46,7 +46,7 @@ type UseMembershipFoldsOptions = {
   /** Ordered Threads use loaded room events for a disclosure outside the virtual rows. */
   room?: Room;
   overviewEvents?: readonly MatrixEvent[];
-  rowRevision?: string;
+  rowRevision?: readonly unknown[];
   /** Persistent expanded-fold anchors shared across surface switches (e.g. RoomSurface ↔ Compact). */
   openState?: [ReadonlySet<string>, Dispatch<SetStateAction<ReadonlySet<string>>>];
 };

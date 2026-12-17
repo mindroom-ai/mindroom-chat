@@ -24,6 +24,7 @@ import {
   type ThreadSource,
 } from './threadRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
+import { hasPendingQuietDecryption, isTrustedQuietProgress } from '../../matrix/protocol/silentScheduleRun';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
   getRetainedThreadSummaryReply,
@@ -138,6 +139,9 @@ const resolveRootSource = ({
         room.getUnfilteredTimelineSet?.(),
         page
       ));
+  const event = revision?.event ?? rootEvent;
+  if (event && (hasPendingQuietDecryption(event, room) ||
+      (revision?.content && isTrustedQuietProgress(event, room, revision.content)))) return undefined;
   return revision ? threadPreviewSource(revision) : failedSource(room, rootEvent, page);
 };
 
@@ -310,6 +314,8 @@ export const resolveThreadPresentationSources = ({
     if (
       event &&
       (!isVisibleThreadReplyEvent(event, room) ||
+        hasPendingQuietDecryption(event, room) ||
+        (revision?.content && isTrustedQuietProgress(event, room, revision.content)) ||
         isFoldedSecretRequestEvent(event, viewerUserId, room, revision?.content) ||
         isThreadSummaryContent(revision?.content ?? {}))
     )
