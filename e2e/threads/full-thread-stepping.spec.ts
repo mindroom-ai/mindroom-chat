@@ -5,6 +5,7 @@ import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { fingersOn } from '../helpers/fingers';
 import {
   addRoomToSpace,
   createPrivateSpace,
@@ -14,6 +15,7 @@ import {
   sendThreadInRoom,
   threadRelation,
 } from '../helpers/matrix';
+import { setRoomCompact } from '../helpers/roomViewSwitch';
 import { selectThreadLayout, threadOverview } from '../helpers/threadOverview';
 import {
   MAC,
@@ -38,6 +40,50 @@ const TINY_PNG = Buffer.from(
 );
 const previousThread = (page: Page) =>
   banner(page).getByRole('button', { name: 'Focus the previous thread', exact: true });
+
+const DRAFT_FILE = 'orchard-notes.txt';
+const DRAFT_CAPTION = 'Save these pruning notes for Saturday.';
+const threadColumn = (page: Page) => page.getByTestId('thread-column');
+const draftFooter = (page: Page) => threadColumn(page).locator('[data-room-footer]');
+
+const expectThreadDraft = async (page: Page, target?: string) => {
+  const footer = draftFooter(page);
+  const cancelReply = footer.getByRole('button', { name: 'Cancel reply', exact: true });
+  await expect
+    .poll(async () => ({
+      caption: await composerText(page),
+      file: await footer.getByText(DRAFT_FILE, { exact: true }).isVisible(),
+      reply: await cancelReply.isVisible(),
+      replyTarget: target ? await footer.getByText(target, { exact: true }).isVisible() : false,
+    }))
+    .toEqual({
+      caption: target ? DRAFT_CAPTION : '',
+      file: !!target,
+      reply: !!target,
+      replyTarget: !!target,
+    });
+};
+
+const stageThreadDraft = async (page: Page) => {
+  const reply = threadColumn(page)
+    .locator('[data-message-id]')
+    .filter({ hasText: 'A first note on:' });
+  const target = await reply.getByText(/^A first note on: /).innerText();
+  await reply.hover();
+  await reply.getByRole('button', { name: 'Reply', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await draftFooter(page).getByRole('button', { name: 'Attach files', exact: true }).click();
+  await (await chooser).setFiles({
+    name: DRAFT_FILE,
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Orchard notes'),
+  });
+  await expect(draftFooter(page).getByText(DRAFT_FILE, { exact: true })).toBeVisible();
+  await composer(page).click();
+  await page.keyboard.insertText(DRAFT_CAPTION);
+  await expectThreadDraft(page, target);
+  return target;
+};
 
 test.beforeEach(skipWithoutHomeserver);
 
@@ -166,54 +212,67 @@ test('full-screen stepping leaves an invalid title draft available to correct', 
   await expect.poll(() => openThread(page)).toBe(second);
 });
 
-test('full-screen stepping cannot drop an attachment or reply draft', async ({ page }) => {
+test('Previous and Next keep a full-screen draft on its own thread', async ({ page }) => {
   test.setTimeout(180_000);
-  const [, second, third] = (await openOrchard(page, 'staged', 1280)) as [string, string, string];
+  const [first, second, third] = (await openOrchard(page, 'staged', 1280)) as [string, string, string];
   await card(page, second).click();
+  await expect.poll(() => openThread(page)).toBe(second);
+  const target = await stageThreadDraft(page);
+
   await expect(nextThread(page)).toBeEnabled();
-
-  const column = page.getByTestId('thread-column');
-  const attachment = column.getByText('orchard-notes.txt', { exact: true });
-  const cancelReply = column.getByRole('button', { name: 'Cancel reply' });
-  const chooser = page.waitForEvent('filechooser');
-  await column.getByRole('button', { name: 'Attach files' }).click();
-  await (
-    await chooser
-  ).setFiles({
-    name: 'orchard-notes.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Orchard notes'),
-  });
-  await expect(attachment).toBeVisible();
-  await composer(page).click();
-  expect(await composerText(page)).toBe('');
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await settle(page);
-  expect(openThread(page)).toBe(second);
-  await expect(nextThread(page)).toBeDisabled();
-  await expect(previousThread(page)).toBeDisabled();
-  await expect(attachment).toBeVisible();
-
-  const reply = column.locator('[data-message-id]').filter({ hasText: 'A first note on:' });
-  await reply.hover();
-  await reply.getByRole('button', { name: 'Reply', exact: true }).click();
-  await expect(cancelReply).toBeVisible();
-  await column.getByRole('button', { name: 'Remove All', exact: true }).click();
-  await expect(attachment).toHaveCount(0);
-  await expect(nextThread(page)).toBeDisabled();
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
-  await settle(page);
-  expect(openThread(page)).toBe(second);
-  await expect(cancelReply).toBeVisible();
-
-  await cancelReply.click();
   await nextThread(page).click();
   await expect.poll(() => openThread(page)).toBe(third);
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+  await expectThreadDraft(page);
+  await previousThread(page).click();
   await expect.poll(() => openThread(page)).toBe(second);
-  await expect(cancelReply).toHaveCount(0);
-  await expect(attachment).toHaveCount(0);
+  await expectThreadDraft(page, target);
+
+  await expect(previousThread(page)).toBeEnabled();
+  await previousThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(first);
+  await expectThreadDraft(page);
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(second);
+  await expectThreadDraft(page, target);
 });
+
+for (const exit of ['Back', 'a committed narrow swipe'] as const) {
+  test(`reopening after ${exit} restores the whole full-screen draft`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(exit !== 'Back' && browserName !== 'chromium', 'Real touch input uses Chromium CDP');
+    test.setTimeout(180_000);
+    const tag = exit === 'Back' ? 'draft_back' : 'draft_swipe';
+    const [root] = (await openOrchard(page, tag, 1280, TOPICS.slice(0, 1))) as [string];
+    await card(page, root).click();
+    await expect.poll(() => openThread(page)).toBe(root);
+    const target = await stageThreadDraft(page);
+
+    if (exit === 'Back') {
+      await banner(page).getByRole('button', { name: 'Back', exact: true }).click();
+    } else {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(banner(page)).toBeInViewport();
+      const touch = await fingersOn(page);
+      await touch('touchStart', [[1, 4, 420]]);
+      try {
+        for (let x = 28; x <= 292; x += 24) {
+          // eslint-disable-next-line no-await-in-loop
+          await touch('touchMove', [[1, x, 420]]);
+        }
+        await expect(page.locator('[data-swipe-over-thread][data-swiping]')).toBeVisible();
+      } finally {
+        await touch('touchEnd', []);
+      }
+    }
+    await expect.poll(() => openThread(page)).toBeNull();
+    await expect(banner(page)).toHaveCount(0);
+    await card(page, root).click();
+    await expect.poll(() => openThread(page)).toBe(root);
+    await expectThreadDraft(page, target);
+  });
+}
 
 test('full-screen stepping is only available without a kept thread', async ({ page }) => {
   test.setTimeout(180_000);
@@ -290,7 +349,7 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await expect.poll(() => openThread(page)).toBe(neighbor);
 });
 
-const openAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string = scope) => {
+const seedAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string) => {
   const { accessToken, username, userId } = await registerDisposableUser(
     `thread_keys_${tag}_${RUN}`,
     PASSWORD
@@ -332,6 +391,11 @@ const openAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string =
   }
   await page.setViewportSize({ width: 1440, height: 800 });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+  return { accessToken, roots, rooms, path };
+};
+
+const openAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string = scope) => {
+  const { accessToken, roots, path } = await seedAcrossRooms(page, scope, tag);
   await page.goto(path);
   const list = page.locator('[data-space-threads-list]');
   const listCards = list.locator('[data-thread-root-id]');
@@ -343,6 +407,34 @@ const openAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string =
   await expect(listCards).toHaveCount(TOPICS.length, { timeout: 30_000 });
   return { accessToken, roots, list, order, listed, origin: page.url() };
 };
+
+test('switching rooms from a full-screen thread keeps its draft without leaking to another room', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const { roots, rooms } = await seedAcrossRooms(page, 'all', 'draft_rooms');
+  const [orchard, workshop] = rooms;
+  const inRoom = (roomId: string) => [...roots].find(([, room]) => room === roomId)![0];
+  const from = inRoom(orchard);
+  const neighbor = inRoom(workshop);
+  const nav = page.getByTestId('resizable-page-nav');
+  await page.goto(`/home/${encodeURIComponent(orchard)}/`);
+  await setRoomCompact(page, true);
+  await card(page, from).click();
+  await expect.poll(() => openThread(page)).toBe(from);
+  const target = await stageThreadDraft(page);
+
+  await nav.getByRole('link', { name: 'Workshop', exact: true }).click();
+  await setRoomCompact(page, true);
+  await card(page, neighbor).click();
+  await expect.poll(() => openThread(page)).toBe(neighbor);
+  await expectThreadDraft(page);
+
+  await nav.getByRole('link', { name: 'Orchard', exact: true }).click();
+  await card(page, from).click();
+  await expect.poll(() => openThread(page)).toBe(from);
+  await expectThreadDraft(page, target);
+});
 
 test('cross-room stepping waits for attachment preparation', async ({ page }) => {
   test.setTimeout(180_000);
@@ -400,10 +492,14 @@ test('cross-room stepping waits for attachment preparation', async ({ page }) =>
   }
 
   await expect(attachment).toBeVisible();
-  await expect(nextThread(page)).toBeDisabled();
-  await column.getByRole('button', { name: 'Remove All', exact: true }).click();
-  await nextThread(page).click();
+  await expect(nextThread(page)).toBeEnabled();
+  await composer(page).click();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(neighbor);
+  await expect(attachment).toHaveCount(0);
+  await previousThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(from);
+  await expect(attachment).toBeVisible();
 });
 
 test('All threads steps across rooms in its opening order and returns to the reordered list', async ({
