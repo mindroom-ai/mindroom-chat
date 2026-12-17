@@ -84,9 +84,9 @@ const TRAVEL_GAP_PX = 6;
 // The lowest a toolbar moved into its row goes: this far above the row's bottom.
 const ROW_END_GAP_PX = 4;
 
-/** The toolbar can use the reading layout's transparent gap inside the scroll padding. */
-const coveredUntilY = (scroller: HTMLElement, reading: boolean): number => {
-  const inset = reading ? readVisibleTopInset(scroller) : readTopInset(scroller);
+/** The toolbar can use the transparent gap below the sticky banner. */
+const coveredUntilY = (scroller: HTMLElement, usePaintedEdge: boolean): number => {
+  const inset = usePaintedEdge ? readVisibleTopInset(scroller) : readTopInset(scroller);
   return scroller.getBoundingClientRect().top + inset + TRAVEL_GAP_PX;
 };
 
@@ -263,7 +263,8 @@ export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
   shown: boolean,
-  focused = false
+  focused = false,
+  isThreadRoot = false
 ) => {
   const [clearance, setClearance] = useState<{
     offset?: number;
@@ -320,6 +321,7 @@ export const useToolbarClearance = (
           return [{ top: top - rowRect.top, bottom: bottom - rowRect.top }];
         };
         const controlSpan = (control: Element) => underBar(control.getBoundingClientRect());
+        const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
         const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
           controlSpan(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
         );
@@ -335,11 +337,14 @@ export const useToolbarClearance = (
         );
         const sender = row.querySelector(SENDER_LINE);
         const [senderLine] = sender ? controlSpan(sender) : [];
-        const covered = coveredUntilY(scroller, !!readingBody) - rowRect.top;
-        const top =
+        // Keep the full inset for a wide root sender line so a small scroll doesn't flip the
+        // toolbar from above the line to below it.
+        const usePaintedEdge = !!readingBody || (isThreadRoot && !senderLine);
+        const covered = coveredUntilY(scroller, usePaintedEdge) - rowRect.top;
+        const placeBelow = (floor: number) =>
           toolbarOffset(
             resting,
-            covered,
+            floor,
             rowRect.height,
             bar.height,
             [...folds, ...canvases],
@@ -347,11 +352,16 @@ export const useToolbarClearance = (
             contentActions,
             currentEdge ? previous?.offset : undefined
           ) ?? resting;
+        let top = placeBelow(covered);
         if (!readingBody) {
+          // If the painted edge leaves a control covered, keep the full-inset placement.
+          if (usePaintedEdge && contentActions.some((span) => overlaps(top, span))) {
+            top = placeBelow(coveredUntilY(scroller, false) - rowRect.top);
+          }
           // Keep the keyboard position, but don’t let a pointer pill cover file actions.
           fileObstructed = Array.from(row.querySelectorAll(FILE_ACTIONS))
             .flatMap(controlSpan)
-            .some((span) => top < span.bottom && top + bar.height > span.top);
+            .some((span) => overlaps(top, span));
           return top;
         }
 
@@ -393,7 +403,6 @@ export const useToolbarClearance = (
         ];
         // At the opposite edge, the resting pill can reach the row's avatar-side controls.
         if (inlineStart) blockers.push(...targetsIn(row, toolbar));
-        const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
         const fits = (at: number) =>
           at >= firstTop && at <= lastTop && !blockers.some((span) => overlaps(at, span));
         if (top + bar.height <= bodyTop && fits(top)) return top;
@@ -447,7 +456,7 @@ export const useToolbarClearance = (
       resize?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [rowRef, toolbarRef, shown, focused]);
+  }, [rowRef, toolbarRef, shown, focused, isThreadRoot]);
 
   return clearance;
 };

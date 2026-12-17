@@ -1041,7 +1041,8 @@ export function Message({
     baseRef,
     toolbarRef,
     floatingToolbar,
-    reading && focusInside
+    reading && focusInside,
+    sourceIsThreadRoot
   );
 
   const eventId = mEvent.getId() ?? '';
