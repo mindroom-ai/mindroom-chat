@@ -30,7 +30,7 @@ export const isInitialBrandedRoute = (
 ): boolean => {
   const { hashMode, basename } = getAppRouterAddressing(readCachedClientConfig()?.hashRouter);
   const path = hashMode ? hashPathname(hash) : pathname;
-  return !!path && matchesBrandedAddress(path, typeof basename === 'string' ? basename : '/');
+  return !!path && matchesBrandedAddress(path, basename);
 };
 
 const hasActiveStoredSession = (): boolean => {
