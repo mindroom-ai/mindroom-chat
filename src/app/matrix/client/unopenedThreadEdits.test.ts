@@ -454,7 +454,7 @@ describe('edits of unopened threads', () => {
       content: { [id]: { [ReceiptType.Read]: { [otherId]: { ts: 1_000, thread_id: rootId } } } },
     }));
     read('$public');
-    expect.soft(getThreadReadState(f.thread(), otherId)?.readUpToTs).toBe(100);
+    expect.soft(getThreadReadState(f.thread(), otherId)?.readPositions.get('$public')).toBe(100);
     expect(card().status.isUnread).toBe(false);
 
     read('$quiet');
@@ -481,8 +481,8 @@ describe('edits of unopened threads', () => {
     // The SDK can prove this redaction from the original root bundle, even after live Q arrived.
     await f.deliver([redaction('$reply', 230)]);
     expect(f.room().redactedBundledEdits.has('$reply')).toBe(true);
-    expect.soft(getRetainedThreadSummaryReply(f.thread())).toBeUndefined();
-    expect.soft(getThreadSummaryReply(f.thread())).toBeUndefined();
+    expect.soft(getRetainedThreadSummaryReply(f.thread())?.getId()).toBeUndefined();
+    expect.soft(getThreadSummaryReply(f.thread())?.getId()).toBeUndefined();
     expect(f.card().preview).toBeUndefined();
     expect(f.loadedThread()).toBe(false);
   });

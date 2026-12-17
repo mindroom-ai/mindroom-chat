@@ -272,6 +272,7 @@ it('looks up only a missing mention edit target and wakes its ignored thread', a
 
 it('keeps Ignore through quiet progress and does not fetch an isolated quiet checkpoint', async () => {
   const client = login();
+  client.fetchRoomEvent.mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
   client.room.currentState.setStateEvents([new MatrixEvent({
     room_id: roomId, type: 'm.room.member', state_key: userId, sender: userId,
     content: { membership: 'join', displayname: 'Gardener' },
