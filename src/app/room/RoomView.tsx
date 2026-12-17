@@ -517,8 +517,15 @@ export function RoomView(props: RoomViewProps) {
   const parentCollapsed = usePaneCollapsed();
   const parentPassive = usePassivePeek();
   const threadSteps =
-    columnFills && !peekingOnly && !crossRoomFork && !isSameRoomForkDraft &&
-    !behindPanel && !covered && !phoneLayerOpen && !parentCollapsed && !parentPassive
+    columnFills &&
+    !peekingOnly &&
+    !crossRoomFork &&
+    !isSameRoomForkDraft &&
+    !behindPanel &&
+    !covered &&
+    !phoneLayerOpen &&
+    !parentCollapsed &&
+    !parentPassive
       ? threadState.threadSteps
       : undefined;
   // Before the effect below that sends the focus of a closed thread column to the composer: the

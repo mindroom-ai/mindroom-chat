@@ -568,12 +568,15 @@ export function ThreadContextBanner({
     />
   );
 
-  const leadingActions = threadSteps && !onClose ? (
-    <Box alignItems="Center" shrink="No" className={css.LeadingActions}>
-      {backButton}
-      <ThreadBannerStepButtons {...threadSteps} />
-    </Box>
-  ) : backButton;
+  const leadingActions =
+    threadSteps && !onClose ? (
+      <Box alignItems="Center" gap="100" shrink="No" className={css.LeadingActions}>
+        {backButton}
+        <ThreadBannerStepButtons {...threadSteps} />
+      </Box>
+    ) : (
+      backButton
+    );
 
   const moveActions = <ThreadBannerMoveActions {...{ onSwap, onExpand }} />;
   return (

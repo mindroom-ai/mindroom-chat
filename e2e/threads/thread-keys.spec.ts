@@ -8,10 +8,18 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { sendRoomMessage } from '../helpers/matrix';
+import {
+  addRoomToSpace,
+  createPrivateSpace,
+  joinRoom,
+  sendRoomMessage,
+  sendStateEvent,
+  sendThreadInRoom,
+  threadRelation,
+} from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
-import { showResolvedThreads } from '../helpers/threadOverview';
+import { selectThreadLayout, showResolvedThreads, threadOverview } from '../helpers/threadOverview';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // Into a thread and out of it by keyboard, in a Compact room against the disposable homeserver of
@@ -218,6 +226,19 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
     await expect.poll(() => openThread(page)).toBe(third);
     await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
     await expect.poll(() => openThread(page)).toBe(second);
+    await previousThread(page).click();
+    await expect.poll(() => openThread(page)).toBe(first);
+    await expect(previousThread(page)).toBeDisabled();
+    await nextThread(page).click();
+    await expect.poll(() => openThread(page)).toBe(second);
+  });
+
+  await test.step('a narrow full-screen header keeps its stepping buttons and menu in view', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(previousThread(page)).toBeInViewport();
+    await expect(nextThread(page)).toBeInViewport();
+    await expect(banner(page).getByRole('button', { name: 'Thread options' })).toBeInViewport();
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await test.step('Alt and the left arrow leaves the thread for its card, Alt and the right arrow opens it again', async () => {
@@ -329,6 +350,126 @@ test('beside its thread, the keys reach the cards and open the next thread', asy
   await expect(card(page, third)).toBeFocused();
   await page.keyboard.press('Alt+ArrowRight');
   await expect.poll(() => openThread(page)).toBe(third);
+});
+
+const openAcrossRooms = async (page: Page, scope: 'all' | 'space') => {
+  const { accessToken, username, userId } = await registerDisposableUser(
+    `thread_keys_${scope}_${RUN}`,
+    PASSWORD
+  );
+  // Workflow layouts are offered to spaces with an agent.
+  const agent =
+    scope === 'space'
+      ? await registerDisposableUser(`mindroom_thread_keys_${RUN}`, PASSWORD)
+      : undefined;
+  const rooms = await Promise.all([
+    createRoom(HOMESERVER, accessToken, { name: 'Orchard', invite: agent && [agent.userId] }),
+    createRoom(HOMESERVER, accessToken, { name: 'Workshop' }),
+  ]);
+  if (agent) await joinRoom(HOMESERVER, agent.accessToken, rooms[0]);
+  const roots = new Map<string, string>();
+  for (const [i, rootBody] of TOPICS.entries()) {
+    const roomId = rooms[scope === 'space' ? Number(i === TOPICS.length - 1) : i % 2]!;
+    // eslint-disable-next-line no-await-in-loop
+    const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+      rootBody,
+      replyBody: `A first note on: ${rootBody}`,
+    });
+    roots.set(rootId, roomId);
+  }
+  let path = '/threads/';
+  if (scope === 'space') {
+    const space = await createPrivateSpace(HOMESERVER, accessToken, { name: 'Orchard Projects' });
+    await Promise.all(rooms.map((id) => addRoomToSpace(HOMESERVER, accessToken, space, id)));
+    const done = [...roots.keys()].at(-1)!;
+    await sendStateEvent(
+      HOMESERVER,
+      accessToken,
+      roots.get(done)!,
+      'com.mindroom.thread.tags',
+      JSON.stringify([done, 'resolved']),
+      { set_by: userId, set_at: new Date().toISOString() }
+    );
+    path = `/${encodeURIComponent(space)}/threads`;
+  }
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+  await page.goto(path);
+  const list = page.locator('[data-space-threads-list]');
+  const listCards = list.locator('[data-thread-root-id]');
+  const order = () =>
+    listCards.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('data-thread-root-id')!)
+    );
+  const listed = (id: string) => list.locator(`[data-thread-root-id=${JSON.stringify(id)}]`);
+  await expect(listCards).toHaveCount(TOPICS.length, { timeout: 30_000 });
+  return { accessToken, roots, list, order, listed, origin: page.url() };
+};
+
+test('All threads steps across rooms in its opening order and returns to the reordered list', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const { accessToken, roots, order, listed, origin } = await openAcrossRooms(page, 'all');
+  const initial = await order();
+  const boundary = initial.findIndex(
+    (id, i) => i < initial.length - 2 && roots.get(id) !== roots.get(initial[i + 1]!)
+  );
+  expect(boundary).toBeGreaterThanOrEqual(0);
+  const [from, neighbor, following] = initial.slice(boundary) as [string, string, string];
+  await listed(from).click();
+  await expect(banner(page)).toBeVisible();
+  await sendRoomMessage(HOMESERVER, accessToken, roots.get(neighbor)!, {
+    msgtype: 'm.text',
+    body: 'A new update that moves this thread to the top',
+    ...threadRelation(neighbor),
+  });
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect.poll(() => openThread(page)).toBe(neighbor);
+  await expect(
+    page.getByText('A new update that moves this thread to the top', { exact: true })
+  ).toBeVisible();
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(following);
+
+  await page.goBack();
+  await expect(page).toHaveURL(origin);
+  await expect.poll(order).toEqual([neighbor, ...initial.filter((id) => id !== neighbor)]);
+  await listed(from).click();
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(following);
+  await banner(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(origin);
+});
+
+test('Space Columns steps to the next unfolded column across rooms and focuses the card on Back', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const { listed, list, origin, roots } = await openAcrossRooms(page, 'space');
+  const toolbar = threadOverview(page);
+  await expect(toolbar.locator('[data-layout-option="columns"]')).toBeVisible();
+  await selectThreadLayout(toolbar, 'columns');
+  const doneRail = list.locator('[data-compact-column-rail="done"]');
+  await expect(doneRail).toBeVisible();
+  const openCards = list.locator('[data-thread-root-id]');
+  await expect(openCards).toHaveCount(3);
+  const from = (await openCards.last().getAttribute('data-thread-root-id'))!;
+  const done = [...roots.keys()].at(-1)!;
+  await listed(from).click();
+  await expect(nextThread(page)).toBeDisabled();
+  await page.goBack();
+  await expect(page).toHaveURL(origin);
+
+  await doneRail.click();
+  await expect(openCards).toHaveCount(TOPICS.length);
+  await listed(from).click();
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(done);
+  await expect(nextThread(page)).toBeDisabled();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page).toHaveURL(origin);
+  await expect(listed(done)).toBeFocused();
 });
 
 /** The control that has the focus in the cards: its card and name, and whether it shows. */

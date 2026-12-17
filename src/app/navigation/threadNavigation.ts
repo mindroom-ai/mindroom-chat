@@ -291,7 +291,9 @@ export const navigateToRoomThread = ({
       ? getLocationRoomThreadExitTarget(overviewRoute.location)
       : undefined;
   const listOrigin =
-    listSource && overviewRoute && resolveSameRoomOrigin(overviewRoute, listSource.roomId, getSessionId());
+    listSource &&
+    overviewRoute &&
+    resolveSameRoomOrigin(overviewRoute, listSource.roomId, getSessionId());
   if (listOrder && routerOpts?.replace && !listOrigin) return;
   const inherited =
     listOrigin ??

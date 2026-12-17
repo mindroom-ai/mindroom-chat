@@ -227,15 +227,18 @@ export function AllThreadsList({
   };
   const listHost = useRef<HTMLDivElement>(null);
   const listOpen = useLatestRef({ onOpenThread, hasCard, entryByKey });
-  const openFromList = useCallback((roomId: string, rootId: string) => {
-    const current = listOpen.current;
-    const order = navigationIn(listHost.current)?.ids.flatMap((id) => {
-      if (!current.hasCard(id)) return [];
-      const entry = current.entryByKey.get(id)!;
-      return [{ roomId: entry.roomId, threadId: entry.threadRootId }];
-    });
-    current.onOpenThread(roomId, rootId, order);
-  }, [listOpen]);
+  const openFromList = useCallback(
+    (roomId: string, rootId: string) => {
+      const current = listOpen.current;
+      const order = navigationIn(listHost.current)?.ids.flatMap((id) => {
+        if (!current.hasCard(id)) return [];
+        const entry = current.entryByKey.get(id)!;
+        return [{ roomId: entry.roomId, threadId: entry.threadRootId }];
+      });
+      current.onOpenThread(roomId, rootId, order);
+    },
+    [listOpen]
+  );
   const emptyMessage =
     emptyKey &&
     (appWide && emptyKey === 'no-rooms'

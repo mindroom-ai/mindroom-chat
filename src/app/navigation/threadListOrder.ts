@@ -16,7 +16,10 @@ export const withThreadListOrder = (mx: MatrixClient, state: unknown, order: Thr
   return { ...(isRecord(state) ? state : {}), threadListVisit: id };
 };
 
-export const threadListOrderAt = (mx: MatrixClient, state: unknown): ThreadListOrder | undefined => {
+export const threadListOrderAt = (
+  mx: MatrixClient,
+  state: unknown
+): ThreadListOrder | undefined => {
   const visit = listVisits.get(mx);
   return visit && isRecord(state) && state.threadListVisit === visit.id ? visit.order : undefined;
 };

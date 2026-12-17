@@ -66,14 +66,14 @@ export const useThreadKeys = ({
   };
 
   const step = (event: KeyboardEvent, direction: -1 | 1): boolean => {
-    const area = areaRef.current;
-    const roomView = area?.querySelector('[data-compact-room-view]');
-    const focused = area?.ownerDocument.activeElement;
-    // A list handles its own card keys. The room can also re-enter from its list container.
     if (threadSteps) {
       if (getSecondThreadKeyTarget(event) || fieldStateOf(event.target) === 'text') return false;
       return (direction < 0 ? threadSteps.previous : threadSteps.next)?.() ?? false;
     }
+    const area = areaRef.current;
+    const roomView = area?.querySelector('[data-compact-room-view]');
+    const focused = area?.ownerDocument.activeElement;
+    // A list handles its own card keys. The room can also re-enter from its list container.
     if (
       store.get(conversationOutOfSightAtom) ||
       (event.target !== roomView && compactViewOf(event.target)) ||

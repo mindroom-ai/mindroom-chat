@@ -61,8 +61,18 @@ export type ThreadStepActions = { previous?: () => boolean; next?: () => boolean
 export function ThreadBannerStepButtons({ previous, next }: ThreadStepActions) {
   const { t } = useTranslation();
   const buttons = [
-    { shortcut: 'previousThread', label: t('shortcuts.actions.previousThread'), run: previous, icon: Icons.ChevronTop },
-    { shortcut: 'nextThread', label: t('shortcuts.actions.nextThread'), run: next, icon: Icons.ChevronBottom },
+    {
+      shortcut: 'previousThread',
+      label: t('shortcuts.actions.previousThread'),
+      run: previous,
+      icon: Icons.ChevronTop,
+    },
+    {
+      shortcut: 'nextThread',
+      label: t('shortcuts.actions.nextThread'),
+      run: next,
+      icon: Icons.ChevronBottom,
+    },
   ] as const;
   return buttons.map(({ shortcut, label, run, icon }) => (
     <IconTooltip key={shortcut} label={label} shortcut={shortcut}>

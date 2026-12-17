@@ -492,9 +492,16 @@ export const useRoomViewThreadState = ({
 
   const handleOpenThread = useCallback(
     (openedThreadId: string, compactOrder?: readonly string[]) => {
-      if (!threadId && compactOrder?.includes(openedThreadId)) {
+      if (
+        !threadId &&
+        isConfirmedMatrixEventId(openedThreadId) &&
+        compactOrder?.includes(openedThreadId)
+      ) {
         navigateRoomThread(roomId, openedThreadId, undefined, {
-          listOrder: compactOrder.map((id) => ({ roomId, threadId: id })),
+          preserveOverviewOrigin: preserveOverviewOnOpen,
+          listOrder: compactOrder
+            .filter(isConfirmedMatrixEventId)
+            .map((id) => ({ roomId, threadId: id })),
         });
       } else if (preserveOverviewOnOpen) {
         navigateRoomThread(roomId, openedThreadId, undefined, { preserveOverviewOrigin: true });
@@ -504,7 +511,10 @@ export const useRoomViewThreadState = ({
   );
 
   const listOrder = threadListOrderAt(mx, locationState);
-  const listIndex = listOrder?.findIndex((entry) => entry.roomId === roomId && entry.threadId === effectiveThreadId) ?? -1;
+  const listIndex =
+    listOrder?.findIndex(
+      (entry) => entry.roomId === roomId && entry.threadId === effectiveThreadId
+    ) ?? -1;
   const step = (direction: -1 | 1) => {
     if (!listOrder || listIndex < 0 || !threadListNeighbor(mx, listOrder, listIndex, direction))
       return undefined;
