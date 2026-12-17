@@ -272,7 +272,7 @@ A question card and Activity keep their displayed choices with the original even
 Search only displays a snapshot, and can show its committed choice only with evidence for the original and the revision it displays.
 The agent's same-author `m.reference` receipt identifies the revision and numeric choice, taking precedence over reactions.
 A live click resolves the current revision and choices before reacting; a snapshot cannot send.
-On a click for a bundle-only Activity question in an unopened thread, Chat loads the thread's first page before rechecking; passive Activity does not fetch it.
+On a click for a bundle-only Activity question in an unopened thread with no known answer, Chat loads the thread's first page before rechecking; passive Activity does not fetch it.
 Classic saves a known answer with its question even if the answer arrived on a newer page and was never placed in the timeline.
 Neither path guarantees recovery of answers outside the loaded history or without the keys to decrypt them.
 The Matrix SDK indexes relation-only references for redaction by exact ID, while Chat decides what an answer receipt means.

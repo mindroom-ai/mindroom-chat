@@ -25,19 +25,22 @@ export const answerQuestion = async (
   projection?: { bundle?: ThreadBundleEvidence }
 ): Promise<AnswerQuestionResult> => {
   const { eventId, senderId, revisionId, event } = question.revision;
-  // A bundle alone can advertise a question whose answer is outside room sync.
-  // Only the Activity click opens the first page; re-read the revision after it arrives.
-  if (projection && threadId && !room.findEventById?.(eventId)) {
-    const unopened = room.getThread?.(threadId);
-    if (unopened && !unopened.initialEventsFetched) {
-      await unopened.initialize();
-      if (
-        !unopened.initialEventsFetched ||
-        mx.getRoom(room.roomId) !== room ||
-        room.getThread(threadId) !== unopened
-      )
-        return 'stale';
-    }
+  const viewerId = mx.getUserId() ?? undefined;
+  const unopened = projection && threadId ? room.getThread?.(threadId) : undefined;
+  // On a bundle-only Activity click, recover the first page unless sync already has an answer.
+  if (
+    unopened &&
+    !unopened.initialEventsFetched &&
+    !room.findEventById?.(eventId) &&
+    !readRoomQuestionAnswer(room, question, viewerId)
+  ) {
+    await unopened.initialize();
+    if (
+      !unopened.initialEventsFetched ||
+      mx.getRoom(room.roomId) !== room ||
+      room.getThread(unopened.id) !== unopened
+    )
+      return 'stale';
   }
   const { bundle } = projection ?? {};
   const thread = threadId ? room.getThread?.(threadId) : undefined;
@@ -64,7 +67,6 @@ export const answerQuestion = async (
     edit: revision.shown,
     content: revision.content,
   });
-  const viewerId = mx.getUserId() ?? undefined;
   if (
     !current ||
     current.revision.senderId !== senderId ||
