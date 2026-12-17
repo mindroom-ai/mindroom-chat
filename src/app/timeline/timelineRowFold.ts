@@ -1,5 +1,4 @@
-import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
-import { hasLongTextMetadata } from '../matrix/protocol/longText';
+import { RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { inSameDay, minuteDifference } from '../lib/time';
 import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
 import {
@@ -34,18 +33,6 @@ type TimelineRowContext = {
 
 /** Messages from one sender within this many minutes share one author line. */
 const GROUP_MINUTES = 2;
-const ATTACHMENT_TYPES: ReadonlySet<unknown> = new Set([
-  MsgType.File,
-  MsgType.Image,
-  MsgType.Video,
-  MsgType.Audio,
-]);
-
-const countStandaloneAttachment = (event: MatrixEvent): number => {
-  if (event.getType() !== 'm.room.message') return 0;
-  const content = event.getContent();
-  return Number(ATTACHMENT_TYPES.has(content.msgtype) && !hasLongTextMetadata(content));
-};
 
 /**
  * Message rows are parts of one turn: an agent's reply, the tool approval card it sends between
@@ -198,8 +185,8 @@ type FoldOptions = {
   hasContentAfter?: (event: MatrixEvent) => boolean;
   /** An independent row with no speech chrome. It keeps its date and reply placement. */
   breaksAuthorGroup?: (event: MatrixEvent) => boolean;
-  /** Number of visible files under a grouped send's anchor, or undefined for a standalone row. */
-  countGroupedAttachments?: (event: MatrixEvent) => number | undefined;
+  /** Number of visible attachments on a row, including members of a grouped send. */
+  countAttachments?: (event: MatrixEvent) => number;
   /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */
   resolveReplyTarget?: ReplyTargetResolver;
   /** Position of a row's event in the loaded timeline, for the unread divider. */
@@ -263,7 +250,7 @@ export const foldTimelineRowContexts = ({
   isSkipped,
   hasContentAfter = () => false,
   breaksAuthorGroup,
-  countGroupedAttachments,
+  countAttachments = () => 0,
   resolveReplyTarget = (eventId) => eventId,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
@@ -388,8 +375,6 @@ export const foldTimelineRowContexts = ({
 
   // Read past the window edges, but ignore the unread line. It repeats the author heading
   // without changing which previews open automatically.
-  const attachmentCount = (event: MatrixEvent): number =>
-    countGroupedAttachments?.(event) ?? countStandaloneAttachment(event);
   const hasAttachmentNeighbor = (start: GroupRow, step: -1 | 1): boolean => {
     let current = start;
     for (let index = start.index + step; index >= 0; index += step) {
@@ -398,7 +383,7 @@ export const foldTimelineRowContexts = ({
       if (!event.getId() || isSkipped(event)) continue;
       const next = authorGroupRow(index, event);
       if (!(step < 0 ? joinsAuthorGroup(next, current) : joinsAuthorGroup(current, next))) break;
-      if (attachmentCount(event) > 0) return true;
+      if (countAttachments(event) > 0) return true;
       current = next;
     }
     return false;
@@ -452,7 +437,7 @@ export const foldTimelineRowContexts = ({
       };
       contexts.set(index, context);
       if (hasRow) {
-        const count = attachmentCount(event);
+        const count = countAttachments(event);
         if (count > 0) {
           if (count > 1 || hasAttachmentNeighbor(row, -1) || hasAttachmentNeighbor(row, 1)) {
             context.multiAttachmentGroup = true;

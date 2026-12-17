@@ -13,6 +13,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
+import { countTimelineAttachments } from './timelineAttachmentCount';
 import { historicalActivityText } from '../plugins/historicalActivity';
 import {
   InlineSecretRequestsContext,
@@ -783,6 +784,8 @@ export const renderTimelineTiles = (p: {
   ignoredUsersSet: Set<string>;
   showHiddenEvents: boolean;
   timelineSet: EventTimelineSet;
+  /** Edit relations for each row when they do not all belong to this timeline set. */
+  getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet;
   focusItem: RoomTimelineFocusItem | undefined;
   messageData: TimelineMessageData;
   rowDataRevision?: unknown;
@@ -878,22 +881,13 @@ export const renderTimelineTiles = (p: {
       !threadId && messageData.readHistoricalActivity
         ? (event) => messageData.readHistoricalActivity?.(event) !== undefined
         : undefined,
-    countGroupedAttachments: byAnchor?.size
-      ? (event) => {
-          const group = byAnchor.get(event.getId() ?? '');
-          if (!group) return undefined;
-          const captionId = group.caption?.getId() ?? '';
-          return group.members.filter(
-            (member) =>
-              member !== group.caption &&
-              !captionShowsHiddenPaste(
-                messageData.pasteAttachments,
-                captionId,
-                member.getId() ?? ''
-              )
-          ).length;
-        }
-      : undefined,
+    countAttachments: (event) =>
+      countTimelineAttachments(
+        event,
+        p.getRowTimelineSet?.(event) ?? timelineSet,
+        byAnchor?.get(event.getId() ?? ''),
+        messageData.pasteAttachments
+      ),
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,

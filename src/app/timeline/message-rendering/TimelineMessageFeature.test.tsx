@@ -999,6 +999,65 @@ describe('timeline message feature', () => {
     ).toEqual([...members.map((event) => [event.getId(), false]), ['$unrelated', true]]);
   });
 
+  it.each(['room', 'thread'])(
+    'counts the readable file under an encrypted replacement in the %s timeline',
+    async (surface) => {
+      settingsState.mediaAutoLoad = true;
+      const files = ['notes.md', 'metrics.csv'].map(
+        (name, i) =>
+          new MatrixEvent({
+            event_id: `$file${i}`,
+            type: 'm.room.message',
+            sender: '@alice:example.org',
+            room_id: '!room:example.org',
+            origin_server_ts: 1_700_000_000_000 + i * 1000,
+            content: { msgtype: 'm.file', body: name, url: `mxc://example.org/${i}` },
+          })
+      );
+      files[0]!.makeReplaced(
+        new MatrixEvent({
+          ...files[0]!.event,
+          event_id: '$unreadable-edit',
+          type: 'm.room.encrypted',
+          content: {
+            ciphertext: 'sample',
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$file0' },
+          },
+        })
+      );
+      expect(files[0]!.getContent()).toEqual({});
+
+      const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+      const edited = vi
+        .spyOn(roomEdits, 'getEditedEvent')
+        .mockImplementation(actual.getEditedEvent);
+      const content = vi
+        .spyOn(roomEdits, 'getLatestMessageContent')
+        .mockImplementation(actual.getLatestMessageContent);
+      try {
+        const { renderer } = await mountFeature(
+          files.map((file, index) => rowFor(file, index)),
+          surface === 'thread' ? '$root' : undefined,
+          undefined,
+          { tilePlacement: { start: 0 } }
+        );
+        expect(
+          renderedContent(renderer).map(({ props }) => [
+            props.eventId,
+            props.msgType,
+            props.autoPreview,
+          ])
+        ).toEqual([
+          ['$file0', 'm.file', false],
+          ['$file1', 'm.file', false],
+        ]);
+      } finally {
+        edited.mockRestore();
+        content.mockRestore();
+      }
+    }
+  );
+
   it('updates a mounted send with one visible file when a standalone attachment joins its author group', async () => {
     settingsState.mediaAutoLoad = true;
     function CaptionPaste() {

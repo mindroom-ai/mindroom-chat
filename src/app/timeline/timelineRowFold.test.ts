@@ -680,13 +680,22 @@ it('counts visible attachments across both edges of sparse mounted author groups
   const events = options.map((row) =>
     toEvent({ sender: '@maya:x', type: 'm.room.message', ...row })
   );
+  const visibleFiles = new Set([
+    '$caption',
+    '$audio',
+    '$other-sender',
+    '$standalone',
+    '$image',
+    '$video',
+    '$second-image',
+  ]);
   const foldOptions = {
     getEvent: (index: number) => events[index],
     getAbsoluteIndex: (index: number) => index,
     readUptoAbsoluteIndex: 2,
     isSkipped: (event: MatrixEvent) =>
       ['$grouped-file', '$hidden-paste'].includes(event.getId() ?? ''),
-    countGroupedAttachments: (event: MatrixEvent) => (event.getId() === '$caption' ? 1 : undefined),
+    countAttachments: (event: MatrixEvent) => Number(visibleFiles.has(event.getId() ?? '')),
   };
   const whole = foldTimelineRowContexts({
     ...foldOptions,
