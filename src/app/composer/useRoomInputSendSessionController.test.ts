@@ -5,6 +5,7 @@ import {
   type ThreadModelContent,
 } from '../matrix/protocol/threadModel';
 import { act, create } from 'react-test-renderer';
+import type { Descendant } from 'slate';
 import { EventStatus, IContent, MatrixError, RelationType } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
@@ -2545,6 +2546,71 @@ describe('useRoomInputSendSessionController submission markers', () => {
       part(id, 1, 3, true),
       part(id, 2, 3, false, 'caption'),
     ]);
+  });
+
+  it('sends the next queued text when an earlier pending upload was cancelled', async () => {
+    const { api, mx } = renderHarness({ threadId: '$thread' });
+    const activeFile = createFile('active.txt');
+    const activeItem = createUploadItem(activeFile);
+    api.selectedFilesRef.current = [activeItem];
+    api.uploadsRef.current = [loadingUpload(activeFile)];
+    await act(async () => api.startSendSession({ batch: { fileItems: [activeItem] } }));
+
+    const cancelledFile = createFile('cancelled.txt');
+    const cancelledItem = createUploadItem(cancelledFile);
+    const cancelledCaption: Descendant[] = [
+      { type: 'paragraph', children: [{ text: 'Cancelled caption' }] },
+    ];
+    const onCancelled = vi.fn();
+    api.selectedFilesRef.current.push(cancelledItem);
+    api.uploadsRef.current.push(successUpload(cancelledFile));
+    const pending = claimPendingUpload(
+      getDefaultStore(),
+      'cancel-before-slot',
+      mx as never,
+      {
+        room: { roomId: '!room:example.org' } as never,
+        captionDraft: cancelledCaption,
+        items: [cancelledItem],
+      },
+      onCancelled
+    )!;
+    await act(async () =>
+      api.startSendSession({
+        pending,
+        batch: { fileItems: [cancelledItem] },
+        textContent: { msgtype: 'm.text', body: 'Cancelled caption' },
+        composerAlreadyReset: true,
+      })
+    );
+    expect(pending.cancellable).toBe(true);
+    act(() => pending.cancel());
+    expect(onCancelled).toHaveBeenCalledExactlyOnceWith('restore', cancelledCaption);
+
+    const onFollowUp = vi.fn();
+    await act(async () =>
+      api.startSendSession({
+        batch: { fileItems: [] },
+        textContent: {
+          msgtype: 'm.text',
+          body: 'Independent follow-up',
+          [MID_TURN_MODE_KEY]: 'steer',
+        },
+        onTextConsumed: onFollowUp,
+      })
+    );
+    expect(sentBodies(mx)).toEqual([]);
+    expect(onFollowUp).not.toHaveBeenCalled();
+
+    api.uploadsRef.current = [successUpload(activeFile), successUpload(cancelledFile)];
+    await act(async () => api.processSendSession());
+    expect(sentBodies(mx)).toEqual(['active.txt', 'Independent follow-up']);
+    expect(mx.sendMessage.mock.calls[1]?.[1]).toMatchObject({
+      [MID_TURN_MODE_KEY]: 'steer',
+      'm.relates_to': threadFallback('$thread'),
+    });
+    expect(onCancelled).toHaveBeenCalledTimes(1);
+    expect(onFollowUp).toHaveBeenCalledTimes(1);
   });
 
   it('cancels while building content, permits an immediate retry, and refuses Cancel once admitted', async () => {
