@@ -63,8 +63,8 @@ export const EditorOptions = style({
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
   '@container': {
     [narrowFrame]: {
-      paddingInline: '4px',
-      columnGap: '4px',
+      paddingInline: compactControlGap,
+      columnGap: compactControlGap,
     },
   },
 });
@@ -139,6 +139,10 @@ export const EditorGridInline = style({
         [compactControlPadding]: '2px',
         [compactControlGap]: '4px',
       },
+    },
+    // A wide navigation sidebar can leave less space than the split conversation minimum.
+    [`${frame} (width < 320px)`]: {
+      vars: { [compactControlWidth]: '24px', [compactControlGap]: '2px' },
     },
   },
 });

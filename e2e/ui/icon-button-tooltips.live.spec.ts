@@ -75,7 +75,8 @@ test('icon buttons in the composer and the message toolbar show their names', as
     await expect(microphone).toHaveAccessibleName(voiceLabel);
     await expect(microphone).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+Space');
     const apple = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.platform));
-    await expect(microphone.locator('[data-shortcut-keys]')).toHaveText(
+    await expect(microphone.locator('kbd[data-keys]')).toHaveAttribute(
+      'data-keys',
       apple ? '⌃⇧Space' : 'Ctrl+Shift+Space'
     );
     await page.keyboard.press('Escape');

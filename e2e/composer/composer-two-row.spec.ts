@@ -151,8 +151,8 @@ const shot = async (page: Page, name: string) => {
 };
 
 /** Where the composer's parts are, and what lies under the gap below it. */
-const geometry = (page: Page) =>
-  roomFooter(page).evaluate((footer) => {
+const geometry = (page: Page, footer = roomFooter(page)) =>
+  footer.evaluate((footer) => {
     const grid = footer.querySelector<HTMLElement>('[data-editor-layout]');
     const editable = footer.querySelector('[data-editable-name="RoomInput"]');
     const send = footer.querySelector('button[aria-label="Send message"]');
@@ -474,23 +474,22 @@ const expectOwnRow = async (page: Page, what: string, control: Locator) => {
   ).toBeLessThanOrEqual((await boxOf('a control', control)).y);
 };
 
-const expectInlineGeometry = async (page: Page, toolbar: Locator) => {
-  const at = await geometry(page);
+const expectInlineGeometry = async (page: Page, toolbar: Locator, footer = roomFooter(page)) => {
+  const at = await geometry(page, footer);
   expect(at.sendBelowText).toBe(true);
   expect(at.sendInside).toBe(true);
-  const send = await boxOf('Send', button(page, 'Send message'));
+  const send = await boxOf(
+    'Send',
+    footer.getByRole('button', { name: 'Send message', exact: true })
+  );
   const atToolbar = await boxOf('formatting toolbar', toolbar);
   expect(Math.abs(atToolbar.y + atToolbar.height / 2 - send.y - send.height / 2)).toBeLessThan(2);
-  const overlaps = await roomFooter(page)
-    .locator('[data-editor-layout] button')
-    .evaluateAll((nodes) => {
-      const controls = nodes
-        .map((node) => node.getBoundingClientRect())
-        .sort((a, b) => a.left - b.left);
-      return controls.some(
-        (box, index) => box.right > (controls[index + 1]?.left ?? Infinity) + 0.5
-      );
-    });
+  const overlaps = await footer.locator('[data-editor-layout] button').evaluateAll((nodes) => {
+    const controls = nodes
+      .map((node) => node.getBoundingClientRect())
+      .sort((a, b) => a.left - b.left);
+    return controls.some((box, index) => box.right > (controls[index + 1]?.left ?? Infinity) + 0.5);
+  });
   expect(overlaps, 'toolbar controls do not overlap even in a narrow pane').toBe(false);
   return send;
 };
@@ -738,6 +737,7 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   const threadModelName = /^Choose model(?:,|$)/;
   const checkThreadModel = () => checkModel(thread, threadModelName, /^Model for this thread/);
   const room = roomFooter(page);
+  const roomModel = room.getByRole('button', { name: modelName });
   const checkActions = async () => {
     const menu = await openComposerMenu(page, room);
     await expect(menu.getByRole('menuitem', { name: 'Create poll', exact: true })).toBeEnabled();
@@ -747,13 +747,17 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
     const voice = menu.getByRole('menuitem', { name: 'Record voice message', exact: true });
     await expect(voice).toBeEnabled();
     await expect(voice).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+Space');
+    await expect(voice.locator('kbd[data-keys]')).toHaveAttribute(
+      'data-keys',
+      process.platform === 'darwin' ? '⌃⇧Space' : 'Ctrl+Shift+Space'
+    );
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
   };
   const expectFullControls = async () => {
     await expect(button(page, 'AI edit')).toBeVisible({ timeout: 20_000 });
     await expect(button(page, 'Dictate')).toBeVisible();
-    await expect(room.getByRole('button', { name: modelName })).toBeVisible();
+    await expect(roomModel).toBeVisible();
   };
   await text.fill(draft);
   await expectFullControls();
@@ -768,12 +772,24 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await navigate(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
   const column = page.getByTestId('thread-column');
   const thread = column.locator('[data-footer-of="thread"]');
+  const threadFormatting = thread.getByRole('button', { name: 'Formatting', exact: true });
+  const splitter = column.getByRole('separator');
+  await splitter.press('Home');
+  await expect.poll(() => thread.evaluate((footer) => footer.clientWidth)).toBe(360);
+  await thread.locator('[data-editable-name="RoomInput"]').fill(draft);
+  await expect(thread.getByRole('button', { name: 'AI edit', exact: true })).toBeVisible();
+  await expect(thread.getByRole('button', { name: 'Dictate', exact: true })).toBeVisible();
   await checkThreadModel();
-  await thread.getByRole('button', { name: 'Formatting', exact: true }).click();
+  const threadSend = await expectInlineGeometry(page, threadFormatting, thread);
+  await threadFormatting.click();
+  await expect(thread.getByRole('button', { name: 'More formatting' })).toBeVisible();
+  expect(
+    await expectInlineGeometry(page, thread.getByRole('toolbar', { name: 'Formatting' }), thread)
+  ).toEqual(threadSend);
   await checkThreadModel();
   await thread.getByRole('button', { name: 'Hide formatting', exact: true }).click();
   await checkThreadModel();
-  await column.getByRole('separator').press('End');
+  await splitter.press('End');
   await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(360);
   await expect(text).toHaveText(draft);
   await expectFullControls();
@@ -789,26 +805,26 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await expectInlineGeometry(page, toolbar);
   await send.click({ trial: true });
 
-  // Enlarge the CSS pixel as at 150% Page Zoom. Keep the measured pane width while changing
-  // viewport size and direction, which would otherwise reconfigure the split itself.
+  // Page Zoom changes the root font size, including the model and effort icons, not fixed pixels.
   await page.setViewportSize({ width: 1770, height: 1350 });
   await page.evaluate(() => {
-    document.documentElement.style.zoom = '150%';
+    document.documentElement.style.fontSize = '150%';
     document.documentElement.dir = 'rtl';
   });
-  await navigate(roomPath);
+  await splitter.press('End');
   await expectFullControls();
-  await room.evaluate((footer) => {
-    (footer as HTMLElement).style.inlineSize = '360px';
-  });
-  if (await toolbar.isVisible()) await button(page, 'Hide formatting').click();
-  await formatting.click();
   await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(360);
   await expect(button(page, 'More formatting')).toBeVisible();
   const before = await expectInlineGeometry(page, toolbar);
-  expect(
-    (await boxOf('leading model picker', room.getByRole('button', { name: modelName }))).x
-  ).toBeGreaterThan(before.x);
-  await room.getByRole('button', { name: modelName }).click({ trial: true });
+  expect((await boxOf('leading model picker', roomModel)).x).toBeGreaterThan(before.x);
+  await roomModel.click({ trial: true });
   await send.click({ trial: true });
+
+  // The navigation splitter can leave less room than a conversation split does.
+  await navigate(roomPath);
+  await page.setViewportSize({ width: 940, height: 900 });
+  await page.getByRole('separator', { name: 'Resize navigation panel' }).press('End');
+  await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBeLessThan(360);
+  await expectFullControls();
+  await expectInlineGeometry(page, toolbar);
 });

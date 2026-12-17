@@ -821,6 +821,7 @@ export function RoomView(props: RoomViewProps) {
           storageKey={THREAD_COLUMN_WIDTH_KEY}
           defaultWidth={THREAD_COLUMN_DEFAULT_WIDTH}
           minContentWidth={CONVERSATION_MIN_WIDTH}
+          minPanelWidth={CONVERSATION_MIN_WIDTH}
           maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
           fullWidth={columnFillsOrPeeks}
           resizeLabel={t('thread.resize')}
