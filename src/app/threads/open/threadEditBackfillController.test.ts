@@ -492,6 +492,40 @@ describe('useThreadEditBackfillController (task #129)', () => {
     act(() => renderer.unmount());
   });
 
+  it('rechecks a swapped placeholder and releases opening proof on failure without losing retry', async () => {
+    const harness = makeHarness();
+    const original = makePlaceholder('$swap');
+    const current = makePlaceholder('$swap');
+    const { props } = makeProps(harness, [original]);
+    const settled = vi.fn();
+    let pending!: (event: MatrixEvent) => boolean;
+    function Opening({ event }: { event: MatrixEvent }) {
+      pending = useThreadEditBackfillController({
+        ...props,
+        threadEvents: [event],
+        onOpeningRepairSettled: settled,
+      });
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(React.createElement(Opening, { event: original }));
+    });
+    await act(async () => renderer.update(React.createElement(Opening, { event: current })));
+    expect(pending(current)).toBe(true);
+    expect(harness.relations).toHaveBeenCalledOnce();
+    harness.failOnce.add('$swap');
+    await act(async () => {
+      harness.deferreds.get('$swap')!.resolve();
+      await flush();
+    });
+    expect(settled).toHaveBeenCalledTimes(2);
+    expect(pending(current)).toBe(false);
+    await act(async () => renderer.update(React.createElement(Opening, { event: current })));
+    expect(harness.relations).toHaveBeenCalledTimes(3);
+    act(() => renderer.unmount());
+  });
+
   it('retries after a transient fetch error (never marks a failed fetch attempted)', async () => {
     // A failed fetch is non-definitive: it must not mark attempted, so a
     // later effect run refetches and resolves. Old code marked up front,

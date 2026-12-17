@@ -55,25 +55,9 @@ export const useThreadEditBackfillController = ({
   const resetEpochRef = useRef(editResetEpoch);
   const approvals = useThreadApprovals();
   const approvalRepairOwned = approvals?.roomId === room.roomId && approvals?.threadId === threadId;
-  // Task #129: events currently being backfilled, so a re-run of this
-  // effect (its dep list includes `threadEvents`, which our cache work
-  // churns frequently) does not re-enqueue an in-flight fetch. This
-  // replaces the old "mark attempted up front" approach, which stranded
-  // events permanently: the effect marked every candidate attempted
-  // BEFORE the async fetch, then any threadEvents change cancelled the
-  // in-flight batch — leaving events marked-but-unresolved that the gate
-  // then refused to retry, producing contiguous mid-thread "Thinking…"
-  // placeholder bands that never self-repair. We now mark attempted only
-  // after a DEFINITIVE outcome (edit applied, or confirmed no newer edit
-  // exists) and never on cancel/error, so a cancelled batch is retried.
-  //
-  // In-flight is a Map<eventId, token> keyed by the stable event id (NOT
-  // the MatrixEvent instance) with a per-fetch unique token. Overlapping
-  // effect runs can otherwise race on shared state: a cancelled run's
-  // cleanup must not delete an entry a later run now owns. Each fetch
-  // deletes its entry only if the map still holds its own token, so
-  // ownership is unambiguous and cross-run deletion is impossible.
-  const inFlightRef = useRef<Map<string, symbol>>(new Map());
+  // Deduplicate requests by stable ID across cache churn. The result, however, only repairs
+  // the claimed instance. A new instance of the same ID needs a pass when that claim ends.
+  const inFlightRef = useRef(new Map<string, { event: MatrixEvent }>());
   // The in-flight registry owns capacity across renders. A render blocked
   // by capacity is retried when a slot opens, without waiting for its peers.
   const rescanRequestedRef = useRef(false);
@@ -93,7 +77,7 @@ export const useThreadEditBackfillController = ({
     []
   );
   const readAttempts = useCallback(() => {
-    // Opening resets before this effect in the same commit, before React publishes its snapshot.
+    // The open lifecycle can reset before either the decision or the next published snapshot.
     const currentEpoch = readEditResetEpoch();
     if (resetEpochRef.current !== currentEpoch) {
       resetEpochRef.current = currentEpoch;
@@ -111,9 +95,13 @@ export const useThreadEditBackfillController = ({
 
     const needsRepair = (mEvent: MatrixEvent) => {
       const id = mEvent.getId();
+      if (!id) return false;
+      const claim = inFlight.get(id);
+      if (claim) {
+        if (claim.event !== mEvent && recheckOpening.current) rescanRequestedRef.current = true;
+        return false;
+      }
       return (
-        !!id &&
-        !inFlight.has(id) &&
         !(approvalRepairOwned && mEvent.getType() === MINDROOM_TOOL_APPROVAL_EVENT) &&
         shouldFetchThreadEditBackfill(
           mEvent,
@@ -172,7 +160,7 @@ export const useThreadEditBackfillController = ({
           // Claim ownership with a unique token; release only if the map
           // still holds OUR token, so a concurrent run's entry is never
           // clobbered.
-          const token = Symbol(targetEventId);
+          const token = { event: mEvent };
           inFlight.set(targetEventId, token);
           const release = () => {
             if (inFlight.get(targetEventId) !== token) return;
