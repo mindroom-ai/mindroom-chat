@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   decodeInlinePreviewText,
   getFileLanguageName,
+  getStructuredTextKind,
+  isXlsxFile,
   isHtmlFile,
   isMarkdownFile,
   isTextPreviewableFile,
@@ -230,5 +232,42 @@ describe('decodeInlinePreviewText', () => {
     expect(decodeInlinePreviewText(bytes.buffer)).toBe(`${'a'.repeat(8192)}\0`);
     bytes[8191] = 0;
     expect(decodeInlinePreviewText(bytes.buffer)).toBeUndefined();
+  });
+});
+
+describe('structured attachment kinds', () => {
+  it.each([
+    ['table.tsv', ' TEXT/CSV ; charset=utf-8 ', 'csv'],
+    ['table', 'application/csv', 'csv'],
+    ['table', 'text/x-csv', 'csv'],
+    ['table.csv', 'application/vnd.ms-excel', 'csv'],
+    ['table.csv', OCTET_STREAM, 'csv'],
+    ['table.xls', 'application/vnd.ms-excel', undefined],
+    ['table.csv', 'text/tab-separated-values', 'tsv'],
+    ['table.TSV', 'text/plain', 'tsv'],
+    ['table.tsv', OCTET_STREAM, 'tsv'],
+    ['table.tsv', 'image/png', undefined],
+    ['report', 'application/json', 'json'],
+    ['report.json', 'text/plain', 'json'],
+    ['report.jsonc', 'application/json', undefined],
+    ['report.json', 'application/vnd.example+json', undefined],
+    ['report', 'application/x-ndjson', 'jsonl'],
+    ['report', 'application/jsonl', 'jsonl'],
+    ['report.ndjson', OCTET_STREAM, 'jsonl'],
+  ] as const)('classifies %s with %s', (name, mime, kind) => {
+    expect(getStructuredTextKind(name, mime)).toBe(kind);
+    if (kind) expect(isTextPreviewableFile(name, mime)).toBe(true);
+    if (name.endsWith('.csv') || name.toLowerCase().endsWith('.tsv'))
+      expect(getFileLanguageName(name, mime)).toBe('plaintext');
+    if (kind === 'jsonl') expect(getFileLanguageName(name, mime)).toBe('json');
+  });
+
+  it('accepts the Excel workbook MIME without an extension and does not open legacy Excel', () => {
+    expect(
+      isXlsxFile('report', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    ).toBe(true);
+    expect(isXlsxFile('REPORT.XLSX', OCTET_STREAM)).toBe(true);
+    expect(isXlsxFile('report.xls', 'application/vnd.ms-excel')).toBe(false);
+    expect(isXlsxFile('report.xlsx', 'application/pdf')).toBe(false);
   });
 });

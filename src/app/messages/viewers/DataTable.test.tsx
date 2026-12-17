@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { copyToClipboard } from '../../lib/dom';
+import { DataTable } from './DataTable';
+
+vi.mock('../../lib/dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/dom')>()),
+  copyToClipboard: vi.fn(async () => true),
+}));
+
+beforeEach(() => {
+  // Give the real virtualizer a viewport in jsdom; no replacement for sort, filter or measurement.
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(280);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  document.documentElement.dir = '';
+});
+
+const cells = () => screen.getAllByRole('cell');
+const headings = () => screen.getAllByRole('columnheader');
+const table = () => screen.getByRole('table', { name: 'measurements' });
+
+it('only mounts a viewport of rows, supports tri-state numeric sort, and keeps blanks last', () => {
+  const data = {
+    headers: ['Value'],
+    rows: [['10'], [''], ['2'], ...Array.from({ length: 1000 }, (_, i) => [String(i + 11)])],
+  };
+  render(<DataTable name="measurements" data={data} />);
+  expect(table().getAttribute('aria-rowcount')).toBe('1004');
+  expect(cells().length).toBeLessThan(30);
+  expect(cells()[0]?.textContent).toBe('10');
+  const sort = within(headings()[0]!).getByRole('button', { name: 'Value' });
+  fireEvent.click(sort);
+  expect(headings()[0]?.getAttribute('aria-sort')).toBe('ascending');
+  expect(cells()[0]?.textContent).toBe('2');
+  fireEvent.click(sort);
+  expect(headings()[0]?.getAttribute('aria-sort')).toBe('descending');
+  expect(cells()[0]?.textContent).toBe('1010');
+  fireEvent.click(sort);
+  expect(headings()[0]?.getAttribute('aria-sort')).toBe('none');
+  expect(
+    cells()
+      .slice(0, 3)
+      .map((cell) => cell.textContent)
+  ).toEqual(['10', '', '2']);
+  expect(data.rows[0]).toEqual(['10']);
+});
+
+it('sorts mixed labels naturally, filters safely displayed text, and Escape clears before closing', async () => {
+  const outsideEscape = vi.fn();
+  render(
+    <div onKeyDown={outsideEscape}>
+      <DataTable
+        name="measurements"
+        data={{ headers: ['Item'], rows: [['v10'], [''], ['v2'], ['م\u202elabel']] }}
+      />
+    </div>
+  );
+  const button = screen.getByRole('button', { name: 'Item' });
+  fireEvent.click(button);
+  expect(
+    cells()
+      .map((cell) => cell.textContent)
+      .filter((text) => text?.startsWith('v'))
+  ).toEqual(['v2', 'v10']);
+  fireEvent.click(button);
+  expect(cells().at(-1)?.textContent).toBe('');
+  const input = screen.getByRole('searchbox', { name: 'Filter rows…' });
+  fireEvent.change(input, { target: { value: '<U+202E>' } });
+  await waitFor(() => expect(cells().map((cell) => cell.textContent)).toEqual(['م<U+202E>label']));
+  expect(screen.getByRole('status').textContent).toContain('Matches: 1');
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(outsideEscape).not.toHaveBeenCalled();
+  await waitFor(() => expect(cells()).toHaveLength(4));
+});
+
+it('moves one cell tab stop in RTL and copies original values without a button tab stop', async () => {
+  document.documentElement.dir = 'rtl';
+  render(
+    <DataTable
+      name="measurements"
+      data={{
+        headers: ['A', 'B'],
+        rows: [
+          ['one', 'two\u202e'],
+          ['three', 'four'],
+        ],
+      }}
+    />
+  );
+  const first = cells()[0]!;
+  expect(cells().filter((el) => el.tabIndex === 0)).toEqual([first]);
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: 'ArrowLeft' });
+  const second = cells()[1]!;
+  expect(document.activeElement).toBe(second);
+  expect(cells().filter((el) => el.tabIndex === 0)).toEqual([second]);
+  expect(
+    within(second).getByRole<HTMLButtonElement>('button', { name: 'Copy value' }).tabIndex
+  ).toBe(-1);
+  fireEvent.keyDown(second, { key: 'Enter' });
+  await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith('two\u202e', second));
+  expect(second.querySelector('[dir="auto"]')?.textContent).toBe('two<U+202E>');
+});

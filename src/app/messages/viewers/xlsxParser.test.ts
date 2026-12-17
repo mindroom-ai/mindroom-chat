@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { Blob as NodeBlob } from 'node:buffer';
+import { describe, expect, it, vi } from 'vitest';
+import { readXlsx } from './xlsxParser';
+import { fixtureZip, workbookParts } from './zipFixture.test.shared';
+
+const signal = () => new AbortController().signal;
+const read = (parts: Readonly<Record<string, string>> = workbookParts) =>
+  readXlsx(new NodeBlob([fixtureZip(parts)]) as unknown as Blob, signal());
+const first = 'xl/worksheets/sheet1.xml';
+const second = 'xl/worksheets/sheet2.xml';
+const worksheet = (rows: string) =>
+  `<s:worksheet xmlns:s="urn:test"><s:sheetData>${rows}</s:sheetData></s:worksheet>`;
+
+describe('readXlsx', () => {
+  it('resolves namespaced sheet relationships and parses worksheets only on selection', async () => {
+    const workbook = await read({ ...workbookParts, [second]: '<broken>' });
+    expect(workbook.sheets.map((sheet) => sheet.name)).toEqual(['Quarter 1', 'Quarter \u202e2']);
+    await expect(workbook.readSheet(0, signal())).resolves.toEqual({
+      headers: ['A', 'B'],
+      rows: [['Revenue', '42']],
+      truncated: false,
+    });
+    await expect(workbook.readSheet(1, signal())).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('handles rich shared strings, ignores phonetics and formulas, and reads typed cached cells', async () => {
+    const workbook = await read({
+      ...workbookParts,
+      'xl/sharedStrings.xml':
+        '<sst><si><r><t>coffee</t></r><rPh><t>ignore</t></rPh><r><t xml:space="preserve"> break</t></r></si></sst>',
+      [first]: worksheet(`<row r="2">
+        <c r="B2" t="s"><v>0</v></c>
+        <c t="b"><v>1</v></c>
+        <c t="e"><v>#N/A</v></c>
+        <c t="str"><f>"not shown"</f><v>cached</v></c>
+        <c t="d"><v>2026-01-02T03:04:05Z</v></c>
+        <c><f>1+2</f><v>1.0000000000000002</v></c>
+        <c><f>1+2</f></c>
+      </row><row r="300"><c r="J300"/></row>`),
+    });
+    await expect(workbook.readSheet(0, signal())).resolves.toMatchObject({
+      headers: ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
+      rows: [
+        Array(7).fill(''),
+        ['', 'coffee break', 'TRUE', '#N/A', 'cached', '2026-01-02T03:04:05Z', '1'],
+      ],
+    });
+  });
+
+  it('uses UTC for both epochs and recognizes date formats without reading quoted literals', async () => {
+    const styles =
+      '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="[Red]yyyy-mm-dd"/><numFmt numFmtId="165" formatCode="0 &quot;months&quot;"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>';
+    const parts = {
+      ...workbookParts,
+      'xl/styles.xml': styles,
+      [first]: worksheet(
+        '<row><c s="1"><v>59</v></c><c s="1"><v>60</v></c><c s="2"><v>61.5</v></c><c s="3"><v>61</v></c></row>'
+      ),
+    };
+    const legacy = await read(parts);
+    await expect(legacy.readSheet(0, signal())).resolves.toMatchObject({
+      rows: [['1900-02-28', '1900-02-28', '1900-03-01T12:00:00.000Z', '61']],
+    });
+    const mac = await read({
+      ...parts,
+      'xl/workbook.xml': workbookParts['xl/workbook.xml'].replace(
+        '<w:sheets>',
+        '<w:workbookPr date1904="1"/><w:sheets>'
+      ),
+      [first]: worksheet('<row><c s="1"><v>0</v></c></row>'),
+    });
+    await expect(mac.readSheet(0, signal())).resolves.toMatchObject({ rows: [['1904-01-01']] });
+  });
+
+  it.each(['A50001', 'GS2', 'GR50000'])(
+    'truncates before allocating an excessive sparse rectangle: %s',
+    async (coordinate) => {
+      const workbook = await read({
+        ...workbookParts,
+        [first]: worksheet(`<row><c><v>1</v></c><c r="${coordinate}"><v>2</v></c></row>`),
+      });
+      await expect(workbook.readSheet(0, signal())).resolves.toEqual({
+        headers: ['A'],
+        rows: [['1']],
+        truncated: true,
+      });
+    }
+  );
+
+  it('rejects XML declarations before DOM parsing and refuses external-only sheet targets', async () => {
+    const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    try {
+      await expect(
+        read({ ...workbookParts, 'xl/workbook.xml': '<!DOCTYPE workbook><workbook/>' })
+      ).rejects.toMatchObject({ code: 'invalid' });
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+    await expect(
+      read({
+        ...workbookParts,
+        'xl/_rels/workbook.xml.rels':
+          '<Relationships><Relationship Id="x" Type="example/worksheet" TargetMode="External" Target="https://example.invalid/sheet.xml"/></Relationships>',
+      })
+    ).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('checks the 50-sheet cap and respects aborts before reading a worksheet', async () => {
+    await expect(
+      read({
+        ...workbookParts,
+        'xl/workbook.xml': `<workbook><sheets>${'<sheet name="x" id="x"/>'.repeat(51)}</sheets></workbook>`,
+      })
+    ).rejects.toMatchObject({ code: 'tooLarge' });
+    const workbook = await read();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(workbook.readSheet(0, controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+  });
+});

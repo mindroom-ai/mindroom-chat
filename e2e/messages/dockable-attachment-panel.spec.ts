@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator } from '@playwright/test';
+import { fixtureZip, workbookParts } from '../../src/app/messages/viewers/zipFixture.test.shared';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { seedSettings } from '../helpers/designChoices';
@@ -220,4 +222,131 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
   await page.getByRole('link', { name: 'Example attachment room', exact: true }).click();
   await expect(open(MD)).toBeVisible();
   await expect(panel).toHaveCount(0);
+});
+
+test('previews structured files and keeps the data table usable when docked, zoomed, and RTL', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
+  test.setTimeout(90_000);
+  const reader = await registerDisposableUser(`data_${randomUUID()}`, 'attachment-data-test');
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: 'Data attachments' });
+  const csv = 'readings.csv';
+  const json = 'record.json';
+  const jsonl = 'records.ndjson';
+  const xlsx = 'reports.xlsx';
+  const book = fixtureZip(workbookParts, { deflate: true, descriptor: true });
+  const headers = 'Reading,Speed,Temperature,Humidity,Pressure,Observation,Technician';
+  const rows = Array.from(
+    { length: 1200 },
+    (_, i) => `reading-${i + 1},${i},100,20,80,steady,Operator`
+  );
+  for (const [name, mime, body] of [
+    [csv, 'text/csv', Buffer.from(`\ufeff${[headers, ...rows].join('\r\n')}`)],
+    [json, 'application/json', Buffer.from('{"details":{"condition":"Nominal"}}')],
+    [jsonl, 'application/x-ndjson', Buffer.from('{"sample":1}\nbroken\n{"sample":2}')],
+    [xlsx, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', book],
+  ] as const) {
+    const response = await fetch(`${HOMESERVER}/_matrix/media/v3/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${reader.accessToken}`, 'Content-Type': mime },
+      body,
+    });
+    expect(response.ok).toBe(true);
+    const { content_uri: url } = (await response.json()) as { content_uri: string };
+    await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+      msgtype: 'm.file',
+      body: name,
+      url,
+      info: { mimetype: mime, size: body.length },
+    });
+  }
+  await seedSettings(page, { mediaAutoLoad: false, pageZoom: 150 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+
+  const panel = page.getByTestId('resizable-attachments-panel');
+  const open = async (name: string) => {
+    await page
+      .getByRole('button', { name: `Open ${name}`, exact: true, includeHidden: true })
+      .click();
+    const dialog = page.getByRole('dialog', { name, exact: true });
+    await expect(dialog).toBeVisible();
+    return dialog;
+  };
+  const dock = (viewer: Locator) =>
+    viewer.getByRole('button', { name: 'Open in side panel', exact: true }).click();
+  const close = (viewer: Locator) =>
+    viewer.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const csvDialog = await open(csv);
+  const modalTable = csvDialog.getByRole('table', { name: csv });
+  await expect(modalTable.getByRole('cell', { name: 'reading-1', exact: true })).toBeVisible();
+  const filter = csvDialog.getByRole('searchbox', { name: 'Filter rows…' });
+  await filter.fill('reading-1200');
+  await expect(modalTable).toHaveAttribute('aria-rowcount', '2');
+  await expect(modalTable.getByRole('cell', { name: 'reading-1200', exact: true })).toBeVisible();
+  await filter.press('Escape');
+  await expect(filter).toHaveValue('');
+  await expect(modalTable).toHaveAttribute('aria-rowcount', '1201');
+  await dock(csvDialog);
+  await expect(csvDialog).toHaveCount(0);
+  await panel.getByRole('separator').press('Home');
+  await expect(panel).toHaveCSS('width', '200px');
+  await page.evaluate(() => {
+    document.documentElement.dir = 'rtl';
+  });
+  await page.emulateMedia({ forcedColors: 'active' });
+  const table = panel.getByRole('table', { name: csv });
+  const head = table.getByRole('row').first();
+  await expect(table.getByRole('row').nth(1)).toHaveCSS('height', '48px');
+  await expect.poll(() => table.getByRole('row').count()).toBeLessThan(50);
+  await expect(head).toHaveCSS('position', 'sticky');
+  expect(
+    await head.evaluate((el) => {
+      const canvas = document.createElement('div');
+      canvas.style.backgroundColor = 'Canvas';
+      document.body.append(canvas);
+      const match =
+        getComputedStyle(el).backgroundColor === getComputedStyle(canvas).backgroundColor;
+      canvas.remove();
+      return match;
+    })
+  ).toBe(true);
+  const viewport = table.locator('..');
+  await expect.poll(() => viewport.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  const before = await head.evaluate((el) => el.getBoundingClientRect().top);
+  await viewport.evaluate((el) => el.scrollTo({ top: 4800, left: -100 }));
+  await expect.poll(() => viewport.evaluate((el) => el.scrollLeft)).toBeLessThan(0);
+  await expect(table.getByText('reading-1', { exact: true })).toHaveCount(0);
+  expect(await head.evaluate((el) => el.getBoundingClientRect().top)).toBeCloseTo(before, 0);
+
+  await page.emulateMedia({ forcedColors: 'none' });
+  await page.evaluate(() => {
+    document.documentElement.dir = 'ltr';
+  });
+  await panel.getByRole('button', { name: `Close ${csv}`, exact: true }).click();
+  const jsonDialog = await open(json);
+  await expect(jsonDialog.getByRole('button', { name: 'Copy condition' })).toBeAttached();
+  await close(jsonDialog);
+  const ndjson = await open(jsonl);
+  await expect(ndjson.getByText('Invalid lines skipped: 1')).toBeVisible();
+  await expect(ndjson.getByRole('table', { name: jsonl })).toHaveAttribute('aria-rowcount', '3');
+  await close(ndjson);
+
+  const workbook = await open(xlsx);
+  await expect(workbook.getByRole('cell', { name: 'Revenue' })).toBeVisible();
+  await workbook.getByRole('tab', { name: 'Quarter 1' }).press('ArrowRight');
+  await expect(workbook.getByRole('tab', { name: 'Quarter <U+202E>2' })).toBeFocused();
+  await expect(workbook.getByRole('cell', { name: 'Expenses' })).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    workbook.getByRole('button', { name: 'Download', exact: true }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe(xlsx);
+  expect(await readFile(await download.path())).toEqual(book);
+  await dock(workbook);
+  await expect(panel.getByRole('cell', { name: 'Revenue' })).toBeVisible();
+  await expect(panel.getByRole('tab', { name: 'Raw', exact: true })).toHaveCount(0);
 });
