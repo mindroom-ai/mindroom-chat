@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { joinRoom, sendRoomMessage } from '../helpers/matrix';
+import { joinRoom, postReadReceipt, sendRoomMessage } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -57,6 +57,7 @@ const seed = async (key: string) => {
     // eslint-disable-next-line no-await-in-loop
     replyIds.push(await reply(stepBody(index)));
   }
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, replyIds.at(-1)!, rootId);
   const edit = (eventId: string, body: string) =>
     sendRoomMessage(HOMESERVER, colleague.accessToken, roomId, {
       msgtype: 'm.text',
