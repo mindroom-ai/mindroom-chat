@@ -321,6 +321,7 @@ for (const [label, layout, narrow = false] of [
   test(`mixed sent files align until a drawer opens in ${label}`, async ({ page }) => {
     test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
     test.setTimeout(120_000);
+    const bubble = layout === 2;
     const sender = await registerDisposableUser(`file_width_${randomUUID()}`, PASSWORD);
     const roomId = await createRoom(HOMESERVER, sender.accessToken, { name: 'Mixed attachments' });
     const csv = { name: 'telemetry.csv', mimeType: 'text/csv', source: 'id\n1\n' };
@@ -351,7 +352,8 @@ for (const [label, layout, narrow = false] of [
     await sendFile(sender, roomId, { ...xlsx, name: 'archive.xlsx' }, part(1));
     await sendFile(sender, roomId, jsonl, part(2));
 
-    if (narrow) {
+    // Exercise the Classic and Compact rows in history, away from live-end scroll anchoring.
+    if (!bubble) {
       for (let index = 0; index < 24; index += 1) {
         await sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
           msgtype: 'm.text',
@@ -367,7 +369,11 @@ for (const [label, layout, narrow = false] of [
     });
     await loginWithPassword(page, { homeserver: HOMESERVER, ...sender });
     await seedRoomOverviewState({ page, roomId, userId: sender.userId, viewMode: 'classic' });
-    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    if (!bubble) {
+      await page.setViewportSize(
+        narrow ? { width: 390, height: 844 } : { ...VIEWPORT, width: 1536 }
+      );
+    }
     await page.goto(`/home/${encodeURIComponent(roomId)}/`);
 
     const target = row(page, telemetry.eventId);
@@ -404,10 +410,11 @@ for (const [label, layout, narrow = false] of [
       ).toEqual(Array<number>(6).fill(0));
     }
 
-    if (narrow) {
+    if (!bubble) {
+      const headerOverlap = narrow ? 16 : 0;
       await expect
         .poll(() =>
-          target.evaluate((el) => {
+          target.evaluate((el, overlap) => {
             let scroll = el.parentElement;
             while (scroll && !/auto|scroll/.test(getComputedStyle(scroll).overflowY))
               scroll = scroll.parentElement;
@@ -416,13 +423,13 @@ for (const [label, layout, narrow = false] of [
               scroll.getBoundingClientRect().top +
               parseFloat(getComputedStyle(scroll).scrollPaddingTop);
             scroll.scrollBy({
-              top: el.getBoundingClientRect().top - headerBottom + 16,
+              top: el.getBoundingClientRect().top - headerBottom + overlap,
               behavior: 'instant',
             });
             return Math.round(headerBottom - el.getBoundingClientRect().top);
-          })
+          }, headerOverlap)
         )
-        .toBe(16);
+        .toBe(headerOverlap);
     }
     await preview.hover();
     const toolbar = target.locator('[data-message-toolbar]');
@@ -450,14 +457,14 @@ for (const [label, layout, narrow = false] of [
               rect.right <= innerWidth &&
               document.documentElement.scrollWidth === innerWidth
             );
-          }, layout === 2)
+          }, bubble)
         )
         .toBe(true);
 
     // Hold the real media response so the short Bubble drawer must also fill its width while busy.
     let intercepted = false;
     let release: (() => void) | undefined;
-    if (layout === 2) {
+    if (bubble) {
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
@@ -474,7 +481,7 @@ for (const [label, layout, narrow = false] of [
     }
     try {
       await page.mouse.click(x, y);
-      if (layout === 2) {
+      if (bubble) {
         await expect
           .poll(() => intercepted, { message: 'fresh Bubble media was requested' })
           .toBe(true);
