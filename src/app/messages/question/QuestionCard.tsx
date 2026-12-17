@@ -33,6 +33,7 @@ type QuestionCardProps = {
   askedAt?: number;
   /** The original or exact replacement that supplied the content on screen. */
   contentRevision?: MatrixEvent;
+  snapshotTargetId?: string;
   /** Shown in another thread's view (a fork's prefix): it answers nothing there. */
   readOnly?: boolean;
   recommendationShortcut?: boolean;
@@ -189,6 +190,7 @@ export function QuestionCard({
   threadId,
   askedAt = mEvent.replacingEvent()?.getTs() ?? mEvent.getTs(),
   contentRevision,
+  snapshotTargetId,
   readOnly = false,
   recommendationShortcut = false,
   passive = false,
@@ -206,10 +208,11 @@ export function QuestionCard({
       ? undefined
       : contentRevision
     : getEditedEvent(eventId ?? '', mEvent, room?.getThread(answerThreadId ?? '')?.timelineSet);
-  const answer = readRoomQuestionAnswer(room ?? undefined, eventId ?? '', question, viewerId, {
-    event: mEvent,
-    edit,
-  });
+  const shown = { event: mEvent, edit };
+  const answer =
+    snapshotTargetId !== undefined && snapshotTargetId !== eventId
+      ? undefined
+      : readRoomQuestionAnswer(room ?? undefined, eventId ?? '', question, viewerId, shown);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [peek, setPeek] = useState(false);

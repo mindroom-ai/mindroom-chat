@@ -97,6 +97,8 @@ describe('SearchResultBody', () => {
     container.remove();
   });
 
+  const questionCard = () => container.querySelector<HTMLElement>('[data-question-card]');
+
   it.each(['io.mindroom.interactive_answer', 'm.reaction'])(
     'standalone search edit resolves a %s on the original',
     async (type) => {
@@ -157,15 +159,20 @@ describe('SearchResultBody', () => {
         { addToState: false }
       );
       renderHit(revision, [], actualRoom, client);
-      expect(
-        container.querySelector<HTMLElement>('[data-question-card]')?.dataset.questionCard
-      ).toBe('answered');
+      expect(questionCard()?.dataset.questionCard).toBe('answered');
+      const chosen = questionCard()?.querySelector<HTMLButtonElement>('[aria-expanded="false"]');
+      expect(chosen?.disabled).toBe(false);
+      const send = vi.spyOn(client, 'sendEvent');
+      act(() => chosen?.click());
+      expect(chosen?.getAttribute('aria-expanded')).toBe('true');
+      expect(questionCard()?.textContent).toContain('No');
+      expect(send).not.toHaveBeenCalled();
     }
   );
 
-  it.each([false, true])(
-    'matches answers to the revision shown by the hit (bundled: %s)',
-    async (bundled) => {
+  it.each(['original', 'bundled', 'standalone', 'detached'])(
+    'keeps the %s question hit bound to its displayed revision without sending',
+    async (kind) => {
       const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
       const actualRoom = new Room(ROOM_ID, client, VIEWER);
       client.store.storeRoom(actualRoom);
@@ -175,7 +182,7 @@ describe('SearchResultBody', () => {
         msgtype: MsgType.Text,
         'io.mindroom.interactive': {
           question_text: 'Which color?',
-          options: { '🎨': color, '2': color },
+          options: { '🟢': 'Green', '1': 'Green', '🎨': color, '2': color },
         },
       });
       const original: IEventWithRoomId = {
@@ -185,7 +192,7 @@ describe('SearchResultBody', () => {
         sender: AGENT,
         origin_server_ts: 1,
         unsigned: {},
-        content: prompt(bundled ? 'Red' : 'Blue'),
+        content: prompt(kind === 'original' ? 'Blue' : 'Red'),
       };
       const edit = (id: string, ts: number, color: string): IEventWithRoomId => ({
         ...original,
@@ -200,42 +207,75 @@ describe('SearchResultBody', () => {
       });
       const blueEdit = edit('$blue', 2, 'Blue');
       const later = new MatrixEvent(edit('$yellow', 3, 'Yellow'));
-      const receipt = (revision: string) =>
+      const receipt = (revision: string, target = original.event_id) =>
         new MatrixEvent({
           ...original,
-          event_id: `$answer-${revision}`,
+          event_id: `$answer-${target}-${revision}`,
           type: 'io.mindroom.interactive_answer',
           origin_server_ts: 4,
           content: {
             version: 1,
-            'm.relates_to': { rel_type: RelationType.Reference, event_id: original.event_id },
+            'm.relates_to': { rel_type: RelationType.Reference, event_id: target },
             revision_event_id: revision,
             selection_key: '2',
             answerer_user_id: VIEWER,
             'io.mindroom.suppress_push': true,
           },
         });
-      await actualRoom.addLiveEvents([new MatrixEvent(original), later, receipt('$yellow')], {
-        addToState: false,
-      });
-      client.emit(ClientEvent.Event, later);
+      const detached = kind === 'detached';
+      if (detached) {
+        const known = receipt('$blue');
+        await actualRoom.addLiveEvents([known], { addToState: false, fromCache: true });
+        expect(actualRoom.findEventById('$colors')).toBeUndefined();
+        expect(actualRoom.relations.getAllChildEventsForEvent('$colors')).toContain(known);
+      } else {
+        await actualRoom.addLiveEvents(
+          [
+            new MatrixEvent(original),
+            later,
+            ...(kind === 'standalone' ? [] : [receipt('$yellow')]),
+          ],
+          { addToState: false }
+        );
+        client.emit(ClientEvent.Event, later);
+      }
+      const send = vi.spyOn(client, 'sendEvent').mockResolvedValue({ event_id: '$stale-click' });
       renderHit(
-        bundled
-          ? { ...original, unsigned: { 'm.relations': { 'm.replace': blueEdit } } }
-          : original,
+        kind === 'original'
+          ? original
+          : kind === 'bundled'
+            ? { ...original, unsigned: { 'm.relations': { 'm.replace': blueEdit } } }
+            : blueEdit,
         [],
         actualRoom,
         client
       );
-      const card = () => container.querySelector<HTMLElement>('[data-question-card]');
-      expect(card()?.textContent).toContain('Blue');
-      expect(card()?.dataset.questionCard).toBe('waiting');
+      const choices = Array.from(questionCard()?.querySelectorAll('button') ?? []);
+      expect(choices).toHaveLength(2);
+      const choice = choices.find((button) => button.textContent?.includes('Blue'));
+      expect(choice).toBeDefined();
+      await act(async () => choice?.click());
+      expect(send).not.toHaveBeenCalled();
+      expect(choices.every((button) => button.disabled)).toBe(true);
+      expect(questionCard()?.textContent).not.toMatch(/Waiting for you|You chose/);
+      if (detached) {
+        // The replacement ID is not another logical question, even with a reference to it.
+        await actualRoom.addLiveEvents([receipt('$blue', '$blue')], {
+          addToState: false,
+          fromCache: true,
+        });
+        renderHit(blueEdit, [], actualRoom, client);
+        expect(questionCard()?.textContent).not.toContain('You chose');
+        return;
+      }
 
       await act(async () =>
-        actualRoom.addLiveEvents([receipt(bundled ? '$blue' : '$colors')], { addToState: false })
+        actualRoom.addLiveEvents([receipt(kind === 'original' ? '$colors' : '$blue')], {
+          addToState: false,
+        })
       );
-      expect(card()?.dataset.questionCard).toBe('answered');
-      expect(card()?.textContent).toContain('BlueYou chose');
+      expect(questionCard()?.dataset.questionCard).toBe('answered');
+      expect(questionCard()?.textContent).toContain('BlueYou chose');
     }
   );
 

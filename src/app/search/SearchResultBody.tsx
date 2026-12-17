@@ -199,10 +199,12 @@ export function SearchResultBody({
     );
   } else {
     const sender = event.sender;
+    // Search shows a question snapshot; Open takes the user to the live revision to answer.
     body = (
       <RenderMessageContent
         mEvent={sameSender ? original : matrixEvent}
         contentRevision={revision}
+        questionSnapshotId={target.mainEventId}
         eventId={target.mainEventId}
         roomId={room.roomId}
         eventType={event.type}

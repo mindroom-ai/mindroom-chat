@@ -146,6 +146,7 @@ export type RenderAgentMessageContentOptions = {
   edited?: boolean;
   contentRevisionTs?: number;
   contentRevision?: MatrixEvent;
+  questionSnapshotId?: string;
   content: Record<string, unknown>;
   pluginFormattedBody?: string;
   pendingSend?: boolean;
@@ -348,7 +349,8 @@ function AgentReplyBody({
               threadId={options.threadId}
               askedAt={options.contentRevisionTs}
               contentRevision={options.contentRevision}
-              readOnly={options.readOnly}
+              readOnly={options.readOnly || options.questionSnapshotId !== undefined}
+              snapshotTargetId={options.questionSnapshotId}
               recommendationShortcut={options.recommendationShortcut}
               passive={options.passive}
               showText={showText}
@@ -363,6 +365,7 @@ function AgentReplyBody({
       options.contentRevisionTs,
       options.contentRevision,
       options.readOnly,
+      options.questionSnapshotId,
       options.recommendationShortcut,
       options.passive,
     ]

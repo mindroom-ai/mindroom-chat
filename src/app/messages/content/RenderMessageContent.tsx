@@ -99,6 +99,7 @@ type RenderMessageContentProps = BodyOptions & {
   edited?: boolean;
   contentRevisionTs?: number;
   contentRevision?: MatrixEvent;
+  questionSnapshotId?: string;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */
@@ -159,6 +160,7 @@ function CoreMessageContent({
   edited,
   contentRevisionTs,
   contentRevision,
+  questionSnapshotId,
   content,
   mediaAutoLoad,
   autoPreview,
@@ -272,6 +274,7 @@ function CoreMessageContent({
     edited: showEdited,
     contentRevisionTs,
     contentRevision,
+    questionSnapshotId,
     content,
     pluginFormattedBody,
     pendingSend,
