@@ -1,11 +1,13 @@
-import { MatrixEvent, RelationType } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
   questionOptionReactionKeys,
+  readRoomQuestionAnswer,
   readInteractiveQuestion,
   readInteractiveSourceEventId,
   readQuestionAnswer,
 } from './interactiveQuestion';
+import { getEditedEvent } from '../room';
 
 const AGENT = '@mindroom_code:x';
 const ME = '@alice:x';
@@ -99,5 +101,72 @@ describe('questionOptionReactionKeys', () => {
     expect([...questionOptionReactionKeys(message(AGENT), ME)]).toEqual(['🔴', '🟢']);
     expect(questionOptionReactionKeys(message('@bob:x'), ME).size).toBe(0);
     expect(questionOptionReactionKeys(undefined, ME).size).toBe(0);
+  });
+});
+
+describe('committed question answers', () => {
+  const ROOM_ID = '!q:x';
+  const recorded = (id: string, revision: string, sender = AGENT, selection: unknown = '2') =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: ROOM_ID,
+      sender,
+      type: 'io.mindroom.interactive_answer',
+      content: {
+        version: 1,
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+        revision_event_id: revision,
+        selection_key: selection,
+        answerer_user_id: '@plugin-user:x',
+        'io.mindroom.suppress_push': true,
+      },
+    });
+
+  it('accepts only an exact revision and numbered key from the owning agent, and returns to a reaction if redacted', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const room = new Room(ROOM_ID, mx, ME);
+    const timeline = room.getUnfilteredTimelineSet();
+    const event = new MatrixEvent({
+      event_id: '$q',
+      room_id: ROOM_ID,
+      sender: AGENT,
+      type: 'm.room.message',
+      content,
+      unsigned: {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$edit',
+            room_id: ROOM_ID,
+            type: 'm.room.message',
+            sender: AGENT,
+            origin_server_ts: 2,
+            content: {
+              'm.new_content': content,
+              'm.relates_to': { rel_type: RelationType.Replace, event_id: '$q' },
+            },
+          },
+        },
+      },
+    });
+    const edit = getEditedEvent('$q', event, timeline);
+    expect(edit?.getId()).toBe('$edit');
+    const read = () =>
+      readRoomQuestionAnswer(room, '$q', readInteractiveQuestion(content)!, ME, { event, edit });
+    const winner = recorded('$valid', '$edit');
+    await room.addLiveEvents(
+      [
+        event,
+        reaction(ME, '🔴', 3),
+        recorded('$stale', '$q'),
+        recorded('$other', '$edit', '@mindroom_other:x'),
+        recorded('$not-a-string', '$edit', AGENT, 2),
+      ],
+      { addToState: false }
+    );
+    expect(read()).toEqual({ key: '🔴', senderId: ME });
+    await room.addLiveEvents([winner], { addToState: false });
+    expect(read()).toEqual({ key: '🟢', senderId: '@plugin-user:x' });
+    winner.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', redacts: '$valid' }), room);
+    expect(read()).toEqual({ key: '🔴', senderId: ME });
   });
 });

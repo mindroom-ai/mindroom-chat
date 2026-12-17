@@ -113,6 +113,22 @@ const question = (id: string, ts: number) =>
     },
   });
 
+const committedAnswer = new MatrixEvent({
+  event_id: '$winner',
+  room_id: ROOM_ID,
+  sender: AGENT,
+  type: 'io.mindroom.interactive_answer',
+  origin_server_ts: 2500,
+  content: {
+    version: 1,
+    'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+    revision_event_id: '$q',
+    selection_key: '2',
+    answerer_user_id: BOB,
+    'io.mindroom.suppress_push': true,
+  },
+}).event;
+
 const triggerHealth = (ts: number, sender = AGENT, status = 'failed') =>
   event({
     id: '$health',
@@ -619,21 +635,7 @@ describe('readThreadSignals', () => {
     const { mx, room } = await setup(ME, [question('$q', 2000)]);
     const before = readThreadSignals(room, ROOT, ME, NOW);
     expect(before.pendingQuestion?.eventId).toBe('$q');
-    const receipt = new MatrixEvent({
-      event_id: '$winner',
-      room_id: ROOM_ID,
-      sender: AGENT,
-      type: 'io.mindroom.interactive_answer',
-      origin_server_ts: 2500,
-      content: {
-        version: 1,
-        'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
-        revision_event_id: '$q',
-        selection_key: '2',
-        answerer_user_id: BOB,
-        'io.mindroom.suppress_push': true,
-      },
-    });
+    const receipt = new MatrixEvent({ ...committedAnswer });
     onTestFinished(aggregateSyncedQuestionAnswers(mx));
     await room.addLiveEvents([receipt], { addToState: false });
     mx.emit(ClientEvent.Event, receipt);
@@ -642,6 +644,66 @@ describe('readThreadSignals', () => {
     expect(after.hasUnansweredQuestion).toBeFalsy();
     expect(after.newCount).toBe(before.newCount);
     expect(after.lastReply).toEqual(before.lastReply);
+  });
+
+  it('recovers a committed answer from a cold recursive thread page', async () => {
+    const prompt = question('$q', 2000);
+    const root = event({ id: ROOT, ts: 1000, sender: ME });
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': { count: 1, latest_event: prompt.event, current_user_participated: true },
+      },
+    });
+    const { mx, room, thread } = await setup(root, []);
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
+      chunk: [committedAnswer, prompt.event],
+    });
+    await thread.initialize();
+    expect(fetch).toHaveBeenCalledWith(
+      ROOM_ID,
+      ROOT,
+      null,
+      null,
+      expect.objectContaining({ recurse: true })
+    );
+    const signals = readThreadSignals(room, ROOT, ME, NOW);
+    expect(signals.lastReply?.eventId).toBe('$q');
+    expect(signals.pendingQuestion).toBeUndefined();
+    expect(thread.length).toBe(1);
+  });
+
+  it('waits for the key of an encrypted winner buffered on an unopened thread', async () => {
+    const { mx, room } = await setup(ME, [question('$q', 2000)]);
+    onTestFinished(aggregateSyncedQuestionAnswers(mx));
+    const entry = buildRoomThreadSignalsEntry(room, ROOT, ME)!;
+    const reader = getThreadSignalsReader(mx);
+    const read = () => reader.read(room, entry, ME, NOW);
+    const receipt = mx.getEventMapper({ decrypt: false })({
+      ...committedAnswer,
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': committedAnswer.content['m.relates_to'] },
+    });
+    const decryptEvent = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
+      )
+      .mockResolvedValue({
+        clearEvent: { type: committedAnswer.type, content: committedAnswer.content },
+      });
+    const crypto = { decryptEvent } as never;
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (candidate) => {
+      if (candidate === receipt && candidate.shouldAttemptDecryption())
+        await candidate.attemptDecryption(crypto);
+    });
+    await room.addLiveEvents([receipt], { addToState: false });
+    mx.emit(ClientEvent.Event, receipt);
+    await vi.waitFor(() => expect(receipt.isDecryptionFailure()).toBe(true));
+    expect(read().pendingQuestion?.eventId).toBe('$q');
+
+    await receipt.attemptDecryption(crypto);
+    expect(read().pendingQuestion).toBeUndefined();
   });
 
   it('drops a question the user answered by reaction or by writing', async () => {
