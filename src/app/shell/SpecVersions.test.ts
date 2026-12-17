@@ -607,38 +607,49 @@ describe('SpecVersions', () => {
     }
   );
 
-  it('recovers when a cold failure and room restoration land in the same render', async () => {
-    const session = seedConnectingSession();
-    let rejectCold!: (reason: Error) => void;
-    vi.mocked(specVersions)
-      .mockImplementationOnce(
-        () =>
-          new Promise((_resolve, reject) => {
-            rejectCold = reject;
-          })
-      )
-      .mockResolvedValueOnce({ versions: ['v1.11'] });
-    const Client = () =>
-      React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
-    const render = (allowCachedContent: boolean) =>
-      React.createElement(
-        SpecVersions,
-        { baseUrl: session.baseUrl, allowCachedContent },
-        React.createElement(Client)
-      );
-    let renderer!: ReturnType<typeof create>;
-    await act(async () => {
-      renderer = create(render(false));
-    });
+  it.each(['with', 'after'] as const)(
+    'recovers when a cold probe fails %s room restoration',
+    async (order) => {
+      const session = seedConnectingSession();
+      let rejectCold!: (reason: Error) => void;
+      vi.mocked(specVersions)
+        .mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectCold = reject;
+            })
+        )
+        .mockResolvedValueOnce({ versions: ['v1.11'] });
+      const Client = () =>
+        React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
+      const render = (allowCachedContent: boolean) =>
+        React.createElement(
+          SpecVersions,
+          { baseUrl: session.baseUrl, allowCachedContent },
+          React.createElement(Client)
+        );
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(render(false));
+      });
 
-    await act(async () => {
-      rejectCold(new Error('offline'));
-      renderer.update(render(true));
-    });
-    expect(specVersions).toHaveBeenCalledTimes(2);
-    expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
-    act(() => renderer.unmount());
-  });
+      if (order === 'after') {
+        await act(async () => {
+          renderer.update(render(true));
+        });
+        expect(renderer.root.findByType('main').props['data-versions']).toBe('');
+        expect(specVersions).toHaveBeenCalledTimes(1);
+      }
+
+      await act(async () => {
+        rejectCold(new Error('offline'));
+        if (order === 'with') renderer.update(render(true));
+      });
+      expect(specVersions).toHaveBeenCalledTimes(2);
+      expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
+      act(() => renderer.unmount());
+    }
+  );
 
   it('discards an earlier probe that resolves after the active account changes', async () => {
     const first = seedConnectingSession();
