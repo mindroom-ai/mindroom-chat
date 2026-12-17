@@ -369,8 +369,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     // Sample the visit at trace time: layout may have chosen Latest in this commit.
     return (...sample) => {
       const destination = opening.destination();
-      if (destination === 'latest' || destination === 'pending')
-        trace(...sample);
+      if (destination === 'latest' || destination === 'pending') trace(...sample);
     };
   });
   const renderPort = useMemo<ThreadRenderPort>(
@@ -923,11 +922,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadTailLoaded,
   });
   const { open, history } = session.snapshot;
-  const openingHistory = useMemo(() => {
-    if (!viewerId || !threadEvents.length || !needsOpeningEvidence) return undefined;
+  const serverSyncApplied = useServerSyncApplied(mx);
+  const connectedTail = threadTailLoaded && !threadState.canPaginateThreadFront;
+  const decideOpening = useLatestRef((deadline = false) => {
+    const proof = opening.protection();
+    if (!needsThreadHistory(proof) || !viewerId || !threadEvents.length) return false;
+    if (!deadline && !serverSyncApplied) return false;
     // A missing forward cursor before bootstrap does not prove the tail is loaded.
     const tailComplete = threadTailLoaded && !open.firstPaintHeld;
-    return {
+    const preview = typeof proof === 'object' ? proof.preview : undefined;
+    if (!tailComplete && (proof === 'gap' || preview)) return false;
+    const evidence = readThreadOpeningEvidence({
       room,
       thread,
       threadId,
@@ -935,33 +940,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       events: ownThreadEvents,
       backwardBoundaryConfirmed: history.backwardBoundaryConfirmed,
       tailComplete,
-      connectedTail:
-        thread && threadTailLoaded && !threadState.canPaginateThreadFront
-          ? getThreadTimelineEvents(thread)
-          : [],
-    };
-  }, [
-    history.backwardBoundaryConfirmed,
-    needsOpeningEvidence,
-    open.firstPaintHeld,
-    ownThreadEvents,
-    room,
-    threadEvents.length,
-    threadId,
-    thread,
-    threadState.canPaginateThreadFront,
-    threadTailLoaded,
-    viewerId,
-  ]);
-  const serverSyncApplied = useServerSyncApplied(mx);
-  const decideOpening = (deadline = false) => {
-    if (!openingHistory || (!deadline && !serverSyncApplied)) return false;
-    const proof = opening.protection();
-    if (typeof proof !== 'object' || (proof.preview && !openingHistory.tailComplete)) return false;
+      connectedTail: thread && connectedTail ? getThreadTimelineEvents(thread) : [],
+      previewTailTs: preview?.tailTs,
+      checkPreviewWindow: !!preview || !serverSyncApplied,
+    });
+    if (proof === 'gap') {
+      // A prepend can leave the reader at an inherited edge. Retire only the warning.
+      if (!evidence.incomplete && opening.confirmCoverage()) forceLayoutRender();
+      return false;
+    }
     const choice = resolveThreadOpening({
-      ...openingHistory,
-      previewTail: proof.preview?.tailTs,
-      checkPreviewWindow: !!proof.preview || (deadline && !serverSyncApplied),
+      evidence,
       requireReceiptInTail: !deadline && !open.settled,
       visibleRow: (id, event) => {
         const anchor = attachmentSends.anchorByTail.get(id);
@@ -973,18 +962,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           : undefined;
       },
     });
-    const preview =
-      deadline &&
-      (!serverSyncApplied ||
-        (choice === 'gap' && readThreadOpeningEvidence(openingHistory).tailAlreadyRead))
-        ? ownThreadEvents.at(-1)?.getTs()
-        : undefined;
-    if (!choice || !opening.resolve(choice, preview)) return false;
+    if (!choice) return false;
+    const provisional =
+      !serverSyncApplied || (deadline && choice === 'gap' && evidence.tailAlreadyRead);
+    if (!opening.resolve(choice, provisional ? ownThreadEvents.at(-1)?.getTs() : undefined))
+      return false;
     forceLayoutRender();
     return true;
-  };
+  });
   useLayoutEffect(() => {
-    decideOpening();
+    if (typeof readProtection === 'object') decideOpening.current();
   });
   const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
   const isHiddenBeforeTurnFolds = useCallback(
@@ -1239,9 +1226,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     opensAtLatest,
     threadOpeningVisit: visit,
     threadOpeningIndex:
-      unreadIndex !== undefined && placingUnread
-        ? unreadIndex + threadLeadingOffset
-        : undefined,
+      unreadIndex !== undefined && placingUnread ? unreadIndex + threadLeadingOffset : undefined,
     editingRowKey: attachmentEditId
       ? (attachmentSends.anchorByTail.get(attachmentEditId) ?? attachmentEditId)
       : feature.editingEventId,
@@ -1371,8 +1356,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         if (unreadOpening) forceLayoutRender();
       },
       onReaderReachedEdge: () => {
-        if (readerScrolledRef.current.value && opening.reachedEdge())
-          forceLayoutRender();
+        if (readerScrolledRef.current.value && opening.reachedEdge()) forceLayoutRender();
       },
       unread: unreadOpening && {
         divider: unreadMarkerRef,
@@ -1410,7 +1394,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           // A choice made in this commit still needs its own render to place the viewport.
           if (
             openingDestination === 'pending' &&
-            (opening.destination() !== 'pending' || decideOpening(true))
+            (opening.destination() !== 'pending' || decideOpening.current(true))
           )
             return true;
           if (placement === 'latest' || placement === 'pending') bottomFollow.disarm();
@@ -1429,26 +1413,24 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     trace: openingTrace,
   });
   useLayoutEffect(() => {
-    if (hideOpeningThreadRows) return;
-    if (placement === 'gap' && readProtection === 'gap') bottomFollow.finishPlacement(visit);
-    if (!serverSyncApplied || !incompleteOpening || !openingHistory?.tailComplete) return;
-    // Retire the warning without selecting a new anchor. Coverage is not evidence that
-    // the reader reached the end of the now-connected history.
-    if (
-      !readThreadOpeningEvidence(openingHistory).incomplete &&
-      opening.confirmCoverage()
-    )
-      forceLayoutRender();
+    if (hideOpeningThreadRows || readProtection !== 'gap') return;
+    if (placement === 'gap') bottomFollow.finishPlacement(visit);
+    decideOpening.current();
   }, [
     bottomFollow,
+    decideOpening,
     hideOpeningThreadRows,
-    incompleteOpening,
+    history.backwardBoundaryConfirmed,
     layoutRevision,
-    opening,
-    openingHistory,
+    open.firstPaintHeld,
+    ownThreadEvents,
     placement,
     readProtection,
     serverSyncApplied,
+    thread,
+    threadTailLoaded,
+    connectedTail,
+    viewerId,
     visit,
   ]);
   const showsReadableRows = edgeReadAllowed && !hideOpeningThreadRows;
@@ -1457,15 +1439,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const scroller = scrollRef.current;
     return showsReadableRows && !(checksPreview && scroller && hasOpeningPreview(scroller));
   }, [checksPreview, hasOpeningPreview, scrollRef, showsReadableRows]);
+  const protectedLiveView =
+    !edgeReadAllowed && !hideOpeningThreadRows && connectedTail && !restoring;
   useLayoutEffect(() => {
-    if (edgeReadAllowed || hideOpeningThreadRows || !timelineAtLiveEnd || restoring) return;
+    if (!protectedLiveView) return;
     return onThreadMarkedRead((readRoom, rootId) => {
       const area = scrollRef.current;
       if (readRoom !== room || rootId !== threadId || !area || !isAtLatestEdge(area)) return;
       opening.markedReadAtEdge();
       forceLayoutRender();
     });
-  }, [edgeReadAllowed, hideOpeningThreadRows, opening, restoring, room, scrollRef, threadId, timelineAtLiveEnd]);
+  }, [opening, protectedLiveView, room, scrollRef, threadId]);
   useThreadReadingPlace(
     threadReadingMemory,
     scrollElement,

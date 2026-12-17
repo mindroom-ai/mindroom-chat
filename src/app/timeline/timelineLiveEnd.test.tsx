@@ -1439,7 +1439,9 @@ describe('thread opening placement', () => {
         ...(saved && { previewWindow: '$unread' }),
       };
       opening.resolve(choice, saved ? 100 : undefined);
-      const initialProtection = saved ? { arrived: false, preview: { tailTs: 100, choice } } : 'unreached';
+      const initialProtection = saved
+        ? { arrived: false, preview: { tailTs: 100, choice } }
+        : 'unreached';
       const scroller = document.createElement('div');
       const list = scroller.appendChild(document.createElement('div'));
       stubScrollGeometry(scroller, sizes);

@@ -15,7 +15,7 @@ describe('thread opening visit', () => {
   it('waits for a measured unread landing rather than following a provisional bottom', () => {
     const { owner, opening } = start();
     expect(opening.placing()).toBe(true);
-    expect(opening.placement(false)).toBeUndefined();
+    expect(opening.placement()).toBe('pending');
     expect(owner.isFollowing(edge)).toBe(false);
     expect(opening.resolve(first)).toBe(true);
     expect(opening.resolve('latest')).toBe(false);
@@ -58,24 +58,30 @@ describe('thread opening visit', () => {
     expect(owner.isFollowing(edge)).toBe(true);
   });
 
-  it.each([false, true])('checks proof after takeover and pane handoff (arrived: %s)', (arrived) => {
-    const { owner, opening } = start();
-    owner.disarm();
-    if (arrived) expect(opening.reachedEdge()).toBe(true);
-    const side = createBottomFollowOwner();
-    const restore = createThreadOpeningVisit(side, 'side', 'restore', opening.protection());
-    restore.commit();
-    for (const [view, visit] of [[owner, opening], [side, restore]] as const) {
-      expect(view.isFollowing(edge)).toBe(false);
-      expect(visit.resolve(first)).toBe(true);
-      expect(visit.placing()).toBe(false);
-      expect(visit.protection()).toBe(arrived ? 'end' : 'unreached');
-      expect(view.isFollowing(edge)).toBe(arrived);
-      if (!arrived) expect(visit.reachedEdge()).toBe(true);
-      expect(view.isFollowing(edge)).toBe(true);
+  it.each([false, true])(
+    'checks proof after takeover and pane handoff (arrived: %s)',
+    (arrived) => {
+      const { owner, opening } = start();
+      owner.disarm();
+      if (arrived) expect(opening.reachedEdge()).toBe(true);
+      const side = createBottomFollowOwner();
+      const restore = createThreadOpeningVisit(side, 'side', 'restore', opening.protection());
+      restore.commit();
+      for (const [view, visit] of [
+        [owner, opening],
+        [side, restore],
+      ] as const) {
+        expect(view.isFollowing(edge)).toBe(false);
+        expect(visit.resolve(first)).toBe(true);
+        expect(visit.placing()).toBe(false);
+        expect(visit.protection()).toBe(arrived ? 'end' : 'unreached');
+        expect(view.isFollowing(edge)).toBe(arrived);
+        if (!arrived) expect(visit.reachedEdge()).toBe(true);
+        expect(view.isFollowing(edge)).toBe(true);
+      }
+      expect(restore.destination()).toBe('restore');
     }
-    expect(restore.destination()).toBe('restore');
-  });
+  );
 
   it.each([true, false])('checks the saved preview across a pane move (same: %s)', (same) => {
     const { owner, opening } = start();

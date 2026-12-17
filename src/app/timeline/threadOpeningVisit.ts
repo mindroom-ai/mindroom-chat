@@ -5,10 +5,7 @@ import type { ThreadOpeningChoice } from './threadOpeningUnread';
 // applies only to the same reply/finish window once history has been verified.
 type Preview = { tailTs: number; choice: ThreadOpeningChoice };
 export type ThreadReadProtection =
-  | { arrived: boolean; preview?: Preview }
-  | 'gap'
-  | 'unreached'
-  | 'end';
+  { arrived: boolean; preview?: Preview } | 'gap' | 'unreached' | 'end';
 export const needsThreadHistory = (proof?: ThreadReadProtection) =>
   proof === 'gap' || typeof proof === 'object';
 export const allowsThreadEdgeRead = (proof?: ThreadReadProtection): proof is 'end' | undefined =>

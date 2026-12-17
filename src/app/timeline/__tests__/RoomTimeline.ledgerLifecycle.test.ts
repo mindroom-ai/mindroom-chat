@@ -383,8 +383,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       });
       matrixClientMock.getSyncState.mockReturnValue('RECONNECTING');
       setThreadEvents(available);
-      const reading: ThreadReadingMemory | undefined =
-        startsUnread ? {} : undefined;
+      const reading: ThreadReadingMemory | undefined = startsUnread ? {} : undefined;
       const { createNodeMock, renderThread, scrollElement } = makePinHarness(
         RoomTimeline,
         room,

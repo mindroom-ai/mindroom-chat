@@ -860,6 +860,8 @@ describe('useRoomLiveRenderController, thread open', () => {
     reply.setStatus(EventStatus.NOT_SENT);
     view.echoStatusChanged(reply);
     expect(opening.incomplete()).toBe(true);
+    view.arriveOn(threadReply('$after-failure'), 'thread');
+    expect(view.pin().count).toBe(1);
   });
 
   it('adds a pending reply before the server confirms it, but not a pending edit', () => {

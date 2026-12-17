@@ -8,7 +8,7 @@ import {
 } from 'matrix-js-sdk';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
-import { resolveThreadOpening } from './threadOpeningUnread';
+import { readThreadOpeningEvidence, resolveThreadOpening } from './threadOpeningUnread';
 
 const rootId = '$root';
 const roomId = '!room:test';
@@ -94,7 +94,7 @@ const open = (
       return eventId ? { eventId, data: { ts: 999, thread_id: rootId } } : undefined;
     },
   } as unknown as Thread;
-  return resolveThreadOpening({
+  const evidence = readThreadOpeningEvidence({
     room,
     thread,
     threadId: rootId,
@@ -102,12 +102,11 @@ const open = (
     events,
     backwardBoundaryConfirmed: complete,
     tailComplete: true,
-    requireReceiptInTail,
     connectedTail,
-    visibleRow,
-    previewTail: previewTail?.getTs(),
+    previewTailTs: previewTail?.getTs(),
     checkPreviewWindow,
   });
+  return resolveThreadOpening({ evidence, requireReceiptInTail, visibleRow });
 };
 
 const unread = (eventId: string, incomplete = false) => ({ eventId, incomplete });

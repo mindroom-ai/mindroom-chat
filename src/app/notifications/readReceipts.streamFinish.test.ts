@@ -1,7 +1,12 @@
 import { MatrixEvent, ReceiptType, RelationType } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
-import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead, onThreadMarkedRead } from './readReceipts';
+import {
+  markMainTimelineAsRead,
+  markRoomAndThreadsAsRead,
+  markThreadAsRead,
+  onThreadMarkedRead,
+} from './readReceipts';
 
 // A streamed reply ends with an edit the server counts as new, so the thread receipt has to reach
 // that edit. The SDK's thread model holds the edits of its replies, marked with the thread's ID.

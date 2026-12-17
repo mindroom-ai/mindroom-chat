@@ -18,7 +18,7 @@ type OpeningHistory = {
   backwardBoundaryConfirmed: boolean;
   tailComplete: boolean;
   connectedTail: readonly MatrixEvent[];
-  previewTail?: number;
+  previewTailTs?: number;
   checkPreviewWindow?: boolean;
 };
 
@@ -31,7 +31,7 @@ export const readThreadOpeningEvidence = ({
   backwardBoundaryConfirmed,
   tailComplete,
   connectedTail,
-  previewTail,
+  previewTailTs,
   checkPreviewWindow,
 }: OpeningHistory) => {
   const replies = events.flatMap((event) => {
@@ -68,7 +68,7 @@ export const readThreadOpeningEvidence = ({
       return id !== undefined && id !== threadId && evidence.readPositions.has(id);
     });
   const realEvidence =
-    previewTail === undefined
+    previewTailTs === undefined
       ? undefined
       : exactThreadReceiptState(room, viewerId, threadId, { ...receiptTargets, realOnly: true });
   const unreadReplies = replies.filter(
@@ -76,7 +76,9 @@ export const readThreadOpeningEvidence = ({
       event.getSender() !== viewerId &&
       // A newer synthetic own receipt is not proof of reads beyond the saved window.
       isAfterThreadReceipt(
-        previewTail !== undefined && (finish ?? event).getTs() > previewTail ? realEvidence : evidence,
+        previewTailTs !== undefined && (finish ?? event).getTs() > previewTailTs
+          ? realEvidence
+          : evidence,
         event,
         finish
       )
@@ -87,8 +89,14 @@ export const readThreadOpeningEvidence = ({
   const tail = replies.at(-1);
   const tailAlreadyRead =
     !!tail && !unreadReplies.length && !isAfterThreadReceipt(evidence, tail.event, tail.finish);
+  const root = events.find((event) => event.getId() === threadId);
   return {
+    unreadRoot:
+      root && !isRowlessTimelineEvent(root) && isMainTimelineMessageUnread(room, root, viewerId)
+        ? { id: threadId, event: root }
+        : undefined,
     unreadReplies,
+    previewTailTs,
     previewWindow:
       checkPreviewWindow && JSON.stringify(replies.map(({ id, finish }) => [id, finish?.getId()])),
     tailAlreadyRead: tailAlreadyRead && !unresolved,
@@ -108,14 +116,13 @@ export const readThreadOpeningEvidence = ({
 export const resolveThreadOpening = ({
   visibleRow,
   requireReceiptInTail = false,
-  ...history
-}: OpeningHistory & {
+  evidence,
+}: {
   visibleRow: (id: string, event: MatrixEvent) => string | undefined;
   requireReceiptInTail?: boolean;
+  evidence: ReturnType<typeof readThreadOpeningEvidence>;
 }): ThreadOpeningChoice | undefined => {
-  const { room, threadId, viewerId, events } = history;
-  const { unreadReplies, incomplete, unresolved, receiptInTail, previewWindow } =
-    readThreadOpeningEvidence(history);
+  const { unreadRoot, unreadReplies, incomplete, unresolved, receiptInTail, previewWindow } = evidence;
   // While older history is still loading, only a verified position in the live window
   // can establish the opening before the session settles.
   if (requireReceiptInTail && (!receiptInTail || unresolved)) return undefined;
@@ -125,14 +132,13 @@ export const resolveThreadOpening = ({
     // Keep the exact reply/finish window, not just the tail, for provisional unread placement.
     ...(!incomplete && previewWindow && { previewWindow }),
   });
-  const root = events.find((event) => event.getId() === threadId);
-  if (root && !isRowlessTimelineEvent(root) && isMainTimelineMessageUnread(room, root, viewerId)) {
-    const eventId = visibleRow(threadId, root);
+  if (unreadRoot) {
+    const eventId = visibleRow(unreadRoot.id, unreadRoot.event);
     if (eventId) return unread(eventId);
   }
   if (!unresolved) {
     for (const { id, event } of unreadReplies) {
-      const eventId = history.previewTail !== undefined ? id : visibleRow(id, event);
+      const eventId = evidence.previewTailTs !== undefined ? id : visibleRow(id, event);
       if (eventId) return unread(eventId);
     }
   }

@@ -103,8 +103,8 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     readRevision: () => revision,
     isFollowing: (scroll: Geometry | null | undefined, latestAtTop = false) =>
       canAutoWrite() &&
-      (intent !== undefined ||
-        (canFollowEdge() && !!scroll && isAtLatestEdge(scroll, latestAtTop))),
+      canFollowEdge() &&
+      (intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop))),
     onSettledAtEnd: () => {
       // Landing one live frame does not settle a send: its durable reply can grow again.
       if (intent !== 'own-send') intent = undefined;
