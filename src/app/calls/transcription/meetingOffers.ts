@@ -75,7 +75,8 @@ export function createMeetingOffers(
     | undefined;
   // A stale personal choice may never be represented as shared on this account.
   const privateIds = new Set<string>();
-  let dirty = false;
+  // Keep a native rearm pending if another verification is already in flight.
+  let dirty: 'verify' | 'rearm' | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   const localRoomId = () => (localPref.enabled ? localPref.roomId : null);
@@ -104,7 +105,8 @@ export function createMeetingOffers(
     const missingLocal = localRoomId() !== null && !localChoice();
     if (!supported || (watcherEnabled && !missingLocal)) cancelRetry();
     else if (anyEnabled() && !occupied()) {
-      if (!get().pending && !retry && (!installed?.config.enabled || missingLocal)) dirty = true;
+      if (!get().pending && !retry && (!installed?.config.enabled || missingLocal))
+        dirty ??= 'verify';
       scheduleRetry();
     }
     if (supported && dirty && !occupied()) void refresh();
@@ -178,14 +180,19 @@ export function createMeetingOffers(
   };
   const configure = async (
     rooms: readonly VerifiedChoice[],
-    enabled: boolean,
-    preferred: string | null
+    automatic: boolean,
+    preferred: string | null,
+    rearm = false
   ) => {
     const usable = ({ destination: { id, personal }, dispatch }: VerifiedChoice) =>
       eligible(id) && dispatch.authorize() && (personal || !privateIds.has(id));
     const verified = rooms.filter(usable);
     if (signal.aborted || occupied()) return false;
-    if (!verified.length) {
+    // Electron shuts down on an empty list. Keep observing while the opted-in local room
+    // is unavailable, but keep the previous wire destinations out of renderer admission.
+    const retained =
+      automatic && !verified.length && localRoomId() ? installed?.config.destinations : undefined;
+    if (!verified.length && !retained) {
       if (installed) {
         const snapshot = await reset();
         if (!installed) status(snapshot);
@@ -193,34 +200,47 @@ export function createMeetingOffers(
       return false;
     }
     const ignored = hints?.enabled ? hints.ignored : [];
+    const enabled = automatic && !retained;
     const observeOnly =
-      !enabled &&
-      [localRoomId(), ...(hints?.enabled ? candidateIds(hints) : [])].some(
-        (id) => id !== null && roomIdValid(id) && eligible(id)
-      );
+      !!retained ||
+      (!automatic &&
+        [localRoomId(), ...(hints?.enabled ? candidateIds(hints) : [])].some(
+          (id) => id !== null && roomIdValid(id) && eligible(id)
+        ));
     const destinations = verified.map(({ destination }) => destination);
-    // The offer ID fences consent, not the native process or its opted-in episode history.
     const draft: MeetingWatcherConfig = {
-      offerId: randomUuid(),
       enabled,
       ...(observeOnly && { observeOnly: true }),
-      destinations,
+      destinations: retained ?? destinations,
       defaultDestinationId:
         destinations.find(
           ({ id, personal }) => personal && (preferred === null || id === preferred)
         )?.id ?? null,
       ...(ignored.length > 0 && { ignoredBundleIds: ignored }),
     };
-    installed = { config: draft, choices: verified };
+    // A retry must not dismiss an unchanged prompt or silently replace its route pins.
+    if (
+      automatic &&
+      installed?.applied &&
+      (!enabled || (!rearm && get().status?.watcherEnabled)) &&
+      arePlainValuesEqual(draft, { ...installed.config, offerId: undefined }) &&
+      installed.choices.length === verified.length &&
+      installed.choices.every(
+        (choice, i) => choice.source === verified[i]?.source && choice.dispatch.authorize()
+      )
+    )
+      return enabled;
+    const config = { ...draft, offerId: randomUuid() };
+    installed = { config, choices: verified };
     for (const { id, personal } of destinations) if (personal) privateIds.add(id);
-    await apply(draft);
-    return true;
+    await apply(config);
+    return verified.length > 0;
   };
   const scheduleRetry = () => {
     if (retry || signal.aborted || get().status?.supported !== true) return;
     retry = setTimeout(() => {
       retry = undefined;
-      dirty = true;
+      dirty ??= 'verify';
       void refresh();
     }, WATCHER_RETRY_MS);
   };
@@ -234,7 +254,7 @@ export function createMeetingOffers(
       ...(config.observeOnly && { observeOnly: false }),
     };
     installed.config = disabled;
-    dirty = false;
+    dirty = undefined;
     void apply(disabled).catch(() => undefined);
     return true;
   };
@@ -245,6 +265,7 @@ export function createMeetingOffers(
     const { id } = local.destination;
     if (id === localRoomId() && eligible(id) && local.dispatch.authorize()) return;
     // Fence consent for the old room before awaiting a new verification.
+    if (dirty === 'rearm') dirty = 'verify'; // The stale offer is being replaced anyway.
     const remaining = hints?.enabled
       ? installed.choices.filter(({ source }) => source === 'plugin')
       : [];
@@ -252,17 +273,14 @@ export function createMeetingOffers(
   };
   const refresh = async (afterSession = false) => {
     if (signal.aborted) return;
+    if (afterSession && installed?.config.enabled) dirty = 'rearm';
     if (!occupied()) {
       discardStaleLocal();
       if (stopObserving()) return;
     }
-    if (
-      (!dirty && !(afterSession && installed?.config.enabled)) ||
-      busy() ||
-      get().status?.supported !== true
-    )
-      return;
-    dirty = false;
+    if (!dirty || busy() || get().status?.supported !== true) return;
+    const reason = dirty;
+    dirty = undefined;
     if (!installed && !anyEnabled()) return;
     update({ pending: true });
     try {
@@ -272,9 +290,15 @@ export function createMeetingOffers(
         id ? check(id, signal, undefined, undefined, true).catch(() => undefined) : undefined,
         current?.enabled ? pluginChoices(current) : [],
       ]);
-      if (signal.aborted || current !== hints || id !== localRoomId()) return;
-      if (occupied() || get().status?.supported !== true) {
-        dirty = true;
+      if (signal.aborted) return;
+      if (
+        current !== hints ||
+        id !== localRoomId() ||
+        occupied() ||
+        get().status?.supported !== true
+      ) {
+        if (reason === 'rearm') dirty = reason;
+        else dirty ??= reason;
         return;
       }
       const rooms = local ? plugins.filter((choice) => choice.destination.id !== id) : plugins;
@@ -282,7 +306,8 @@ export function createMeetingOffers(
       const ok = await configure(
         rooms.slice(0, 20),
         true,
-        local?.destination.personal ? id : (current?.preferred ?? null)
+        local?.destination.personal ? id : (current?.preferred ?? null),
+        reason === 'rearm'
       );
       if (!ok || (localRoomId() && !localChoice())) scheduleRetry();
     } catch {
@@ -294,7 +319,7 @@ export function createMeetingOffers(
   };
   const wake = () => {
     cancelRetry();
-    dirty = true;
+    dirty ??= 'verify';
     void refresh();
   };
   const needsRecheck = (id: string) => {
@@ -324,7 +349,7 @@ export function createMeetingOffers(
     setWatcher: (options?: MeetingWatcherOptions) => {
       hints = options;
       cancelRetry();
-      dirty = true;
+      dirty ??= 'verify';
       // A synchronous cleanup/re-registration is not a native opt-out.
       queueMicrotask(() => {
         if (signal.aborted) return;
@@ -389,7 +414,7 @@ export function createMeetingOffers(
           });
         }
         update({ issue: 'destinationsUnavailable', prompting: false });
-        dirty = true;
+        dirty ??= 'verify';
       } finally {
         update({ pending: false });
         void refresh();
@@ -425,7 +450,7 @@ export function createMeetingOffers(
     reverify: async ({ destination, dispatch }: VerifiedChoice, caller: AbortSignal) =>
       (await check(destination.id, caller, dispatch)).destination,
     invalidate: (when: 'always' | 'watching' = 'always') => {
-      if (when === 'always' || anyEnabled()) dirty = true;
+      if (when === 'always' || anyEnabled()) dirty ??= 'verify';
     },
     status,
     refresh,

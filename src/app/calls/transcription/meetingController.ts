@@ -130,8 +130,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
         }
       }
       // Native has consumed its prompt even if Chat rejects the session before admission.
-      if (!stale && !occupied()) offers.invalidate('watching');
-      void offers.refresh();
+      void offers.refresh(!stale && !occupied());
       return;
     }
     const { destination, dispatch } = choice;

@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+import { expect, it, vi } from 'vitest';
+import type { MeetingCaptureStatus } from '../../lib/meetingCaptureTypes';
+import { personal, rig, shared, suggestedRooms } from './test-utils/meetingControllerRig';
+
+it('waits for confirmed host support, then keeps local and SDK offers distinct', async () => {
+  let reply!: (status: MeetingCaptureStatus) => void;
+  const x = rig(
+    new Promise((resolve) => {
+      reply = resolve;
+    })
+  );
+  x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+  x.controller.setWatcher({ ...suggestedRooms, roomIds: [shared.id, personal.id] });
+  await Promise.resolve();
+  expect(x.resolveDispatch).not.toHaveBeenCalled();
+  const initial = {
+    supported: false,
+    watcherEnabled: false,
+    activeSession: null,
+    permissions: { microphone: 'granted', systemAudio: 'granted' },
+  } as const;
+  reply(initial);
+  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().reason).toBe('unsupported'));
+  expect(x.resolveDispatch).not.toHaveBeenCalled();
+
+  x.emit({ type: 'status', status: { ...initial, supported: true } });
+  await vi.waitFor(() =>
+    expect(x.controller.getLocalWatcherStatus()).toEqual({
+      phase: 'ready',
+      roomId: personal.id,
+      destination: { id: personal.id, label: personal.label, personal: true },
+    })
+  );
+  expect(x.resolveDispatch).toHaveBeenCalledWith(personal.id, expect.any(AbortSignal), true);
+  expect(x.resolveDispatch).toHaveBeenCalledWith(shared.id, expect.any(AbortSignal), false);
+  expect(x.resolveDispatch).toHaveBeenCalledWith(personal.id, expect.any(AbortSignal), false);
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+    destinations: [{ id: personal.id }, { id: shared.id }],
+    defaultDestinationId: personal.id,
+  });
+
+  x.controller.setWatcher({ ...suggestedRooms, enabled: false });
+  await vi.waitFor(() =>
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+      enabled: true,
+      destinations: [{ id: personal.id }],
+    })
+  );
+});
+
+it('fences old consent immediately while a replacement local room is still verifying', async () => {
+  const x = rig();
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+  const oldOfferId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
+  let verified!: () => void;
+  x.request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        verified = () => resolve(personal);
+      })
+  );
+
+  x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+  const holding = x.host.setWatcherConfig.mock.lastCall?.[0];
+  expect(holding).toMatchObject({
+    enabled: false,
+    observeOnly: true,
+    defaultDestinationId: null,
+    destinations: [expect.objectContaining({ id: shared.id })],
+  });
+  expect(holding?.offerId).not.toBe(oldOfferId);
+  x.consent(shared.id, undefined, oldOfferId);
+  expect(x.host.stop).toHaveBeenCalledWith('native-1');
+  expect(x.posts()).toEqual([]);
+  await vi.waitFor(() => expect(verified).toBeTypeOf('function'));
+  verified();
+  await vi.waitFor(() =>
+    expect(x.controller.getLocalWatcherStatus().destination?.id).toBe(personal.id)
+  );
+});
+
+it('defers local updates throughout capture and delivery, even when opting out', async () => {
+  const x = rig();
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+  const oldOfferId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  x.controller.setLocalWatcher({ enabled: false, roomId: shared.id });
+  x.speech('self');
+  x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'auto-end' });
+  await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+  x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+  expect(x.host.setWatcherConfig).toHaveBeenCalledOnce();
+  expect(x.host.stop).not.toHaveBeenCalled();
+  // The replacement is unavailable on the first verification after delivery.
+  x.request.mockResolvedValueOnce(undefined);
+  x.report('$row');
+  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('unavailable'));
+  const configs = x.host.setWatcherConfig.mock.calls;
+  expect(configs).toHaveLength(2);
+  expect(configs[1]?.[0]).toMatchObject({ enabled: false, observeOnly: true });
+  expect(configs.every(([config]) => config.destinations.length > 0)).toBe(true);
+  expect(x.host.notifySaved.mock.invocationCallOrder[0]).toBeLessThan(
+    x.host.setWatcherConfig.mock.invocationCallOrder[1]!
+  );
+
+  const writes = x.posts().length;
+  x.consent(shared.id, 'stale', oldOfferId);
+  expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale');
+
+  x.controller.recheckLocalWatcher();
+  await vi.waitFor(() =>
+    expect(x.controller.getLocalWatcherStatus().destination?.id).toBe(personal.id)
+  );
+  expect(x.posts()).toHaveLength(writes);
+  expect(x.host.notifySaved).toHaveBeenCalledWith(
+    'native-1',
+    expect.objectContaining({ roomId: shared.id })
+  );
+});
+
+it('retries an unavailable local choice without replacing healthy SDK consent', async () => {
+  vi.useFakeTimers();
+  try {
+    const x = rig();
+    x.controller.setWatcher({ ...suggestedRooms, roomIds: [personal.id] });
+    x.setDestination();
+    x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(x.controller.get().status?.watcherEnabled).toBe(true);
+    expect(x.controller.getLocalWatcherStatus()).toEqual({
+      phase: 'unavailable',
+      roomId: shared.id,
+      reason: 'verificationFailed',
+    });
+    const sdkOfferId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(x.resolveDispatch.mock.calls.filter(([id]) => id === shared.id)).toHaveLength(3);
+    expect(x.host.setWatcherConfig).toHaveBeenCalledOnce();
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].offerId).toBe(sdkOfferId);
+
+    x.changeAuthority();
+    await vi.advanceTimersByTimeAsync(60_000);
+    const reverifiedOfferId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
+    expect(reverifiedOfferId).not.toBe(sdkOfferId);
+
+    x.setDestination(shared);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+      enabled: true,
+      destinations: [{ id: shared.id }, { id: personal.id }],
+    });
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].offerId).not.toBe(reverifiedOfferId);
+  } finally {
+    vi.useRealTimers();
+  }
+});
