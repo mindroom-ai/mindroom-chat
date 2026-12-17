@@ -234,6 +234,7 @@ describe('roomActiveRuns', () => {
       const client = createMatrixClient({
         baseUrl: 'http://localhost:1',
         userId: VIEWER,
+        accessToken: 'fixture-token',
         timelineSupport: true,
         store,
       });
