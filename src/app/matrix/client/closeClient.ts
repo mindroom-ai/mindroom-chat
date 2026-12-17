@@ -1,29 +1,22 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 
-const deactivatedClients = new WeakSet<MatrixClient>();
-const closedClients = new WeakSet<MatrixClient>();
-type Listeners = WeakMap<MatrixClient, Set<() => void>>;
+// A missing entry has no listeners yet. A null entry means the phase has ended.
+type Listeners = WeakMap<MatrixClient, Set<() => void> | null>;
 const deactivators: Listeners = new WeakMap();
 const closers: Listeners = new WeakMap();
 
-export const isClientClosed = (client: MatrixClient): boolean => closedClients.has(client);
-
-/** The account is leaving, but the client and its transports can still drain teardown requests. */
-export const markClientDeactivated = (client: MatrixClient): void => {
-  if (deactivatedClients.has(client)) return;
-  deactivatedClients.add(client);
-  notify(deactivators, client);
-};
+export const isClientClosed = (client: MatrixClient): boolean => closers.get(client) === null;
 
 export const isClientDeactivated = (client: MatrixClient): boolean =>
-  deactivatedClients.has(client) || isClientClosed(client);
+  deactivators.get(client) === null;
 
-const listen = (listeners: Listeners, client: MatrixClient, ended: boolean, stop: () => void) => {
-  if (ended) {
+const listen = (listeners: Listeners, client: MatrixClient, stop: () => void) => {
+  const pending = listeners.get(client);
+  if (pending === null) {
     stop();
     return () => undefined;
   }
-  const stops = listeners.get(client) ?? new Set<() => void>();
+  const stops = pending ?? new Set<() => void>();
   stops.add(stop);
   listeners.set(client, stops);
   return () => {
@@ -31,27 +24,33 @@ const listen = (listeners: Listeners, client: MatrixClient, ended: boolean, stop
   };
 };
 
-const notify = (listeners: Listeners, client: MatrixClient) => {
+const finish = (
+  listeners: Listeners,
+  client: MatrixClient,
+  beforeNotify?: (mx: MatrixClient) => void
+) => {
   const stops = listeners.get(client);
-  listeners.delete(client);
+  if (stops === null) return;
+  listeners.set(client, null);
+  beforeNotify?.(client);
   stops?.forEach((stop) => stop());
   stops?.clear();
 };
 
 /** Stops account-facing work as soon as the client starts leaving, or immediately if it left. */
 export const onClientDeactivate = (client: MatrixClient, stop: () => void): (() => void) =>
-  listen(deactivators, client, isClientDeactivated(client), stop);
+  listen(deactivators, client, stop);
 
 /** Stops outside listeners when the client closes. Runs immediately if already closed. */
 export const onClientClose = (client: MatrixClient, stop: () => void): (() => void) =>
-  listen(closers, client, isClientClosed(client), stop);
+  listen(closers, client, stop);
 
-export const markClientClosed = (client: MatrixClient): void => {
-  if (isClientClosed(client)) return;
-  closedClients.add(client);
-  markClientDeactivated(client);
-  notify(closers, client);
-};
+/** The account is leaving, but the client and its transports can still drain teardown requests. */
+export const markClientDeactivated = (client: MatrixClient): void => finish(deactivators, client);
+
+/** Deactivation hooks must see a closed client, but run before its pending close hooks. */
+export const markClientClosed = (client: MatrixClient): void =>
+  finish(closers, client, markClientDeactivated);
 
 /**
  * Stops a client the page is done with and closes its sync store. `stopClient` alone leaves the
