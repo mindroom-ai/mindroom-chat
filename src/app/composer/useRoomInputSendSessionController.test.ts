@@ -825,7 +825,9 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     await act(async () => {
       await again.api.processSendSession();
     });
-    await vi.waitFor(() => expect(again.api.sendSessionFilesRef.current).toEqual([queuedItem.file]));
+    await vi.waitFor(() =>
+      expect(again.api.sendSessionFilesRef.current).toEqual([queuedItem.file])
+    );
     expect(sentBodies(mx)).toEqual(['first.txt']);
   });
 
