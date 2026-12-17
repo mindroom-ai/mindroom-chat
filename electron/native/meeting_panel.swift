@@ -255,7 +255,7 @@ final class MeetingPanel {
     }
 
     func capture(app: String, personal: Bool, protected: Bool, toggle: @escaping () -> Void, stop: @escaping () -> Void,
-                 open: @escaping () -> Void, choose: @escaping (MeetingInputPin) -> Void,
+                 discard: @escaping () -> Void, open: @escaping () -> Void, choose: @escaping (MeetingInputPin) -> Void,
                  confirm: @escaping () -> Void, cancel: @escaping () -> Void, settings: @escaping () -> Void) {
         hide()
         let state = label("", size: 14, bold: true)
@@ -268,6 +268,11 @@ final class MeetingPanel {
         duration.widthAnchor.constraint(equalToConstant: 52).isActive = true
         let stopButton = button("Stop", stop)
         stopButton.bezelColor = .systemRed
+        // Keep discard away from the top-right Stop target, even when the pill refits.
+        let discardButton = button("Discard remaining", discard)
+        discardButton.bezelColor = .systemRed
+        let discardControls = row([discardButton, NSView()])
+        discardControls.isHidden = true
         let pauseTitle = protected ? "Discard recent & pause" : "Pause"
         let toggleButton = button(pauseTitle, toggle)
         let appLabel = NSTextField(labelWithString: "\(personal ? "Private" : "Shared") · \(app)")
@@ -304,7 +309,8 @@ final class MeetingPanel {
                 state.stringValue = title
                 indicator.textColor = status == .recording ? .systemRed : .secondaryLabelColor
                 toggleButton.title = status == .paused ? "Resume" : pauseTitle
-                stopButton.title = holding ? "Discard remaining" : "Stop"
+                stopButton.isHidden = holding
+                discardControls.isHidden = !holding
                 toggleButton.isHidden = holding
                 meters.isHidden = holding
                 duration.isHidden = holding || offRecord
@@ -347,7 +353,7 @@ final class MeetingPanel {
         }
         show([row([indicator, state, duration, NSView(), stopButton]),
               row([appLabel, NSView(), toggleButton, button("Open room", open)]),
-              meters, micPicker, note, confirmation, hints], width: protected ? 380 : 332, remember: true)
+              meters, micPicker, note, discardControls, confirmation, hints], width: protected ? 380 : 332, remember: true)
     }
 
     func tick(state: CaptureState, elapsed: Int, menu: MeetingMicMenu, pin: MeetingInputPin?,

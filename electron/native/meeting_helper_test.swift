@@ -8,12 +8,12 @@ struct MeetingHelperTests {
     @MainActor static func main() throws {
         wireAndConsent()
         sideCommandsAndPressure()
-        inputPolicy()
-        sleepAndActivity()
+        try inputPolicy()
+        try sleepAndActivity()
         meters()
         episodesAndScope()
         onlyWatcherAutoEndsWhenMuted()
-        emptyScopeUsesAutoEndClock()
+        try emptyScopeUsesAutoEndClock()
         separateSpeechAndHardCap()
         try MeetingBleedTests.run()
         try MeetingPrivacyTests.run()
@@ -79,7 +79,7 @@ struct MeetingHelperTests {
         precondition(!budget.side && budget.reliable == 0)
     }
 
-    static func inputPolicy() {
+    static func inputPolicy() throws {
         let usb = kAudioDeviceTransportTypeUSB, bt = kAudioDeviceTransportTypeBluetooth, le = kAudioDeviceTransportTypeBluetoothLE
         let mic = MeetingInput(object: 1, uid: "pin", label: "Desk", transport: usb)
         let duplex = MeetingInput(object: 2, uid: "headset", label: "Desk", transport: bt)
@@ -146,7 +146,7 @@ struct MeetingHelperTests {
         precondition(active.revision == 2 && active.proposal == nil && active.choice(proposed, revision: 1) == nil)
         precondition(active.live?.selected == selection && active.pin == mic.pin)
         // The fast timer may already have discarded and closed the route before the HAL observation.
-        active.rebuildRoute(now: 20, final: nil)
+        try active.rebuildRoute(now: 20, final: nil)
         precondition(active.audio == nil && active.recoverBy == 23)
         precondition(active.observeRoute(scope: [10], inventory: unplugged, now: 21) == .disconnected)
         active.paused = true
@@ -160,7 +160,7 @@ struct MeetingHelperTests {
         precondition(active.live?.selected != selection && active.live?.route == nil)
     }
 
-    static func sleepAndActivity() {
+    static func sleepAndActivity() throws {
         for sleeping in [false, true] {
             for (running, managing, desired) in [(false, false, MeetingActivity.none), (false, true, .observing), (true, true, .recording)] {
                 precondition(MeetingActivity.desired(shuttingDown: false, sleeping: sleeping, running: running, managing: managing)
@@ -187,7 +187,7 @@ struct MeetingHelperTests {
         active.interruptedBySleep = true
         active.prepareWake(now: 40)
         precondition(active.observeRoute(scope: [10], inventory: missing, now: 40) == .reconnecting)
-        active.rebuildRoute(now: 40, final: nil)
+        try active.rebuildRoute(now: 40, final: nil)
         active.prepareWake(now: 42)
         precondition(active.wakeUntil == 50 && active.recoverBy == 50)
         precondition(active.observeRoute(scope: [10], inventory: missing, now: 40.25) == .reconnecting)
@@ -200,14 +200,14 @@ struct MeetingHelperTests {
         precondition(active.observeRoute(scope: [10], inventory: missing, now: 50) == .disconnected)
         precondition(active.observeRoute(scope: [10], inventory: nil, now: 50) == .unavailable)
         active.clearRepair()
-        active.rebuildRoute(now: 60, final: nil)
+        try active.rebuildRoute(now: 60, final: nil)
         active.prepareWake(now: 62)
         precondition(active.wakeUntil == nil && active.recoverBy == 63)
         active.clearRepair()
         active.paused = true
         active.interruptedBySleep = true
         active.prepareWake(now: 70)
-        active.rebuildRoute(now: 75, final: nil)
+        try active.rebuildRoute(now: 75, final: nil)
         precondition(active.wakeUntil == nil && active.recoverBy == nil && active.paused)
     }
 
@@ -315,7 +315,7 @@ struct MeetingHelperTests {
         precondition(!episodes[id].ready(now: start + 15)) // Stop still suppresses the current call.
     }
 
-    static func emptyScopeUsesAutoEndClock() {
+    static func emptyScopeUsesAutoEndClock() throws {
         let app = MeetingApp(identity: .init(pid: 42, birth: 100), bundle: "org.example.call", name: "Example")
         let speaking = MeetingSnapshot(apps: [app], streams: [.init(object: 10, lineage: [app.identity], input: true)])
         let empty = MeetingSnapshot(apps: [app], streams: [])
@@ -336,37 +336,44 @@ struct MeetingHelperTests {
             return active
         }
         func update(_ active: MeetingSession, _ snapshot: MeetingSnapshot, _ devices: MeetingDevices,
-                    pinReadable: Bool = true, now: TimeInterval = 100) -> MeetingSession.RouteObservation {
+                    pinReadable: Bool = true, now: TimeInterval = 100) throws -> MeetingSession.RouteObservation {
             precondition(!active.shouldAutoEnd(snapshot: snapshot, now: now))
             let inventory = MeetingInputInventory(topology: devices, inputs: pinReadable ? [mic] : [],
                                                   unresolvedUIDs: pinReadable ? [] : [mic.uid], outputTransport: nil, directions: [:])
             let observation = active.observeRoute(scope: snapshot.scope(app), inventory: inventory, now: now)
             switch observation {
             case .waitingForScope:
-                if active.audio != nil { active.rebuildRoute(now: now, waitingForScope: true, final: nil) }
+                if active.audio != nil { try active.rebuildRoute(now: now, waitingForScope: true, final: nil) }
             case .available, .reconnecting:
-                if active.recoverBy == nil { active.rebuildRoute(now: now, final: nil) }
+                if active.recoverBy == nil { try active.rebuildRoute(now: now, final: nil) }
             case .disconnected, .unavailable: preconditionFailure("Unexpected route loss")
             }
             return observation
         }
 
         let auto = session()
-        precondition(update(auto, empty, stable, pinReadable: false) == .waitingForScope)
-        precondition(update(auto, empty, stable, now: 100.25) == .waitingForScope)
-        precondition(update(auto, empty, stable, now: 107.99) == .waitingForScope)
+        let firstQuiet = try update(auto, empty, stable, pinReadable: false)
+        precondition(firstQuiet == .waitingForScope)
+        let stillQuiet = try update(auto, empty, stable, now: 100.25)
+        precondition(stillQuiet == .waitingForScope)
+        let nearEnd = try update(auto, empty, stable, now: 107.99)
+        precondition(nearEnd == .waitingForScope)
         precondition(auto.recoverBy == nil, "Confirmed empty auto scope must not start device recovery")
         precondition(auto.audio == nil && auto.clock.elapsed(now: 107.99) == 1)
         precondition(auto.shouldAutoEnd(snapshot: empty, now: 108))
 
         let resumed = session()
-        precondition(update(resumed, empty, stable) == .waitingForScope)
-        precondition(update(resumed, speaking, stable, now: 104) == .available(mic, stable))
+        let resumeQuiet = try update(resumed, empty, stable)
+        precondition(resumeQuiet == .waitingForScope)
+        let newScope = try update(resumed, speaking, stable, now: 104)
+        precondition(newScope == .available(mic, stable))
         precondition(resumed.recoverBy == 107 && !resumed.shouldAutoEnd(snapshot: speaking, now: 108))
 
         let alreadyRepairing = session()
-        precondition(update(alreadyRepairing, unknown, stable) == .available(mic, stable))
-        precondition(update(alreadyRepairing, empty, stable, now: 103) == .waitingForScope)
+        let unreadableScope = try update(alreadyRepairing, unknown, stable)
+        precondition(unreadableScope == .available(mic, stable))
+        let scopeLost = try update(alreadyRepairing, empty, stable, now: 103)
+        precondition(scopeLost == .waitingForScope)
         precondition(alreadyRepairing.recoverBy == 103, "Waiting must not extend a real repair deadline")
         precondition(alreadyRepairing.observeRoute(scope: [], inventory: nil, now: 103) == .unavailable)
 
@@ -377,14 +384,14 @@ struct MeetingHelperTests {
             active.closeAudio(now: 100)
             precondition(!active.shouldAutoEnd(snapshot: snapshot, now: 100))
             active.paused = false
-            _ = update(active, snapshot, stable, now: 101)
+            _ = try update(active, snapshot, stable, now: 101)
             precondition(active.recoverBy == deadline, "Resume must use the live scope, even when the route is unchanged")
         }
 
         for (active, snapshot, devices) in [(session(manual: true), empty, stable), (session(), unknown, stable),
                                             (session(), empty, changed), (session(devices: unreadable), empty, unreadable)] {
-            _ = update(active, snapshot, devices)
-            _ = update(active, empty, stable, now: 102)
+            _ = try update(active, snapshot, devices)
+            _ = try update(active, empty, stable, now: 102)
             precondition(active.audio == nil && active.recoverBy == 103, "A fault must keep its original deadline")
         }
     }
@@ -474,7 +481,7 @@ struct MeetingHelperTests {
 
             var output: [String: MeetingStretch] = [:]
             precondition(active.observeRoute(scope: [10], inventory: nil, now: 200) == .reconnecting)
-            active.rebuildRoute(now: 200, final: permitted ? { source, stretch in
+            try active.rebuildRoute(now: 200, final: permitted ? { source, stretch in
                 precondition(output.updateValue(stretch, forKey: source) == nil)
             } : nil)
             precondition(active.audio == nil)
@@ -518,10 +525,10 @@ struct MeetingHelperTests {
                 try audio.drain { _, _ in preconditionFailure("Not enough quiet to emit a stretch") }
             }
             active.paused = true
-            let discardedSpeech = active.closeAudio { _, _ in preconditionFailure("Pause must never emit audio") }
+            let discardedSpeech = try active.closeAudio { _, _ in preconditionFailure("Pause must never emit audio") }
             precondition(discardedSpeech == expected, "Report only speech long enough for Stop")
             precondition(active.audio == nil)
-            let afterStop = active.closeAudio { _, _ in preconditionFailure("Stop while paused must never emit audio") }
+            let afterStop = try active.closeAudio { _, _ in preconditionFailure("Stop while paused must never emit audio") }
             precondition(!afterStop)
         }
     }
@@ -543,7 +550,7 @@ struct MeetingHelperTests {
 
             // The inbox is empty. Only the converter can still be holding the end of the speech.
             var durations = [Int]()
-            _ = audio.close { _, stretch in durations.append(stretch.durationMs) }
+            try audio.close(bestEffort: true) { _, stretch in durations.append(stretch.durationMs) }
             precondition(durations == [1_000] || durations == [980], "\(rate) Hz Stop lost converter tail: \(durations)")
         }
     }

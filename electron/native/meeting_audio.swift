@@ -470,10 +470,10 @@ final class MeetingSource {
         }
     }
 
-    func finish(_ emit: (MeetingStretch) -> Void) {
-        try? drain(emit)
+    func finish(bestEffort: Bool, _ emit: (MeetingStretch) -> Void) throws {
+        do { try drain(emit) } catch { if !bestEffort { throw error } }
         // Even an empty inbox can leave PCM buffered by the converter. Continue on the gate's clock.
-        try? convert(nil, atMs: nil, emit)
+        do { try convert(nil, atMs: nil, emit) } catch { if !bestEffort { throw error } }
         if let stretch = gate.finish() { emit(stretch) }
     }
 }
@@ -621,12 +621,25 @@ final class MeetingAudio {
         try mic?.drain { emit("self", $0) }
     }
 
-    func close(final: ((String, MeetingStretch) -> Void)? = nil) -> Bool {
-        mic?.inbox.seal(discard: final == nil)
-        remote?.inbox.seal(discard: final == nil)
+    func close() -> Bool {
+        stop(discard: true)
         // A discarding close reports only already-qualified speech. It never drains PCM or emits a stretch.
-        let discardedSpeech = final == nil && (mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true)
-        if final != nil { pollBleedRoute() }
+        let discardedSpeech = mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true
+        clearSources()
+        return discardedSpeech
+    }
+
+    func close(bestEffort: Bool, final: (String, MeetingStretch) -> Void) throws {
+        stop(discard: false)
+        defer { clearSources() }
+        try remote?.finish(bestEffort: bestEffort) { final("remote", $0) }
+        try mic?.finish(bestEffort: bestEffort) { final("self", $0) }
+    }
+
+    private func stop(discard: Bool) {
+        mic?.inbox.seal(discard: discard)
+        remote?.inbox.seal(discard: discard)
+        if !discard { pollBleedRoute() }
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
         if installedMic, let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0); installedMic = false }
         engine = nil
@@ -637,16 +650,17 @@ final class MeetingAudio {
         }
         if aggregate != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregate); aggregate = kAudioObjectUnknown }
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap); tap = kAudioObjectUnknown }
-        if let final {
-            remote?.finish { final("remote", $0) }
-            mic?.finish { final("self", $0) }
-        }
+    }
+
+    private func clearSources() {
+        // A failed final drain may have skipped a lane's inbox. Drop its PCM as well.
+        mic?.inbox.seal(discard: true)
+        remote?.inbox.seal(discard: true)
         bleed?.setRoute(nil, confirmedAt: monotonicNow())
         mic = nil
         remote = nil
         unit = nil
         boundInput = nil
-        return discardedSpeech
     }
 
     deinit { _ = close() }

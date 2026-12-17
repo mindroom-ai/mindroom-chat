@@ -155,7 +155,7 @@ enum MeetingBleedTests {
             let meters = audio.takeMeters(now: Double(i - start) / rate)
             micLevels.append(meters.mic.level)
         }
-        _ = audio.close { stopped[$0, default: []].append($1) }
+        try audio.close(bestEffort: true) { stopped[$0, default: []].append($1) }
         return (drained, stopped, micLevels, worstMs)
     }
 
@@ -370,7 +370,7 @@ enum MeetingBleedTests {
                 try audio.drain(emit)
                 push(transition, reference.count)
             }
-            _ = audio.close(final: emit)
+            try audio.close(bestEffort: true, final: emit)
             let queued = transition - start
             precondition(samples?.prefix(queued) == echo.prefix(queued), "Never suppress pre-confirmation mic PCM")
             if !stopOnChange {
@@ -401,14 +401,14 @@ enum MeetingBleedTests {
         pushPCM(remote, pcm[...], at: start)
         remote.observePCM = nil
         var emitted = [MeetingStretch]()
-        remote.finish { emitted.append($0) }
+        try remote.finish(bestEffort: true) { emitted.append($0) }
         guard emitted.count == 1 && emitted[0].samples == pcm + pcm else {
             fatalError("Remote PCM changed across an invalid host flag: got \(emitted.map { $0.samples.count }) samples")
         }
         precondition(abs(emitted[0].startedAtMs - expectedStart) <= 2, "Remote wire time must use the raw nonzero stamp")
     }
 
-    private final class FailingConverter: AVAudioConverter, @unchecked Sendable {
+    final class FailingConverter: AVAudioConverter, @unchecked Sendable {
         var failNext = false
 
         // Swift imports the input block with different escaping rules across SDKs.
@@ -458,7 +458,7 @@ enum MeetingBleedTests {
             var emitted = [(String, MeetingStretch)]()
             func emit(_ lane: String, _ stretch: MeetingStretch) { emitted.append((lane, stretch)) }
             if stop {
-                _ = audio.close(final: emit)
+                try audio.close(bestEffort: true, final: emit)
                 precondition(emitted.map { $0.0 } == ["remote", "self"] && emitted[0].1.samples == reference)
             } else {
                 do {
@@ -498,7 +498,7 @@ enum MeetingBleedTests {
         }
         finishing = true
         let audio = MeetingAudio(mic: source, bleedEnabled: false)
-        _ = audio.close { _, stretch in precondition(stretch.samples.count == assembled) }
+        try audio.close(bestEffort: true) { _, stretch in precondition(stretch.samples.count == assembled) }
         precondition(tail > 0 && assembled == converted / 320 * 320, "Flush the converter tail on its sample clock")
 
         var stretcher = MeetingStretcher(), frameTimes = [Double?]()

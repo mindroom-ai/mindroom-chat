@@ -161,7 +161,7 @@ private final class MeetingHelper {
             active.discardAudio()
             if !active.paused { reportGap(active) }
             if let ending = active.ending { end(active, reason: ending.reason, error: ending.error); return }
-        } else if active.closeAudio(now: now, final: finalAudio(active, allowed: true)) {
+        } else if (try? active.closeAudio(now: now, final: finalAudio(active, allowed: true))) == true {
             active.discardedDuringRepair = true
         }
         updateActivity()
@@ -421,8 +421,10 @@ private final class MeetingHelper {
             else { self.pause(active, true, intentional: true) }
         } stop: { [weak self, weak active] in
             guard let self, let active, self.session === active else { return }
-            if active.ending != nil { self.discardAndEnd(active) }
-            else { self.finish(active, reason: "user-stop") }
+            self.finish(active, reason: "user-stop")
+        } discard: { [weak self, weak active] in
+            guard let self, let active, self.session === active, active.ending != nil else { return }
+            self.discardAndEnd(active)
         } open: { [weak self, weak active] in
             guard let active, self?.session === active else { return }
             self?.open(active.destination.id, nil)
@@ -516,7 +518,12 @@ private final class MeetingHelper {
 
     private func recover(_ active: MeetingSession, preserveAudio: Bool = true, waitingForScope: Bool = false) {
         active.proposal = nil
-        active.rebuildRoute(now: now, waitingForScope: waitingForScope, final: finalAudio(active, allowed: preserveAudio))
+        do {
+            try active.rebuildRoute(now: now, waitingForScope: waitingForScope, final: finalAudio(active, allowed: preserveAudio))
+        } catch {
+            end(active, reason: "error", error: .failed)
+            return
+        }
         if stopOnOverflow(active) { return }
         updateActivity()
         updateChoices(active, inventory: active.inventory)
@@ -537,8 +544,9 @@ private final class MeetingHelper {
         if micPermission() != microphone { status() }
         guard episodes.tracking || session != nil || prompt != nil else { return }
         if let active = session, active.ending != nil {
-            // The selected app may have exited to trigger Stop. Only consent and permission
-            // are required while the already-authorized final drain is frozen.
+            // The selected app may have exited to trigger Stop. Recheck consent and mic access.
+            // Core Audio reports app-audio denials on route operations; there is no public
+            // approval query or revocation notification for a stopped process tap.
             guard validateConsent(active) else { return }
             releaseReady(active)
             if session === active { updateSession(active) }
@@ -697,7 +705,11 @@ private final class MeetingHelper {
         guard session === active, active.ending == nil, validateConsent(active) else { return }
         active.beginEnding(reason: reason, error: error)
         updateActivity() // Release the recording assertion before closing into the final drain.
-        active.closeAudio(final: finalAudio(active, allowed: !sleep.sleeping))
+        do { try active.closeAudio(final: finalAudio(active, allowed: !sleep.sleeping)) }
+        catch {
+            end(active, reason: "error", error: .failed)
+            return
+        }
         if stopOnOverflow(active) { return }
         active.privacy?.freeze()
         if let remaining = active.privacy?.remainingMs {

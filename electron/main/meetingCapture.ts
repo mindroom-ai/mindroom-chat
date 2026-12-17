@@ -130,6 +130,7 @@ export class MeetingCaptureManager {
     this.config = next;
     if (!this.helper && next.enabled) this.start();
     else if (this.helper) {
+      const child = this.helper;
       const active = this.active;
       const choice = next.destinations.find(({ id }) => id === active?.destinationId);
       if (
@@ -145,6 +146,7 @@ export class MeetingCaptureManager {
         this.discarding = true;
         this.control('discardAndEnd', active.sessionId);
       }
+      if (this.helper !== child) return this.status(); // A replacement child already received its config.
       this.sendConfig();
     }
     return this.publishStatus();
@@ -172,10 +174,12 @@ export class MeetingCaptureManager {
     else this.write({ type, sessionId });
   }
 
-  private discardAndEnd(sessionId: string): void {
-    // An older helper cannot acknowledge no-flush Stop. Shut it down rather than sending Stop.
-    if (this.helperSupportsDiscard === false) this.releaseHelper('user-stop');
-    else this.write({ type: 'discardAndEnd', sessionId });
+  private discardAndEnd(sessionId: string): boolean {
+    if (this.helperSupportsDiscard !== false)
+      return this.write({ type: 'discardAndEnd', sessionId });
+    // Retire an older helper instead of sending Stop. Keep the current offer, not the stale assent.
+    this.releaseHelper('user-stop', this.config);
+    return false;
   }
 
   setLiveSink(sink: LiveSink): void {
@@ -269,11 +273,15 @@ export class MeetingCaptureManager {
     this.releaseHelper();
   }
 
-  private releaseHelper(reason?: 'user-stop' | 'helper-crashed'): void {
+  private releaseHelper(
+    reason?: 'user-stop' | 'helper-crashed',
+    replacement: MeetingWatcherConfig = emptyConfig
+  ): void {
     const wasLive = this.config !== emptyConfig || this.helper !== undefined;
     const sessionId = this.active?.sessionId;
     const { offerId } = this.config;
     this.clear();
+    this.config = replacement;
     if (sessionId && reason)
       this.io.emit({
         type: 'session-ended',
@@ -283,6 +291,7 @@ export class MeetingCaptureManager {
       });
     if (!sessionId && offerId && reason === 'helper-crashed')
       this.io.emit({ type: 'prompt-dismissed', offerId, errorCode: 'HELPER_CRASHED' });
+    if (replacement.enabled) this.start();
     if (wasLive) this.publishStatus();
   }
 
@@ -419,9 +428,8 @@ export class MeetingCaptureManager {
           (started.privacyWindowMs !== undefined && !this.config.supportsPrivacyHold) ||
           this.config.ignoredBundleIds?.includes(started.bundleId)
         ) {
-          this.discardAndEnd(started.sessionId);
           // Native consumed its prompt, but this rejected start never reaches the owner.
-          if (this.config.enabled) this.sendConfig();
+          if (this.discardAndEnd(started.sessionId) && this.config.enabled) this.sendConfig();
           return;
         }
         this.clearLive(true);

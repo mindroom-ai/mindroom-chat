@@ -179,6 +179,52 @@ describe('meeting capture host', () => {
     expect(spawn).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])(
+    'preserves a replacement offer when retiring a legacy helper (watcher=%s)',
+    (enabled) => {
+      const { helper, manager, events, spawn } = fixture();
+      const replacementHelper = new FakeHelper();
+      spawn.mockReturnValueOnce(helper).mockReturnValueOnce(replacementHelper);
+      manager.configure(config);
+      helper.emitMessage({
+        type: 'status',
+        supported: true,
+        permissions: { microphone: 'granted', systemAudio: 'granted' },
+      });
+      helper.emitMessage(session);
+      const next = { ...config, offerId: '10000000-0000-4000-8000-000000000002', enabled };
+
+      expect(manager.configure(next)).toMatchObject({
+        watcherEnabled: enabled,
+        activeSession: null,
+      });
+      expect(helper.commands.slice(1)).toEqual([{ type: 'quit' }]);
+      helper.emitMessage(stretch);
+      helper.emit('close');
+      expect(
+        events.filter(({ type }) => type === 'session-ended' || type === 'audio-stretch')
+      ).toEqual([{ type: 'session-ended', sessionId: session.sessionId, reason: 'user-stop' }]);
+      const configureReplacement = expect.objectContaining({
+        type: 'configure',
+        offerId: next.offerId,
+        watcherEnabled: enabled,
+        destinations: config.destinations,
+      });
+      if (enabled) expect(replacementHelper.commands).toEqual([configureReplacement]);
+      else {
+        expect(spawn).toHaveBeenCalledOnce();
+        manager.prompt(123);
+        expect(replacementHelper.commands).toEqual([
+          configureReplacement,
+          { type: 'prompt-manual', pid: 123 },
+        ]);
+      }
+      expect(spawn).toHaveBeenCalledTimes(2);
+      replacementHelper.emitMessage({ ...session, offerId: next.offerId, manual: !enabled });
+      expect(manager.status().activeSession?.offerId).toBe(next.offerId);
+    }
+  );
+
   it('reports native dismissal without establishing a capture session', () => {
     const { helper, manager, events } = fixture();
     manager.configure({ ...config, enabled: false });

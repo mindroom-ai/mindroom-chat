@@ -15,6 +15,7 @@ struct MeetingPrivacyTests {
         timingAndPressure()
         try routeAndStop(discard: false)
         try routeAndStop(discard: true)
+        try failedFinalDrainDiscardsBothLanes()
         noFlushEdges()
     }
 
@@ -90,12 +91,12 @@ struct MeetingPrivacyTests {
             active.acceptPCM(lane, stretch) { _, _ in preconditionFailure("Final drain bypassed hold") }
         }
         try openRoute()
-        active.rebuildRoute(now: clock.now, final: accept)
+        try active.rebuildRoute(now: clock.now, final: accept)
         precondition(active.audio == nil && completed.count == 2)
         try openRoute()
         clock.now = 1
         active.beginEnding(reason: "user-stop", error: nil)
-        active.closeAudio(final: accept)
+        try active.closeAudio(final: accept)
         active.privacy?.freeze()
         precondition(active.audio == nil && active.privacy?.remainingMs == 10_000 && completed.count == 4)
         var events = [String]()
@@ -119,6 +120,50 @@ struct MeetingPrivacyTests {
         tick()
         tick()
         precondition(events == ["remote", "self", "remote", "self", "user-stop"])
+    }
+
+    private static func failedFinalDrainDiscardsBothLanes() throws {
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000)!
+        buffer.frameLength = 8_000
+        let host = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 1)
+        for rebuild in [false, true] {
+            for inboxPending in [false, true] {
+                let clock = Clock(), active = session(clock)
+                let converter = MeetingBleedTests.FailingConverter(from: format, to: format)!
+                let mic = try MeetingSource(format, converter: converter), remote = try MeetingSource(format)
+                let audio = MeetingAudio(mic: mic, remote: remote)
+                active.audio = audio
+                let lanes: [(String, MeetingSource, Int16)] = [("self", mic, 2_000), ("remote", remote, -4_000)]
+                for (lane, source, level) in lanes {
+                    active.acceptPCM(lane, .init(startedAtMs: active.startedAt, samples: .init(repeating: level, count: 8_000))) {
+                        _, _ in preconditionFailure("Private PCM bypassed hold")
+                    }
+                    buffer.int16ChannelData![0].update(repeating: level, count: 8_000)
+                    source.inbox.push(buffer.audioBufferList, hostTime: host)
+                }
+                try audio.drain { _, _ in preconditionFailure("Both stretches must still be in the gate") }
+                precondition(mic.hasPendingSpeech && remote.hasPendingSpeech)
+                if inboxPending { mic.inbox.push(buffer.audioBufferList, hostTime: host) }
+                converter.failNext = true // Fail either in the pending inbox drain or while flushing the converter tail.
+                clock.now = 10
+                var accepted = [String]()
+                func accept(_ lane: String, _ stretch: MeetingStretch) {
+                    accepted.append(lane)
+                    active.acceptPCM(lane, stretch) { _, _ in preconditionFailure("Final drain bypassed hold") }
+                }
+                do {
+                    if rebuild { try active.rebuildRoute(now: clock.now, final: accept) }
+                    else {
+                        active.beginEnding(reason: "user-stop", error: nil)
+                        try active.closeAudio(now: clock.now, final: accept)
+                    }
+                    preconditionFailure("A protected final drain failure must abort the session")
+                } catch MeetingAudioError.failed {}
+                precondition(active.audio == nil && !converter.failNext && accepted == ["remote"])
+                assertEmpty(active, clock: clock)
+            }
+        }
     }
 
     private static func assertEmpty(_ active: MeetingSession, clock: Clock) {

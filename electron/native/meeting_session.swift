@@ -200,18 +200,31 @@ final class MeetingSession {
     }
 
     @discardableResult
-    func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                    final: ((String, MeetingStretch) -> Void)? = nil) -> Bool {
+    func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         clock.setRecording(false, now: now)
-        let discardedSpeech = audio?.close(final: paused ? nil : final) ?? false
-        audio = nil
-        return discardedSpeech
+        defer { audio = nil }
+        return audio?.close() ?? false
+    }
+
+    @discardableResult
+    func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                    final: ((String, MeetingStretch) -> Void)?) throws -> Bool {
+        guard !paused, let final else { return closeAudio(now: now) }
+        clock.setRecording(false, now: now)
+        defer { audio = nil }
+        do { try audio?.close(bestEffort: privacy == nil, final: final) }
+        catch {
+            // A converter can fail after a completed stretch from either lane entered the hold.
+            privacy?.discard()
+            throw error
+        }
+        return false
     }
 
     func rebuildRoute(now: TimeInterval, waitingForScope: Bool = false,
-                      final: ((String, MeetingStretch) -> Void)?) {
+                      final: ((String, MeetingStretch) -> Void)?) throws {
         // Seal and flush the previous scoped route before a new engine/tap may deliver buffers.
-        if closeAudio(now: now, final: final) { discardedDuringRepair = true }
+        if try closeAudio(now: now, final: final) { discardedDuringRepair = true }
         guard !paused, !waitingForScope, recoverBy == nil else { return }
         recoverBy = wakeUntil ?? now + 3
     }
