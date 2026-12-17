@@ -34,7 +34,7 @@ type TitleEdit = {
 };
 
 /** The banner owns the edit so its navigation controls can respect the same draft. */
-export function useInlineThreadTitleEdit(roomId: string, rootId: string) {
+export function useInlineThreadTitleEdit(roomId: string, rootId: string, visible: boolean) {
   const [edit, setEdit] = useState<TitleEdit>();
   // Read by the handlers, which can run before the render that follows the last change.
   const editRef = useRef(edit);
@@ -42,8 +42,8 @@ export function useInlineThreadTitleEdit(roomId: string, rootId: string) {
     editRef.current = next;
     setEdit(next);
   };
-  const shown = edit?.roomId === roomId && edit.rootId === rootId ? edit : undefined;
-  // Another thread ends the edit.
+  const shown = visible && edit?.roomId === roomId && edit.rootId === rootId ? edit : undefined;
+  // Hiding the editor or opening another thread ends the edit.
   if (edit && !shown) update(undefined);
   return { shown, editRef, update };
 }

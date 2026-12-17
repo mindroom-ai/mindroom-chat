@@ -527,7 +527,8 @@ export function ThreadContextBanner({
   // Without an AI summary, the start of the thread's first message is its title.
   const rootTitle = getThreadRootTitle(room, headerRecord.presentation, t);
   const title = headerModel.summaryText || rootTitle;
-  const titleEdit = useInlineThreadTitleEdit(room.roomId, threadRootId);
+  const titleVisible = !collapsed && !!title;
+  const titleEdit = useInlineThreadTitleEdit(room.roomId, threadRootId, titleVisible);
   const rowLayout = usePhoneRowLayout(wholeTitle ? titleRow : null, title);
   const narrowRow = rowLayout === 'narrow';
   const inRowOrder = (items: [title: React.ReactNode, actions: React.ReactNode]) =>
@@ -730,7 +731,7 @@ export function ThreadContextBanner({
                         {sourceName}
                       </Text>
                     )}
-                    {title && (
+                    {titleVisible && (
                       <InlineThreadTitleEditor
                         room={room}
                         rootId={threadRootId}

@@ -37,7 +37,7 @@ function BannerTitle({
   rootId: string;
   roomValue: Room;
 }) {
-  const edit = useInlineThreadTitleEdit(roomValue.roomId, rootId);
+  const edit = useInlineThreadTitleEdit(roomValue.roomId, rootId, true);
   return (
     <InlineThreadTitleEditor room={roomValue} rootId={rootId} text={text} edit={edit}>
       {({ onDoubleClick, hint }) => (
