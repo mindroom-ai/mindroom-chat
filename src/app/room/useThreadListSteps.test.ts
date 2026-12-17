@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type Thread } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
   captureAllThreadsWriteLease,
   deleteRoomEventsFromCache,
+  isAllThreadsEventRemoved,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
 } from '../event-store/cache/eventRepository';
@@ -20,7 +21,7 @@ const order = [
   { roomId: roomA.roomId, threadId: '$offscreen' },
 ];
 
-it('skips SDK and cache removals and unjoined rooms, not unloaded roots, and does not wrap', async () => {
+it('skips removed discussions and unjoined rooms, but keeps surviving replies and unloaded roots', async () => {
   const sessionId = 'thread-list-test';
   roomA.updateMyMembership('join');
   roomB.updateMyMembership('leave');
@@ -66,5 +67,27 @@ it('skips SDK and cache removals and unjoined rooms, not unloaded roots, and doe
   expect(threadListNeighbor(mx, sessionId, order, 4, -1)).toBe(order[0]);
   expect(threadListNeighbor(mx, sessionId, order, 0, -1)).toBeUndefined();
   expect(threadListNeighbor(mx, sessionId, order, 4, 1)).toBeUndefined();
+
+  const reply = new MatrixEvent({
+    event_id: '$reply',
+    room_id: roomA.roomId,
+    sender: mx.getSafeUserId(),
+    type: 'm.room.message',
+    content: {
+      msgtype: 'm.text',
+      body: 'Remaining reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$redacted' },
+    },
+  });
+  reply.setThreadId('$redacted');
+  const thread = { rootEvent: redacted, room: roomA, events: [reply], length: 1 } as Thread;
+  const threads = vi.spyOn(roomA, 'getThread').mockImplementation((id) =>
+    id === '$redacted' ? thread : null
+  );
+  expect.soft(threadListNeighbor(mx, sessionId, order, 0, 1)).toBe(order[1]);
+  await deleteRoomEventsFromCache(sessionId, roomA.roomId, ['$redacted']);
+  expect(isAllThreadsEventRemoved(sessionId, roomA.roomId, '$redacted')).toBe(true);
+  expect.soft(threadListNeighbor(mx, sessionId, order, 0, 1)).toBe(order[1]);
+  threads.mockRestore();
   rooms.mockRestore();
 });
