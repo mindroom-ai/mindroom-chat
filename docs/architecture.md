@@ -268,10 +268,14 @@ non-member cannot appear live. Fresh progress does not depend on the lease, and 
 only a sender and scope, not an individual run. This fallback is local display, not a completion or
 redaction, and cannot expose a draft or count as news.
 
-Quiet progress is not searchable chat, new activity, unread or a notification. It cannot replace
-the last public preview or its unread dot, count as participation, or expose draft tools in thread details. When a key arrives, the existing
-thread projection folds the notice without waiting for another event. The first public
-finding, error or approval pause is a new ordinary message in the same room or thread. It counts
+Quiet progress is not searchable chat, new activity, unread or a notification. Neither its notice
+nor its checkpoints wake an ignored thread. Quiet progress does not count as participation or
+expose draft tools in thread details. An unopened thread keeps its last known public summary reply
+in the existing edit watcher's single slot, even when the SDK summary advances to quiet progress.
+If the device never saw a public reply, it does not invent one or fetch history to fill the slot.
+When a key arrives, the existing thread projection folds the notice without waiting for another
+event. The first public finding, error or approval pause is a new ordinary message in the same
+room or thread. It counts
 like any other reply even if the notice was already read, and later edits use the public message's
 ID. The writer retires the notice by ordinary redaction. Cached history uses the SDK's room-version
 rule for the target and respects redactions the SDK rejected. When suppressing a run the writer

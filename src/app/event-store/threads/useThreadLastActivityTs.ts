@@ -4,10 +4,15 @@ import { isVisibleThreadReplyEvent, isVisibleThreadReplyEventType } from './thre
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent';
 import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
+import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
-import { getRootThreadBundle, type ThreadBundleEvidence } from './threadBundledPreviews';
+import {
+  getBundledThreadPreviews,
+  getRootThreadBundle,
+  type ThreadBundleEvidence,
+} from './threadBundledPreviews';
 
 import {
   isSilentScheduledEvent,
@@ -54,7 +59,11 @@ export const getThreadEventActivityTs = (
 const getPositiveTs = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 
-export const getBundledThreadLatestEventTs = (bundle: unknown, room: Room): number | undefined => {
+export const getBundledThreadLatestEventTs = (
+  bundle: unknown,
+  room: Room,
+  publicReply?: () => MatrixEvent | undefined
+): number | undefined => {
   const latestEvent = isRecord(bundle) ? bundle.latest_event : undefined;
 
   if (!isRecord(latestEvent) || isSilentScheduledRawEvent(latestEvent, room)) return undefined;
@@ -75,7 +84,7 @@ export const getBundledThreadLatestEventTs = (bundle: unknown, room: Room): numb
       room
     )
   )
-    return undefined;
+    return getThreadEventActivityTs(publicReply?.(), room);
   // As for an edit put on a loaded reply: one that still streams moves no
   // card. The stream status stays outside an encrypted edit's payload.
   const latestEditTs =
@@ -101,19 +110,16 @@ export const getThreadLastActivityTs = (
   if (!room || !threadRootId) return undefined;
   const thread = room.getThread(threadRootId);
   const rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId);
+  const eligible = (event: MatrixEvent | null | undefined): event is MatrixEvent =>
+    !!event &&
+    (evidence?.through === undefined || event.status !== null || event.getTs() <= evidence.through) &&
+    isVisibleThreadReplyEvent(event, room);
   // The replies of the loaded tail, the newest one the thread knows and the one its summary names.
   const replies = [
     ...getThreadTailEvents(thread, DEFAULT_THREAD_TAIL_EVENT_COUNT),
     thread?.lastReply?.(),
-    thread?.replyToEvent,
-  ].filter(
-    (event): event is MatrixEvent =>
-      !!event &&
-      (evidence?.through === undefined ||
-        event.status !== null ||
-        event.getTs() <= evidence.through) &&
-      isVisibleThreadReplyEvent(event, room)
-  );
+    evidence ? evidence.sdkReply : getThreadSummaryReply(thread),
+  ].filter(eligible);
   const trackedEvents = [...replies, rootEvent];
   const liveActivityTs = trackedEvents
     .map((mEvent) => getThreadEventActivityTs(mEvent, room))
@@ -124,7 +130,11 @@ export const getThreadLastActivityTs = (
     }, undefined);
   const bundledActivityTs = getBundledThreadLatestEventTs(
     evidence ? evidence.bundle : getRootThreadBundle(rootEvent),
-    room
+    room,
+    () => {
+      const reply = getBundledThreadPreviews(room, rootEvent, evidence).reply;
+      return eligible(reply) ? reply : undefined;
+    }
   );
   if (liveActivityTs === undefined) return bundledActivityTs;
   if (bundledActivityTs === undefined) return liveActivityTs;

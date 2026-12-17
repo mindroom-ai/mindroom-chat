@@ -1,10 +1,12 @@
 import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
+import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { findReply } from '../../matrix/client/unopenedThreadEdits';
 import { getShallowSerializedReplacementEvent } from '../../matrix/editEvent';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { parseMatrixToUser } from '../../matrix/matrix-to';
 import { isPendingLocalEchoEvent } from '../../matrix/protocol/pendingLocalEcho';
+import { hasQuietProgress, isTrustedQuietProgress } from '../../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { getLatestEdit, trimReplyFromBody } from '../../matrix/room';
@@ -45,6 +47,11 @@ const mentionsUser = (room: Room, content: Record<string, unknown>, userId: stri
   return !!name && name.length >= 2 && matchesName(withoutRoomMention, name);
 };
 
+const editContent = (event: MatrixEvent): Record<string, unknown> | undefined => {
+  const content: unknown = event.getOriginalContent()['m.new_content'];
+  return isRecord(content) ? content : undefined;
+};
+
 const canWake = (room: Room, event: MatrixEvent): boolean => {
   const id = event.getId();
   const type = event.getType();
@@ -55,13 +62,13 @@ const canWake = (room: Room, event: MatrixEvent): boolean => {
     !event.isRedacted() &&
     !event.isDecryptionFailure() &&
     !(id && isKnownRedactedEventId(room, id)) &&
-    !isThreadSummaryContent(event.getOriginalContent())
+    !isThreadSummaryContent(event.getOriginalContent()) &&
+    !isQuietBeforeDelivery(event, room) &&
+    // A checkpoint may arrive without its parent. It must not trigger a mention lookup.
+    !(event.isRelation(RelationType.Replace) &&
+      isTrustedQuietProgress(event, room, event.getOriginalContent()) &&
+      hasQuietProgress(editContent(event) ?? {}))
   );
-};
-
-const editContent = (event: MatrixEvent): Record<string, unknown> | undefined => {
-  const content: unknown = event.getOriginalContent()['m.new_content'];
-  return isRecord(content) ? content : undefined;
 };
 
 export const eventDirectlyMentionsUser = (

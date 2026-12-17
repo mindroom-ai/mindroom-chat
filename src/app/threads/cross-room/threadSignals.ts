@@ -20,6 +20,7 @@ import {
 } from '../../event-store/threads/streamFinish';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
@@ -303,7 +304,7 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
       : undefined);
   const bundled = getBundledThreadPreviews(room, root, selected).reply;
   let detached: MatrixEvent | undefined;
-  const summary = selected ? selected.sdkReply : thread?.replyToEvent;
+  const summary = selected ? selected.sdkReply : getThreadSummaryReply(thread);
   const reply = permitted(local?.reply);
   for (const event of [summary, bundled, ...(local?.waiting ?? []).map(permitted), reply]) {
     const id = event?.getId();

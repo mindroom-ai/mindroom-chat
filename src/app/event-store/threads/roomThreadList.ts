@@ -12,6 +12,10 @@ import {
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
 import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
+import {
+  getRetainedThreadSummaryReply,
+  getThreadSummaryReply,
+} from '../../matrix/client/unopenedThreadEdits';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
@@ -21,18 +25,26 @@ import { afterNextPaint } from '../../lib/nextPaint';
 import { waitForScheduledWork } from '../../lib/waitForScheduledWork';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 
+const extraReplies = (thread: Thread) => [
+  getThreadSummaryReply(thread),
+  thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
+];
+
 /**
  * The newest reply of the thread that `matches`. A thread that has not loaded its latest page
  * knows its newest reply from the root's summary.
  */
 const getLatestReply = (
   thread: Thread,
-  matches: (event: MatrixEvent, room: Thread['room']) => boolean
+  matches: (event: MatrixEvent, room: Thread['room']) => boolean,
+  summaries = extraReplies(thread)
 ): MatrixEvent | undefined => {
-  const loaded = (thread.events ?? []).findLast((event) => matches(event, thread.room));
-  const summary = thread.replyToEvent;
-  if (!summary || !matches(summary, thread.room)) return loaded;
-  return loaded && loaded.getTs() >= summary.getTs() ? loaded : summary;
+  let latest = (thread.events ?? []).findLast((event) => matches(event, thread.room));
+  for (const summary of summaries) {
+    if (summary && (!latest || summary.getTs() > latest.getTs()) && matches(summary, thread.room))
+      latest = summary;
+  }
+  return latest;
 };
 
 export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =>
@@ -50,11 +62,6 @@ const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean 
   !isThreadSummaryEvent(event) &&
   !isQuietBeforeDelivery(event, room);
 
-const extraReplies = (thread: Thread) => [
-  thread.replyToEvent,
-  thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
-];
-
 export const getThreadReadState = (
   thread: Thread | null | undefined,
   userId: string | undefined,
@@ -66,7 +73,7 @@ export const getThreadReadState = (
   return exactThreadReceiptState(thread.room, userId, thread.id, {
     thread,
     lookup,
-    knownEvents: [detached],
+    knownEvents: [detached, getRetainedThreadSummaryReply(thread)],
     knownTargets,
   });
 };
@@ -113,9 +120,10 @@ export const getUnreadThreadReply = (
   lookup?: RoomReceiptLookup,
   detached?: MatrixEvent
 ): MatrixEvent | undefined => {
-  let latest = getLatestReply(thread, isUnreadWorthyReply);
+  const summaries = extraReplies(thread);
+  let latest = getLatestReply(thread, isUnreadWorthyReply, [summaries[0]]);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
-  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
+  for (const reply of [...(thread.events ?? []), ...summaries]) {
     if (!reply || reply === latest || !isUnreadWorthyReply(reply, thread.room)) continue;
     const finish = getFinishingEdit(reply, thread);
     // The root can still hold an ordinary public reply after a quiet notice takes the SDK slot.

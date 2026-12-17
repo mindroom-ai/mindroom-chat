@@ -13,6 +13,7 @@ import { isFoldedSecretRequestEvent } from '../protocol/secretRequestPreview';
 import { isThreadSummaryEvent } from '../protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../protocol/toolApproval';
 import { watchRoomThreads } from '../watchRoomThreads';
+import { isQuietBeforeDelivery } from './syncedEdits';
 
 // The MindRoom SDK patch leaves a thread unopened (summary only) until the app shows or opens it.
 // Its replies still join the thread as they arrive, but their edits wait in `replayEvents` (the
@@ -38,9 +39,14 @@ type SummarizedThread = {
   replayEvents?: MatrixEvent[] | null;
 };
 
-/** Whether `room` took a redaction of the edit `editId` (eventRevision.ts). */
-const isKnownRedactedEdit = (room: Room | undefined, editId: string | undefined): boolean =>
-  !!room && !!editId && isKnownRedactedEventId(room, editId);
+const isKnownRedacted = (room: Room | undefined, id: string | undefined): boolean =>
+  !!room && !!id && isKnownRedactedEventId(room, id);
+
+// Quiet progress can own the SDK slot, but cannot supply or displace public summary evidence.
+const isSummaryEvidence = (thread: SummarizedThread, event: MatrixEvent): boolean =>
+  !event.isRedacted?.() &&
+  !isKnownRedacted(thread.room, event.getId()) &&
+  !isQuietBeforeDelivery(event, thread.room);
 
 /** Any reply of a thread: not its root, nor its title notice. */
 const isThreadReply = (
@@ -65,12 +71,12 @@ export const getRetainedThreadSummaryReply = (
   thread: SummarizedThread | null | undefined
 ): MatrixEvent | undefined => {
   const retained = peekRetainedThreadSummaryReply(thread);
-  if (!retained || !thread) return undefined;
+  if (!retained || !thread || !isSummaryEvidence(thread, retained)) return undefined;
   // The SDK takes a redacted bundled edit off the copies it holds, from their bundle too; it does
   // not hold this one. The app hides an edit it cannot decrypt yet from replacingEvent(), not
   // from replacingEventId().
   const editId = retained.replacingEventId();
-  if (editId && isKnownRedactedEdit(thread.room, editId)) {
+  if (editId && isKnownRedacted(thread.room, editId)) {
     const { unsigned } = stripRedactedRelationsFromRawEvent(retained.event, new Set([editId]));
     retained.setUnsigned(unsigned ?? {});
     showNewestEdit(thread, retained);
@@ -80,7 +86,7 @@ export const getRetainedThreadSummaryReply = (
 
 /**
  * The thread's newest reply outside its timeline: the reply its summary names, or, in an unopened
- * thread whose summary moved on to a title notice, the reply it named before, on its newest edit.
+ * thread whose summary moved on to a title or quiet notice, the reply it named before.
  */
 export const getThreadSummaryReplyThrough = (
   thread: SummarizedThread | null | undefined,
@@ -89,7 +95,8 @@ export const getThreadSummaryReplyThrough = (
   if (!thread) return undefined;
   const eligible = (event?: MatrixEvent | null) =>
     event && (through === undefined || event.getTs() <= through) ? event : undefined;
-  const summarized = eligible(thread.replyToEvent);
+  const raw = eligible(thread.replyToEvent);
+  const summarized = raw && isSummaryEvidence(thread, raw) ? raw : undefined;
   if (isSummarizedReply(thread, summarized)) return summarized;
   const retained = eligible(getRetainedThreadSummaryReply(thread));
   return isSummarizedReply(thread, retained) ? retained : summarized;
@@ -140,7 +147,7 @@ const showNewestEdit = (thread: SummarizedThread, target: MatrixEvent): boolean 
   const waiting = waitingEditsFor(thread, targetId).filter((edit) => isValidEdit(target, edit));
   const candidates = [shown ?? undefined, ...waiting].filter(
     (edit): edit is MatrixEvent =>
-      !!edit && !edit.isRedacted() && !isKnownRedactedEdit(thread.room, edit.getId())
+      !!edit && !edit.isRedacted() && !isKnownRedacted(thread.room, edit.getId())
   );
   const newest = getLatestEdit(target, candidates);
   if (newest === shown || (!newest && !shown)) return false;
@@ -217,7 +224,7 @@ const createEditWatcher = (): EditWatcher => {
       return false;
     }
     const summary = thread.replyToEvent;
-    if (isThreadReply(thread, summary)) {
+    if (isThreadReply(thread, summary) && isSummaryEvidence(thread, summary)) {
       // An approval can advance the SDK summary but must not evict a detached reply.
       const previous =
         summary.getType() === MINDROOM_TOOL_APPROVAL_EVENT

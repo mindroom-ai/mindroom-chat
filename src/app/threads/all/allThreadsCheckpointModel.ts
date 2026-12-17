@@ -300,7 +300,7 @@ export const createThreadDiscoveryReader = (room: Room) => {
       rootEdit: root?.edit,
       activity: Math.max(
         getThreadEventActivityTs(event, room) ?? event.getTs(),
-        latest?.eventId ? (getBundledThreadLatestEventTs(wire, room) ?? 0) : 0
+        latest?.eventId ? (getBundledThreadLatestEventTs(wire, room, () => bundledPreviews.reply) ?? 0) : 0
       ),
       unread: isMainTimelineMessageUnread(room, event, userId, readTs),
       replyCount: wire?.count ?? 0,

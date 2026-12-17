@@ -22,6 +22,7 @@ import {
   onSyncedEditForgotten,
   type EditTargetOwner,
 } from '../../matrix/client/syncedEdits';
+import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { onReceiptProofHydrated, receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { changedThreadIds, receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
@@ -99,7 +100,7 @@ export const createThreadSignalsReader = (
       const sdkRoot = thread?.rootEvent;
       const root =
         sdkRoot ?? room.getUnfilteredTimelineSet?.()?.findEventById?.(entry.threadRootId);
-      const replyToEvent = thread?.replyToEvent;
+      const summary = bundle ? bundle.sdkReply : getThreadSummaryReply(thread);
       const events = thread?.events ?? [];
       const key = [
         // The checkpoint encodes the same live generation as -(generation + 1).
@@ -120,8 +121,8 @@ export const createThreadSignalsReader = (
             NotificationCountType.Highlight
           ),
         sdkRoot?.getId?.() ?? '',
-        replyToEvent?.getId?.() ?? '',
-        replyToEvent?.replacingEvent?.()?.getId?.() ?? replyToEvent?.replacingEventId?.() ?? '',
+        summary?.getId?.() ?? '',
+        summary?.replacingEvent?.()?.getId?.() ?? summary?.replacingEventId?.() ?? '',
         // A thread listing can refresh the conversational reply while the SDK still shows a title.
         JSON.stringify(getBundledThreadReplyRevision(root)),
         events.length,
