@@ -378,14 +378,13 @@ test('shows flat actions and a compact inline peek, then folds it on a live mult
   const preview = (name: string) =>
     actions(name).getByRole('button', { name: /^(Hide preview|Preview)$/ });
   const icon = (button: Locator) => button.locator('svg').innerHTML();
-  const table = page.getByRole('table', { name: csv, exact: true });
+  const peek = page.getByRole('region', { name: csv, exact: true });
+  const table = peek.getByRole('table', { name: csv, exact: true });
   await expect(table.getByRole('row')).toHaveCount(6);
   await expect(page.getByText('Showing 5 of 8 rows')).toBeVisible();
   await expect(page.getByRole('searchbox')).toHaveCount(0);
-  await expect(table.locator('..')).toHaveCSS('overflow-y', 'hidden');
-  await expect
-    .poll(() => table.locator('..').evaluate((el) => el.scrollWidth > el.clientWidth))
-    .toBe(true);
+  await expect(peek).toHaveCSS('overflow-y', 'hidden');
+  await expect.poll(() => peek.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   await expect(preview(csv)).toHaveAttribute('aria-expanded', 'true');
   await expect(preview(csv)).toHaveCSS('border-top-width', '0px');
   await expect(open(csv)).toHaveCSS('border-top-width', '0px');
