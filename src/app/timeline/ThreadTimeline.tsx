@@ -346,7 +346,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     initialDestination,
     restoredProtection
   );
-  const incompleteOpening = readProtection === 'gap';
+  const previewTail = bottomFollow.threadPreviewTail(visit);
+  const incompleteOpening =
+    readProtection === 'gap' ||
+    (!!previewTail && (openingDestination === 'gap' || !!unreadOpening?.incomplete));
   const needsOpeningEvidence = incompleteOpening || isThreadReadProofPending(readProtection);
   const edgeReadAllowed = allowsThreadEdgeRead(readProtection);
   const opensAtLatest = openingAtLatest && !forkAt;
@@ -937,8 +940,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const decideOpening = (deadline = false) => {
     if (!openingHistory || (!deadline && !serverSyncApplied)) return false;
     if (!isThreadReadProofPending(getReadProtection())) return false;
+    const previewTail = bottomFollow.threadPreviewTail(visit);
+    if (previewTail && !openingHistory.tailComplete) return false;
     const choice = resolveThreadOpening({
       ...openingHistory,
+      previewTail,
       requireReceiptInTail: !deadline && !open.settled,
       visibleRow: (id, event) => {
         const anchor = attachmentSends.anchorByTail.get(id);
@@ -950,7 +956,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           : undefined;
       },
     });
-    if (!choice || !bottomFollow.resolveThreadOpening(visit, choice)) return false;
+    const preview =
+      deadline &&
+      (!serverSyncApplied ||
+        (choice === 'gap' && readThreadOpeningEvidence(openingHistory).tailAlreadyRead))
+        ? ownThreadEvents.at(-1)
+        : undefined;
+    if (!choice || !bottomFollow.resolveThreadOpening(visit, choice, preview)) return false;
     forceLayoutRender();
     return true;
   };
@@ -1333,6 +1345,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex),
     [threadEventIndexMap, unreadIndex]
   );
+  const openingRevealed = (): boolean => !hideOpeningThreadRows;
   const followRepairedEdits = useTimelineLiveEnd({
     ...timelineLiveEndBase(mx, scroll, list),
     roomId: room.roomId,
@@ -1340,6 +1353,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadOpening: {
       visit,
       hasRows: threadEvents.length > 0,
+      previewRevealed: openingRevealed,
       scrollThreadToEnd,
       setAtBottom: (value) => {
         setAtBottom(value);
@@ -1351,8 +1365,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       },
       unread: unreadOpening && {
         divider: unreadMarkerRef,
-        // Once the deadline exposes the available rows, settle proof without moving them.
-        revealed: (): boolean => !hideOpeningThreadRows,
+        revealed: openingRevealed,
         hasPreview: hasOpeningPreview,
         windowMeasured: (scroller, divider) =>
           hasMeasuredThreadOpeningWindow(scroller, divider, virtualizer),
@@ -1406,8 +1419,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   useLayoutEffect(() => {
     if (hideOpeningThreadRows) return;
-    if (openingDestination === 'gap') bottomFollow.completeUnreadPlacement(visit);
-    if (!incompleteOpening || !openingHistory?.tailComplete) return;
+    if (openingDestination === 'gap' && !previewTail) bottomFollow.completeUnreadPlacement(visit);
+    if (!serverSyncApplied || !incompleteOpening || !openingHistory?.tailComplete) return;
     // Retire the warning without selecting a new anchor. Coverage is not evidence that
     // the reader reached the end of the now-connected history.
     if (
@@ -1422,6 +1435,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     layoutRevision,
     openingDestination,
     openingHistory,
+    previewTail,
+    serverSyncApplied,
     visit,
   ]);
   const showsReadableRows = edgeReadAllowed && !hideOpeningThreadRows;

@@ -39,10 +39,12 @@ vi.mock('../../threads/open/threadOpenCacheController', async (importOriginal) =
 import {
   create,
   createControlledRoomTimelineHarness,
+  emitClientSync,
   flushAsyncWork,
   makeEvent,
   makeRoom,
   makeTimeline,
+  matrixClientMock,
   roomTimelineVirtualizerState,
   scrollType,
   threadRenderStateMock,
@@ -119,7 +121,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         listeners.get(event.type)?.forEach((listener) => listener(event));
       },
       getBoundingClientRect: vi.fn(() => ({ top: 0, bottom: 600 })),
-      querySelector: vi.fn(() => undefined),
+      querySelector: vi.fn<(selector: string) => object | undefined>(() => undefined),
       querySelectorAll: vi.fn(() => []),
       scrollHeight: 4000,
       clientHeight: 600,
@@ -276,6 +278,99 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       vi.useRealTimers();
     }
   });
+
+  it.each(['own', 'peer', 'offline unread'] as const)(
+    'keeps cached placement separate from follow until server catch-up (%s)',
+    async (arrival) => {
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const { TimelineViewport } = await import('../TimelineViewport');
+      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const threadId = '$opening-saved-tail';
+      const { initialEvents, model } = buildThread(threadId, '$saved-');
+      const available = initialEvents.slice(0, 3);
+      const root = available[0]!;
+      const lastRead = available[arrival === 'offline unread' ? 1 : 2]!.getId();
+      let synthetic = lastRead;
+      const timeline = makeTimeline(available);
+      Object.assign(model, {
+        events: available,
+        initialize: () => undefined,
+        initialEventsFetched: true,
+        getReadReceiptForUserId: (_user: string, real: boolean) => ({
+          eventId: real ? lastRead : synthetic,
+          data: { thread_id: threadId },
+        }),
+        getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => timeline }),
+      });
+      const room = makeRoom({ liveEvents: [root] });
+      room.getThread = (id: string) => (id === threadId ? model : null);
+      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+        beforeToken: null,
+        events: available.slice(1).map(({ event }) => event),
+        hasMoreBefore: false,
+        rootEvent: root.event,
+        relationSnapshotComplete: true,
+        snapshotComplete: true,
+        tailLoaded: true,
+      });
+      matrixClientMock.getSyncState.mockReturnValue('RECONNECTING');
+      setThreadEvents(available);
+      const { createNodeMock, renderThread, scrollElement } = makePinHarness(RoomTimeline, room);
+      const scrollToEnd = roomTimelineVirtualizerState.scrollToEndMock;
+      scrollElement.scrollTop = 3400;
+      scrollElement.querySelector.mockImplementation((selector) =>
+        selector === '[data-index="2"]' ? {} : undefined
+      );
+      let renderer: ReturnType<typeof create> | undefined;
+      const viewport = () => renderer!.root.findByType(TimelineViewport).props;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await act(async () => {
+          renderer = create(renderThread(threadId), { createNodeMock });
+          await flushAsyncWork(15);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+        });
+        expect(viewport()).toMatchObject({ hideRows: false, atBottom: false });
+        if (arrival === 'offline unread') {
+          expect(viewport().tiles.readUptoAbsoluteIndex).toBe(1);
+          return;
+        }
+
+        scrollToEnd.mockClear();
+        await act(async () => {
+          if (arrival === 'peer') available.push(initialEvents[3]!);
+          const own = makeEvent('$saved-own', {
+            threadRootId: threadId,
+            ts: 999,
+            content: {
+              body: 'Own reply',
+              'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+            },
+          });
+          available.push(own);
+          synthetic = own.getId();
+          setThreadEvents([...available]);
+          scrollElement.scrollHeight += 1000;
+          matrixClientMock.getSyncState.mockReturnValue('SYNCING');
+          emitClientSync();
+          renderer!.update(renderThread(threadId));
+          await flushAsyncWork(15);
+        });
+        if (arrival === 'peer') {
+          expect(viewport()).toMatchObject({ hideRows: false, atBottom: false });
+          expect(scrollToEnd).not.toHaveBeenCalled();
+        } else {
+          expect(viewport().atBottom).toBe(true);
+          expect(scrollToEnd).toHaveBeenCalled();
+        }
+      } finally {
+        act(() => renderer?.unmount());
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it.each(['warm', 'cold'] as const)(
     'opens %s A at Latest, targets a reply in B, and grants a fresh visit on returning to A',

@@ -17,6 +17,7 @@ type OpeningHistory = {
   backwardBoundaryConfirmed: boolean;
   tailComplete: boolean;
   connectedTail: readonly MatrixEvent[];
+  previewTail?: MatrixEvent;
 };
 
 export const readThreadOpeningEvidence = ({
@@ -28,6 +29,7 @@ export const readThreadOpeningEvidence = ({
   backwardBoundaryConfirmed,
   tailComplete,
   connectedTail,
+  previewTail,
 }: OpeningHistory) => {
   const replies = events.flatMap((event) => {
     const id = event.getId();
@@ -61,22 +63,27 @@ export const readThreadOpeningEvidence = ({
     });
   const unreadReplies = replies.filter(
     ({ event, finish }) =>
-      event.getSender() !== viewerId && isAfterThreadReceipt(evidence, event, finish)
+      event.getSender() !== viewerId &&
+      (isAfterThreadReceipt(evidence, event, finish) ||
+        // A new synthetic receipt on an own reply cannot read peers beyond the preview.
+        (!!previewTail && (finish ?? event).getTs() > previewTail.getTs()))
   );
   // Unknown targets cannot undo positive proof that the connected backlog, including
   // late finishes on older replies, is already read.
   unresolved &&= !(receiptInTail && !unreadReplies.length);
   const tail = replies.at(-1);
   const tailAlreadyRead =
-    tailComplete &&
-    !!tail &&
-    !unreadReplies.length &&
-    !isAfterThreadReceipt(evidence, tail.event, tail.finish);
+    !!tail && !unreadReplies.length && !isAfterThreadReceipt(evidence, tail.event, tail.finish);
   return {
     unreadReplies,
+    tailAlreadyRead: tailAlreadyRead && !unresolved,
     incomplete:
       unresolved ||
-      !((backwardBoundaryConfirmed && tailComplete) || receiptInTail || tailAlreadyRead),
+      !(
+        (backwardBoundaryConfirmed && tailComplete) ||
+        receiptInTail ||
+        (tailComplete && tailAlreadyRead)
+      ),
     unresolved,
     receiptInTail,
   };
@@ -104,7 +111,7 @@ export const resolveThreadOpening = ({
   }
   if (!unresolved) {
     for (const { id, event } of unreadReplies) {
-      const eventId = visibleRow(id, event);
+      const eventId = history.previewTail ? id : visibleRow(id, event);
       if (eventId) return { eventId, incomplete };
     }
   }

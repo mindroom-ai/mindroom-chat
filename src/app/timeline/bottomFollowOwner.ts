@@ -1,4 +1,5 @@
 import type { MutableRefObject } from 'react';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
 import type { ThreadOpeningChoice } from './threadOpeningUnread';
 
@@ -42,6 +43,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let destination: ThreadOpeningDestination = 'none';
   let opening = false;
   let readProtection: ThreadReadProtection | undefined;
+  let previewTail: MatrixEvent | undefined;
   // A permalink replacement can carry this explicit choice to exactly one visit.
   let latestVisit: string | undefined;
   let contact: object | undefined;
@@ -82,6 +84,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       if (threadVisit === visit) return;
       readProtection = threadReadProtection(visit, initialDestination, restoredProtection);
       destination = threadDestination(visit, initialDestination);
+      previewTail = undefined;
       threadVisit = visit;
       cancelPins();
       opening = automaticallyPlaced(destination);
@@ -97,12 +100,17 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       isOpeningThread(visit, nextVisit) && threadDestination(visit, nextVisit) === 'latest',
     threadDestination,
     threadReadProtection,
-    resolveThreadOpening: (visit: string, choice: ThreadOpeningChoice) => {
+    threadPreviewTail: (visit: string) => (threadVisit === visit ? previewTail : undefined),
+    resolveThreadOpening: (visit: string, choice: ThreadOpeningChoice, preview?: MatrixEvent) => {
       if (threadVisit !== visit || !isThreadReadProofPending(readProtection)) return false;
+      if (previewTail && (choice !== 'latest' || typeof destination === 'object')) opening = false;
       if (opening) destination = choice;
+      const reachedEdge = !previewTail && readProtection === 'pending-at-edge';
+      previewTail = preview;
+      if (preview) return true;
       if (choice === 'latest') readProtection = undefined;
       else if (choice === 'gap' || choice.incomplete) readProtection = 'gap';
-      else readProtection = readProtection === 'pending-at-edge' ? 'end' : 'unreached';
+      else readProtection = reachedEdge ? 'end' : 'unreached';
       return true;
     },
     confirmThreadOpeningCoverage: (visit: string) => {
@@ -157,6 +165,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     hasActiveRowLayer,
     arm: (kind?: 'own-send') => {
       revokePlacement();
+      previewTail = undefined;
       readProtection = undefined;
       if (kind !== 'own-send') contact = undefined;
       rowLayers.clear();

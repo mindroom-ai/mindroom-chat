@@ -265,6 +265,7 @@ export interface TimelineLiveEndOptions {
   threadOpening?: {
     visit: string;
     hasRows: boolean;
+    previewRevealed?: () => boolean;
     unread?: {
       divider: RefObject<HTMLElement | null>;
       revealed: () => boolean;
@@ -411,6 +412,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const cur = latestRef.current;
       const opening = cur.threadOpening;
       if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
+      if (opening.previewRevealed?.() && bottomFollow.threadPreviewTail(opening.visit)) return;
       if (isDisclosureRevealActive(element)) {
         bottomFollow.disarm();
         return;
