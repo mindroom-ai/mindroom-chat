@@ -73,9 +73,8 @@ export const sendScopedReceipt = async (
   const ts = confirmedReceiptTarget(event)?.origin_server_ts;
   const ack = [event.getRoomId(), scope, event.getId(), ts];
   const posted = mx.sendReceipt(event, type, { thread_id: scope });
-  if (!posted || !valid(ack)) return posted;
   await posted;
-  if (isClientDeactivated(mx) || accounts.get(user) !== account) return;
+  if (!posted || !valid(ack) || isClientDeactivated(mx) || accounts.get(user) !== account) return;
   const storage = getSafeLocalStorage();
   const key = keyOf(user);
   account.byScope = index([
