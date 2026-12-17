@@ -843,7 +843,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
           />
         )}
       </Scroll>
-      {!p.hideRows && (!p.atBottom || p.replyAbove || p.incompleteUnread) && (
+      {!(threadId && p.hideRows) && (!p.atBottom || p.replyAbove || p.incompleteUnread) && (
         <JumpToLatestAction
           onSelect={p.onJumpToLatest}
           up={latestAtTop}
