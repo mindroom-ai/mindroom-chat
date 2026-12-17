@@ -617,7 +617,9 @@ test('phone formatting keeps its own row while tablets keep formatting inline in
       )
     ).toBe(true);
     expect((await widths(page)).area).toBeGreaterThan(240);
-    await expectInlineGeometry(page, formattingToolbar(page));
+    await expect(async () => {
+      await expectInlineGeometry(page, formattingToolbar(page));
+    }).toPass({ timeout: 2_000 });
 
     await page.setViewportSize({ width: 700, height: 900 });
     await expect(more).toBeVisible();
@@ -860,7 +862,9 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
     await expect(page.getByRole('menu', { name: 'More formatting' })).toBeVisible();
     await page.keyboard.press('Escape');
     await button(page, 'Hide formatting').click();
-    expect(await expectInlineGeometry(page, formatting)).toEqual(sendAt);
+    // The trial click can briefly scale Send even after the pointer has moved away.
+    await expect.poll(() => boxOf('Send', send)).toEqual(sendAt);
+    await expectInlineGeometry(page, formatting);
   };
   const nav = page.getByRole('separator', { name: 'Resize navigation panel' });
   await page.setViewportSize({ width: 940, height: 900 });
