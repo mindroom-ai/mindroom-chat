@@ -1,18 +1,11 @@
 import { useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { claimedUploadFilesAtom } from '../composer/pendingUploadSend';
-import {
-  roomIdToReplyDraftAtomFamily,
-  roomIdToUploadItemsAtomFamily,
-  roomUploadAtomFamily,
-} from '../composer/roomInputDrafts';
-import { UploadStatus } from '../matrix/state/upload';
+import { discardAppThreadComposerDraft } from '../composer/roomInputDrafts';
 import {
   isLocalEchoEventId,
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
-import { composerStateKey } from '../navigation/conversationView';
 import type { ThreadDragData } from '../navigation/secondThread';
 import type { ThreadReadingMemory } from '../timeline/roomTimelineScroll';
 
@@ -32,18 +25,7 @@ class ThreadHandoff {
       const draft = this.drafts.get(key);
       if (!draft || this.retained.has(key) || draft.readers) return;
       this.drafts.delete(key);
-      const stateKey = composerStateKey(roomId, draft.view);
-      const uploads = roomIdToUploadItemsAtomFamily(stateKey);
-      const claimed = store.get(claimedUploadFilesAtom);
-      for (const item of store.get(uploads)) {
-        if (claimed.has(item.file)) continue;
-        if (item.compression?.status === 'compressing') item.compression.cancel();
-        const upload = store.get(roomUploadAtomFamily(item.file));
-        if (upload.status === UploadStatus.Loading) mx.cancelUpload(upload.promise);
-        roomUploadAtomFamily.remove(item.file);
-      }
-      roomIdToUploadItemsAtomFamily.remove(stateKey);
-      roomIdToReplyDraftAtomFamily.remove(stateKey);
+      discardAppThreadComposerDraft(mx, store, roomId, draft.view);
     });
   }
 }

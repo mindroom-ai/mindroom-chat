@@ -34,13 +34,12 @@ import { StateEvent } from '../matrix/types/room';
 import {
   ConversationViewContext,
   ConversationDraftViewContext,
-  composerStateKey,
   createComposerWorkSignal,
   useShownConversationView,
 } from '../navigation/conversationView';
 import {
-  roomIdToReplyDraftAtomFamily,
-  roomIdToUploadItemsAtomFamily,
+  composerReplyDraftAtom,
+  forgetConversationComposerDraft,
 } from '../composer/roomInputDrafts';
 import { RoomTimeline, type RoomTimelineProps } from '../timeline/RoomTimeline';
 import { usePanelFrame } from '../ui/panels/panelFrameContext';
@@ -200,10 +199,7 @@ export function ThreadView({
   useEffect(
     () => () => {
       last.current.onUnmount?.(last.current.threadId);
-      roomsShown.forEach((shownRoomId) => {
-        roomIdToReplyDraftAtomFamily.remove(composerStateKey(shownRoomId, view));
-        roomIdToUploadItemsAtomFamily.remove(composerStateKey(shownRoomId, view));
-      });
+      roomsShown.forEach((shownRoomId) => forgetConversationComposerDraft(shownRoomId, view));
     },
     [last, roomsShown, view]
   );
@@ -229,7 +225,7 @@ export function ThreadView({
     (forkRootId: string) => {
       // A reply chosen in the thread before the draft would take the fork's next message back
       // into the thread: the fork starts without it.
-      store.set(roomIdToReplyDraftAtomFamily(composerStateKey(roomId, view)), undefined);
+      store.set(composerReplyDraftAtom(roomId, view), undefined);
       navigateRoomThread(roomId, forkRootId, undefined, { replace: true });
       return true;
     },

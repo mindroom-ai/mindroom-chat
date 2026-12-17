@@ -65,7 +65,13 @@ it('keeps a draft through a slot move and releases only unclaimed uploads at fin
   store.set(uploads, { type: 'PUT', item: [inFlight, claimed, compressing] });
   store.set(replyDraft, reply);
   store.set(otherReply, reply);
-  const pendingSend = claimPendingUpload(store, 'send', client, { room, items: [claimed] }, vi.fn());
+  const pendingSend = claimPendingUpload(
+    store,
+    'send',
+    client,
+    { room, items: [claimed] },
+    vi.fn()
+  );
 
   try {
     await act(async () => {
