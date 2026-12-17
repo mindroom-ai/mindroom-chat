@@ -133,6 +133,7 @@ function PinnedContent({
       msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
       ts={shown.getTs()}
       edited={!!edit}
+      contentRevision={edit ?? shown}
       getContent={(() => content) as <T>() => T}
       {...options}
       mEvent={shown}

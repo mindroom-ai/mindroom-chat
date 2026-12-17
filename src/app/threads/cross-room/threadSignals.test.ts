@@ -24,6 +24,7 @@ import { aggregateSyncedQuestionAnswers } from '../../matrix/client/clientSyncPo
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
+import { answerQuestion } from '../../messages/reactions/answerQuestion';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
@@ -644,6 +645,9 @@ describe('readThreadSignals', () => {
     expect(after.hasUnansweredQuestion).toBeFalsy();
     expect(after.newCount).toBe(before.newCount);
     expect(after.lastReply).toEqual(before.lastReply);
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$loser' });
+    await answerQuestion(mx, room, ROOT, before.pendingQuestion!, '✅');
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('recovers a committed answer from a cold recursive thread page', async () => {

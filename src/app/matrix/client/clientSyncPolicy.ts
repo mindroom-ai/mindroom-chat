@@ -22,6 +22,7 @@ import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepSyncedEdits } from './syncedEdits';
 import { INTERACTIVE_ANSWER_EVENT } from '../protocol/interactiveQuestion';
+import { isTrustedMindroomAgent } from '../protocol/agentTrustStore';
 import { emptySupersededJobsState } from './supersededJobsState';
 import { keepUnsentMessages } from './unsentMessages';
 import { recordRecentLiveEvents } from './recentLiveEvents';
@@ -99,8 +100,17 @@ export const clearSyncFilterIds = (userId: string): void => {
 /** The SDK buffers non-annotation relations on unopened threads until their first page. */
 export const aggregateSyncedQuestionAnswers = (mx: MatrixClient) => {
   const aggregate = (event: MatrixEvent) => {
-    if (event.getType() === INTERACTIVE_ANSWER_EVENT && event.isRelation(RelationType.Reference))
-      mx.getRoom(event.getRoomId())?.relations.aggregateChildEvent(event);
+    if (!event.isRelation(RelationType.Reference) || event.isState() || event.isRedacted()) return;
+    const room = mx.getRoom(event.getRoomId());
+    if (!room) return;
+    if (event.getType() === INTERACTIVE_ANSWER_EVENT) room.relations.aggregateChildEvent(event);
+    // An unopened thread can hold this outside the events the SDK normally decrypts on sync.
+    // The encrypted envelope exposes the reference, but not its plaintext event type.
+    else if (
+      event.shouldAttemptDecryption() &&
+      isTrustedMindroomAgent(event.getSender(), mx.getUserId(), room)
+    )
+      void mx.decryptEventIfNeeded(event);
   };
   mx.on(ClientEvent.Event, aggregate);
   mx.on(MatrixEventEvent.Decrypted, aggregate);

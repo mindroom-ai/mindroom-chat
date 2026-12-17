@@ -3,6 +3,7 @@ import { isTrustedMindroomAgent } from './agentTrustStore';
 import { getEventReactions, getReadableContent } from '../room';
 import { isEventId, isStrictMatrixUserId } from '../../lib/matrixIds';
 import { isUnreadableYet } from '../decryptionWaits';
+import { isSameSenderEditEvent } from '../editEvent';
 import { isKnownRedactedEventId } from '../eventRevision';
 
 import { INTERACTIVE_QUESTION_KEY } from './metadata';
@@ -140,12 +141,15 @@ export const readRoomQuestionAnswer = (
   if (
     timelineSet &&
     shown &&
+    revision &&
     sender &&
     isEventId(eventId) &&
     shown.event.getId() === eventId &&
     isEventId(revisionId) &&
-    !revision?.status &&
-    !revision?.isRedacted() &&
+    !revision.status &&
+    !revision.isRedacted() &&
+    !isUnreadableYet(revision) &&
+    (!shown.edit || isSameSenderEditEvent(shown.event, shown.edit)) &&
     !shown.event.isRedacted() &&
     !isUnreadableYet(shown.event) &&
     (!room || !isKnownRedactedEventId(room, revisionId)) &&
