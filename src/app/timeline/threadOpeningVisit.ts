@@ -58,7 +58,8 @@ export const createThreadOpeningVisit = (
       if (saved && !(typeof saved === 'object' ? sameWindow : choice === 'latest'))
         owner.finishPlacement(visit);
       if (placing()) destination = choice;
-      else if (typeof destination === 'object' && incomplete(choice)) destination = 'gap';
+      else if (typeof destination === 'object' && !destination.incomplete && incomplete(choice))
+        destination = 'gap';
       if (tailTs !== undefined) proof = { ...proof, preview: { tailTs, choice } };
       else if (choice === 'latest') proof = undefined;
       else if (incomplete(choice)) proof = 'gap';

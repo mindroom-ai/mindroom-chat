@@ -8,7 +8,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
-import { deferred, gapBelow, observeThreadReceipts, settlePaint, threadPath } from '../helpers/threadHistory';
+import { deferred, gapBelow, trackReads, settlePaint, threadPath } from '../helpers/threadHistory';
 
 test.use({ viewport: { width: 1920, height: 1080 }, launchOptions: CHROMIUM_WITH_SCROLLBARS });
 
@@ -79,7 +79,7 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up' | 'held-r
       await mainHeld;
       await route.continue();
     });
-  const { dispatched } = observeThreadReceipts(page)(root);
+  const { dispatched } = trackReads(page)(root);
   await loginWithPassword(page, { homeserver, ...reader });
   await expect(page.getByRole('link', { name }).first()).toBeVisible({ timeout: 30_000 });
   await page.goto(threadPath(room, root));

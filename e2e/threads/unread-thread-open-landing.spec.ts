@@ -17,14 +17,7 @@ import {
   threadRelation,
   type MatrixSession,
 } from '../helpers/matrix';
-import {
-  deferred,
-  gapBelow,
-  observeThreadReceipts,
-  pointAtScroller,
-  scrollBox,
-  threadPath,
-} from '../helpers/threadHistory';
+import * as threadHistory from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // First useful frames and real receipt requests for bare thread links, on desktop and phone.
@@ -308,7 +301,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   // Use a real main-scoped receipt, which must not read any replies.
   await postReadReceipt(HOMESERVER, reader.accessToken, roomId, tallRoot, 'main');
 
-  const { promise: sidecar, resolve: releaseSidecar } = deferred<void>();
+  const { promise: sidecar, resolve: releaseSidecar } = threadHistory.deferred<void>();
   let sidecarRequested = false;
   await page.route(
     (requestUrl) => requestUrl.pathname.endsWith(`/download/${url.slice(6)}`),
@@ -325,13 +318,13 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await expect(page.getByRole('link', { name: roomName }).first()).toBeVisible({ timeout: 60_000 });
 
-  const receipts = observeThreadReceipts(page);
+  const receipts = threadHistory.trackReads(page);
   const open = async (thread: Opening) => {
     await page.evaluate(({ key, thread }) => localStorage.setItem(key, JSON.stringify(thread)), {
       key: TARGETS_KEY,
       thread,
     });
-    await page.goto(threadPath(roomId, thread.rootId));
+    await page.goto(threadHistory.threadPath(roomId, thread.rootId));
   };
   const frames = async (label: string) => {
     await expect
@@ -375,7 +368,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       { view: { newestShown: true, wholeAnswerLoaded: true } },
     ]);
   };
-  const scroller = scrollBox(page);
+  const scroller = threadHistory.scrollBox(page);
   const phone = browserName === 'phone' || browserName === 'chromium-phone';
   // Playwright's wheel API rejects mobile WebKit. Pair phone scroll movement with touch input.
   const touchScroll = (distance: number | 'end') =>
@@ -441,7 +434,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     const start = await position();
     if (phone) await touchScroll(450);
     else {
-      await pointAtScroller(page);
+      await threadHistory.pointAtScroller(page);
       await page.mouse.wheel(0, 450);
     }
     await expect.poll(position).toBeGreaterThan(start + 200);
@@ -451,7 +444,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     else {
       await scroller.hover();
       await page.mouse.wheel(0, 10_000);
-      await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+      await expect.poll(() => threadHistory.gapBelow(page)).toBeLessThanOrEqual(2);
     }
     await expect(page.getByText(lastParagraph, { exact: true })).toBeInViewport();
     await waitForEndReceipt(tall);

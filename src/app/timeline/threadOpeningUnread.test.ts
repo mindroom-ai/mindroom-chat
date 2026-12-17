@@ -134,7 +134,10 @@ describe('ordinary thread opening evidence', () => {
   });
 
   it('does not match a measured preview when another peer reply intervened before the same tail', () => {
-    const options = { checkPreviewWindow: true, visibleRow: () => '$anchor' };
+    const options = {
+      checkPreviewWindow: true,
+      visibleRow: (id: string) => (id === '$first' ? '$anchor' : id),
+    };
     const saved = open([root, first, later], options);
     expect(saved).toMatchObject({
       eventId: '$anchor',

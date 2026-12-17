@@ -13,7 +13,7 @@ import {
   deferred,
   filterWithheldEvents,
   gapBelow,
-  observeThreadReceipts,
+  trackReads,
   pointAtScroller,
   scrollBox,
   settlePaint,
@@ -91,7 +91,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest' | 'delaye
     }
     await route.continue();
   });
-  const { dispatched, acknowledged } = observeThreadReceipts(page)(root);
+  const { dispatched, acknowledged } = trackReads(page)(root);
   if (receipt === 'recent' || receipt === 'latest') {
     await page.addInitScript(
       ([first, last]) => {

@@ -1,4 +1,11 @@
-import { createClient, MatrixEvent, ReceiptType, RelationType, Room, RoomEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  ReceiptType,
+  RelationType,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';

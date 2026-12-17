@@ -230,16 +230,11 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
 
   it('consumes a protected send pin without following the next peer commit', () => {
     const { scroller } = createTrackedScroller();
-    const { bottomFollow, scrollToBottomRef } = trackedRoom(scroller);
-    bottomFollow.commitThreadVisit('gap', false, () => false);
-    const view = mountLiveEndHarness(scroller, {
-      surface: 'thread',
-      itemCount: 2,
-      bottomFollow,
-      scrollToBottomRef,
-    });
-    bottomFollow.arm('own-send');
-    requestBottomPin(scrollToBottomRef, true);
+    const pins = trackedRoom(scroller);
+    pins.bottomFollow.commitThreadVisit('gap', false, () => false);
+    const view = mountLiveEndHarness(scroller, { ...pins, surface: 'thread', itemCount: 2 });
+    pins.bottomFollow.arm('own-send');
+    requestBottomPin(pins.scrollToBottomRef, true);
     scroller.scrollHeight += 40;
     view.commit();
     expect(scroller.scrollTop).toBe(640);

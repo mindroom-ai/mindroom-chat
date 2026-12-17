@@ -103,7 +103,9 @@ export const readThreadOpeningEvidence = ({
       checkPreviewWindow && JSON.stringify(replies.map(({ id, finish }) => [id, finish?.getId()])),
     tailAlreadyRead,
     incomplete:
-      unresolved || !tailComplete || !(backwardBoundaryConfirmed || receiptInTail || tailAlreadyRead),
+      unresolved ||
+      !tailComplete ||
+      !(backwardBoundaryConfirmed || receiptInTail || tailAlreadyRead),
     unresolved,
     receiptInTail,
   };

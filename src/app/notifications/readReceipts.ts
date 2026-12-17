@@ -517,10 +517,8 @@ export const markThreadAsRead = async (
     current &&
     (acknowledgedTail.get(current) === targetId ||
       threadReceiptReads(room, current, mx.getUserId(), target, parent, explicit))
-  ) {
-    confirm();
-    return;
-  }
+  )
+    return confirm();
   const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
   // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
   const liveTail = !shown && current ? wholeThreadTail(room, current).target : undefined;

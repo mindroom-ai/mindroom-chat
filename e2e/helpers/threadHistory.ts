@@ -58,7 +58,7 @@ export const findThreadScroller = (element: Element): HTMLElement => {
 };
 
 // Page listeners survive reloads. A failed or aborted POST is still a read attempt.
-export const observeThreadReceipts = (page: Page) => {
+export const trackReads = (page: Page) => {
   const threads = new Map<
     string,
     { dispatched: string[]; acknowledged: string[]; responses: [string, number][] }
