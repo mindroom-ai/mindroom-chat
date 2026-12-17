@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, MatrixEvent, RelationType, Room, type IEvent } from 'matrix-js-sdk';
-import { afterEach, expect, it, vi } from 'vitest';
-import { createInitializedThreadForRoot } from '../event-store/sdk/threadBootstrapSdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { buildCrossRoomThreadIndexEntry } from '../threads/cross-room/crossRoomThreadIndex';
 import { readThreadSignals } from '../threads/cross-room/threadSignals';
@@ -18,7 +18,13 @@ it.each([false, true])(
     const agent = '@mindroom_code:example.org';
     const roomId = '!questions:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
-  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    const previousThreadSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    onTestFinished(() => {
+      Thread.hasServerSideSupport = previousThreadSupport;
+    });
     const room = new Room(roomId, mx, viewer, { timelineSupport: true });
     room.updateMyMembership('join');
     mx.store.storeRoom(room);
@@ -38,8 +44,8 @@ it.each([false, true])(
       content: { msgtype: 'm.text', body: 'Prepare report' },
     });
     room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
-    const thread = createInitializedThreadForRoot(room, root);
-    thread.addEvents(
+    room.createThread('$root', root, [], false);
+    await room.addLiveEvents(
       [
         event('$q', -2000, {
           content: {
@@ -53,8 +59,9 @@ it.each([false, true])(
           },
         }),
       ],
-      false
+      { addToState: false }
     );
+    expect(room.findEventById('$q')).toBeDefined();
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: '$root',
