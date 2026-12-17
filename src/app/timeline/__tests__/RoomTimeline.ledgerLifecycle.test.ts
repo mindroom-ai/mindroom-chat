@@ -251,6 +251,36 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
+  it('pages on an upward wheel after moving a short caught-up thread to another pane', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const probe = vi.spyOn(await import('../../event-store/cache/cacheProbe'), 'countCacheProbe');
+    const threadId = '$short-handoff';
+    const { initialEvents, model } = buildThread(threadId, '$short-');
+    const room = makeRoom({ liveEvents: [] });
+    room.getThread = () => model;
+    setThreadEvents([model.rootEvent, initialEvents.at(-1)!]);
+    const { createNodeMock, renderThread, scrollElement } = makePinHarness(RoomTimeline, room, {
+      place: { latest: true, readProtection: 'end' },
+    });
+    scrollElement.scrollHeight = scrollElement.clientHeight;
+    scrollElement.querySelector.mockReturnValue({});
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      await act(async () => {
+        renderer = create(renderThread(threadId), { createNodeMock });
+        await flushAsyncWork(15);
+      });
+      await act(async () => {
+        scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: -80 }));
+        await flushAsyncWork();
+      });
+      expect(probe).toHaveBeenCalledWith('threadAutoPaginateBackFired');
+    } finally {
+      probe.mockRestore();
+      act(() => renderer?.unmount());
+    }
+  });
+
   it('reveals partial history without letting delayed replies take over the opening', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const { JumpToLatestAction } = await import('../RoomTimelineOverlays');

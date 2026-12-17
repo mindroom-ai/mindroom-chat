@@ -293,6 +293,40 @@ test('recovering history at the fallback edge does not read it for the reader', 
   }
 });
 
+for (const away of [false, true]) {
+  test(`Escape after passive recovery follows only an existing edge (away: ${away})`, async ({
+    page,
+  }) => {
+    const thread = await seed(page, 'older');
+    try {
+      await thread.open();
+      await expect(thread.warning).toBeVisible();
+      thread.releaseOlder();
+      await expect(thread.warning).toHaveCount(0);
+      await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+      if (away) {
+        await pointAtScroller(page);
+        await page.mouse.wheel(0, -450);
+        await expect.poll(() => gapBelow(page)).toBeGreaterThan(200);
+      }
+      await page.keyboard.press('Escape');
+      await expect.poll(() => thread.acknowledged).toContain(thread.newest);
+      const next = await thread.send('Another release note');
+      await expect(thread.row(next)).toBeAttached();
+      if (away) {
+        await settlePaint(page);
+        expect(await gapBelow(page)).toBeGreaterThan(200);
+        expect(thread.dispatched).not.toContain(next);
+      } else {
+        await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+        await expect.poll(() => thread.acknowledged).toContain(next);
+      }
+    } finally {
+      thread.releaseOlder();
+    }
+  });
+}
+
 test('a caught-up thread paints its newest reply without waiting for older history', async ({
   page,
 }) => {

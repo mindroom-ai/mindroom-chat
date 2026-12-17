@@ -846,6 +846,20 @@ describe('useRoomLiveRenderController, thread open', () => {
     }
   );
 
+  it('pins a pending reply without reading the fallback or losing its warning on failure', () => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit(THREAD_ID, 'pending');
+    owner.resolveThreadOpening(THREAD_ID, 'gap');
+    const view = renderController({ bottomFollow: owner, threadId: THREAD_ID, fromBottom: 10 });
+    const reply = pending(threadReply('~txn-reply'));
+    view.echoAdded(reply);
+    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(owner.mayFollowThreadEdge()).toBe(false);
+    reply.setStatus(EventStatus.NOT_SENT);
+    view.echoStatusChanged(reply);
+    expect(owner.threadReadProtection(THREAD_ID)).toBe('gap');
+  });
+
   it('adds a pending reply before the server confirms it, but not a pending edit', () => {
     const view = renderController({ threadId: THREAD_ID, threadRows: [THREAD_ID, THREAD_ROW] });
     const reply = pending(threadReply('~txn-reply'));
