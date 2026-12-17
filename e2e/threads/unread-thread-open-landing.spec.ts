@@ -238,6 +238,68 @@ const fullAnswer = {
   'io.mindroom.stream_status': 'completed',
 };
 
+const seedSidecar = async (room: string, reader: MatrixSession, agent: MatrixSession) => {
+  const send = (sender: MatrixSession, content: Record<string, unknown>) =>
+    sendRoomMessage(HOMESERVER, sender.accessToken, room, { msgtype: 'm.text', ...content });
+  const tallRoot = await send(reader, { body: 'Walk me through the verification' });
+  const answer = await send(agent, {
+    body: 'Checking the evidence.',
+    'io.mindroom.stream_status': 'streaming',
+    ...threadRelation(tallRoot),
+  });
+  const bytes = Buffer.from(JSON.stringify(fullAnswer));
+  const upload = await fetch(`${HOMESERVER}/_matrix/media/v3/upload?filename=verification.json`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${agent.accessToken}`, 'Content-Type': 'application/json' },
+    body: bytes,
+  });
+  expect(upload.ok).toBe(true);
+  const { content_uri: url } = (await upload.json()) as { content_uri: string };
+  const preview = {
+    msgtype: 'm.file',
+    body: firstParagraph,
+    filename: 'verification.json',
+    info: { mimetype: 'application/json', size: bytes.length },
+    url,
+    'io.mindroom.stream_status': 'completed',
+    'io.mindroom.long_text': {
+      version: 2,
+      encoding: 'matrix_event_content_json',
+      original_event_size: bytes.length,
+      preview_size: firstParagraph.length,
+      is_complete_content: true,
+    },
+  };
+  const finishId = await send(agent, {
+    ...preview,
+    'm.new_content': preview,
+    'm.relates_to': { rel_type: 'm.replace', event_id: answer },
+  });
+  return { tall: { rootId: tallRoot, firstId: answer, newestId: answer, finishId, lastParagraph }, url };
+};
+
+const holdSidecar = async (page: Page, url: string) => {
+  const { promise: sidecar, resolve: releaseSidecar } = threadHistory.deferred<void>();
+  let sidecarRequested = false;
+  await page.route(
+    (requestUrl) => requestUrl.pathname.endsWith(`/download/${url.slice(6)}`),
+    async (route) => {
+      sidecarRequested = true;
+      await sidecar;
+      await route.continue();
+    }
+  );
+  return { requested: () => sidecarRequested, release: releaseSidecar };
+};
+
+const openThread = async (page: Page, room: string, thread: Opening) => {
+  await page.evaluate(({ key, thread }) => localStorage.setItem(key, JSON.stringify(thread)), {
+    key: TARGETS_KEY,
+    thread,
+  });
+  await page.goto(threadHistory.threadPath(room, thread.rootId));
+};
+
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
@@ -352,6 +414,47 @@ test('a delayed repair follows Latest after the reader deliberately returns to t
   page,
 }) => recoverFinish(page, true));
 
+test('a caught-up thread follows Latest when a held answer expands', async ({ page }) => {
+  const reader = await registerDisposableUser(`caught_up_sidecar_${RUN}`, PASSWORD);
+  const agent = await registerAgentAccount(HOMESERVER, 'writer');
+  const name = `Answer already read ${RUN}`;
+  const room = await createRoom(HOMESERVER, reader.accessToken, { name, invite: [agent.userId] });
+  await joinRoom(HOMESERVER, agent.accessToken, room);
+  const { tall, url } = await seedSidecar(room, reader, agent);
+  await postReadReceipt(HOMESERVER, reader.accessToken, room, tall.rootId, 'main');
+  await postReadReceipt(HOMESERVER, reader.accessToken, room, tall.finishId, tall.rootId);
+  const sidecar = await holdSidecar(page, url);
+  const reads = threadHistory.trackReads(page);
+  const box = threadHistory.scrollBox(page);
+  const last = box.getByText(lastParagraph, { exact: true });
+  const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
+  const divider = page.getByRole('separator', { name: 'New Messages' });
+  await page.addInitScript(recordFrames, TARGETS_KEY);
+  try {
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    await expect(page.getByRole('link', { name }).first()).toBeVisible();
+    await page.bringToFront();
+    await openThread(page, room, tall);
+    await expect.poll(sidecar.requested).toBe(true);
+    await expect(box.getByText(firstParagraph, { exact: true })).toBeInViewport();
+    await expect.poll(async () => (await readFrames(page)).at(-1)).toMatchObject({
+      firstShown: true,
+      newestShown: true,
+      wholeAnswerLoaded: false,
+      dividerTop: null,
+    });
+    await expect(jump).toHaveCount(0);
+  } finally {
+    sidecar.release();
+  }
+  await expect(last).toBeInViewport({ ratio: 0.9 });
+  await expect.poll(() => threadHistory.gapBelow(page, box)).toBeLessThanOrEqual(LANDED_PX);
+  await expect(jump).toHaveCount(0);
+  await expect(divider).toHaveCount(0);
+  expect(reads(tall.rootId).dispatched).toEqual([]);
+  expect(reads('main').dispatched).toEqual([]);
+});
+
 const threadOpenLandings = async (page: Page, browserName: string, holdSync = false) => {
   const reader = await registerDisposableUser(`utol_reader_${browserName}_${RUN}`, PASSWORD);
   const people: [DisposableUser, DisposableUser] = [
@@ -380,55 +483,11 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
     body: 'The checklist is signed.',
     ...threadRelation(shortRoot),
   });
-  const tallRoot = await send(reader, { body: 'Walk me through the verification' });
-  const answer = await send(agent, {
-    body: 'Checking the evidence.',
-    'io.mindroom.stream_status': 'streaming',
-    ...threadRelation(tallRoot),
-  });
-  const bytes = Buffer.from(JSON.stringify(fullAnswer));
-  const upload = await fetch(`${HOMESERVER}/_matrix/media/v3/upload?filename=verification.json`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${agent.accessToken}`, 'Content-Type': 'application/json' },
-    body: bytes,
-  });
-  expect(upload.ok).toBe(true);
-  const { content_uri: url } = (await upload.json()) as { content_uri: string };
-  const preview = {
-    msgtype: 'm.file',
-    body: firstParagraph,
-    filename: 'verification.json',
-    info: { mimetype: 'application/json', size: bytes.length },
-    url,
-    'io.mindroom.stream_status': 'completed',
-    'io.mindroom.long_text': {
-      version: 2,
-      encoding: 'matrix_event_content_json',
-      original_event_size: bytes.length,
-      preview_size: firstParagraph.length,
-      is_complete_content: true,
-    },
-  };
-  const finishId = await send(agent, {
-    ...preview,
-    'm.new_content': preview,
-    'm.relates_to': { rel_type: 'm.replace', event_id: answer },
-  });
-  const tall = { rootId: tallRoot, firstId: answer, newestId: answer, finishId, lastParagraph };
+  const { tall, url } = await seedSidecar(roomId, reader, agent);
   const short = { rootId: shortRoot, firstId: shortId, newestId: shortId };
   // Use a real main-scoped receipt, which must not read any replies.
-  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, tallRoot, 'main');
-
-  const { promise: sidecar, resolve: releaseSidecar } = threadHistory.deferred<void>();
-  let sidecarRequested = false;
-  await page.route(
-    (requestUrl) => requestUrl.pathname.endsWith(`/download/${url.slice(6)}`),
-    async (route) => {
-      sidecarRequested = true;
-      await sidecar;
-      await route.continue();
-    }
-  );
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, tall.rootId, 'main');
+  const sidecar = await holdSidecar(page, url);
   await page.addInitScript(recordFrames, TARGETS_KEY);
   await page.addInitScript(() => {
     if (!localStorage.getItem('e2e-unfocused-opening')) return;
@@ -442,13 +501,7 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
   await expect(page.getByRole('link', { name: roomName }).first()).toBeVisible({ timeout: 60_000 });
 
   const receipts = threadHistory.trackReads(page);
-  const open = async (thread: Opening) => {
-    await page.evaluate(({ key, thread }) => localStorage.setItem(key, JSON.stringify(thread)), {
-      key: TARGETS_KEY,
-      thread,
-    });
-    await page.goto(threadHistory.threadPath(roomId, thread.rootId));
-  };
+  const open = (thread: Opening) => openThread(page, roomId, thread);
   const frames = async (label: string) => {
     await expect
       .poll(async () => (await readFrames(page)).length, { timeout: 20_000 })
@@ -614,7 +667,7 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
   await test.step('a finished long answer opens at its start, even if the sidecar loads later', async () => {
     try {
       await open(tall);
-      await expect.poll(() => sidecarRequested).toBe(true);
+      await expect.poll(sidecar.requested).toBe(true);
       await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
       await expect
         .poll(async () => (await readFrames(page)).some((frame) => frame.firstMounted))
@@ -624,9 +677,9 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
         wholeAnswerLoaded: false,
         dividerTop: expect.any(Number),
       });
-      await expect.poll(() => receipts(tall.rootId).responses).toEqual([[finishId, 200]]);
+      await expect.poll(() => receipts(tall.rootId).responses).toEqual([[tall.finishId, 200]]);
     } finally {
-      releaseSidecar();
+      sidecar.release();
     }
     await expect(page.getByText(lastParagraph, { exact: true })).toBeAttached();
     await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
@@ -638,7 +691,7 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
       newestShown: false,
       dividerTop: expect.any(Number),
     });
-    expect(receipts(tall.rootId).dispatched).toEqual([finishId]);
+    expect(receipts(tall.rootId).dispatched).toEqual([tall.finishId]);
   });
   await test.step('a short unread fits with the divider, and a caught-up reload shows Latest', async () => {
     await open(short);
