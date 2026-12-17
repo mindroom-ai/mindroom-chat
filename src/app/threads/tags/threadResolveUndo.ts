@@ -6,6 +6,7 @@ type Store = ReturnType<typeof createStore>;
 export type ThreadResolveUndoItem = Readonly<{
   threadRootId: string;
   title?: string;
+  priorDraftTombstoneId?: string;
   snooze?: Readonly<{ metadata: TagMetadata; clearing: Promise<void> }>;
 }>;
 

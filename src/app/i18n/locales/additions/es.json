@@ -314,7 +314,20 @@
       "raw": "Sin formato",
       "download": "Descargar",
       "retryDownload": "Reintentar descarga",
-      "tooLargeToRender": "El archivo es demasiado grande para la vista previa con formato. Se muestra el texto original."
+      "tooLargeToRender": "El archivo es demasiado grande para la vista previa con formato. Se muestra el texto original.",
+      "previewByteLimit": "Este archivo supera los límites de la vista previa. Descárgalo para verlo.",
+      "invalidDelimitedText": "El texto delimitado no es válido. Se muestra el texto original.",
+      "filterTable": "Filtrar filas…",
+      "tableCounts": "Filas: {{rows}} · Columnas: {{columns}} · Coincidencias: {{matches}}",
+      "tableTruncated": "Se muestra la primera parte de la tabla. Descarga el archivo para ver todas las filas y columnas.",
+      "invalidJson": "JSON no válido. Se muestra el texto original.",
+      "jsonLineValue": "Valor",
+      "noJsonRecords": "No hay registros de objetos JSON para mostrar. Se muestra el texto original.",
+      "invalidJsonLines": "Líneas no válidas omitidas: {{count}}",
+      "xlsxUnsupported": "Este libro usa un formato que no se puede previsualizar aquí.",
+      "xlsxEncrypted": "No se pueden previsualizar los libros de Excel cifrados o antiguos.",
+      "xlsxInvalid": "No se pudo leer este libro.",
+      "worksheets": "Hojas de cálculo"
     },
     "eventSourceViewer": {
       "metaEventId": "Evento",

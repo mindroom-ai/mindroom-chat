@@ -10,7 +10,10 @@ import { describeAttachment, type DockedAttachmentKind } from '../messages/viewe
 import { AttachmentSidePanel } from './AttachmentSidePanel';
 import { useAttachmentTabs } from './useAttachmentTabs';
 
-vi.mock('../event-store/cache/attachmentRepository', () => ({ downloadCachedAttachment: vi.fn() }));
+vi.mock('../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../event-store/cache/attachmentRepository')>()),
+  downloadCachedAttachment: vi.fn(),
+}));
 
 const userId = '@reader:example.org';
 const client = createClient({ baseUrl: 'https://example.org', userId });
@@ -27,12 +30,13 @@ const file = (kind: DockedAttachmentKind, name: string) =>
 const pdf = file('pdf', 'fixture.pdf');
 const html = file('html', 'fixture.html');
 const text = file('text', 'fixture.txt');
+const csv = file('csv', 'fixture.csv');
 
 function Panel({ folded = false }: { folded?: boolean }) {
   const tabs = useAttachmentTabs(client, userId, room);
   return (
     <MatrixClientProvider value={client}>
-      {[pdf, html, text].map((item) => (
+      {[pdf, html, text, csv].map((item) => (
         <button type="button" key={item.name} onClick={() => tabs.dock(item)}>
           Dock {item.name}
         </button>
@@ -191,4 +195,30 @@ it('releases active PDF URLs on tab switches and fold and does not close on Esca
   expect(screen.queryByRole('tabpanel')).toBeNull();
   expect(revoke).toHaveBeenCalledTimes(2);
   expect(revoke).toHaveBeenLastCalledWith(pdfUrl);
+});
+
+it('keeps the structured attachment mode per docked tab and caps its download before decoding', async () => {
+  vi.mocked(downloadCachedAttachment).mockImplementation(
+    async (_client, source) =>
+      new NodeBlob([
+        source.mxcUri.endsWith('.csv') ? 'name,score\r\nLemon,4' : 'Notes',
+      ]) as unknown as Blob
+  );
+  render(<Panel />);
+  dock(csv.name);
+  await screen.findByRole('table', { name: csv.name });
+  expect(downloadCachedAttachment).toHaveBeenLastCalledWith(client, expect.anything(), {
+    signal: expect.any(AbortSignal),
+    maxBytes: 10 * 1024 * 1024,
+  });
+  const rawTab = () => screen.getByRole('tab', { name: 'Raw' });
+  fireEvent.click(rawTab());
+  expect(screen.getByText(/Lemon,4/)).toBeTruthy();
+  dock(text.name);
+  await screen.findByText('Notes');
+  fireEvent.click(tab(csv.name));
+  await screen.findByText(/Lemon,4/);
+  expect(rawTab().getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(tab(csv.name).id).not.toContain('mxc');
 });

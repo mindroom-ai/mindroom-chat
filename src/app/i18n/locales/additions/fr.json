@@ -314,7 +314,20 @@
       "raw": "Brut",
       "download": "Télécharger",
       "retryDownload": "Réessayer le téléchargement",
-      "tooLargeToRender": "Le fichier est trop volumineux pour un aperçu mis en forme. Le texte brut est affiché."
+      "tooLargeToRender": "Le fichier est trop volumineux pour un aperçu mis en forme. Le texte brut est affiché.",
+      "previewByteLimit": "Ce fichier dépasse les limites de l’aperçu. Téléchargez-le pour le consulter.",
+      "invalidDelimitedText": "Le texte délimité est mal formé. Affichage du texte brut.",
+      "filterTable": "Filtrer les lignes…",
+      "tableCounts": "Lignes : {{rows}} · Colonnes : {{columns}} · Résultats : {{matches}}",
+      "tableTruncated": "Seule la première partie du tableau est affichée. Téléchargez le fichier pour voir toutes les lignes et colonnes.",
+      "invalidJson": "JSON non valide. Affichage du texte brut.",
+      "jsonLineValue": "Valeur",
+      "noJsonRecords": "Aucun objet JSON à afficher. Affichage du texte brut.",
+      "invalidJsonLines": "Lignes non valides ignorées : {{count}}",
+      "xlsxUnsupported": "Le format de ce classeur ne peut pas être prévisualisé ici.",
+      "xlsxEncrypted": "Les classeurs Excel chiffrés ou anciens ne peuvent pas être prévisualisés.",
+      "xlsxInvalid": "Impossible de lire ce classeur.",
+      "worksheets": "Feuilles de calcul"
     },
     "eventSourceViewer": {
       "metaEventId": "Événement",

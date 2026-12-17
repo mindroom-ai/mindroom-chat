@@ -304,7 +304,20 @@
       "raw": "Mentah",
       "download": "Unduh",
       "retryDownload": "Coba unduh lagi",
-      "tooLargeToRender": "File ini terlalu besar untuk pratinjau terformat. Teks sumber ditampilkan."
+      "tooLargeToRender": "File ini terlalu besar untuk pratinjau terformat. Teks sumber ditampilkan.",
+      "previewByteLimit": "File ini melebihi batas pratinjau. Unduh untuk melihatnya.",
+      "invalidDelimitedText": "Teks berpemisah tidak valid. Menampilkan teks mentah.",
+      "filterTable": "Filter baris…",
+      "tableCounts": "Baris: {{rows}} · Kolom: {{columns}} · Hasil: {{matches}}",
+      "tableTruncated": "Hanya bagian awal tabel yang ditampilkan. Unduh file untuk melihat semua baris dan kolom.",
+      "invalidJson": "JSON tidak valid. Menampilkan teks mentah.",
+      "jsonLineValue": "Nilai",
+      "noJsonRecords": "Tidak ada rekaman objek JSON untuk ditampilkan. Menampilkan teks mentah.",
+      "invalidJsonLines": "Baris tidak valid yang dilewati: {{count}}",
+      "xlsxUnsupported": "Format buku kerja ini tidak dapat dipratinjau di sini.",
+      "xlsxEncrypted": "Buku kerja Excel yang terenkripsi atau berformat lama tidak dapat dipratinjau.",
+      "xlsxInvalid": "Buku kerja ini tidak dapat dibaca.",
+      "worksheets": "Lembar kerja"
     },
     "eventSourceViewer": {
       "metaEventId": "Acara",

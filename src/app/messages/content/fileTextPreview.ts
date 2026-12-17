@@ -76,6 +76,9 @@ const LANGUAGE_BY_FILENAME = new Map([
 
 const LANGUAGE_BY_TEXT_MIME_TYPE = new Map([
   ['application/json', 'json'],
+  ['application/x-ndjson', 'json'],
+  ['application/jsonl', 'json'],
+  ['application/csv', 'plaintext'],
   ['application/ld+json', 'json'],
   ['application/xml', 'xml'],
   ['application/x-yaml', 'yaml'],
@@ -116,6 +119,50 @@ const MIME_LANGUAGE_SUFFIXES = ['json', 'xml', 'yaml', 'javascript', 'typescript
 const getBaseMimeType = (mimeType: unknown): string =>
   typeof mimeType === 'string' ? getMimeTypeBase(mimeType) : '';
 
+const getExtension = (fileName: unknown): string =>
+  typeof fileName === 'string' ? getFileNameExt(fileName.toLowerCase()) : '';
+
+const isGenericTextMime = (mime: string): boolean =>
+  mime === 'text/plain' || FILENAME_FALLBACK_MIME_TYPES.has(mime);
+
+export type StructuredTextKind = 'csv' | 'tsv' | 'json' | 'jsonl';
+export const MAX_XLSX_PREVIEW_BYTES = 25 * 1024 * 1024;
+export const MAX_STRUCTURED_TEXT_BYTES = 10 * 1024 * 1024;
+
+export function getStructuredTextKind(
+  fileName: unknown,
+  mimeType: unknown
+): StructuredTextKind | undefined {
+  const mime = getBaseMimeType(mimeType);
+  if (mime === 'text/csv' || mime === 'application/csv' || mime === 'text/x-csv') return 'csv';
+  if (mime === 'text/tab-separated-values') return 'tsv';
+  const ext = getExtension(fileName);
+  const generic = isGenericTextMime(mime);
+  if (
+    mime === 'application/x-ndjson' ||
+    mime === 'application/jsonl' ||
+    ((ext === 'jsonl' || ext === 'ndjson') && (mime === 'application/json' || generic))
+  )
+    return 'jsonl';
+  if (
+    ext !== 'jsonc' &&
+    (mime === 'application/json' || mime === 'application/ld+json' || (ext === 'json' && generic))
+  )
+    return 'json';
+  if (ext === 'csv' && (mime === 'application/vnd.ms-excel' || generic)) return 'csv';
+  if (ext === 'tsv' && generic) return 'tsv';
+  return undefined;
+}
+
+export const isXlsxFile = (fileName: unknown, mimeType: unknown): boolean => {
+  const mime = getBaseMimeType(mimeType);
+  return (
+    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    (getExtension(fileName) === 'xlsx' &&
+      (FILENAME_FALLBACK_MIME_TYPES.has(mime) || mime === 'application/zip'))
+  );
+};
+
 const getFileNameLanguage = (fileName: unknown): string | undefined => {
   if (typeof fileName !== 'string') return undefined;
   const name = fileName.toLowerCase();
@@ -143,6 +190,7 @@ export const isTextPreviewableFile = (fileName: unknown, mimeType: unknown): boo
   const base = getBaseMimeType(mimeType);
   return (
     base.startsWith('text/') ||
+    (base === 'application/vnd.ms-excel' && getExtension(fileName) === 'csv') ||
     LANGUAGE_BY_TEXT_MIME_TYPE.has(base) ||
     (FILENAME_FALLBACK_MIME_TYPES.has(base) && getFileNameLanguage(fileName) !== undefined)
   );
@@ -155,10 +203,7 @@ export const isMarkdownFile = (fileName: unknown, mimeType: unknown): boolean =>
   const nameLang = getFileNameLanguage(fileName);
   const mimeLang = LANGUAGE_BY_TEXT_MIME_TYPE.get(base);
   return (
-    (nameLang === 'markdown' &&
-      (base === 'text/plain' ||
-        mimeLang === 'markdown' ||
-        FILENAME_FALLBACK_MIME_TYPES.has(base))) ||
+    (nameLang === 'markdown' && (mimeLang === 'markdown' || isGenericTextMime(base))) ||
     (mimeLang === 'markdown' && (nameLang === undefined || nameLang === 'plaintext'))
   );
 };
@@ -168,10 +213,10 @@ export const isHtmlFile = (fileName: unknown, mimeType: unknown): boolean => {
   if (!isTextPreviewableFile(fileName, mimeType)) return false;
   const base = getBaseMimeType(mimeType);
   const nameLang = getFileNameLanguage(fileName);
-  const extension = typeof fileName === 'string' ? getFileNameExt(fileName.toLowerCase()) : '';
+  const extension = getExtension(fileName);
   return (
     ((extension === 'html' || extension === 'htm') &&
-      (base === 'text/html' || base === 'text/plain' || FILENAME_FALLBACK_MIME_TYPES.has(base))) ||
+      (base === 'text/html' || isGenericTextMime(base))) ||
     (base === 'text/html' && (nameLang === undefined || nameLang === 'plaintext'))
   );
 };

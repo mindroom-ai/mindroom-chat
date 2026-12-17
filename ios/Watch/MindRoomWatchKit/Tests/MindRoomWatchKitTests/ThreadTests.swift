@@ -2,30 +2,103 @@ import XCTest
 @testable import MindRoomWatchKit
 
 final class ThreadTagsTests: XCTestCase {
-    private func tag(_ key: String, _ content: JSON) -> JSON {
-        ["type": "com.mindroom.thread.tags", "state_key": key, "content": content]
+    private let resolved: JSON = ["set_by": "@alice:example.org", "set_at": "2026-11-14T00:00:00Z"]
+    private let resolvedKey = #"["$root","resolved"]"#
+    private let restrictionsKey = "com.mindroom.turn_restrictions"
+
+    private var legacy: JSON { tag("$root", ["tags": ["resolved": resolved]]) }
+
+    private func tag(_ key: String, _ content: Any?) -> JSON {
+        var event: JSON = ["type": "com.mindroom.thread.tags", "state_key": key]
+        event["content"] = content
+        return event
     }
 
     func testResolvedTagMarksTheRoot() {
-        let state = [tag(#"["$a","resolved"]"#, ["set_by": "@bas:x", "set_at": "2026-11-14T00:00:00Z"]),
-                     tag(#"["$b","resolved"]"#, [:]),
+        let state = [tag(#"["$a","resolved"]"#, resolved),
+                     tag(#"["$b","resolved"]"#, [:] as JSON),
                      ["type": "m.room.name", "state_key": "", "content": ["name": "Notes"]]]
         XCTAssertEqual(ThreadTags.resolvedRoots(state: state), ["$a"])
     }
 
     func testLegacyTagsAndPinnedThreads() {
         // As the web client: a pinned event (m.room.pinned_events) never reads as resolved; a "pinned" tag does not count.
-        let state = [tag("$old", ["tags": ["resolved": ["set_by": "@bas:x"]]]),
-                     tag(#"["$p","resolved"]"#, ["set_by": "@bas:x"]),
-                     tag(#"["$t","resolved"]"#, ["set_by": "@bas:x"]),
-                     tag(#"["$t","pinned"]"#, ["set_by": "@bas:x"]),
+        let state = [legacy,
+                     tag(#"["$p","resolved"]"#, resolved),
+                     tag(#"["$t","resolved"]"#, resolved),
+                     tag(#"["$t","pinned"]"#, resolved),
                      ["type": "m.room.pinned_events", "state_key": "", "content": ["pinned": ["$p"]]]]
-        XCTAssertEqual(ThreadTags.resolvedRoots(state: state), ["$old", "$t"])
+        XCTAssertEqual(ThreadTags.resolvedRoots(state: state), ["$root", "$t"])
     }
 
     func testAPerTagTombstoneReopensALegacyResolvedThread() {
-        let state = [tag("$old", ["tags": ["resolved": ["set_by": "@bas:x"]]]), tag(#"["$old","resolved"]"#, [:])]
+        let state = [legacy, tag(resolvedKey, [:] as JSON)]
         XCTAssertEqual(ThreadTags.resolvedRoots(state: state), [])
+    }
+
+    func testDraftReopenRequiresAJSONBooleanWithOrWithoutLegacyResolution() throws {
+        let cases: [(String, Set<String>)] = [("true", []), ("1", ["$root"])]
+        for (noTools, withLegacy) in cases {
+            let json = #"{"com.mindroom.turn_restrictions":{"denied":[],"no_tools":\#(noTools)}}"#
+            let content = try JSONSerialization.jsonObject(with: Data(json.utf8))
+            let canonical = tag(resolvedKey, content)
+            XCTAssertEqual(ThreadTags.resolvedRoots(state: [canonical]), [], noTools)
+            XCTAssertEqual(ThreadTags.resolvedRoots(state: [legacy, canonical]), withLegacy, noTools)
+        }
+    }
+
+    func testMalformedCanonicalContentDoesNotResolveOrSuppressLegacy() {
+        let draftOnly: JSON = ["denied": [Any](), "no_tools": true]
+        let nearMisses: [Any?] = [
+            [restrictionsKey: ["denied": [Any](), "no_tools": "true"] as JSON],
+            [restrictionsKey: ["denied": [Any](), "no_tools": false] as JSON],
+            [restrictionsKey: ["no_tools": true]],
+            [restrictionsKey: ["denied": ["automation:write"], "no_tools": true] as JSON],
+            [restrictionsKey: draftOnly.merging(["extra": true]) { _, new in new }],
+            [restrictionsKey: draftOnly, "extra": true] as JSON,
+            ["extra": true], nil, NSNull(), [Any](), "not an object",
+        ]
+        for content in nearMisses {
+            let canonical = tag(resolvedKey, content)
+            XCTAssertEqual(ThreadTags.resolvedRoots(state: [canonical]), [], "\(String(describing: content))")
+            XCTAssertEqual(ThreadTags.resolvedRoots(state: [legacy, canonical]), ["$root"], "\(String(describing: content))")
+        }
+    }
+
+    func testActiveRecordWithProvenanceAndANormalizedStateKeyStaysResolved() {
+        var content = resolved
+        content[restrictionsKey] = ["denied": [Any](), "no_tools": true] as JSON
+        content["io.mindroom.original_ts"] = 1_000
+        XCTAssertEqual(ThreadTags.resolvedRoots(state: [tag(#"[" $root "," Resolved "]"#, content)]), ["$root"])
+        XCTAssertEqual(ThreadTags.resolvedRoots(state: [tag(#"["root","resolved"]"#, content)]), [])
+    }
+
+    func testCanonicalAndLegacyTagTimestamps() {
+        let accepted: [Any] = ["2026-12-16T12:00:00.123456Z", "2026-11-14T00:00:00Z", "2026-11-14T10:00:00+02:00",
+                               "2026-11-14", "2024-02-29T00:00:00", 1_000, -62_135_596_800_000, 253_402_300_799_999]
+        let rejected: [Any] = ["2026-02-30T00:00:00Z", "2026-11-14T25:00:00Z", "2026-11-14T00:00:00+02:60", "bad",
+                               true, Double.infinity, -62_135_596_800_001, 253_402_300_800_000]
+        let cases: [([Any], Set<String>)] = [(accepted, ["$root", "$legacy"]), (rejected, [])]
+        for (times, expected) in cases {
+            for time in times {
+                var content = resolved
+                content["set_at"] = time
+                let state = [tag(resolvedKey, content), tag("$legacy", ["tags": ["resolved": content]])]
+                XCTAssertEqual(ThreadTags.resolvedRoots(state: state), expected, "set_at: \(time)")
+            }
+        }
+    }
+
+    func testTagRecordFieldTypes() {
+        let valid: [JSON] = [["note": NSNull(), "data": NSNull()], ["note": "done", "data": ["source": "agent"]]]
+        let invalid: [JSON] = [["set_by": " \n"], ["set_by": 1], ["note": 1], ["data": [Any]()], ["data": "bad"]]
+        let cases: [([JSON], Set<String>)] = [(valid, ["$root"]), (invalid, [])]
+        for (fields, expected) in cases {
+            for field in fields {
+                let content = resolved.merging(field) { _, new in new }
+                XCTAssertEqual(ThreadTags.resolvedRoots(state: [tag(resolvedKey, content)]), expected, "\(field)")
+            }
+        }
     }
 
     func testStateKeyAndContentForResolving() {
