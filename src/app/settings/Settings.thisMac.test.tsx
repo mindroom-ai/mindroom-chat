@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ComponentProps } from 'react';
+import { use, type ComponentProps } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { MatrixClient } from 'matrix-js-sdk';
@@ -20,6 +20,17 @@ import {
 } from '../navigation/settingsModal';
 import { SettingsDeepLink } from './SettingsDeepLink';
 import { SettingsModalRenderer } from './SettingsModalRenderer';
+
+const thisMacChunk = vi.hoisted(() => ({ pending: undefined as Promise<void> | undefined }));
+vi.mock(import('./pages/ThisMac'), async (original) => {
+  const { ThisMac } = await original();
+  return {
+    ThisMac: (props: ComponentProps<typeof ThisMac>) => {
+      if (thisMacChunk.pending) use(thisMacChunk.pending);
+      return <ThisMac {...props} />;
+    },
+  };
+});
 
 const supportedAtom = atom(false);
 const controller: MeetingCaptureControls = {
@@ -130,11 +141,36 @@ async function expectRevealedMeetingDetection() {
   });
 }
 
+it('keeps phone Settings usable while This Mac loads, then reveals the initial setting', async () => {
+  let finishLoading: () => void = () => undefined;
+  thisMacChunk.pending = new Promise<void>((resolve) => {
+    finishLoading = resolve;
+  });
+  try {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    openSettings({
+      mobile: true,
+      supported: true,
+      request: { initialPage: 'thisMac', initialSetting: 'meetingDetection' },
+    });
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Offer to transcribe meetings' })).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(2100);
+    });
+    vi.useRealTimers();
+  } finally {
+    finishLoading();
+    thisMacChunk.pending = undefined;
+  }
+  await expectRevealedMeetingDetection();
+});
+
 it('loads the lazy This Mac page and reveals Meeting detection from Settings search', async () => {
   openSettings({ supported: true });
   search('detect call');
   fireEvent.click(screen.getByRole('option', { name: /Offer to transcribe meetings.*This Mac/ }));
-  expect(thisMac()).toBeNull();
   await expectRevealedMeetingDetection();
 });
 

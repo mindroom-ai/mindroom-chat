@@ -1,5 +1,15 @@
-import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Box, Icon, Icons, Text } from 'folds';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { MenuItem } from '../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../ui/ModalLayer';
@@ -49,7 +59,7 @@ import { AppleWatch } from '../account/watch/WatchSettings';
 import { Sidebar } from './pages/InterfaceSettings';
 import { Plugins } from './pages/Plugins';
 import { StorageOffline } from './pages/StorageOffline';
-import { SettingsBreadcrumbRoot } from '../ui/settings/SettingsPageFrame';
+import { SettingsBreadcrumbRoot, SettingsPageFrame } from '../ui/settings/SettingsPageFrame';
 import {
   SettingsClose,
   SettingsMenu,
@@ -110,11 +120,7 @@ function SettingsPageContent({ page, requestClose, closeDialog }: PageContentPro
     case 'mindroom':
       return <MindroomSettingsPage requestClose={requestClose} onNavigate={closeDialog} />;
     case 'thisMac':
-      return (
-        <Suspense fallback={null}>
-          <LazyThisMacSettingsPage requestClose={requestClose} />
-        </Suspense>
-      );
+      return <LazyThisMacSettingsPage requestClose={requestClose} />;
     case 'mindroom.local-mindroom':
       return <LocalMindroom requestClose={requestClose} onNavigate={closeDialog} />;
     case 'storage':
@@ -126,6 +132,24 @@ function SettingsPageContent({ page, requestClose, closeDialog }: PageContentPro
     case 'about':
       return <About requestClose={requestClose} closeDialog={closeDialog} />;
   }
+}
+
+function SettingsPageDetail({
+  children,
+  target,
+}: {
+  children: ReactNode;
+  target?: SettingsTarget;
+}) {
+  const pageRef = useRef<HTMLDivElement>(null);
+  // Inside Suspense, so the reveal timeout starts when the page mounts, not during chunk loading.
+  useEffect(() => (target ? revealSetting(pageRef.current, target.id) : undefined), [target]);
+
+  return (
+    <div ref={pageRef} style={{ display: 'contents' }}>
+      <SettingsTargetContext value={target}>{children}</SettingsTargetContext>
+    </div>
+  );
 }
 
 const GROUP_HEADING_STYLE = { minHeight: 0 };
@@ -244,7 +268,6 @@ export function Settings({
   const [target, setTarget] = useState<SettingsTarget | undefined>(() =>
     initialSetting ? { id: initialSetting, seq: 0 } : undefined
   );
-  const pageRef = useRef<HTMLDivElement>(null);
   const searchValues = useSettingsSearchValues();
   const offeredPlugins = useMemo(
     () => registeredPlugins.filter((plugin) => isPluginEnabled(clientConfig, plugin.id)),
@@ -285,7 +308,6 @@ export function Settings({
   useEffect(() => {
     onActivePageChange?.(activePage);
   }, [activePage, onActivePageChange]);
-  useEffect(() => (target ? revealSetting(pageRef.current, target.id) : undefined), [target]);
 
   const {
     desktopAccess,
@@ -372,21 +394,36 @@ export function Settings({
     </PageNav>
   );
 
-  const detail =
+  const content =
     activePage === undefined ? undefined : (
-      // `display: contents` keeps the page in its flex row; search looks for settings here.
-      <div ref={pageRef} style={{ display: 'contents' }}>
-        <SettingsBreadcrumbRoot value={dialogTitle}>
-          <SettingsTargetContext value={target}>
-            <SettingsPageContent
-              page={activePage}
-              requestClose={handlePageRequestClose}
-              closeDialog={requestClose}
-            />
-          </SettingsTargetContext>
-        </SettingsBreadcrumbRoot>
-      </div>
+      <SettingsPageDetail target={target}>
+        <SettingsPageContent
+          page={activePage}
+          requestClose={handlePageRequestClose}
+          closeDialog={requestClose}
+        />
+      </SettingsPageDetail>
     );
+  const detail = content && (
+    <SettingsBreadcrumbRoot value={dialogTitle}>
+      {activePage === 'thisMac' ? (
+        <Suspense
+          fallback={
+            <SettingsPageFrame
+              title={t('featureUi.desktopAccess.settings.title')}
+              requestClose={handlePageRequestClose}
+            >
+              <Spinner size="200" aria-hidden />
+            </SettingsPageFrame>
+          }
+        >
+          {content}
+        </Suspense>
+      ) : (
+        content
+      )}
+    </SettingsBreadcrumbRoot>
+  );
 
   return (
     <PageRoot nav={isMobile ? null : nav}>
