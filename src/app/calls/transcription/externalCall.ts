@@ -125,8 +125,9 @@ export function startExternalCall({
     idleDue = at + UPLOAD_MS;
     if (vadSince !== undefined) vadSince = Math.max(at, vadSince);
   };
+  const hardDue = () => (stopAt === undefined ? Infinity : stopAt + 120_000);
   const drainDue = () =>
-    stopAt === undefined ? Infinity : Math.min(stopAt + 120_000, idleDue + vadElapsed());
+    stopAt === undefined ? Infinity : Math.min(hardDue(), idleDue + vadElapsed());
   const resetLane = (lane: Lane) => {
     clearTimeout(lane.timer);
     lane.at = lane.floor = lane.failures = 0;
@@ -406,7 +407,7 @@ export function startExternalCall({
       resumeAfter ?? startedAtMs,
       resumeAfter !== undefined,
       signal,
-      { due: drainDue(), trackVad }
+      { due: drainDue(), hardDue: hardDue(), uploadMs: UPLOAD_MS, trackVad }
     );
     if (!current()) return;
     if (!prepared) {

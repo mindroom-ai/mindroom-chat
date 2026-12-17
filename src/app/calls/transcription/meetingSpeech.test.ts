@@ -162,6 +162,31 @@ it('uses only the clipped WAV tail, including after a capability change', async 
   expect(await uploader.prepare(event, 1020, true, signal)).toBeUndefined();
 });
 
+it('reserves the fallback POST only when the head can use Ogg on Stop', async () => {
+  const uploader = createSpeechUploader();
+  uploader.advertise(['audio/ogg']);
+  encode.mockResolvedValue({
+    blob: new Blob(['Ogg'], { type: 'audio/ogg' }),
+    playableSamples: 24_000,
+  });
+  score.mockResolvedValue(0.01);
+  const now = Date.now();
+  const drain = {
+    due: now + 30_000,
+    hardDue: now + 60_000,
+    uploadMs: 30_000,
+    trackVad: () => () => {},
+  };
+  const signal = new AbortController().signal;
+  const head = uploadable(await uploader.prepare(pcmStretch(500), 0, false, signal, drain));
+  expect(head.ogg?.type).toBe('audio/ogg');
+  expect(load).not.toHaveBeenCalled();
+  expect(await uploader.prepare(pcmStretch(300), 0, false, signal, drain)).toEqual({
+    clipped: false,
+    silent: true,
+  });
+});
+
 it('scores the consented little-endian PCM only, pads just the last frame and skips codec work on silence', async () => {
   const uploader = createSpeechUploader();
   uploader.advertise(['audio/ogg']);

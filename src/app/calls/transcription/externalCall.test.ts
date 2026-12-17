@@ -1101,6 +1101,62 @@ describe('external call transport', () => {
     }
   );
 
+  it('credits the remaining VAD time when the other lane drops silence during overlapping scores', async () => {
+    const self = deferred<number>();
+    const remote = deferred<number>();
+    loadVad
+      .mockResolvedValueOnce(vadWith(() => self.promise))
+      .mockResolvedValueOnce(vadWith(() => remote.promise));
+    const { call, send, onGap } = start({
+      upload: () =>
+        new Promise((resolve) => setTimeout(() => resolve(Response.json({ line: null })), 29_000)),
+    });
+    call.push(pcmStretch(0, 'self'));
+    await flush(1_000);
+    call.push(pcmStretch(0, 'remote'));
+    const finished = call.finish();
+    await flush(1_500);
+    expect(loadVad).toHaveBeenCalledTimes(2);
+    self.resolve(0.01);
+    await flush(1_500);
+    expect(send).not.toHaveBeenCalled();
+    remote.resolve(0.7);
+    await flush(29_000);
+    await expect(finished).resolves.toBe('empty');
+    expect(ids(send)).toEqual(['remote:0']);
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
+  it.each(['self', 'remote'] as const)(
+    'acks seven 17-second uploads before the hard ceiling when the last %s scorer would stall',
+    async (source) => {
+      const stoppedAt = Date.now();
+      const stall = vi.fn(() => new Promise<number>(() => {}));
+      loadVad.mockImplementation(async () =>
+        vadWith(Date.now() - stoppedAt >= 102_000 ? stall : async () => 0.7)
+      );
+      let acknowledged = 0;
+      const { call, send, onGap } = start({
+        upload: (_path, init) =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              if (init?.signal?.aborted) return;
+              acknowledged++;
+              resolve(Response.json({ line: { kind: 'speech' } }));
+            }, 17_000);
+          }),
+      });
+      for (let id = 0; id < 7; id++) call.push(pcmStretch(id, source));
+      const finished = call.finish();
+      await flush(119_000);
+      expect(acknowledged).toBe(7);
+      expect(stall).not.toHaveBeenCalled();
+      expect(ids(send)).toEqual(Array.from({ length: 7 }, (_, id) => `${source}:${id}`));
+      await expect(finished).resolves.toMatchObject({ callId: 'call-1' });
+      expect(onGap).not.toHaveBeenCalled();
+    }
+  );
+
   it('hits the 120 s hard ceiling even with valid progress all the way to the cutoff', async () => {
     loadVad.mockResolvedValue(vadWith(() => new Promise<number>(() => {})));
     const { call, send, onGap, request } = start({

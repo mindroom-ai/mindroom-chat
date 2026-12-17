@@ -41,7 +41,7 @@ const HEADER = 44;
 const BYTES_PER_MS = (SILERO_SAMPLE_RATE * 2) / 1000;
 const VAD_MS = 4_000;
 const ENCODE_MS = 2_000;
-const POST_HEADROOM_MS = 5_000;
+const IDLE_POST_HEADROOM_MS = 5_000;
 /** Native stretches are canonical mono 16 kHz s16 WAV. */
 const canonical = ({ wav, durationMs }: Stretch) => {
   const bytes = wav.byteLength - HEADER;
@@ -156,7 +156,7 @@ export function createSpeechUploader() {
       cutoff: number,
       resumed: boolean,
       parent: AbortSignal,
-      drain?: { due: number; trackVad: () => () => void }
+      drain?: { due: number; hardDue: number; uploadMs: number; trackVad: () => () => void }
     ): Promise<Preparation | undefined> {
       parent.throwIfAborted();
       const event = trimBefore(queued, cutoff);
@@ -165,13 +165,17 @@ export function createSpeechUploader() {
       const scorable = event.durationMs <= 25_000 && canonical(event);
       // Zero padding can finish a partial frame, but cannot supply a missing evidence frame.
       const frames = Math.ceil((event.wav.byteLength - HEADER) / (2 * SILERO_FRAME_SAMPLES));
+      const encodeOgg = !clipped && oggAccepted && !wavOnly && event.durationMs >= 400 && scorable;
       let silent = false;
-      // Near either Stop cutoff, leave the existing codec and upload path time to run.
+      // The idle clock credits VAD; the hard clock must also fit a possible Ogg refusal and WAV POST.
+      const now = Date.now();
       if (
         !vadTimedOut &&
         scorable &&
         frames >= SILERO_MIN_SPEECH_FRAMES &&
-        (drain?.due ?? Infinity) - Date.now() > VAD_MS + ENCODE_MS + POST_HEADROOM_MS
+        (!drain ||
+          (drain.due - now > VAD_MS + ENCODE_MS + IDLE_POST_HEADROOM_MS &&
+            drain.hardDue - now > VAD_MS + ENCODE_MS + drain.uploadMs * (encodeOgg ? 2 : 1)))
       ) {
         const endVad = drain?.trackVad();
         const budget = abortDeadline(VAD_MS, parent);
@@ -189,8 +193,7 @@ export function createSpeechUploader() {
       parent.throwIfAborted();
       if (silent) return { clipped, silent: true };
       const prepared = { event, clipped };
-      if (clipped || !oggAccepted || wavOnly || event.durationMs < 400 || !scorable)
-        return prepared;
+      if (!encodeOgg || !oggAccepted || wavOnly) return prepared;
       const budget = abortDeadline(ENCODE_MS, parent);
       try {
         const { encodeSpeechOgg } = await untilAborted(import('./encodeSpeechOgg'), budget.signal);
