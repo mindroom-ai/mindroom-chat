@@ -417,6 +417,15 @@ struct MeetingHelperTests {
         _ = short.append(tail, atMs: 320)
         precondition(short.hasPendingSpeech)
         precondition(short.finish()?.samples == preroll + speech + tail.prefix(4 * 320), "Keep real context up to 400 ms")
+
+        var acquiring = MeetingStretcher()
+        let local = [Int16](repeating: 6_000, count: 19 * 320), candidate = [Int16](repeating: 4_000, count: 320)
+        _ = acquiring.append(local, atMs: 0)
+        _ = acquiring.takeEnergy()
+        _ = acquiring.append(candidate, atMs: 380) { pcm, _ in (pcm, .echoCandidate) }
+        precondition(!acquiring.hasPendingSpeech && acquiring.takeEnergy() == 320 * 4_000 * 4_000)
+        _ = acquiring.append(speech, atMs: 400)
+        precondition(acquiring.finish()?.samples == local + candidate + speech, "Keep acquisition PCM unchanged inside a stretch")
     }
 
     private static func speech(_ count: Int, seed: UInt64 = 173) -> [Int16] {
@@ -447,7 +456,7 @@ struct MeetingHelperTests {
             gate.setRoute(1, confirmedAt: epoch)
             gate.reference(signal ?? reference, at: epoch)
             for i in 20..<24 {
-                precondition(gate.classify(echo(i, delay, signal: signal), at: time(i)) == (i == 23 ? .suppress : .pass), "lag \(delay), frame \(i)")
+                precondition(gate.classify(echo(i, delay, signal: signal), at: time(i)) == (i == 23 ? .suppress : .echoCandidate), "lag \(delay), frame \(i)")
             }
             return gate
         }
@@ -456,7 +465,7 @@ struct MeetingHelperTests {
         precondition(locked(signal: tonal).classify(echo(24, signal: tonal), at: time(24)) == .pass, "Tone after lock")
         precondition(locked(signal: repeated).classify(echo(24), at: time(24)) == .pass, "A distant secondary peak also breaks lock")
         precondition(locked(signal: overloaded).classify(echo(24, signal: overloaded), at: time(24)) == .pass, "Overloaded reference")
-        precondition(locked().classify(echo(34), at: time(34)) == .pass, "Mic gap cannot reuse a lock")
+        precondition(locked().classify(echo(34), at: time(34)) == .echoCandidate, "Mic gap cannot reuse a lock")
         let clipped = echo(24).map { $0 > 0 ? Int16.max : Int16.min }
         let mixed = zip(echo(24), speech(size, seed: 419)).map { $0 + $1 / 50 }
         precondition(locked().classify(mixed, at: time(24)) == .protectSpeech, "Quiet residual should qualify short speech")
@@ -467,7 +476,7 @@ struct MeetingHelperTests {
         }
         let mismatch = locked()
         precondition(mismatch.classify(zeros, at: time(24)) == .pass)
-        precondition(mismatch.classify(echo(25), at: time(25)) == .pass, "Mic-only silence must lose the lock")
+        precondition(mismatch.classify(echo(25), at: time(25)) == .echoCandidate, "Mic-only silence must lose the lock")
         var paused = reference
         for i in onset..<onset + size { paused[i] = paused[i] < 0 ? -110 : 110 }
         let pauseLock = locked(signal: paused)
@@ -480,7 +489,7 @@ struct MeetingHelperTests {
         let late = MeetingBleedGate()
         late.setRoute(1, confirmedAt: epoch)
         late.reference(Array(reference[..<onset]), at: epoch)
-        for i in 20..<24 { precondition(late.classify(echo(i), at: time(i)) == (i == 23 ? .suppress : .pass)) }
+        for i in 20..<24 { precondition(late.classify(echo(i), at: time(i)) == (i == 23 ? .suppress : .echoCandidate)) }
         precondition(late.classify(echo(24), at: time(24)) == .pass, "Do not wait for the missing delayed window")
         let gap = locked()
         gap.reference(reference, at: epoch + 5)
@@ -599,7 +608,7 @@ struct MeetingHelperTests {
     static func bleedPausesAndInterjections() throws {
         let size = MeetingStretcher.frameSize, lag = 937, start = 20 * size
         let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
-        let host = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 5)
+        let host = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 10)
         let epoch = AVAudioTime.seconds(forHostTime: host)
         func run(_ reference: [Int16], mix: (Int, Int16) -> Int16) throws -> (drained: [MeetingStretch], stopped: [MeetingStretch]) {
             let mic = try MeetingSource(format), remote = try MeetingSource(format)
@@ -618,33 +627,44 @@ struct MeetingHelperTests {
             return (drained, stopped)
         }
 
-        let speechBursts = speech(start + 8 * 15 * size)
-        let silence = [Int16](repeating: 0, count: 6 * size)
-        let quietPCM = speech(silence.count).map { $0 < 0 ? Int16(-110) : 110 }
-        for pausePCM in [silence, quietPCM] {
-            var bursts = speechBursts
-            for i in 0..<8 {
-                let pause = start + (i * 15 + 9) * size - lag
-                bursts.replaceSubrange(pause..<pause + pausePCM.count, with: pausePCM)
+        for pauseFrames in [6, 30] {
+            let strideFrames = 10 + pauseFrames
+            let end = start + 8 * strideFrames * size
+            let silence = [Int16](repeating: 0, count: pauseFrames * size)
+            let quietPCM = speech(silence.count).map { $0 < 0 ? Int16(-110) : 110 }
+            for pausePCM in [silence, quietPCM] {
+                var bursts = speech(end)
+                for i in 0..<8 {
+                    let pause = start + (i * strideFrames + 10) * size - lag
+                    bursts.replaceSubrange(pause..<pause + pausePCM.count, with: pausePCM)
+                }
+                let stopped = try run(bursts) { _, echo in echo }
+                bursts.append(contentsOf: repeatElement(0, count: 80 * size))
+                let drained = try run(bursts) { _, echo in echo }
+                precondition(stopped.drained.isEmpty && stopped.stopped.isEmpty && drained.drained.isEmpty && drained.stopped.isEmpty,
+                             "\(pauseFrames * 20) ms pauses must not accumulate acquisition echo")
             }
-            let echoOnly = try run(bursts) { _, echo in echo }
-            precondition(echoOnly.drained.isEmpty && echoOnly.stopped.isEmpty, "Low-level pauses must not accumulate acquisition echo")
         }
 
-        // Wait for the three unsuppressed acquisition frames to be discarded before speaking.
-        let onset = start + 95 * size, end = onset + 10 * size
-        let voice = speech(end - onset, seed: 419), playback = speech(end + 85 * size)
-        for voiceDominates in [false, true] {
+        // Interrupt at the start of playback (before lock), or after established echo with no open self stretch.
+        for (startsPlayback, voiceDominates) in [(true, false), (false, false), (false, true)] {
+            let onset = start + (startsPlayback ? 15 : 95) * size, end = onset + 10 * size
+            let voice = speech(end - onset, seed: 419)
             let local = voiceDominates ? voice : voice.map { $0 / 30 }
-            let reference = voiceDominates ? playback.map { $0 / 4 } : playback
+            var reference = speech(end + 85 * size).map { voiceDominates ? $0 / 4 : $0 }
+            if startsPlayback {
+                reference.replaceSubrange(0..<(onset - lag), with: repeatElement(0, count: onset - lag))
+            }
             let mixed = (onset..<end).map { reference[$0 - lag] / 2 + local[$0 - onset] }
             for stopImmediately in [true, false] {
-                let output = try run(Array(reference.prefix(stopImmediately ? end : reference.count))) { i, echo in
+                // Queue clean echo after the interruption for both Stop and a normal silence cut.
+                let limit = stopImmediately && startsPlayback ? end + 10 * size : (stopImmediately ? end : reference.count)
+                let output = try run(Array(reference.prefix(limit))) { i, echo in
                     (onset..<end).contains(i) ? mixed[i - onset] : echo
                 }
                 precondition((stopImmediately ? output.drained : output.stopped).isEmpty)
                 let stretches = stopImmediately ? output.stopped : output.drained
-                precondition(stretches.count == 1, "Emit the 200 ms interruption even without an open self stretch")
+                precondition(stretches.count == 1, "Emit a 200 ms interruption without an open stretch (unlocked: \(startsPlayback))")
                 let pcm = stretches[0].samples, preroll = 15 * size
                 precondition(stretches[0].durationMs >= 400 && pcm.prefix(preroll).allSatisfy { $0 == 0 })
                 precondition(Array(pcm[preroll..<preroll + mixed.count]) == mixed, "Interruption PCM must be bit-identical")

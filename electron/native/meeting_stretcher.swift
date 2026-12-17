@@ -27,7 +27,7 @@ struct MeetingStretcher {
     static let rate = 16_000
     static let frameSize = rate / 50
     static let voiceRMS = 328
-    enum FrameDisposition { case pass, suppress, protectSpeech }
+    enum FrameDisposition { case pass, suppress, echoCandidate, protectSpeech }
     typealias Preprocess = ([Int16], Double?) -> (pcm: [Int16], disposition: FrameDisposition)
     private static let zeroFrame = [Int16](repeating: 0, count: frameSize)
     private static let minFrames = 20 // 400 ms on the wire.
@@ -87,9 +87,9 @@ struct MeetingStretcher {
         precondition(pcm.count == Self.frameSize, "A frame transform must preserve time")
         let energy = pcm.reduce(Int64(0)) { $0 + Int64($1) * Int64($1) }
         peakEnergy = max(peakEnergy, energy)
-        // An RMS of 1% full scale is roughly -40 dBFS.
+        // An RMS of 1% full scale is roughly -40 dBFS. Acquisition echo still drives the meter, not VAD.
         let protect = result.disposition == .protectSpeech
-        let voiced = protect || energy >= Int64(pcm.count * Self.voiceRMS * Self.voiceRMS)
+        let voiced = protect || (result.disposition == .pass && energy >= Int64(pcm.count * Self.voiceRMS * Self.voiceRMS))
         if samples.isEmpty {
             if !voiced {
                 preroll.append(contentsOf: pcm)

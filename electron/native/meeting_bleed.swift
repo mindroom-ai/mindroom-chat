@@ -128,7 +128,8 @@ final class MeetingBleedGate {
         // Even allowing a gain change, the residual can exceed both the speech floor and the
         // echo power predicted by the trusted lock. This admits speech, never suppression.
         let dominantSpeech = locked && unexplained > max(speechEnergy, gain * gain * best.rr)
-        guard dominantSpeech || (stable && correlation >= 0.5) else { return nil }
+        // Before lock, require a strong echo fit to attribute a residual to near-end speech.
+        guard dominantSpeech || (stable && correlation >= (locked ? 0.5 : 0.90)) else { return nil }
         // Absolute veto below the speech floor, also over short windows to catch a quiet onset.
         var error = 0.0, elevatedResidual = dominantSpeech
         for i in 0..<Self.size {
@@ -142,7 +143,7 @@ final class MeetingBleedGate {
                 error = 0
             }
         }
-        if elevatedResidual { return locked ? (delay, coupling, true) : nil }
+        if elevatedResidual { return (delay, coupling, true) }
         guard stable, correlation >= 0.90, unexplained <= 0.05 * best.mm else { return nil }
         return (delay, coupling, false)
     }
@@ -203,9 +204,10 @@ final class MeetingBleedGate {
                 if hits == 0 { gain = match.gain; lag = match.delay }
                 if locked { lag = match.delay } else { hits += 1 }
                 lastMatch = hostTime
-                return hits >= Self.lockFrames ? .suppress : .pass
+                // One clean match is evidence against a self-lane voice vote, not permission to zero PCM.
+                return hits >= Self.lockFrames ? .suppress : .echoCandidate
             }
-            // The established echo path is still present, but it cannot explain all of the mic PCM.
+            // A credible echo fit cannot explain all of the mic PCM, even during acquisition.
             result = .protectSpeech
         }
         hits = 0
