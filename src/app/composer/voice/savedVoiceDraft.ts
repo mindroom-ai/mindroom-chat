@@ -3,15 +3,23 @@ import { atom, useAtomValue, useStore } from 'jotai';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isJoined } from '../../matrix/state/roomList';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
+import { getActiveSession } from '../../matrix/session/sessions';
 import { isMidTurnMode, type MidTurnMode } from '../../preferences/midTurnModes';
 import {
   pendingVoiceSendDraftAtom,
   replyDraftAtRest,
+  voiceAutoSendPendingAtom,
   type IReplyDraft,
   type PendingVoiceSendContext,
   type PendingVoiceSendDraft,
 } from '../roomInputDrafts';
 import { holdCapture, recoverVoiceRecording, releaseCapture } from '../capture/captureJournal';
+import {
+  captureAccountGuard,
+  captureDiscardsInFlightAtom,
+  liveCaptureAtom,
+} from '../capture/liveCapture';
 
 /**
  * A voice message whose send failed stays parked with Retry and Discard until it is sent or
@@ -109,12 +117,33 @@ const saveVoiceDraft = async (
   });
 };
 
-// One restore per account and store. Missing means not started, and null means settled. The
-// microphone waits for it (useRoomInputVoice.tsx), so no recording runs while it fills the slot.
+// Missing means not started, and null means settled. The microphone waits for the restore.
 export const voiceDraftRestoresAtom = atom<ReadonlyMap<string, Promise<void> | null>>(new Map());
 
+const voiceSlotTaken = (store: ReturnType<typeof useStore>) =>
+  !!store.get(pendingVoiceSendDraftAtom) ||
+  !!store.get(liveCaptureAtom) ||
+  store.get(voiceAutoSendPendingAtom) ||
+  store.get(captureDiscardsInFlightAtom) > 0;
+
+/** A late failed send can make the journal recoverable after its account has already returned. */
+export const releaseVoiceDraftOnExit = (store: ReturnType<typeof useStore>) => {
+  const { sessionId, deviceId } = getActiveSession() ?? {};
+  return (id: string, userId: string) =>
+    releaseCapture(id, () => {
+      const active = getActiveSession();
+      const returned = active?.sessionId === sessionId && active?.deviceId === deviceId;
+      if (!returned || active?.userId !== userId || voiceSlotTaken(store)) return;
+      const restores = store.get(voiceDraftRestoresAtom);
+      if (restores.get(userId) !== null) return;
+      const retry = new Map(restores);
+      retry.delete(userId);
+      store.set(voiceDraftRestoresAtom, retry);
+    });
+};
+
 /**
- * Brings back what the account left on disk, once: its failed send where it was meant for, else
+ * Brings back what the account left on disk: its failed send where it was meant for, else
  * a journaled recording (a crash, a recorder that stopped) as a recovered one, which is sent
  * wherever Send is pressed; `getRecoveryContext` only names the account for it. With `restore`
  * false it brings nothing back, and leaves that to a composer that can show a recording: held
@@ -128,12 +157,15 @@ export const useSavedVoiceDraft = (
   const store = useStore();
   const draft = useAtomValue(pendingVoiceSendDraftAtom);
   const userId = mx.getUserId() ?? undefined;
+  const restoreStarted = useAtomValue(voiceDraftRestoresAtom).has(userId ?? '');
 
   useEffect(() => {
-    if (!restore || !userId || store.get(voiceDraftRestoresAtom).has(userId)) return;
+    if (!restore || !userId || restoreStarted || isClientDeactivated(mx)) return;
+    if (store.get(voiceDraftRestoresAtom).has(userId)) return;
+    const sameAccount = captureAccountGuard(store);
+    const slotTaken = () => !sameAccount() || isClientDeactivated(mx) || voiceSlotTaken(store);
     const pending = withDraftDb((db) => db.get('drafts', userId))
       .then(async (saved) => {
-        const slotTaken = () => !!store.get(pendingVoiceSendDraftAtom);
         if (slotTaken()) return;
         const savedRoom = saved && mx.getRoom(saved.roomId);
         const room = savedRoom && isJoined(savedRoom) ? savedRoom : undefined;
@@ -161,7 +193,7 @@ export const useSavedVoiceDraft = (
               ...(isMidTurnMode(saved.midTurnMode) && { midTurnMode: saved.midTurnMode }),
             },
           });
-        } else if (getRecoveryContext) {
+        } else if (getRecoveryContext && !slotTaken()) {
           await recoverVoiceRecording(userId, room ? id : undefined, (recording) => {
             if (slotTaken()) return false;
             store.set(pendingVoiceSendDraftAtom, {
@@ -177,7 +209,7 @@ export const useSavedVoiceDraft = (
         store.set(voiceDraftRestoresAtom, (restores) => new Map(restores).set(userId, null));
       });
     store.set(voiceDraftRestoresAtom, (restores) => new Map(restores).set(userId, pending));
-  }, [getRecoveryContext, mx, restore, store, userId]);
+  }, [getRecoveryContext, mx, restore, restoreStarted, store, userId]);
 
   useEffect(() => {
     const owner = draft?.context.ownerSessionId;

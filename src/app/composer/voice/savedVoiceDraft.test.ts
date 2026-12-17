@@ -2,15 +2,21 @@ import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createStore, Provider } from 'jotai';
+import { createStore, Provider, useAtomValue } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
+import { putSession, setActiveSession } from '../../matrix/session/sessions';
 import {
   pendingVoiceSendDraftAtom,
   type PendingVoiceSendContext,
   type PendingVoiceSendDraft,
+  watchComposerAccount,
 } from '../roomInputDrafts';
+import { restoreLiveCapture } from '../capture/liveCapture';
 import { clearSavedVoiceDraft, useSavedVoiceDraft } from './savedVoiceDraft';
+import { useVoiceRecorder } from './useVoiceRecorder';
+import type { VoiceCaptureSession, VoiceCaptureSnapshot } from './voiceCaptureSession';
 import { createVoiceSendDraftController } from './voiceSendDraftController';
 
 const userId = '@alice:example.org';
@@ -112,6 +118,161 @@ const stubLocks = () => {
   });
   return held;
 };
+
+it.each([
+  'companion accepted',
+  'voice accepted',
+  'returning client deactivated',
+  'journal already deleted',
+  'other draft in slot',
+] as const)(
+  'only offers unsent voice to the returned account after delivery settles (%s)',
+  async (outcome) => {
+    const journal = await import('../capture/captureJournal');
+    stubLocks();
+    const items = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => items.set(key, value),
+      removeItem: (key: string) => items.delete(key),
+    });
+    const login = { baseUrl: 'https://example.org', deviceId: 'TEST', accessToken: 'test' };
+    const bobId = '@bob:example.org';
+    const bob = putSession({ ...login, userId: bobId });
+    const alice = putSession({ ...login, userId });
+    const store = createStore();
+    const unwatch = watchComposerAccount(store);
+    const source = failedDraft();
+    const returned = { ...source.context, threadId: '$current-thread' };
+    const oldClient = { ...mx } as MatrixClient;
+    const currentClient = { ...mx } as MatrixClient;
+    const bobClient = { ...mx, getUserId: () => bobId } as MatrixClient;
+    let acceptPut!: () => void;
+    const put = new Promise<void>((resolve) => {
+      acceptPut = resolve;
+    });
+    const oldSend = vi.fn(async () => {
+      await put;
+      if (outcome !== 'voice accepted') throw new Error('Only the companion was accepted');
+    });
+    const newSend = vi.fn();
+    let recorder!: ReturnType<typeof useVoiceRecorder>;
+    function Composer({ client }: { client: MatrixClient }) {
+      const context = () =>
+        client === oldClient
+          ? source.context
+          : { ...returned, ownerSessionId: client.getUserId()! };
+      useSavedVoiceDraft(client, context);
+      recorder = useVoiceRecorder({
+        ownsPendingVoiceDraft: !!useAtomValue(pendingVoiceSendDraftAtom),
+        onSendRecording: client === oldClient ? oldSend : newSend,
+        getSendContext: context,
+      });
+      return null;
+    }
+    const page = (client: MatrixClient, key: string) =>
+      React.createElement(Provider, { store }, React.createElement(Composer, { client, key }));
+    let renderer!: ReactTestRenderer;
+    try {
+      act(() => {
+        renderer = create(page(oldClient, 'old'));
+      });
+      await settle();
+      const record = journal.beginVoiceRecording(userId, Date.now(), 'audio/ogg')!;
+      await record.append(0, new Blob(['voice on disk']), 4_200);
+      const snapshot: VoiceCaptureSnapshot = {
+        phase: 'recording',
+        elapsedMs: 4_200,
+        waveform: [],
+        sampleCount: 0,
+        canPause: false,
+        errorMessage: undefined,
+      };
+      const session: VoiceCaptureSession = {
+        getSnapshot: () => snapshot,
+        subscribe: () => () => undefined,
+        start: async () => true,
+        canStop: () => true,
+        pause: () => false,
+        resume: () => false,
+        finish: async () => ({
+          status: 'captured',
+          recording: {
+            file: source.file,
+            duration: source.duration,
+            waveform: source.waveform,
+            recordingId: record.id,
+          },
+        }),
+        park: () => undefined,
+        reset: () => undefined,
+        discard: () => record.remove(),
+      };
+      let delivery!: Promise<boolean>;
+      await act(async () => {
+        restoreLiveCapture(store, { kind: 'voice', session });
+        delivery = recorder.send();
+      });
+      expect(oldSend).toHaveBeenCalledOnce();
+      act(() => {
+        setActiveSession(bob.sessionId);
+        markClientDeactivated(oldClient);
+        renderer.update(page(bobClient, 'bob'));
+      });
+      await settle();
+      expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+      act(() => {
+        setActiveSession(alice.sessionId);
+        renderer.update(page(currentClient, 'returned'));
+      });
+      await settle();
+      expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+      if (outcome === 'returning client deactivated') markClientDeactivated(currentClient);
+      if (outcome === 'journal already deleted') {
+        await journal.deleteCapture(record.id);
+        const older = journal.beginVoiceRecording(userId, Date.now() - 10_000, 'audio/ogg')!;
+        await older.append(0, new Blob(['unrelated audio']), 900);
+        older.release();
+      }
+      if (outcome === 'other draft in slot') {
+        act(() => store.set(pendingVoiceSendDraftAtom, { ...source, recovered: true }));
+      }
+
+      await act(async () => {
+        acceptPut();
+        expect(await delivery).toBe(outcome === 'voice accepted');
+      });
+      await settle();
+      expect(oldSend).toHaveBeenCalledOnce();
+      expect(newSend).not.toHaveBeenCalled();
+      if (outcome === 'other draft in slot') {
+        expect(store.get(pendingVoiceSendDraftAtom)?.file).toBe(source.file);
+        act(() => store.set(pendingVoiceSendDraftAtom, undefined));
+        await settle();
+      }
+      if (outcome !== 'companion accepted') {
+        expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+        return;
+      }
+      const recovered = store.get(pendingVoiceSendDraftAtom);
+      expect(recovered).toMatchObject({
+        recordingId: record.id,
+        recovered: true,
+        context: returned,
+      });
+      expect(await recovered?.file.text()).toBe('voice on disk');
+      await act(async () => {
+        expect(await recorder.retry()).toBe(true);
+      });
+      expect(newSend).toHaveBeenCalledExactlyOnceWith(recovered?.file, 4_200, undefined, returned);
+      expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+    } finally {
+      act(() => renderer?.unmount());
+      unwatch();
+      await journal.clearCaptureJournal(userId);
+    }
+  }
+);
 
 it('restores the failed-send copy instead of offering the same recording as recovered', async () => {
   const journal = await import('../capture/captureJournal');

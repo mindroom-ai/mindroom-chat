@@ -17,6 +17,7 @@ import type {
   VoiceCaptureSnapshot,
 } from './voiceCaptureSession';
 import { releaseCapture } from '../capture/captureJournal';
+import { releaseVoiceDraftOnExit } from './savedVoiceDraft';
 import {
   createVoiceSendDraftController,
   type SendRecordingCallback,
@@ -150,6 +151,7 @@ export function useVoiceRecorder({
     const sendRecording = latestOnSendRecordingRef.current;
     const sendContext = latestGetSendContextRef.current();
     const sameAccount = captureAccountGuard(store);
+    const releaseAfterExit = releaseVoiceDraftOnExit(store);
     setClaimed(session);
     const settle = () => {
       session.reset();
@@ -172,6 +174,7 @@ export function useVoiceRecorder({
       sendRecording,
       onFailure: notifySendStopFailure,
       sameAccount,
+      releaseAfterExit,
     });
     settle();
     return delivered;
@@ -202,6 +205,7 @@ export function useVoiceRecorder({
       sendRecording,
       onFailure: notifySendStopFailure,
       sameAccount: captureAccountGuard(store),
+      releaseAfterExit: releaseVoiceDraftOnExit(store),
     });
   }, [claimSendStop, claimed, draftController, notifySendStopFailure, store]);
 

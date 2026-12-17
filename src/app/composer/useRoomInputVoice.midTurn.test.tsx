@@ -23,14 +23,11 @@ import { liveCaptureAtom } from './capture/liveCapture';
 import type { VoiceCaptureSession, VoiceCaptureSnapshot } from './voice/voiceCaptureSession';
 
 vi.mock('../matrix/hooks/useMediaConfig', () => ({ useMediaConfig: () => ({}) }));
-vi.mock('./voice/savedVoiceDraft', async () => {
-  const { atom } = await import('jotai');
-  return {
-    useSavedVoiceDraft: () => undefined,
-    clearSavedVoiceDraft: async () => undefined,
-    voiceDraftRestoresAtom: atom<ReadonlyMap<string, Promise<void> | null>>(new Map()),
-  };
-});
+vi.mock(import('./voice/savedVoiceDraft'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSavedVoiceDraft: () => undefined,
+  clearSavedVoiceDraft: async () => undefined,
+}));
 
 const ROOM_ID = '!harbour:example.org';
 const THREAD_ID = '$thread-1';

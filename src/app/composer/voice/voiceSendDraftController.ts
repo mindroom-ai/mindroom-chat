@@ -28,6 +28,7 @@ export type VoiceSendAttempt = {
   onFailure: () => void;
   /** False once the account the Send or Retry was pressed under was left. */
   sameAccount: () => boolean;
+  releaseAfterExit?: (id: string, userId: string) => void;
 };
 
 export type VoiceSendDraftController = {
@@ -65,6 +66,8 @@ const forgetDraft = async ({ context, file, recordingId }: PendingVoiceSendDraft
   await deleteCapture(recordingId);
 };
 
+const releaseUnsent = (id: string) => releaseCapture(id);
+
 export const createVoiceSendDraftController = (
   drafts: VoiceDraftStore
 ): VoiceSendDraftController => {
@@ -85,7 +88,7 @@ export const createVoiceSendDraftController = (
         drafts.write({ ...recording, context, errorMessage: getVoiceSendErrorMessage(error) });
       } else if (recording.recordingId) {
         // The account was left: its disk copy waits, unlocked, for that account to recover.
-        releaseCapture(recording.recordingId);
+        (attempt.releaseAfterExit ?? releaseUnsent)(recording.recordingId, context.ownerSessionId);
       }
       attempt.onFailure();
       return false;
@@ -133,7 +136,12 @@ export const createVoiceSendDraftController = (
           // The account was left: nothing is parked under the next one. The disk copy waits,
           // unlocked, for that account to recover.
           if (ours) drafts.write(undefined);
-          if (draft.recordingId) releaseCapture(draft.recordingId);
+          if (draft.recordingId) {
+            (attempt.releaseAfterExit ?? releaseUnsent)(
+              draft.recordingId,
+              draft.context.ownerSessionId
+            );
+          }
           attempt.onFailure();
           return false;
         }
