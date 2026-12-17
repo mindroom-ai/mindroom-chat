@@ -26,6 +26,7 @@ import {
   USAGE_PATH,
   AUDIT_PATH,
   CONNECTIONS_PATH,
+  CONNECTIONS_ALIAS_PATH,
   CONNECT_PATH,
   DIRECT_CREATE_PATH,
   DIRECT_PATH,
@@ -347,14 +348,17 @@ export const createRouter = (clientConfig: ClientConfig) => {
         element={<ProtectedRoutes hashRouter={hashRouter} isSignedInPath={isSignedInPath} />}
       >
         {/* The portal hand-off asks the signed-in client for an OpenID token. */}
-        <Route
-          path={CONNECTIONS_PATH}
-          element={
-            <PageMain>
-              <ConnectionsRoute />
-            </PageMain>
-          }
-        />
+        {[CONNECTIONS_PATH, CONNECTIONS_ALIAS_PATH].map((path) => (
+          <Route
+            key={path}
+            path={path}
+            element={
+              <PageMain>
+                <ConnectionsRoute />
+              </PageMain>
+            }
+          />
+        ))}
         {/* A mailed invitation link. Its own route, or it would open as a space named "invite". */}
         <Route path={INVITE_PATH} element={<InvitePage />} />
         <Route path={HOME_PATH} element={<SectionPage navId="home" nav={<Home />} />}>

@@ -1,6 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { LiveEvent } from '../src/app/lib/liveDesktop';
-import type { MeetingCaptureEvent, MeetingCaptureStatus } from '../src/app/lib/meetingCaptureTypes';
+import type {
+  MeetingCaptureEvent,
+  MeetingCaptureStatus,
+  MeetingCaptureTelemetry,
+  MeetingInputDevices,
+} from '../src/app/lib/meetingCaptureTypes';
 import type {
   DesktopBridge,
   DesktopPasteSource,
@@ -288,6 +293,43 @@ const bridge = {
           requestManualPrompt: (pid) => meetingInvoke<void>('prompt', pid),
           openPermissionSettings: (kind) => meetingInvoke<void>('settings', kind),
           notifySaved: (id, summary) => meetingInvoke<void>('saved', id, summary),
+          setInputDevice: (id, revision, deviceId) =>
+            meetingInvoke<boolean>('set-input-device', id, revision, deviceId),
+          subscribeInputDevices: (id, listener) => {
+            const channel = 'desktop:meeting:devices';
+            let live = true;
+            let revision = 0;
+            const deliver = (payload: MeetingInputDevices | null): void => {
+              if (!live || payload?.sessionId !== id || payload.revision <= revision) return;
+              revision = payload.revision;
+              listener(payload);
+            };
+            const receive = (_event: Electron.IpcRendererEvent, payload: MeetingInputDevices) =>
+              deliver(payload);
+            ipcRenderer.on(channel, receive);
+            void meetingInvoke<MeetingInputDevices | null>('devices', id)
+              .then(deliver)
+              .catch(() => undefined);
+            return () => {
+              live = false;
+              ipcRenderer.removeListener(channel, receive);
+            };
+          },
+          subscribeTelemetry: (id, listener) => {
+            const channel = 'desktop:meeting:telemetry';
+            let live = true;
+            const receive = (
+              _event: Electron.IpcRendererEvent,
+              payload: MeetingCaptureTelemetry
+            ): void => {
+              if (live && payload.sessionId === id) listener(payload);
+            };
+            ipcRenderer.on(channel, receive);
+            return () => {
+              live = false;
+              ipcRenderer.removeListener(channel, receive);
+            };
+          },
           subscribe: (listener: (event: MeetingCaptureEvent) => void) => {
             const receive = (
               _event: Electron.IpcRendererEvent,

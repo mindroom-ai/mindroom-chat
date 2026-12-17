@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Darwin
 import Foundation
 
@@ -6,10 +7,15 @@ import Foundation
 struct MeetingHelperTests {
     @MainActor static func main() throws {
         wireAndConsent()
+        sideCommandsAndPressure()
+        inputPolicy()
+        sleepAndActivity()
+        meters()
         episodesAndScope()
         onlyWatcherAutoEndsWhenMuted()
         emptyScopeUsesAutoEndClock()
         separateSpeechAndHardCap()
+        try MeetingBleedTests.run()
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
         try stopFlushesConverterTail()
@@ -40,6 +46,196 @@ struct MeetingHelperTests {
         precondition(reader.append(Data((String(json.dropFirst(14)) + "\n").utf8)) == [Data(json.utf8)])
         precondition(reader.append(Data(repeating: 32, count: MeetingCommand.maxBytes + 1)).isEmpty)
         precondition(reader.append(Data(("discarded\n" + json + "\n").utf8)) == [Data(json.utf8)])
+    }
+
+    static func sideCommandsAndPressure() {
+        let session = UUID().uuidString, choice = UUID().uuidString
+        func command(_ session: String, _ revision: String, _ choice: String) -> MeetingCommand? {
+            MeetingCommand.decode(Data(#"{"type":"set-input-device","sessionId":"\#(session)","deviceId":"\#(choice)","revision":\#(revision)}"#.utf8))
+        }
+        guard case let .setInputDevice(id, revision, device)? = command(session, "1", choice),
+              id == session, revision == 1, device == choice else { fatalError("choice command") }
+        for bad in ["0", "-1", "1.25", "9007199254740992", "true", #""1""#] {
+            precondition(command(session, bad, choice) == nil)
+        }
+        precondition(command("not-native", "1", choice) == nil && command(session, "1", "not-a-choice") == nil)
+
+        var budget = MeetingOutputBudget()
+        precondition(!budget.reserve(513, sideLimit: 512))
+        precondition(budget.reserve(512, sideLimit: 512)) // writer stalled in the side slot
+        var latest = 0
+        for revision in 1...10_000 {
+            precondition(!budget.reserve(512, sideLimit: 512))
+            latest = revision
+        }
+        precondition(budget.reserve(MeetingOutputBudget.reliableLimit, sideLimit: nil))
+        budget.release(512, sideLimit: 512)
+        precondition(!budget.reserve(10, sideLimit: 32_768)) // reliable work has precedence
+        precondition(!budget.reserve(1, sideLimit: nil))
+        budget.release(MeetingOutputBudget.reliableLimit, sideLimit: nil)
+        precondition(latest == 10_000 && budget.reserve(32_768, sideLimit: 32_768))
+        budget.release(32_768, sideLimit: 32_768)
+        precondition(!budget.side && budget.reliable == 0)
+    }
+
+    static func inputPolicy() {
+        let usb = kAudioDeviceTransportTypeUSB, bt = kAudioDeviceTransportTypeBluetooth, le = kAudioDeviceTransportTypeBluetoothLE
+        let mic = MeetingInput(object: 1, uid: "pin", label: "Desk", transport: usb)
+        let duplex = MeetingInput(object: 2, uid: "headset", label: "Desk", transport: bt)
+        let moved = MeetingInput(object: 5, uid: mic.uid, label: mic.label, transport: mic.transport)
+        let reused = MeetingInput(object: 1, uid: "different", label: mic.label, transport: mic.transport)
+        func inventory(_ inputs: [MeetingInput], output: UInt32? = nil, unresolvedUIDs: Set<String?> = []) -> MeetingInputInventory {
+            MeetingInputInventory(topology: .init(input: 1, output: 3, available: [1, 2, 3, 4]), inputs: inputs,
+                                  unresolvedUIDs: unresolvedUIDs, outputTransport: output, directions: [
+                                      1: .init(input: true, output: false), 2: .init(input: true, output: true),
+                                      3: .init(input: false, output: true), 6: .init(input: true, output: false),
+                                  ])
+        }
+        for output in [usb, bt, nil] {
+            let devices = inventory([mic, duplex], output: output)
+            precondition(devices.resolve(mic.pin)?.pin.mayOpen(approval: nil) == true)
+            for transport in [bt, le] {
+                let pin = MeetingInputPin(uid: duplex.uid, transport: transport)
+                precondition(pin.bluetooth && !pin.mayOpen(approval: nil) && !pin.mayOpen(approval: mic.pin))
+                precondition(pin.mayOpen(approval: pin))
+                precondition(!pin.mayOpen(approval: .init(uid: mic.uid, transport: transport)))
+            }
+        }
+        precondition(!MeetingInputPin(uid: "virtual", transport: kAudioDeviceTransportTypeAggregate).mayOpen(approval: nil))
+        let devices = inventory([mic, duplex])
+        let hints: [([UInt32]?, Bool, MeetingInput?)] = [
+            ([1], true, mic), ([1, 1, 3, 4], false, mic), ([1, 3], true, nil),
+            ([1, 2], false, nil), ([2], false, nil), ([1, 6], true, nil), ([1, 8], false, nil),
+            ([3, 4], false, nil), (nil, false, nil),
+        ]
+        for (list, scoped, expected) in hints {
+            precondition(devices.hint(processObjects: [100, 101], excluding: 4) { _ in list.map { ($0, scoped) } } == expected)
+        }
+        precondition(inventory([moved, reused]).resolve(mic.pin) == moved)
+        precondition(inventory([duplex, reused]).resolve(mic.pin) == nil)
+        let unplugged = inventory([duplex], unresolvedUIDs: ["unreadable-headphone"])
+        precondition(unplugged.confirmsLoss(of: mic.pin))
+        precondition(!inventory([duplex], unresolvedUIDs: [mic.uid]).confirmsLoss(of: mic.pin))
+        precondition(!inventory([duplex], unresolvedUIDs: [nil]).confirmsLoss(of: mic.pin))
+        let replacement = inventory([moved, duplex], unresolvedUIDs: ["unreadable-headphone", nil])
+        precondition(replacement.resolve(mic.pin) == moved && !replacement.confirmsLoss(of: mic.pin))
+        let changedTransport = MeetingInput(object: mic.object, uid: mic.uid, label: mic.label, transport: bt)
+        precondition(inventory([changedTransport], unresolvedUIDs: [nil]).confirmsLoss(of: mic.pin))
+        precondition(meetingUniqueInputs([mic, moved, duplex], counts: [mic.uid: 2, duplex.uid: 1]) == [duplex])
+        let named = meetingUniqueInputs([mic, duplex], counts: [mic.uid: 1, duplex.uid: 1])
+        precondition(named.map(\.label) == ["Desk (1)", "Desk (2)"])
+        precondition(MeetingInput.label("  音\n  Café\u{202E} ") == "音 Café")
+        precondition(MeetingInput.label(String(repeating: "音", count: 100), suffix: " (2)").unicodeScalars.count == 80)
+
+        let app = MeetingApp(identity: .init(pid: 42, birth: 1), bundle: "example.app", name: "App")
+        let active = MeetingSession(app: app, destination: .init(id: "room", label: "Room"), manual: true, usingMic: false)
+        func sample(_ list: [MeetingInput], hint: MeetingInput? = nil) {
+            let devices = inventory(list)
+            active.updateChoices(devices, menu: .init(devices, selected: active.pin, suggested: hint))
+        }
+        active.pin = mic.pin
+        active.audio = MeetingAudio()
+        sample([mic, duplex])
+        let selection = active.live!.selected!, proposed = active.live!.choices[1].id
+        precondition(active.revision == 1 && active.choice(selection, revision: 1) == mic)
+        active.proposal = .init(revision: 1, id: proposed, pin: duplex.pin)
+        sample([mic, duplex])
+        precondition(active.revision == 1 && active.proposal != nil)
+        sample([mic, duplex], hint: duplex)
+        precondition(active.revision == 2 && active.proposal == nil && active.choice(proposed, revision: 1) == nil)
+        precondition(active.live?.selected == selection && active.pin == mic.pin)
+        // The fast timer may already have discarded and closed the route before the HAL observation.
+        active.rebuildRoute(now: 20, final: nil)
+        precondition(active.audio == nil && active.recoverBy == 23)
+        precondition(active.observeRoute(scope: [10], inventory: unplugged, now: 21) == .disconnected)
+        active.paused = true
+        active.pin = nil
+        active.updateChoices(unplugged, menu: .init(unplugged, selected: active.pin, suggested: nil))
+        precondition(active.live?.selected == nil && active.deviceFields?["selectedId"] is NSNull)
+        sample([mic, duplex])
+        precondition(active.paused && active.audio == nil && active.pin == nil && active.choice(selection, revision: active.revision) == nil)
+        active.pin = mic.pin // explicit paused picker selection, not an automatic replug
+        sample([mic, duplex])
+        precondition(active.live?.selected != selection && active.live?.route == nil)
+    }
+
+    static func sleepAndActivity() {
+        for sleeping in [false, true] {
+            for (running, managing, desired) in [(false, false, MeetingActivity.none), (false, true, .observing), (true, true, .recording)] {
+                precondition(MeetingActivity.desired(shuttingDown: false, sleeping: sleeping, running: running, managing: managing)
+                    == (sleeping ? .none : desired))
+                precondition(MeetingActivity.desired(shuttingDown: true, sleeping: sleeping, running: running, managing: managing) == .none)
+            }
+        }
+        let now = ContinuousClock().now
+        var sleep = MeetingSleep()
+        precondition(!sleep.wake() && sleep.suspend(continuous: now, uptime: 20))
+        precondition(!sleep.suspend(continuous: now.advanced(by: .seconds(1)), uptime: 21))
+        precondition(!sleep.missedWake(continuous: now.advanced(by: .seconds(8)), uptime: 28))
+        precondition(sleep.missedWake(continuous: now.advanced(by: .seconds(8)), uptime: 27))
+        precondition(sleep.wake() && !sleep.wake() && !sleep.sleeping)
+
+        let app = MeetingApp(identity: .init(pid: 42, birth: 1), bundle: "example.app", name: "App")
+        let active = MeetingSession(app: app, destination: .init(id: "room", label: "Room"), manual: true, usingMic: false)
+        let headset = MeetingInput(object: 2, uid: "headset", label: "Headset", transport: kAudioDeviceTransportTypeBluetooth)
+        let missing = MeetingInputInventory(topology: .init(input: 1, output: 1, available: [1]), inputs: [],
+                                            unresolvedUIDs: [], outputTransport: nil, directions: [:])
+        let present = MeetingInputInventory(topology: .init(input: 1, output: 1, available: [1, 2]), inputs: [headset],
+                                            unresolvedUIDs: [], outputTransport: nil, directions: [:])
+        active.pin = headset.pin
+        active.interruptedBySleep = true
+        active.prepareWake(now: 40)
+        precondition(active.observeRoute(scope: [10], inventory: missing, now: 40) == .reconnecting)
+        active.rebuildRoute(now: 40, final: nil)
+        active.prepareWake(now: 42)
+        precondition(active.wakeUntil == 50 && active.recoverBy == 50)
+        precondition(active.observeRoute(scope: [10], inventory: missing, now: 40.25) == .reconnecting)
+        guard case .available(let returned, _) = active.observeRoute(scope: [10], inventory: present, now: 41) else {
+            preconditionFailure("A headset that returns during the grace period must retain its pin")
+        }
+        precondition(returned.pin == active.pin && !returned.pin.mayOpen(approval: nil), "Wake requires native confirmation")
+        // The same deadline also covers a headset that never reappears.
+        precondition(active.observeRoute(scope: [10], inventory: missing, now: 49.99) == .reconnecting)
+        precondition(active.observeRoute(scope: [10], inventory: missing, now: 50) == .disconnected)
+        precondition(active.observeRoute(scope: [10], inventory: nil, now: 50) == .unavailable)
+        active.clearRepair()
+        active.rebuildRoute(now: 60, final: nil)
+        active.prepareWake(now: 62)
+        precondition(active.wakeUntil == nil && active.recoverBy == 63)
+        active.clearRepair()
+        active.paused = true
+        active.interruptedBySleep = true
+        active.prepareWake(now: 70)
+        active.rebuildRoute(now: 75, final: nil)
+        precondition(active.wakeUntil == nil && active.recoverBy == nil && active.paused)
+    }
+
+    static func meters() {
+        var gate = MeetingStretcher()
+        var mic = MeetingMeter(now: 0), remote = MeetingMeter(now: 0)
+        func energy(_ sample: Int16, stamp: Int64) -> Int64 {
+            precondition(gate.append(Array(repeating: sample, count: 320), atMs: stamp).isEmpty)
+            return gate.takeEnergy()
+        }
+        let dither = energy(1, stamp: 0)
+        precondition(energy(-1, stamp: 20) == dither)
+        let quiet = energy(5, stamp: 40), signal = energy(6, stamp: 60)
+        precondition(gate.takeEnergy() == 0)
+        for now in 1...17 {
+            precondition(!mic.take(energy: now.isMultiple(of: 2) ? dither : quiet, now: Double(now)).silent)
+            precondition(!remote.take(energy: signal, now: Double(now)).silent)
+        }
+        precondition(!mic.hasSignal && remote.hasSignal)
+        precondition(!mic.take(energy: 0, now: 17.99).silent && mic.take(energy: 0, now: 18).silent)
+        precondition(!mic.take(energy: signal, now: 18.1).silent && mic.hasSignal)
+        precondition(mic.take(energy: energy(.min, stamp: 90), now: 18.2).level == 1)
+        precondition(mic.take(energy: 0, now: 18.3).level > 0 && mic.take(energy: 0, now: 18.41).level == 0)
+        precondition(!mic.take(energy: 0, now: 38).silent, "Don't credit unobserved sample time")
+        mic = MeetingMeter(now: 40)
+        precondition(!mic.hasSignal && !mic.take(energy: 0, now: 40).silent)
+        _ = gate.append(Array(repeating: Int16.max, count: 320), atMs: 110)
+        _ = gate.append(Array(repeating: 0, count: 320), atMs: 900)
+        precondition(gate.takeEnergy() == Int64(Int16.max) * Int64(Int16.max) * 320, "A gate cut must not erase meter energy")
     }
 
     @MainActor static func episodesAndScope() {
@@ -126,34 +322,52 @@ struct MeetingHelperTests {
         let stable = MeetingDevices(input: 1, output: 2, available: [1, 2])
         let unreadable = MeetingDevices(input: 1, output: 2, available: nil)
         let changed = MeetingDevices(input: 1, output: 3, available: [1, 3])
+        let mic = MeetingInput(object: 1, uid: "mic", label: "Mic", transport: kAudioDeviceTransportTypeUSB)
 
         func session(manual: Bool = false, devices: MeetingDevices = stable) -> MeetingSession {
             let active = MeetingSession(app: app, destination: .init(id: "!test:example", label: "Test"),
                                         manual: manual, usingMic: true)
             active.scope = speaking.scope(app)!
             active.devices = devices
+            active.pin = mic.pin
             active.audio = MeetingAudio()
             active.clock.setRecording(true, now: 99)
             return active
         }
-        func update(_ active: MeetingSession, _ snapshot: MeetingSnapshot, _ devices: MeetingDevices, now: TimeInterval = 100) {
+        func update(_ active: MeetingSession, _ snapshot: MeetingSnapshot, _ devices: MeetingDevices,
+                    pinReadable: Bool = true, now: TimeInterval = 100) -> MeetingSession.RouteObservation {
             precondition(!active.shouldAutoEnd(snapshot: snapshot, now: now))
-            let scope = snapshot.scope(app)
-            if active.needsRouteRebuild(scope: scope, devices: devices) {
-                active.rebuildRoute(now: now, scope: scope, devices: devices, final: nil)
+            let inventory = MeetingInputInventory(topology: devices, inputs: pinReadable ? [mic] : [],
+                                                  unresolvedUIDs: pinReadable ? [] : [mic.uid], outputTransport: nil, directions: [:])
+            let observation = active.observeRoute(scope: snapshot.scope(app), inventory: inventory, now: now)
+            switch observation {
+            case .waitingForScope:
+                if active.audio != nil { active.rebuildRoute(now: now, waitingForScope: true, final: nil) }
+            case .available, .reconnecting:
+                if active.recoverBy == nil { active.rebuildRoute(now: now, final: nil) }
+            case .disconnected, .unavailable: preconditionFailure("Unexpected route loss")
             }
+            return observation
         }
 
         let auto = session()
-        update(auto, empty, stable)
+        precondition(update(auto, empty, stable, pinReadable: false) == .waitingForScope)
+        precondition(update(auto, empty, stable, now: 100.25) == .waitingForScope)
+        precondition(update(auto, empty, stable, now: 107.99) == .waitingForScope)
         precondition(auto.recoverBy == nil, "Confirmed empty auto scope must not start device recovery")
-        precondition(auto.audio == nil && auto.scope.isEmpty && auto.clock.elapsed(now: 107) == 1)
-        precondition(!auto.shouldAutoEnd(snapshot: empty, now: 107.99) && auto.shouldAutoEnd(snapshot: empty, now: 108))
+        precondition(auto.audio == nil && auto.clock.elapsed(now: 107.99) == 1)
+        precondition(auto.shouldAutoEnd(snapshot: empty, now: 108))
 
         let resumed = session()
-        update(resumed, empty, stable)
-        update(resumed, speaking, stable, now: 104)
+        precondition(update(resumed, empty, stable) == .waitingForScope)
+        precondition(update(resumed, speaking, stable, now: 104) == .available(mic, stable))
         precondition(resumed.recoverBy == 107 && !resumed.shouldAutoEnd(snapshot: speaking, now: 108))
+
+        let alreadyRepairing = session()
+        precondition(update(alreadyRepairing, unknown, stable) == .available(mic, stable))
+        precondition(update(alreadyRepairing, empty, stable, now: 103) == .waitingForScope)
+        precondition(alreadyRepairing.recoverBy == 103, "Waiting must not extend a real repair deadline")
+        precondition(alreadyRepairing.observeRoute(scope: [], inventory: nil, now: 103) == .unavailable)
 
         let afterPause: [(MeetingSnapshot, TimeInterval?)] = [(empty, nil), (speaking, 104)]
         for (snapshot, deadline) in afterPause {
@@ -162,14 +376,14 @@ struct MeetingHelperTests {
             active.closeAudio(now: 100)
             precondition(!active.shouldAutoEnd(snapshot: snapshot, now: 100))
             active.paused = false
-            update(active, snapshot, stable, now: 101)
+            _ = update(active, snapshot, stable, now: 101)
             precondition(active.recoverBy == deadline, "Resume must use the live scope, even when the route is unchanged")
         }
 
         for (active, snapshot, devices) in [(session(manual: true), empty, stable), (session(), unknown, stable),
                                             (session(), empty, changed), (session(devices: unreadable), empty, unreadable)] {
-            update(active, snapshot, devices)
-            update(active, empty, stable, now: 102)
+            _ = update(active, snapshot, devices)
+            _ = update(active, empty, stable, now: 102)
             precondition(active.audio == nil && active.recoverBy == 103, "A fault must keep its original deadline")
         }
     }
@@ -190,6 +404,13 @@ struct MeetingHelperTests {
         precondition(wav.count == 800_044 && String(decoding: wav.prefix(4), as: UTF8.self) == "RIFF")
         precondition(String(decoding: wav[8..<12], as: UTF8.self) == "WAVE")
         precondition(Array(wav[22..<28]) == [1, 0, 128, 62, 0, 0]) // mono, 16 kHz little endian
+
+        for frames in [19, 20] {
+            var short = MeetingStretcher()
+            for i in 0..<frames { _ = short.append(speech, atMs: Int64(i * 20)) }
+            precondition(short.hasPendingSpeech == (frames == 20))
+            precondition(short.finish()?.durationMs == (frames == 20 ? 400 : nil))
+        }
     }
 
     // Synthetic RAM-only PCM buffers. No engine, device, tap, watcher or permission API is instantiated.
@@ -211,13 +432,20 @@ struct MeetingHelperTests {
         finishing.seal(discard: false)
         finishing.push(buffer.audioBufferList, hostTime: 0)
         let final = finishing.take()
-        precondition(final.count == 1 && final[0].0.floatChannelData?[0][0] == 0.125)
+        withExtendedLifetime(final) { // The PCM buffer owns the channel pointer, also in optimized builds.
+            precondition(final.count == 1 && final[0].hostTimeSec == nil && final[0].pcm.floatChannelData?[0][0] == 0.125)
+        }
     }
 
     static func routeRebuildFlushesAuthorizedAudio() throws {
         let app = MeetingApp(identity: .init(pid: 42, birth: 100), bundle: "org.example.call", name: "Example")
         let active = MeetingSession(app: app, destination: .init(id: "!test:example", label: "Test"),
                                     manual: true, usingMic: false)
+        let input = MeetingInput(object: 1, uid: "mic", label: "Mic", transport: kAudioDeviceTransportTypeUSB)
+        let devices = MeetingDevices(input: 1, output: 2, available: [1, 2])
+        let restored = MeetingInputInventory(topology: devices, inputs: [input], unresolvedUIDs: [],
+                                             outputTransport: nil, directions: [:])
+        active.pin = input.pin
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         func pcm(_ level: Float) -> AVAudioPCMBuffer {
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3_840)!
@@ -229,7 +457,8 @@ struct MeetingHelperTests {
         let second = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 0.24)
         let first = second - AVAudioTime.hostTime(forSeconds: 0.24)
         for (paused, permitted) in [(false, true), (true, true), (false, false)] {
-            active.recoverBy = nil
+            active.clearRepair()
+            active.discardedDuringRepair = false
             active.paused = paused
             let mic = try MeetingSource(format), remote = try MeetingSource(format)
             let audio = MeetingAudio(mic: mic, remote: remote)
@@ -239,8 +468,11 @@ struct MeetingHelperTests {
             try audio.drain { _, _ in preconditionFailure("Speech should still be pending") }
             mic.inbox.push(selfPCM.audioBufferList, hostTime: second)
             remote.inbox.push(remotePCM.audioBufferList, hostTime: second)
+            try audio.drain { _, _ in preconditionFailure("Speech should still be pending") }
+            precondition(mic.hasPendingSpeech && remote.hasPendingSpeech)
 
             var output: [String: MeetingStretch] = [:]
+            precondition(active.observeRoute(scope: [10], inventory: nil, now: 200) == .reconnecting)
             active.rebuildRoute(now: 200, final: permitted ? { source, stretch in
                 precondition(output.updateValue(stretch, forKey: source) == nil)
             } : nil)
@@ -249,8 +481,10 @@ struct MeetingHelperTests {
             if permitted && !paused {
                 precondition(output.count == 2 && output["self"]?.durationMs == 480 && output["remote"]?.durationMs == 480)
                 precondition(output["self"]!.samples.max()! < output["remote"]!.samples.max()!)
+                precondition(!active.discardedDuringRepair)
+                precondition(active.observeRoute(scope: [10], inventory: restored, now: 200.25) == .available(input, devices))
             } else {
-                precondition(output.isEmpty)
+                precondition(output.isEmpty && active.discardedDuringRepair)
             }
             mic.inbox.push(selfPCM.audioBufferList, hostTime: second)
             remote.inbox.push(remotePCM.audioBufferList, hostTime: second)

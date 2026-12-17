@@ -37,6 +37,7 @@ const RAIL_BUTTON_LABEL_KEY = {
   threads: 'nav.threads',
   canvases: 'nav.canvases',
   usage: 'nav.usage',
+  connections: 'settings.general.connections.sectionTitle',
   explore: 'nav.exploreCommunity',
   createSpace: 'nav.createSpace',
   search: 'sharedUi.searchInput.search',

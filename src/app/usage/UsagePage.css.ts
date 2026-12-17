@@ -73,7 +73,6 @@ export const HeaderControls = style([
     selectors: {
       [`${HeaderInner}[data-mobile] &`]: {
         flex: '1 0 100%',
-        flexWrap: 'nowrap',
         justifyContent: 'space-between',
       },
       '&:empty': { display: 'none' },

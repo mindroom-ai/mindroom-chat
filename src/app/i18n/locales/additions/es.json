@@ -314,7 +314,20 @@
       "raw": "Sin formato",
       "download": "Descargar",
       "retryDownload": "Reintentar descarga",
-      "tooLargeToRender": "El archivo es demasiado grande para la vista previa con formato. Se muestra el texto original."
+      "tooLargeToRender": "El archivo es demasiado grande para la vista previa con formato. Se muestra el texto original.",
+      "previewByteLimit": "Este archivo supera los límites de la vista previa. Descárgalo para verlo.",
+      "invalidDelimitedText": "El texto delimitado no es válido. Se muestra el texto original.",
+      "filterTable": "Filtrar filas…",
+      "tableCounts": "Filas: {{rows}} · Columnas: {{columns}} · Coincidencias: {{matches}}",
+      "tableTruncated": "Se muestra la primera parte de la tabla. Descarga el archivo para ver todas las filas y columnas.",
+      "invalidJson": "JSON no válido. Se muestra el texto original.",
+      "jsonLineValue": "Valor",
+      "noJsonRecords": "No hay registros de objetos JSON para mostrar. Se muestra el texto original.",
+      "invalidJsonLines": "Líneas no válidas omitidas: {{count}}",
+      "xlsxUnsupported": "Este libro usa un formato que no se puede previsualizar aquí.",
+      "xlsxEncrypted": "No se pueden previsualizar los libros de Excel cifrados o antiguos.",
+      "xlsxInvalid": "No se pudo leer este libro.",
+      "worksheets": "Hojas de cálculo"
     },
     "eventSourceViewer": {
       "metaEventId": "Evento",
@@ -887,6 +900,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "Audio de la aplicación",
+        "likelyMic": "Micrófono probable de la aplicación",
+        "noMic": "Sin señal de micrófono",
+        "noApp": "Sin audio de la aplicación",
+        "confirmMic": "Confirma en el Mac",
         "start": "Transcribir una reunión",
         "busy": "Ya hay una reunión en curso",
         "checking": "Verificando esta conversación…",
@@ -1889,6 +1907,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Elige y guarda un servidor de MindRoom de confianza para esta cuenta en este dispositivo antes de gestionar las conexiones.",
+      "chooseServer": "Elige un servidor de MindRoom para gestionar sus conexiones.",
+      "untrustedServer": "Este enlace señala un servidor que no está disponible para esta cuenta. Elige un servidor de confianza para continuar.",
+      "loading": "Cargando Conexiones…",
+      "unsupported": "Este servidor de MindRoom no admite Conexiones dentro de Chat. Abre el portal en el navegador.",
+      "denied": "Este servidor no permitió que esta cuenta usara Conexiones.",
+      "unavailable": "No se pudo cargar Conexiones desde este servidor.",
+      "browserFailed": "No se pudo abrir el navegador. Inténtalo de nuevo."
+    },
+    "connectionsNav": {
+      "description": "Gestiona las cuentas, claves, contactos y aplicaciones que usan tus agentes.",
+      "sidebarLabel": "Mostrar Conexiones en la barra lateral",
+      "sidebarDescription": "Si ocultas Conexiones, seguirá disponible en el menú ⋮ de Inicio. La opción se sincroniza entre tus dispositivos.",
+      "manageAccounts": "Gestionar cuentas",
+      "agentServices": "Gestionar conexiones del agente"
+    },
     "titlebar": {
       "back": "Atrás",
       "forward": "Adelante",

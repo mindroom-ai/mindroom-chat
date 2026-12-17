@@ -253,11 +253,14 @@ function CompactThreadCardBase({
     >
       <Box className={css.TitleRow}>
         <Text className={css.TitleText} size="B300" title={titleText} {...ownDirectionBlock}>
-          {isResolved ? (
-            <span className={css.ResolvedBadge} data-compact-card-resolved-badge="true">
-              <Icon size="50" src={Icons.Check} aria-hidden="true" />
-            </span>
-          ) : snoozedText ? (
+          <span
+            className={isResolved ? css.ResolvedBadge : css.ResolveCueBadge}
+            data-compact-card-resolved-badge={isResolved ? 'true' : undefined}
+            aria-hidden="true"
+          >
+            <Icon size="50" src={Icons.Check} aria-hidden="true" />
+          </span>
+          {isResolved ? null : snoozedText ? (
             <span className={css.SnoozedBadge}>
               <IconClock style={iconSizeStyle(12)} stroke={2.2} aria-hidden="true" />
             </span>

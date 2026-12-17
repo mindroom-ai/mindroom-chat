@@ -20,6 +20,7 @@ import { formatRelativeTime } from '../lib/time';
 import { isComposingKey, stopPropagation } from '../lib/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { getUsagePath } from '../routes/pathUtils';
+import { useOpenConnections } from '../routes/useOpenConnections';
 import { mobileOrTablet } from '../lib/user-agent';
 import { IconButton, Menu } from '../ui/glass/GlassPrimitives';
 import { glassExpanded } from '../ui/styles/Glass.css';
@@ -70,7 +71,7 @@ type ModelPickerPanelProps = {
   roomSetting?: { canReset: boolean };
   usageSnapshot?: ProviderUsageSnapshot;
   usageAvailable?: boolean;
-  onBeforeOpenUsage?: () => void;
+  onBeforeFooterNavigate?: () => void;
   requestClose: () => void;
   onCommand: () => void;
 };
@@ -147,23 +148,27 @@ const currentChoice = (state: ModelPickerState) => {
   return { model, level: model && levels.size === 1 ? level : undefined };
 };
 
-function UsageFooterLink({
+function ModelPickerFooter({
+  usageAvailable,
+  usageUpdated,
   onBeforeNavigate,
   requestClose,
 }: {
+  usageAvailable?: boolean;
+  usageUpdated: string;
   onBeforeNavigate?: () => void;
   requestClose: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-
-  return (
+  const openConnections = useOpenConnections();
+  const action = (label: string, open: () => void) => (
     <button
       type="button"
       className={css.UsageLink}
       onClick={() => {
         onBeforeNavigate?.();
-        void navigate(getUsagePath());
+        open();
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
@@ -172,8 +177,21 @@ function UsageFooterLink({
         requestClose();
       }}
     >
-      {t('mindroomUi.usage.allUsageAndLimits')}
+      {label}
     </button>
+  );
+
+  return (
+    <div className={css.UsageFooter} data-usage-footer={usageAvailable ? '' : undefined}>
+      {usageAvailable && usageUpdated && (
+        <span className={css.UsageUpdated}>
+          {t('mindroomUi.usage.updatedAgo', { time: usageUpdated })}
+        </span>
+      )}
+      {usageAvailable &&
+        action(t('mindroomUi.usage.allUsageAndLimits'), () => void navigate(getUsagePath()))}
+      {action(t('mindroomUi.connectionsNav.manageAccounts'), () => openConnections('models'))}
+    </div>
   );
 }
 
@@ -186,7 +204,7 @@ function ModelPickerPanel({
   roomSetting,
   usageSnapshot,
   usageAvailable,
-  onBeforeOpenUsage,
+  onBeforeFooterNavigate,
   requestClose,
   onCommand,
 }: ModelPickerPanelProps) {
@@ -617,15 +635,13 @@ function ModelPickerPanel({
           )}
         </div>
       </Scroll>
-      {usageAvailable && inRouter && !roomSetting && (
-        <div className={css.UsageFooter} data-usage-footer="">
-          {usageUpdated && (
-            <span className={css.UsageUpdated}>
-              {t('mindroomUi.usage.updatedAgo', { time: usageUpdated })}
-            </span>
-          )}
-          <UsageFooterLink onBeforeNavigate={onBeforeOpenUsage} requestClose={requestClose} />
-        </div>
+      {inRouter && !roomSetting && (
+        <ModelPickerFooter
+          usageAvailable={usageAvailable}
+          usageUpdated={usageUpdated}
+          onBeforeNavigate={onBeforeFooterNavigate}
+          requestClose={requestClose}
+        />
       )}
     </>
   );
@@ -875,7 +891,7 @@ export function ModelPicker({
             room={room}
             usageSnapshot={usage.snapshot}
             usageAvailable={usage.available || hasPersonalUsage}
-            onBeforeOpenUsage={() => setOpenedFor(undefined)}
+            onBeforeFooterNavigate={() => setOpenedFor(undefined)}
             requestClose={close}
             onCommand={() => {
               if (newThread) close();

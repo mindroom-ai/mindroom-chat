@@ -304,7 +304,20 @@
       "raw": "Mentah",
       "download": "Unduh",
       "retryDownload": "Coba unduh lagi",
-      "tooLargeToRender": "File ini terlalu besar untuk pratinjau terformat. Teks sumber ditampilkan."
+      "tooLargeToRender": "File ini terlalu besar untuk pratinjau terformat. Teks sumber ditampilkan.",
+      "previewByteLimit": "File ini melebihi batas pratinjau. Unduh untuk melihatnya.",
+      "invalidDelimitedText": "Teks berpemisah tidak valid. Menampilkan teks mentah.",
+      "filterTable": "Filter baris…",
+      "tableCounts": "Baris: {{rows}} · Kolom: {{columns}} · Hasil: {{matches}}",
+      "tableTruncated": "Hanya bagian awal tabel yang ditampilkan. Unduh file untuk melihat semua baris dan kolom.",
+      "invalidJson": "JSON tidak valid. Menampilkan teks mentah.",
+      "jsonLineValue": "Nilai",
+      "noJsonRecords": "Tidak ada rekaman objek JSON untuk ditampilkan. Menampilkan teks mentah.",
+      "invalidJsonLines": "Baris tidak valid yang dilewati: {{count}}",
+      "xlsxUnsupported": "Format buku kerja ini tidak dapat dipratinjau di sini.",
+      "xlsxEncrypted": "Buku kerja Excel yang terenkripsi atau berformat lama tidak dapat dipratinjau.",
+      "xlsxInvalid": "Buku kerja ini tidak dapat dibaca.",
+      "worksheets": "Lembar kerja"
     },
     "eventSourceViewer": {
       "metaEventId": "Acara",
@@ -855,6 +868,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "Audio aplikasi",
+        "likelyMic": "Mik yang mungkin digunakan aplikasi",
+        "noMic": "Tidak ada sinyal mik",
+        "noApp": "Tidak ada audio aplikasi",
+        "confirmMic": "Konfirmasi di Mac",
         "start": "Transkripsikan rapat",
         "busy": "Rapat sudah berlangsung",
         "checking": "Memeriksa percakapan ini…",
@@ -1829,6 +1847,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Pilih dan simpan server MindRoom tepercaya untuk akun ini di perangkat ini sebelum mengelola koneksi.",
+      "chooseServer": "Pilih server MindRoom untuk mengelola koneksinya.",
+      "untrustedServer": "Tautan ini mengarah ke server yang tidak tersedia untuk akun ini. Pilih server tepercaya untuk melanjutkan.",
+      "loading": "Memuat Koneksi…",
+      "unsupported": "Server MindRoom ini tidak mendukung Koneksi di dalam Chat. Buka portal di peramban.",
+      "denied": "Server ini tidak mengizinkan akun ini menggunakan Koneksi.",
+      "unavailable": "Tidak dapat memuat Koneksi dari server ini.",
+      "browserFailed": "Tidak dapat membuka peramban. Coba lagi."
+    },
+    "connectionsNav": {
+      "description": "Kelola akun, kunci, kontak, dan aplikasi yang digunakan agen Anda.",
+      "sidebarLabel": "Tampilkan Koneksi di bilah sisi",
+      "sidebarDescription": "Saat disembunyikan, Koneksi tetap ada di menu ⋮ pada Beranda. Pengaturan disinkronkan di seluruh perangkat Anda.",
+      "manageAccounts": "Kelola akun",
+      "agentServices": "Kelola koneksi agen"
+    },
     "titlebar": {
       "back": "Kembali",
       "forward": "Maju",

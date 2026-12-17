@@ -46,7 +46,8 @@ export const createTimelineDebugTrace = (
 export const logTimelineDebug = (
   traceId: string | undefined,
   phase: string,
-  payload?: Record<string, unknown>
+  payload?: Record<string, unknown>,
+  options?: { deepTraceOnly?: boolean }
 ): void => {
   const phaseSchema = Object.prototype.hasOwnProperty.call(THREAD_TRACE_PHASES, phase)
     ? THREAD_TRACE_PHASES[phase]
@@ -77,7 +78,7 @@ export const logTimelineDebug = (
     // Memory figures at each thread open, the step after which the iOS app was seen to reload.
     if (phase === 'thread-open-start') sampleMemory('thread_open');
   }
-  if (!traceId || !isTimelineDebugEnabled()) return;
+  if (options?.deepTraceOnly || !traceId || !isTimelineDebugEnabled()) return;
 
   if (payload) {
     console.log(`[timeline-debug] ${traceId} ${phase}`, payload);

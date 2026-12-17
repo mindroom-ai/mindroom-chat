@@ -304,7 +304,20 @@
       "raw": "ソース",
       "download": "ダウンロード",
       "retryDownload": "ダウンロードを再試行する",
-      "tooLargeToRender": "ファイルが大きすぎるため、整形プレビューの代わりにソースを表示しています。"
+      "tooLargeToRender": "ファイルが大きすぎるため、整形プレビューの代わりにソースを表示しています。",
+      "previewByteLimit": "このファイルはプレビューの上限を超えています。ダウンロードして表示してください。",
+      "invalidDelimitedText": "区切り付きテキストの形式が正しくありません。元のテキストを表示します。",
+      "filterTable": "行を絞り込む…",
+      "tableCounts": "行：{{rows}} · 列：{{columns}} · 一致：{{matches}}",
+      "tableTruncated": "表の先頭部分を表示しています。すべての行と列を見るにはファイルをダウンロードしてください。",
+      "invalidJson": "無効な JSON です。元のテキストを表示します。",
+      "jsonLineValue": "値",
+      "noJsonRecords": "表示できる JSON オブジェクトのレコードがありません。元のテキストを表示します。",
+      "invalidJsonLines": "スキップした無効な行：{{count}}",
+      "xlsxUnsupported": "このブックの形式はここではプレビューできません。",
+      "xlsxEncrypted": "暗号化された Excel ブックや旧形式のブックはプレビューできません。",
+      "xlsxInvalid": "このブックを読み込めませんでした。",
+      "worksheets": "ワークシート"
     },
     "eventSourceViewer": {
       "metaEventId": "イベント",
@@ -855,6 +868,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "アプリの音声",
+        "likelyMic": "アプリが使用している可能性のあるマイク",
+        "noMic": "マイクの信号がありません",
+        "noApp": "アプリからの音声がありません",
+        "confirmMic": "Macで確認",
         "start": "会議を文字起こし",
         "busy": "すでに会議が進行中です",
         "checking": "会話を確認しています…",
@@ -1829,6 +1847,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "接続を管理する前に、このデバイスでこのアカウントに使用する信頼できる MindRoom サーバーを選んで保存してください。",
+      "chooseServer": "接続を管理する MindRoom サーバーを選択してください。",
+      "untrustedServer": "このリンクが指定するサーバーは、このアカウントでは利用できません。続行するには信頼済みのサーバーを選択してください。",
+      "loading": "接続を読み込み中…",
+      "unsupported": "この MindRoom サーバーは Chat 内の接続管理に対応していません。代わりにブラウザーでポータルを開いてください。",
+      "denied": "このサーバーは、このアカウントでの接続管理を許可していません。",
+      "unavailable": "このサーバーから接続を読み込めませんでした。",
+      "browserFailed": "ブラウザーを開けませんでした。もう一度お試しください。"
+    },
+    "connectionsNav": {
+      "description": "エージェントが使用するアカウント、キー、連絡先、アプリを管理します。",
+      "sidebarLabel": "サイドバーに接続を表示",
+      "sidebarDescription": "非表示にしても、ホームの ⋮ メニューから接続を開けます。この設定はデバイス間で同期されます。",
+      "manageAccounts": "アカウントを管理",
+      "agentServices": "エージェントの接続を管理"
+    },
     "titlebar": {
       "back": "戻る",
       "forward": "進む",

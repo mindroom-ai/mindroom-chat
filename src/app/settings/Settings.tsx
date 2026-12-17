@@ -27,6 +27,7 @@ import { SettingsTargetContext, type SettingsTarget } from '../preferences/setti
 import { revealSetting } from './revealSetting';
 import { SettingsSearch } from './SettingsSearch';
 import { useSettingsSearchValues } from './useSettingsSearchValues';
+import { PhoneSwipeBackStage } from '../navigation/PhoneSwipeBackStage';
 import { registerSettingsStepBack } from '../navigation/settingsModal';
 import type { SettingsPage } from '../navigation/settingsPages';
 import { useClientConfig } from '../config/useClientConfig';
@@ -74,7 +75,7 @@ type SettingsProps = {
 type PageContentProps = {
   page: SettingsPageId;
   requestClose: () => void;
-  /** Closes the whole dialog, for pages that open a room. */
+  /** Closes the whole dialog, for pages that navigate away from Settings. */
   closeDialog: () => void;
 };
 
@@ -107,7 +108,7 @@ function SettingsPageContent({ page, requestClose, closeDialog }: PageContentPro
     case 'language':
       return <LanguageRegion requestClose={requestClose} />;
     case 'mindroom':
-      return <MindroomSettingsPage requestClose={requestClose} />;
+      return <MindroomSettingsPage requestClose={requestClose} onNavigate={closeDialog} />;
     case 'thisMac':
       return (
         <Suspense fallback={null}>
@@ -316,12 +317,13 @@ export function Settings({
   // The sidebar title names the dialog. On phones its id follows the title into the page header.
   const titleId = useId();
   const dialogTitle = useMemo(() => ({ id: titleId, label: t('settings.title') }), [t, titleId]);
+  const menuNamesDialog = !isMobile || activePage === undefined;
   const menuTitle = (
     <PageNavHeader className={SettingsMenuTitle}>
       <Text
         as={isMobile ? 'h1' : 'span'}
-        id={titleId}
-        data-dialog-title=""
+        id={menuNamesDialog ? titleId : undefined}
+        data-dialog-title={menuNamesDialog ? '' : undefined}
         className={SettingsMenuHeading}
       >
         {dialogTitle.label}
@@ -354,22 +356,31 @@ export function Settings({
     </PageNav>
   );
 
+  const detail =
+    activePage === undefined ? undefined : (
+      // `display: contents` keeps the page in its flex row; search looks for settings here.
+      <div ref={pageRef} style={{ display: 'contents' }}>
+        <SettingsBreadcrumbRoot value={dialogTitle}>
+          <SettingsTargetContext value={target}>
+            <SettingsPageContent
+              page={activePage}
+              requestClose={handlePageRequestClose}
+              closeDialog={requestClose}
+            />
+          </SettingsTargetContext>
+        </SettingsBreadcrumbRoot>
+      </div>
+    );
+
   return (
-    <PageRoot nav={(!isMobile || activePage === undefined) && nav}>
-      {activePage !== undefined && (
-        // `display: contents` keeps the page in the dialog's row; search looks for settings here.
-        <div ref={pageRef} style={{ display: 'contents' }}>
-          <SettingsBreadcrumbRoot value={dialogTitle}>
-            <SettingsTargetContext value={target}>
-              <SettingsPageContent
-                page={activePage}
-                requestClose={handlePageRequestClose}
-                closeDialog={requestClose}
-              />
-            </SettingsTargetContext>
-          </SettingsBreadcrumbRoot>
-        </div>
-      )}
+    <PageRoot nav={isMobile ? null : nav}>
+      <PhoneSwipeBackStage
+        enabled={isMobile && activePage !== undefined}
+        activeKey={activePage}
+        under={isMobile ? nav : null}
+        detail={detail}
+        onBack={handlePageRequestClose}
+      />
     </PageRoot>
   );
 }

@@ -3,6 +3,7 @@ import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
 import '../ui/__tests__/kitSetup';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import {
@@ -130,7 +131,9 @@ function app(
             <PersonalCodexAvailability>
               <AvailabilityEcho />
               <AvailabilityEcho />
-              {open && <AccountUsagePage />}
+              <MemoryRouter initialEntries={['/usage/']}>
+                {open && <AccountUsagePage />}
+              </MemoryRouter>
             </PersonalCodexAvailability>
           </ScreenSizeProvider>
         </ClientConfigProvider>

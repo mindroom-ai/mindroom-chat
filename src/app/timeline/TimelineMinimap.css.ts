@@ -1,8 +1,11 @@
-import { style, styleVariants } from '@vanilla-extract/css';
+import { globalStyle, style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
+import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { motion } from '../ui/styles/Motion.css';
 import { controlsTopInset, footerInset } from '../ui/styles/RoomOverlay.css';
 import { transition } from '../ui/styles/transition';
+import { VerticalScrollFade } from '../ui/verticalScrollFade.css';
 
 /**
  * Left-edge conversation minimap ported from the t3code timeline. The rail
@@ -16,8 +19,7 @@ export const MinimapContainer = style({
   // Anchor above the composer so transient dock bars (typing, read receipts, jobs, approvals)
   // do not shift the centered rail vertically, falling back to `footerInset` when unset.
   bottom: `var(--room-composer-height, ${footerInset})`,
-  insetInlineStart: 0,
-  width: toRem(72),
+  insetInline: 0,
   zIndex: 3,
   display: 'none',
   pointerEvents: 'none',
@@ -147,50 +149,52 @@ export const MinimapStrip = styleVariants({
   ],
 });
 
-export const MinimapPreviewCard = style({
-  pointerEvents: 'none',
-  position: 'absolute',
-  insetInlineStart: toRem(32),
-  width: toRem(320),
-  maxWidth: `calc(100vw - ${toRem(96)})`,
-  padding: `${toRem(8)} ${toRem(12)}`,
-  borderRadius: config.radii.R400,
-  border: `solid ${config.borderWidth.B300} ${color.Surface.ContainerLine}`,
-  backgroundColor: color.Surface.Container,
-  color: color.Surface.OnContainer,
-  textAlign: 'start',
-  boxShadow: config.shadow.E400,
-  zIndex: 1,
-});
+// Clamp the center by half the maximum height so even a long body fits at either end.
+export const previewSafeInset = `min(${toRem(104)}, 25%)`;
+export const MinimapPreviewCard = style([
+  glassSurface({ level: 'overlay', variant: 'Surface' }),
+  glassFloating,
+  {
+    pointerEvents: 'none',
+    position: 'absolute',
+    insetInlineStart: toRem(32),
+    inlineSize: `min(${toRem(336)}, 100% - ${toRem(44)})`,
+    maxBlockSize: `calc(${previewSafeInset} * 2)`,
+    boxSizing: 'border-box',
+    overflow: 'clip',
+    overflowWrap: 'anywhere',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: toRem(4),
+    padding: `${toRem(10)} ${toRem(12)}`,
+    borderRadius: corner.card,
+    color: color.Surface.OnContainer,
+    fontSize: toRem(14),
+    lineHeight: 1.45,
+    textAlign: 'start',
+    transform: 'translateY(-50%)',
+    zIndex: 1,
+  },
+]);
 
 export const MinimapPreviewMeta = style({
-  display: 'block',
-  marginBottom: toRem(2),
+  flexShrink: 0,
   color: color.SurfaceVariant.OnContainer,
   fontSize: toRem(11),
   lineHeight: toRem(16),
   fontVariantNumeric: 'tabular-nums',
 });
 
-export const MinimapPreviewTitle = style({
-  display: 'block',
-  maxWidth: '100%',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  fontSize: toRem(14),
-  lineHeight: toRem(20),
-  fontWeight: 500,
+export const MinimapPreviewBody = style([
+  VerticalScrollFade,
+  { minBlockSize: 0, overflow: 'clip' },
+]);
+
+globalStyle(`${MinimapPreviewCard} pre, ${MinimapPreviewCard} pre code`, {
+  whiteSpace: 'pre-wrap',
 });
 
-export const MinimapPreviewBody = style({
-  display: '-webkit-box',
-  WebkitBoxOrient: 'vertical',
-  WebkitLineClamp: '3',
-  marginTop: toRem(4),
-  maxHeight: toRem(60),
-  overflow: 'hidden',
-  color: color.SurfaceVariant.OnContainer,
-  fontSize: toRem(14),
-  lineHeight: toRem(20),
+globalStyle(`${MinimapPreviewCard} table`, {
+  inlineSize: '100%',
+  tableLayout: 'fixed',
 });

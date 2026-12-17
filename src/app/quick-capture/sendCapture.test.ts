@@ -1,4 +1,11 @@
-import { EventStatus, MatrixError, type IContent } from 'matrix-js-sdk';
+import {
+  EventStatus,
+  MatrixClient,
+  MatrixError,
+  MatrixEvent,
+  Room,
+  type IContent,
+} from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../matrix/matrix', async (importOriginal) => ({
@@ -34,6 +41,12 @@ import { getMessageRelation } from '../matrix/send/composeMessageRelation';
 import { uploadLongTextSidecar } from '../matrix/send/longTextSidecarUpload';
 import { getImageMsgContent } from '../matrix/send/msgContent';
 import { buildPerTagEventContent, buildPerTagStateKey } from '../event-store/threads/threadTags';
+import {
+  acknowledgePendingThreadTagWrite,
+  hasPendingThreadTags,
+  resetPendingThreadTagsForTests,
+  setPendingThreadTag,
+} from '../threads/tags/threadTagPending';
 import { CaptureError, sendCapture, sendCaptureReply, setCaptureResolved } from './sendCapture';
 
 const ROOM_ID = '!notes:example.org';
@@ -106,6 +119,7 @@ const expectCaptureError = async (promise: Promise<unknown>, code: string) => {
 afterEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
+  resetPendingThreadTagsForTests();
 });
 
 describe('sendCapture', () => {
@@ -534,11 +548,31 @@ describe('sendCaptureReply', () => {
 });
 
 describe('setCaptureResolved', () => {
+  const stateKey = buildPerTagStateKey('$root', 'resolved');
+  const draftReopen = { 'com.mindroom.turn_restrictions': { denied: [], no_tools: true } };
+  const stateEvent = (content: IContent, eventId: string, replaces?: string) =>
+    new MatrixEvent({
+      content,
+      event_id: eventId,
+      room_id: ROOM_ID,
+      sender: USER_ID,
+      state_key: stateKey,
+      type: 'com.mindroom.thread.tags',
+      unsigned: { replaces_state: replaces },
+    });
+
+  const makeRoom = (content?: IContent) => {
+    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: USER_ID });
+    const room = new Room(ROOM_ID, mx, USER_ID, { timelineSupport: true });
+    if (content) room.currentState.setStateEvents([stateEvent(content, '$resolution')]);
+    return room;
+  };
+
   it('sets the resolved tag on the thread', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-13T10:00:00.000Z'));
     const mx = client();
-    await setCaptureResolved(mx as never, plainRoom as never, '$root', true);
+    await setCaptureResolved(mx as never, makeRoom(), '$root', true);
 
     expect(mx.sendStateEvent).toHaveBeenCalledWith(
       ROOM_ID,
@@ -550,7 +584,12 @@ describe('setCaptureResolved', () => {
 
   it('clears the resolved tag with empty content under the same key', async () => {
     const mx = client();
-    await setCaptureResolved(mx as never, plainRoom as never, '$root', false);
+    await setCaptureResolved(
+      mx as never,
+      makeRoom(buildPerTagEventContent(USER_ID)),
+      '$root',
+      false
+    );
 
     expect(mx.sendStateEvent).toHaveBeenCalledWith(
       ROOM_ID,
@@ -560,17 +599,54 @@ describe('setCaptureResolved', () => {
     );
   });
 
+  it('does not overwrite a live draft-reopen tombstone', async () => {
+    const mx = client();
+    const reopened = makeRoom(draftReopen);
+
+    await setCaptureResolved(mx as never, reopened, '$root', false);
+
+    expect(mx.sendStateEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(['unconfirmed', 'superseded'])(
+    'handles a %s pending Resolve when reopening from Quick Capture',
+    async (status) => {
+      const mx = client();
+      const room = makeRoom(draftReopen);
+      const receipt = { stateKey };
+      setPendingThreadTag(room, '$root', 'resolved', buildPerTagEventContent(USER_ID), receipt);
+      acknowledgePendingThreadTagWrite(room, '$root', 'resolved', receipt, '$resolve');
+      if (status === 'superseded') {
+        room.currentState.setStateEvents([stateEvent(draftReopen, '$reopen', '$resolve')]);
+      }
+
+      await setCaptureResolved(mx as never, room, '$root', false);
+
+      if (status === 'unconfirmed') {
+        expect(mx.sendStateEvent).toHaveBeenCalledExactlyOnceWith(
+          ROOM_ID,
+          'com.mindroom.thread.tags',
+          {},
+          stateKey
+        );
+      } else {
+        expect(mx.sendStateEvent).not.toHaveBeenCalled();
+        expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(false);
+      }
+    }
+  );
+
   it('fails as forbidden without the permission, and as send-failed otherwise', async () => {
     const mx = client();
     mx.sendStateEvent.mockRejectedValueOnce(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
     await expectCaptureError(
-      setCaptureResolved(mx as never, plainRoom as never, '$root', true),
+      setCaptureResolved(mx as never, makeRoom(), '$root', true),
       'forbidden'
     );
 
     mx.sendStateEvent.mockRejectedValueOnce(new MatrixError({ errcode: 'M_UNKNOWN' }, 500));
     await expectCaptureError(
-      setCaptureResolved(mx as never, plainRoom as never, '$root', false),
+      setCaptureResolved(mx as never, makeRoom(), '$root', false),
       'send-failed'
     );
   });

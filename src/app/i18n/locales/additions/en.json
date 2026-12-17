@@ -309,7 +309,20 @@
       "raw": "Raw",
       "download": "Download",
       "retryDownload": "Retry Download",
-      "tooLargeToRender": "This file is too large for a formatted preview. Showing raw source."
+      "tooLargeToRender": "This file is too large for a formatted preview. Showing raw source.",
+      "previewByteLimit": "This file exceeds the preview limits. Download it to view it.",
+      "invalidDelimitedText": "The delimited text is malformed. Showing raw source.",
+      "filterTable": "Filter rows…",
+      "tableCounts": "Rows: {{rows}} · Columns: {{columns}} · Matches: {{matches}}",
+      "tableTruncated": "Showing the first part of this table. Download the file for all rows and columns.",
+      "invalidJson": "Invalid JSON. Showing raw source.",
+      "jsonLineValue": "Value",
+      "noJsonRecords": "No JSON object records to display. Showing raw source.",
+      "invalidJsonLines": "Invalid lines skipped: {{count}}",
+      "xlsxUnsupported": "This workbook uses a format that cannot be previewed here.",
+      "xlsxEncrypted": "Encrypted and legacy Excel workbooks cannot be previewed.",
+      "xlsxInvalid": "This workbook could not be read.",
+      "worksheets": "Worksheets"
     },
     "eventSourceViewer": {
       "metaEventId": "Event",
@@ -871,6 +884,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "App audio",
+        "likelyMic": "Likely app mic",
+        "noMic": "No mic signal",
+        "noApp": "No app audio",
+        "confirmMic": "Confirm on Mac",
         "start": "Transcribe a meeting",
         "busy": "A meeting is already in progress",
         "checking": "Checking this conversation…",
@@ -1859,6 +1877,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Choose and save a trusted MindRoom server for this account on this device before managing connections.",
+      "chooseServer": "Choose a MindRoom server to manage its connections.",
+      "untrustedServer": "This link names a server that is not available to this account. Choose a trusted server to continue.",
+      "loading": "Loading Connections…",
+      "unsupported": "This MindRoom server does not support Connections inside Chat. Open the browser portal instead.",
+      "denied": "This server did not allow Connections for this account.",
+      "unavailable": "Could not load Connections from this server.",
+      "browserFailed": "Could not open the browser. Try again."
+    },
+    "connectionsNav": {
+      "description": "Manage the accounts, keys, contacts, and apps your agents use.",
+      "sidebarLabel": "Show Connections in the sidebar",
+      "sidebarDescription": "When hidden, Connections is still in the ⋮ menu in Home. Synced across your devices.",
+      "manageAccounts": "Manage accounts",
+      "agentServices": "Manage agent connections"
+    },
     "titlebar": {
       "back": "Back",
       "forward": "Forward",

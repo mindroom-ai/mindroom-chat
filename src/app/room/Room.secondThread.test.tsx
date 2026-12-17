@@ -21,6 +21,7 @@ import {
   type SecondThreadControl,
   THREAD_DRAG_TYPE,
 } from '../navigation/secondThread';
+import { markMainTimelineAsRead, markThreadAsRead } from '../notifications/readReceipts';
 import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
 import {
   overviewSecondThreadStorageKey,
@@ -330,6 +331,11 @@ vi.mock('../shell/shortcuts/ShortcutHints', () => ({
   useShortcutHintHold: () => false,
 }));
 vi.mock('../composer/voiceHoldShortcut', () => ({ useVoiceHoldShortcut: () => undefined }));
+vi.mock('../notifications/readReceipts', async (original) => ({
+  ...(await original<typeof import('../notifications/readReceipts')>()),
+  markMainTimelineAsRead: vi.fn(),
+  markThreadAsRead: vi.fn(),
+}));
 
 importBeforeTests(() => import('./Room'));
 
@@ -796,6 +802,26 @@ describe('the second thread beside the open one', () => {
       }
     }
   );
+
+  it('Escape on narrow recovery marks the main conversation read', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480);
+    await renderRoom();
+    await openBeside('$b');
+    const restore = screen.getByRole('button', { name: 'Open side thread: Paper notes' });
+    expect(panel()).toBeNull();
+    restore.focus();
+    vi.mocked(markMainTimelineAsRead).mockClear();
+    vi.mocked(markThreadAsRead).mockClear();
+
+    fireEvent.keyDown(restore, { key: 'Escape' });
+
+    expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(
+      activeClient,
+      room.roomId,
+      false
+    );
+    expect(markThreadAsRead).not.toHaveBeenCalled();
+  });
 
   it.each([false, true])(
     'the Members shortcut replaces focused narrow recovery without taking focus from Members (%s)',

@@ -113,7 +113,7 @@ if (process.platform === 'darwin') {
   }
   buildWhenStale('mindroom-meeting-helper', 'scripts/build-meeting-helper.sh', [
     'electron/native/meeting-helper-Info.plist',
-    ...['audio', 'helper', 'panel', 'presence', 'session', 'stretcher', 'wire'].map(
+    ...['audio', 'bleed', 'helper', 'panel', 'presence', 'session', 'stretcher', 'wire'].map(
       (name) => `electron/native/meeting_${name}.swift`
     ),
   ]);

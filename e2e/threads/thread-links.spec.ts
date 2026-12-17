@@ -20,7 +20,7 @@ import {
 
 setupThreadLinkTest();
 
-test('pasting a reply in the picker links its thread; messages and forks do not link @webkit', async ({
+test('the picker links a reply; pasted URLs and externally seeded forks do not link @webkit', async ({
   page,
 }) => {
   const { trail, launch, anchor, map, printing, route, send } = await seed(page);

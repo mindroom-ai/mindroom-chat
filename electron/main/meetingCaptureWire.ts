@@ -4,6 +4,8 @@ import type {
   MeetingCaptureErrorCode,
   MeetingCaptureEvent,
   MeetingCaptureStatus,
+  MeetingCaptureTelemetry,
+  MeetingInputDevices,
   MeetingDestinationOption,
   MeetingPermissionState,
   MeetingWatcherConfig,
@@ -21,7 +23,7 @@ export const meetingId = (value: unknown): value is string =>
 export const meetingPid = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value > 1 && value <= 0x7fffffff;
 
-const meetingOfferId = (value: unknown): value is string =>
+const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value);
 
 export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undefined => {
@@ -30,7 +32,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
     typeof input.enabled !== 'boolean' ||
     (input.observeOnly !== undefined && typeof input.observeOnly !== 'boolean') ||
     !Array.isArray(input.destinations) ||
-    (input.destinations.length > 0 && !meetingOfferId(input.offerId)) ||
+    (input.destinations.length > 0 && !uuid(input.offerId)) ||
     (input.defaultDestinationId !== null && !meetingId(input.defaultDestinationId)) ||
     (input.ignoredBundleIds !== undefined && !Array.isArray(input.ignoredBundleIds))
   )
@@ -69,7 +71,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
     : [];
   return {
     enabled: input.enabled,
-    ...(meetingOfferId(input.offerId) && { offerId: input.offerId }),
+    ...(uuid(input.offerId) && { offerId: input.offerId }),
     ...(!input.enabled && input.observeOnly && { observeOnly: true }),
     destinations: [...destinations.values()],
     defaultDestinationId: preferred?.personal ? preferred.id : null,
@@ -135,13 +137,86 @@ const meetingAppName = (value: unknown): string | undefined => {
   return /[^\s\u200c\u200d]/u.test(label) && Buffer.byteLength(label) <= 1024 ? label : undefined;
 };
 
+const revisionNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+export const inputDeviceCommand = ([sessionId, revision, deviceId, ...rest]: unknown[]) =>
+  rest.length === 0 && meetingId(sessionId) && revisionNumber(revision) && uuid(deviceId)
+    ? ([sessionId, revision, deviceId] as const)
+    : undefined;
+
+export const meetingInputDevices = (
+  frame: Record<string, unknown>
+): MeetingInputDevices | undefined => {
+  const { sessionId, revision, running, selectedId, defaultId, suggestedId, devices: list } = frame;
+  if (
+    !meetingId(sessionId) ||
+    !revisionNumber(revision) ||
+    typeof running !== 'boolean' ||
+    !Array.isArray(list) ||
+    list.length > 32
+  )
+    return undefined;
+  const devices: { id: string; label: string; bluetooth: boolean }[] = [];
+  const ids = new Set<string>();
+  for (const item of list as unknown[]) {
+    if (
+      !isRecord(item) ||
+      !uuid(item.id) ||
+      typeof item.bluetooth !== 'boolean' ||
+      ids.has(item.id.toLowerCase())
+    )
+      return undefined;
+    const label = meetingAppName(item.label);
+    if (!label) return undefined;
+    ids.add(item.id.toLowerCase());
+    devices.push({
+      id: item.id,
+      bluetooth: item.bluetooth,
+      label: Array.from(label).slice(0, 80).join(''),
+    });
+  }
+  const reference = (value: unknown): value is string | null =>
+    value === null || devices.some(({ id }) => id === value);
+  if (
+    !reference(selectedId) ||
+    !reference(defaultId) ||
+    !reference(suggestedId) ||
+    (running && selectedId === null)
+  )
+    return undefined;
+  return { sessionId, revision, running, selectedId, defaultId, suggestedId, devices };
+};
+
+const level = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+
+export const meetingTelemetry = (
+  frame: Record<string, unknown>
+): MeetingCaptureTelemetry | undefined => {
+  const { sessionId, revision, micLevel, remoteLevel, micSilent, remoteSilent, checkSystemAudio } =
+    frame;
+  if (
+    !meetingId(sessionId) ||
+    !revisionNumber(revision) ||
+    !level(micLevel) ||
+    !level(remoteLevel) ||
+    typeof micSilent !== 'boolean' ||
+    typeof remoteSilent !== 'boolean' ||
+    typeof checkSystemAudio !== 'boolean' ||
+    (checkSystemAudio && !remoteSilent)
+  )
+    return undefined;
+  return { sessionId, revision, micLevel, remoteLevel, micSilent, remoteSilent, checkSystemAudio };
+};
+
 export const startedSession = (
   frame: Record<string, unknown>
 ): ActiveMeetingSession | undefined => {
   const { offerId, sessionId, destinationId, bundleId, pid, startedAtMs } = frame;
   const appName = meetingAppName(frame.appName);
   if (
-    !meetingOfferId(offerId) ||
+    !uuid(offerId) ||
     typeof frame.manual !== 'boolean' ||
     !meetingId(sessionId) ||
     !meetingId(destinationId) ||

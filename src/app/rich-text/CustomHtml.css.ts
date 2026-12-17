@@ -2,6 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import '../theme/codeTokenStyles.css';
+import { corner } from '../ui/styles/corners';
 
 // Styles for message HTML (`org.matrix.custom.html`) as the custom HTML parser renders it.
 
@@ -97,7 +98,7 @@ export const CodeBlock = style({
   flexFlow: 'column',
   overflow: 'hidden',
   border: codeBlockBorder,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.composer,
   whiteSpace: 'normal',
   selectors: {
     '&[data-code-block-embedded]': {
@@ -178,8 +179,8 @@ export const CodeBlockActionIcon = style(square(toRem(16)));
 
 export const CodeBlockScroll = style({
   overflow: 'auto',
-  borderEndStartRadius: `calc(${config.radii.R400} - ${config.borderWidth.B300})`,
-  borderEndEndRadius: `calc(${config.radii.R400} - ${config.borderWidth.B300})`,
+  borderEndStartRadius: `calc(${corner.composer} - ${config.borderWidth.B300})`,
+  borderEndEndRadius: `calc(${corner.composer} - ${config.borderWidth.B300})`,
   // At its top or bottom the block hands the scroll on to the timeline. Sideways it keeps the
   // scroll, since the timeline does not scroll sideways and a trackpad swipe past the edge would
   // otherwise go back in the browser history.

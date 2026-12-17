@@ -48,6 +48,7 @@ struct MeetingConfig: Equatable {
 enum MeetingCommand {
     static let maxBytes = 65_536
     case configure(MeetingConfig), pause(String), resume(String), stop(String), prompt(Int32?)
+    case setInputDevice(session: String, revision: Int, device: String)
     case saved(session: String, room: String, event: String?), quit
 
     private struct Message: Decodable {
@@ -59,6 +60,8 @@ enum MeetingCommand {
         let destinations: [MeetingDestination]?
         let defaultDestinationId: String?
         let sessionId: String?
+        let revision: Int?
+        let deviceId: String?
         let pid: Int32?
         let roomId: String?
         let eventId: String?
@@ -79,6 +82,11 @@ enum MeetingCommand {
         case "prompt-manual":
             guard message.pid.map({ $0 > 0 }) ?? true else { return nil }
             return .prompt(message.pid)
+        case "set-input-device":
+            guard let session = message.sessionId, UUID(uuidString: session) != nil,
+                  let revision = message.revision, (1...9_007_199_254_740_991).contains(revision),
+                  let device = message.deviceId, UUID(uuidString: device) != nil else { return nil }
+            return .setInputDevice(session: session, revision: revision, device: device)
         case "notify-saved":
             guard let session = message.sessionId, let room = message.roomId else { return nil }
             return .saved(session: session, room: room, event: message.eventId)
@@ -176,4 +184,27 @@ struct MeetingEpisodes {
     }
 
     mutating func remove(pid: Int32) { tracked = tracked.filter { $0.key.pid != pid } }
+}
+
+// The writer holds this reservation through the entire line, but never holds the lock across write().
+struct MeetingOutputBudget {
+    static let reliableLimit = 4 * 1_300_000
+    private(set) var reliable = 0
+    private(set) var side = false
+
+    mutating func reserve(_ size: Int, sideLimit: Int?) -> Bool {
+        if let sideLimit {
+            guard !side, reliable == 0, size <= sideLimit else { return false }
+            side = true
+        } else {
+            guard size <= Self.reliableLimit - reliable else { return false }
+            reliable += size
+        }
+        return true
+    }
+
+    mutating func release(_ size: Int, sideLimit: Int?) {
+        if sideLimit == nil { reliable -= size }
+        else { side = false }
+    }
 }

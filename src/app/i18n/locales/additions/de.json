@@ -309,7 +309,20 @@
       "raw": "Quelltext",
       "download": "Herunterladen",
       "retryDownload": "Download erneut versuchen",
-      "tooLargeToRender": "Die Datei ist zu groß für die formatierte Vorschau. Stattdessen wird der Quelltext angezeigt."
+      "tooLargeToRender": "Die Datei ist zu groß für die formatierte Vorschau. Stattdessen wird der Quelltext angezeigt.",
+      "previewByteLimit": "Diese Datei überschreitet die Vorschaugrenzen. Lade sie zum Anzeigen herunter.",
+      "invalidDelimitedText": "Der getrennte Text ist fehlerhaft. Der Rohtext wird angezeigt.",
+      "filterTable": "Zeilen filtern…",
+      "tableCounts": "Zeilen: {{rows}} · Spalten: {{columns}} · Treffer: {{matches}}",
+      "tableTruncated": "Nur der erste Teil der Tabelle wird angezeigt. Lade die Datei für alle Zeilen und Spalten herunter.",
+      "invalidJson": "Ungültiges JSON. Der Rohtext wird angezeigt.",
+      "jsonLineValue": "Wert",
+      "noJsonRecords": "Keine JSON-Objekte zum Anzeigen. Der Rohtext wird angezeigt.",
+      "invalidJsonLines": "Übersprungene ungültige Zeilen: {{count}}",
+      "xlsxUnsupported": "Das Format dieser Arbeitsmappe kann hier nicht in der Vorschau angezeigt werden.",
+      "xlsxEncrypted": "Verschlüsselte und ältere Excel-Arbeitsmappen können nicht in der Vorschau angezeigt werden.",
+      "xlsxInvalid": "Diese Arbeitsmappe konnte nicht gelesen werden.",
+      "worksheets": "Arbeitsblätter"
     },
     "eventSourceViewer": {
       "metaEventId": "Ereignis",
@@ -871,6 +884,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "App-Audio",
+        "likelyMic": "Vermutliches App-Mikrofon",
+        "noMic": "Kein Mikrofonsignal",
+        "noApp": "Kein App-Audio",
+        "confirmMic": "Auf dem Mac bestätigen",
         "start": "Besprechung transkribieren",
         "busy": "Eine Besprechung läuft bereits",
         "checking": "Unterhaltung wird geprüft…",
@@ -1859,6 +1877,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Wähle einen vertrauenswürdigen MindRoom-Server und speichere ihn für dieses Konto auf diesem Gerät, bevor du Verbindungen verwaltest.",
+      "chooseServer": "Wähle einen MindRoom-Server, um seine Verbindungen zu verwalten.",
+      "untrustedServer": "Der Link verweist auf einen Server, der für dieses Konto nicht verfügbar ist. Wähle einen vertrauenswürdigen Server aus, um fortzufahren.",
+      "loading": "Verbindungen werden geladen…",
+      "unsupported": "Dieser MindRoom-Server unterstützt Verbindungen in Chat nicht. Öffne stattdessen das Portal im Browser.",
+      "denied": "Dieser Server hat Verbindungen für dieses Konto nicht zugelassen.",
+      "unavailable": "Verbindungen konnten von diesem Server nicht geladen werden.",
+      "browserFailed": "Der Browser konnte nicht geöffnet werden. Versuche es erneut."
+    },
+    "connectionsNav": {
+      "description": "Verwalte die Konten, Schlüssel, Kontakte und Apps, die deine Agenten verwenden.",
+      "sidebarLabel": "Verbindungen in der Seitenleiste anzeigen",
+      "sidebarDescription": "Ausgeblendet findest du Verbindungen weiterhin im ⋮-Menü auf der Startseite. Die Einstellung wird auf deinen Geräten synchronisiert.",
+      "manageAccounts": "Konten verwalten",
+      "agentServices": "Agentenverbindungen verwalten"
+    },
     "titlebar": {
       "back": "Zurück",
       "forward": "Vorwärts",

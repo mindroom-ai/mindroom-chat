@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { corner } from '../ui/styles/corners';
 import type { TourPart } from './tourScenes';
 import * as css from './TourStage.css';
 
 /** How many px the ring stands off the part it marks. */
 export const SPOTLIGHT_GAP = 4;
+export const composerSpotlightRadius = `calc(${corner.composer} + ${SPOTLIGHT_GAP}px)`;
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -83,6 +85,8 @@ export function TourSpotlight({ part }: TourSpotlightProps) {
           className={css.Spotlight}
           data-tour-spotlight={part}
           style={{
+            borderRadius:
+              part === 'composer' || part === 'replyBox' ? composerSpotlightRadius : undefined,
             transform: `translate(${box.x - SPOTLIGHT_GAP}px, ${box.y - SPOTLIGHT_GAP}px)`,
             width: box.width + 2 * SPOTLIGHT_GAP,
             height: box.height + 2 * SPOTLIGHT_GAP,

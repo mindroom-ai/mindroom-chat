@@ -3,6 +3,12 @@ import { getHomePath } from './pathUtils';
 import { resolveSessionRestorePath } from './sessionRouteRestore';
 
 describe('sessionRouteRestore', () => {
+  it('restores the native Connections path even for saved visits through the web alias', () => {
+    expect(
+      resolveSessionRestorePath('/connections?view=models&server=https%3A%2F%2Fm.example#top')
+    ).toBe('/manage-connections/?view=models&server=https%3A%2F%2Fm.example#top');
+    expect(resolveSessionRestorePath('/connections?intent=signin')).toBe(getHomePath());
+  });
   it('restores valid in-app paths and falls back to home for invalid ones', () => {
     expect(resolveSessionRestorePath('/home/%23room%3Amindroom.chat?threadId=%24abc')).toBe(
       '/home/%23room%3Amindroom.chat?threadId=%24abc'

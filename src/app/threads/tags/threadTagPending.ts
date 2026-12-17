@@ -1,6 +1,8 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { EventTimeline, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
+  aggregateThreadTagEvents,
+  isDraftReopenTombstone,
   MINDROOM_THREAD_TAGS_EVENT,
   parsePerTagStateKey,
   type TagMetadata,
@@ -8,7 +10,7 @@ import {
 } from '../../event-store/threads/threadTags';
 import { getStateEvent } from '../../matrix/room';
 
-// A sync with no proof of the acknowledged removal leaves the overlay until expiry.
+// An unconfirmed optimistic write expires if sync never proves that it landed.
 const PENDING_TIMEOUT_MS = 15000;
 
 type TagWriteReceipt = { readonly stateKey: string; eventId?: string };
@@ -22,7 +24,14 @@ type PendingThread = {
 /** Pending writes belong to the SDK room that sent them, not any room with the same ID. */
 const pendingTags = new Map<Room, { threads: Map<string, PendingThread>; version: number }>();
 let pendingVersion = 0;
-type PendingThreadTagsListener = (room: Room, threadRootId: string, local: boolean) => void;
+/** The key of a single write, whether a new addition or a removal (including rollback). */
+type PendingThreadTagChange = { tagName: string; added: boolean };
+type PendingThreadTagsListener = (
+  room: Room,
+  threadRootId: string,
+  local: boolean,
+  change?: PendingThreadTagChange
+) => void;
 const pendingListeners = new Set<PendingThreadTagsListener>();
 
 export const hasPendingThreadTags = (
@@ -34,10 +43,15 @@ export const hasPendingThreadTags = (
   return tagName === undefined ? writes !== undefined : writes?.has(tagName) === true;
 };
 
-const emitPendingChange = (room: Room, threadRootId: string, local = true) => {
+const emitPendingChange = (
+  room: Room,
+  threadRootId: string,
+  local = true,
+  change?: PendingThreadTagChange
+) => {
   const pending = pendingTags.get(room);
   if (pending) pending.version = ++pendingVersion;
-  pendingListeners.forEach((listener) => listener(room, threadRootId, local));
+  pendingListeners.forEach((listener) => listener(room, threadRootId, local, change));
 };
 
 const deletePendingThread = (room: Room, threadRootId: string) => {
@@ -90,7 +104,7 @@ export const setPendingThreadTag = (
   }, PENDING_TIMEOUT_MS);
   threads.set(threadRootId, { writes, timeout });
   pendingTags.set(room, owner);
-  emitPendingChange(room, threadRootId);
+  emitPendingChange(room, threadRootId, true, { tagName, added: metadata !== null });
 };
 
 /** Forgets one tag write without clearing a replacement. */
@@ -105,10 +119,10 @@ export const clearPendingThreadTag = (
   if (!writes || (expected && writes.get(tagName)?.receipt !== expected) || !writes.delete(tagName))
     return;
   if (writes.size === 0) deletePendingThread(room, threadRootId);
-  emitPendingChange(room, threadRootId, local);
+  emitPendingChange(room, threadRootId, local, { tagName, added: false });
 };
 
-const stateConfirmsRemoval = (room: Room, stateKey: string, eventId: string) => {
+const stateConfirmsWrite = (room: Room, stateKey: string, eventId: string) => {
   const current = getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey);
   return (
     !!current?.getId() &&
@@ -116,28 +130,41 @@ const stateConfirmsRemoval = (room: Room, stateKey: string, eventId: string) => 
   );
 };
 
-/** The echo may have arrived before the PUT response, even if state_after superseded it. */
-export const acknowledgePendingThreadTagRemoval = (
-  room: Room,
-  threadRootId: string,
-  tagName: string,
-  receipt: TagWriteReceipt,
-  eventId: string
-) => {
-  const write = pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName);
-  if (!eventId || write?.receipt !== receipt) return;
-  receipt.eventId = eventId;
-  const timelines = room.getUnfilteredTimelineSet();
-  const holder = timelines.getTimelineForEvent(eventId);
+const timelineConfirmsWrite = (room: Room, eventId: string) => {
+  const timelines = room.getUnfilteredTimelineSet?.();
+  const holder = timelines?.getTimelineForEvent?.(eventId);
+  return !!(holder && timelines?.isTimelineInLiveChain(holder));
+};
+
+const pendingReceipt = (room: Room, threadRootId: string, tagName: string) =>
+  pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName)?.receipt;
+
+/** Reconcile confirmed writes even when no index subscriber observed the sync. */
+const reconcilePendingThreadTagWrite = (room: Room, threadRootId: string, tagName: string) => {
+  const receipt = pendingReceipt(room, threadRootId, tagName);
+  if (!receipt?.eventId) return;
   if (
-    stateConfirmsRemoval(room, receipt.stateKey, eventId) ||
-    (holder && timelines.isTimelineInLiveChain(holder))
+    stateConfirmsWrite(room, receipt.stateKey, receipt.eventId) ||
+    timelineConfirmsWrite(room, receipt.eventId)
   ) {
     clearPendingThreadTag(room, threadRootId, tagName, receipt, false);
   }
 };
 
-/** Only the acknowledged removal or its current direct successor confirms it. */
+/** The echo may have arrived before the PUT response, even if state_after superseded it. */
+export const acknowledgePendingThreadTagWrite = (
+  room: Room,
+  threadRootId: string,
+  tagName: string,
+  receipt: TagWriteReceipt,
+  eventId: string | undefined
+) => {
+  if (!eventId || pendingReceipt(room, threadRootId, tagName) !== receipt) return;
+  receipt.eventId = eventId;
+  reconcilePendingThreadTagWrite(room, threadRootId, tagName);
+};
+
+/** Settle on the acknowledged live echo, or when current state proves the write landed. */
 export const observePendingThreadTagEcho = (room: Room, event: MatrixEvent, live = false) => {
   if (event.getType() !== MINDROOM_THREAD_TAGS_EVENT) return;
   const eventId = event.getId();
@@ -145,11 +172,11 @@ export const observePendingThreadTagEcho = (room: Room, event: MatrixEvent, live
   const parsed = stateKey && parsePerTagStateKey(stateKey);
   if (!eventId || !parsed) return;
   const { threadRootId, tagName } = parsed;
-  const receipt = pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName)?.receipt;
+  const receipt = pendingReceipt(room, threadRootId, tagName);
   if (
     receipt?.eventId &&
     stateKey === receipt.stateKey &&
-    (live ? eventId === receipt.eventId : stateConfirmsRemoval(room, stateKey, receipt.eventId))
+    (live ? eventId === receipt.eventId : stateConfirmsWrite(room, stateKey, receipt.eventId))
   ) {
     clearPendingThreadTag(room, threadRootId, tagName, receipt, false);
   }
@@ -176,6 +203,41 @@ export const withPendingThreadTags = (
       Object.entries(tags).sort(([left], [right]) => left.localeCompare(right))
     ),
   };
+};
+
+export const getEffectiveThreadTags = (room: Room, threadRootId: string): ThreadTagsContent => {
+  const events =
+    room
+      .getLiveTimeline()
+      .getState(EventTimeline.FORWARDS)
+      ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
+  const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
+  return withPendingThreadTags(room, threadRootId, live);
+};
+
+export const getDraftReopenTombstone = (room: Room, stateKey: string) => {
+  const canonical = getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey);
+  return isDraftReopenTombstone(canonical?.getContent()) ? canonical : undefined;
+};
+
+/** Reconcile a pending write before deciding whether a redundant removal would erase provenance. */
+export const reconcileAndShouldSkipDraftReopenRemoval = (
+  room: Room,
+  threadRootId: string,
+  tagName: string,
+  stateKey: string,
+  priorDraftTombstoneId?: string
+): boolean => {
+  reconcilePendingThreadTagWrite(room, threadRootId, tagName);
+  const tombstone = getDraftReopenTombstone(room, stateKey);
+  // The tombstone Undo's Resolve started from does not prove that Resolve was superseded.
+  if (
+    !tombstone ||
+    (priorDraftTombstoneId !== undefined && tombstone.getId() === priorDraftTombstoneId)
+  ) {
+    return false;
+  }
+  return !getEffectiveThreadTags(room, threadRootId).tags[tagName];
 };
 
 /** Aggregate metadata matches additions only. Removals need proof of the acknowledged event ID. */

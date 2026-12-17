@@ -4,7 +4,7 @@ import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Room } from 'matrix-js-sdk';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelCatalogEntry } from './modelProtocol';
 import type { ModelPickerState } from './useModelPicker';
@@ -1989,8 +1989,15 @@ describe('ModelPicker inline provider usage', () => {
   let root: Root;
   let currentPathname = '';
 
+  let currentLocation: ReturnType<typeof useLocation>;
+  let back: () => void;
   function LocationObserver() {
-    currentPathname = useLocation().pathname;
+    const navigate = useNavigate();
+    back = () => {
+      void navigate(-1);
+    };
+    currentLocation = useLocation();
+    currentPathname = currentLocation.pathname;
     return null;
   }
 
@@ -2104,10 +2111,11 @@ describe('ModelPicker inline provider usage', () => {
     expect(container.querySelector('[data-usage-footer]')).not.toBeNull();
   });
 
-  it('hides inline quotas and the footer link when provider usage is unavailable', async () => {
+  it('opens Model accounts even without provider usage and remembers the originating conversation', async () => {
     act(() =>
       root.render(
-        <MemoryRouter initialEntries={['/home/']}>
+        <MemoryRouter initialEntries={['/home/room/test/?tab=one#reply']}>
+          <LocationObserver />
           <ModelPicker state={createState()} />
         </MemoryRouter>
       )
@@ -2116,6 +2124,21 @@ describe('ModelPicker inline provider usage', () => {
 
     expect(container.querySelector('[data-inline-quota]')).toBeNull();
     expect(container.querySelector('[data-usage-footer]')).toBeNull();
+    const manage = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Manage accounts'
+    );
+    expect(manage).toBeDefined();
+    await click(manage!);
+    expect(currentLocation.pathname).toBe('/manage-connections/');
+    expect(currentLocation.search).toBe('?view=models');
+    expect(currentLocation.state).toBeNull();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    act(() => back());
+    expect(currentLocation).toMatchObject({
+      pathname: '/home/room/test/',
+      search: '?tab=one',
+      hash: '#reply',
+    });
   });
 
   it('links to Usage for personal Codex support without showing inline quotas', async () => {

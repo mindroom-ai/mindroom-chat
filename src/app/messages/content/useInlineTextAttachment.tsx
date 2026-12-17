@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useState, type ReactNode, type RefObject } from 'react';
 import { Spinner } from 'folds';
+import { AttachmentLoadStatus } from '../viewers/AttachmentLoadStatus';
 import { TextViewer } from '../viewers/TextViewer';
 import { DockAttachmentButton, ViewerOverlay, type RenderTextViewerProps } from './FileContent';
 import { cachedAttachmentSource } from './attachmentDownload';
@@ -9,12 +10,13 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
-import { decodeInlinePreviewText } from './fileTextPreview';
+import { decodeInlinePreviewText, MAX_STRUCTURED_TEXT_BYTES } from './fileTextPreview';
 import {
   AttachmentByteLimitError,
   downloadCachedAttachment,
 } from '../../event-store/cache/attachmentRepository';
 
+const BYTE_LIMIT = Symbol('preview byte limit');
 const MAX_FILE_PREVIEW_BYTES = 1024 * 1024;
 type ManualRequest = 'preview' | 'full';
 type AttachmentOpener = RefObject<HTMLButtonElement | null>;
@@ -44,6 +46,7 @@ export function useInlineTextAttachment({
   owner,
   size,
   autoPreview,
+  structured = false,
 }: {
   client: MatrixClient;
   url: string;
@@ -52,12 +55,13 @@ export function useInlineTextAttachment({
   owner?: EventAttachmentOwner;
   size?: number;
   autoPreview: boolean;
+  structured?: boolean;
 }) {
   const [requested, setRequested] = useState<ManualRequest | null>();
   const [failed, setFailed] = useState<ManualRequest>();
   const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
   const [showPreview, setShowPreview] = useState(false);
-  const [viewerText, setViewerText] = useState<string>();
+  const [viewerText, setViewerText] = useState<string | typeof BYTE_LIMIT>();
   const [returnFocusTo, setReturnFocusTo] = useState<AttachmentOpener>();
   const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
   const eligible =
@@ -68,7 +72,8 @@ export function useInlineTextAttachment({
   const load = useEffectEvent(async (intent: ManualRequest | 'auto', signal: AbortSignal) => {
     const source = cachedAttachmentSource({ owner, url, mimeType, encInfo });
     const maxBytes = intent === 'auto' ? MAX_TEXT_HIGHLIGHT_LENGTH : MAX_FILE_PREVIEW_BYTES;
-    const options = intent === 'full' ? { signal } : { signal, maxBytes };
+    const fullOptions = structured ? { signal, maxBytes: MAX_STRUCTURED_TEXT_BYTES } : { signal };
+    const options = intent === 'full' ? fullOptions : { signal, maxBytes };
     try {
       const blob = await downloadCachedAttachment(client, source, options).catch(
         (error: unknown) => {
@@ -77,12 +82,14 @@ export function useInlineTextAttachment({
             !signal.aborted &&
             error instanceof AttachmentByteLimitError
           ) {
-            return downloadCachedAttachment(client, source, { signal });
+            return downloadCachedAttachment(client, source, fullOptions);
           }
           throw error;
         }
       );
       if (signal.aborted) return;
+      if (structured && blob.size > MAX_STRUCTURED_TEXT_BYTES)
+        throw new AttachmentByteLimitError(MAX_STRUCTURED_TEXT_BYTES);
       const bytes = await blob.arrayBuffer();
       if (signal.aborted) return;
       const text = decodeInlinePreviewText(bytes);
@@ -93,8 +100,14 @@ export function useInlineTextAttachment({
         else setShowPreview(true);
       }
       setFailed(undefined);
-    } catch {
-      if (!signal.aborted && intent !== 'auto') setFailed(intent);
+    } catch (error) {
+      if (!signal.aborted && intent !== 'auto') {
+        if (structured && error instanceof AttachmentByteLimitError) {
+          setLoaded('oversize');
+          setViewerText(BYTE_LIMIT);
+          setFailed(undefined);
+        } else setFailed(intent);
+      }
     } finally {
       if (!signal.aborted) setRequested(null);
     }
@@ -133,22 +146,30 @@ export function useInlineTextAttachment({
   ) =>
     viewerText !== undefined && (
       <ViewerOverlay label={name} onClose={closeViewer} returnFocusTo={returnFocusTo}>
-        {renderContent({
-          name,
-          text: viewerText,
-          langName,
-          requestClose: closeViewer,
-          headerActions: (
-            <DockAttachmentButton
-              descriptor={describeAttachment(
-                { owner, url, mimeType, encInfo },
-                kind,
-                name,
-                langName
-              )}
-            />
-          ),
-        })}
+        {viewerText === BYTE_LIMIT ? (
+          <AttachmentLoadStatus
+            requestClose={closeViewer}
+            byteLimit
+            download={{ name, source: { owner, url, mimeType, encInfo } }}
+          />
+        ) : (
+          renderContent({
+            name,
+            text: viewerText,
+            langName,
+            requestClose: closeViewer,
+            headerActions: (
+              <DockAttachmentButton
+                descriptor={describeAttachment(
+                  { owner, url, mimeType, encInfo },
+                  kind,
+                  name,
+                  langName
+                )}
+              />
+            ),
+          })
+        )}
       </ViewerOverlay>
     );
   return {

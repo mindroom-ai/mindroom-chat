@@ -939,18 +939,10 @@ test.describe('375 px', () => {
     await expect(search).toBeFocused();
   });
 
-  test('the active Time and retiring Clear animate in the phone toolbar', async ({ page }) => {
+  test('the Time clock and retiring Clear animate in the phone toolbar', async ({ page }) => {
     const { toolbar } = await openRoom(page);
     const time = toolbar.locator('[data-time-filter-button]');
     const timePanel = toolbar.locator('[data-time-filter-popover]');
-    await time.tap();
-    await timePanel.getByRole('button', { name: 'Last 7 days', exact: true }).tap();
-    await expect(time.getByText('7d', { exact: true })).toBeVisible();
-
-    const filters = await openFilterFacet(toolbar, 'Tags');
-    await filters.locator('[data-tag-option="supplies"]').tap();
-    await closeFilterPopover(toolbar);
-    await expect(time).toHaveCSS('height', '32px');
 
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     const clock = time.locator('svg[data-icon-motion="clock"]');
@@ -961,8 +953,15 @@ test.describe('375 px', () => {
     await expect(timePanel).toBeVisible();
     await expect(hand).not.toHaveCSS('transform', 'none');
     await finishIconGesture(hand);
-    await page.keyboard.press('Escape');
+    await timePanel.getByRole('button', { name: 'Last 7 days', exact: true }).tap();
     await expect(timePanel).toHaveCount(0);
+    await expect(time.getByText('7d', { exact: true })).toBeVisible();
+    await expect(clock).toHaveCount(0);
+
+    const filters = await openFilterFacet(toolbar, 'Tags');
+    await filters.locator('[data-tag-option="supplies"]').tap();
+    await closeFilterPopover(toolbar);
+    await expect(time).toHaveCSS('height', '32px');
 
     await openFilters(toolbar);
     const trigger = toolbar.locator('[data-filters-button]');

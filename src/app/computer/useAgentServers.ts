@@ -10,7 +10,7 @@ import {
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
-import { useClientConfig } from '../config/useClientConfig';
+import { type ClientConfig, useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { agentRoomState, useAgentRoomState } from '../matrix/protocol/agentRoomState';
 import { readOpenIdBinding } from '../matrix/openidAudience';
@@ -98,7 +98,10 @@ export const useBindsOpenIdTokens = (): boolean => useOpenIdBinding() === true;
 export const useRoomAgentServers = (room: Room | null): AgentServer[] =>
   useAgentRoomState(room, MINDROOM_SERVER_EVENT, selectRoomServers);
 
-const joinedRoomServerUrls = (mx: MatrixClient, trusted: Set<string> | undefined): string[] =>
+export const joinedRoomServerUrls = (
+  mx: MatrixClient,
+  trusted: Set<string> | undefined
+): string[] =>
   distinctServerUrls(
     trustedServers(
       mx
@@ -115,11 +118,15 @@ const sameUrls = (a: string[], b: string[]): boolean =>
 const NO_SERVER_URLS: string[] = [];
 
 /** Trusted servers published in joined rooms, and whether a binding check is holding them back. */
-export const useAgentServerDiscovery = (enabled = true) => {
+export const useAgentServerDiscovery = (
+  enabled = true,
+  policy?: { computers: NonNullable<ClientConfig['mindroom']>['computers'] }
+) => {
   const mx = useMatrixClient();
   const bindingState = useOpenIdBindingState(enabled);
   const checksPublishedServers = enabled && bindingState !== 'unbound';
-  const { computers } = useClientConfig().mindroom ?? {};
+  const displayed = useClientConfig();
+  const computers = policy ? policy.computers : displayed.mindroom?.computers;
   const trusted = useMemo(() => trustedServerOrigins(computers), [computers]);
   const [version, refresh] = useForceUpdate();
   const eligibleUrls = useMemo(() => {

@@ -84,6 +84,7 @@ interface RenderBodyProps {
   linkifyOpts: LinkifyOpts;
   inlineMedia?: InlineMediaContextValue;
   roomMention?: boolean;
+  noninteractive?: boolean;
 }
 
 /**
@@ -100,6 +101,7 @@ export const RenderBody = memo(function RenderBody({
   htmlReactParserOptions,
   inlineMedia,
   roomMention,
+  noninteractive,
 }: RenderBodyProps) {
   const clientConfig = useClientConfig();
   // Site icons come from a third party, so links show them only where the deployment allows it.
@@ -126,8 +128,9 @@ export const RenderBody = memo(function RenderBody({
       linkifyOpts,
       highlightRegex,
       roomMention: highlightRoomMention,
+      noninteractive,
     });
-  }, [body, customContent, highlightRegex, linkifyOpts, highlightRoomMention]);
+  }, [body, customContent, highlightRegex, linkifyOpts, highlightRoomMention, noninteractive]);
 
   if (body === '' && customContent === undefined) return <MessageEmptyContent />;
   const content = customContent ?? plainContent;

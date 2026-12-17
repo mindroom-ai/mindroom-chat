@@ -4,12 +4,18 @@ import type { MatrixClient } from 'matrix-js-sdk/lib/client';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { isEventId, isRoomId } from '../../lib/matrixIds';
-import { THREAD_FORK_KEY } from '../../matrix/protocol/threadFork';
+import {
+  parseThreadForkRef,
+  THREAD_FORK_KEY,
+  type ThreadForkRef,
+} from '../../matrix/protocol/threadFork';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { compareThreadRenderOrder } from './threadRenderUtils';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
 import { eventBelongsToThread } from './threadUtils';
+
+export { parseThreadForkRef, type ThreadForkRef } from '../../matrix/protocol/threadFork';
 
 export const resolveHopRoom = (mx: MatrixClient, room: Room, roomId: string) => {
   if (roomId === room.roomId) return room;
@@ -19,22 +25,6 @@ export const resolveHopRoom = (mx: MatrixClient, room: Room, roomId: string) => 
 
 /** A chain of forks is followed through at most this many parents. */
 export const MAX_FORK_DEPTH = 8;
-
-export type ThreadForkRef = { roomId?: string; threadId: string; eventId: string };
-
-export const parseThreadForkRef = (content: unknown): ThreadForkRef | undefined => {
-  if (typeof content !== 'object' || content === null) return undefined;
-  const raw = (content as Record<string, unknown>)[THREAD_FORK_KEY];
-  if (typeof raw !== 'object' || raw === null) return undefined;
-  const {
-    room_id: roomId,
-    thread_id: threadId,
-    event_id: eventId,
-  } = raw as Record<string, unknown>;
-  if (roomId !== undefined && (typeof roomId !== 'string' || !isRoomId(roomId))) return undefined;
-  if (!isEventId(threadId) || !isEventId(eventId)) return undefined;
-  return roomId !== undefined ? { roomId, threadId, eventId } : { threadId, eventId };
-};
 
 export const threadForkContent = (
   ref: ThreadForkRef,

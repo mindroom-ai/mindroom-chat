@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import type { Room } from 'matrix-js-sdk';
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { resetPendingThreadTagsForTests } from '../tags/threadTagPending';
+import { setThreadResolved } from '../tags/useMutateThreadTags';
+import { makeFakeListClient, makeFakeListRoom } from '../all/test-utils/fakeListRoom';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import { CompactRoomView } from './CompactRoomView';
 
@@ -31,14 +34,6 @@ vi.mock('./compactThreadCardViewModel', () => ({
   useCompactThreadCardViewModels: ({ threadRootIds }: { threadRootIds: string[] }) =>
     threadRootIds.map(viewModel),
 }));
-vi.mock('../tags/useRoomThreadTags', () => ({
-  useToggleThreadResolution: () => ({
-    canToggle: false,
-    setResolved: vi.fn(),
-    updatingThreadRootIds: new Set(),
-    error: undefined,
-  }),
-}));
 vi.mock('../../event-store/threads/useThreadPinning', () => ({
   useThreadPinning: () => ({
     canPin: true,
@@ -57,20 +52,25 @@ vi.mock('../ThreadActionsMenu', () => ({ ThreadActionsMenu: () => null }));
 vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: () => '' }));
 // The sections read the threads' signals, whose modules load the app's translations.
 vi.mock('./useCompactThreadSections', () => ({ useCompactThreadSections: () => undefined }));
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
 
-const room = { roomId: ROOM_ID } as unknown as Room;
+const room = makeFakeListRoom(ROOM_ID, 'Compact', { knownRootIds: ['$a', '$b', '$c'] });
+const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$sent' });
+const mx = makeFakeListClient([room], sendStateEvent);
 const list = (threadRootIds: string[], filterBarShown = false) => (
-  <CompactRoomView
-    room={room}
-    filterBarShown={filterBarShown}
-    threadRootIds={threadRootIds}
-    threadRecordMap={new Map()}
-    onThreadClick={vi.fn()}
-    compactRoomScrollStateRef={{ current: new Map() }}
-  />
+  <MatrixClientProvider value={mx}>
+    <CompactRoomView
+      room={room}
+      filterBarShown={filterBarShown}
+      threadRootIds={threadRootIds}
+      threadRecordMap={new Map()}
+      onThreadClick={vi.fn()}
+      compactRoomScrollStateRef={{ current: new Map() }}
+    />
+  </MatrixClientProvider>
 );
 
 let motion: ReturnType<typeof standInForListMotion>;
@@ -87,12 +87,15 @@ const glided = () =>
 
 beforeEach(() => {
   state.pinned = [];
+  sendStateEvent.mockClear();
   motion = standInForListMotion();
 });
 
 afterEach(() => {
   cleanup();
   motion.restore();
+  resetPendingThreadTagsForTests();
+  vi.useRealTimers();
 });
 
 describe('the compact thread list in motion', () => {
@@ -139,5 +142,63 @@ describe('the compact thread list in motion', () => {
     rerender(list(['$a', '$b', '$c']));
 
     expect(glided().sort()).toEqual(['$a', '$b', '$c']);
+  });
+});
+
+describe('local resolve in Compact', () => {
+  it('sends immediately and folds an inert copy below the gliding neighbors', async () => {
+    vi.useFakeTimers();
+    const { container, rerender } = render(list(['$a', '$b', '$c']));
+    const resolve = container.querySelector('[data-compact-thread-resolve]')!;
+    await act(async () => {
+      fireEvent.click(resolve);
+      expect(sendStateEvent).toHaveBeenCalledOnce();
+      expect(resolve.closest('[data-motion-row]')?.hasAttribute('data-motion-fold')).toBe(true);
+      rerender(list(['$b', '$c']));
+    });
+
+    expect(container.querySelector('[data-scroll-anchor="$a"]')).toBeNull();
+    expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
+    expect(motion.left()[0]?.textContent).toContain('$a');
+    expect(glided()).toEqual(['$b', '$c']);
+    const survivors = container.querySelectorAll<HTMLElement>('[data-motion-row]');
+    expect(Array.from(survivors, (row) => row.style.zIndex)).toEqual(['1', '1']);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(motion.left()).toEqual([]);
+    expect(Array.from(survivors, (row) => row.style.zIndex)).toEqual(['', '']);
+  });
+
+  it('cancels the cue on a failed write without folding a card that stayed', async () => {
+    const failure = new Error('Resolve write failed');
+    sendStateEvent.mockRejectedValueOnce(failure);
+    const { container, rerender } = render(list(['$a', '$b']));
+    await act(async () => {
+      const write = setThreadResolved(mx, room, '$a', true);
+      expect(container.querySelector('[data-motion-row="$a"][data-motion-fold]')).not.toBeNull();
+      await expect(write).rejects.toBe(failure);
+    });
+    expect(container.querySelector('[data-motion-row="$a"]')).not.toBeNull();
+    expect(container.querySelector('[data-motion-fold]')).toBeNull();
+    rerender(list(['$b']));
+    expect(container.querySelector('[data-motion-fold-copy]')).toBeNull();
+  });
+
+  it('leaves the separate Thread Board without the resolve cue', async () => {
+    const { container } = render(<div data-thread-board>{list(['$a', '$b'])}</div>);
+    await act(async () => {
+      await setThreadResolved(mx, room, '$a', true);
+    });
+    expect(sendStateEvent).toHaveBeenCalledOnce();
+    expect(container.querySelector('[data-motion-fold]')).toBeNull();
+  });
+
+  it('does not replay a resolve that happened before this overview mounted', async () => {
+    await setThreadResolved(mx, room, '$a', true);
+    const { container, rerender } = render(list(['$a', '$b']));
+    expect(container.querySelector('[data-motion-fold]')).toBeNull();
+    rerender(list(['$b']));
+    expect(container.querySelector('[data-motion-fold-copy]')).toBeNull();
   });
 });
