@@ -273,10 +273,15 @@ it('looks up only a missing mention edit target and wakes its ignored thread', a
 it('keeps Ignore through quiet progress and does not fetch an isolated quiet checkpoint', async () => {
   const client = login();
   client.fetchRoomEvent.mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
-  client.room.currentState.setStateEvents([new MatrixEvent({
-    room_id: roomId, type: 'm.room.member', state_key: userId, sender: userId,
-    content: { membership: 'join', displayname: 'Gardener' },
-  })]);
+  client.room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: roomId,
+      type: 'm.room.member',
+      state_key: userId,
+      sender: userId,
+      content: { membership: 'join', displayname: 'Gardener' },
+    }),
+  ]);
   client.receive(content(ignoredGarden));
   const view = client.open();
   const flags = {
@@ -300,7 +305,10 @@ it('keeps Ignore through quiet progress and does not fetch an isolated quiet che
   expect.soft(client.fetchRoomEvent).not.toHaveBeenCalled();
 
   const mention = reply(targetId, agent, { user_ids: [userId] });
-  const draft = new MatrixEvent({ ...mention.event, content: { ...mention.getContent(), ...flags } });
+  const draft = new MatrixEvent({
+    ...mention.event,
+    content: { ...mention.getContent(), ...flags },
+  });
   client.emit(RoomEvent.Timeline, draft, client.room, false, false);
   await debounce();
   expect.soft(view.ignored()).toEqual(entry);

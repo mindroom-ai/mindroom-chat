@@ -22,7 +22,10 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadSource } from '../../event-store/threads/threadRevision';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
-import { getLatestVisibleReply, getThreadReadState } from '../../event-store/threads/roomThreadList';
+import {
+  getLatestVisibleReply,
+  getThreadReadState,
+} from '../../event-store/threads/roomThreadList';
 import { getRootThreadBundle } from '../../event-store/threads/threadBundledPreviews';
 import { getThreadStreamingReplies } from '../../event-store/threads/useThreadStreamingState';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
@@ -138,14 +141,19 @@ const membership = (userId: string): IEvent =>
   }) as IEvent;
 
 const quiet = () =>
-  message('$quiet', 200, {
-    msgtype: 'm.notice',
-    body: 'Private draft',
-    'io.mindroom.stream_status': 'streaming',
-    'io.mindroom.quiet_progress': true,
-    'io.mindroom.suppress_push': true,
-    'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-  }, '@mindroom_runner:example.org');
+  message(
+    '$quiet',
+    200,
+    {
+      msgtype: 'm.notice',
+      body: 'Private draft',
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+    },
+    '@mindroom_runner:example.org'
+  );
 
 const settle = async () => {
   for (let i = 0; i < 20; i += 1) {
@@ -409,22 +417,31 @@ describe('edits of unopened threads', () => {
     };
     const decrypt = async (held: MatrixEvent, raw: IEvent) => {
       await held.attemptDecryption({
-        decryptEvent: () => Promise.resolve({ clearEvent: { type: raw.type, content: raw.content } }),
+        decryptEvent: () =>
+          Promise.resolve({ clearEvent: { type: raw.type, content: raw.content } }),
       } as never);
     };
     const listed = (latest: IEvent) => ({ ...withSummary(latest), sender: otherId });
     await f.start();
     await f.deliver([
-      { ...message('$encryption', 1, { algorithm: 'm.megolm.v1.aes-sha2' }), type: 'm.room.encryption', state_key: '' },
+      {
+        ...message('$encryption', 1, { algorithm: 'm.megolm.v1.aes-sha2' }),
+        type: 'm.room.encryption',
+        state_key: '',
+      },
       listed(encrypt(finding)),
     ]);
     expect(f.room().hasEncryptionStateEvent()).toBe(true);
     expect(f.thread().findEventById('$public')).toBeUndefined();
     await decrypt(defined(f.thread().replyToEvent, 'detached public summary'), finding);
-    const card = () => buildThreadRecord({ room: f.room(), threadRootId: rootId, currentUserId: otherId });
+    const card = () =>
+      buildThreadRecord({ room: f.room(), threadRootId: rootId, currentUserId: otherId });
     const expectPublicCard = () => {
       expect.soft(card()).toMatchObject({
-        presentation: { latestReplyPreviewText: 'Earlier public finding', peopleIds: [otherId, agentId] },
+        presentation: {
+          latestReplyPreviewText: 'Earlier public finding',
+          peopleIds: [otherId, agentId],
+        },
         status: { isUnread: true, lastActivityTs: 100 },
       });
       expect.soft(getLatestVisibleReply(f.thread())?.getId()).toBe('$public');
@@ -441,7 +458,9 @@ describe('edits of unopened threads', () => {
     const refreshed = listed(wire);
     f.room().processListedThreadRoots([new MatrixEvent(refreshed)], true, [refreshed]);
     await settle();
-    expect(getRootThreadBundle(f.thread().rootEvent)).toMatchObject({ latest_event: { event_id: '$quiet' } });
+    expect(getRootThreadBundle(f.thread().rootEvent)).toMatchObject({
+      latest_event: { event_id: '$quiet' },
+    });
     expect(f.thread().replyToEvent?.getClearContent()).toBeFalsy();
     expectPublicCard();
     expect.soft(getThreadSummaryReplyThrough(f.thread(), 150)?.getId()).toBe('$public');
@@ -449,16 +468,27 @@ describe('edits of unopened threads', () => {
 
     await decrypt(defined(f.thread().replyToEvent, 'quiet summary'), draft);
     expectPublicCard();
-    const read = (id: string) => f.room().addReceipt(new MatrixEvent({
-      type: 'm.receipt', room_id: roomId,
-      content: { [id]: { [ReceiptType.Read]: { [otherId]: { ts: 1_000, thread_id: rootId } } } },
-    }));
+    const read = (id: string) =>
+      f.room().addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: roomId,
+          content: {
+            [id]: { [ReceiptType.Read]: { [otherId]: { ts: 1_000, thread_id: rootId } } },
+          },
+        })
+      );
     read('$public');
     expect.soft(getThreadReadState(f.thread(), otherId)?.readPositions.get('$public')).toBe(100);
     expect(card().status.isUnread).toBe(false);
 
     read('$quiet');
-    const fresh = { ...finding, event_id: '$fresh', origin_server_ts: 250, content: { ...finding.content, body: 'New public finding' } };
+    const fresh = {
+      ...finding,
+      event_id: '$fresh',
+      origin_server_ts: 250,
+      content: { ...finding.content, body: 'New public finding' },
+    };
     await f.deliver([encrypt(fresh)]);
     await decrypt(defined(f.thread().replyToEvent, 'fresh public reply'), fresh);
     expect(card()).toMatchObject({

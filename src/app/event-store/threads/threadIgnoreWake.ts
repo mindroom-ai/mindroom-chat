@@ -65,9 +65,11 @@ const canWake = (room: Room, event: MatrixEvent): boolean => {
     !isThreadSummaryContent(event.getOriginalContent()) &&
     !isQuietBeforeDelivery(event, room) &&
     // A checkpoint may arrive without its parent. It must not trigger a mention lookup.
-    !(event.isRelation(RelationType.Replace) &&
+    !(
+      event.isRelation(RelationType.Replace) &&
       isTrustedQuietProgress(event, room, event.getOriginalContent()) &&
-      hasQuietProgress(editContent(event) ?? {}))
+      hasQuietProgress(editContent(event) ?? {})
+    )
   );
 };
 

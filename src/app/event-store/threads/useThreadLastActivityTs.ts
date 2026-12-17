@@ -112,7 +112,9 @@ export const getThreadLastActivityTs = (
   const rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId);
   const eligible = (event: MatrixEvent | null | undefined): event is MatrixEvent =>
     !!event &&
-    (evidence?.through === undefined || event.status !== null || event.getTs() <= evidence.through) &&
+    (evidence?.through === undefined ||
+      event.status !== null ||
+      event.getTs() <= evidence.through) &&
     isVisibleThreadReplyEvent(event, room);
   // The replies of the loaded tail, the newest one the thread knows and the one its summary names.
   const replies = [
