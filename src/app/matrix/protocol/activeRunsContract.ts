@@ -1,4 +1,12 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  SyncState,
+  type ClientEventHandlerMap,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
+import { isClientClosed, onClientClose } from '../client/closeClient';
 import { agentRoomState } from './agentRoomState';
 
 /**
@@ -45,6 +53,56 @@ const EMPTY_SNAPSHOT: ActiveRunsSnapshot = {
   threads: new Set(),
   nextExpiryTs: undefined,
 };
+
+// An error can replace the SDK's sync data before the first live response. Remember the
+// cached replay until the server answers; null means it has already answered this client.
+type ReplayGate = { listeners: Set<() => void>; stop: () => void };
+const replayGates = new WeakMap<MatrixClient, ReplayGate | null>();
+const isReplayingActiveRuns = (client?: MatrixClient): boolean => {
+  if (!client) return false;
+  const gate = replayGates.get(client);
+  return gate === undefined ? client.getSyncStateData?.()?.fromCache === true : gate !== null;
+};
+
+/** Wake interested readers once, even if the first live delta repeats no active-runs state. */
+export const onActiveRunsLive = (client: MatrixClient, listener: () => void): (() => void) => {
+  let gate = replayGates.get(client);
+  if (isClientClosed(client) || gate === null || (!gate && !isReplayingActiveRuns(client)))
+    return () => {};
+  if (!gate) {
+    const listeners = new Set<() => void>();
+    let stopOnClose = () => {};
+    const stop = () => {
+      client.removeListener(ClientEvent.Sync, onSync);
+      stopOnClose();
+    };
+    const onSync: ClientEventHandlerMap[ClientEvent.Sync] = (state, _previous, data) => {
+      if ((state !== SyncState.Prepared && state !== SyncState.Syncing) || data?.fromCache) return;
+      replayGates.set(client, null);
+      stop();
+      listeners.forEach((notify) => notify());
+      listeners.clear();
+    };
+    gate = { listeners, stop };
+    replayGates.set(client, gate);
+    client.on(ClientEvent.Sync, onSync);
+    stopOnClose = onClientClose(client, () => {
+      replayGates.delete(client);
+      stop();
+      listeners.clear();
+    });
+  }
+  const subscription = gate;
+  subscription.listeners.add(listener);
+  return () => {
+    subscription.listeners.delete(listener);
+    if (!subscription.listeners.size && replayGates.get(client) === subscription) {
+      replayGates.delete(client);
+      subscription.stop();
+    }
+  };
+};
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
@@ -142,9 +200,8 @@ export const withRoomActiveRunsSnapshot = <T>(room: Room, fn: () => T): T => {
   }
 };
 
-/** Cached per-room active runs snapshot; recomputes on state/redaction change or once `nextExpiryTs` passes. */
-export const roomActiveRuns = (room: Room | null, now?: number): ActiveRunsSnapshot => {
-  if (!room) return EMPTY_SNAPSHOT;
+/** Raw per-room state for comparing successive SDK events, including during sync replay. */
+export const readActiveRunsState = (room: Room, now?: number): ActiveRunsSnapshot => {
   const isPinned = now === undefined && room === pinnedActiveRunsRoom;
   if (isPinned && pinnedActiveRunsSnapshot) return pinnedActiveRunsSnapshot;
   const effectiveNow = now ?? Date.now();
@@ -178,3 +235,7 @@ export const roomActiveRuns = (room: Room | null, now?: number): ActiveRunsSnaps
   if (isPinned) pinnedActiveRunsSnapshot = snapshot;
   return snapshot;
 };
+
+/** Active runs for display. Cached state alone cannot confirm that a run is still going. */
+export const roomActiveRuns = (room: Room | null, now?: number): ActiveRunsSnapshot =>
+  room && !isReplayingActiveRuns(room.client) ? readActiveRunsState(room, now) : EMPTY_SNAPSHOT;

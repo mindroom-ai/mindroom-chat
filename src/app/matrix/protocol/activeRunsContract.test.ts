@@ -1,7 +1,9 @@
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { ClientEvent, createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
+import { describe, expect, it, vi } from 'vitest';
+import { markClientClosed } from '../client/closeClient';
 import {
   MINDROOM_ACTIVE_RUNS_EVENT,
+  onActiveRunsLive,
   parseActiveRunsStateEvent,
   roomActiveRuns,
   selectActiveRuns,
@@ -224,6 +226,30 @@ describe('parseActiveRunsStateEvent and selectActiveRuns', () => {
 });
 
 describe('roomActiveRuns', () => {
+  it('keeps replay gated through a reconnect and drops its one sync listener when the client closes', async () => {
+    const room = makeRoom();
+    const { client } = room;
+    await room.addLiveEvents([membershipEvent(AGENT, 'join'), activeRunsEvent()], {
+      addToState: true,
+    });
+    const sync = vi.spyOn(client, 'getSyncStateData').mockReturnValue({ fromCache: true });
+    const before = client.listenerCount(ClientEvent.Sync);
+    const onReady = vi.fn();
+    onActiveRunsLive(client, onReady);
+    onActiveRunsLive(client, vi.fn());
+    expect(client.listenerCount(ClientEvent.Sync)).toBe(before + 1);
+
+    const error = { error: new Error('offline') };
+    sync.mockReturnValue(error);
+    client.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Prepared, error);
+    expect(roomActiveRuns(room, NOW).runs).toEqual([]);
+
+    markClientClosed(client);
+    expect(client.listenerCount(ClientEvent.Sync)).toBe(before);
+    client.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Reconnecting, { fromCache: false });
+    expect(onReady).not.toHaveBeenCalled();
+  });
+
   it('ignores non-agent and non-joined senders, preserves heartbeat identity, and recomputes on expiry', async () => {
     const room = makeRoom();
     await room.addLiveEvents(

@@ -21,7 +21,10 @@ import {
 import { directMindroomTransport, type MindroomTransport } from '../computer/mindroomTransport';
 import { useRoomMindroomServerMap } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { MINDROOM_ACTIVE_RUNS_EVENT, roomActiveRuns } from '../matrix/protocol/activeRunsContract';
+import {
+  MINDROOM_ACTIVE_RUNS_EVENT,
+  readActiveRunsState,
+} from '../matrix/protocol/activeRunsContract';
 import { SILENT_SCHEDULE_TRIGGER_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import {
   SOURCE_KIND_KEY,
@@ -125,7 +128,7 @@ const isTriggerWake = (event: MatrixEvent): boolean => {
 
 const runKeys = (room: Room): Set<string> =>
   new Set(
-    roomActiveRuns(room).runs.map(({ agentId, threadId }) => JSON.stringify([agentId, threadId]))
+    readActiveRunsState(room).runs.map(({ agentId, threadId }) => JSON.stringify([agentId, threadId]))
   );
 
 const startInvalidator = (mx: MatrixClient) => {
