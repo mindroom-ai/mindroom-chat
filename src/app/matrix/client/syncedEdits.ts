@@ -16,7 +16,11 @@ import {
   type ReplyPhase,
 } from '../protocol/aiRun';
 import { isEventOrderedAfter, isEventOrderedAfterKey } from '../editEvent';
-import { hasPendingQuietDecryption, isTrustedQuietProgress } from '../protocol/silentScheduleRun';
+import {
+  hasPendingQuietDecryption,
+  hasQuietProgress,
+  isTrustedQuietProgress,
+} from '../protocol/silentScheduleRun';
 import { canReadAgentWireMetadata, getEventTrustRoomId } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -321,18 +325,21 @@ const quietReplacementContent = (event: MatrixEvent, room?: Room) => {
   return undefined;
 };
 
-/** Only a clear progress parent shows Working; checkpoints only update its content. */
-export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean => {
+const isQuietReply = (event: MatrixEvent, room?: Room): boolean => {
   const original = event.getOriginalContent?.();
   return (
     !!original &&
     isTrustedQuietProgress(event, room, original) &&
     event.getRelation?.()?.rel_type !== RelationType.Replace &&
-    isTrustedQuietProgress(event, room, quietReplacementContent(event, room) ?? original)
+    hasQuietProgress(quietReplacementContent(event, room) ?? original)
   );
 };
 
+/** Only a clear, non-ignored parent shows Working; checkpoints only update its content. */
+export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean =>
+  isQuietReply(event, room) && !room?.client?.isUserIgnored?.(event.getSender() ?? '');
+
 /** Wire-only hints affect accounting while no clear replacement is available, never UI. */
 export const isQuietBeforeDelivery = (event: MatrixEvent, room?: Room): boolean =>
-  isQuietLiveReply(event, room) ||
+  isQuietReply(event, room) ||
   (hasPendingQuietDecryption(event, room) && !quietReplacementContent(event, room));

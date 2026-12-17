@@ -1,10 +1,10 @@
-import { IResultContext, ISearchResult } from 'matrix-js-sdk';
+import { IResultContext, ISearchResult, type Room } from 'matrix-js-sdk';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import {
   collapseThreadTitleHits,
   deduplicateResults,
-  dropEditedAwayResults,
+  filterSearchResults,
   type MessageSearchPage,
   type ResultItem,
 } from './useMessageSearch';
@@ -202,8 +202,42 @@ describe('deduplicateResults with a bundled latest edit', () => {
   });
 });
 
-describe('dropEditedAwayResults', () => {
+describe('filterSearchResults', () => {
   beforeAll(() => trustAgentsOfViewer('@reader:example.org'));
+
+  it('drops a quiet checkpoint from its owning room without hiding forged notices or public answers', () => {
+    const room = {
+      roomId: '!room:example.org',
+      myUserId: '@reader:example.org',
+      client: { isUserIgnored: () => true },
+    } as unknown as Room;
+    const sender = '@mindroom_fixture:example.org';
+    const content = {
+      msgtype: 'm.notice',
+      body: 'Sample check',
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+    };
+    const results = [
+      makeSearchResult({
+        eventId: '$checkpoint',
+        ts: 2,
+        sender,
+        content: {
+          ...content,
+          'm.new_content': content,
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+        },
+      }),
+      makeSearchResult({ eventId: '$forged', ts: 1, content }),
+      makeSearchResult({ eventId: '$answer', ts: 3, sender }),
+    ];
+    expect(getEventIds(filterSearchResults(results, 'sample', () => room))).toEqual([
+      '$forged',
+      '$answer',
+    ]);
+  });
 
   const placeholder = (eventId: string, latest: string) =>
     withLatestEdit(
@@ -219,7 +253,7 @@ describe('dropEditedAwayResults', () => {
       makeSearchResult({ eventId: '$plain', ts: 300, content: { body: 'Thinking about lunch' } }),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'Thinking'))).toEqual(['$still', '$plain']);
+    expect(getEventIds(filterSearchResults(results, 'Thinking'))).toEqual(['$still', '$plain']);
   });
 
   it('drops a hit whose latest edit has the searched word only inside a longer word', () => {
@@ -231,7 +265,7 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'be'))).toEqual([]);
+    expect(getEventIds(filterSearchResults(results, 'be'))).toEqual([]);
   });
 
   it('keeps a hit whose bundled edit another sender made', () => {
@@ -244,7 +278,7 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'Thinking'))).toEqual(['$hit']);
+    expect(getEventIds(filterSearchResults(results, 'Thinking'))).toEqual(['$hit']);
   });
 
   it("keeps an agent's hit whose tool call is on its latest edit, out of its text", () => {
@@ -274,7 +308,7 @@ describe('dropEditedAwayResults', () => {
       working('$person', '@alice:example.org'),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'walrus_count'))).toEqual(['$agent']);
+    expect(getEventIds(filterSearchResults(results, 'walrus_count'))).toEqual(['$agent']);
   });
 
   it('keeps hits it cannot compare: edits, unedited messages and stemmed matches', () => {
@@ -289,12 +323,12 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'think'))).toEqual([
+    expect(getEventIds(filterSearchResults(results, 'think'))).toEqual([
       '$edit',
       '$unedited',
       '$stemmed',
     ]);
-    expect(getEventIds(dropEditedAwayResults(results, '  '))).toHaveLength(3);
+    expect(getEventIds(filterSearchResults(results, '  '))).toHaveLength(3);
   });
 });
 

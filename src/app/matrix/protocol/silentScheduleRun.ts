@@ -164,10 +164,6 @@ const hasQuietLiveStatus = (content: Record<string, unknown>): boolean => {
 export const hasQuietProgress = (content: Record<string, unknown>): boolean =>
   content.msgtype === MsgType.Notice && hasQuietLiveStatus(content);
 
-const isQuietSender = (sender: unknown, roomId: unknown, room?: Room): boolean =>
-  isScheduleSender(sender, roomId, room) &&
-  !(typeof sender === 'string' && room?.client?.isUserIgnored?.(sender));
-
 /** The shown clear content, not an encrypted envelope or a flag inherited from an old edit. */
 export const isTrustedQuietProgress = (
   event: MatrixEvent,
@@ -178,7 +174,7 @@ export const isTrustedQuietProgress = (
   matchesEnum(event.getType(), EventType.RoomMessage) &&
   event.getStateKey() === undefined &&
   !event.isRedacted() &&
-  isQuietSender(event.getSender(), event.getRoomId(), room);
+  isScheduleSender(event.getSender(), event.getRoomId(), room);
 
 /** A hint for delivery accounting only, while there is no clear content to consult. */
 export const hasPendingQuietDecryption = (event: MatrixEvent, room?: Room): boolean =>
@@ -186,7 +182,7 @@ export const hasPendingQuietDecryption = (event: MatrixEvent, room?: Room): bool
   (!event.getClearContent?.() || event.isDecryptionFailure?.()) &&
   !event.isRedacted() &&
   hasQuietLiveStatus(event.getWireContent()) &&
-  isQuietSender(event.getSender(), event.getRoomId(), room);
+  isScheduleSender(event.getSender(), event.getRoomId(), room);
 
 /** Delivery accounting for serialized search results and bundled replies. */
 export const isTrustedQuietRawEvent = (
@@ -205,4 +201,4 @@ export const isTrustedQuietRawEvent = (
   ((event.type === EventType.RoomMessage && hasQuietProgress(content)) ||
     (event.type === EventType.RoomMessageEncrypted &&
       (content === event.content ? hasQuietLiveStatus(content) : hasQuietProgress(content)))) &&
-  isQuietSender(event.sender, event.room_id, room);
+  isScheduleSender(event.sender, event.room_id, room);

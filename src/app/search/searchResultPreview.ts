@@ -104,7 +104,9 @@ const getSerializedReplacementContent = (
   return replacement.content;
 };
 
-const getLatestContent = (event: IEventWithRoomId): IEventWithRoomId['content'] => {
+export const getRawSearchResultContent = (
+  event: IEventWithRoomId
+): IEventWithRoomId['content'] => {
   const relation = event.content?.['m.relates_to'];
   const inlineNewContent = event.content?.['m.new_content'];
   if (relation?.rel_type === RelationType.Replace && isRecord(inlineNewContent)) {
@@ -131,7 +133,7 @@ export const getSearchResultEffectiveContent = (
   event: IEventWithRoomId
 ): IEventWithRoomId['content'] =>
   sanitizeContentForSender(
-    getLatestContent(event),
+    getRawSearchResultContent(event),
     event.sender,
     isTrustedAgentSender(event.sender, event.room_id)
   );

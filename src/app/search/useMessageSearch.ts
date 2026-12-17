@@ -6,6 +6,7 @@ import {
   type ISearchRequestBody,
   type ISearchResult,
   RelationType,
+  type Room,
   SearchOrderBy,
 } from 'matrix-js-sdk';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
@@ -13,7 +14,7 @@ import { isTrustedQuietRawEvent } from '../matrix/protocol/silentScheduleRun';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
-import { getSearchResultEffectiveContent } from './searchResultPreview';
+import { getRawSearchResultContent, getSearchResultEffectiveContent } from './searchResultPreview';
 
 /** One server search hit with the messages around it. */
 export type ResultItem = {
@@ -103,23 +104,30 @@ const searchTermWords = (term: string): string[] =>
   term.split(/[^\p{Alphabetic}\p{N}]+/u).filter(Boolean);
 
 /**
- * Drops hits the server found in a message's first text that its latest edit no longer has.
+ * Drops quiet progress and hits the server found in a message's first text that its latest edit no longer has.
  * Servers index each event as it was sent, so an agent's reply that began as "Thinking..." stays a
  * hit for "Thinking" after it was edited to its answer. Both texts are read as the server reads
  * them, by whole words. A hit whose own text does not have any of the term's words (the server
  * may stem words) is kept, since there is nothing to compare.
  */
-export const dropEditedAwayResults = (results: ISearchResult[], term: string): ISearchResult[] => {
+export const filterSearchResults = (
+  results: ISearchResult[],
+  term: string,
+  roomFor?: (id: string) => Room | null
+): ISearchResult[] => {
   const words = searchTermWords(term);
-  if (words.length === 0) return results;
   const has = (text: string) => findFirstHighlight(text, words) >= 0;
-  return results.filter((result) => {
-    const edit = getSameSenderBundledEdit(result.result);
-    if (!edit || editTarget(result) !== undefined) return true;
+  return results.filter((hit) => {
+    const event = hit.result;
+    const room = roomFor?.(event.room_id);
+    // Check trust in the owning room, not the preview sanitizer's implicit client context.
+    if (room && isTrustedQuietRawEvent(event, getRawSearchResultContent(event), room)) return false;
+    if (words.length === 0 || !getSameSenderBundledEdit(event) || editTarget(hit) !== undefined)
+      return true;
     // The edit's text as the app shows it: an agent's tool calls are in it, as the server
     // indexed them in the first text.
-    const latest = bodyOf(getSearchResultEffectiveContent(result.result));
-    return !has(bodyOf(result.result.content)) || has(latest);
+    const latest = bodyOf(getSearchResultEffectiveContent(event));
+    return !has(bodyOf(event.content)) || has(latest);
   });
 };
 
@@ -195,13 +203,8 @@ export const useMessageSearch = ({
       const response = await mx.search({ body, next_batch: pageParam }, signal);
       const roomEvents = response.search_categories.room_events;
       const results = roomEvents.results ?? [];
-      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm).filter(
-        ({ result }) =>
-          !isTrustedQuietRawEvent(
-            result,
-            getSearchResultEffectiveContent(result),
-            mx.getRoom(result.room_id) ?? undefined
-          )
+      const shown = filterSearchResults(deduplicateResults(results), searchTerm, (id) =>
+        mx.getRoom(id)
       );
       return {
         highlights: roomEvents.highlights ?? [],
