@@ -279,7 +279,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
-  it.each(['own', 'peer', 'offline unread'] as const)(
+  it.each(['own', 'peer', 'offline unread', 'changed unread'] as const)(
     'keeps cached placement separate from follow until server catch-up (%s)',
     async (arrival) => {
       const { RoomTimeline } = await import('../RoomTimeline');
@@ -289,7 +289,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       const { initialEvents, model } = buildThread(threadId, '$saved-');
       const available = initialEvents.slice(0, 3);
       const root = available[0]!;
-      const lastRead = available[arrival === 'offline unread' ? 1 : 2]!.getId();
+      const startsUnread = arrival.endsWith('unread');
+      const lastRead = available[startsUnread ? 1 : 2]!.getId();
       let synthetic = lastRead;
       const timeline = makeTimeline(available);
       Object.assign(model, {
@@ -317,7 +318,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       setThreadEvents(available);
       const { createNodeMock, renderThread, scrollElement } = makePinHarness(RoomTimeline, room);
       const scrollToEnd = roomTimelineVirtualizerState.scrollToEndMock;
-      scrollElement.scrollTop = 3400;
+      if (!startsUnread) scrollElement.scrollTop = 3400;
       scrollElement.querySelector.mockImplementation((selector) =>
         selector === '[data-index="2"]' ? {} : undefined
       );
@@ -333,8 +334,38 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
         });
         expect(viewport()).toMatchObject({ hideRows: false, atBottom: false });
-        if (arrival === 'offline unread') {
+        if (startsUnread) {
           expect(viewport().tiles.readUptoAbsoluteIndex).toBe(1);
+          const owner = viewport().scroll.bottomFollow;
+          const reach = vi.spyOn(owner, 'reachThreadEdge');
+          await act(async () => {
+            scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: 3400 }));
+            scrollElement.scrollTop = 3400;
+            scrollElement.dispatch(new Event('scroll'));
+            await flushAsyncWork();
+          });
+          expect(reach).toHaveReturnedWith(true);
+          const visit = reach.mock.calls[0]![0];
+          expect(owner.threadReadProtection(visit)).toBe('pending-at-edge');
+          expect(owner.isOpeningThread(visit)).toBe(false);
+          expect(viewport().atBottom).toBe(false);
+          scrollToEnd.mockClear();
+          await act(async () => {
+            if (arrival === 'changed unread') {
+              available.push(initialEvents[3]!);
+              setThreadEvents([...available]);
+            }
+            matrixClientMock.getSyncState.mockReturnValue('SYNCING');
+            emitClientSync();
+            renderer!.update(renderThread(threadId));
+            await flushAsyncWork(15);
+          });
+          expect(owner.threadReadProtection(visit)).toBe(
+            arrival === 'changed unread' ? 'unreached' : 'end'
+          );
+          expect(owner.isOpeningThread(visit)).toBe(false);
+          expect(scrollToEnd).not.toHaveBeenCalled();
+          expect(scrollElement.scrollTop).toBe(3400);
           return;
         }
 
