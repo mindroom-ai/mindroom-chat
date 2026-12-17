@@ -388,7 +388,8 @@ export function startExternalCall({
       event,
       resumeAfter ?? startedAtMs,
       resumeAfter !== undefined,
-      signal
+      signal,
+      drainDue()
     );
     if (!current()) return;
     if (!prepared) {

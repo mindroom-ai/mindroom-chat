@@ -6,7 +6,7 @@ import {
   MindroomServerError,
   untilAborted,
 } from '../../lib/mindroomRequestError';
-import { loadSileroVad, type SileroVadInstance } from '../../lib/sileroVad';
+import { loadSileroVad } from '../../lib/sileroVad';
 import {
   SILERO_FRAME_SAMPLES,
   SILERO_MIN_SPEECH_FRAMES,
@@ -39,6 +39,9 @@ export const retryFloor = (body: unknown, response?: Response) => {
 
 const HEADER = 44;
 const BYTES_PER_MS = (SILERO_SAMPLE_RATE * 2) / 1000;
+const VAD_MS = 4_000;
+const ENCODE_MS = 2_000;
+const POST_HEADROOM_MS = 5_000;
 /** Native stretches are canonical mono 16 kHz s16 WAV. */
 const canonical = ({ wav, durationMs }: Stretch) => {
   const bytes = wav.byteLength - HEADER;
@@ -86,36 +89,30 @@ const trimBefore = (event: Stretch, cutoff: number): Stretch | undefined => {
 };
 
 /** Keep accepted PCM contiguous and untouched, including any soft trailing words. */
-const hasSpeech = async (wav: Uint8Array, parent: AbortSignal) => {
-  const budget = abortDeadline(4_000, parent);
-  let vad: SileroVadInstance | undefined;
+const hasSpeech = async (wav: Uint8Array, signal: AbortSignal) => {
+  signal.throwIfAborted();
+  // The loader handles cancellation during startup, including a late session creation.
+  const vad = await loadSileroVad(signal, { workerOnly: true });
   try {
-    budget.signal.throwIfAborted();
-    // The loader handles cancellation during startup, including a late session creation.
-    vad = await loadSileroVad(budget.signal, { workerOnly: true });
     const pcm = new DataView(wav.buffer, wav.byteOffset + HEADER, wav.byteLength - HEADER);
     let peak = 0;
     let voiced = 0;
     for (let offset = 0; offset < pcm.byteLength;) {
-      budget.signal.throwIfAborted();
+      signal.throwIfAborted();
       const frame = new Float32Array(SILERO_FRAME_SAMPLES);
       for (let i = 0; i < frame.length && offset < pcm.byteLength; i++, offset += 2) {
         frame[i] = pcm.getInt16(offset, true) / 32_768;
       }
-      const score = await untilAborted(vad.score(frame), budget.signal);
-      budget.signal.throwIfAborted();
+      const score = await untilAborted(vad.score(frame), signal);
+      signal.throwIfAborted();
       if (!Number.isFinite(score) || score < 0 || score > 1) return true;
       peak = Math.max(peak, score);
       if (score >= SILERO_NEGATIVE_THRESHOLD) voiced++;
       if (peak >= SILERO_POSITIVE_THRESHOLD && voiced >= SILERO_MIN_SPEECH_FRAMES) return true;
     }
     return false;
-  } catch {
-    parent.throwIfAborted();
-    return true; // Local model failure must not drop an otherwise uploadable candidate.
   } finally {
-    budget.stop();
-    void vad?.release().catch(() => undefined);
+    void vad.release().catch(() => undefined);
   }
 };
 
@@ -146,6 +143,7 @@ const carrierOutcome = (error: unknown): Outcome => {
 export function createSpeechUploader() {
   let oggAccepted = false;
   let wavOnly = false;
+  let vadTimedOut = false;
   return {
     advertise(value: unknown) {
       oggAccepted =
@@ -157,20 +155,38 @@ export function createSpeechUploader() {
       queued: Stretch,
       cutoff: number,
       resumed: boolean,
-      parent: AbortSignal
+      parent: AbortSignal,
+      drainBy = Infinity
     ): Promise<Preparation | undefined> {
       parent.throwIfAborted();
       const event = trimBefore(queued, cutoff);
       if (!event) return undefined;
       const clipped = event !== queued;
       const scorable = event.durationMs <= 25_000 && canonical(event);
-      const silent = scorable && !(await hasSpeech(event.wav, parent));
+      let silent = false;
+      // Near either Stop cutoff, leave the existing codec and upload path time to run.
+      if (
+        !vadTimedOut &&
+        scorable &&
+        drainBy - Date.now() > VAD_MS + ENCODE_MS + POST_HEADROOM_MS
+      ) {
+        const budget = abortDeadline(VAD_MS, parent);
+        try {
+          silent = !(await hasSpeech(event.wav, budget.signal));
+        } catch {
+          parent.throwIfAborted();
+          // Fail open. Do not charge every queued head for a stalled worker.
+          if (budget.expired()) vadTimedOut = true;
+        } finally {
+          budget.stop();
+        }
+      }
       parent.throwIfAborted();
       if (silent) return { clipped, silent: true };
       const prepared = { event, clipped };
       if (clipped || !oggAccepted || wavOnly || event.durationMs < 400 || !scorable)
         return prepared;
-      const budget = abortDeadline(2_000, parent);
+      const budget = abortDeadline(ENCODE_MS, parent);
       try {
         const { encodeSpeechOgg } = await untilAborted(import('./encodeSpeechOgg'), budget.signal);
         budget.signal.throwIfAborted();
