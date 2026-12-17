@@ -261,6 +261,7 @@ describe('reloadForNewVersion', () => {
 
   it("stages the server's version first when the version monitor has not yet", async () => {
     vi.stubGlobal('fetch', publishes('build-2'));
+    vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
     const { worker } = fakeWorker('installed');
     const container = fakeContainer({ waiting: null, installing: null, active: {} });
     container.register.mockResolvedValue({ waiting: worker, installing: null });
@@ -273,8 +274,11 @@ describe('reloadForNewVersion', () => {
 
     await reloadForNewVersion({ reload });
 
-    const [scriptUrl] = container.register.mock.calls[0] as unknown as [URL];
-    expect(scriptUrl.searchParams.get('version')).toBe('build-2');
+    expect(container.getRegistration).toHaveBeenCalledWith('/team/chat/');
+    expect(container.register).toHaveBeenLastCalledWith(
+      new URL('/team/chat/sw.js?version=build-2&non-disruptive-update=1', window.location.origin),
+      { scope: '/team/chat/', type: 'classic', updateViaCache: 'none' }
+    );
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'takeOver' });
     expect(reload).toHaveBeenCalledOnce();
   });
