@@ -27,7 +27,10 @@ import {
   type CanvasSaved,
 } from './canvasDocument';
 import { CANVAS_RESPONSE_KEY } from './canvasMessages';
-import { UnsavedAnswersContext, createUnsavedAnswers } from '../../navigation/unsavedMessageAnswers';
+import {
+  UnsavedAnswersContext,
+  createUnsavedAnswers,
+} from '../../navigation/unsavedMessageAnswers';
 import {
   CANVAS_GESTURE_COOLDOWN_MS,
   CANVAS_SEND_ARM_DELAY_MS,

@@ -29,6 +29,7 @@ import {
 } from '../matrix/protocol/secretRequest';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { clientSessions, MindroomServerError } from '../computer/clientSessions';
 import { useAgentMindroomServer } from '../computer/useAgentMindroomServer';
 import { useGlassHighlight } from '../ui/glass/liquid/useLiquidGlass';
@@ -137,6 +138,7 @@ function SecretRequestAnswer({
   const keepLabelId = useId();
   const field = useRef<HTMLInputElement>(null);
   const [hasKey, setHasKey] = useState(false);
+  useReportUnsavedAnswer(!declineOnly && hasKey);
   const [visible, setVisible] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
