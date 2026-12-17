@@ -871,6 +871,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "App audio",
+        "likelyMic": "Likely app mic",
+        "noMic": "No mic signal",
+        "noApp": "No app audio",
+        "confirmMic": "Confirm on Mac",
         "start": "Transcribe a meeting",
         "busy": "A meeting is already in progress",
         "checking": "Checking this conversation…",

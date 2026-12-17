@@ -1,4 +1,5 @@
 import {
+  EventStatus,
   EventType,
   MatrixEvent,
   Method,
@@ -79,9 +80,14 @@ export const findMessage = async (
   signal: AbortSignal,
   decrypt = true
 ) => {
-  const known =
+  const candidate =
     getThreadRootCandidate(room, eventId) ??
     getRoomStandaloneRoots(room).find((event) => event.getId() === eventId);
+  // The send response assigns the server ID before /sync clears SENT. Validate the server copy.
+  const known =
+    decrypt && candidate?.status === EventStatus.SENT && !candidate.isRedacted()
+      ? undefined
+      : candidate;
   if (known && (!decrypt || !isUnreadableYet(known))) return known;
   const raw = known
     ? undefined

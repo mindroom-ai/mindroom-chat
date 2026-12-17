@@ -41,6 +41,8 @@ import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
 import { useTimelineDebugTraceIds } from './timelineDebugController';
+import { isDeepTraceRecording } from '../diagnostics/deepTrace';
+import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
@@ -312,6 +314,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
+  const [openingTrace] = useViewScopedState(visit, () =>
+    opensAtLatest && threadDebugTraceId && isDeepTraceRecording()
+      ? createThreadViewportTrace(threadDebugTraceId)
+      : undefined
+  );
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);
   }, [bottomFollow, visit, visitOpensAtLatest]);
@@ -1221,6 +1228,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
     viewportSize: virtualizer.scrollRect?.height,
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
+    trace: openingTrace,
   });
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) =>
@@ -1454,7 +1462,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ...timelineLiveEndBase(mx, scroll, list),
     roomId: room.roomId,
     surface: 'thread',
-    threadOpening: { visit, hasRows: threadEvents.length > 0, scrollThreadToEnd, setAtBottom },
+    threadOpening: {
+      visit,
+      trace: openingTrace,
+      hasRows: threadEvents.length > 0,
+      scrollThreadToEnd,
+      setAtBottom,
+    },
     recordReaderChoice: ledger.recordReaderChoice,
     hasThreadReaderChoice: ledger.hasThreadReaderChoice,
     itemCount,

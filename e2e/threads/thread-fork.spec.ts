@@ -8,6 +8,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { links } from './threadLinkTestHelpers';
 
 // Fork from here on a middle message of a thread opens a draft that shows the thread only up to
 // that message, under a "Forking <title>" line, with the composer's "Continue in a new thread".
@@ -162,6 +163,7 @@ test(
     await expect(forkedFrom).toBeVisible({ timeout: TIMEOUT });
     await expect(rowById(page, forkId)).toBeVisible({ timeout: TIMEOUT });
     await expect(rowById(page, forkId)).toContainText(BRANCH);
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
     await expect(rowById(page, rootId)).toBeVisible();
     await expect(rowById(page, firstId)).toBeVisible();
     await expect(rowById(page, secondId)).toBeVisible();
@@ -181,6 +183,7 @@ test(
     await forkedFrom.click();
     await expect.poll(() => params(page).get('threadId'), { timeout: TIMEOUT }).toBe(rootId);
     await expect(rowById(page, thirdId)).toBeVisible({ timeout: TIMEOUT });
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
     const chip = rowById(page, secondId).locator('[data-thread-forks-chip]');
     await expect(chip).toHaveText('1 fork', { timeout: TIMEOUT });
     await expect(column(page).locator('[data-thread-forks-chip]')).toHaveCount(1);

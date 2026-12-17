@@ -34,6 +34,13 @@ struct MeetingStretcher {
     private var start: Int64 = 0
     private var speechFrames = 0
     private var quietFrames = 0
+    private var peakEnergy: Int64 = 0
+
+    mutating func takeEnergy() -> Int64 {
+        defer { peakEnergy = 0 }
+        return peakEnergy
+    }
+
     var hasPendingSpeech: Bool { speechFrames >= 20 }
 
     mutating func append(_ input: [Int16], atMs: Int64?) -> [MeetingStretch] {
@@ -60,6 +67,7 @@ struct MeetingStretcher {
 
     private mutating func frame(_ pcm: [Int16], at: Int64) -> MeetingStretch? {
         let energy = pcm.reduce(Int64(0)) { $0 + Int64($1) * Int64($1) }
+        peakEnergy = max(peakEnergy, energy)
         // An RMS of 1% full scale is roughly -40 dBFS.
         let voiced = energy >= Int64(pcm.count * 328 * 328)
         if samples.isEmpty {
@@ -80,7 +88,9 @@ struct MeetingStretcher {
 
     mutating func finish() -> MeetingStretch? {
         let result = cut()
+        let energy = peakEnergy
         self = MeetingStretcher()
+        peakEnergy = energy
         return result
     }
 
@@ -89,5 +99,31 @@ struct MeetingStretcher {
         guard hasPendingSpeech else { return nil }
         samples.removeLast(quietFrames * Self.frameSize)
         return MeetingStretch(startedAtMs: start, samples: samples)
+    }
+}
+
+struct MeetingLane {
+    var level = 0.0
+    var silent = false
+}
+
+struct MeetingMeter {
+    private var quietSince: TimeInterval
+    private var last: TimeInterval
+    private var level = 0.0
+    private(set) var hasSignal = false
+
+    init(now: TimeInterval) { quietSince = now; last = now }
+
+    mutating func take(energy: Int64, now: TimeInterval) -> MeetingLane {
+        let db = 20 * log10(max(sqrt(Double(energy) / 320) / 32768, 1e-8))
+        let signal = db >= -75
+        hasSignal = hasSignal || signal
+        let dt = max(0, now - last)
+        if signal || dt > 1 { quietSince = now }
+        let instant = max(0, min(1, (db + 60) / 54))
+        level = max(instant, level - dt / 0.2)
+        last = now
+        return MeetingLane(level: level, silent: !signal && now - quietSince >= 18)
     }
 }

@@ -139,8 +139,11 @@ export class MindroomTransport {
     if (!direct || pinned === 'matrix') return 'matrix';
     const { state } = health;
     const waitForProbe = () =>
-      validateBeforeDispatch(this.stop.signal, init.signal, remaining(), (signal) =>
-        health.waitForProbe(direct, signal)
+      validateBeforeDispatch(
+        this.stop.signal,
+        init.signal,
+        Math.min(remaining(), init.probeTimeoutMs ?? Infinity),
+        (signal) => health.waitForProbe(direct, signal)
       );
     if (state.kind === 'matrix') {
       if (!canFallback && !init.skipDirectWhenDown) return 'direct';

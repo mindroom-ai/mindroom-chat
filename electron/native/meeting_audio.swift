@@ -1,31 +1,41 @@
 import AppKit
 import AVFoundation
+import AudioToolbox
 import CoreAudio
 import Darwin
 
 private let hal = AudioObjectID(kAudioObjectSystemObject)
 
-private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-                               mElement: kAudioObjectPropertyElementMain)
+private func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
 }
 
-private func property<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T) -> T? {
-    var addr = address(selector), value = initial, size = UInt32(MemoryLayout<T>.size)
+private func property<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T,
+                         scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> T? {
+    var addr = address(selector, scope), value = initial, size = UInt32(MemoryLayout<T>.size)
     let status = withUnsafeMutableBytes(of: &value) {
         AudioObjectGetPropertyData(object, &addr, 0, nil, &size, $0.baseAddress!)
     }
-    return status == noErr ? value : nil
+    return status == noErr && size == MemoryLayout<T>.size ? value : nil
 }
 
-private func objects(_ selector: AudioObjectPropertySelector) -> [AudioObjectID]? {
-    var addr = address(selector), size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(hal, &addr, 0, nil, &size) == noErr, size <= 65_536 else { return nil }
-    let stride = MemoryLayout<AudioObjectID>.stride
+private func stringProperty(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+    guard let result = property(object, selector, nil as Unmanaged<CFString>?), let string = result else { return nil }
+    return string.takeRetainedValue() as String
+}
+
+private func objects(_ selector: AudioObjectPropertySelector, object: AudioObjectID = hal,
+                     scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID]? {
+    var addr = address(selector, scope), size: UInt32 = 0
+    let stride = UInt32(MemoryLayout<AudioObjectID>.stride)
+    guard AudioObjectGetPropertyDataSize(object, &addr, 0, nil, &size) == noErr,
+          size <= 65_536, size % stride == 0 else { return nil }
     guard size > 0 else { return [] }
-    var values = [AudioObjectID](repeating: 0, count: Int(size) / stride)
-    guard values.withUnsafeMutableBytes({ AudioObjectGetPropertyData(hal, &addr, 0, nil, &size, $0.baseAddress!) }) == noErr else { return nil }
-    return Array(values.prefix(Int(size) / stride))
+    let capacity = size
+    var values = [AudioObjectID](repeating: 0, count: Int(capacity / stride))
+    guard values.withUnsafeMutableBytes({ AudioObjectGetPropertyData(object, &addr, 0, nil, &size, $0.baseAddress!) }) == noErr,
+          size <= capacity, size % stride == 0 else { return nil }
+    return Array(values.prefix(Int(size / stride)))
 }
 
 private func process(_ pid: pid_t) -> (id: MeetingProcessID, parent: pid_t)? {
@@ -67,14 +77,23 @@ final class MeetingProcesses {
             guard let identity = line.first, !excluded(line) else { return nil }
             return MeetingApp(identity: identity, bundle: bundle, name: String((app.localizedName ?? bundle).prefix(80)))
         }
+        var complete = true
         let streams = objects(kAudioHardwarePropertyProcessObjectList)?.compactMap { object -> MeetingSnapshot.Stream? in
-            guard let pid = property(object, kAudioProcessPropertyPID, pid_t(0)) else { return nil }
+            let running = property(object, kAudioProcessPropertyIsRunningInput, UInt32(0))
+            let input = running.flatMap { $0 <= 1 ? $0 == 1 : nil }
+            guard let pid = property(object, kAudioProcessPropertyPID, pid_t(0)) else {
+                if input != false { complete = false }
+                return nil
+            }
             let line = ancestry(pid)
-            guard !line.isEmpty, !excluded(line) else { return nil }
-            let input = property(object, kAudioProcessPropertyIsRunningInput, UInt32(0)).map { $0 == 1 }
+            guard !line.isEmpty else {
+                if input != false { complete = false }
+                return nil
+            }
+            guard !excluded(line) else { return nil }
             return .init(object: object, lineage: line, input: input)
         }
-        return MeetingSnapshot(apps: apps, streams: streams)
+        return MeetingSnapshot(apps: apps, streams: streams, hintAttributionComplete: complete)
     }
 
     func alive(_ app: MeetingApp) -> Bool { process(app.pid)?.id == app.identity }
@@ -100,9 +119,180 @@ struct MeetingDevices: Equatable {
 
 extension MeetingDevices {
     init(excluding aggregate: AudioObjectID?) {
-        input = property(hal, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0))
-        output = property(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))
-        available = objects(kAudioHardwarePropertyDevices)?.filter { $0 != aggregate }.sorted()
+        let input = property(hal, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0))
+        let output = property(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))
+        self.input = input == aggregate ? nil : input
+        self.output = output == aggregate ? nil : output
+        available = objects(kAudioHardwarePropertyDevices)?.filter { $0 != 0 && $0 != aggregate }.sorted()
+    }
+}
+
+struct MeetingInputPin: Equatable {
+    let uid: String
+    let transport: UInt32
+    var bluetooth: Bool {
+        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    var physical: Bool {
+        bluetooth || [kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypePCI,
+                      kAudioDeviceTransportTypeFireWire, kAudioDeviceTransportTypeThunderbolt,
+                      kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort].contains(transport)
+    }
+
+    func mayOpen(approval: Self?) -> Bool { physical && (!bluetooth || approval == self) }
+}
+
+struct MeetingInput: Equatable {
+    let object: AudioObjectID
+    let uid: String
+    let label: String
+    let transport: UInt32
+    var pin: MeetingInputPin { MeetingInputPin(uid: uid, transport: transport) }
+
+    func isLive() -> Bool {
+        object != 0 && property(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1 &&
+            property(object, kAudioDevicePropertyTransportType, UInt32(0)) == transport &&
+            stringProperty(object, kAudioDevicePropertyDeviceUID) == uid
+    }
+
+    static func label(_ raw: String, suffix: String = "") -> String {
+        let cleaned = raw.unicodeScalars.prefix(512).map { scalar in
+            (scalar == "\u{200c}" || scalar == "\u{200d}" ||
+                ![.control, .format, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory))
+                ? String(scalar) : " "
+        }.joined().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return String(String.UnicodeScalarView(cleaned.unicodeScalars.prefix(80 - suffix.unicodeScalars.count))) + suffix
+    }
+}
+
+struct MeetingInputInventory {
+    struct Direction {
+        let input: Bool?
+        let output: Bool?
+    }
+
+    let topology: MeetingDevices
+    let inputs: [MeetingInput]
+    let unresolvedUIDs: Set<String?> // nil means an unreadable device whose UID is unknown.
+    let outputTransport: UInt32?
+    let directions: [AudioObjectID: Direction]
+
+    var defaultInput: MeetingInput? { inputs.first { $0.object == topology.input } }
+
+    func resolve(_ pin: MeetingInputPin?) -> MeetingInput? { inputs.first { $0.pin == pin } }
+
+    func mayHaveUnreadableInput(uid: String) -> Bool { unresolvedUIDs.contains(nil) || unresolvedUIDs.contains(uid) }
+
+    func confirmsLoss(of pin: MeetingInputPin?) -> Bool {
+        guard let pin, resolve(pin) == nil else { return false }
+        return !mayHaveUnreadableInput(uid: pin.uid) || inputs.contains { $0.uid == pin.uid }
+    }
+
+    func suggested(_ app: MeetingApp?, snapshot: MeetingSnapshot, excluding aggregate: AudioObjectID?) -> MeetingInput? {
+        guard let app, let processObjects = snapshot.hintObjects(for: app) else { return nil }
+        return hint(processObjects: processObjects, excluding: aggregate) { object in
+            var addr = address(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput)
+            let scoped = AudioObjectHasProperty(object, &addr)
+            return objects(kAudioProcessPropertyDevices, object: object,
+                           scope: scoped ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeGlobal)
+                .map { ($0, scoped) }
+        }
+    }
+
+    func hint(processObjects: [AudioObjectID], excluding aggregate: AudioObjectID?,
+              read: (AudioObjectID) -> ([AudioObjectID], Bool)?) -> MeetingInput? {
+        var candidate: AudioObjectID?
+        for object in processObjects {
+            guard let (devices, scoped) = read(object) else { return nil }
+            var found = false
+            for device in devices where device != aggregate {
+                guard let direction = directions[device] else { return nil }
+                if !scoped, direction.input == false, direction.output == true { continue }
+                guard direction.input == true, direction.output == false,
+                      candidate == nil || candidate == device else { return nil }
+                candidate = device
+                found = true
+            }
+            if !found { return nil }
+        }
+        return inputs.first { $0.object == candidate }
+    }
+}
+
+// Metadata is read only on the observation/commit paths. Cache names independently of topology.
+struct MeetingInputReader {
+    private var labels = [AudioObjectID: (uid: String, label: String)]()
+    private var refreshAt: TimeInterval = 0
+
+    mutating func read(excluding aggregate: AudioObjectID?) -> MeetingInputInventory? {
+        let topology = MeetingDevices(excluding: aggregate)
+        guard let available = topology.available else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now >= refreshAt { labels.removeAll(keepingCapacity: true); refreshAt = now + 2 }
+        let outputTransport = topology.output.flatMap { property($0, kAudioDevicePropertyTransportType, UInt32(0)) }
+        var unresolvedUIDs = Set<String?>()
+        var directions = [AudioObjectID: MeetingInputInventory.Direction]()
+        var counts = [String: Int]()
+        var names = [AudioObjectID: (uid: String, label: String)]()
+        var inputs = [MeetingInput]()
+        for object in Set(available).sorted() {
+            let alive = property(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))
+            guard alive != 0 else { continue }
+            let uid: String? = stringProperty(object, kAudioDevicePropertyDeviceUID).flatMap { value in
+                value.utf8.count <= 1024 && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    value.rangeOfCharacter(from: .controlCharacters) == nil ? value : nil
+            }
+            guard alive == 1 else { unresolvedUIDs.insert(uid); continue }
+            let input = hasChannels(object, scope: kAudioObjectPropertyScopeInput)
+            let output = hasChannels(object, scope: kAudioObjectPropertyScopeOutput)
+            directions[object] = .init(input: input, output: output)
+            guard let uid else {
+                if input != false { unresolvedUIDs.insert(nil) }
+                continue
+            }
+            counts[uid, default: 0] += 1
+            guard input != false else { continue }
+            guard let input, let transport = property(object, kAudioDevicePropertyTransportType, UInt32(0)) else {
+                unresolvedUIDs.insert(uid); continue
+            }
+            guard input, MeetingInputPin(uid: uid, transport: transport).physical else { continue }
+            let label = labels[object].flatMap { $0.uid == uid ? $0.label : nil }
+                ?? MeetingInput.label(stringProperty(object, kAudioObjectPropertyName) ?? "")
+            names[object] = (uid, label)
+            inputs.append(MeetingInput(object: object, uid: uid, label: label, transport: transport))
+        }
+        labels = names
+        return MeetingInputInventory(topology: topology, inputs: meetingUniqueInputs(inputs, counts: counts),
+                                     unresolvedUIDs: unresolvedUIDs, outputTransport: outputTransport, directions: directions)
+    }
+
+    private func hasChannels(_ object: AudioObjectID, scope: AudioObjectPropertyScope) -> Bool? {
+        guard let streams = objects(kAudioDevicePropertyStreams, object: object, scope: scope) else { return nil }
+        for stream in streams {
+            guard let format = property(stream, kAudioStreamPropertyVirtualFormat, AudioStreamBasicDescription()) else { return nil }
+            if format.mChannelsPerFrame > 0 { return true }
+        }
+        return false
+    }
+}
+
+func meetingUniqueInputs(_ inputs: [MeetingInput], counts: [String: Int]) -> [MeetingInput] {
+    meetingNamedInputs(inputs.filter { counts[$0.uid] == 1 })
+}
+
+private func meetingNamedInputs(_ inputs: [MeetingInput]) -> [MeetingInput] {
+    let counts = Dictionary(grouping: inputs, by: \.label).mapValues(\.count)
+    var ordinals = [String: Int]()
+    return inputs.sorted { $0.uid < $1.uid }.map { input in
+        ordinals[input.label, default: 0] += 1
+        let ordinal = ordinals[input.label, default: 1]
+        let label = input.label.isEmpty ? "Microphone \(ordinal)" : MeetingInput.label(input.label,
+            suffix: (counts[input.label] ?? 0) > 1 ? " (\(ordinal))" : "")
+        return MeetingInput(object: input.object, uid: input.uid, label: label, transport: input.transport)
+    }.sorted {
+        let order = $0.label.localizedStandardCompare($1.label)
+        return order == .orderedSame ? $0.uid < $1.uid : order == .orderedAscending
     }
 }
 
@@ -118,14 +308,24 @@ final class MeetingAudioInbox: @unchecked Sendable {
     private let format: AVAudioFormat
     private var queued = [(AVAudioPCMBuffer, Int64)]()
     private var frames = 0
-    private var accepting = true
+    private enum State { case waiting, accepting, sealed }
+    private var state: State
 
-    init(_ format: AVAudioFormat) { self.format = format }
+    init(_ format: AVAudioFormat, accepting: Bool = true) {
+        self.format = format
+        state = accepting ? .accepting : .waiting
+    }
+
+    func activate() {
+        lock.lock()
+        if state == .waiting { state = .accepting }
+        lock.unlock()
+    }
 
     func push(_ audio: UnsafePointer<AudioBufferList>, hostTime: UInt64) {
         guard lock.try() else { return }
         defer { lock.unlock() }
-        guard accepting else { return }
+        guard state == .accepting else { return }
         let source = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: audio))
         let stride = Int(format.streamDescription.pointee.mBytesPerFrame)
         guard let first = source.first, stride > 0 else { return }
@@ -157,7 +357,7 @@ final class MeetingAudioInbox: @unchecked Sendable {
 
     func seal(discard: Bool) {
         lock.lock()
-        accepting = false
+        state = .sealed
         if discard { queued = []; frames = 0 }
         lock.unlock()
     }
@@ -168,17 +368,24 @@ final class MeetingSource {
     private let converter: AVAudioConverter
     private let output: AVAudioPCMBuffer
     private var gate = MeetingStretcher()
-    private(set) var hasSignal = false
+    private var meter: MeetingMeter?
+    var hasSignal: Bool { meter?.hasSignal == true }
+
+    func beginMeter(now: TimeInterval) { meter = MeetingMeter(now: now) }
+    func takeMeter(now: TimeInterval) -> MeetingLane {
+        let energy = gate.takeEnergy()
+        return meter?.take(energy: energy, now: now) ?? MeetingLane()
+    }
     var hasPendingSpeech: Bool { gate.hasPendingSpeech }
 
-    init(_ format: AVAudioFormat) throws {
+    init(_ format: AVAudioFormat, accepting: Bool = true) throws {
         guard format.sampleRate >= 8_000, format.sampleRate <= 384_000, (1...32).contains(format.channelCount),
               let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(MeetingStretcher.rate),
                                       channels: 1, interleaved: true),
               let converter = AVAudioConverter(from: format, to: pcm),
               let output = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(ceil(
                   Double(MeetingAudioInbox.maxCallbackFrames * MeetingStretcher.rate) / format.sampleRate))) else { throw MeetingAudioError.unavailable }
-        inbox = MeetingAudioInbox(format)
+        inbox = MeetingAudioInbox(format, accepting: accepting)
         self.converter = converter
         converter.downmix = true
         self.output = output
@@ -204,7 +411,6 @@ final class MeetingSource {
             guard status != .error else { throw MeetingAudioError.failed }
             if let data = output.int16ChannelData?[0], output.frameLength > 0 {
                 let samples = Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
-                if !hasSignal { hasSignal = samples.contains { $0 != 0 } }
                 gate.append(samples, atMs: stamp).forEach(emit)
                 if let time = stamp { stamp = time + Int64(samples.count * 1000 / MeetingStretcher.rate) }
             }
@@ -222,7 +428,7 @@ final class MeetingSource {
 
 final class MeetingAudio {
     let id = UUID()
-    private lazy var engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
     private var installedMic = false
     private var runningRemote = false
     private var tap = AudioObjectID(kAudioObjectUnknown)
@@ -231,6 +437,8 @@ final class MeetingAudio {
     private var observer: NSObjectProtocol?
     private var mic: MeetingSource?
     private var remote: MeetingSource?
+    private var unit: AudioUnit?
+    private(set) var boundInput: MeetingInput?
     var remoteHasSignal: Bool { remote?.hasSignal ?? false }
 
     init(mic: MeetingSource? = nil, remote: MeetingSource? = nil) {
@@ -238,11 +446,11 @@ final class MeetingAudio {
         self.remote = remote
     }
 
-    func start(scope: [AudioObjectID], changed: @escaping @Sendable () -> Void) throws {
-        guard !scope.isEmpty else { throw MeetingAudioError.unavailable }
-        let input = engine.inputNode
-        let micSource = try MeetingSource(input.outputFormat(forBus: 0))
-        mic = micSource
+    func start(scope: [AudioObjectID], input selected: MeetingInput, approval: MeetingInputPin? = nil,
+               changed: @escaping @Sendable () -> Void) throws {
+        guard !scope.isEmpty, selected.pin.mayOpen(approval: approval), selected.isLive() else { throw MeetingAudioError.unavailable }
+        var started = false
+        defer { if !started { _ = close() } }
         let description = CATapDescription(stereoMixdownOfProcesses: scope)
         description.name = "MindRoom Meeting Audio"
         description.isPrivate = true
@@ -254,7 +462,7 @@ final class MeetingAudio {
         try check(AudioHardwareCreateProcessTap(description, &tap))
         guard let asbd = property(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()),
               let format = AVAudioFormat(streamDescription: [asbd]) else { throw MeetingAudioError.unavailable }
-        let remoteSource = try MeetingSource(format)
+        let remoteSource = try MeetingSource(format, accepting: false)
         remote = remoteSource
         let spec: [String: Any] = [
             kAudioAggregateDeviceNameKey: "MindRoom Meeting Audio",
@@ -266,19 +474,56 @@ final class MeetingAudio {
                                                kAudioSubTapDriftCompensationKey: true]],
         ]
         try check(AudioHardwareCreateAggregateDevice(spec as CFDictionary, &aggregate))
+        // Bind before asking the input node for a format or installing its tap. Never start the implicit default.
+        guard selected.isLive() else { throw MeetingAudioError.unavailable }
+        let engine = AVAudioEngine()
+        self.engine = engine
+        let input = engine.inputNode
+        guard let unit = input.audioUnit else { throw MeetingAudioError.unavailable }
+        var device = selected.object
+        guard AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                   &device, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
+            throw MeetingAudioError.unavailable
+        }
+        self.unit = unit
+        boundInput = selected
+        guard trustedBinding else { throw MeetingAudioError.unavailable }
+        let micSource = try MeetingSource(input.outputFormat(forBus: 0), accepting: false)
+        mic = micSource
         try check(AudioDeviceCreateIOProcIDWithBlock(&io, aggregate, nil) { [inbox = remoteSource.inbox] _, data, stamp, _, _ in
             inbox.push(data, hostTime: stamp.pointee.mHostTime)
         })
         guard let io else { throw MeetingAudioError.unavailable }
+        guard trustedBinding else { throw MeetingAudioError.unavailable }
         try check(AudioDeviceStart(aggregate, io))
         runningRemote = true
+        guard trustedBinding else { throw MeetingAudioError.unavailable }
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [inbox = micSource.inbox] buffer, time in
             inbox.push(buffer.audioBufferList, hostTime: time.isHostTimeValid ? time.hostTime : 0)
         }
         installedMic = true
         try engine.start()
+        guard trustedBinding else { throw MeetingAudioError.unavailable }
+        let now = ProcessInfo.processInfo.systemUptime
+        micSource.beginMeter(now: now)
+        remoteSource.beginMeter(now: now)
+        micSource.inbox.activate()
+        remoteSource.inbox.activate()
+        started = true
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
                                                           queue: nil) { _ in changed() }
+    }
+
+    var trustedBinding: Bool {
+        guard let unit, let boundInput else { return false }
+        var actual = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        return AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                    &actual, &size) == noErr && size == MemoryLayout<AudioDeviceID>.size &&
+            actual == boundInput.object && boundInput.isLive()
+    }
+
+    func takeMeters(now: TimeInterval) -> (mic: MeetingLane, remote: MeetingLane) {
+        (mic?.takeMeter(now: now) ?? MeetingLane(), remote?.takeMeter(now: now) ?? MeetingLane())
     }
 
     private func check(_ status: OSStatus) throws {
@@ -299,7 +544,8 @@ final class MeetingAudio {
         // A discarding close reports only already-qualified speech. It never drains PCM or emits a stretch.
         let discardedSpeech = final == nil && (mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true)
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
-        if installedMic { engine.stop(); engine.inputNode.removeTap(onBus: 0); installedMic = false }
+        if installedMic, let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0); installedMic = false }
+        engine = nil
         if let io {
             if runningRemote { AudioDeviceStop(aggregate, io); runningRemote = false }
             AudioDeviceDestroyIOProcID(aggregate, io)
@@ -313,6 +559,8 @@ final class MeetingAudio {
         }
         mic = nil
         remote = nil
+        unit = nil
+        boundInput = nil
         return discardedSpeech
     }
 

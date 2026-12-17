@@ -70,6 +70,26 @@ export type MeetingCaptureEvent =
     }
   | { type: 'open-destination'; roomId: string; threadId?: string };
 
+export type MeetingInputDevices = {
+  sessionId: string;
+  revision: number;
+  running: boolean;
+  selectedId: string | null;
+  defaultId: string | null;
+  suggestedId: string | null;
+  devices: readonly { id: string; label: string; bluetooth: boolean }[];
+};
+
+export type MeetingCaptureTelemetry = {
+  sessionId: string;
+  revision: number;
+  micLevel: number;
+  remoteLevel: number;
+  micSilent: boolean;
+  remoteSilent: boolean;
+  checkSystemAudio: boolean;
+};
+
 export type MeetingCaptureHost = {
   getStatus: () => Promise<MeetingCaptureStatus>;
   setWatcherConfig: (config: MeetingWatcherConfig) => Promise<MeetingCaptureStatus>;
@@ -82,5 +102,14 @@ export type MeetingCaptureHost = {
     sessionId: string,
     summary: { destinationLabel: string; roomId: string; eventId?: string }
   ) => Promise<void>;
+  subscribeInputDevices?: (
+    sessionId: string,
+    listener: (v: MeetingInputDevices) => void
+  ) => () => void;
+  subscribeTelemetry?: (
+    sessionId: string,
+    listener: (v: MeetingCaptureTelemetry) => void
+  ) => () => void;
+  setInputDevice?: (sessionId: string, revision: number, deviceId: string) => Promise<boolean>;
   subscribe: (listener: (event: MeetingCaptureEvent) => void) => () => void;
 };
