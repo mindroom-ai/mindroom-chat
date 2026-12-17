@@ -20,6 +20,7 @@ import { isEventOrderedAfter, isEventOrderedAfterKey, isSameSenderEditEvent } fr
 import { hasPendingQuietDecryption, isTrustedQuietProgress } from '../protocol/silentScheduleRun';
 import { canReadAgentWireMetadata, getEventTrustRoomId } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
+import { matchesEnum } from '../../lib/matchesEnum';
 
 // The SDK puts an edit on its message, and among the message's relations, only once it decrypted
 // the edit, and never one it cannot decrypt. So a device without the key of an edit never learned
@@ -312,7 +313,7 @@ export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean => {
       !isReadable(edit) ||
       edit.isRedacted() ||
       !isSameSenderEditEvent(event, edit) ||
-      edit.getType() !== EventType.RoomMessage ||
+      !matchesEnum(edit.getType(), EventType.RoomMessage) ||
       (edit.getRoomId() && edit.getRoomId() !== room?.roomId) ||
       replacementTarget(edit) !== event.getId()
     )
@@ -335,7 +336,7 @@ export const getQuietPromotionEdit = (event: MatrixEvent, room: Room): MatrixEve
   const edit = getFinishingEdit(event);
   if (
     !edit ||
-    edit.getType() !== EventType.RoomMessage ||
+    !matchesEnum(edit.getType(), EventType.RoomMessage) ||
     replacementTarget(edit) !== event.getId() ||
     (edit.getRoomId() && edit.getRoomId() !== room.roomId)
   )

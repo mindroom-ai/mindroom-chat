@@ -1,5 +1,6 @@
 import { EventType, MsgType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { STREAM_STATUS_KEY, SUPPRESS_PUSH_KEY } from './aiRun';
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import { QUIET_PROGRESS_KEY } from './metadata';
@@ -179,7 +180,7 @@ export const isTrustedQuietProgress = (
   content = event.getContent()
 ): boolean =>
   hasQuietProgress(content) &&
-  event.getType() === EventType.RoomMessage &&
+  matchesEnum(event.getType(), EventType.RoomMessage) &&
   event.getStateKey() === undefined &&
   !event.isRedacted() &&
   isQuietSender(event.getSender(), event.getRoomId(), room);
