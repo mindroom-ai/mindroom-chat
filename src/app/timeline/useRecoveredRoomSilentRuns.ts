@@ -105,6 +105,12 @@ export function useRecoveredRoomSilentRuns(
       const redaction = event.isRedaction();
       const id: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
       if (!isEventId(id)) return;
+      if (redaction && liveLinkedRoomEvent(room, id)?.isRedacted()) {
+        // Sync retires the linked parent in place; the projection's event array may not change.
+        forget(id);
+        publish();
+        return;
+      }
       const previous = byId.get(id);
       const edit = redaction ? previous?.edit : event;
       if (!edit) return;

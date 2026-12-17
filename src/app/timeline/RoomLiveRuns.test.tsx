@@ -36,7 +36,7 @@ const ROOM = '!room:example.org';
 const VIEWER = '@reader:example.org';
 const AGENT = '@mindroom_fixture:example.org';
 const RUN = SILENT_SCHEDULE_RUN_EVENT_TYPE;
-const fixture = () => {
+const fixture = ({ lease = true } = {}) => {
   trustAgentsOfViewer(VIEWER);
   const mx = createClient({
     baseUrl: 'https://example.org',
@@ -77,7 +77,7 @@ const fixture = () => {
     });
     room.currentState.setStateEvents([new MatrixEvent({ ...state.event, state_key: AGENT })]);
   };
-  working();
+  if (lease) working();
   const renderCards = (timeline: EventTimeline = room.getLiveTimeline()) => {
     const events = getRenderableEvents([timeline], room, undefined, new Set(), false, false, false);
     return render(
@@ -92,6 +92,49 @@ const fixture = () => {
 };
 
 afterEach(cleanup);
+
+it.each([true, false])(
+  'retires a live-linked room run on a content-only redaction by its sender (room open: %s)',
+  async (open) => {
+    const { mx, room, event, parent, renderCards } = fixture({ lease: false });
+    const visitor = '@visitor:elsewhere.org';
+    const state = (type: string, id: string, stateKey: string, content: object) =>
+      new MatrixEvent({ ...event(type, id, content).event, state_key: stateKey });
+    room.currentState.setStateEvents([
+      state('m.room.create', '$create', '', { room_version: '11' }),
+      state('m.room.member', '$agent-joined', AGENT, { membership: 'join' }),
+      state('m.room.member', '$visitor-joined', visitor, { membership: 'join' }),
+      state('m.room.power_levels', '$levels', '', {
+      events: { [MINDROOM_ACTIVE_RUNS_EVENT]: 50 },
+    }),
+    ]);
+    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+    vi.spyOn(mx, 'getSyncStateData').mockReturnValue({ fromCache: false });
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    await room.addLiveEvents([parent], { addToState: false });
+    const view = renderCards();
+    const button = await screen.findByRole('button', { name: /working/i });
+
+    const redact = (id: string, sender: string) =>
+      act(async () => {
+        const redaction = new MatrixEvent({
+          ...event('m.room.redaction', id, { redacts: '$parent' }).event,
+          sender,
+        });
+        await room.addLiveEvents([redaction], { addToState: false });
+        mx.emit(ClientEvent.Event, redaction);
+      });
+    await redact('$denied-redaction', visitor);
+    expect(parent.isRedacted()).toBe(false);
+    expect(screen.getByRole('button', { name: /working/i })).toBe(button);
+
+    if (!open) view.unmount();
+    await redact('$retirement', AGENT);
+    expect(parent.isRedacted()).toBe(true);
+    if (!open) renderCards();
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  }
+);
 
 it.each([false, true])(
   'recovers the Compact Working card without placing its parent in history (disconnected: %s)',
