@@ -381,14 +381,14 @@ export const startDetachedDictationSend = (
     }
   };
 
-  const restoreDocOnAccountSwitch = () => {
-    if (discarded || accountRestored || sendSessionOwnsDraft || !hasDocContent(input.docSnapshot)) {
+  const restoreDocOnAccountSwitch = (fragment = input.docSnapshot) => {
+    if (discarded || accountRestored || sendSessionOwnsDraft || !hasDocContent(fragment)) {
       return;
     }
     accountRestored = true;
     if (input.ownUserId && listSessions().some((entry) => entry.userId === input.ownUserId)) {
       if (destinationAtom) store.set(destinationAtom, roomId);
-      restoreTextToDraft(store, input.draftKey, input.docSnapshot);
+      restoreTextToDraft(store, input.draftKey, fragment);
     }
   };
 
@@ -1004,7 +1004,8 @@ export const startDetachedDictationSend = (
                 // On exit the empty fallback still distinguishes an unsent caption from a sent one.
                 if (stop !== 'dispose' || unsent === undefined) return;
                 sendSessionOwnsDraft = false;
-                restoreDocOnAccountSwitch();
+                // Once the WAV is delivered, the caption is the only copy of those missing words.
+                restoreDocOnAccountSwitch(voiceCommitted ? mergedFallback : input.docSnapshot);
               }
             : undefined,
           onUploadSent: isDeferredSend

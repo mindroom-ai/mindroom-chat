@@ -1362,7 +1362,7 @@ describe('dictationSendHandoff', () => {
     ['voice', true, 'voice'],
     ['voice', true, 'caption'],
   ] as const)(
-    'only restores the unsent typed draft after a dictation %s send exits (paste accepted: %s, last delivery: %s)',
+    'only restores unsent draft content after a dictation %s send exits (paste accepted: %s, last delivery: %s)',
     async (mode, accepted, lastDelivery) => {
       const store = createStore();
       const room = makeRoom(`!paste-${mode}-${lastDelivery}:example.org`);
@@ -1431,9 +1431,9 @@ describe('dictationSendHandoff', () => {
       expect(store.get(draft)).toEqual([]);
       await act(async () => put.resolve());
       const restored = store.get(draft);
-      expect(restored.map(Node.string).join('')).toBe(
-        lastDelivery === 'caption' ? '' : 'Typed note '
-      );
+      const typed = lastDelivery === 'caption' ? '' : 'Typed note ';
+      const missingAudio = lastDelivery === 'voice' ? transcript : '';
+      expect(restored.map(Node.string).join('')).toBe(typed + missingAudio);
       expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
         new Set(accepted ? [] : [paste.fileName])
       );
