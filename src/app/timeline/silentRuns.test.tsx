@@ -438,18 +438,33 @@ describe('live silent replies', () => {
     }));
     vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
     render(<ThreadLiveHistory room={room} />);
-    const pill = await screen.findByRole<HTMLButtonElement>('button', { name: /^working.*\d+s/i });
+    const button = await screen.findByRole<HTMLButtonElement>('button', {
+      name: /^working.*\d+s/i,
+    });
     expect(
-      within(pill.closest<HTMLElement>('[data-silent-live-run]')!).getAllByRole('button')
-    ).toEqual([pill]);
-    expect(pill.getAttribute('aria-expanded')).toBe('false');
-    expect(pill.hasAttribute('data-message-disclosure-toggle')).toBe(true);
+      within(button.closest<HTMLElement>('[data-silent-live-run]')!).getAllByRole('button')
+    ).toEqual([button]);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(button.hasAttribute('data-message-disclosure-toggle')).toBe(true);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      fireEvent(document, new Event('visibilitychange'));
+      const paused = button.querySelectorAll('[data-animation-paused="true"]');
+      expect(Array.from(paused, (node) => node.textContent)).toEqual([
+        expect.stringMatching(/^(Working)+$/),
+      ]);
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event('visibilitychange'));
+      expect(button.querySelector('[data-animation-paused]')).toBeNull();
+    } finally {
+      hidden.mockRestore();
+    }
     expect(screen.queryByText('Sample checkpoint')).toBeNull();
-    pill.focus();
-    expect(document.activeElement).toBe(pill);
+    button.focus();
+    expect(document.activeElement).toBe(button);
     // jsdom does not synthesize the button's zero-detail click on Enter.
-    if (fireEvent.keyDown(pill, { key: 'Enter' })) fireEvent.click(pill, { detail: 0 });
-    fireEvent.keyUp(pill, { key: 'Enter' });
+    if (fireEvent.keyDown(button, { key: 'Enter' })) fireEvent.click(button, { detail: 0 });
+    fireEvent.keyUp(button, { key: 'Enter' });
     expect(await screen.findByText('Sample checkpoint')).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith(ROOM, '$live', 'm.replace', null, expect.anything());
     latest = checkpoint('$reconnected', 20, 'Recovered progress', {
@@ -462,9 +477,9 @@ describe('live silent replies', () => {
       mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
     });
     expect(await screen.findByText('Recovered progress')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^working.*1 tool/i })).toBe(pill);
-    expect(pill.getAttribute('aria-expanded')).toBe('true');
-    expect(document.activeElement).toBe(pill);
+    expect(screen.getByRole('button', { name: /^working · .+· \d+s · 1 tool$/i })).toBe(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(button);
     act(() => {
       working(room, parent, false);
       for (const offset of [30, 40]) {
@@ -474,7 +489,8 @@ describe('live silent replies', () => {
         );
       }
     });
-    expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
+    const settled = await screen.findByRole('button', { name: '2 silent runs' });
+    expect(settled.textContent).toBe('2 silent runs');
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   });
 

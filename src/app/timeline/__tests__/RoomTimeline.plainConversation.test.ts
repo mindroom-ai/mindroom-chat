@@ -18,6 +18,7 @@ import {
   makeRoom,
   reactionOrEditEventMock,
   roomThreadOverviewType,
+  roomTimelineVirtualizerState,
   stateEventsByTypeMock,
   threadLastActivityTsMapMock,
   wrapWithSyncEngine,
@@ -220,7 +221,9 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           ts,
           sender,
           content:
-            id === '$activity' ? { ...content, msgtype: 'm.text', body: 'Archive opened' } : content,
+            id === '$activity'
+              ? { ...content, msgtype: 'm.text', body: 'Archive opened' }
+              : content,
         });
       };
       const target = row('$activity', 2);
@@ -468,8 +471,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       const rendered = await renderThreadedView(false, undefined, { room, viewMode });
       const classic = viewMode === 'classic';
       try {
-        const row = (id: string) =>
-          rendered.root.findAllByProps({ 'data-message-id': id }).at(-1)!;
+        const row = (id: string) => rendered.root.findAllByProps({ 'data-message-id': id }).at(-1)!;
         const targets = (scope: typeof rendered.root) =>
           scope.findAll((node) => typeof node.props['data-pin-target'] === 'string');
         const pinIds = (nodes: ReturnType<typeof targets>) =>
@@ -477,14 +479,18 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         const imported = targets(rendered.root).filter((node) => node.props['data-pin-time'] === 3);
         const replyTargets = classic ? ['$lavender-reply', '$sage'] : ['$sage'];
         expect(pinIds(imported)).toEqual(replyTargets);
-        expect(pinIds(targets(row('$native')))).toEqual(classic ? ['$lavender', '$sage'] : ['$sage']);
+        expect(pinIds(targets(row('$native')))).toEqual(
+          classic ? ['$lavender', '$sage'] : ['$sage']
+        );
         const neutral = row('$neutral');
         const disclosure = neutral.find(
           (node) => node.type === 'button' && node.props['aria-expanded'] === false
         );
         act(() => (disclosure.props.onClick as () => void)());
         expect(pinIds(targets(neutral))).toEqual(replyTargets);
-        expect(targets(neutral).every((node) => node.props['data-pin-time'] === undefined)).toBe(true);
+        expect(targets(neutral).every((node) => node.props['data-pin-time'] === undefined)).toBe(
+          true
+        );
       } finally {
         act(() => rendered.unmount());
       }
@@ -685,6 +691,11 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     });
     const rendered = await renderThreadedView(false, undefined, { room });
     try {
+      const sizing = roomTimelineVirtualizerState.lastOptions!;
+      const keys = Array.from({ length: sizing.count }, (_, i) => sizing.getItemKey?.(i));
+      const batchIndex = keys.indexOf('$pin-0');
+      expect(batchIndex).toBeGreaterThanOrEqual(0);
+      expect(sizing.estimateSize?.(batchIndex)).toBe(34.5);
       const row = (index: number) =>
         rendered.root.findAllByProps({ 'data-message-id': `$pin-${index}` }).at(-1)!;
       for (const [index, target] of ['$a', '$b'].entries()) {

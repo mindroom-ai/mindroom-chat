@@ -575,7 +575,7 @@ export function RoomRowsTimeline({
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
   const roomProjection = membershipFolds.rows;
-  const { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, extraHeight } =
+  const { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, isPinBatch, extraHeight } =
     usePinHistoryRows({
       room,
       viewerId,
@@ -710,6 +710,7 @@ export function RoomRowsTimeline({
       threadRecordMapRef,
       membershipFoldsRef,
       hiddenIds: groupedTailIds,
+      isPinBatch,
       isHiddenForDate: (event) =>
         isHiddenBeforeFolding(event) ||
         !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
@@ -750,6 +751,7 @@ export function RoomRowsTimeline({
     feature.showUrlPreview,
     hasRoomLeadingTile,
     isHiddenBeforeFolding,
+    isPinBatch,
     membershipFolds.view,
     membershipFoldsRef,
     mx,

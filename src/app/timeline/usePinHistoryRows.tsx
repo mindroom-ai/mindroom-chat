@@ -18,7 +18,7 @@ import {
   readImportHistory,
 } from '../matrix/protocol/importHistory';
 import { PinHistoryCard, PinHistoryTime } from '../messages/pins/PinHistoryCard';
-import { DashedTimelineDisclosure } from './MembershipBreak';
+import { TimelineDisclosure } from './TimelineDisclosure';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 
 type History = ReturnType<typeof useImportHistory>;
@@ -103,8 +103,7 @@ function PinBatch({ at, children }: { at: number; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <DashedTimelineDisclosure
-        variant="pins"
+      <TimelineDisclosure
         label={
           <>
             {t('mindroomUi.messages.pinHistory.pinListUpdated')}
@@ -205,11 +204,29 @@ export function usePinHistoryRows({
         )),
     [byRow, ignored, isPinThreadHidden, linkedTimelines, room]
   );
+  const pinBatchType = useCallback(
+    (event: MatrixEvent, targets: string[]) => {
+      if (event.getRoomId() === room.roomId && history?.pin_batches.has(event.getId() ?? ''))
+        return 'imported';
+      // Visibility cannot change how the original update is attributed.
+      return isNeutralPinBatch(room.roomId, homeServer, event, history, targets)
+        ? 'expandable'
+        : undefined;
+    },
+    [history, homeServer, room.roomId]
+  );
+  const isPinBatch = useCallback(
+    (event: MatrixEvent) =>
+      chronological && isPinnedState(event) && !!pinBatchType(event, pinUpdateTargets(event)),
+    [chronological, pinBatchType]
+  );
   const renderEvent = useCallback(
     (row: TimelineMessageRow, data: TimelineMessageData) => {
       const { event, eventId } = row;
       if (!chronological || !isPinnedState(event)) return renderMessage(row, data);
-      if (event.getRoomId() === room.roomId && history?.pin_batches.has(eventId)) {
+      const targets = pinUpdateTargets(event);
+      const batch = pinBatchType(event, targets);
+      if (batch === 'imported') {
         // The batch is inspectable in Show hidden events, without duplicating its notices.
         return (
           <div data-message-id={eventId} data-message-item={row.index}>
@@ -217,9 +234,7 @@ export function usePinHistoryRows({
           </div>
         );
       }
-      const targets = pinUpdateTargets(event);
-      // Visibility cannot change how the original update is attributed.
-      const neutral = isNeutralPinBatch(room.roomId, homeServer, event, history, targets);
+      const neutral = batch === 'expandable';
       const cards = targets
         .filter((target) => !isPinThreadHidden(target))
         .map((target) => (
@@ -241,23 +256,23 @@ export function usePinHistoryRows({
         </div>
       );
     },
-    [chronological, history, homeServer, ignored, isPinThreadHidden, linkedTimelines, renderMessage, room]
+    [chronological, ignored, isPinThreadHidden, linkedTimelines, pinBatchType, renderMessage, room]
   );
   const extraHeight = useCallback(
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';
-      const targets =
-        isPinnedState(event) && !history?.pin_batches.has(id) ? pinUpdateTargets(event) : [];
-      const rendered = isNeutralPinBatch(room.roomId, homeServer, event, history, targets)
-        ? 0
-        : targets.filter((target) => !isPinThreadHidden(target)).length;
+      const targets = isPinnedState(event) ? pinUpdateTargets(event) : [];
+      const rendered =
+        targets.length && !pinBatchType(event, targets)
+          ? targets.filter((target) => !isPinThreadHidden(target)).length
+          : 0;
       return PIN_HEIGHT * ((byRow?.get(id)?.length ?? 0) + rendered);
     },
-    [byRow, history, homeServer, isPinThreadHidden, room.roomId]
+    [byRow, isPinThreadHidden, pinBatchType]
   );
   const hasContentAfterRoomRow = useMemo(
     () => byRow && ((event: MatrixEvent) => byRow.has(event.getId())),
     [byRow]
   );
-  return { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, extraHeight };
+  return { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, isPinBatch, extraHeight };
 }

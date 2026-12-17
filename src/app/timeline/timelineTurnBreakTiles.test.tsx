@@ -9,17 +9,6 @@ import { estimateThreadRowHeight } from './timelineRowEstimate';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 
-vi.mock('./TurnBreak.css', () => ({
-  TurnBreak: 'TurnBreak',
-  MembershipBreak: 'MembershipBreak',
-  Line: 'Line',
-  Pill: 'Pill',
-  MembershipPill: 'MembershipPill',
-  PillLabel: 'PillLabel',
-  Chevron: 'Chevron',
-  Dots: 'Dots',
-}));
-
 // A folded turn's rows mount no tile once sized as nothing; its first row draws the break, alone
 // while the turn is folded and above its own row while it is open.
 
@@ -105,7 +94,7 @@ const mounted = (open: boolean, sizes: number[], threadEvents = events) => {
 
 describe('the tiles of a folded turn', () => {
   it('mount only the break on the first hidden row while it is folded', () => {
-    expect(mounted(false, [40, 42, 0, 40])).toEqual([
+    expect(mounted(false, [40, 34, 0, 40])).toEqual([
       [ROOT, [ROOT]],
       ['$a1', ['break']],
       ['$a3', ['$a3']],
@@ -113,7 +102,7 @@ describe('the tiles of a folded turn', () => {
   });
 
   it("toggle the break's turn on a click", () => {
-    mounted(false, [40, 42, 0, 40]);
+    mounted(false, [40, 34, 0, 40]);
     const button = renderer!.root.findByType('button');
     act(() => {
       button.props.onClick();
@@ -127,7 +116,7 @@ describe('the tiles of a folded turn', () => {
 
   it('put the date divider above the answer of a folded turn that crosses midnight', () => {
     const late = [event(ROOT, 0), event('$a1', 1), event('$a2', 2), event('$a3', 24 * 60)];
-    expect(mounted(false, [40, 42, 0, 40], late)).toEqual([
+    expect(mounted(false, [40, 34, 0, 40], late)).toEqual([
       [ROOT, [ROOT]],
       ['$a1', ['break']],
       ['$a3', ['day', '$a3']],
@@ -135,7 +124,7 @@ describe('the tiles of a folded turn', () => {
   });
 
   it('mount a hidden row until it is sized as nothing', () => {
-    expect(mounted(false, [40, 42, 40, 40]).map(([id]) => id)).toEqual([ROOT, '$a1', '$a2', '$a3']);
+    expect(mounted(false, [40, 34, 40, 40]).map(([id]) => id)).toEqual([ROOT, '$a1', '$a2', '$a3']);
   });
 
   it('show the break above the first row once open', () => {
@@ -149,9 +138,10 @@ describe('the tiles of a folded turn', () => {
 });
 
 describe('the estimates of a folded turn', () => {
-  const estimates = (open: boolean) => {
+  const estimates = (open: boolean, coarsePointer = false) => {
     const { estimateSize } = threadTimelineRowSizing({
       compactLayout: false,
+      coarsePointer,
       threadEvents: events,
       turnFolds: viewThreadTurnFolds([fold], () => open),
     });
@@ -167,8 +157,9 @@ describe('the estimates of a folded turn', () => {
     const secondFoldedPx = estimateThreadRowHeight(second!, root, options);
     const secondOpenPx = estimateThreadRowHeight(second!, first, options);
     const answerPx = estimateThreadRowHeight(answer!, second, options);
-    expect(estimates(false)).toEqual([rootPx, 42, secondFoldedPx, answerPx]);
-    expect(estimates(true)).toEqual([rootPx, firstPx + 42, secondOpenPx, answerPx]);
+    expect(estimates(false)).toEqual([rootPx, 34, secondFoldedPx, answerPx]);
+    expect(estimates(true)).toEqual([rootPx, firstPx + 34, secondOpenPx, answerPx]);
+    expect(estimates(false, true)[1]).toBe(44);
   });
 });
 

@@ -274,19 +274,19 @@ const check = async (
     for (const id of workingIds) await expect(row(id)).toBeVisible();
     const breaks = page.locator('[data-turn-break]');
     await expect(breaks).toHaveCount(1);
-    const pill = breaks.getByRole('button');
-    await expect(pill).toHaveText('···5 earlier messages···');
-    await expect(pill).toHaveAttribute('aria-expanded', 'false');
+    const disclosure = breaks.getByRole('button');
+    await expect(disclosure).toHaveText('5 earlier messages');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
     for (const id of progressIds) await expect(row(id)).toHaveCount(0);
     await expect(row(rootId)).toContainText(QUESTION);
-    await pill.scrollIntoViewIfNeeded();
+    await disclosure.scrollIntoViewIfNeeded();
     await shot(page, `${name}-folded`);
 
-    // Its pill opens the turn: the five messages show again, under the break.
-    await pill.click();
-    await expect(pill).toHaveText('Hide 5 messages');
-    await expect(pill).toHaveAttribute('aria-expanded', 'true');
-    await expect(pill).toBeFocused();
+    // Its disclosure opens the turn: the five messages show again, under the break.
+    await disclosure.click();
+    await expect(disclosure).toHaveText('Hide 5 messages');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    await expect(disclosure).toBeFocused();
     for (const id of progressIds) await expect(row(id)).toBeVisible();
     const breakBox = await breaks.boundingBox();
     const firstBox = await row(progressIds[0]!).boundingBox();
@@ -296,8 +296,8 @@ const check = async (
     await shot(page, `${name}-open`);
 
     // Hide folds it again, from the keyboard too.
-    await pill.press('Enter');
-    await expect(pill).toHaveText('···5 earlier messages···');
+    await disclosure.press('Enter');
+    await expect(disclosure).toHaveText('5 earlier messages');
     for (const id of progressIds) await expect(row(id)).toHaveCount(0);
     await expect(answer).toContainText(ANSWER);
   } finally {
@@ -332,7 +332,7 @@ const checkAttachments = async (
     await shot(page, `${name}-attachments-after-reply`);
 
     // Only the earlier run's reply and the note fold; the reply and what came after it show.
-    await expect(breaks.getByRole('button')).toHaveText('···2 earlier messages···');
+    await expect(breaks.getByRole('button')).toHaveText('2 earlier messages');
     for (const id of foldedIds) await expect(row(id)).toHaveCount(0);
     await expect(row(summaryId)).toContainText(SUMMARY);
     await expect(row(captionId)).toContainText(CAPTION);
@@ -368,7 +368,7 @@ const checkCards = async (
     // Only the second turn folds, its two notes; its card shows below the break.
     const breaks = page.locator('[data-turn-break]');
     await expect(breaks).toHaveCount(1);
-    await expect(breaks.getByRole('button')).toHaveText('···2 earlier messages···');
+    await expect(breaks.getByRole('button')).toHaveText('2 earlier messages');
     for (const id of foldedIds) await expect(row(id)).toHaveCount(0);
     for (const id of shownIds) await expect(row(id)).toBeVisible();
   } finally {

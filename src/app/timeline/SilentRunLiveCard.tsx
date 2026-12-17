@@ -7,12 +7,13 @@ import { useLiveClock } from '../lib/hooks/useLiveClock';
 import { formatWorkDuration } from '../lib/time';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { getContentToolTraceEvents } from '../matrix/protocol/toolTrace';
+import { ShimmerText } from '../messages/agent-run/ShimmerText';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../messages/html/react-custom-html-parser';
 import { useLiveReplyContent } from '../messages/live/useLiveReplyContent';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
-import { DashedTimelineDisclosure } from './MembershipBreak';
-import * as css from './TurnBreak.css';
+import { TimelineDisclosure } from './TimelineDisclosure';
+import * as css from './SilentRun.css';
 import { useSilentRunCheckpoint } from './useSilentRunCheckpoint';
 
 export function SilentRunLiveCard({ room, run }: { room: Room; run: RunningSilentRun }) {
@@ -42,19 +43,21 @@ export function SilentRunLiveCard({ room, run }: { room: Room; run: RunningSilen
   const displayName = room.getMember(sender)?.name ?? sender;
   return (
     <div data-silent-live-run="">
-      <DashedTimelineDisclosure
-        variant="silent"
+      <TimelineDisclosure
+        kind="silent"
         open={open}
         onToggle={() => setOpen(!open)}
         label={
           <>
-            <span className={css.SilentWorking}>{t('thread.workflow.working')}</span>
+            <ShimmerText className={css.Working} ariaHidden={false}>
+              {t('thread.workflow.working')}
+            </ShimmerText>
             {' · '}
             <bdi>{displayName}</bdi>
           </>
         }
         suffix={
-          <span className={css.SilentLiveMeta}>
+          <span className={css.LiveMeta}>
             {' · '}
             <bdi>{formatWorkDuration(now - startedAt, locale)}</bdi>
             {!!toolCount && <> · {t('activity.toolCount', { count: toolCount })}</>}

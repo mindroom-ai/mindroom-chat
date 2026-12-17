@@ -203,10 +203,8 @@ const ROOM_ROW_ESTIMATE_PX = { compact: 96, comfortable: 68 } as const;
  */
 const ROOM_ROW_UNMEASURED_PX = 0.5;
 const THREAD_ONE_LINE_ESTIMATE_PX = { compact: 28, comfortable: 30 } as const;
-/** A turn's break (`TurnBreak`): its pill and the padding around it. */
-const TURN_BREAK_ESTIMATE_PX = 42;
-const silentBreakEstimate = (coarsePointer: boolean | undefined) =>
-  (coarsePointer ? 44 : 34) + ROOM_ROW_UNMEASURED_PX;
+// TimelineDisclosure's minimum target; narrower containers and wrapped labels are measured.
+const disclosureHeight = (coarsePointer: boolean | undefined) => (coarsePointer ? 44 : 34);
 const estimateDayDivider = (
   event: MatrixEvent,
   above: MatrixEvent | undefined,
@@ -259,6 +257,7 @@ export type RoomRowSizingOptions = SharedRowSizingOptions & {
   chronologicalRoom?: boolean;
   /** Extra rows to look past for dates, without changing their usual size estimates. */
   isHiddenForDate?: (event: MatrixEvent) => boolean;
+  isPinBatch?: (event: MatrixEvent) => boolean;
   showThreadRepliesInRoom?: boolean;
   /** Whether index 0 of the room virtualizer holds the intro or leading pins. */
   hasRoomLeadingTile?: boolean;
@@ -343,6 +342,7 @@ const rowContentSizing = (
 
 export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizing => {
   const leadingOffset = o.hasRoomLeadingTile ? 1 : 0;
+  const disclosurePx = disclosureHeight(o.coarsePointer);
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     chronologicalRoom: o.chronologicalRoom,
@@ -382,14 +382,13 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      return isSilentRunFold(membershipFold.fold)
-        ? silentBreakEstimate(o.coarsePointer) + (isDatedFold(membershipFold) ? dayPx() : 0)
-        : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
+      return disclosurePx + ROOM_ROW_UNMEASURED_PX + (isDatedFold(membershipFold) ? dayPx() : 0);
     }
     if (o.hiddenIds?.has(id) || isRowlessSilentRun(event)) return 0;
-    const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
+    const breakPx = membershipFold ? disclosurePx : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
+    if (o.isPinBatch?.(event)) return disclosurePx + ROOM_ROW_UNMEASURED_PX + extraPx;
     const historicalActivityBody = historicalActivityText(o.readHistoricalActivity?.(event));
     if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
     const above = rows[position - 1];
@@ -417,6 +416,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
 
 export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowSizing => {
   const leadingOffset = o.threadLoadOlderAt === -1 ? 1 : 0;
+  const disclosurePx = disclosureHeight(o.coarsePointer);
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     compact: o.compactLayout,
@@ -436,7 +436,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     const silentFold = o.silentRuns?.breaks.get(id);
     if (o.hiddenIds?.has(id)) return boundaryPx;
     const open = o.turnFolds?.breaks.get(id)?.open;
-    if (open === false) return TURN_BREAK_ESTIMATE_PX;
+    if (open === false) return disclosurePx;
     if (!silentFold && isRowlessTimelineEvent(event)) return boundaryPx;
     const above = previousVisible(
       (i) => o.threadEvents[i],
@@ -452,13 +452,14 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     );
     if (silentFold) {
       return (
-        silentBreakEstimate(o.coarsePointer) +
+        disclosurePx +
+        ROOM_ROW_UNMEASURED_PX +
         (isDatedFold(silentFold) ? estimateDayDivider(event, above) : 0)
       );
     }
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
     const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });
-    return row + pastePx + (open ? TURN_BREAK_ESTIMATE_PX : 0) + boundaryPx;
+    return row + pastePx + (open ? disclosurePx : 0) + boundaryPx;
   };
   const getItemKey = (index: number): string | number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
