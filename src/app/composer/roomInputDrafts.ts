@@ -4,7 +4,7 @@
  * attachments (only their names are kept), and a voice message whose send failed.
  */
 import { atom, type createStore, type WritableAtom } from 'jotai';
-import { pendingUploadSendsAtom } from './pendingUploadSend';
+import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
@@ -690,11 +690,15 @@ export type AppThreadDraft = {
 /** App thread draft handles, keyed by room and canonical root, including work left offscreen. */
 export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new Map());
 
-/** A destination's composers (including drafts left offscreen) against an offered draft. */
+/**
+ * A destination's composers (including drafts left offscreen) against an offered draft.
+ * A returning send may exclude its own claim, but not a different pending submission.
+ */
 export const composerOfferAtom = (
   key: [string, string, string?],
   offer: Descendant[],
-  confirm: (room: Room, threadId?: string) => string | undefined // a parked echo root, confirmed
+  confirm: (room: Room, threadId?: string) => string | undefined, // a parked echo root, confirmed
+  ownPendingUpload?: PendingUploadSend
 ) =>
   atom((get): 'empty' | 'offered' | 'busy' => {
     const [, roomId, threadId] = key;
@@ -707,10 +711,11 @@ export const composerOfferAtom = (
     const voice = get(pendingVoiceSendDraftAtom)?.context;
     const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
     const draftKey = getRoomInputDraftKey(...key);
+    const pendingUpload = get(pendingUploadSendsAtom).get(draftKey);
     const busy =
       (threadId !== undefined && get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0) ||
       (!!parked && voiceComposerKey(parked) === owner) ||
-      get(pendingUploadSendsAtom).has(draftKey) ||
+      (!!pendingUpload && pendingUpload !== ownPendingUpload) ||
       draftViews.some((v) => {
         const items = composerUploadItemsAtom(roomId, v);
         return (

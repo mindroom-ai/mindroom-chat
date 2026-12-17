@@ -259,7 +259,8 @@ vi.mock('./useRoomInputSendSessionController', async (importOriginal) => {
   };
 });
 vi.mock('./RoomInputReplyPreview', () => ({ RoomInputReplyPreview: () => null }));
-vi.mock('../matrix/send/roomInputUploadPreparation', () => ({
+vi.mock('../matrix/send/roomInputUploadPreparation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/send/roomInputUploadPreparation')>()),
   createRoomUploadItems: vi.fn(),
 }));
 vi.mock('./useRoomInputAttachments', () => ({
@@ -382,7 +383,11 @@ const mountComposer = async (
   {
     editor = { children: document } as never,
     store = createStore(),
-    room = { roomId: '!room:example.org', name: 'Room' } as unknown as Room,
+    room = {
+      roomId: '!room:example.org',
+      name: 'Room',
+      hasEncryptionStateEvent: () => false,
+    } as unknown as Room,
     view,
     draftView,
     ...props

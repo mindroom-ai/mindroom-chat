@@ -106,6 +106,7 @@ type UseRoomInputAttachmentsOptions = {
   createUploadItems: CreateRoomInputUploadItems;
   /** Fixed staged-file key across target switches; also defers upload/encryption and renders the board inline. */
   stagedListKey?: string;
+  passive?: boolean;
   pendingUpload?: PendingUploadSend;
   uploadItem?: (item: TUploadItem) => Promise<string>;
 };
@@ -122,7 +123,7 @@ type RoomInputAttachments = {
   isPreparing: boolean;
   /** Synchronous check for whether Send should be blocked while attachments are preparing. */
   isPreparingNow: () => boolean;
-  /** Prepares deferred staged files for `targetRoom` (encrypting iff encrypted) right before upload. */
+  /** Prepares staged files for `targetRoom` (encrypting iff encrypted) right before upload. */
   prepareForSend: (
     targetRoom: Room,
     items?: TUploadItem[],
@@ -194,6 +195,7 @@ export const useRoomInputAttachments = ({
   fileDropContainerRef,
   createUploadItems,
   stagedListKey,
+  passive = false,
   pendingUpload,
   uploadItem,
 }: UseRoomInputAttachmentsOptions): RoomInputAttachments => {
@@ -210,8 +212,8 @@ export const useRoomInputAttachments = ({
     () => sameAccount() && !isClientDeactivated(mx) && (!getDraftKey || !!getDraftKey()),
     [getDraftKey, mx, sameAccount]
   );
-  const current = useRef({ room, roomId, draftKey, editor, view });
-  current.current = { room, roomId, draftKey, editor, view };
+  const current = useRef({ room, roomId, draftKey, editor, view, passive });
+  current.current = { room, roomId, draftKey, editor, view, passive };
   const listKey = useCallback(
     (targetRoomId?: string) => stagedListKey ?? targetRoomId ?? current.current.roomId,
     [stagedListKey]
@@ -545,6 +547,7 @@ export const useRoomInputAttachments = ({
   const restorePastes = useCallback((): Promise<boolean> => {
     const restore = async (): Promise<boolean> => {
       const { roomId: restoreRoomId, draftKey: restoreDraftKey } = current.current;
+      if (current.current.passive) return true;
       const wanted = missingPastes();
       if (wanted.length === 0 || !userId || !active() || current.current.view !== view) return true;
       const texts = await readKeptPasteTexts(
@@ -573,6 +576,7 @@ export const useRoomInputAttachments = ({
       if (
         !active() ||
         !mounted.current ||
+        current.current.passive ||
         current.current.view !== view ||
         (stagedListKey === undefined && activeRoomId !== restoreRoomId) ||
         activeDraftKey !== restoreDraftKey
@@ -639,7 +643,7 @@ export const useRoomInputAttachments = ({
 
   // A failed batch may be waiting for this thread. Only an empty composer can take it.
   useLayoutEffect(() => {
-    if (!draftKey || !view || stagedListKey) return undefined;
+    if (passive || !draftKey || !view || stagedListKey) return undefined;
     const parked = roomIdToUploadItemsAtomFamily(draftKey);
     const draft = roomIdToMsgDraftAtomFamily(draftKey);
     const reply = composerReplyDraftAtom(roomId, view);
@@ -679,7 +683,7 @@ export const useRoomInputAttachments = ({
       disposed = true;
       unsubscribe();
     };
-  }, [access, active, draftKey, durable, itemsAtom, roomId, stagedListKey, store, view]);
+  }, [access, active, draftKey, durable, itemsAtom, passive, roomId, stagedListKey, store, view]);
 
   // Commits deferred staged files to `targetRoom` at Send time: encrypts iff `targetRoom` is
   // encrypted, resets transient errors for retry, and blocks files over the server's size limit.
@@ -697,7 +701,7 @@ export const useRoomInputAttachments = ({
         explicitItems ?? access.snapshot().staged.filter((item) => !enrolledSet.has(item.file))
       ).filter(readyForPrep);
       if (options?.allOrNothing && candidates.length !== explicitItems?.length) return [];
-      if (!deferUpload || candidates.length === 0) return candidates;
+      if (candidates.length === 0) return candidates;
 
       const startGen = getMediaCompressionGeneration();
       const encrypted = targetRoom.hasEncryptionStateEvent();
@@ -775,22 +779,12 @@ export const useRoomInputAttachments = ({
       }
       return ready;
     },
-    [
-      access,
-      deferUpload,
-      listKey,
-      maxUploadSize,
-      mx,
-      notify,
-      store,
-      syncEnrolled,
-      syncUploadWatches,
-      view,
-    ]
+    [access, listKey, maxUploadSize, mx, notify, store, syncEnrolled, syncUploadWatches, view]
   );
 
-  // The draft this composer shows now, restored from storage after a reload above all.
+  // A preview can display the text, but must not recover or clean up another board's pastes.
   useEffect(() => {
+    if (passive) return;
     setLostPastes(false);
     restorePastesRef
       .current()
@@ -804,6 +798,7 @@ export const useRoomInputAttachments = ({
           !userId ||
           !active() ||
           !mounted.current ||
+          current.current.passive ||
           current.current.view !== view ||
           activeRoomId !== roomId ||
           activeDraftKey !== draftKey
@@ -820,7 +815,7 @@ export const useRoomInputAttachments = ({
         return forgetPastesOutsideDraft(userId, keptDraftKey, held);
       })
       .catch(() => undefined);
-  }, [active, draftKey, roomId, store, userId, view]);
+  }, [active, draftKey, passive, roomId, store, userId, view]);
 
   // Synchronous when every chip has its file, so a plain send starts in the same task.
   const settlePastes = useCallback(

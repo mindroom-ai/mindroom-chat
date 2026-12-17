@@ -40,6 +40,7 @@ import {
   MAX_EVENT_CONTENT_BYTES,
 } from '../matrix/protocol/longText';
 import { uploadLongTextSidecar } from '../matrix/send/longTextSidecarUpload';
+import { needsUploadEncryption } from '../matrix/send/roomInputUploadPreparation';
 import { discardFailedLocalEcho } from '../matrix/protocol/pendingLocalEcho';
 import {
   createRoomInputSendSessionState,
@@ -269,6 +270,7 @@ type UseRoomInputSendSessionControllerOptions = {
   sendTypingStatus: (typing: boolean) => void;
   attachments: RoomInputAttachmentAccess;
   mountedRef?: MutableRefObject<boolean>;
+  passive?: boolean;
   buildUploadMessageContent: (
     fileItem: TUploadItem,
     mxc: string,
@@ -470,7 +472,12 @@ const pendingBatchStatus = (session: SendSession) => {
   const items = trackedAttachments(snapshot);
   const status = session.orderedFiles.map((file) => {
     const item = items.get(file);
-    if (!item || item.prepError || item.compression?.status === 'zipFailed')
+    if (
+      !item ||
+      item.prepError ||
+      item.compression?.status === 'zipFailed' ||
+      needsUploadEncryption(session.room, item)
+    )
       return UploadStatus.Error;
     return item.compression?.status === 'compressing'
       ? UploadStatus.Idle
@@ -549,6 +556,7 @@ export const useRoomInputSendSessionController = ({
   sendTypingStatus,
   attachments,
   mountedRef,
+  passive = false,
   buildUploadMessageContent,
   restoreComposerFallbackForRoom,
   onRoomMessageSent,
@@ -691,6 +699,8 @@ export const useRoomInputSendSessionController = ({
       const { attachments, buildUploadMessageContent } = session.composer;
       const fileItem = trackedAttachments(attachments.snapshot(session.roomId)).get(file);
       if (!fileItem) throw new Error('Missing upload item for send session.');
+      // Media builders may upload a thumbnail using the same encryption as the file.
+      if (needsUploadEncryption(session.room, fileItem)) throw new BeforeSendRefusedError();
 
       const rawContent = await buildUploadMessageContent(fileItem, mxc, session.signalBridgedRoom);
       const { content, relation, settleFork } = await placeMessage(session, rawContent);
@@ -701,7 +711,10 @@ export const useRoomInputSendSessionController = ({
         settleFork?.();
         return;
       }
-      if (session.beforeSend?.(session.room, getReplyThreadRootId(relation)) === false) {
+      if (
+        needsUploadEncryption(session.room, fileItem) ||
+        session.beforeSend?.(session.room, getReplyThreadRootId(relation)) === false
+      ) {
         settleFork?.();
         throw new BeforeSendRefusedError();
       }
@@ -1308,7 +1321,7 @@ export const useRoomInputSendSessionController = ({
   );
   useEffect(() => {
     const own = slotRef.current;
-    if (own.session || own.queued.length > 0) return;
+    if (passive || own.session || own.queued.length > 0) return;
     const parked = parkedSlotsOf(mx).get(composerKey);
     const session = parked?.session;
     if (!parked || !session || session.failFast) return;
@@ -1325,7 +1338,8 @@ export const useRoomInputSendSessionController = ({
         composerOfferAtom(
           [mx.getUserId() ?? '', roomId, composerThreadId],
           [],
-          resolveCanonicalThreadRootId
+          resolveCanonicalThreadRootId,
+          session.pending
         )
       ) !== 'empty'
     )
@@ -1361,6 +1375,7 @@ export const useRoomInputSendSessionController = ({
     mx,
     ownBusy,
     parkVersion,
+    passive,
     reportSent,
     restoreText,
     roomId,

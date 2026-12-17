@@ -1402,7 +1402,10 @@ describe('useRoomInputSendSessionController caption send failures', () => {
           },
           context: {
             roomId: '!room:example.org',
-            room: { getEventForTxnId: () => undefined } as never,
+            room: {
+              getEventForTxnId: () => undefined,
+              hasEncryptionStateEvent: () => false,
+            } as never,
             threadId: '$retry',
             replyDraft: undefined,
             threadingEnabled: true,

@@ -322,7 +322,7 @@ export function ThreadView({
                       threadId={forkFrom ? undefined : threadId}
                       forkFrom={forkFrom}
                       onRoomMessageSent={forkFrom ? openFork : undefined}
-                      pauseModelDiscovery={passive}
+                      passive={passive}
                       onPollOpenerChange={composerInteractive ? onPollOpenerChange : undefined}
                       editor={editor}
                       fileDropContainerRef={dropTarget}

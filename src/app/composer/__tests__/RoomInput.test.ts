@@ -17,6 +17,7 @@ import {
 } from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
 import * as idb from 'idb';
+import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
 import { PendingSubmissionPane, usePendingThread } from '../PendingSubmissionPane';
@@ -1103,6 +1104,7 @@ const createRoomInputTree = (
     ask?: React.ComponentProps<typeof RoomInput>['ask'];
     view?: string;
     appDraftView?: string;
+    passive?: boolean;
     fileDropContainerRef?: React.RefObject<HTMLElement | null>;
   }
 ) => {
@@ -1114,6 +1116,7 @@ const createRoomInputTree = (
     room: props?.room ?? createRoom(props?.roomId ?? ROOM_ID, props?.encryptedRoom),
     threadId: props?.threadId,
     threadingEnabled: props?.threadingEnabled,
+    passive: props?.passive,
     onRoomMessageSent: props?.onRoomMessageSent,
     forkFrom: props?.forkFrom,
     stagedDraftKey:
@@ -1125,7 +1128,7 @@ const createRoomInputTree = (
   });
   const composer = props?.pendingPane
     ? React.createElement(PendingRoomInput, { context: props.pendingPane.context, input })
-    : props?.appDraftView
+    : props?.appDraftView || props?.passive
       ? React.createElement(
           ConversationDraftViewContext,
           {
@@ -1835,6 +1838,122 @@ describe('RoomInput', () => {
     expect(store.get(pendingUploadSendsAtom).size).toBe(0);
     expect(store.get(files)).toEqual([]);
     act(() => reopened.renderer.unmount());
+  });
+
+  it('keeps a claimed send on its thread through Back, forward preview, commit, Cancel, and reopen', async () => {
+    const store = createStore();
+    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const item = createUploadItem(new File(['notes'], 'slow.txt'));
+    const upload = createDeferred<{ content_uri: string }>();
+    store.set(board, { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(item.file), { promise: upload.promise });
+    const { renderer } = await renderRoomInput(store, props);
+    const caption = 'Caption for the slow upload';
+    const draft = [{ type: 'paragraph', children: [{ text: caption }] }];
+    stageComposerText(caption);
+    resetEditorOnNextSend();
+    await submitComposer();
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
+    const pending = store.get(pendingUploadSendsAtom).get(key);
+    expect(pending?.items).toEqual([item]);
+    await act(async () => renderer.unmount());
+
+    const forward = { ...props, editor: createEditor() };
+    const preview = await renderRoomInput(store, {
+      ...forward,
+      appDraftView: undefined,
+      passive: true,
+    });
+    expect(store.get(board)).toEqual([item]);
+    expect(store.get(composerUploadItemsAtom(ROOM_ID, props.view))).toEqual([]);
+    await updateRoomInput(preview.renderer, store, forward);
+    expect(preview.renderer.root.findByType(PendingSubmissionPane).props.pending).toBe(pending);
+    editorMocks.restoreEditorContent.mockImplementationOnce(() => {
+      setEditorText(caption);
+      editorOutputState.emptyEditor = false;
+    });
+    await act(async () => pending!.cancel());
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+      customEditorState.editor,
+      draft
+    );
+    expect(getEditorText()).toBe(caption);
+    expect(store.get(board)).toEqual([item]);
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    await act(async () => preview.renderer.unmount());
+    await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/slow' }));
+
+    const reopened = await renderRoomInput(store, props);
+    expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(draft);
+    expect(reopened.renderer.root.findByType(UploadCardRenderer).props.fileItem).toBe(item);
+    expect(mxState.cancelUpload).not.toHaveBeenCalled();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    act(() => reopened.renderer.unmount());
+  });
+
+  it('re-encrypts an uploaded draft file if encryption is enabled while the thread is closed', async () => {
+    const store = createStore();
+    const room: Room = createRoom();
+    let encrypted = false;
+    room.hasEncryptionStateEvent = () => encrypted;
+    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread', room };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const [item] = await createRoomUploadItems([new File(['notes'], 'orchard.txt')], room);
+    const { renderer } = await renderRoomInput(store, props);
+    await act(async () => {
+      store.set(roomUploadAtomFamily(item!.file), { mxc: 'mxc://mindroom/plaintext' });
+      store.set(board, { type: 'PUT', item: item! });
+    });
+    await act(async () => renderer.unmount());
+    encrypted = true;
+
+    const reopened = await renderRoomInput(store, props);
+    expect(store.get(board)).toEqual([item]);
+    mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/encrypted' });
+    await act(async () => getPrimarySendButton(reopened.renderer).props.onClick());
+    expect(encryptionState.encryptAttachment).toHaveBeenCalledTimes(1);
+    expect(mxState.uploadContent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'application/octet-stream' }),
+      expect.objectContaining({ includeFilename: false })
+    );
+    expect(mxState.uploadContent.mock.calls[0]![0]).not.toBe(item!.file);
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+    const content = mxState.sendMessage.mock.calls[0]![1];
+    expect(content).toMatchObject({ file: { url: 'mxc://mindroom/encrypted', v: 'v2' } });
+    expect(content).not.toHaveProperty('url');
+    expect(store.get(board)).toEqual([]);
+    act(() => reopened.renderer.unmount());
+  });
+
+  it('does not build media content if encryption is enabled while a claimed upload waits', async () => {
+    const store = createStore();
+    const room: Room = createRoom();
+    let encrypted = false;
+    room.hasEncryptionStateEvent = () => encrypted;
+    const view = 'app-orchard';
+    const board = composerUploadItemsAtom(ROOM_ID, view);
+    const image = createUploadItem(new File(['image'], 'orchard.jpg', { type: 'image/jpeg' }));
+    const upload = createDeferred<{ content_uri: string }>();
+    store.set(board, { type: 'PUT', item: image });
+    store.set(roomUploadAtomFamily(image.file), { promise: upload.promise });
+    const { renderer } = await renderRoomInput(store, {
+      room,
+      view: 'column',
+      appDraftView: view,
+      threadId: '$thread',
+    });
+    vi.mocked(loadImageElement).mockClear();
+    await submitComposer();
+    expect(store.get(pendingUploadSendsAtom).size).toBe(1);
+
+    encrypted = true;
+    await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/plaintext' }));
+    expect(loadImageElement).not.toHaveBeenCalled();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    expect(store.get(board)).toEqual([image]);
+    act(() => renderer.unmount());
   });
 
   it('keeps a paste upload claimed by send after the session-start editor reset', async () => {

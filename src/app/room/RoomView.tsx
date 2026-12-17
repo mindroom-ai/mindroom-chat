@@ -799,7 +799,7 @@ export function RoomView(props: RoomViewProps) {
               fileDropContainerRef={areaRef}
               onRoomMessageSent={onRoomMessageSent}
               pendingThread={pendingThread}
-              pauseModelDiscovery={peekingOnly}
+              passive={peekingOnly}
               onPollOpenerChange={offerRoomPoll ? publishPollOpener : undefined}
             />
           )

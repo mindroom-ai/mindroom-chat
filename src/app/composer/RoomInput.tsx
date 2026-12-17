@@ -101,7 +101,10 @@ import { sendComposerSticker } from './composerSticker';
 import { isRoomInputAutocompleteQuery, RoomInputReplyContext } from './RoomInputExtensions';
 import { getAgentCommandQuery } from './commands/agentCommandQuery';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
-import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
+import {
+  createRoomUploadItems,
+  needsUploadEncryption,
+} from '../matrix/send/roomInputUploadPreparation';
 import {
   hasSendableStagedFiles,
   prepareAndUploadDeferredAttachments,
@@ -172,8 +175,8 @@ export type RoomInputProps = {
    * defers attachment encryption and upload until Send.
    */
   stagedDraftKey?: string;
-  /** Keeps the model pick visible without discovering runtimes while this composer is parked. */
-  pauseModelDiscovery?: boolean;
+  /** A swipe preview shows the composer without taking over its draft work. */
+  passive?: boolean;
   /** Optional header inside the editor surface. Its controls don't expand the editor. */
   top?: ReactNode;
   /** Restores the picker owner's destination room when a failed send falls back off-room. */
@@ -298,7 +301,7 @@ export function RoomInput({
   onPollOpenerChange,
   forkFrom,
   stagedDraftKey,
-  pauseModelDiscovery,
+  passive = false,
   onRestoreDestination,
   top,
   ask,
@@ -395,7 +398,7 @@ export function RoomInput({
       room={room}
       threadId={threadId}
       newThread={newThread}
-      pauseDiscovery={pauseModelDiscovery}
+      pauseDiscovery={passive}
       conversationHidden={conversationHidden}
     />
   );
@@ -428,7 +431,7 @@ export function RoomInput({
   const [empty, setEmpty] = useState(() => isEmptyEditor({ children: initialValue }));
   const { lostFileNames, dismissLostFiles } = useKeptComposerState(userId, roomId, stagedDraftKey);
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
-  const mindroomCommands = useRoomMindroomCommands(room, { paused: pauseModelDiscovery });
+  const mindroomCommands = useRoomMindroomCommands(room, { paused: passive });
   const replyThread = getReplyThreadRootId(replyDraft?.relation);
   const sendThreadId = threadingEnabled ? (replyThread ?? threadId) : undefined;
   const sendTarget = useMemo(
@@ -535,6 +538,7 @@ export function RoomInput({
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,
+    passive,
     pendingUpload,
     uploadItem: transport.uploadItem,
   });
@@ -630,6 +634,7 @@ export function RoomInput({
     sendTypingStatus,
     attachments: attachments.access,
     mountedRef,
+    passive,
     buildUploadMessageContent: async (item, mxc, signalBridgedRoom) => {
       const content = await buildUploadMessageContent(mx, item, mxc, signalBridgedRoom);
       return askedAgent ? withMention(content, askedAgent) : content;
@@ -1061,7 +1066,10 @@ export function RoomInput({
         }
         if (threadingEnabled && !threadId && !replyDraft) pendingThread?.select(pending);
         try {
-          if (deferredDraft) {
+          const toPrepare = deferredDraft
+            ? items
+            : items.filter((item) => needsUploadEncryption(room, item));
+          if (toPrepare.length > 0) {
             const prep = {
               isAborted: () => !pending.active(),
               onReplace: pending.replace,
@@ -1069,12 +1077,12 @@ export function RoomInput({
             };
             const { aborted } = await prepareAndUploadDeferredAttachments({
               room,
-              items,
+              items: toPrepare,
               batchItems: items,
               textContent,
               prepareForSend: (target, batch) => attachments.prepareForSend(target, batch, prep),
               onPrepared: (prepared) => {
-                if (prepared.length !== items.length) pending.finish('restore');
+                if (prepared.length !== toPrepare.length) pending.finish('restore');
               },
               uploadItem: (item) =>
                 transport.uploadItem(item).then(
@@ -1279,14 +1287,11 @@ export function RoomInput({
       ? (getAgentCommandQuery(editor, range) ??
         getAutocompleteQuery(editor, range, AUTOCOMPLETE_PREFIXES))
       : undefined;
-    if (
-      !pauseModelDiscovery &&
-      (isRoomInputAutocompleteQuery(query) || isSlashCommandQuery(editor, query))
-    ) {
+    if (!passive && (isRoomInputAutocompleteQuery(query) || isSlashCommandQuery(editor, query))) {
       refreshRoomCommands(mx, room);
     }
     setAutocompleteQuery(query);
-  }, [editor, mx, room, pauseModelDiscovery]);
+  }, [editor, mx, room, passive]);
   // Escape closes the suggestions as the key goes down; its release must not reopen them.
   const resyncAfterKey = useCallback(
     (event?: KeyboardEvent<HTMLDivElement>) => {
