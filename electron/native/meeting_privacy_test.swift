@@ -123,26 +123,33 @@ struct MeetingPrivacyTests {
     }
 
     private static func failedFinalDrainDiscardsBothLanes() throws {
-        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000)!
-        buffer.frameLength = 8_000
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800)!
+        buffer.frameLength = 4_800
         let host = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 1)
         for rebuild in [false, true] {
             for inboxPending in [false, true] {
                 let clock = Clock(), active = session(clock)
-                let converter = MeetingBleedTests.FailingConverter(from: format, to: format)!
+                let converter = MeetingBleedTests.FailingConverter(from: format, to: pcm)!
                 let mic = try MeetingSource(format, converter: converter), remote = try MeetingSource(format)
                 let audio = MeetingAudio(mic: mic, remote: remote)
                 active.audio = audio
-                let lanes: [(String, MeetingSource, Int16)] = [("self", mic, 2_000), ("remote", remote, -4_000)]
-                for (lane, source, level) in lanes {
-                    active.acceptPCM(lane, .init(startedAtMs: active.startedAt, samples: .init(repeating: level, count: 8_000))) {
+                let lanes: [(String, MeetingSource, Float)] = [("self", mic, 0.125), ("remote", remote, 0.25)]
+                for (lane, _, level) in lanes {
+                    let samples = [Int16](repeating: Int16(level * 32_768), count: MeetingStretcher.minimumSamples)
+                    active.acceptPCM(lane, .init(startedAtMs: active.startedAt, samples: samples)) {
                         _, _ in preconditionFailure("Private PCM bypassed hold")
                     }
-                    buffer.int16ChannelData![0].update(repeating: level, count: 8_000)
-                    source.inbox.push(buffer.audioBufferList, hostTime: host)
                 }
-                try audio.drain { _, _ in preconditionFailure("Both stretches must still be in the gate") }
+                for i in 0..<6 {
+                    let stamp = host + AVAudioTime.hostTime(forSeconds: Double(i) / 10)
+                    for (_, source, level) in lanes {
+                        buffer.floatChannelData![0].update(repeating: level, count: 4_800)
+                        source.inbox.push(buffer.audioBufferList, hostTime: stamp)
+                    }
+                    try audio.drain { _, _ in preconditionFailure("Both stretches must still be in the gate") }
+                }
                 precondition(mic.hasPendingSpeech && remote.hasPendingSpeech)
                 if inboxPending { mic.inbox.push(buffer.audioBufferList, hostTime: host) }
                 converter.failNext = true // Fail either in the pending inbox drain or while flushing the converter tail.
