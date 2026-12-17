@@ -191,8 +191,10 @@ globalStyle(`${BubbleContent}:has(${CompactFileCard} > ${FilePreview})`, { width
 // The reader's own bubble sits at the end of the content column.
 export const OwnBubble = style({ marginInlineStart: 'auto' });
 
-// Its file actions stay on that edge when the drawer widens the bubble toward the start.
-globalStyle(`${OwnBubble} ${CompactFileCard} > ${FileRow}`, { marginInlineStart: 'auto' });
+// Pin both collapsed cards and expanded rows to that edge, even if another drawer is open.
+globalStyle(`${OwnBubble} ${CompactFileCard}, ${OwnBubble} ${CompactFileCard} > ${FileRow}`, {
+  marginInlineStart: 'auto',
+});
 
 const inReadingTheme = (
   scope = `:is(.${readingPalettes.light.className}, .${readingPalettes.dark.className})`

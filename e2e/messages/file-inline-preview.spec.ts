@@ -310,6 +310,57 @@ const expectFileActionsClickable = (card: Locator) =>
     )
     .toEqual([]);
 
+test('a second preview in the same own bubble closes under the stationary pointer', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  test.setTimeout(120_000);
+  const sender = await registerDisposableUser(`bubble_files_${randomUUID()}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, sender.accessToken, { name: 'Grouped previews' });
+  const first = { name: 'notes.txt', mimeType: 'text/plain', source: 'Draft notes' };
+  const second = { name: 'status.txt', mimeType: 'text/plain', source: 'Ready' };
+  const part = (index: number): SubmissionPart => ({
+    id: 'text-pair',
+    version: 2,
+    index,
+    total: 2,
+    role: 'attachment',
+    more: index === 0,
+  });
+  const { eventId } = await sendFile(sender, roomId, first, part(0));
+  await sendFile(sender, roomId, second, part(1));
+  // Put the bubble in scrollable history so resizing it does not follow the live end.
+  for (let index = 0; index < 8; index += 1) {
+    await sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: `Note ${index}\nQueued\nIn progress\nReady`,
+    });
+  }
+
+  await seedSettings(page, { mediaAutoLoad: false, isPeopleDrawer: false, messageLayout: 2 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...sender });
+  await seedRoomOverviewState({ page, roomId, userId: sender.userId, viewMode: 'classic' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+
+  const bubble = row(page, eventId);
+  const firstCard = cardFor(bubble, first.name);
+  const secondCard = cardFor(bubble, second.name);
+  await button(firstCard, 'Preview').click();
+  await expect(code(firstCard)).toHaveText(first.source);
+  await bubble.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+
+  const preview = button(secondCard, 'Preview');
+  await preview.hover();
+  const { x, y, width, height } = (await preview.boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(code(secondCard)).toHaveText(second.source);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(preview).toHaveAttribute('aria-expanded', 'false');
+  await expect(code(secondCard)).toHaveCount(0);
+  await expect(code(firstCard)).toHaveText(first.source);
+});
+
 // Each layout uploads its own fixtures in a fresh context. The Bubble request cannot hit the
 // attachment cache from an earlier preview, and the sticky-header case has its own scroll state.
 for (const [label, layout, narrow = false] of [
