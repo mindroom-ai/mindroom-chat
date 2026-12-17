@@ -149,7 +149,16 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         : (element.props as Record<string, unknown>)?.['data-thread-count'] !== undefined
           ? innerElement
           : null;
-    return { scrollElement, createNodeMock, renderThread };
+    const showPreview = (id: string) => {
+      const row = {
+        getAttribute: () => id,
+        getBoundingClientRect: () => ({ top: 10, bottom: 100 }),
+      };
+      scrollElement.querySelectorAll.mockImplementation((selector) =>
+        selector === '[data-long-text-preview]' ? [{ closest: () => row }] : []
+      );
+    };
+    return { scrollElement, createNodeMock, renderThread, showPreview };
   };
 
   it.each([false, true])('keeps the first wheel movement (awaiting sync: %s)', async (pending) => {
@@ -335,7 +344,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     const room = makeRoom({ liveEvents: available.slice(0, 1) });
     room.getThread = (id: string) => (id === threadId ? model : null);
     setThreadEvents(available);
-    const { createNodeMock, renderThread, scrollElement } = makePinHarness(RoomTimeline, room);
+    const { createNodeMock, renderThread, showPreview } = makePinHarness(RoomTimeline, room);
     const scrollToEnd = roomTimelineVirtualizerState.scrollToEndMock;
     let renderer: ReturnType<typeof create> | undefined;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -373,13 +382,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       }
       const canRead = nav.mock.lastCall![4].canReadThreadEnd!;
       for (const index of [1, 2]) {
-        const row = {
-          getAttribute: () => initialEvents[index]!.getId(),
-          getBoundingClientRect: () => ({ top: 10, bottom: 100 }),
-        };
-        scrollElement.querySelectorAll.mockImplementation((selector) =>
-          selector === '[data-long-text-preview]' ? [{ closest: () => row }] : []
-        );
+        showPreview(initialEvents[index]!.getId());
         expect(canRead()).toBe(index === 1); // Only the historical preview is already read.
       }
     } finally {
@@ -387,6 +390,55 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       releasePage();
       act(() => renderer?.unmount());
       vi.useRealTimers();
+    }
+  });
+
+  it('checks previews against late finishes and receipts after Jump to Latest', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const view = await import('../TimelineViewport');
+    const { MatrixEvent } = await import('matrix-js-sdk');
+    const nav = vi.spyOn(view, 'useTimelineNavReceipts');
+    const stream = await import('../../event-store/threads/streamFinish');
+    const finish = vi.spyOn(stream, 'getFinishingEdit');
+    const threadId = '$late-finish';
+    const { initialEvents, model } = buildThread(threadId, '$preview-');
+    const events = initialEvents.slice(0, 3);
+    const older = events[1]!.getId();
+    const newer = events[2]!.getId();
+    let receipt = older;
+    const timeline = makeTimeline(events);
+    Object.assign(model, {
+      events,
+      initialize: () => undefined,
+      initialEventsFetched: true,
+      getReadReceiptForUserId: () => ({ eventId: receipt, data: { thread_id: threadId } }),
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => timeline }),
+    });
+    const room = makeRoom({ liveEvents: [model.rootEvent] });
+    room.getThread = () => model;
+    setThreadEvents(events);
+    const { createNodeMock, renderThread, showPreview } = makePinHarness(RoomTimeline, room);
+    let renderer: ReturnType<typeof create> | undefined;
+    const viewport = () => renderer!.root.findByType(view.TimelineViewport).props;
+    try {
+      await act(async () => {
+        renderer = create(renderThread(threadId), { createNodeMock });
+        await flushAsyncWork(15);
+      });
+      expect(viewport().tiles.readUptoAbsoluteIndex).toBe(1);
+      const edit = new MatrixEvent({ event_id: '$finish', origin_server_ts: 999 });
+      finish.mockImplementation((event) => (event.getId() === older ? edit : undefined));
+      await act(() => viewport().onJumpToLatest());
+      receipt = newer;
+      const canRead = nav.mock.lastCall![4].canReadThreadEnd!;
+      showPreview(older);
+      expect(canRead()).toBe(false);
+      showPreview(newer);
+      expect(canRead()).toBe(true);
+    } finally {
+      finish.mockRestore();
+      nav.mockRestore();
+      act(() => renderer?.unmount());
     }
   });
 

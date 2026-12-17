@@ -24,11 +24,12 @@ it('blocks a visible preview until its body commits, not previews already read o
   const previous = preview('$read', 60);
   const current = preview('$unread', 120);
   preview('$below', 320);
-  expect(hasThreadOpeningPreviewInView(scroller, indices, 1)).toBe(true);
+  const blocked = () => hasThreadOpeningPreviewInView(scroller, indices, (index) => index === 0);
+  expect(blocked()).toBe(true);
   current.removeAttribute(LONG_TEXT_PREVIEW_ATTRIBUTE);
-  expect(hasThreadOpeningPreviewInView(scroller, indices, 1)).toBe(false);
-  // A visit superseded by the reader before deciding has no proved boundary yet.
-  expect(hasThreadOpeningPreviewInView(scroller, indices, undefined)).toBe(true);
+  expect(blocked()).toBe(false);
+  indices.delete('$read');
+  expect(blocked()).toBe(true);
   previous.remove();
-  expect(hasThreadOpeningPreviewInView(scroller, indices, undefined)).toBe(false);
+  expect(blocked()).toBe(false);
 });

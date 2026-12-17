@@ -1337,7 +1337,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const hasOpeningPreview = useCallback(
     (scroller: HTMLElement) =>
-      hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex, (index) => {
+      hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, (index) => {
         const event = threadEvents[index];
         if (!viewerId || !event) return false;
         if (event.getId() === threadId) return !isMainTimelineMessageUnread(room, event, viewerId);
@@ -1351,7 +1351,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         });
         return !isAfterThreadReceipt(state, event, finish);
       }),
-    [room, thread, threadEventIndexMap, threadEvents, threadId, unreadIndex, viewerId]
+    [room, thread, threadEventIndexMap, threadEvents, threadId, viewerId]
   );
   const openingRevealed = (): boolean => !hideOpeningThreadRows;
   const followRepairedEdits = useTimelineLiveEnd({

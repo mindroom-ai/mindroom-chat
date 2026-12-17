@@ -49,19 +49,18 @@ export const hasMeasuredThreadOpeningWindow = (
 export const hasThreadOpeningPreviewInView = (
   scroller: HTMLElement,
   indices: ReadonlyMap<string, number>,
-  firstUnreadIndex: number | undefined,
-  alreadyRead?: (index: number) => boolean
+  alreadyRead: (index: number) => boolean
 ): boolean => {
   const previews = scroller.querySelectorAll(`[${LONG_TEXT_PREVIEW_ATTRIBUTE}]`);
   if (!previews.length) return false;
   const { top, bottom } = readableScrollBounds(scroller);
   for (const preview of previews) {
     const row = preview.closest('[data-message-id]');
-    const index = indices.get(row?.getAttribute('data-message-id') ?? '');
-    if (firstUnreadIndex !== undefined && index !== undefined && index < firstUnreadIndex) continue;
-    const box = row?.getBoundingClientRect();
-    if (!box || box.bottom <= top || box.top >= bottom) continue;
-    if (firstUnreadIndex === undefined && index !== undefined && alreadyRead?.(index)) continue;
+    if (!row) continue;
+    const box = row.getBoundingClientRect();
+    if (box.bottom <= top || box.top >= bottom) continue;
+    const index = indices.get(row.getAttribute('data-message-id') ?? '');
+    if (index !== undefined && alreadyRead(index)) continue;
     return true;
   }
   return false;

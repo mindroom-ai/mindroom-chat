@@ -1503,7 +1503,7 @@ describe('thread opening placement', () => {
             getVirtualItemForOffset: () => rows[0],
           }),
         hasPreview: (area: HTMLElement) =>
-          hasThreadOpeningPreviewInView(area, new Map([['$unread', 1]]), 1),
+          hasThreadOpeningPreviewInView(area, new Map([['$unread', 1]]), () => false),
       };
       const scrollThreadToEnd = vi.fn(() => {
         scroller.scrollTop = sizes.scrollHeight - sizes.clientHeight;
