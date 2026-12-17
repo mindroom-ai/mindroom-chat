@@ -21,6 +21,35 @@ without deep tracing. Add a mark's `atMs` to `timeOrigin` for epoch milliseconds
 [`readStartupTimeline` documentation](../src/app/lib/startupTimeline.ts) for navigation timing
 and the meaning of individual marks.
 
+### Pre-exit resource history on iOS
+
+With Deep trace on, iOS also keeps the most recent 24 resource samples from the current page in
+native app memory. They reuse the existing sampling points: tracing starts, once a minute while
+visible, the page hides, a thread opens, or a plugin panel opens or closes. There are no additional
+DOM or heap scans and no per-sample native disk writes. Navigation, turning tracing off, and
+clearing the live trace discard the active samples. When Capacitor reports a WebContent exit, the
+native journal freezes the trail on that `webview.terminated` event before reload. Attach app logs
+exports it as `data.preExitResources`. The next page's samples cannot change the saved trail.
+Previous exits remain subject to the same 128-event and 64 KiB journal limits. Nothing is uploaded
+by the recorder, and browser-only sessions keep their existing export behavior.
+
+The trail also holds up to 16 host memory pressure transitions observed since app launch or the
+previous WebContent exit, even without Deep trace. Dispatch can coalesce signals. `normal` marks
+an observed return from pressure, not an initial state; an empty trail does not rule out pressure.
+These are signals received by the native host, not WebContent measurements. UIKit warnings remain
+separate `memory.warning` journal events, and `availableMemoryBytes` on `webview.termination_reason`
+is host headroom. Any WebContent footprint or heap value from the existing OSLog enrichment is a
+separate observation; check `webContentFootprintAgeMs` before interpreting it.
+
+Both arrays run oldest to newest. `ageMs` is measured at native receipt, relative to the exit
+callback: subtract it from the exit's `monotonicMs` to line up the observations. The last sample may
+be stale, especially when hidden or if a bridge call never arrived. Compare the first and last
+available value for each gauge for growth, and use the maximum and its `ageMs` for the sampled
+peak. Counts are proxies, not unique events, heap usage, or OS footprint. Non-live SDK slots include
+held room and thread timelines, pagination counts pending SDK directions, and seed counts cover
+in-memory thread-open snapshots for the active client's rooms, not disk. Media and Wasm estimates
+in the native trail are rounded to whole MiB; absent gauges are not zero.
+
 ### Reopening thread lists
 
 Space Threads and All threads combine live discoveries with summaries from the session event cache before filtering. Compact contributes server listings, including offscreen threads, and standalone roots. It reads its own event cache and SDK list, not the summary index. Downloaded pages and writer backfill can improve the room view without changing a shared reply count, preview or participant. A merged SDK bundle is not a fresh listing. Share confirmed replies and observed removals, not guesses about which reply a lower count displaced.

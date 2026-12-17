@@ -20,6 +20,7 @@ final class MindRoomDiagnosticsRecorder {
     private let webKitLogReader: (Date) throws -> [WebKitLogEntry]
     private let now: () -> Date
     private let launchedAt: Date
+    let resourceHistory = MindRoomDiagnosticsResourceHistory()
     private var notificationTokens: [NSObjectProtocol] = []
     private var didStart = false
     private var lastMemoryWarningUptime: TimeInterval?
@@ -46,6 +47,7 @@ final class MindRoomDiagnosticsRecorder {
         }
         guard !didStart else { return }
         didStart = true
+        resourceHistory.startPressureMonitoring()
 
         observe(.capacitorWebViewNavigationStarted, as: .navigationStarted)
         observe(.capacitorWebViewNavigationFinished, as: .navigationFinished)
@@ -438,6 +440,8 @@ final class MindRoomDiagnosticsRecorder {
         onMain { [self] in
             let webView = notification.object as? WKWebView
             var data = webViewState(webView)
+            if name == .navigationStarted { resourceHistory.clearSamples(for: webView) }
+            if name == .webViewTerminated { data.preExitResources = resourceHistory.freeze(for: webView) }
             if let error = notification.userInfo?["error"] as? Error {
                 let safeError = MindRoomDiagnosticState(error: error)
                 data.errorDomain = safeError.errorDomain

@@ -20,6 +20,7 @@ import {
   readAbnormalFlightRecorderSession,
   setFlightRecorderLastAction,
 } from './flightRecorder';
+import { clearNativeResourceSamples } from './nativeDiagnostics';
 
 export const DEEP_TRACE_SCHEMA_VERSION = 1;
 export const DEEP_TRACE_ENABLED_KEY = 'mindroom.diagnostics.deepTrace.enabled.v1';
@@ -440,7 +441,8 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
       if (item === null || typeof item === 'boolean') return true;
       return typeof item === 'number' && Number.isFinite(item);
     })
-    .slice(0, MAX_DATA_FIELDS);
+    // The retained SDK/cache gauges share the existing sample event.
+    .slice(0, name === 'memory.sample' ? Math.max(18, MAX_DATA_FIELDS) : MAX_DATA_FIELDS);
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 };
 
@@ -1740,6 +1742,7 @@ export const clearDeepTrace = async (): Promise<void> => {
   const target = runtime;
   const storage = target?.storage ?? getSafeLocalStorage();
   if (target) {
+    if (target.enabled) clearNativeResourceSamples();
     // Clearing affects the memory tail at invocation. Events arriving while
     // persistent deletion waits are new evidence and must survive it.
     target.memory.clear();

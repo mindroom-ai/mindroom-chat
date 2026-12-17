@@ -1,4 +1,5 @@
 import { MatrixEvent, Room } from 'matrix-js-sdk';
+import { registerMemoryGauge } from '../../diagnostics/memorySampler';
 import { collectKnownRedactedEventIds, createIsKnownRedacted } from '../../matrix/eventRevision';
 import { getReleasableEdits } from '../../matrix/room';
 import { isStandaloneSameSenderReplace } from './eventCacheEditUtils';
@@ -7,6 +8,17 @@ let threadOpenSeedSnapshots = new WeakMap<Room, Map<string, MatrixEvent[]>>();
 export const clearRoomThreadOpenSeedSnapshots = (room: Room): void => {
   threadOpenSeedSnapshots.delete(room);
 };
+
+/** Count the cached event slots for these rooms, without creating or copying any seeds. */
+export const registerThreadSeedMemoryGauge = (getRooms: () => readonly Room[]): (() => void) =>
+  registerMemoryGauge('thread_seed_events', () => {
+    let count = 0;
+    for (const room of getRooms())
+      threadOpenSeedSnapshots.get(room)?.forEach((events) => {
+        count += events.length;
+      });
+    return count;
+  });
 
 const getRoomThreadOpenSeedStore = (room: Room): Map<string, MatrixEvent[]> => {
   let roomStore = threadOpenSeedSnapshots.get(room);
