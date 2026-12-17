@@ -20,14 +20,15 @@ const PASSWORD = 'thread-banner-title-typing-password';
 const RUN = Date.now().toString(36);
 const ROOT = 'Plan the example launch checklist';
 const TYPED = ' for Friday';
-const REPLIES = 24;
+// Keep the middle anchor more than 200px from Latest after the banner settles.
+const REPLIES = 28;
 
 test.describe.configure({ timeout: 180_000 });
 
 const stepBody = (index: number) =>
   `Example step ${index}: check the item and note who owns it.\nA second line keeps the thread long.`;
 
-/** A room with a thread of 24 replies from a colleague, who can add to it later. */
+/** A room with a long thread of replies from a colleague, who can add to it later. */
 const seed = async (key: string) => {
   const reader = await registerDisposableUser(`btt_${key}_${RUN}`, PASSWORD);
   const colleague = await registerDisposableUser(`btt_${key}_c_${RUN}`, PASSWORD);
