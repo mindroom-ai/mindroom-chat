@@ -47,7 +47,7 @@ export type UseMediaCompressionOptions = {
   sendingDeferred?: boolean;
   maxUploadSize: number | undefined;
   owners: RefObject<Map<TUploadContent, string | undefined>>;
-  enrolled: RefObject<TUploadItem[]>;
+  isEnrolled: (file: TUploadContent) => boolean;
   getTargetAtom: (roomId: string) => StagedList;
   keepNames: (roomId: string) => void;
   syncUploadWatches: () => void;
@@ -379,7 +379,7 @@ const createPendingAutoZip = (
 
 const restoreOriginalItem = async (optsRef: OptsRef, item: TUploadItem): Promise<void> => {
   const opts = optsRef.current;
-  if (opts.sendingDeferred || opts.enrolled.current.some((e) => e.file === item.file)) return;
+  if (opts.sendingDeferred || opts.isEnrolled(item.file)) return;
   if (item.compression?.status === 'compressing') {
     item.compression.useOriginal?.();
     return;
@@ -423,7 +423,7 @@ const restoreOriginalItem = async (optsRef: OptsRef, item: TUploadItem): Promise
 
 const compressItemToZip = async (optsRef: OptsRef, item: TUploadItem): Promise<void> => {
   const opts = optsRef.current;
-  if (opts.sendingDeferred || opts.enrolled.current.some((e) => e.file === item.file)) return;
+  if (opts.sendingDeferred || opts.isEnrolled(item.file)) return;
 
   const { roomId, room } = opts.current.current;
   const targetAtom = opts.getTargetAtom(roomId);
