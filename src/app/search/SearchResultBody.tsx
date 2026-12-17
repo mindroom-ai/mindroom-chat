@@ -16,7 +16,7 @@ import { getMxIdLocalPart } from '../matrix/matrix';
 import { MessageEvent, StateEvent } from '../matrix/types/room';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import {
-  getSearchResultEffectiveContent,
+  getSearchResultPresentation,
   getSearchResultLightweightCustomBody,
   getSearchResultPreviewText,
   isSearchResultEdited,
@@ -129,15 +129,16 @@ export function SearchResultBody({
   const mediaAutoLoad = useSettingValue(settingsAtom, 'mediaAutoLoad');
   const { event } = item;
   const trustVersion = useAgentTrustVersion(room.roomId);
-  const content = useMemo(() => {
+  const matrixEvent = useMemo(() => new MatrixEvent(event), [event]);
+  const { content, revision } = useMemo(() => {
     void trustVersion;
-    return getSearchResultEffectiveContent(event);
-  }, [event, trustVersion]);
+    const { content, replacement } = getSearchResultPresentation(event);
+    return { content, revision: replacement ? new MatrixEvent(replacement) : matrixEvent };
+  }, [event, matrixEvent, trustVersion]);
   const preview = useMemo(
     () => getSearchResultPreviewText(event, highlights, t, content),
     [event, highlights, t, content]
   );
-  const matrixEvent = useMemo(() => new MatrixEvent(event), [event]);
   // A mention opens its profile card or room here, as it does in the timeline.
   const openMention = useMentionClickHandler(room.roomId);
   const parserOptions = useMemo(
@@ -201,7 +202,7 @@ export function SearchResultBody({
     body = (
       <RenderMessageContent
         mEvent={sameSender ? original : matrixEvent}
-        contentRevision={sameSender ? matrixEvent : undefined}
+        contentRevision={revision}
         eventId={target.mainEventId}
         roomId={room.roomId}
         eventType={event.type}

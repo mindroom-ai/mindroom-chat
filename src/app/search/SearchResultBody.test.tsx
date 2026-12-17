@@ -3,6 +3,7 @@ import { act } from 'react';
 import { EventEmitter } from 'node:events';
 import { createRoot, type Root } from 'react-dom/client';
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   EventType,
@@ -12,8 +13,9 @@ import {
   type MatrixClient,
   Room,
 } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
@@ -158,6 +160,82 @@ describe('SearchResultBody', () => {
       expect(
         container.querySelector<HTMLElement>('[data-question-card]')?.dataset.questionCard
       ).toBe('answered');
+    }
+  );
+
+  it.each([false, true])(
+    'matches answers to the revision shown by the hit (bundled: %s)',
+    async (bundled) => {
+      const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+      const actualRoom = new Room(ROOM_ID, client, VIEWER);
+      client.store.storeRoom(actualRoom);
+      onTestFinished(keepSyncedEdits(client));
+      const prompt = (color: string) => ({
+        body: 'Which color?',
+        msgtype: MsgType.Text,
+        'io.mindroom.interactive': {
+          question_text: 'Which color?',
+          options: { '🎨': color, '2': color },
+        },
+      });
+      const original: IEventWithRoomId = {
+        event_id: '$colors',
+        room_id: ROOM_ID,
+        type: EventType.RoomMessage,
+        sender: AGENT,
+        origin_server_ts: 1,
+        unsigned: {},
+        content: prompt(bundled ? 'Red' : 'Blue'),
+      };
+      const edit = (id: string, ts: number, color: string): IEventWithRoomId => ({
+        ...original,
+        event_id: id,
+        origin_server_ts: ts,
+        content: {
+          body: '* Which color?',
+          msgtype: MsgType.Text,
+          'm.new_content': prompt(color),
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: original.event_id },
+        },
+      });
+      const blueEdit = edit('$blue', 2, 'Blue');
+      const later = new MatrixEvent(edit('$yellow', 3, 'Yellow'));
+      const receipt = (revision: string) =>
+        new MatrixEvent({
+          ...original,
+          event_id: `$answer-${revision}`,
+          type: 'io.mindroom.interactive_answer',
+          origin_server_ts: 4,
+          content: {
+            version: 1,
+            'm.relates_to': { rel_type: RelationType.Reference, event_id: original.event_id },
+            revision_event_id: revision,
+            selection_key: '2',
+            answerer_user_id: VIEWER,
+            'io.mindroom.suppress_push': true,
+          },
+        });
+      await actualRoom.addLiveEvents([new MatrixEvent(original), later, receipt('$yellow')], {
+        addToState: false,
+      });
+      client.emit(ClientEvent.Event, later);
+      renderHit(
+        bundled
+          ? { ...original, unsigned: { 'm.relations': { 'm.replace': blueEdit } } }
+          : original,
+        [],
+        actualRoom,
+        client
+      );
+      const card = () => container.querySelector<HTMLElement>('[data-question-card]');
+      expect(card()?.textContent).toContain('Blue');
+      expect(card()?.dataset.questionCard).toBe('waiting');
+
+      await act(async () =>
+        actualRoom.addLiveEvents([receipt(bundled ? '$blue' : '$colors')], { addToState: false })
+      );
+      expect(card()?.dataset.questionCard).toBe('answered');
+      expect(card()?.textContent).toContain('BlueYou chose');
     }
   );
 
