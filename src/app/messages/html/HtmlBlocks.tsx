@@ -225,15 +225,16 @@ function NamedBlock({
   );
 }
 
-type ToolBlockStatus = 'pending' | 'completed' | 'completed_with_result' | ToolMetadataStatus;
-
-type ToolBlockRenderData = LiveToolItem & {
-  status: ToolBlockStatus;
+type LoadedToolBlock = LiveToolItem & {
+  metadataStatus?: undefined;
+  pending: boolean;
   result?: string;
-  resultInline: boolean;
   /** Whether the completed call's trace entry says it did not succeed (`is_error`). */
   failed?: boolean;
 };
+
+type ToolBlockRenderData =
+  LoadedToolBlock | (LiveToolItem & { metadataStatus: ToolMetadataStatus });
 
 // A tool's name, arguments and output show their direction controls as code points.
 const asToolTraceText = (value: unknown): string | undefined =>
@@ -244,59 +245,28 @@ const buildToolRefRenderData = (
   eventRaw?: ToolTraceEvent,
   metadataStatus?: ToolMetadataStatus
 ): ToolBlockRenderData => {
-  const traceType = asToolTraceText(eventRaw?.type);
-  const traceToolName = asToolTraceText(eventRaw?.tool_name) ?? toolRef.toolName;
-  const argsPreview = asToolTraceText(eventRaw?.args_preview);
-  const resultPreview = asToolTraceText(eventRaw?.result_preview);
-
-  if (!eventRaw && metadataStatus) {
-    return {
-      index: toolRef.index,
-      status: metadataStatus,
-      toolName: traceToolName,
-      argsPreview,
-      resultInline: false,
-    };
-  }
-
-  if (
-    traceType === 'tool_call_started' ||
-    (traceType !== 'tool_call_completed' && toolRef.pending)
-  ) {
-    return {
-      index: toolRef.index,
-      status: 'pending',
-      toolCallId: toolTraceCallId(eventRaw),
-      toolName: traceToolName,
-      argsPreview,
-      resultInline: false,
-      progress: normalizeToolOutput(eventRaw?.progress),
-      startedAt: toolStartedAt(eventRaw),
-    };
-  }
-
-  if (resultPreview) {
-    return {
-      index: toolRef.index,
-      status: 'completed_with_result',
-      toolCallId: toolTraceCallId(eventRaw),
-      toolName: traceToolName,
-      argsPreview,
-      result: resultPreview,
-      resultInline: !resultPreview.includes('\n'),
-      failed: eventRaw?.is_error === true,
-    };
-  }
-
-  return {
+  const marker = {
     index: toolRef.index,
-    status: 'completed',
-    toolCallId: toolTraceCallId(eventRaw),
-    toolName: traceToolName,
-    argsPreview,
-    resultInline: false,
-    failed: eventRaw?.is_error === true,
+    toolName: asToolTraceText(eventRaw?.tool_name) ?? toolRef.toolName,
+    argsPreview: asToolTraceText(eventRaw?.args_preview),
   };
+  if (!eventRaw && metadataStatus) return { ...marker, metadataStatus };
+
+  const traceType = asToolTraceText(eventRaw?.type);
+  const pending =
+    traceType === 'tool_call_started' || (traceType !== 'tool_call_completed' && toolRef.pending);
+  const call = { ...marker, pending, toolCallId: toolTraceCallId(eventRaw) };
+  return pending
+    ? {
+        ...call,
+        progress: normalizeToolOutput(eventRaw?.progress),
+        startedAt: toolStartedAt(eventRaw),
+      }
+    : {
+        ...call,
+        result: asToolTraceText(eventRaw?.result_preview),
+        failed: eventRaw?.is_error === true,
+      };
 };
 
 /**
@@ -325,7 +295,7 @@ function ToolRefGroupItem({
   state,
   resultDisclosureKey,
 }: {
-  parsedTool: ToolBlockRenderData;
+  parsedTool: LoadedToolBlock;
   state: ToolCallState;
   resultDisclosureKey?: string;
 }) {
@@ -360,8 +330,8 @@ function ToolRefGroupItem({
   );
 }
 
-const isLoadedTool = (tool: ToolBlockRenderData): boolean =>
-  tool.status !== 'loading' && tool.status !== 'unavailable';
+const isLoadedTool = (tool: ToolBlockRenderData): tool is LoadedToolBlock =>
+  tool.metadataStatus === undefined;
 
 /**
  * The calls one parse of a reply draws, by marker index (a repeated marker once), which the parse
@@ -417,11 +387,11 @@ const useToolCallStates = (reply: ReplyToolCalls): ReadonlyMap<number, ToolCallS
 
   const secretMarkers = secretRequestMarkers(reply, secrets);
   const loaded = [...reply.tools.values()]
-    .filter((tool) => isLoadedTool(tool) && !secretMarkers.has(tool.index))
+    .filter((tool): tool is LoadedToolBlock => isLoadedTool(tool) && !secretMarkers.has(tool.index))
     .sort((a, b) => a.index - b.index);
   const calls = loaded.map((tool) => ({
     toolName: tool.toolName,
-    pending: tool.status === 'pending',
+    pending: tool.pending,
     failed: tool.failed,
     job: parseToolJobHandle(tool.result),
     toolCallId: tool.toolCallId,
@@ -474,7 +444,7 @@ function ToolRefGroupBlock({
   const [shown] = useToolCallsShown(message?.roomId, message?.threadId);
   const loadedTools = parsedTools.filter(isLoadedTool);
   const replyStates = useToolCallStates(replyTools);
-  const metadataStatus = parsedTools.find((tool) => !isLoadedTool(tool))?.status;
+  const metadataStatus = parsedTools.find((tool) => !isLoadedTool(tool))?.metadataStatus;
   // Calls without their trace details count as done.
   const stateOf = (tool: ToolBlockRenderData) => replyStates.get(tool.index) ?? 'done';
   const states = loadedTools.map(stateOf);
