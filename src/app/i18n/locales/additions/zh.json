@@ -979,7 +979,8 @@
       "external": {
         "title": "外部通话",
         "inApp": "{{appName}} 中的通话",
-        "others": "其他人"
+        "others": "其他人",
+        "remoteSpeaker": "说话者 {{number}}"
       },
       "transcript": {
         "title": "语音通话",

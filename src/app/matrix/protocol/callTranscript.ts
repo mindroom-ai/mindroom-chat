@@ -1,4 +1,5 @@
 import { isRecord } from '../../lib/isRecord';
+import { isRemoteSpeakerNumber } from '../../lib/remoteSpeaker';
 import { isUserId } from '../matrix';
 import { isTrustedMindroomAgent, type RoomTrustContext } from './agentTrustStore';
 import {
@@ -36,6 +37,8 @@ export type CallTranscriptTurn = {
   text: string;
   /** Remote app audio. `sender` still identifies the authenticated recorder, not the speaker. */
   speaker?: 'others';
+  /** An anonymous label within this call, only for remote app audio. */
+  remoteSpeaker?: number;
   /** Whole seconds from the call's start to the turn's; missing in older transcripts. */
   offsetSeconds?: number;
 };
@@ -77,7 +80,7 @@ const WAS_IN_ROOM: ReadonlySet<string> = new Set(['join', 'leave', 'ban']);
  */
 export type CallTranscriptGroup = Pick<
   CallTranscriptTurn,
-  'sender' | 'speaker' | 'offsetSeconds'
+  'sender' | 'speaker' | 'remoteSpeaker' | 'offsetSeconds'
 > & {
   texts: string[];
   index: number;
@@ -137,12 +140,20 @@ export const readCallTranscript = (
   return {
     durationSeconds: Math.round(duration),
     ...external,
-    turns: shown.map(({ sender, text, speaker, offset_seconds: offset }) => ({
-      sender,
-      text,
-      ...(speaker === 'others' ? { speaker } : {}),
-      offsetSeconds: readOffset(offset, duration),
-    })),
+    turns: shown.map(({ sender, text, speaker, remote_speaker: remoteSpeaker, offset_seconds }) => {
+      const turn: CallTranscriptTurn = {
+        sender,
+        text,
+        offsetSeconds: readOffset(offset_seconds, duration),
+      };
+      if (speaker === 'others') {
+        turn.speaker = speaker;
+        if (external.source === 'external' && isRemoteSpeakerNumber(remoteSpeaker)) {
+          turn.remoteSpeaker = remoteSpeaker;
+        }
+      }
+      return turn;
+    }),
     ...(callId === undefined
       ? {}
       : {
@@ -188,11 +199,16 @@ export const callTranscriptSpeakersTrusted = (
 export const groupCallTranscriptTurns = (
   turns: readonly CallTranscriptTurn[]
 ): CallTranscriptGroup[] =>
-  turns.reduce<CallTranscriptGroup[]>((groups, { sender, speaker, text, offsetSeconds }, index) => {
+  turns.reduce<CallTranscriptGroup[]>((groups, turn, index) => {
+    const { sender, speaker, remoteSpeaker, text, offsetSeconds } = turn;
     const last = groups[groups.length - 1];
-    if (last?.sender === sender && last.speaker === speaker) last.texts.push(text);
-    else
-      groups.push({ sender, ...(speaker ? { speaker } : {}), texts: [text], index, offsetSeconds });
+    if (
+      last?.sender === sender &&
+      last.speaker === speaker &&
+      last.remoteSpeaker === remoteSpeaker
+    ) {
+      last.texts.push(text);
+    } else groups.push({ sender, speaker, remoteSpeaker, texts: [text], index, offsetSeconds });
     return groups;
   }, []);
 

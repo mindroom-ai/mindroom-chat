@@ -22,6 +22,7 @@ import {
   type CallTranscriptGroup,
 } from '../../matrix/protocol/callTranscript';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { remoteSpeakerLabel } from '../../calls/transcription/remoteSpeakerLabel';
 import { useExternalCallTitle } from '../../calls/transcription/useExternalCallTitle';
 import { formatCallDuration, formatCallOffset } from '../../lib/time';
 import { nameInitials } from '../../lib/common';
@@ -175,10 +176,10 @@ function TranscriptGroup({ group, room, highlightRegex, linkifyOpts }: GroupProp
   const client = useMatrixClient();
   const authenticatedMedia = useMediaAuthentication();
   const { t } = useTranslation();
-  const { sender, speaker, texts, offsetSeconds } = group;
+  const { sender, speaker, remoteSpeaker, texts, offsetSeconds } = group;
   const others = speaker === 'others';
   const name = others
-    ? t('featureUi.calls.external.others')
+    ? remoteSpeakerLabel(t, remoteSpeaker)
     : ((room && getMemberDisplayName(room, sender)) ?? getMxIdLocalPart(sender) ?? sender);
   const avatarMxc = room && !others ? getMemberAvatarMxc(room, sender) : undefined;
   const avatarSrc = avatarMxc

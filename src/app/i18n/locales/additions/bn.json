@@ -997,7 +997,8 @@
       "external": {
         "title": "বাহ্যিক কল",
         "inApp": "{{appName}}-এ কল",
-        "others": "অন্যরা"
+        "others": "অন্যরা",
+        "remoteSpeaker": "বক্তা {{number}}"
       },
       "transcript": {
         "title": "ভয়েস কল",

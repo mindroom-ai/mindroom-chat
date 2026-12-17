@@ -979,7 +979,8 @@
       "external": {
         "title": "외부 통화",
         "inApp": "{{appName}}에서의 통화",
-        "others": "다른 참가자"
+        "others": "다른 참가자",
+        "remoteSpeaker": "화자 {{number}}"
       },
       "transcript": {
         "title": "음성 통화",

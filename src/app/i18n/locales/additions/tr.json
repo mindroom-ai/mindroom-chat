@@ -997,7 +997,8 @@
       "external": {
         "title": "Harici arama",
         "inApp": "{{appName}} uygulamasında arama",
-        "others": "Diğer katılımcılar"
+        "others": "Diğer katılımcılar",
+        "remoteSpeaker": "Konuşmacı {{number}}"
       },
       "transcript": {
         "title": "Sesli arama",

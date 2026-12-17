@@ -979,7 +979,8 @@
       "external": {
         "title": "Panggilan eksternal",
         "inApp": "Panggilan di {{appName}}",
-        "others": "Orang lain"
+        "others": "Orang lain",
+        "remoteSpeaker": "Pembicara {{number}}"
       },
       "transcript": {
         "title": "Panggilan suara",
