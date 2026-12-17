@@ -137,9 +137,6 @@ vi.mock('../../routes/useHomeSelected', () => ({
   useHomeCreateSelected: () => false,
 }));
 vi.mock('../../ui/nav/useCategoryHandler', () => ({ useCategoryHandler: () => vi.fn() }));
-vi.mock('../../routes/useNavToActivePathMapper', () => ({
-  useNavToActivePathMapper: () => undefined,
-}));
 vi.mock('../../ui/nav/navScrollMemory', () => ({
   makeNavScrollMemoryKey: () => 'home',
   useNavScrollPosition: () => undefined,
