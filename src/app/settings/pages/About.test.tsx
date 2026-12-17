@@ -1140,4 +1140,63 @@ describe('About app updates', () => {
     expect(labelOf(updateButton(renderer))).toBe('Check for updates');
     act(() => renderer.unmount());
   });
+
+  it('does not show the old restart failure on a replacement version and lets it restart', async () => {
+    mocks.isNativeUpdateAvailable.mockReturnValue(true);
+    readyVersion = '2026.11.20';
+    let rejectFirst!: (error: Error) => void;
+    mocks.reloadForNewVersion.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectFirst = reject;
+        })
+    );
+
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(<About requestClose={vi.fn()} />);
+    });
+    act(() => updateButton(renderer).props.onClick());
+    act(() => setReady('2026.11.21'));
+
+    await act(async () => rejectFirst(new Error('the first version failed')));
+    expect(statusText(renderer)).toBe('Version 2026.11.21 is ready to install.');
+    expect(updateButton(renderer).props.disabled).toBe(false);
+    expect(labelOf(updateButton(renderer))).toBe('Restart to update');
+
+    mocks.reloadForNewVersion.mockRejectedValueOnce(new Error('the replacement failed'));
+    await act(async () => updateButton(renderer).props.onClick());
+    expect(mocks.reloadForNewVersion).toHaveBeenCalledTimes(2);
+    expect(statusText(renderer)).toBe("Couldn't restart to install the update. Try again.");
+    act(() => renderer.unmount());
+  });
+
+  it('drops the result of a check that started before a staged version appeared and cleared', async () => {
+    mocks.isNativeUpdateAvailable.mockReturnValue(true);
+    let resolveCheck!: (result: { outcome: 'none' }) => void;
+    mocks.checkNativeUpdate.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCheck = resolve;
+        })
+    );
+
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(<About requestClose={vi.fn()} />);
+    });
+    act(() => updateButton(renderer).props.onClick());
+    act(() => setReady('2026.11.21'));
+    act(() => setReady(undefined));
+
+    await act(async () => resolveCheck({ outcome: 'none' }));
+    expect(statusText(renderer)).toBe('Updates download automatically in the background.');
+    expect(updateButton(renderer).props.disabled).toBe(false);
+
+    mocks.checkNativeUpdate.mockResolvedValueOnce({ outcome: 'none' });
+    await act(async () => updateButton(renderer).props.onClick());
+    expect(mocks.checkNativeUpdate).toHaveBeenCalledTimes(2);
+    expect(statusText(renderer)).toBe('MindRoom is up to date.');
+    act(() => renderer.unmount());
+  });
 });
