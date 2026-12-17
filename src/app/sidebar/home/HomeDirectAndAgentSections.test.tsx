@@ -112,12 +112,22 @@ vi.mock('../room-nav/RoomNavItem', async () => {
       linkPath: string;
       nameOverride?: string;
       avatarBadge?: (descriptionId: string) => React.ReactNode;
-    }) =>
-      reactModule.createElement(
+    }) => {
+      // Keep the relevant child lifetime: a row's menu stays open until it closes or unmounts.
+      const [menuOpen, setMenuOpen] = reactModule.useState(false);
+      return reactModule.createElement(
         'div',
         { 'data-room-row': room.roomId, 'data-link': linkPath, 'data-name': nameOverride },
-        avatarBadge?.(`badge-desc-${room.roomId}`)
-      ),
+        avatarBadge?.(`badge-desc-${room.roomId}`),
+        reactModule.createElement(
+          'button',
+          { type: 'button', onClick: () => setMenuOpen(true) },
+          'More Options'
+        ),
+        menuOpen &&
+          reactModule.createElement('div', { role: 'menu', 'data-menu-room': room.roomId })
+      );
+    },
   };
 });
 
@@ -236,6 +246,42 @@ describe('HomeDirectSection', () => {
 });
 
 describe('HomeAgentsSection', () => {
+  it('keeps room actions open for the same DM but dismisses them when another DM replaces it', () => {
+    const store = makeUnreadStore();
+    const first = makeRoom('!first:example.org');
+    const second = makeRoom('!second:example.org');
+    const show = (room: Room, lastActivityTs: number) =>
+      renderAgents(
+        {
+          visibleAgents: [
+            {
+              userId: '@mindroom_dev:example.org',
+              name: 'DevAgent',
+              dmRoom: room,
+              directRoomId: room.roomId,
+              lastActivityTs,
+            },
+          ],
+        },
+        store
+      );
+    const view = show(first, 1000);
+    const openOptions = (room: Room) => {
+      const row = view.root.findByProps({ 'data-room-row': room.roomId });
+      act(() => {
+        row.findByType('button').props.onClick();
+      });
+    };
+    openOptions(first);
+    show(first, 2000);
+    expect(view.root.findByProps({ role: 'menu' }).props['data-menu-room']).toBe(first.roomId);
+
+    show(second, 3000);
+    expect(view.root.findAllByProps({ role: 'menu' })).toHaveLength(0);
+    openOptions(second);
+    expect(view.root.findByProps({ role: 'menu' }).props['data-menu-room']).toBe(second.roomId);
+  });
+
   it('shows the active-run green dot and accessible description only when the agent has an active run', () => {
     const devRoom = makeRoom('!dm-dev:example.org');
     const researcherRoom = makeRoom('!dm-researcher:example.org');

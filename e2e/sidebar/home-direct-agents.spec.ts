@@ -72,7 +72,22 @@ test('Home opens the same newest agent DM that Direct Messages lists first', asy
       isDirect: true,
     });
   const [older, newer] = await Promise.all([createDm('Earlier DM'), createDm('Thread reply DM')]);
+  const archivePath = (roomId: string) =>
+    `/user/${encodeURIComponent(viewer.userId)}/rooms/${encodeURIComponent(roomId)}/account_data/io.mindroom.archived`;
+  const isArchived = async (roomId: string) =>
+    (
+      await matrixFetch<{ archived: boolean }>(HOMESERVER, archivePath(roomId), {
+        accessToken: viewer.accessToken,
+      })
+    ).archived;
   await Promise.all([
+    ...[older, newer].map((roomId) =>
+      matrixFetch(HOMESERVER, archivePath(roomId), {
+        method: 'PUT',
+        accessToken: viewer.accessToken,
+        body: JSON.stringify({ archived: false }),
+      })
+    ),
     joinRoom(HOMESERVER, agent.accessToken, older),
     joinRoom(HOMESERVER, agent.accessToken, newer),
     setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'm.direct', {
@@ -87,6 +102,19 @@ test('Home opens the same newest agent DM that Direct Messages lists first', asy
     msgtype: 'm.text',
     body: 'A newer message than the other thread root',
   });
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
+  const nav = homeNav(page);
+  await nav.getByRole('tab', { name: /^Agents(?:,|$)/ }).click();
+  const agents = nav.getByTestId('home-agents-section');
+  const firstAgentDm = roomLink(agents, older);
+  await expect(firstAgentDm).toBeVisible();
+  await expect(roomLink(agents, newer)).toHaveCount(0);
+  await firstAgentDm.hover();
+  await agents.getByRole('button', { name: 'More Options', exact: true }).click();
+  const archive = page.getByRole('menuitem', { name: 'Archive Room', exact: true });
+  await expect(archive).toBeVisible();
+
   await sendRoomMessage(HOMESERVER, agent.accessToken, newer, {
     msgtype: 'm.text',
     body: 'The latest real message is a thread reply',
@@ -96,13 +124,12 @@ test('Home opens the same newest agent DM that Direct Messages lists first', asy
     topic: 'A later topic change is not conversation activity',
   });
 
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
-  const nav = homeNav(page);
-  await nav.getByRole('tab', { name: /^Agents(?:,|$)/ }).click();
-  const agents = nav.getByTestId('home-agents-section');
   const latestAgentDm = roomLink(agents, newer);
   await expect(latestAgentDm).toBeVisible();
   await expect(roomLink(agents, older)).toHaveCount(0);
+  // A menu opened for the earlier DM must not offer actions for its replacement.
+  await expect(archive).toHaveCount(0);
+  expect(await Promise.all([isArchived(older), isArchived(newer)])).toEqual([false, false]);
   await latestAgentDm.click();
   await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname)).toBe(`/home/${newer}`);
   await captureShot(page, 'agent-dm-by-message');
@@ -125,6 +152,15 @@ test('Home opens the same newest agent DM that Direct Messages lists first', asy
       )
     )
     .toEqual([newer, older]);
+
+  // The replacement room still gets its own menu and can only be archived by a fresh action.
+  await railNav(page).getByRole('button', { name: 'Home', exact: true }).click();
+  await nav.getByRole('tab', { name: /^Agents(?:,|$)/ }).click();
+  await latestAgentDm.hover();
+  await agents.getByRole('button', { name: 'More Options', exact: true }).click();
+  await archive.click();
+  await expect.poll(() => isArchived(newer)).toBe(true);
+  expect(await isArchived(older)).toBe(false);
 });
 
 test('browses and filters Home lists without losing conversations or Direct Messages rail preferences', async ({
