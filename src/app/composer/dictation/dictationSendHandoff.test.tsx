@@ -1135,6 +1135,7 @@ describe('dictationSendHandoff', () => {
       room: makeRoom('!discard-companion:example.org'),
       docSnapshot: makeDoc('Sample draft'),
       stagedSnapshot: [item],
+      deferredDraft: true,
       prepareAttachmentsForSend,
       uploadItem,
     });
@@ -1220,6 +1221,7 @@ describe('dictationSendHandoff', () => {
       attachments: access,
       stagedSnapshot: [first, second],
       tracksEnrollment: true,
+      deferredDraft: true,
       prepareAttachmentsForSend: prepareForSend,
       uploadItem,
     });
@@ -1261,6 +1263,7 @@ describe('dictationSendHandoff', () => {
       session: send.session,
       attachments: makeAttachmentAccess([item]).access,
       stagedSnapshot: [item],
+      deferredDraft: true,
       prepareAttachmentsForSend: async (_room, items) => items,
       uploadItem,
     });
@@ -2805,6 +2808,7 @@ describe('dictationSendHandoff', () => {
           ownerKey,
           session: send.session,
           docSnapshot: caption,
+          deferredDraft: true,
           prepareAttachmentsForSend: async (_room, items) => items,
           sessions: { startSendSession, restoreText: vi.fn() },
           createVoiceUploadItems,
@@ -3242,6 +3246,7 @@ describe('dictationSendHandoff', () => {
           rootModel,
           attachments: access,
           ask: kind === 'home' ? { ...HOME_ASK, onLocalEcho, onSendingChange } : undefined,
+          deferredDraft: true,
           prepareAttachmentsForSend: vi.fn(async (_r, items) => items),
           sessions: { startSendSession, restoreText: vi.fn() },
           createVoiceUploadItems,

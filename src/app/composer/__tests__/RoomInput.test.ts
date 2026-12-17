@@ -2545,6 +2545,173 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
+  it.each(['sent', 'failed'] as const)(
+    'keeps the voice caption tied to its retained paste (re-encryption outcome: %s)',
+    async (outcome) => {
+      const store = createStore();
+      const room: Room = createRoom();
+      mxState.getRoom.mockReturnValue(room);
+      const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread', room };
+      const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+      const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
+      const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
+      const raw = createPasteMarker(marker);
+      const item = createUploadItem(file, {
+        metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
+      });
+      const { renderer } = await renderRoomInput(store, props);
+      await act(async () => {
+        store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/plaintext' });
+        store.set(board, { type: 'PUT', item });
+      });
+      act(() => renderer.unmount());
+      room.hasEncryptionStateEvent = () => true;
+
+      const reopened = await renderRoomInput(store, props);
+      expect(store.get(board)).toEqual([item]);
+      stageComposerText(`Paste: ${raw}`);
+      setEditorText('Paste: ');
+      customEditorState.editor!.children[0]!.children.push(
+        createRoomInputPasteMarkerElement({ ...marker, raw })
+      );
+      resetEditorOnNextSend();
+      if (outcome === 'failed') {
+        const encrypt = encryptionState.encryptAttachment.getMockImplementation()!;
+        encryptionState.encryptAttachment.mockImplementation((data) =>
+          data.byteLength === file.size
+            ? Promise.reject(new Error('paste encryption failed'))
+            : encrypt(data)
+        );
+      }
+      await openVoiceRecorder(reopened.renderer);
+      queuePrimaryVoiceSend(new File(['recording'], 'voice.m4a', { type: 'audio/mp4' }), 1000);
+      await act(async () => {
+        const sending = getPrimarySendButton(reopened.renderer).props.onClick();
+        if (outcome === 'failed') await Promise.resolve(sending).catch(() => undefined);
+        else await sending;
+      });
+
+      const messages = mxState.sendMessage.mock.calls.map(([, content]) => content);
+      if (outcome === 'sent') {
+        expect(messages).toEqual([
+          expect.objectContaining({ body: file.name, file: expect.objectContaining({ v: 'v2' }) }),
+          expect.objectContaining({
+            body: 'voice.m4a',
+            file: expect.objectContaining({ v: 'v2' }),
+          }),
+          expect.objectContaining({ body: `Paste: ${raw}` }),
+        ]);
+        expect(messages[0]).not.toHaveProperty('url');
+        expect(store.get(board)).toEqual([]);
+      } else {
+        expect(messages).toEqual([]);
+        expect(store.get(board)).toEqual([expect.objectContaining({ originalFile: file })]);
+      }
+      expect(store.get(voiceAutoSendPendingAtom)).toBe(false);
+      act(() => reopened.renderer.unmount());
+    }
+  );
+
+  it.each([
+    ['Finish & Send', false],
+    ['Finish & Send', true],
+    ['Send as Voice', true],
+  ] as const)(
+    're-encrypts a retained dictation companion on %s (already uploaded: %s)',
+    async (action, ready) => {
+      const store = createStore();
+      const room: Room = createRoom();
+      room.findEventById = () => undefined;
+      mxState.getRoom.mockReturnValue(room);
+      const threadId = action === 'Send as Voice' ? '$voice-fallback' : `$finish-${ready}`;
+      const props = { view: 'column', appDraftView: 'app-orchard', threadId, room };
+      const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
+      const file = new File(['notes'], 'orchard.txt', { type: 'text/plain' });
+      const item = createUploadItem(file);
+      const { renderer } = await renderRoomInput(store, props);
+      // The retained board may hold either an unsent local File or an earlier plaintext upload.
+      act(() => {
+        if (ready) store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/plaintext' });
+        store.set(board, { type: 'PUT', item });
+        renderer.unmount();
+      });
+      room.hasEncryptionStateEvent = () => true;
+
+      const asVoice = action === 'Send as Voice';
+      const session = {
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        finish: vi.fn(async () =>
+          asVoice
+            ? { status: 'failed' as const, failedSegments: 1, completedSegments: 0 }
+            : { status: 'completed' as const, text: 'Dictated text' }
+        ),
+        buildVoiceAudio: vi.fn(async () => ({
+          file: new File(['voice'], 'dictation.wav', { type: 'audio/wav' }),
+          duration: 1000,
+        })),
+        completeVoiceFallback: vi.fn(() => ({})),
+      };
+      dictationState.canSend = true;
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      const reopened = await renderRoomInput(store, props);
+      expect(store.get(board)).toEqual([item]);
+      setEditorText('');
+      const upload = createDeferred<{ content_uri: string }>();
+      if (!ready) mxState.uploadContent.mockReturnValueOnce(upload.promise);
+      const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+      const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+      try {
+        await submitComposer();
+        expect(session.finish).toHaveBeenCalledOnce();
+        if (asVoice) {
+          const failed = store.get(detachedDictationSendsAtom).get(key);
+          expect(failed?.status).toBe('failed');
+          await act(async () => failed!.sendAsVoice());
+        }
+        if (!ready) {
+          await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledOnce());
+          const [replacement] = store.get(board);
+          expect(replacement).toMatchObject({ originalFile: file, encInfo: { v: 'v2' } });
+          expect(replacement!.file).not.toBe(file);
+          expect(store.get(roomUploadAtomFamily(replacement!.file)).status).toBe(
+            UploadStatus.Loading
+          );
+          expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false);
+          expect(mxState.sendMessage).not.toHaveBeenCalled();
+          await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/re-encrypted' }));
+        }
+        await act(async () => {
+          await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(2), {
+            timeout: 1000,
+          });
+        });
+        const [target, companion] = mxState.sendMessage.mock.calls[0]!;
+        const [, trailing] = mxState.sendMessage.mock.calls[1]!;
+        expect(target).toBe(ROOM_ID);
+        expect(companion).toMatchObject({
+          body: file.name,
+          file: { v: 'v2' },
+          'm.relates_to': expect.objectContaining({ event_id: props.threadId }),
+        });
+        expect(companion).not.toHaveProperty('url');
+        expect(trailing).toMatchObject(
+          asVoice ? { body: 'dictation.wav', file: { v: 'v2' } } : { body: 'Dictated text' }
+        );
+        expect(mxState.uploadContent.mock.calls.every(([uploaded]) => uploaded !== file)).toBe(
+          true
+        );
+        expect(store.get(board)).toEqual([]);
+        expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false);
+      } finally {
+        serializer.mockRestore();
+        act(() => reopened.renderer.unmount());
+      }
+    }
+  );
+
   it('keeps a failed Finish & Send attachment for its retry after Back, reopen and a new Send', async () => {
     const store = createStore();
     const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
@@ -2983,7 +3150,7 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
-  it('leaves a plaintext-prepared companion staged after the room becomes encrypted', async () => {
+  it('leaves a plaintext-prepared companion staged if late encryption fails', async () => {
     const store = createStore();
     const companion = new File(['attachment'], 'plaintext-companion.txt', {
       type: 'text/plain',
@@ -2995,6 +3162,10 @@ describe('RoomInput', () => {
 
     mxState.getRoom.mockImplementation((roomId: string) => createRoom(roomId, true));
     await updateRoomInput(renderer, store, { encryptedRoom: true });
+    const encrypt = encryptionState.encryptAttachment.getMockImplementation()!;
+    encryptionState.encryptAttachment
+      .mockImplementationOnce(encrypt)
+      .mockRejectedValueOnce(new Error('companion encryption failed'));
     queuePrimaryVoiceSend(
       new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }),
       725,
@@ -3003,6 +3174,7 @@ describe('RoomInput', () => {
     );
     await submitComposer();
 
+    expect(encryptionState.encryptAttachment).toHaveBeenCalledTimes(2);
     expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
     expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
       body: 'voice.m4a',

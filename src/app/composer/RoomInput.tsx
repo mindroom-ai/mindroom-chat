@@ -748,7 +748,6 @@ export function RoomInput({
     },
   });
 
-  const prepareAttachmentsForSend = deferredDraft ? attachments.prepareForSend : undefined;
   const voice = useRoomInputVoice({
     mx,
     composer,
@@ -760,7 +759,8 @@ export function RoomInput({
     recover: voiceActive,
     stagedList: attachments.itemsAtom,
     stagedDraftKey,
-    prepareAttachmentsForSend,
+    deferredDraft,
+    prepareAttachmentsForSend: attachments.prepareForSend,
   });
 
   const closeAutocomplete = useCallback(() => setAutocompleteQuery(undefined), []);
@@ -942,7 +942,8 @@ export function RoomInput({
             getModelController(mx).restoreRootModelDraft(target, content),
           createVoiceUploadItems: transport.createVoiceUploadItems,
           uploadItem: transport.uploadItem,
-          prepareAttachmentsForSend,
+          deferredDraft,
+          prepareAttachmentsForSend: attachments.prepareForSend,
           clearReplyDraft,
           resetComposer: composer.resetText,
           stopTyping: () => sendTypingStatus(false),
@@ -1218,7 +1219,6 @@ export function RoomInput({
       threadId,
       threadingEnabled,
       mx,
-      prepareAttachmentsForSend,
       runActingCommand,
       sendTarget,
       sendThreadId,

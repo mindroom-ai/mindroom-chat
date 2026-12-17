@@ -347,6 +347,8 @@ describe('RoomInput dictation layout and submit guard', () => {
         transport: {} as never,
         sessions: {} as never,
         stagedList: {} as never,
+        deferredDraft: false,
+        prepareAttachmentsForSend: vi.fn(async () => []),
         recover: false,
       });
       return <>{voice.microphone}</>;

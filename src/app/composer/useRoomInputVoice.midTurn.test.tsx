@@ -148,7 +148,9 @@ const setup = (
       },
       sessions: { hasActiveSendSession: () => false, startSendSession },
       stagedList: extra?.stagedList ?? composerUploadItemsAtom(ROOM_ID, undefined),
-      prepareAttachmentsForSend: extra?.prepareAttachmentsForSend,
+      deferredDraft: extra?.prepareAttachmentsForSend !== undefined,
+      prepareAttachmentsForSend:
+        extra?.prepareAttachmentsForSend ?? (async (_room, items) => items),
     });
     return <>{voice.renderRecorder(() => void voice.sendAtPress(() => undefined, false))}</>;
   }
