@@ -779,7 +779,7 @@ export function RoomInput({
   });
   const { clear: clearAiEdit, onChange: onAiEditChange, onKeyDown: onAiEditKeyDown } = aiEdit;
   useReportComposerWork(
-    roomId,
+    replyAtom,
     attachments.itemsAtom,
     !!aiEdit.panel || waitingForModel || dictation.voiceFallbackPending
   );

@@ -1307,15 +1307,16 @@ export const useRoomInputSendSessionController = ({
     ),
     () => parkVersions.get(mx) ?? 0
   );
+  const subscribeSlot = useCallback(
+    (listener: () => void) => {
+      slot.listeners.add(listener);
+      return () => slot.listeners.delete(listener);
+    },
+    [slot]
+  );
   // A composer with a send of its own takes another over once its own is done.
   const ownBusy = useSyncExternalStore(
-    useCallback(
-      (listener: () => void) => {
-        slot.listeners.add(listener);
-        return () => slot.listeners.delete(listener);
-      },
-      [slot]
-    ),
+    subscribeSlot,
     () => !!slot.session || slot.queued.length > 0
   );
   useEffect(() => {
@@ -1396,16 +1397,7 @@ export const useRoomInputSendSessionController = ({
     [parkSlot, slotRef]
   );
 
-  const joinedSendPending = useSyncExternalStore(
-    useCallback(
-      (listener: () => void) => {
-        slot.listeners.add(listener);
-        return () => slot.listeners.delete(listener);
-      },
-      [slot]
-    ),
-    () => slot.adopted
-  );
+  const joinedSendPending = useSyncExternalStore(subscribeSlot, () => slot.adopted);
 
   const hasActiveSendSession = useCallback(
     (file?: TUploadContent) => {

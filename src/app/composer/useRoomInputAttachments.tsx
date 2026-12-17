@@ -540,6 +540,11 @@ export const useRoomInputAttachments = ({
     [createUploadItems, deferUpload]
   );
 
+  const isLiveView = useCallback(
+    () => active() && mounted.current && !current.current.passive && current.current.view === view,
+    [active, view]
+  );
+
   const restorePastes = useCallback((): Promise<boolean> => {
     const restore = async (): Promise<boolean> => {
       const { roomId: restoreRoomId, draftKey: restoreDraftKey } = current.current;
@@ -570,10 +575,7 @@ export const useRoomInputAttachments = ({
         editor: activeEditor,
       } = current.current;
       if (
-        !active() ||
-        !mounted.current ||
-        current.current.passive ||
-        current.current.view !== view ||
+        !isLiveView() ||
         (stagedListKey === undefined && activeRoomId !== restoreRoomId) ||
         activeDraftKey !== restoreDraftKey
       ) {
@@ -596,7 +598,7 @@ export const useRoomInputAttachments = ({
     const next = pasteRestores.current.then(restore, restore);
     pasteRestores.current = next.catch(() => true);
     return next;
-  }, [access, active, missingPastes, prepareLocalItems, stagedListKey, userId, view]);
+  }, [access, active, isLiveView, missingPastes, prepareLocalItems, stagedListKey, userId, view]);
   const restorePastesRef = useRef(restorePastes);
   restorePastesRef.current = restorePastes;
 
@@ -689,7 +691,7 @@ export const useRoomInputAttachments = ({
       explicitItems?: TUploadItem[],
       options?: DeferredPreparation
     ): Promise<TUploadItem[]> => {
-      const targetAtom = composerUploadItemsAtom(listKey(targetRoom.roomId), view);
+      const targetAtom = getTargetAtom(targetRoom.roomId);
       const readyForPrep = (item: TUploadItem) =>
         isUploadItemReady(options?.retry ? { ...item, prepError: undefined } : item);
       const candidates = (explicitItems ?? access.snapshot().staged).filter(readyForPrep);
@@ -772,7 +774,7 @@ export const useRoomInputAttachments = ({
       }
       return ready;
     },
-    [access, listKey, maxUploadSize, mx, notify, store, syncEnrolled, syncUploadWatches, view]
+    [access, getTargetAtom, maxUploadSize, mx, notify, store, syncEnrolled, syncUploadWatches]
   );
 
   // A preview can display the text, but must not recover or clean up another board's pastes.
@@ -787,15 +789,7 @@ export const useRoomInputAttachments = ({
           draftKey: activeDraftKey,
           editor: activeEditor,
         } = current.current;
-        if (
-          !userId ||
-          !active() ||
-          !mounted.current ||
-          current.current.passive ||
-          current.current.view !== view ||
-          activeRoomId !== roomId ||
-          activeDraftKey !== draftKey
-        ) {
+        if (!userId || !isLiveView() || activeRoomId !== roomId || activeDraftKey !== draftKey) {
           return undefined;
         }
         const keptDraftKey = draftKey ?? getRoomInputDraftKey(userId, roomId);
@@ -808,7 +802,7 @@ export const useRoomInputAttachments = ({
         return forgetPastesOutsideDraft(userId, keptDraftKey, held);
       })
       .catch(() => undefined);
-  }, [active, draftKey, passive, roomId, store, userId, view]);
+  }, [draftKey, isLiveView, passive, roomId, store, userId]);
 
   // Synchronous when every chip has its file, so a plain send starts in the same task.
   const settlePastes = useCallback(

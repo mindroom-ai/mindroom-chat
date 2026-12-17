@@ -31,7 +31,7 @@ import type {
 } from '../dictation/dictationAudioCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
-import { composerUploadItemsAtom } from '../roomInputDrafts';
+import { composerReplyDraftAtom, composerUploadItemsAtom } from '../roomInputDrafts';
 import { useReportComposerWork } from '../useReportComposerWork';
 import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
 import { Anchor, Docked, PhoneSelection } from './ComposerAiEdit.css';
@@ -182,7 +182,11 @@ async function mount({
       trackSelectionRange: !phoneLayout,
       transcriber: voice ? () => voice : undefined,
     });
-    useReportComposerWork(id, composerUploadItemsAtom(id, draftView?.view), !!ai.panel);
+    useReportComposerWork(
+      composerReplyDraftAtom(id, draftView?.view),
+      composerUploadItemsAtom(id, draftView?.view),
+      !!ai.panel
+    );
     return (
       <div ref={container} className={Anchor}>
         {!ai.panel && ai.selection && (

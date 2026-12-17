@@ -1031,6 +1031,24 @@ const resetEditorOnNextSend = () => {
   editorMocks.resetEditor.mockImplementationOnce(() => setEditorText(''));
 };
 
+const createPasteFixture = () => {
+  const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
+  const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
+  const raw = createPasteMarker(marker);
+  const item = createUploadItem(file, {
+    metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
+  });
+  const stageCaption = () => {
+    stageComposerText(`Paste: ${raw}`);
+    setEditorText('Paste: ');
+    customEditorState.editor!.children[0]!.children.push(
+      createRoomInputPasteMarkerElement({ ...marker, raw })
+    );
+    resetEditorOnNextSend();
+  };
+  return { file, raw, item, stageCaption };
+};
+
 const submitComposer = async () => {
   await act(async () => {
     customEditorState.props!.onKeyDown?.({ key: 'Enter', preventDefault: vi.fn() });
@@ -2553,12 +2571,7 @@ describe('RoomInput', () => {
       mxState.getRoom.mockReturnValue(room);
       const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread', room };
       const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
-      const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
-      const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
-      const raw = createPasteMarker(marker);
-      const item = createUploadItem(file, {
-        metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
-      });
+      const { file, raw, item, stageCaption } = createPasteFixture();
       const { renderer } = await renderRoomInput(store, props);
       await act(async () => {
         store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/plaintext' });
@@ -2569,12 +2582,7 @@ describe('RoomInput', () => {
 
       const reopened = await renderRoomInput(store, props);
       expect(store.get(board)).toEqual([item]);
-      stageComposerText(`Paste: ${raw}`);
-      setEditorText('Paste: ');
-      customEditorState.editor!.children[0]!.children.push(
-        createRoomInputPasteMarkerElement({ ...marker, raw })
-      );
-      resetEditorOnNextSend();
+      stageCaption();
       if (outcome === 'failed') {
         const encrypt = encryptionState.encryptAttachment.getMockImplementation()!;
         encryptionState.encryptAttachment.mockImplementation((data) =>
@@ -2717,12 +2725,7 @@ describe('RoomInput', () => {
     const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
     const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
-    const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
-    const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
-    const raw = createPasteMarker(marker);
-    const item = createUploadItem(file, {
-      metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
-    });
+    const { file, raw, item, stageCaption } = createPasteFixture();
     store.set(board, { type: 'PUT', item });
     store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/pasted' });
     const session = {
@@ -2743,12 +2746,7 @@ describe('RoomInput', () => {
     dictationState.getLiveStatus.mockReturnValue('sendable');
     dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
     const { renderer } = await renderRoomInput(store, props);
-    stageComposerText(`Paste: ${raw}`);
-    setEditorText('Paste: ');
-    customEditorState.editor!.children[0]!.children.push(
-      createRoomInputPasteMarkerElement({ ...marker, raw })
-    );
-    resetEditorOnNextSend();
+    stageCaption();
     await submitComposer();
     expect(session.finish).toHaveBeenCalledOnce();
     const failed = store.get(detachedDictationSendsAtom).get(key);
@@ -2791,24 +2789,14 @@ describe('RoomInput', () => {
     const store = createStore();
     const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
-    const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
-    const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
-    const raw = createPasteMarker(marker);
-    const item = createUploadItem(file, {
-      metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
-    });
+    const { file, raw, item, stageCaption } = createPasteFixture();
     const pasteUpload = createDeferred<{ content_uri: string }>();
     const voiceUpload = createDeferred<{ content_uri: string }>();
     store.set(roomUploadAtomFamily(file), { promise: pasteUpload.promise });
     store.set(board, { type: 'PUT', item });
     mxState.uploadContent.mockReturnValueOnce(voiceUpload.promise);
     const { renderer } = await renderRoomInput(store, props);
-    stageComposerText(`Paste: ${raw}`);
-    setEditorText('Paste: ');
-    customEditorState.editor!.children[0]!.children.push(
-      createRoomInputPasteMarkerElement({ ...marker, raw })
-    );
-    resetEditorOnNextSend();
+    stageCaption();
     await openVoiceRecorder(renderer);
     queuePrimaryVoiceSend(new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }), 1000);
     let sending!: Promise<void>;
