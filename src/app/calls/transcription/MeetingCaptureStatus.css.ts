@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 
 const wrap = {
@@ -20,7 +21,7 @@ export const Strip = style([
     marginBlock: config.space.S100,
     paddingInline: config.space.S200,
     paddingBlock: config.space.S100,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.composer,
     overflowWrap: 'anywhere',
     color: color.SurfaceVariant.OnContainer,
   },
