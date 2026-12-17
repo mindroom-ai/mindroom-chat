@@ -327,11 +327,12 @@ test('Jump to Latest replaces a reply permalink without returning to unread', as
     );
     await expect(thread.row(thread.newest)).toBeInViewport();
     thread.releaseOlder();
-    await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
+    await expect.poll(() => thread.acknowledged).toContain(thread.newest);
     await expect(thread.row(thread.newest)).toBeInViewport();
     await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
     await expect(thread.warning).toHaveCount(0);
     await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+    expect(new Set(thread.dispatched)).toEqual(new Set([thread.newest]));
   } finally {
     thread.releaseOlder();
   }

@@ -945,6 +945,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const choice = resolveThreadOpening({
       ...openingHistory,
       previewTail,
+      checkPreviewWindow: !!previewTail || (deadline && !serverSyncApplied),
       requireReceiptInTail: !deadline && !open.settled,
       visibleRow: (id, event) => {
         const anchor = attachmentSends.anchorByTail.get(id);

@@ -1,5 +1,13 @@
-import { MatrixEvent, ReceiptType, type Room, type Thread } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import {
+  createClient,
+  MatrixEvent,
+  ReceiptType,
+  RoomEvent,
+  type Room,
+  type Thread,
+} from 'matrix-js-sdk';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { resolveThreadOpening } from './threadOpeningUnread';
 
 const rootId = '$root';
@@ -30,6 +38,10 @@ const open = (
   {
     threadReceipt,
     privateThreadReceipt,
+    syntheticThreadReceipt,
+    unthreadedReceipt,
+    previewTail,
+    checkPreviewWindow,
     unknownUnthreaded = false,
     rootRead = true,
     complete = true,
@@ -39,6 +51,10 @@ const open = (
   }: {
     threadReceipt?: string;
     privateThreadReceipt?: string;
+    syntheticThreadReceipt?: string;
+    unthreadedReceipt?: string;
+    previewTail?: MatrixEvent;
+    checkPreviewWindow?: boolean;
     unknownUnthreaded?: boolean;
     rootRead?: boolean;
     complete?: boolean;
@@ -54,13 +70,27 @@ const open = (
     getReadReceiptForUserId: () =>
       rootRead ? { eventId: rootId, data: { ts: 10, thread_id: 'main' } } : undefined,
   } as unknown as Room;
+  if (unthreadedReceipt) {
+    const client = createClient({ baseUrl: 'https://example.org', userId: reader });
+    onTestFinished(keepUnthreadedReceiptEvents(client));
+    client.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        content: { [unthreadedReceipt]: { 'm.read': { [reader]: { ts: 999 } } } },
+      }),
+      room
+    );
+  }
   const thread = {
     room,
     id: rootId,
     rootEvent: root,
     events,
-    getReadReceiptForUserId: (_user: string, _real: boolean, type: ReceiptType) => {
-      const eventId = type === ReceiptType.ReadPrivate ? privateThreadReceipt : threadReceipt;
+    getReadReceiptForUserId: (_user: string, real: boolean, type: ReceiptType) => {
+      const eventId =
+        type === ReceiptType.ReadPrivate
+          ? privateThreadReceipt
+          : ((real ? undefined : syntheticThreadReceipt) ?? threadReceipt);
       return eventId ? { eventId, data: { ts: 999, thread_id: rootId } } : undefined;
     },
   } as unknown as Thread;
@@ -75,6 +105,8 @@ const open = (
     requireReceiptInTail,
     connectedTail,
     visibleRow,
+    previewTail,
+    checkPreviewWindow,
   });
 };
 
@@ -92,6 +124,33 @@ describe('ordinary thread opening evidence', () => {
     expect(open([root, first, later, own], { threadReceipt: '$later' })).toBe('latest');
   });
 
+  it('checks newer preview replies against real scoped or named unthreaded receipts', () => {
+    const events = [root, first, later, own];
+    const preview = { previewTail: first, syntheticThreadReceipt: '$own' };
+    expect(open(events, { ...preview, threadReceipt: '$first' })).toEqual(unread('$later'));
+    expect(open(events, { ...preview, privateThreadReceipt: '$later' })).toBe('latest');
+    expect(open(events, { ...preview, unthreadedReceipt: '$later' })).toBe('latest');
+    expect(open(events, { ...preview, unthreadedReceipt: '$not-held' })).toBe('gap');
+    expect(open([root, first, own], preview)).toBe('latest');
+  });
+
+  it('does not match a measured preview when another peer reply intervened before the same tail', () => {
+    const options = { checkPreviewWindow: true };
+    const saved = open([root, first, later], options);
+    expect(saved).toMatchObject({
+      eventId: '$first',
+      incomplete: false,
+      previewWindow: expect.any(String),
+    });
+    expect(open([root, first, later], { ...options, previewTail: later })).toEqual(saved);
+    const intervening = open([root, first, message('$intervening', 25), later], {
+      ...options,
+      previewTail: later,
+    });
+    expect(intervening).toMatchObject(unread('$first'));
+    expect(intervening).not.toEqual(saved);
+  });
+
   it('places a late finish at its original reply, not at the newer reply or the edit', () => {
     const answer = message('$answer', 11);
     const finish = message('$finish', 35, writer, {
@@ -107,6 +166,11 @@ describe('ordinary thread opening evidence', () => {
     const events = [root, answer, first, later, finish];
     expect(open(events, { threadReceipt: '$first' })).toEqual(unread('$answer'));
     expect(open(events, { threadReceipt: '$finish' })).toBe('latest');
+    const preview = { previewTail: later, syntheticThreadReceipt: '$own' };
+    expect(open([...events, own], { ...preview, threadReceipt: '$later' })).toEqual(
+      unread('$answer')
+    );
+    expect(open([...events, own], { ...preview, threadReceipt: '$finish' })).toBe('latest');
     const unknowns = [{ unknownUnthreaded: true }, { threadReceipt: '$missing-public' }];
     for (const unknown of unknowns) {
       const gap = { complete: false, ...unknown };

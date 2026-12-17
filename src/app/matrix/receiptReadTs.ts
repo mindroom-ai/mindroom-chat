@@ -277,14 +277,14 @@ const maxOf = (...values: Array<number | undefined>): number | undefined => {
   return known.length > 0 ? Math.max(...known) : undefined;
 };
 
-const unthreadedReceipts = (room: Room, userId: string) => {
+const unthreadedReceipts = (room: Room, userId: string, realOnly = false) => {
   const seen = namedEvents.get(room)?.seen;
   const receipts: { eventId: string | undefined; ts: number }[] = [];
   for (const type of readTypes) {
     const receipt = seen?.get(seenReceiptKey(userId, type, ''));
     if (receipt) receipts.push(receipt);
   }
-  const sdk = room?.getLastUnthreadedReceiptFor?.(userId);
+  const sdk = !realOnly && room?.getLastUnthreadedReceiptFor?.(userId);
   if (sdk) receipts.push({ eventId: unthreadedReceiptEvents.get(sdk), ts: sdk.ts });
   return receipts;
 };
@@ -318,15 +318,16 @@ export const threadedReceiptEventIds = (
   room: Room,
   userId: string,
   threadId: string,
-  thread?: Thread | null
+  thread?: Thread | null,
+  realOnly = false
 ) => {
   const ids = new Set<string>();
   for (const type of readTypes) {
     const seen = namedEvents.get(room)?.seen?.get(seenReceiptKey(userId, type, threadId));
     if (seen) ids.add(seen.eventId);
     // An SDK synthetic receipt can mask the real receipt outside the loaded timeline.
-    for (const realOnly of [false, true]) {
-      const receipt = thread?.getReadReceiptForUserId?.(userId, realOnly, type);
+    for (const ignoreSynthetic of realOnly ? [true] : [false, true]) {
+      const receipt = thread?.getReadReceiptForUserId?.(userId, ignoreSynthetic, type);
       if (receipt && receipt.data?.thread_id === threadId) ids.add(receipt.eventId);
     }
   }
@@ -343,6 +344,7 @@ export const exactThreadReceiptState = (
     lookup,
     knownEvents = [],
     knownTargets,
+    realOnly = false,
     includeUnresolvedUnthreaded = true,
     onUnresolved,
   }: {
@@ -350,6 +352,7 @@ export const exactThreadReceiptState = (
     lookup?: RoomReceiptLookup | undefined;
     knownEvents?: readonly (MatrixEvent | undefined)[];
     knownTargets?: ReadonlyMap<string, MatrixEvent> | undefined;
+    realOnly?: boolean;
     /** Display can estimate with receipt time; sending must use actual event positions. */
     includeUnresolvedUnthreaded?: boolean;
     onUnresolved?: () => void;
@@ -363,7 +366,7 @@ export const exactThreadReceiptState = (
     findRoomReceiptEvent(room, id, lookup) ??
     knownEvents.find((event) => event?.getId() === id) ??
     knownTargets?.get(id);
-  for (const { eventId, ts } of unthreadedReceipts(room, userId)) {
+  for (const { eventId, ts } of unthreadedReceipts(room, userId, realOnly)) {
     const resolved = eventId
       ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
       : undefined;
@@ -373,7 +376,7 @@ export const exactThreadReceiptState = (
   }
   const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
-  for (const id of threadedReceiptEventIds(room, userId, threadId, thread)) {
+  for (const id of threadedReceiptEventIds(room, userId, threadId, thread, realOnly)) {
     const raw = find(id);
     const owner = receiptTargetThreadId(roomId, raw, find);
     const ts =

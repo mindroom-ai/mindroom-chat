@@ -103,7 +103,14 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     threadPreviewTail: (visit: string) => (threadVisit === visit ? previewTail : undefined),
     resolveThreadOpening: (visit: string, choice: ThreadOpeningChoice, preview?: MatrixEvent) => {
       if (threadVisit !== visit || !isThreadReadProofPending(readProtection)) return false;
-      if (previewTail && (choice !== 'latest' || typeof destination === 'object')) opening = false;
+      if (previewTail)
+        opening &&=
+          typeof destination === 'object'
+            ? typeof choice === 'object' &&
+              choice.eventId === destination.eventId &&
+              !!choice.previewWindow &&
+              choice.previewWindow === destination.previewWindow
+            : choice === 'latest';
       if (opening) destination = choice;
       const reachedEdge = !previewTail && readProtection === 'pending-at-edge';
       previewTail = preview;

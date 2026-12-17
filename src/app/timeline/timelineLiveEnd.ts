@@ -449,7 +449,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         if (!unread || !divider || !element.contains(divider)) return false;
         const top = threadUnreadOpeningTop(element, divider);
         const fits = top >= element.scrollHeight - element.clientHeight - 1;
-        const revealed = unread.revealed();
+        const pendingPreview = bottomFollow.threadPreviewTail(opening.visit);
+        const rechecking = destination.previewWindow !== undefined && !pendingPreview;
+        const revealed = unread.revealed() || rechecking;
         if (!revealed && Math.abs(element.scrollTop - top) > 1) {
           if (fits) opening.scrollThreadToEnd();
           else unread.scrollToOffset(top);
@@ -463,10 +465,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
           return true;
         const preview = fits && landed && unread.hasPreview(element);
         if (landed && (!fits || preview)) unread.anchorMeasurements(divider);
-        if (preview) return true;
-        if (landed) bottomFollow.completeUnreadPlacement(opening.visit);
+        if (preview || pendingPreview) return true;
+        const atEdge = distanceBelowView(element) <= 1;
+        if (landed && (!rechecking || atEdge)) bottomFollow.completeUnreadPlacement(opening.visit);
         else bottomFollow.disarm();
-        opening.setAtBottom(distanceBelowView(element) <= 1);
+        opening.setAtBottom(atEdge);
         return true;
       }
       const previousTop = element.scrollTop;

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { useLayoutEffect, useReducer } from 'react';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1415,7 +1416,14 @@ describe('useHeldRowsLayout', () => {
 });
 
 describe('thread opening placement', () => {
-  it.each(['archive', 'short thread'] as const)(
+  const measuredThreadOpeningCases = [
+    'archive',
+    'short thread',
+    'saved short thread',
+    'saved after move',
+    'saved above edge',
+  ] as const;
+  it.each(measuredThreadOpeningCases)(
     'waits for mounted measurements and the full unread body in a %s',
     (kind) => {
       const visit = '$thread';
@@ -1423,7 +1431,18 @@ describe('thread opening placement', () => {
       const sizes = { scrollHeight: end + 600, clientHeight: 600 };
       const bottomFollow = createBottomFollowOwner();
       bottomFollow.commitThreadVisit(visit, 'pending');
-      bottomFollow.resolveThreadOpening(visit, { eventId: '$unread', incomplete: false });
+      const saved = kind.startsWith('saved');
+      const choice = {
+        eventId: '$unread',
+        incomplete: false,
+        ...(saved && { previewWindow: '$unread' }),
+      };
+      bottomFollow.resolveThreadOpening(
+        visit,
+        choice,
+        saved ? new MatrixEvent({ event_id: '$unread', origin_server_ts: 100 }) : undefined
+      );
+      const initialProtection = saved ? 'pending' : 'unreached';
       const scroller = document.createElement('div');
       const list = scroller.appendChild(document.createElement('div'));
       stubScrollGeometry(scroller, sizes);
@@ -1483,6 +1502,7 @@ describe('thread opening placement', () => {
             visit,
             hasRows: true,
             unread,
+            previewRevealed: unread.revealed,
             setAtBottom: () => undefined,
             scrollThreadToEnd,
           },
@@ -1494,16 +1514,16 @@ describe('thread opening placement', () => {
         renderer = create(<Harness />);
       });
       expect(scroller.scrollTop).toBe(end);
-      expect(bottomFollow.threadReadProtection(visit)).toBe('unreached');
+      expect(bottomFollow.threadReadProtection(visit)).toBe(initialProtection);
       expect(unread.anchorMeasurements).not.toHaveBeenCalled();
 
       mount(rows[0]!);
       act(() => renderer?.update(<Harness />));
-      expect(bottomFollow.threadReadProtection(visit)).toBe('unreached');
+      expect(bottomFollow.threadReadProtection(visit)).toBe(initialProtection);
 
       // A slow preview in a short pane can become visible before the body arrives.
       // Settling it takes no scrolling and must not depend on a reader scroll event.
-      revealed = kind === 'short thread';
+      revealed = kind !== 'archive';
       scrollThreadToEnd.mockClear();
       unreadTile.removeAttribute(LONG_TEXT_PREVIEW_ATTRIBUTE);
       rows[1]!.size += 80;
@@ -1513,7 +1533,17 @@ describe('thread opening placement', () => {
       act(() => renderer?.update(<Harness />));
       expect(scroller.scrollTop).toBe(revealed ? 0 : end + 80);
       expect(scrollThreadToEnd).toHaveBeenCalledTimes(revealed ? 0 : 1);
-      expect(bottomFollow.threadReadProtection(visit)).toBe('end');
+      if (saved) {
+        expect(bottomFollow.threadReadProtection(visit)).toBe('pending');
+        if (kind === 'saved after move') bottomFollow.disarm();
+        if (kind === 'saved above edge') sizes.scrollHeight += 500;
+        bottomFollow.resolveThreadOpening(visit, choice);
+        act(() => renderer?.update(<Harness />));
+        expect(scrollThreadToEnd).not.toHaveBeenCalled();
+      }
+      expect(bottomFollow.threadReadProtection(visit)).toBe(
+        kind === 'saved after move' || kind === 'saved above edge' ? 'unreached' : 'end'
+      );
       act(() => renderer?.unmount());
     }
   );
