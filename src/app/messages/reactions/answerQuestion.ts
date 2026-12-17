@@ -5,6 +5,7 @@ import {
   type ThreadBundleEvidence,
 } from '../../event-store/threads/threadBundledPreviews';
 import { resolveThreadRevision } from '../../event-store/threads/threadRevision';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import {
   readLiveQuestion,
   readRoomQuestionAnswer,
@@ -106,6 +107,7 @@ export const answerQuestion = async (
     })
   )
     return 'stale';
+  if (isClientDeactivated(mx)) return 'stale';
   await toggleReaction(mx, { room, threadId, targetEventId: eventId, key });
   return 'sent';
 };

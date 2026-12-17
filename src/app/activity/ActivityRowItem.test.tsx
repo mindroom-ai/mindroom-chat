@@ -16,6 +16,7 @@ import {
   restoreCachedRoomThreads,
 } from '../event-store/sdk/roomTimelineSdk';
 import { aggregateSyncedQuestionAnswers } from '../matrix/client/clientSyncPolicy';
+import { markClientDeactivated } from '../matrix/client/closeClient';
 import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { buildCrossRoomThreadIndexEntry } from '../threads/cross-room/crossRoomThreadIndex';
@@ -38,6 +39,7 @@ it.each([
   'cold with edit',
   'cold fetch failed',
   'cold unchanged',
+  'cold deactivated during history',
 ])(
   'labels only the actual answer when the mounted question is %s',
   async (change) => {
@@ -210,7 +212,28 @@ it.each([
       expect(room.findEventById('$q')?.isRedacted()).toBe(true);
     }
     if (cold) expect(fetch).not.toHaveBeenCalled();
+    const deferredHistory =
+      change === 'cold deactivated during history'
+        ? Promise.withResolvers<{ chunk: Partial<IEvent>[] }>()
+        : undefined;
+    if (deferredHistory) {
+      request.mockImplementation((_method, path) =>
+        path.includes('/relations/') ? deferredHistory.promise : Promise.resolve({ chunk: [] })
+      );
+    }
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Bad' })));
+    if (deferredHistory) {
+      expect(request.mock.calls.some(([, path]) => path.includes('/relations/'))).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+      const thread = room.getThread('$root');
+      expect(thread?.initialEventsFetched).toBe(false);
+      markClientDeactivated(mx);
+      expect(mx.getBackgroundAbortSignal().aborted).toBe(false);
+      await act(async () => deferredHistory.resolve({ chunk: [question.event] }));
+      expect(mx.getRoom(roomId)).toBe(room);
+      expect(room.getThread('$root')).toBe(thread);
+      expect(thread?.initialEventsFetched).toBe(true);
+    }
     if (decrypting) {
       try {
         const loaded = room.getThread('$root')?.events ?? [];
