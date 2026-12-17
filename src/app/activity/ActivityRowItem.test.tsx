@@ -11,7 +11,7 @@ import {
 import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
-import { insertCachedRoomTimeline } from '../event-store/sdk/roomTimelineSdk';
+import { insertCachedRoomTimeline, restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
 import { aggregateSyncedQuestionAnswers } from '../matrix/client/clientSyncPolicy';
 import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -29,6 +29,8 @@ it.each([
   'reordered',
   'deleted',
   'cold with winner',
+  'cold cached reply with winner',
+  'cold with decrypting winner',
   'cold winner already synced',
   'cold with edit',
   'cold fetch failed',
@@ -107,22 +109,46 @@ it.each([
         },
       });
     const fetch = vi.spyOn(mx, 'fetchRelations');
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+    const decrypting = change === 'cold with decrypting winner';
+    let decryptWinner: (() => void) | undefined;
+    if (decrypting) {
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((candidate) =>
+        candidate.isEncrypted()
+          ? candidate.attemptDecryption({
+              decryptEvent: () => new Promise((resolve) => {
+                decryptWinner = () => resolve({
+                  clearEvent: { type: receipt().getType(), content: receipt().getContent() },
+                });
+              }),
+            } as never)
+          : Promise.resolve()
+      );
+    }
+    const cachedReply = change === 'cold cached reply with winner';
     if (cold) {
-      root.setUnsigned({
+      if (cachedReply) restoreCachedRoomThreads(room, [{ rootEvent: root, latestReply: question }]);
+      else {
+        root.setUnsigned({
         'm.relations': {
           'm.thread': { count: 1, latest_event: question.event, current_user_participated: true },
         },
       });
-      await insertCachedRoomTimeline({ mx, room, events: [root] });
+        await insertCachedRoomTimeline({ mx, room, events: [root] });
+      }
       expect(room.getThread('$root')?.initialEventsFetched).toBe(false);
-      expect(room.findEventById('$q')).toBeUndefined();
-      vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+      expect(!!room.findEventById('$q')).toBe(cachedReply);
       const history =
-        change === 'cold with winner'
-          ? receipt()
-          : change === 'cold with edit'
-            ? replacement(options)
-            : undefined;
+        decrypting
+          ? event('$accepted', -1000, {
+              type: 'm.room.encrypted',
+              content: { 'm.relates_to': receipt().getRelation(), ciphertext: 'opaque' },
+            })
+          : change === 'cold with winner' || cachedReply
+            ? receipt()
+            : change === 'cold with edit'
+              ? replacement(options)
+              : undefined;
       if (change === 'cold fetch failed' || change === 'cold winner already synced')
         request.mockRejectedValueOnce(new Error('offline'));
       else
@@ -131,7 +157,7 @@ it.each([
         });
     } else {
       room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
-      room.createThread('$root', root, [], false);
+      await room.createThread('$root', root, [], false).initialize();
       await sync(question);
       expect(room.findEventById('$q')).toBeDefined();
     }
@@ -177,6 +203,14 @@ it.each([
     }
     if (cold) expect(fetch).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Bad' })));
+    if (decrypting) {
+      try {
+        expect(decryptWinner).toBeDefined();
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        await act(async () => decryptWinner?.());
+      }
+    }
     expect(send).toHaveBeenCalledTimes(sends ? 1 : 0);
     if (syncedWinner) expect(fetch).not.toHaveBeenCalled();
     else if (cold) {
@@ -196,9 +230,9 @@ it.each([
         { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$q', key: '❌' } },
         expect.any(String)
       );
-    if (won || change === 'cold with winner' || sends) {
+    if (won || change === 'cold with winner' || cachedReply || decrypting || sends) {
       expect(screen.queryByRole('button', { name: 'Bad' })).toBeNull();
-      expect(screen.getByText(sends ? 'Answered: Bad' : 'Answered')).toBeTruthy();
+      expect(screen.getByText(sends ? 'Sent' : 'Answered')).toBeTruthy();
     } else {
       expect(screen.queryByText(/^Answered/)).toBeNull();
       expect(screen.getByRole('alert')).toBeTruthy();

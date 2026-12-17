@@ -576,7 +576,7 @@ describe('ActivityList', () => {
       '✅',
       { bundle: undefined }
     );
-    expect(within(rowByTitle('Thread q')).getByText('Answered: v3 final')).toBeTruthy();
+    expect(within(rowByTitle('Thread q')).getByText('Sent')).toBeTruthy();
   });
 
   it('keeps each tab to its rows and hides read rows when asked', () => {

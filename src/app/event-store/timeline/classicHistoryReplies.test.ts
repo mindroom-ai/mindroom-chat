@@ -238,7 +238,7 @@ describe('takePageHistoryEvents', () => {
     expect(takePageHistoryEvents(edge)).toEqual([]);
   });
 
-  it.each(['thread', 'room'])('restores the winning answer when Classic caches a %s question from an older page', async (scope) => {
+  it.each(['thread', 'room', 'encrypted room'])('restores the winning answer when Classic caches a %s question from an older page', async (scope) => {
     onTestFinished(resetCacheStoreForTesting);
     const agent = '@mindroom_code:example.org';
     const winner = '@bob:example.org';
@@ -272,7 +272,17 @@ describe('takePageHistoryEvents', () => {
       origin_server_ts: 6,
       content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$question', key: '❌' } },
     };
-    const { mx, room, edge, request } = setup([reaction, answer, raw('$newer', 4)]);
+    const encrypted = scope === 'encrypted room';
+    const clear = { type: answer.type, content: answer.content };
+    const sealed = {
+      ...answer,
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': answer.content['m.relates_to'], ciphertext: 'opaque' },
+    };
+    const { mx, room, edge, request } = setup(
+      encrypted ? [sealed, raw('$newer', 4), question, raw('$root', 1)] : [reaction, answer, raw('$newer', 4)]
+    );
+    if (encrypted) vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
     const pageIds = (timeline: typeof edge) => timeline.getEvents().map((event) => event.getId());
     const viewer = mx.getSafeUserId();
     trustAgentsOfViewer(viewer);
@@ -283,13 +293,15 @@ describe('takePageHistoryEvents', () => {
         ...edge.getEvents().filter((event) => ids.includes(event.getId() ?? '')),
         ...takePageHistoryEvents(edge),
       ]);
-    await paginateRoomHistory(mx, room, edge, true, 50, true);
-    expect(pageIds(edge)).toEqual(['$newer']);
-    persist(['$newer']);
-    await vi.waitFor(async () =>
-      expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$newer')).toBeDefined()
-    );
-    request.mockResolvedValue({ chunk: [question, raw('$root', 1)], start: 'oldest' });
+    if (!encrypted) {
+      await paginateRoomHistory(mx, room, edge, true, 50, true);
+      expect(pageIds(edge)).toEqual(['$newer']);
+      persist(['$newer']);
+      await vi.waitFor(async () =>
+        expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$newer')).toBeDefined()
+      );
+      request.mockResolvedValue({ chunk: [question, raw('$root', 1)], start: 'oldest' });
+    }
     await paginateRoomHistory(mx, room, edge, true, 50, true);
 
     const selected = (currentRoom: Room, timeline: typeof edge) => {
@@ -302,8 +314,8 @@ describe('takePageHistoryEvents', () => {
       return shown && readRoomQuestionAnswer(currentRoom, shown, viewer);
     };
     const expected = { key: '✅', senderId: winner };
-    expect(selected(room, edge)).toEqual(expected);
-    persist(['$root', '$question']);
+    expect(selected(room, edge)).toEqual(encrypted ? undefined : expected);
+    persist(['$root', '$question', ...(encrypted ? ['$newer'] : [])]);
     await vi.waitFor(async () =>
       expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$root')).toBeDefined()
     );
@@ -322,6 +334,14 @@ describe('takePageHistoryEvents', () => {
       });
     } else {
       const { events, beforeToken } = await loadLatestCachedRoomEvents(sessionId, ROOM_ID, 50);
+      if (encrypted) {
+        expect(events.find((event) => event.event_id === '$winner')).toMatchObject(sealed);
+        vi.spyOn(coldMx, 'decryptEventIfNeeded').mockImplementation((event) =>
+          event.isEncrypted()
+            ? event.attemptDecryption({ decryptEvent: async () => ({ clearEvent: clear }) } as never)
+            : Promise.resolve()
+        );
+      }
       await prependCachedRoomTimeline({
         mx: coldMx,
         room: coldRoom,
@@ -332,7 +352,7 @@ describe('takePageHistoryEvents', () => {
       });
       expect(pageIds(coldEdge)).toEqual(['$root', '$question', '$newer']);
     }
-    expect(selected(coldRoom, coldEdge)).toEqual(expected);
+    await vi.waitFor(() => expect(selected(coldRoom, coldEdge)).toEqual(expected));
   });
 });
 
