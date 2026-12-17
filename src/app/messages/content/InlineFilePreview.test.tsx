@@ -511,7 +511,9 @@ it.each(['table', 'full view', 'card', 'dialog'] as const)(
     focused.focus();
     expect(document.activeElement).toBe(focused);
 
-    rerender(peekCard(name, 'text/csv'));
+    await act(async () => {
+      rerender(peekCard(name, 'text/csv'));
+    });
     const toggle = screen.getByRole('button', { name: 'Preview', expanded: false });
     expect(screen.queryByRole('region', { name })).toBeNull();
     expect(document.activeElement).toBe(fromDrawer ? toggle : focused);

@@ -64,15 +64,31 @@ function TextFilePreview({
   const drawerId = useId();
   const previewButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
-  // A ref cleanup runs before the drawer is removed, while it can still own focus.
-  const drawerRef = useCallback((drawer: HTMLDivElement | null) => {
-    if (!drawer) return undefined;
-    return () => {
-      if (drawer.contains(drawer.ownerDocument.activeElement)) {
-        previewButton.current?.focus({ preventScroll: true });
-      }
-    };
-  }, []);
+  const eventId = owner?.eventId;
+  const drawerRef = useCallback(
+    (drawer: HTMLDivElement | null) => {
+      if (!drawer) return undefined;
+      return () => {
+        const doc = drawer.ownerDocument;
+        if (!drawer.contains(doc.activeElement)) return;
+        const timeline = drawer.closest('[data-timeline-rows]');
+        // Check focus before removal, but wait for the commit to finish: grouping can replace
+        // the whole card. Only look for the same attachment within this timeline.
+        queueMicrotask(() => {
+          if (drawer.isConnected || doc.activeElement !== doc.body) return;
+          const button =
+            previewButton.current ??
+            (eventId && timeline
+              ? timeline.querySelector<HTMLButtonElement>(
+                  `[data-file-preview-for="${CSS.escape(eventId)}"]`
+                )
+              : null);
+          button?.focus({ preventScroll: true });
+        });
+      };
+    },
+    [eventId]
+  );
   const html = !structuredKind && isHtmlFile(body, mimeType);
   // A complete send can remount the card under another parent. Keep the manual choice, not its text.
   const previewKey =
@@ -133,6 +149,7 @@ function TextFilePreview({
               radii="300"
               aria-label={previewLabel}
               data-message-disclosure-toggle=""
+              data-file-preview-for={eventId}
               aria-expanded={drawerOpen}
               aria-controls={drawerOpen ? drawerId : undefined}
               title={previewLabel}

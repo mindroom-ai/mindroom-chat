@@ -54,6 +54,11 @@ const PYTHON = {
     '',
   ].join('\n'),
 };
+const CSV = {
+  name: 'queue-counts.csv',
+  mimeType: 'text/csv',
+  source: 'queue,count\nready,4\nwaiting,2\n',
+};
 const LOG_START = 'INFO queue monitor started';
 const LOG_END = 'INFO queue monitor stopped';
 const LOG = {
@@ -198,36 +203,53 @@ test('a single small source file opens its inline preview automatically', async 
   await expect(code(diffRow)).toHaveText(DIFF.source);
 });
 
-test('keeps a manually opened preview when the final attachment completes its send', async ({
-  page,
-}) => {
-  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
-  test.setTimeout(90_000);
-  const reader = await registerDisposableUser(`preview_partial_${randomUUID()}`, PASSWORD);
-  const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: ROOM_NAME });
-  const part: SubmissionPart = {
-    id: randomUUID(),
-    version: 2,
-    index: 0,
-    total: 2,
-    role: 'attachment',
-    more: true,
-  };
-  const diff = await sendFile(reader, roomId, DIFF, part);
-  await openPreviewRoom(page, reader, roomId);
-  const diffRow = row(page, diff.eventId);
-  await expect(code(diffRow)).toHaveText(DIFF.source, { timeout: 30_000 });
-  await button(diffRow, 'Hide preview').click();
-  await button(diffRow, 'Preview').click();
-  await expect(code(diffRow)).toHaveText(DIFF.source);
+for (const { title, manual } of [
+  { title: 'keeps a manually opened preview', manual: true },
+  { title: 'returns focus from an automatic preview to its toggle', manual: false },
+]) {
+  test(`${title} when the final attachment completes its send`, async ({ page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    test.setTimeout(90_000);
+    const reader = await registerDisposableUser(`preview_partial_${randomUUID()}`, PASSWORD);
+    const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: ROOM_NAME });
+    const part: SubmissionPart = {
+      id: randomUUID(),
+      version: 2,
+      index: 0,
+      total: 2,
+      role: 'attachment',
+      more: true,
+    };
+    const csv = await sendFile(reader, roomId, CSV, part);
+    await openPreviewRoom(page, reader, roomId);
+    const csvRow = row(page, csv.eventId);
+    const region = csvRow.getByRole('region', { name: CSV.name, exact: true });
+    await expect(region).toBeVisible({ timeout: 30_000 });
+    const preview = button(csvRow, 'Preview');
+    const hidePreview = button(csvRow, 'Hide preview');
+    if (manual) {
+      await hidePreview.click();
+      await preview.click();
+      await expect(region).toBeVisible();
+    } else {
+      await region.focus();
+      await expect(region).toBeFocused();
+    }
 
-  const python = await sendFile(reader, roomId, PYTHON, { ...part, index: 1, more: false });
-  await expect(diffRow.getByText(PYTHON.name, { exact: true })).toBeVisible();
-  await expect(row(page, python.eventId)).toHaveCount(0);
-  await expect(code(diffRow)).toHaveText(DIFF.source);
-  await expect(button(diffRow, 'Hide preview')).toHaveAttribute('aria-expanded', 'true');
-  await expect(button(diffRow, 'Preview')).toHaveAttribute('aria-expanded', 'false');
-});
+    const python = await sendFile(reader, roomId, PYTHON, { ...part, index: 1, more: false });
+    await expect(csvRow.getByText(PYTHON.name, { exact: true })).toBeVisible();
+    await expect(row(page, python.eventId)).toHaveCount(0);
+    if (manual) {
+      await expect(region).toBeVisible();
+      await expect(hidePreview).toHaveAttribute('aria-expanded', 'true');
+      await expect(preview).toHaveAttribute('aria-expanded', 'false');
+    } else {
+      await expect(region).toHaveCount(0);
+      await expect(preview).toHaveCount(2);
+      await expect(preview.first()).toBeFocused();
+    }
+  });
+}
 
 test('grouped source files stay collapsed until their previews are opened', async ({
   page,
