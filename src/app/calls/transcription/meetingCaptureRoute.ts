@@ -3,16 +3,12 @@ import { getClientConfig } from '../../config/useClientConfig';
 import { resolveComputerApiUrl } from '../../computer/api';
 import { trustedServerOrigins } from '../../computer/agentServer';
 import { mindroomTransport } from '../../computer/mindroomTransport';
+import { DIRECT_HEALTH_PROBE_TIMEOUT_MS } from '../../computer/mindroomTransportLifecycle';
 import {
   resolveRoomMindroomTransport,
   roomPublishedMindroomOrigin,
 } from '../../computer/useRoomMindroomServer';
-import {
-  DEFAULT_TIMEOUT_MS,
-  readMindroomJson,
-  responseTargetKeys,
-  STATUS_READ_TIMEOUTS,
-} from '../../lib/mindroomHttp';
+import { DEFAULT_TIMEOUT_MS, readMindroomJson, responseTargetKeys } from '../../lib/mindroomHttp';
 import { MindroomServerError, untilAborted } from '../../lib/mindroomRequestError';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { HELLO_TIMEOUT_MS } from '../../matrix/matrixHttpProtocol';
@@ -131,13 +127,13 @@ export async function resolveMeetingDispatch(
   };
   return {
     authorize,
-    // On hybrid routes, allow the usual verification window for probing and trying Direct
-    // before the full Matrix discovery and read budgets.
+    // A cold hybrid route can probe first, then use the full HTTPS verification window
+    // before falling back to Matrix discovery and the destination read.
     ...(matrixPreflight && {
       manualRequestTimeoutMs:
         HELLO_TIMEOUT_MS +
         DEFAULT_TIMEOUT_MS +
-        (hybridPreflight ? MEETING_VERIFICATION_TIMEOUT_MS : 0),
+        (hybridPreflight ? DIRECT_HEALTH_PROBE_TIMEOUT_MS + MEETING_VERIFICATION_TIMEOUT_MS : 0),
     }),
     http: {
       request: <T>(path: string, init?: RequestInit) =>
@@ -154,10 +150,7 @@ export async function resolveMeetingDispatch(
           if (init?.method !== 'GET') throw denied();
           const { key, value } = await transport.withResponse(
             path,
-            {
-              ...init,
-              ...(hybridPreflight && { directTimeoutMs: STATUS_READ_TIMEOUTS.directTimeoutMs }),
-            },
+            hybridPreflight ? { ...init, directTimeoutMs: MEETING_VERIFICATION_TIMEOUT_MS } : init,
             async (response) => {
               if (!response.ok)
                 throw new MindroomServerError(

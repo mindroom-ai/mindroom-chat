@@ -22,7 +22,7 @@ import type { ClientSessions } from './clientSessions';
 import { configuredComputerServiceOrigins } from './computerServiceSettings';
 import type { MindroomTransport } from './mindroomTransport';
 
-const PROBE_TIMEOUT_MS = 2_000;
+export const DIRECT_HEALTH_PROBE_TIMEOUT_MS = 2_000;
 const RESUME_MIN_HIDDEN_MS = 2_000;
 const HEADER_WATCHDOG_MS = 1_500;
 const DIRECT_FRESH_MS = 2_000;
@@ -153,7 +153,7 @@ type DirectCarrierState =
     };
 
 const checkProbe = async (direct: ClientSessions, stop: AbortSignal): Promise<boolean> => {
-  const deadline = abortDeadline(PROBE_TIMEOUT_MS, stop);
+  const deadline = abortDeadline(DIRECT_HEALTH_PROBE_TIMEOUT_MS, stop);
   let response: Response | undefined;
   try {
     response = await direct.probe('/api/client-sessions/health', {

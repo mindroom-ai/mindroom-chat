@@ -403,6 +403,16 @@ it.each(['absent', 'empty'])(
   }
 );
 
+const fakeVerificationClock = () => {
+  vi.useFakeTimers();
+  // Native AbortSignal timeouts do not use Vitest's fake clock.
+  return vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const deadline = new AbortController();
+    setTimeout(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')), ms);
+    return deadline.signal;
+  });
+};
+
 it.each(['Matrix-only', 'hybrid'] as const)(
   'waits for a valid slow Matrix hello and destination read before prompting (%s)',
   async (route) => {
@@ -427,7 +437,7 @@ it.each(['Matrix-only', 'hybrid'] as const)(
       vi.mocked(fetch).mockImplementation(async (input, init) => {
         const path = new URL(String(input)).pathname;
         if (path === '/api/client-sessions/health') {
-          await new Promise<void>((resolve) => setTimeout(resolve, 1_500));
+          await new Promise<void>((resolve) => setTimeout(resolve, 1_900));
           return Response.json({ status: 'ok', service: 'mindroom' });
         }
         if (path === `${API}/destination`) return stalledBody(init?.signal);
@@ -435,31 +445,25 @@ it.each(['Matrix-only', 'hybrid'] as const)(
       });
     }
     const start = await screen.findByRole('button', { name: 'Start' });
-    vi.useFakeTimers();
-    // Native AbortSignal timeouts do not use Vitest's fake clock.
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-      const deadline = new AbortController();
-      setTimeout(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')), ms);
-      return deadline.signal;
-    });
+    const timeout = fakeVerificationClock();
     const hello = t.onHello.getMockImplementation()!;
     const http = t.onHttp.getMockImplementation()!;
     t.onHello.mockImplementation((...args) => {
-      setTimeout(() => hello(...args), 13_000);
+      setTimeout(() => hello(...args), hybrid ? 14_500 : 13_000);
     });
     t.onHttp.mockImplementation((...args) => {
-      // The hybrid reply stays within Matrix's read budget but crosses 45s overall.
-      setTimeout(() => http(...args), hybrid ? 29_000 : 18_000);
+      // On hybrid, the cold probe and direct attempt run before both Matrix stages.
+      setTimeout(() => http(...args), hybrid ? 29_500 : 18_000);
     });
     try {
       fireEvent.click(start);
-      await act(() => vi.advanceTimersByTimeAsync(12_000));
+      await act(() => vi.advanceTimersByTimeAsync(hybrid ? 14_000 : 12_000));
       const directTimedOut = stalledBody.mock.lastCall?.[0]?.aborted;
       if (hybrid) expect(stalledBody).toHaveBeenCalledOnce();
       else expect(t.hellos.length).toBeGreaterThan(0);
       expect(t.host.setWatcherConfig).not.toHaveBeenCalled();
       expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
-      await act(() => vi.advanceTimersByTimeAsync(hybrid ? 63_000 : 19_100));
+      await act(() => vi.advanceTimersByTimeAsync(hybrid ? 46_000 : 19_100));
       expect(t.requests.map(({ method, path }) => [method, path])).toEqual([
         ['GET', `${API}/destination`],
       ]);
@@ -511,6 +515,40 @@ const directRequests = (
   );
   return { requests, versions };
 };
+
+it('accepts a slow HTTPS destination when no Matrix peer answers', async () => {
+  const t = rig(hostnameConfig);
+  publish(t.mx, publishedOrigin);
+  const { requests } = directRequests(t.mx, { current: 'bound' }, publishedOrigin);
+  const request = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === '/api/client-sessions/health')
+      return Response.json({ status: 'ok', service: 'mindroom' });
+    if (path === `${API}/destination`)
+      await new Promise<void>((resolve) => setTimeout(resolve, 9_000));
+    return request(input, init);
+  });
+  t.onHello.mockImplementation(() => undefined);
+  const start = await screen.findByRole('button', { name: 'Start' });
+  const timeout = fakeVerificationClock();
+  try {
+    fireEvent.click(start);
+    await act(() => vi.advanceTimersByTimeAsync(8_500));
+    expect(t.host.setWatcherConfig).not.toHaveBeenCalled();
+    expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(t.host.requestManualPrompt).toHaveBeenCalledOnce();
+    expect(t.hellos).toHaveLength(0);
+    expect(t.requests).toHaveLength(0);
+    expect(requests.map((url) => new URL(url).pathname)).toEqual([
+      '/api/client-sessions',
+      `${API}/destination`,
+    ]);
+  } finally {
+    timeout.mockRestore();
+  }
+});
 
 it.each([
   ['manual', 'bound'],
