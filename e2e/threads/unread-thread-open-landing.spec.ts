@@ -470,10 +470,15 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     await expect(page.getByText(lastParagraph, { exact: true })).not.toBeInViewport();
     expect(forThread(tall)).toEqual([]);
     if (phone) await touchScroll('end');
-    else
-      await scroller.evaluate((node) => {
-        node.scrollTop = node.scrollHeight;
-      });
+    else {
+      await scroller.hover();
+      await page.mouse.wheel(0, 10_000);
+      await expect
+        .poll(() =>
+          scroller.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)
+        )
+        .toBeLessThanOrEqual(2);
+    }
     await expect(page.getByText(lastParagraph, { exact: true })).toBeInViewport();
     await waitForEndReceipt(tall);
   });
