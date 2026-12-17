@@ -62,7 +62,7 @@ class CommandCatalogController {
   private readonly cache: ReturnType<typeof loadCommandCatalogStorage>;
   private readonly observeReload: ReturnType<typeof createPluginReloadObserver>;
   private readonly watched = new Map<string, WatchedRoom>();
-  private unhookClose?: () => void;
+  private unbindEvents?: () => void;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private syncPaused = false;
 
@@ -90,18 +90,7 @@ class CommandCatalogController {
 
   subscribe(room: Room, listener: () => void): () => void {
     if (!this.available()) return () => undefined;
-    if (!this.unhookClose) {
-      this.unhookClose = onClientClose(this.mx, this.dispose);
-      this.mx.on(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
-      this.mx.on(ClientEvent.Sync, this.onSync);
-      this.mx.on(RoomMemberEvent.Membership, this.onMembership);
-      this.mx.on(CryptoEvent.DevicesUpdated, this.onDevices);
-      this.mx.on(ClientEvent.Event, this.onMessage);
-      this.mx.on(MatrixEventEvent.Decrypted, this.onMessage);
-      this.mx.on(RoomEvent.LocalEchoUpdated, this.onMessage);
-      window.addEventListener('focus', this.refreshWatched);
-      document.addEventListener('visibilitychange', this.refreshWatched);
-    }
+    this.unbindEvents ??= this.bindEvents();
     let state = this.watched.get(room.roomId);
     if (!state) {
       const catalogs = this.joinedCatalogs(room);
@@ -126,6 +115,34 @@ class CommandCatalogController {
       this.watched.delete(room.roomId);
       this.scheduleRefresh();
     };
+  }
+
+  /** The first watcher binds for the client lifetime, including cache updates while unwatched. */
+  private bindEvents(): () => void {
+    const { mx } = this;
+    const cleanups = [onClientClose(mx, this.dispose)];
+    const on: MatrixClient['on'] = (event, listener) => {
+      mx.on(event, listener);
+      cleanups.push(() => {
+        mx.removeListener(event, listener);
+      });
+      return mx;
+    };
+    on(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
+    on(ClientEvent.Sync, this.onSync);
+    on(RoomMemberEvent.Membership, this.onMembership);
+    on(CryptoEvent.DevicesUpdated, this.onDevices);
+    on(ClientEvent.Event, this.onMessage);
+    on(MatrixEventEvent.Decrypted, this.onMessage);
+    on(RoomEvent.LocalEchoUpdated, this.onMessage);
+    for (const [target, event] of [
+      [window, 'focus'],
+      [document, 'visibilitychange'],
+    ] as const) {
+      target.addEventListener(event, this.refreshWatched);
+      cleanups.push(() => target.removeEventListener(event, this.refreshWatched));
+    }
+    return () => cleanups.forEach((stop) => stop());
   }
 
   private publish(state: WatchedRoom) {
@@ -366,17 +383,8 @@ class CommandCatalogController {
   }
 
   private dispose = () => {
-    this.unhookClose?.();
-    this.unhookClose = undefined;
-    this.mx.removeListener(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
-    this.mx.removeListener(ClientEvent.Sync, this.onSync);
-    this.mx.removeListener(RoomMemberEvent.Membership, this.onMembership);
-    window.removeEventListener('focus', this.refreshWatched);
-    this.mx.removeListener(CryptoEvent.DevicesUpdated, this.onDevices);
-    this.mx.removeListener(ClientEvent.Event, this.onMessage);
-    this.mx.removeListener(MatrixEventEvent.Decrypted, this.onMessage);
-    this.mx.removeListener(RoomEvent.LocalEchoUpdated, this.onMessage);
-    document.removeEventListener('visibilitychange', this.refreshWatched);
+    this.unbindEvents?.();
+    this.unbindEvents = undefined;
     this.stopTimers();
     this.watched.forEach((view) => this.publish(view));
     this.watched.clear();
