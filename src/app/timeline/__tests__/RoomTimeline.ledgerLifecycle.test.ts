@@ -272,7 +272,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       });
     try {
       await show('$link-150');
-      act(() => viewport().onJumpToLatest());
+      await act(() => viewport().onJumpToLatest());
       await show();
       expect(viewport().scroll.bottomFollow.canFollowEdge()).toBe(true);
       await show('$link-150');
