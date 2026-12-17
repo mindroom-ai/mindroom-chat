@@ -45,9 +45,9 @@ import { installOverlayFocus } from '../lib/overlayFocus';
 import { desktopBridge, hasCustomTitlebar, isDesktopApp } from '../lib/nativeShell';
 import { useErrorReporting } from '../bug-reports/error-reporting/errorReporting';
 import { ConfigConfigError, ConfigConfigLoading } from './ConfigConfig';
-import { AUTH_ROUTE_ID, createRouter } from './Router';
+import { createRouter } from './Router';
 import { isInitialBrandedRoute } from '../theme/themeBootstrap';
-import { CONNECT_PATH } from '../routes/paths';
+import { usesDeploymentBranding } from '../routes/brandedRoutes';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { PersistentParticleBackgroundProvider } from '../ui/particle-background/PersistentParticleBackground';
 import { deploymentBranding } from '../ui/branding/deploymentBranding';
@@ -97,9 +97,7 @@ export function AppTheme({ children, router }: { children: ReactNode; router?: R
   );
   const brandedRoute = useSyncExternalStore(subscribe, () => {
     if (!router) return isInitialBrandedRoute();
-    return router.state.matches.some(
-      ({ route }) => route.id === AUTH_ROUTE_ID || route.path === CONNECT_PATH
-    );
+    return usesDeploymentBranding(router.state.matches);
   });
   const session = useActiveSession();
   const theme = useAppTheme(!!session && !brandedRoute);
