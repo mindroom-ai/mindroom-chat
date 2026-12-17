@@ -35,22 +35,20 @@ It waits for the journal write and leaves exit metadata, host pressure, and OSLo
 Previous exits remain subject to the same 128-event and 64 KiB journal limits.
 Nothing is uploaded by the recorder, and browser-only sessions keep their existing export behavior.
 
-The trail also holds up to 16 host memory pressure transitions observed since app launch or the
-previous WebContent exit, even without Deep trace. Dispatch can coalesce signals. `normal` marks
-an observed return from pressure, not an initial state; an empty trail does not rule out pressure.
-These are signals received by the native host, not WebContent measurements. UIKit warnings remain
-separate `memory.warning` journal events, and `availableMemoryBytes` on `webview.termination_reason`
-is host headroom. Any WebContent footprint or heap value from the existing OSLog enrichment is a
-separate observation; check `webContentFootprintAgeMs` before interpreting it.
+The trail also holds up to 16 host memory pressure transitions observed since app launch or the previous WebContent exit, even without Deep trace.
+Dispatch can coalesce signals.
+`normal` marks an observed return from pressure, not an initial state; an empty trail does not rule out pressure.
+These are signals received by the native host, not WebContent measurements.
+UIKit warnings remain separate `memory.warning` journal events, and `availableMemoryBytes` on `webview.termination_reason` is host headroom.
+Any WebContent footprint or heap value from the existing OSLog enrichment is a separate observation; check `webContentFootprintAgeMs` before interpreting it.
 
-Both arrays run oldest to newest. `ageMs` is measured at native receipt, relative to the exit
-callback: subtract it from the exit's `monotonicMs` to line up the observations. The last sample may
-be stale, especially when hidden or if a bridge call never arrived. Compare the first and last
-available value for each gauge for growth, and use the maximum and its `ageMs` for the sampled
-peak. Counts are proxies, not unique events, heap usage, or OS footprint. Non-live SDK slots include
-held room and thread timelines, pagination counts pending SDK directions, and seed counts cover
-in-memory thread-open snapshots for the active client's rooms, not disk. Media and Wasm estimates
-in the native trail are rounded to whole MiB; absent gauges are not zero.
+Both arrays run oldest to newest.
+`ageMs` is measured at native receipt, relative to the exit callback: subtract it from the exit's `monotonicMs` to line up the observations.
+The last sample may be stale, especially when hidden or if a bridge call never arrived.
+Compare the first and last available value for each gauge for growth, and use the maximum and its `ageMs` for the sampled peak.
+Counts are proxies, not unique events, heap usage, or OS footprint.
+Non-live SDK slots include held room and thread timelines, pagination counts pending SDK directions, and seed counts cover in-memory thread-open snapshots for the active client's rooms, not disk.
+Media and Wasm estimates in the native trail are rounded to whole MiB; absent gauges are not zero.
 
 ### Reopening thread lists
 

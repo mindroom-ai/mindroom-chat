@@ -29,14 +29,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('explicit Deep trace clear on iOS', () => {
-  it.each(['no recorder', 'trace off', 'trace on', 'Debug Mode off'])(
+  const debugModeOff = 'Debug Mode off (default recorder clearing)';
+  it.each(['no recorder', 'trace off', 'trace on', debugModeOff])(
     'requests the archive wipe with %s',
     async (mode) => {
       const trace = await import('./deepTrace');
       const dispose = mode === 'no recorder' ? undefined : trace.initializeDeepTraceRecorder();
       try {
         if (mode === 'trace on') await trace.setDeepTraceEnabled(true);
-        if (mode === 'Debug Mode off') {
+        if (mode === debugModeOff) {
           const { setDebugModeEnabled } = await import('./debugMode');
           await setDebugModeEnabled(false);
         } else {
