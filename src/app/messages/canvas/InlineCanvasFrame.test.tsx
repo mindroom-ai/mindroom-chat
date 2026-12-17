@@ -12,7 +12,7 @@ import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatU
 import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { notifyAppliedTheme } from '../../theme/appliedThemeListeners';
-import { ThreadBannerStepButtons } from '../../threads/ThreadBannerChrome';
+import { ThreadBannerStepShortcuts } from '../../threads/ThreadBannerChrome';
 import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameContext';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
@@ -865,7 +865,7 @@ describe('InlineCanvasFrame as a host', () => {
       render(inlineRequest, true, false, {
         wrap: (inline) => (
           <UnsavedAnswersContext value={work}>
-            <ThreadBannerStepButtons editingTitle={false} previous={previous} next={next} />
+            <ThreadBannerStepShortcuts editingTitle={false} previous={previous} next={next} />
             {inline}
             <PanelFrameProvider value={{ label: 'Canvas', layout, setLayout: vi.fn() }}>
               <RoomCanvasPanel
@@ -880,22 +880,21 @@ describe('InlineCanvasFrame as a host', () => {
           </UnsavedAnswersContext>
         ),
       });
-    const step = (direction: 'previous' | 'next') =>
-      container.querySelector<HTMLButtonElement>(
-        `button[aria-label="Focus the ${direction} thread"]`
-      )!;
+    const step = (direction: 'previousThread' | 'nextThread') =>
+      runShortcut(direction, new KeyboardEvent('keydown'));
 
     draw('beside');
-    expect(step('next').disabled).toBe(false);
+    expect(step('nextThread')).toBe(true);
+    next.mockClear();
     frame().focus();
     let tookShortcut = false;
     act(() => {
       post(submit(true, 'Inline answer', { inline: true }, true), frame().contentWindow!);
       // The key can arrive before React renders the pending state.
-      tookShortcut = runShortcut('nextThread', new KeyboardEvent('keydown'));
+      tookShortcut = step('nextThread');
     });
     expect(discardButton()?.textContent).toBe('Undo');
-    expect(step('next').disabled).toBe(true);
+    expect(step('nextThread')).toBe(false);
     expect(tookShortcut).toBe(false);
     const panelFrame = container.querySelector<HTMLIFrameElement>('aside iframe')!;
     panelFrame.focus();
@@ -903,8 +902,7 @@ describe('InlineCanvasFrame as a host', () => {
     draw('folded');
     expect(container.querySelector('[data-folded="true"] iframe')).toBe(panelFrame);
     act(() => discardButton()!.click());
-    expect(step('previous').disabled).toBe(true);
-    act(() => step('previous').click());
+    expect(step('previousThread')).toBe(false);
     expect(previous).not.toHaveBeenCalled();
     expect(next).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
@@ -914,8 +912,7 @@ describe('InlineCanvasFrame as a host', () => {
     expect(sendMessage.mock.calls[0]![1]).toMatchObject({
       [CANVAS_RESPONSE_KEY]: { label: 'Panel answer' },
     });
-    expect(step('next').disabled).toBe(false);
-    act(() => step('next').click());
+    expect(step('nextThread')).toBe(true);
     expect(next).toHaveBeenCalledOnce();
   });
 

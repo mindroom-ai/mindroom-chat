@@ -70,7 +70,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   ThreadBannerActions,
   ThreadBannerBackButton,
-  ThreadBannerStepButtons,
+  ThreadBannerStepShortcuts,
   type ThreadStepActions,
   ThreadBannerMoveActions,
   type ThreadMoveActions,
@@ -570,19 +570,12 @@ export function ThreadContextBanner({
     />
   );
 
-  const leadingActions =
-    threadSteps && !onClose ? (
-      <Box alignItems="Center" gap="100" shrink="No" className={css.LeadingActions}>
-        {backButton}
-        <ThreadBannerStepButtons editingTitle={!!titleEdit.shown} {...threadSteps} />
-      </Box>
-    ) : (
-      backButton
-    );
-
   const moveActions = <ThreadBannerMoveActions {...{ onSwap, onExpand }} />;
   return (
     <>
+      {threadSteps && !onClose && (
+        <ThreadBannerStepShortcuts editingTitle={!!titleEdit.shown} {...threadSteps} />
+      )}
       <div
         ref={glassRef}
         className={classNames(
@@ -650,7 +643,7 @@ export function ThreadContextBanner({
           // Collapsed to back and Show details; the tint still says resolved or snoozed, and
           // auto-approval and an active permissions grant stay in view.
           <Box alignItems="Center" gap="100">
-            {leadingActions}
+            {backButton}
             <AutoApproveChip room={room} threadId={threadId} />
             <ThreadApprovalPermissions />
             {pluginControls}
@@ -688,7 +681,7 @@ export function ThreadContextBanner({
               rowLayout === 'stacked' && css.StackedPhoneTitleRow
             )}
           >
-            {leadingActions}
+            {backButton}
             {/* Keyed, so a title under the buttons follows them in the DOM and keeps its state. */}
             {inRowOrder([
               <div key="title" className={css.TitleColumn}>

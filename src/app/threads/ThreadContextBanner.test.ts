@@ -440,7 +440,7 @@ describe('ThreadContextBanner rendering', () => {
     threadId = '$root',
     columnProps?: Pick<
       ThreadContextBannerProps,
-      'onShowBeside' | 'onShowFull' | 'onClose' | 'onKeepOnSide'
+      'onShowBeside' | 'onShowFull' | 'onClose' | 'onKeepOnSide' | 'threadSteps'
     >
   ) =>
     React.createElement(
@@ -485,6 +485,30 @@ describe('ThreadContextBanner rendering', () => {
     });
     return renderer;
   };
+
+  it('steps between threads by shortcut without adding buttons to the banner', () => {
+    const previous = vi.fn(() => true);
+    const next = vi.fn(() => true);
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(bannerElement(undefined, '$root', { threadSteps: { previous, next } }));
+    });
+    try {
+      const labels = renderer.root.findAllByType('button').map((node) => node.props['aria-label']);
+      expect(labels).not.toContain('Focus the previous thread');
+      expect(labels).not.toContain('Focus the next thread');
+      vi.stubGlobal('Element', class {});
+      vi.stubGlobal('document', { querySelectorAll: () => [] });
+      const key = {} as KeyboardEvent;
+      expect(runShortcut('previousThread', key)).toBe(true);
+      expect(runShortcut('nextThread', key)).toBe(true);
+      expect(previous).toHaveBeenCalledOnce();
+      expect(next).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      act(() => renderer.unmount());
+    }
+  });
 
   it('only starts a Keep drag from a live header pressed with the mouse outside its controls', () => {
     const onKeepOnSide = vi.fn();

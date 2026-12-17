@@ -16,7 +16,6 @@ import {
 } from '../helpers/matrix';
 import { selectThreadLayout, threadOverview } from '../helpers/threadOverview';
 import {
-  MAC,
   PASSWORD,
   RUN,
   TOPICS,
@@ -41,9 +40,9 @@ const previousThread = (page: Page) =>
 
 test.beforeEach(skipWithoutHomeserver);
 
-test('full-screen keys and chevrons move through threads without stacking entries', async ({
+test('full-screen keys move through threads without buttons or stacked entries', async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(180_000);
   const [first, second, third, fourth] = (await openOrchard(page, 'step', 1280)) as [
     string,
@@ -55,7 +54,13 @@ test('full-screen keys and chevrons move through threads without stacking entrie
   await expect(banner(page)).toBeVisible();
   await expect.poll(() => openThread(page)).toBe(second);
 
-  await test.step('the keys leave a composer draft alone, and the chevrons let it be revisited', async () => {
+  await expect(previousThread(page)).toHaveCount(0);
+  await expect(nextThread(page)).toHaveCount(0);
+  if (process.env.THREAD_STEPPING_SHOTS) {
+    await banner(page).screenshot({ path: testInfo.outputPath('desktop-thread-header.png') });
+  }
+
+  await test.step('the keys leave a composer draft alone', async () => {
     await composer(page).click();
     await page.keyboard.type('draft');
     // A full-screen step shortcut does not take over a composer containing a draft.
@@ -63,44 +68,37 @@ test('full-screen keys and chevrons move through threads without stacking entrie
     await settle(page);
     expect(openThread(page)).toBe(second);
     expect(await composerText(page)).toBe('draft');
-    await nextThread(page).click();
-    await expect.poll(() => openThread(page)).toBe(third);
-    await expect.poll(() => composerText(page)).toBe('');
-    await previousThread(page).click();
-    await expect.poll(() => openThread(page)).toBe(second);
-    await expect.poll(() => composerText(page)).toBe('draft');
     await clearComposer(composer(page));
   });
 
-  await test.step('the remappable thread keys and chevrons step without stacking entries', async () => {
-    await expect(nextThread(page)).toHaveAttribute(
-      'aria-keyshortcuts',
-      `${MAC ? 'Meta' : 'Control'}+Alt+ArrowDown`
-    );
+  await test.step('the remappable thread keys step without stacking entries', async () => {
+    await banner(page).focus();
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await expect.poll(() => openThread(page)).toBe(third);
-    await nextThread(page).click();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await expect.poll(() => openThread(page)).toBe(fourth);
-    await expect(nextThread(page)).toBeDisabled();
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await settle(page);
     expect(openThread(page)).toBe(fourth);
-    await previousThread(page).click();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
     await expect.poll(() => openThread(page)).toBe(third);
     await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
     await expect.poll(() => openThread(page)).toBe(second);
-    await previousThread(page).click();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
     await expect.poll(() => openThread(page)).toBe(first);
-    await expect(previousThread(page)).toBeDisabled();
-    await nextThread(page).click();
+    await banner(page).focus();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await expect.poll(() => openThread(page)).toBe(second);
   });
 
-  await test.step('a narrow full-screen header keeps its stepping buttons and menu in view', async () => {
+  await test.step('a narrow full-screen header also has no step buttons and keeps its menu in view', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(previousThread(page)).toBeInViewport();
-    await expect(nextThread(page)).toBeInViewport();
+    await expect(previousThread(page)).toHaveCount(0);
+    await expect(nextThread(page)).toHaveCount(0);
     await expect(banner(page).getByRole('button', { name: 'Thread options' })).toBeInViewport();
+    if (process.env.THREAD_STEPPING_SHOTS) {
+      await banner(page).screenshot({ path: testInfo.outputPath('narrow-thread-header.png') });
+    }
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
@@ -113,7 +111,7 @@ test('full-screen step shortcuts leave Thread options open', async ({ page }) =>
   test.setTimeout(180_000);
   const [first] = (await openOrchard(page, 'step_menu', 1280)) as [string];
   await card(page, first).click();
-  await expect(nextThread(page)).toBeEnabled();
+  await expect(banner(page)).toBeVisible();
   await banner(page).getByRole('button', { name: 'Thread options', exact: true }).click();
   const menu = page.getByRole('menu');
   const item = menu.getByRole('menuitem').first();
@@ -134,22 +132,18 @@ test('full-screen stepping leaves an invalid title draft available to correct', 
   test.setTimeout(180_000);
   const [first, second] = (await openOrchard(page, 'step_title', 1280)) as [string, string];
   await card(page, first).click();
-  await expect(nextThread(page)).toBeEnabled();
+  await expect(banner(page)).toBeVisible();
   await banner(page).locator('[data-thread-context-root-title]').dblclick();
   const field = banner(page).getByRole('textbox', { name: 'Summary', exact: true });
   const draft = 'Orchard '.repeat(40).trim();
   await field.fill(draft);
   await field.press('Enter');
   await expect(field).toHaveAttribute('aria-invalid', 'true');
-  await nextThread(page).evaluate((button: HTMLButtonElement) => button.click());
-  await settle(page);
-  expect(openThread(page)).toBe(first);
   const more = banner(page).getByRole('button', { name: 'Thread options', exact: true });
   await more.focus();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await settle(page);
   expect(openThread(page)).toBe(first);
-  await expect(nextThread(page)).toBeDisabled();
   await expect(field).toHaveValue(draft);
   await more.click();
   await page.getByRole('menuitem', { name: 'Hide thread details', exact: true }).click();
@@ -158,11 +152,12 @@ test('full-screen stepping leaves an invalid title draft available to correct', 
     exact: true,
   });
   await expect(showDetails).toBeFocused();
-  await expect(nextThread(page)).toBeEnabled();
+  await expect(banner(page)).toBeVisible();
   await showDetails.click();
   await expect(field).toHaveCount(0);
   await expect(more).toBeFocused();
-  await nextThread(page).click();
+  await banner(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(second);
 });
 
@@ -170,7 +165,7 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
   test.setTimeout(180_000);
   const [, second, third] = (await openOrchard(page, 'staged', 1280)) as [string, string, string];
   await card(page, second).click();
-  await expect(nextThread(page)).toBeEnabled();
+  await expect(banner(page)).toBeVisible();
 
   const column = page.getByTestId('thread-column');
   const attachment = column.getByText('orchard-notes.txt', { exact: true });
@@ -190,8 +185,6 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await settle(page);
   expect(openThread(page)).toBe(second);
-  await expect(nextThread(page)).toBeDisabled();
-  await expect(previousThread(page)).toBeDisabled();
   await expect(attachment).toBeVisible();
 
   const reply = column.locator('[data-message-id]').filter({ hasText: 'A first note on:' });
@@ -200,14 +193,14 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
   await expect(cancelReply).toBeVisible();
   await column.getByRole('button', { name: 'Remove All', exact: true }).click();
   await expect(attachment).toHaveCount(0);
-  await expect(nextThread(page)).toBeDisabled();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
   await settle(page);
   expect(openThread(page)).toBe(second);
   await expect(cancelReply).toBeVisible();
 
   await cancelReply.click();
-  await nextThread(page).click();
+  await banner(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(third);
   await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
   await expect.poll(() => openThread(page)).toBe(second);
@@ -224,8 +217,6 @@ test('full-screen stepping is only available without a kept thread', async ({ pa
   await card(page, first).click();
   const back = page.getByTestId('thread-column').getByRole('button', { name: 'Back', exact: true });
   const expectNoStep = async () => {
-    await expect(previousThread(page)).toHaveCount(0);
-    await expect(nextThread(page)).toHaveCount(0);
     await back.focus();
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await settle(page);
@@ -241,7 +232,7 @@ test('full-screen stepping is only available without a kept thread', async ({ pa
   await expectNoStep();
   await recovery.getByRole('button', { name: 'Close thread', exact: true }).click();
   await expect(recovery).toHaveCount(0);
-  await expect(nextThread(page)).toBeEnabled();
+  await expect(banner(page)).toBeVisible();
   await back.focus();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(neighbor);
@@ -251,7 +242,7 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   test.setTimeout(180_000);
   const [first, neighbor] = (await openOrchard(page, 'inline_edit', 1280)) as [string, string];
   await card(page, first).click();
-  await expect(nextThread(page)).toBeEnabled();
+  await expect(banner(page)).toBeVisible();
   const column = page.getByTestId('thread-column');
   const choose = async (action: string, name: string) => {
     const picker = page.waitForEvent('filechooser');
@@ -276,17 +267,15 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   const replacement = row.getByText('orchard-replacement.png', { exact: true });
   await expect(replacement).toBeVisible();
 
-  await nextThread(page).evaluate((button: HTMLButtonElement) => button.click());
-  await expect.poll(() => openThread(page)).toBe(first);
   await banner(page).getByRole('button', { name: 'Thread options', exact: true }).focus();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await settle(page);
   expect(openThread(page)).toBe(first);
-  await expect(nextThread(page)).toBeDisabled();
   await expect(caption).toHaveText('Keep this orchard caption');
   await expect(replacement).toBeVisible();
   await row.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await nextThread(page).click();
+  await banner(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(neighbor);
 });
 
@@ -355,7 +344,7 @@ test('cross-room stepping waits for attachment preparation', async ({ page }) =>
   const from = initial[boundary]!;
   const neighbor = initial[boundary + 1]!;
   await listed(from).click();
-  await expect(nextThread(page)).toBeEnabled();
+  await expect(banner(page)).toBeVisible();
 
   // Hold the compressor's PNG header read before it can stage a file. Pad a tiny PNG to reach
   // the compression threshold without a large fixture.
@@ -394,15 +383,14 @@ test('cross-room stepping waits for attachment preparation', async ({ page }) =>
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await settle(page);
     expect(openThread(page)).toBe(from);
-    await expect(nextThread(page)).toBeDisabled();
   } finally {
     await page.evaluate(() => document.dispatchEvent(new Event('release-orchard-photo')));
   }
 
   await expect(attachment).toBeVisible();
-  await expect(nextThread(page)).toBeDisabled();
   await column.getByRole('button', { name: 'Remove All', exact: true }).click();
-  await nextThread(page).click();
+  await banner(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(neighbor);
 });
 
@@ -429,14 +417,16 @@ test('All threads steps across rooms in its opening order and returns to the reo
   await expect(
     page.getByText('A new update that moves this thread to the top', { exact: true })
   ).toBeVisible();
-  await nextThread(page).click();
+  await banner(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(following);
 
   await page.goBack();
   await expect(page).toHaveURL(origin);
   await expect.poll(order).toEqual([neighbor, ...initial.filter((id) => id !== neighbor)]);
   await listed(from).click();
-  await nextThread(page).click();
+  await banner(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(following);
   await banner(page).getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page).toHaveURL(origin);
@@ -457,16 +447,23 @@ test('Space Columns steps to the next unfolded column across rooms and focuses t
   const from = (await openCards.last().getAttribute('data-thread-root-id'))!;
   const done = [...roots.keys()].at(-1)!;
   await listed(from).click();
-  await expect(nextThread(page)).toBeDisabled();
+  await expect(banner(page)).toBeVisible();
+  await banner(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await settle(page);
+  expect(openThread(page)).toBe(from);
   await page.goBack();
   await expect(page).toHaveURL(origin);
 
   await doneRail.click();
   await expect(openCards).toHaveCount(TOPICS.length);
   await listed(from).click();
-  await nextThread(page).click();
+  await banner(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(done);
-  await expect(nextThread(page)).toBeDisabled();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await settle(page);
+  expect(openThread(page)).toBe(done);
   await page.keyboard.press('Alt+ArrowLeft');
   await expect(page).toHaveURL(origin);
   await expect(listed(done)).toBeFocused();

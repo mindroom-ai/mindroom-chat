@@ -20,7 +20,7 @@ import {
 } from '../../navigation/conversationView';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { runShortcut } from '../../shortcuts/useShortcut';
-import { ThreadBannerStepButtons } from '../../threads/ThreadBannerChrome';
+import { ThreadBannerStepShortcuts } from '../../threads/ThreadBannerChrome';
 import { toPlainText } from '../../editor/output';
 import { BlockType } from '../../editor/types';
 import { beginLiveCapture, instructionMicAtom, parkLiveCapture } from '../capture/liveCapture';
@@ -236,7 +236,7 @@ async function mount({
       root.render(
         <Provider store={store}>
           <ConversationDraftViewContext value={draftView}>
-            {next && <ThreadBannerStepButtons editingTitle={false} next={next} />}
+            {next && <ThreadBannerStepShortcuts editingTitle={false} next={next} />}
             <Harness
               id={id}
               autocomplete={autocomplete}
@@ -821,11 +821,8 @@ it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to
 it('blocks thread stepping through an AI prompt, review, and retry until Undo', async () => {
   const next = vi.fn(() => true);
   const { content, store, roomId } = await mount({ next });
-  const chevron = find('Focus the next thread')!;
   const nextShortcut = () => runShortcut('nextThread', new KeyboardEvent('keydown'));
   const expectBlocked = () => {
-    expect(chevron.disabled).toBe(true);
-    chevron.click();
     expect(nextShortcut()).toBe(false);
     expect(next).not.toHaveBeenCalled();
   };
@@ -833,9 +830,9 @@ it('blocks thread stepping through an AI prompt, review, and retry until Undo', 
   // Starting a paste may precede the banner's next render.
   const { pendingStaging } = composerUploadItemsAtom(roomId, undefined);
   await act(async () => {
-    expect(chevron.disabled).toBe(false);
+    expect(nextShortcut()).toBe(true);
+    next.mockClear();
     store.set(pendingStaging, 1);
-    chevron.click();
     expect(nextShortcut()).toBe(false);
     expect(next).not.toHaveBeenCalled();
     store.set(pendingStaging, 0);
@@ -863,7 +860,6 @@ it('blocks thread stepping through an AI prompt, review, and retry until Undo', 
   expect(content()).toBe('A clearer sentence.');
   await click('Undo');
   expect(content()).toBe('A rough sentence.');
-  expect(chevron.disabled).toBe(false);
   expect(nextShortcut()).toBe(true);
   expect(next).toHaveBeenCalledOnce();
 });
