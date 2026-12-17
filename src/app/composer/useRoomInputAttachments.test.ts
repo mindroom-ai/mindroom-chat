@@ -1,5 +1,5 @@
 import React, { createRef } from 'react';
-import { Provider, atom, createStore, useAtomValue } from 'jotai';
+import { Provider, atom, createStore, useAtomValue, useStore } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Transforms } from 'slate';
 import { withHistory } from 'slate-history';
@@ -42,6 +42,14 @@ const mediaCompressMocks = vi.hoisted(() => ({
   compressImage: vi.fn(),
   compressVideo: vi.fn(),
 }));
+const memoCache = vi.hoisted(() => ({ revision: 0 }));
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>();
+  // Discard memoized values like Fast Refresh, without remounting or replacing state.
+  const useMemo: typeof react.useMemo = (factory, deps) =>
+    react.useMemo(factory, deps && [...deps, memoCache.revision]);
+  return { ...react, useMemo };
+});
 vi.mock('../lib/media/compressImage', () => ({
   compressImage: (...args: unknown[]) => mediaCompressMocks.compressImage(...args),
 }));
@@ -157,7 +165,8 @@ const renderHarness = (
       editor,
       getRoomInputDraftKey('@tester:example.org', roomId, threadId)
     ));
-    const transport = useRoomInputUploadTransport(mx as never, store, room);
+    const activeStore = useStore();
+    const transport = useRoomInputUploadTransport(mx as never, activeStore, room);
     const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(options?.stagedListKey ?? '');
     feature = useRoomInputAttachments({
       mx: mx as never,
@@ -179,10 +188,13 @@ const renderHarness = (
     });
     return feature.board;
   };
-  const wrap = (props: { threadId?: string; roomId?: string; room?: Room } = {}) =>
+  const wrap = (
+    props: { threadId?: string; roomId?: string; room?: Room } = {},
+    activeStore = store
+  ) =>
     React.createElement(
       Provider,
-      { store },
+      { store: activeStore },
       options?.view !== undefined
         ? React.createElement(
             ConversationViewContext,
@@ -204,6 +216,7 @@ const renderHarness = (
     editor,
     renderer,
     mx,
+    rerender: (activeStore = store) => act(() => renderer.update(wrap({}, activeStore))),
     changeThread: (threadId: string) => act(() => renderer.update(wrap({ threadId }))),
     changeRoom: (roomId: string, room?: Room) =>
       act(() => renderer.update(wrap({ roomId, room: room ?? initialRoom }))),
@@ -1131,6 +1144,9 @@ describe('attachment staging ownership', () => {
       other.feature.access.release(ROOM_ID, [item.file]);
     });
     expect(other.feature.access.snapshot().enrolled).toEqual([]);
+    holder.rerender(other.store);
+    expect(holder.feature.access.snapshot().enrolled).toEqual([]);
+    holder.rerender();
     expect(holder.feature.access.snapshot().enrolled).toEqual([item]);
     expect(card().props.canUseOriginal).toBe(false);
     act(() => detached.renderer.unmount());
@@ -1142,19 +1158,34 @@ describe('attachment staging ownership', () => {
     expect(card().props.canUseOriginal).toBe(true);
   });
 
-  it('keeps a file a send claimed as the board changes it', async () => {
+  it('keeps a captured send and the board in sync when React drops memo caches', async () => {
     const harness = renderHarness();
     const { access } = harness.feature;
-    const item = createUploadItem('photo.png');
+    const sourceFile = new File(['original'], 'photo.png', { type: 'image/png' });
+    const item: TUploadItem = {
+      ...createUploadItem('photo.webp'),
+      compression: { status: 'compressed', sourceFile, originalSize: sourceFile.size },
+    };
+    const card = () => harness.renderer.root.findByType(UploadCardRenderer);
     act(() => {
       access.append(ROOM_ID, [item]);
       access.enroll([item]);
     });
-    const card = harness.renderer.root.findByType(UploadCardRenderer);
-    await act(() => card.props.setMetadata(item, { markedAsSpoiler: true }));
+
+    memoCache.revision += 1;
+    harness.rerender();
+    expect(harness.feature.access).not.toBe(access);
+    expect(card().props.canUseOriginal).toBe(false);
+    await act(() => card().props.onUseOriginal(item));
+    expect(harness.feature.access.snapshot().staged).toEqual([item]);
+
+    act(() => card().props.setMetadata(item, { markedAsSpoiler: true }));
     expect(access.snapshot().enrolled.map((entry) => entry.metadata)).toEqual([
       { markedAsSpoiler: true },
     ]);
+    act(() => access.clearEnrollment([item.file]));
+    expect(harness.feature.access.snapshot().enrolled).toEqual([]);
+    expect(card().props.canUseOriginal).toBe(true);
   });
 
   it('keeps recorder enrollment when canceling only board uploads', () => {
