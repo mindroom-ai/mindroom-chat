@@ -321,6 +321,7 @@ export const useToolbarClearance = (
           return [{ top: top - rowRect.top, bottom: bottom - rowRect.top }];
         };
         const controlSpan = (control: Element) => underBar(control.getBoundingClientRect());
+        const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
         const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
           controlSpan(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
         );
@@ -340,10 +341,10 @@ export const useToolbarClearance = (
         // toolbar from above the line to below it.
         const usePaintedEdge = !!readingBody || (isThreadRoot && !senderLine);
         const covered = coveredUntilY(scroller, usePaintedEdge) - rowRect.top;
-        const top =
+        const placeBelow = (floor: number) =>
           toolbarOffset(
             resting,
-            covered,
+            floor,
             rowRect.height,
             bar.height,
             [...folds, ...canvases],
@@ -351,11 +352,16 @@ export const useToolbarClearance = (
             contentActions,
             currentEdge ? previous?.offset : undefined
           ) ?? resting;
+        let top = placeBelow(covered);
         if (!readingBody) {
+          // If the painted edge leaves a control covered, keep the full-inset placement.
+          if (usePaintedEdge && contentActions.some((span) => overlaps(top, span))) {
+            top = placeBelow(coveredUntilY(scroller, false) - rowRect.top);
+          }
           // Keep the keyboard position, but don’t let a pointer pill cover file actions.
           fileObstructed = Array.from(row.querySelectorAll(FILE_ACTIONS))
             .flatMap(controlSpan)
-            .some((span) => top < span.bottom && top + bar.height > span.top);
+            .some((span) => overlaps(top, span));
           return top;
         }
 
@@ -397,7 +403,6 @@ export const useToolbarClearance = (
         ];
         // At the opposite edge, the resting pill can reach the row's avatar-side controls.
         if (inlineStart) blockers.push(...targetsIn(row, toolbar));
-        const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
         const fits = (at: number) =>
           at >= firstTop && at <= lastTop && !blockers.some((span) => overlaps(at, span));
         if (top + bar.height <= bodyTop && fits(top)) return top;

@@ -347,6 +347,11 @@ describe('useToolbarClearance', () => {
     expect(place(60, false)).toBe(46);
     // It still moves 8 px past a sticky tool header in its path.
     expect(place(60, true, 48)).toBe(80);
+    // A pinned header at y=72..96 stays clear as the row's remaining space shrinks.
+    expect(place(20, true, 52)).toBe(84); // Toolbar at y=104, with the full 8 px gap.
+    expect(place(16, true, 56)).toBe(84); // Toolbar at y=100, with only 4 px to spare.
+    // An expanded header further down the root does not change its resting position.
+    expect(place(108, true, 48)).toBeUndefined();
   });
 
   it('keeps the toolbar below a wide thread root sender line across a small scroll', () => {
