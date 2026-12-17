@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import type { EventTimeline, IContent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { IContent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -278,14 +278,13 @@ export type LiveReplyContent = {
  * The reply's content with its live frames over the resolved durable `content`, while the
  * durable reply streams and no durable checkpoint covers them; otherwise `content` itself.
  * A covering checkpoint keeps the live reasoning and running calls' output and start time, which
- * progress edits never carry. Quiet replies pass their live timeline so neither held copies
- * nor a stored snapshot (including its deltas) can cross a timeline reset.
+ * progress edits never carry.
  */
 export const useLiveReplyContent = (
   mx: MatrixClient,
   event: MatrixEvent | undefined,
   content: IContent,
-  { passive = false, timeline }: { passive?: boolean | undefined; timeline?: EventTimeline } = {}
+  passive = false
 ): LiveReplyContent => {
   const store = getLiveReplyStore(mx);
   const roomId = event?.getRoomId();
@@ -298,7 +297,7 @@ export const useLiveReplyContent = (
     [roomId, replyId, store, trusted]
   );
   const entry = useSyncExternalStore(subscribe, () =>
-    trusted && roomId && replyId ? store.get(roomId, replyId, timeline) : undefined
+    trusted && roomId && replyId ? store.get(roomId, replyId) : undefined
   );
   const now = Date.now();
   const verdict = event && entry ? getLiveVerdict(event, content, entry, now) : undefined;
@@ -307,13 +306,13 @@ export const useLiveReplyContent = (
   // mid-stream), the entry expires while the durable reply is still an earlier state of what the
   // reader saw. The row keeps that text until an edit with more of it arrives, so a reply only
   // grows or pauses.
-  const replyIdentity = useMemo(() => ({ roomId, replyId, timeline }), [roomId, replyId, timeline]);
+  const replyIdentity = roomId && replyId ? `${roomId}\0${replyId}` : undefined;
   const phase = readReplyPhase(content);
   const durableStreaming = trusted && !event.isRedacted() && phase === 'live';
-  const shownRef = useRef<{ identity: typeof replyIdentity; docs: LiveDocs; order: LiveOrder }>(
+  const shownRef = useRef<{ identity: string | undefined; docs: LiveDocs; order: LiveOrder }>(
     undefined
   );
-  const lastLiveDocsRef = useRef<{ identity: typeof replyIdentity; docs: LiveDocs }>(undefined);
+  const lastLiveDocsRef = useRef<{ identity: string | undefined; docs: LiveDocs }>(undefined);
   if (shownRef.current && (!trusted || shownRef.current.identity !== replyIdentity)) {
     shownRef.current = undefined;
   }

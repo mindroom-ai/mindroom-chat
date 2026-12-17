@@ -9,7 +9,6 @@ import {
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { trustAgentsOfViewer } from './protocol/untrustedContent';
 import { roomHaveUnread } from './room';
 import { isMainTimelineMessageUnread } from './mainTimelineRead';
 import { keepUnthreadedReceiptEvents } from './receiptReadTs';
@@ -61,6 +60,7 @@ const makeRoom = ({
   const findEventById = (eventId: string) => all.find((event) => event.getId() === eventId);
   return {
     roomId: '!room:example.org',
+    myUserId: ME,
     getLiveTimeline: () => ({ getEvents: () => main }),
     findEventById,
     // The SDK answers a receipt's event wherever it is, a thread reply included.
@@ -84,7 +84,6 @@ const client = { getUserId: () => ME } as unknown as MatrixClient;
 
 describe('main timeline read state', () => {
   it('does not light a room dot for quiet progress or hide earlier unread', () => {
-    trustAgentsOfViewer(ME);
     const quiet = message('$quiet', 2000, '@mindroom_fixture:example.org');
     Object.assign(quiet.getOriginalContent(), {
       msgtype: 'm.notice',

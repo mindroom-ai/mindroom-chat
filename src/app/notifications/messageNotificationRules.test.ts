@@ -65,6 +65,7 @@ const setup = (
   );
   const room = {
     roomId: ROOM,
+    myUserId: ME,
     getMyMembership: () => 'join',
     findEventById: (id: string) => known.find((event) => event.getId() === id),
     hasUserReadEvent,

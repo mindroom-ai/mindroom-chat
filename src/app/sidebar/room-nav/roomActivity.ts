@@ -1,3 +1,4 @@
+import { isQuietLiveReply } from '../../matrix/client/syncedEdits';
 import { useEffect, useRef } from 'react';
 import {
   MatrixEventEvent,
@@ -32,7 +33,7 @@ const isActivityMessageEvent = (event: MatrixEvent | null | undefined, room: Roo
   if (event.getStateKey?.() !== undefined) return false;
   const type = event.getType?.();
   if (!type || !getTimelineMessageKind(type) || isSilentScheduledEvent(event, room)) return false;
-  if (event.isRedacted?.()) return false;
+  if (event.isRedacted?.() || isQuietLiveReply(event, room)) return false;
   if (reactionOrEditEvent(event)) return false;
   if (isHiddenReferenceEvent(event)) return false;
   if (type === 'm.room.message' && isThreadSummaryEvent(event)) return false;

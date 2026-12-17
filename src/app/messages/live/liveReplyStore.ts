@@ -1,4 +1,4 @@
-import type { EventTimeline, MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient } from 'matrix-js-sdk';
 import {
   applyLiveDelta,
   compareLiveOrder,
@@ -22,7 +22,7 @@ export type StreamEntry<Doc> = LiveOrder & {
   stale: boolean;
 };
 
-export type LiveReplyEntry = StreamEntry<LiveDocs> & { snapshotTimeline?: EventTimeline };
+export type LiveReplyEntry = StreamEntry<LiveDocs>;
 
 const entryKey = (roomId: string, replyId: string): string => `${roomId}\0${replyId}`;
 
@@ -102,21 +102,11 @@ export class LiveReplyStore {
 
   private readonly replyFrames = new Map<string, number>();
 
-  public ingest(
-    roomId: string,
-    sender: string,
-    frame: LiveFrame,
-    receivedAt: number,
-    timeline?: EventTimeline
-  ): void {
+  public ingest(roomId: string, sender: string, frame: LiveFrame, receivedAt: number): void {
     const key = entryKey(roomId, frame.reply);
     const entry = this.entries.get(key);
     const next = nextLiveEntry(entry, sender, frame, receivedAt);
     if (!next) return;
-    // A delta still carries the snapshot's text, even if the delta arrived after a gap.
-    const snapshotTimeline =
-      'snapshot' in frame && !next.stale ? timeline : entry?.snapshotTimeline;
-    if (snapshotTimeline) next.snapshotTimeline = snapshotTimeline;
     this.entries.set(key, next);
     if (!next.stale) {
       const frameNumber = this.frameCountFor(roomId) + 1;
@@ -167,13 +157,8 @@ export class LiveReplyStore {
     return false;
   }
 
-  public get(
-    roomId: string,
-    replyId: string,
-    timeline?: EventTimeline
-  ): LiveReplyEntry | undefined {
-    const entry = this.entries.get(entryKey(roomId, replyId));
-    return !timeline || entry?.snapshotTimeline === timeline ? entry : undefined;
+  public get(roomId: string, replyId: string): LiveReplyEntry | undefined {
+    return this.entries.get(entryKey(roomId, replyId));
   }
 
   public drop(roomId: string, replyId: string): void {

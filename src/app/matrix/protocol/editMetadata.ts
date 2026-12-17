@@ -1,4 +1,4 @@
-import { INLINE_MEDIA_CONTENT_KEY, isMessageMetadataKey } from './metadata';
+import { INLINE_MEDIA_CONTENT_KEY, QUIET_PROGRESS_KEY, isMessageMetadataKey } from './metadata';
 
 // Says that this event's own file holds the message, so it is never inherited from another edit.
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
@@ -32,6 +32,7 @@ export const copyResolvedEditMetadata = (
           key === LONG_TEXT_KEY ||
           key === STREAM_STATUS_TS_KEY ||
           key === BORROWED_AI_RUN_KEY ||
+          key === QUIET_PROGRESS_KEY ||
           key === INLINE_MEDIA_CONTENT_KEY
         ) {
           return;

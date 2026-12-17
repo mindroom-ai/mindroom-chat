@@ -14,14 +14,14 @@ import type { Virtualizer } from '@tanstack/react-virtual';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import type { RunningSilentRun } from '../matrix/protocol/silentScheduleRun';
-import { useRunningSilentRuns } from './silentRunPresentation';
+import { isQuietLiveReply } from '../matrix/client/syncedEdits';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   foldFormedOverRows,
   loadedRangeOfRows,
   liveSilentRunFold,
+  roomQuietNotices,
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
@@ -44,7 +44,9 @@ type UseMembershipFoldsOptions = {
   /** Event IDs that must remain visible (route or jump targets). */
   pinnedIds: ReadonlySet<string>;
   /** Ordered Threads use loaded room events for a disclosure outside the virtual rows. */
-  overviewLive?: { room: Room; events: readonly MatrixEvent[] };
+  room?: Room;
+  overviewEvents?: readonly MatrixEvent[];
+  rowRevision?: string;
   /** Persistent expanded-fold anchors shared across surface switches (e.g. RoomSurface ↔ Compact). */
   openState?: [ReadonlySet<string>, Dispatch<SetStateAction<ReadonlySet<string>>>];
 };
@@ -61,12 +63,14 @@ export const useMembershipFolds = ({
   entries,
   isSkipped,
   pinnedIds,
-  overviewLive,
+  room,
+  overviewEvents,
+  rowRevision,
   openState,
 }: UseMembershipFoldsOptions): {
   view: MembershipFoldView;
   rows: RoomRowProjection;
-  overviewLiveRuns: readonly RunningSilentRun[];
+  overviewLiveRuns: readonly MatrixEvent[];
   toggle: (fold: MembershipFold) => void;
 } => {
   // An event that decrypts in place brings no new rows. One that then draws nothing (a call
@@ -76,7 +80,7 @@ export const useMembershipFolds = ({
   useEffect(() => {
     const onDecrypted = (event: MatrixEvent) => {
       if (event.getRoomId() !== roomId) return;
-      if (isRowlessTimelineEvent(event) || isSkippedRef.current(event)) {
+      if (isRowlessTimelineEvent(event) || isSkippedRef.current(event) || isQuietLiveReply(event, room)) {
         setDecryptions((count) => count + 1);
       }
     };
@@ -84,27 +88,16 @@ export const useMembershipFolds = ({
     return () => {
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [isSkippedRef, mx, roomId]);
+  }, [isSkippedRef, mx, room, roomId]);
 
-  const room = overviewLive?.room ?? mx.getRoom?.(roomId) ?? undefined;
-  const running = useRunningSilentRuns(room, overviewLive?.events ?? events, null, decryptions);
-  const separateLive = !!overviewLive;
-  const live = useMemo(
-    () => (separateLive ? running : running.filter(({ event }) => !isSkipped(event))),
-    [isSkipped, running, separateLive]
-  );
-  const rowLive = useMemo(
-    () =>
-      room && !separateLive
-        ? live
-            .filter(({ event }) => events.includes(event))
-            .map((run) => liveSilentRunFold(run, room))
-        : [],
-    [events, live, room, separateLive]
-  );
-  const overviewLiveRuns = separateLive
-    ? live
-    : live.filter((run) => !rowLive.some((fold) => fold.live === run));
+  const rowLive = useMemo(() => {
+    void rowRevision;
+    void decryptions;
+    return room && !overviewEvents
+      ? events.filter((event) => isQuietLiveReply(event, room)).map((event) => liveSilentRunFold(event, room))
+      : [];
+  }, [decryptions, events, overviewEvents, room, rowRevision]);
+  const overviewLiveRuns = room && overviewEvents ? roomQuietNotices(room, overviewEvents) : [];
   const breakIds = useMemo(() => new Set(rowLive.map(({ key }) => key)), [rowLive]);
   const folds = useMemo(() => {
     void decryptions;

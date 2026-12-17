@@ -35,6 +35,7 @@ import {
   AI_RUN_METADATA_KEY,
   hasOwnTerminalStreamMetadata,
   STREAM_STATUS_KEY,
+  SUPPRESS_PUSH_KEY,
 } from './protocol/aiRun';
 import { INTERACTIVE_QUESTION_KEY } from './protocol/metadata';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
@@ -44,7 +45,7 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from './mainTimelineRead';
 import { countSeenThreadRootsAfter, getSeenThreadRootIdsAfter } from './seenThreadRoots';
 import { isUnreadableYet } from './decryptionWaits';
-import { getSyncedEdit } from './client/syncedEdits';
+import { getQuietPromotionEdit, getSyncedEdit, isQuietLiveReply } from './client/syncedEdits';
 import { getPowersLevelFromMatrixEvent } from './hooks/usePowerLevels';
 import { getRoomCreators } from './hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from './hooks/useRoomPermissions';
@@ -453,6 +454,7 @@ const getBorrowableMetadata = (
   const borrowable: Record<string, unknown> = {};
   copyResolvedEditMetadata(borrowable, contents);
   delete borrowable[COMPACTIONS_CONTENT_KEY];
+  delete borrowable[SUPPRESS_PUSH_KEY];
   // A revision may keep the older question and its choices, but not its suggested action.
   const question = borrowable[INTERACTIVE_QUESTION_KEY];
   if (isRecord(question) && Object.hasOwn(question, 'recommended_key')) {
@@ -756,6 +758,7 @@ const UNREAD_EVENT_TYPES: ReadonlySet<string> = new Set<string>([
 const isUnreadWorthy = (mEvent: MatrixEvent, room: Room): boolean =>
   UNREAD_EVENT_TYPES.has(mEvent.getType()) &&
   !isSilentScheduledEvent(mEvent, room) &&
+  !isQuietLiveReply(mEvent, room) &&
   mEvent.getStateKey() === undefined &&
   !mEvent.isRedacted() &&
   relationType(mEvent) !== RelationType.Thread &&
@@ -777,18 +780,23 @@ export const roomHaveUnread = (
   const timeline = room.getLiveTimeline().getEvents();
   const readUpToId = room.getEventReadUpTo(selfId);
   let readTs: number | undefined;
+  let pastRead = false;
 
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const event = timeline[index];
     if (!event) continue;
     const eventId = event.getId();
-    if (readUpToId && eventId === readUpToId) return false;
-    if (!isUnreadWorthy(event, room)) continue;
-    if (event.getSender() === selfId) return false;
+    if (!isUnreadWorthy(event, room)) {
+      if (eventId === readUpToId) pastRead = true;
+      continue;
+    }
+    const promotion = getQuietPromotionEdit(event, room);
     readTs ??= getMainTimelineReadTs(room, selfId);
-    // The timeline is in order, so everything older was read too.
-    if (event.getTs() <= readTs) return false;
-    if (eventId && ignoredRootIds?.has(eventId)) continue;
+    if (eventId === readUpToId || event.getSender() === selfId || event.getTs() <= readTs) {
+      pastRead = true;
+      if (event.getSender() === selfId) readTs = Math.max(readTs, event.getTs());
+    }
+    if ((pastRead && !promotion) || (eventId && ignoredRootIds?.has(eventId))) continue;
     if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return true;
   }
   return false;

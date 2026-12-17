@@ -1,3 +1,4 @@
+import { isTrustedQuietProgress } from '../../matrix/protocol/silentScheduleRun';
 import React, { MouseEventHandler, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
@@ -57,7 +58,10 @@ function ReplyBody({ room, replyEvent, timelineSet }: ReplyBodyProps) {
   } else {
     // The newest readable edit, as the message's own row shows it.
     const edit = getEditedEvent(replyEvent.getId() ?? '', replyEvent, timelineSet);
-    body = getReplyPreviewText(room, getLatestMessageContent(replyEvent, edit), t) ?? '';
+    const content = getLatestMessageContent(replyEvent, edit);
+    body = isTrustedQuietProgress(replyEvent, room, content)
+      ? t('thread.workflow.working')
+      : getReplyPreviewText(room, content, t) ?? '';
   }
 
   return (

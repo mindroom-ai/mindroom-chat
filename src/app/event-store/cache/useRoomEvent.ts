@@ -55,20 +55,6 @@ export const hydrateLoadedEvent = async (
   return event;
 };
 
-/** Fresh server observation, without the SDK mapper reusing a timeline or cached copy. */
-export async function fetchDetachedRoomEvent(
-  mx: MatrixClient,
-  roomId: string,
-  eventId: string,
-  abortSignal: AbortSignal
-): Promise<MatrixEvent> {
-  const raw = await mx.fetchRoomEvent(roomId, eventId, { abortSignal });
-  if (raw.event_id !== eventId || (raw.room_id && raw.room_id !== roomId)) {
-    throw new Error('Unexpected event in room preview');
-  }
-  return new MatrixEvent({ ...raw, room_id: roomId });
-}
-
 type FetchRoomEvent = (eventId: string, threadId?: string) => Promise<MatrixEvent>;
 
 const readCache = async <T>(read: () => Promise<T | undefined>): Promise<T | undefined> => {
@@ -259,7 +245,13 @@ export function useRoomEvent(
     queryFn: async (context) => {
       if (!current) return fetchEvent(eventId, threadId);
       const abortSignal = context.signal;
-      const event = await fetchDetachedRoomEvent(mx, room.roomId, eventId, abortSignal);
+      const raw = await mx.fetchRoomEvent(room.roomId, eventId, { abortSignal });
+      if (raw.event_id !== eventId || (raw.room_id && raw.room_id !== room.roomId)) {
+        throw new Error('Unexpected event in room preview');
+      }
+      // Even a timeline copy may come from IndexedDB. The SDK mapper reuses those copies,
+      // including their cached edits, so hydrate the server observation separately.
+      const event = new MatrixEvent({ ...raw, room_id: room.roomId });
       const edit = event.isRedacted() ? undefined : getSerializedReplacementEvent(event);
       if (isSameSenderEditEvent(event, edit) && edit.getRoomId() === room.roomId) {
         event.makeReplaced(edit);

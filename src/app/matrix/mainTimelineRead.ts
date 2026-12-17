@@ -1,3 +1,4 @@
+import { getQuietPromotionEdit, isQuietLiveReply } from './client/syncedEdits';
 import { ReceiptType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isSeenThreadRoot } from './seenThreadRoots';
 import { isUnmarkedNotice } from './protocol/conversationNotice';
@@ -54,9 +55,11 @@ export const isMainTimelineMessageUnread = (
   event: MatrixEvent,
   userId: string,
   readTs = getMainTimelineReadTs(room, userId)
-): boolean =>
-  event.getSender() !== userId &&
-  !event.isRedacted() &&
-  event.getTs() > readTs &&
-  !isUnlistedNotice(room, event) &&
-  !isSeenThreadRoot(userId, room.roomId, event.getId());
+): boolean => {
+  if (event.getSender() === userId || event.isRedacted() || isQuietLiveReply(event, room))
+    return false;
+  const promotion = getQuietPromotionEdit(event, room);
+  if (promotion) return promotion.getTs() > readTs;
+  return event.getTs() > readTs && !isUnlistedNotice(room, event) &&
+    !isSeenThreadRoot(userId, room.roomId, event.getId());
+};

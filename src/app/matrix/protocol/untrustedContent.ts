@@ -2,6 +2,7 @@ import { MatrixEvent, type IContent } from 'matrix-js-sdk';
 import { isMindroomAgentUserId, isMindroomAgentUserIdForViewer } from './agentIdentity';
 import { isRecord } from '../../lib/isRecord';
 import { eventTrustContext, getAgentTrustVersion, isTrustedMindroomAgent } from './agentTrustStore';
+import { QUIET_PROGRESS_KEY } from './metadata';
 import { hasToolPositions, withToolMarkersRestored } from './toolPositions';
 
 /**
@@ -15,6 +16,7 @@ import { hasToolPositions, withToolMarkersRestored } from './toolPositions';
 export const AGENT_ONLY_CONTENT_KEYS: readonly string[] = [
   'io.mindroom.ai_run',
   'io.mindroom.stream_status',
+  QUIET_PROGRESS_KEY,
   'io.mindroom.stream_status_ts',
   'io.mindroom.tool_trace',
   'io.mindroom.reasoning',

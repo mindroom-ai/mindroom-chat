@@ -1,9 +1,8 @@
-import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { isEventId } from '../../lib/matrixIds';
+import { EventType, MsgType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
-import { isEventOrderedAfter } from '../editEvent';
-import { readReplyPhase, SUPPRESS_PUSH_KEY } from './aiRun';
+import { getStreamStatusFromContent, SUPPRESS_PUSH_KEY } from './aiRun';
 import { isTrustedMindroomAgent } from './agentTrustStore';
+import { QUIET_PROGRESS_KEY } from './metadata';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
 export const SILENT_SCHEDULE_RUN_EVENT_TYPE = 'io.mindroom.scheduled.run';
@@ -156,62 +155,26 @@ export const readSilentRun = (event: MatrixEvent) => {
 
 export type SilentRun = NonNullable<ReturnType<typeof readSilentRun>>;
 
-const hasQuietRunMarkers = (content: Record<string, unknown>): boolean =>
-  hasSilentMarker(content) && content[SUPPRESS_PUSH_KEY] === true;
-
-/** A provisional parent, not an audit or a replacement. Read routing from its original content. */
-export const readRunningSilentRun = (event: MatrixEvent) => {
+/** Live quiet progress is a property of this revision, not of the message's identity. */
+export const hasQuietProgress = (content: Record<string, unknown>): boolean => {
   if (
-    event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE ||
-    event.getStateKey() !== undefined ||
-    event.status ||
-    event.isRedacted()
-  )
-    return undefined;
-  const content = event.getOriginalContent();
-  const wire = event.getWireContent();
-  const base = readRunBase(event, content);
-  if (
-    !base ||
-    !isEventId(base.id) ||
-    base.run.outcome !== 'running' ||
-    !hasQuietRunMarkers(content) ||
-    !hasQuietRunMarkers(wire) ||
-    readReplyPhase(content) !== 'live'
-  )
-    return undefined;
-  const { id, sender, run, startedAt } = base;
-  const threadId = run.thread_id;
-  const envelopeRelation: unknown = wire['m.relates_to'];
-  const clear: unknown = content['m.relates_to'];
-  if (threadId === undefined) {
-    if (envelopeRelation !== undefined || clear !== undefined) return undefined;
-  } else if (
-    !isEventId(threadId) ||
-    referenceRoot(envelopeRelation) !== threadId ||
-    (clear !== undefined && referenceRoot(clear) !== threadId)
-  )
-    return undefined;
-  return {
-    event,
-    id,
-    sender,
-    threadId: threadId ?? null,
-    startedAt,
-  };
+    content.msgtype !== MsgType.Notice ||
+    content[QUIET_PROGRESS_KEY] !== true ||
+    content[SUPPRESS_PUSH_KEY] !== true
+  ) return false;
+  const status = getStreamStatusFromContent(content);
+  return status === 'pending' || status === 'streaming';
 };
 
-export type RunningSilentRun = NonNullable<ReturnType<typeof readRunningSilentRun>>;
-
-export const isSilentRunCheckpoint = (parent: MatrixEvent, edit: MatrixEvent): boolean =>
-  !edit.status &&
-  !edit.isRedacted() &&
-  edit.getStateKey() === undefined &&
-  edit.getSender() === parent.getSender() &&
-  edit.getRoomId() === parent.getRoomId() &&
-  edit.getWireType() === parent.getWireType() &&
-  (edit.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
-    (edit.isEncrypted() && (!edit.getClearContent() || edit.isDecryptionFailure()))) &&
-  edit.isRelation(RelationType.Replace) &&
-  edit.getAssociatedId() === parent.getId() &&
-  isEventOrderedAfter(edit, parent);
+/** The shown clear content, not an encrypted envelope or a flag inherited from an old edit. */
+export const isTrustedQuietProgress = (
+  event: MatrixEvent,
+  room: Room | undefined,
+  content = event.getContent()
+): boolean =>
+  hasQuietProgress(content) &&
+  event.getType() === EventType.RoomMessage &&
+  event.getStateKey() === undefined &&
+  !event.isRedacted() &&
+  isScheduleSender(event.getSender(), event.getRoomId(), room) &&
+  !room?.client?.isUserIgnored?.(event.getSender()!);

@@ -1,3 +1,4 @@
+import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import {
   createClient,
   MatrixEvent,
@@ -405,28 +406,35 @@ it('indexes sender names visible in the layout or after an inserted notice', () 
   ).toEqual(['$a', '$b']);
 });
 
-it.each(['no_report', 'running'])(
+it.each(['audit', 'quiet notice'])(
   'skips a %s silent fold in Find and unread positions',
-  (outcome) => {
-    const room = { getMember: () => null } as unknown as Room;
+  (kind) => {
+    const room = { roomId: '!room:example.org', myUserId: '@reader:example.org', getMember: () => null } as unknown as Room;
+    trustAgentsOfViewer(room.myUserId);
     const fold = message(
       '$silent',
-      {
+      kind === 'quiet notice' ? {
+        msgtype: 'm.notice',
+        body: 'Silent detail',
+        'io.mindroom.quiet_progress': true,
+        'io.mindroom.suppress_push': true,
+        'io.mindroom.stream_status': 'streaming',
+      } : {
         body: 'Silent detail',
         'io.mindroom.silent_scheduled': true,
         'io.mindroom.suppress_push': true,
         'io.mindroom.stream_status': 'streaming',
         'io.mindroom.scheduled_run': {
           version: 1,
-          outcome,
+          outcome: 'no_report',
           task_id: 'sample',
           trigger_event_id: '$trigger',
           agent_name: 'sample-agent',
           started_at_ms: 0,
-          ...(outcome === 'no_report' && { ended_at_ms: 1 }),
+          ended_at_ms: 1,
         },
       },
-      { type: SILENT_SCHEDULE_RUN_EVENT_TYPE }
+      { type: kind === 'audit' ? SILENT_SCHEDULE_RUN_EVENT_TYPE : 'm.room.message', sender: '@mindroom_sample:example.org', room_id: room.roomId }
     );
     const getAbsoluteIndex = vi.fn((index: number) => index);
     const entries = timelineFindEntries({

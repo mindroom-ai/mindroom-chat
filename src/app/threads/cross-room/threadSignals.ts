@@ -1,3 +1,4 @@
+import { isTrustedQuietProgress } from '../../matrix/protocol/silentScheduleRun';
 import { MatrixEvent, NotificationCountType, Room } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { canSubmitApprovalDecision } from '../../approvals/approvalActions';
@@ -392,7 +393,8 @@ export const readThreadSignals = (
   const isRelay = ({ event, content }: Shown) =>
     isAgent(event.getSender()) && typeof content[ORIGINAL_SENDER_KEY] === 'string';
   const isNews = (shown: Shown) => countsAsNews(shown, isAgent) && !isRelay(shown);
-  const shown = replies.map((event) => shownOf(room, event, thread));
+  const shown = replies.map((event) => shownOf(room, event, thread))
+    .filter(({ event, content }) => !isTrustedQuietProgress(event, room, content));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
   const receiptEvents = collectThreadReceiptEvents(shown);

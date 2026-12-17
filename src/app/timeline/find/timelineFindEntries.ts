@@ -6,15 +6,13 @@ import {
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
+import { isQuietLiveReply } from '../../matrix/client/syncedEdits';
 import { isSilentScheduledEvent, readSilentRun } from '../../matrix/protocol/silentScheduleRun';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
 import { getReplyTiming } from '../../messages/replyTiming';
-import {
-  isRowlessSilentRun,
-  isRowlessTimelineEvent,
-} from '../../event-store/timeline/timelineRowTypes';
+import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
 import { foldTimelineRowContexts } from '../timelineRowFold';
 import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 
@@ -56,7 +54,7 @@ export function timelineFindEntries({
 }: Options): TimelineFindEntry[] {
   // Neither silent fold is searchable; both end the preceding group, but only audits own a date.
   const isSilentFold = (event: MatrixEvent) =>
-    !!isFoldBreak?.(event) && isSilentScheduledEvent(event, roomFor(event));
+    !!isFoldBreak?.(event) && (isSilentScheduledEvent(event, roomFor(event)) || isQuietLiveReply(event, roomFor(event)));
   const isDatedFold = (index: number) => {
     const event = events[index];
     return !!event && isSilentFold(event) && !!readSilentRun(event);
@@ -64,7 +62,7 @@ export function timelineFindEntries({
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    isSkipped: (event) => !isSilentFold(event) && (isSkipped(event) || isRowlessSilentRun(event)),
+    isSkipped: (event) => !isSilentFold(event) && (isSkipped(event) || isQuietLiveReply(event, roomFor(event))),
     hasContentAfter,
     breaksAuthorGroup: readHistoricalActivity
       ? (event) => readHistoricalActivity(event) !== undefined
@@ -92,6 +90,7 @@ export function timelineFindEntries({
       !context ||
       event.isRedacted() ||
       isSilentScheduledEvent(event, roomFor(event)) ||
+      isQuietLiveReply(event, roomFor(event)) ||
       isRowlessTimelineEvent(event) ||
       isQuietMarker?.(event)
     )

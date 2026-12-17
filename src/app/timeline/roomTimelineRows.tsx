@@ -60,10 +60,7 @@ import {
   type MessageRowEstimateOptions,
 } from './timelineRowEstimate';
 import { replyNeedingNoQuote } from './pluginHiddenRows';
-import {
-  isRowlessSilentRun,
-  isRowlessTimelineEvent,
-} from '../event-store/timeline/timelineRowTypes';
+import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import {
   foldMountedTimelineRowContexts,
   genuineReplyEventId,
@@ -85,6 +82,7 @@ import {
 import { SilentRunLiveCard } from './SilentRunLiveCard';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { isQuietLiveReply } from '../matrix/client/syncedEdits';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
 
@@ -384,7 +382,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
       if (heldPx > 0) return heldPx;
       return disclosurePx + ROOM_ROW_UNMEASURED_PX + (isDatedFold(membershipFold) ? dayPx() : 0);
     }
-    if (o.hiddenIds?.has(id) || isRowlessSilentRun(event)) return 0;
+    if (o.hiddenIds?.has(id) || isQuietLiveReply(event, o.timelineSet.room ?? undefined)) return 0;
     const breakPx = membershipFold ? disclosurePx : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
@@ -720,7 +718,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     <>
       {dayDivider}
       {'live' in p.silentRunFold ? (
-        <SilentRunLiveCard room={p.silentRunFold.room} run={p.silentRunFold.live} />
+        <SilentRunLiveCard room={p.silentRunFold.room} event={p.silentRunFold.live} />
       ) : (
         <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
       )}
@@ -857,7 +855,8 @@ export const renderTimelineTiles = (p: {
     let position = (p.windowStart ?? 0) + index;
     while (position >= 0) {
       const entry = p.roomRowEntries?.[position];
-      if (!entry || !isSilentScheduledEvent(entry.event, timelineSet.room ?? undefined))
+      if (!entry || !isSilentScheduledEvent(entry.event, timelineSet.room ?? undefined) &&
+        !isQuietLiveReply(entry.event, timelineSet.room ?? undefined))
         return entry?.absoluteIndex;
       // The negative index seeds the fold walk from above the window. Unlike an in-window
       // audit, a fold above it must be looked past to find the previous unread position.
@@ -868,7 +867,7 @@ export const renderTimelineTiles = (p: {
   };
   const isRowHidden = (event: MatrixEvent): boolean => {
     if (isSilentRunFold(foldAt(event)?.fold)) return false;
-    if (isRowlessSilentRun(event)) return true;
+    if (isQuietLiveReply(event, timelineSet.room ?? undefined)) return true;
     const id = event.getId() ?? '';
     return (
       !!turnFolds?.view.hiddenIds.has(id) ||

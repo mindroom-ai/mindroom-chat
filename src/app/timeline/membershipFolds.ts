@@ -1,10 +1,11 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { isQuietLiveReply } from '../matrix/client/syncedEdits';
+import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import {
   readSilentRun,
-  type RunningSilentRun,
   type SilentRun,
 } from '../matrix/protocol/silentScheduleRun';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
@@ -38,15 +39,20 @@ type FoldSpan = {
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
 export type SilentRunFold = FoldSpan & { runs: readonly SilentRun[] };
-export type LiveSilentRunFold = FoldSpan & { live: RunningSilentRun; room: Room };
+export type LiveSilentRunFold = FoldSpan & { live: MatrixEvent; room: Room };
 
-export const liveSilentRunFold = (live: RunningSilentRun, room: Room): LiveSilentRunFold => ({
-  key: live.id,
-  eventIds: [live.id],
-  spanIds: [live.id],
-  live,
-  room,
-});
+export const liveSilentRunFold = (live: MatrixEvent, room: Room): LiveSilentRunFold => {
+  const id = live.getId()!;
+  return { key: id, eventIds: [id], spanIds: [id], live, room };
+};
+
+/** Standalone slot for views whose ordinary rows omit room-mode notices. */
+export const roomQuietNotices = (room: Room, events: readonly MatrixEvent[]) =>
+  events.filter((event) =>
+    event.getRelation?.()?.rel_type !== RelationType.Thread &&
+    !isThreadReplyEvent(event.getId() ?? '', event.threadRootId) &&
+    isQuietLiveReply(event, room)
+  );
 
 export type MembershipFoldRules = {
   /** Events hidden by other timeline rules that pass through without breaking a run. */

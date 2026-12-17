@@ -11,10 +11,6 @@ import {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import {
-  readRunningSilentRun,
-  SILENT_SCHEDULE_RUN_EVENT_TYPE,
-} from '../../matrix/protocol/silentScheduleRun';
-import {
   applyParsedThreadFilterQuery,
   parseThreadFilterQuery,
   serializeThreadFilterQuery,
@@ -47,41 +43,26 @@ vi.mock('../../threads/overview/useThreadWritersBackfill', () => ({
   useThreadWritersBackfill: vi.fn(),
 }));
 
-// This harness exercises surface placement; quiet-run trust and recovery have their own fixtures.
-vi.mock('../silentRunPresentation', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../silentRunPresentation')>()),
-  useRunningSilentRuns: (
-    _room: unknown,
-    events: Parameters<typeof readRunningSilentRun>[0][],
-    threadId: string | null
-  ) =>
-    events.flatMap((event) => {
-      const run = readRunningSilentRun(event);
-      return run?.threadId === threadId ? [run] : [];
-    }),
+// This harness exercises placement with an explicit roster (Matrix ID parsing is mocked).
+vi.mock('../../matrix/protocol/agentTrustStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../matrix/protocol/agentTrustStore')>()),
+  isTrustedMindroomAgent: (sender: string | undefined) => !!sender?.startsWith('@mindroom_'),
 }));
 vi.mock('../SilentRunLiveCard', () => ({
-  SilentRunLiveCard: ({ run }: { run: { id: string } }) =>
-    React.createElement('button', { 'data-quiet-target': run.id }, `Working ${run.id}`),
+  SilentRunLiveCard: ({ event }: { event: { getId: () => string } }) =>
+    React.createElement('button', { 'data-quiet-target': event.getId() }, `Working ${event.getId()}`),
 }));
 
 const makeLiveRun = (id: string, ts: number, sender: string) =>
   makeEvent(id, {
     sender,
     ts,
-    type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
     content: {
-      'io.mindroom.silent_scheduled': true,
+      msgtype: 'm.notice',
+      body: 'Quiet checkpoint',
+      'io.mindroom.quiet_progress': true,
       'io.mindroom.suppress_push': true,
       'io.mindroom.stream_status': 'streaming',
-      'io.mindroom.scheduled_run': {
-        version: 1,
-        outcome: 'running',
-        task_id: 'plants',
-        trigger_event_id: 'opaque-trigger',
-        agent_name: 'gardener',
-        started_at_ms: ts,
-      },
     },
   });
 

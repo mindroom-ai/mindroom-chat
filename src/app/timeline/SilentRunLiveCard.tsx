@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
-import type { Room } from 'matrix-js-sdk';
-import type { RunningSilentRun } from '../matrix/protocol/silentScheduleRun';
+import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { isTrustedQuietProgress } from '../matrix/protocol/silentScheduleRun';
+import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useLiveClock } from '../lib/hooks/useLiveClock';
@@ -14,20 +16,23 @@ import { useLiveReplyContent } from '../messages/live/useLiveReplyContent';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
 import { TimelineDisclosure } from './TimelineDisclosure';
 import * as css from './SilentRun.css';
-import { useSilentRunCheckpoint } from './useSilentRunCheckpoint';
 
-export function SilentRunLiveCard({ room, run }: { room: Room; run: RunningSilentRun }) {
+export function SilentRunLiveCard({ room, event }: { room: Room; event: MatrixEvent }) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const mx = room.client;
-  const { event, id, sender, threadId, startedAt } = run;
-  const { content: durable, phase } = useSilentRunCheckpoint(room, event, id);
-  const { content } = useLiveReplyContent(mx, event, durable, { timeline: room.getLiveTimeline() });
+  const id = event.getId()!;
+  const sender = event.getSender()!;
+  const threadId = event.getRelation()?.rel_type === RelationType.Thread ? event.threadRootId : undefined;
+  const edited = getEditedEvent(id, event, event.getThread()?.timelineSet ?? room.getUnfilteredTimelineSet());
+  const durable = getLatestMessageContent(event, edited);
+  const quiet = isTrustedQuietProgress(event, room, durable);
+  const { content } = useLiveReplyContent(mx, quiet ? event : undefined, durable);
   const [open, setOpen] = usePersistedDisclosure(
     `${DISCLOSURE_KEY_PREFIX}silent-live:${room.roomId}:${id}`,
     false
   );
-  const now = useLiveClock(phase === 'live');
+  const now = useLiveClock(quiet);
   const useAuthentication = useMediaAuthentication();
   const parser = useMemo(
     () =>
@@ -38,8 +43,8 @@ export function SilentRunLiveCard({ room, run }: { room: Room; run: RunningSilen
     [mx, room.roomId, useAuthentication]
   );
 
-  if (event.isRedacted() || phase !== 'live') return null;
-  const toolCount = getContentToolTraceEvents(content)?.length;
+  if (!quiet) return null;
+  const toolCount = getAiRunInfo(content)?.toolCount ?? getContentToolTraceEvents(content)?.length;
   const displayName = room.getMember(sender)?.name ?? sender;
   return (
     <div data-silent-live-run="">
@@ -59,7 +64,7 @@ export function SilentRunLiveCard({ room, run }: { room: Room; run: RunningSilen
         suffix={
           <span className={css.LiveMeta}>
             {' · '}
-            <bdi>{formatWorkDuration(now - startedAt, locale)}</bdi>
+            <bdi>{formatWorkDuration(now - event.getTs(), locale)}</bdi>
             {!!toolCount && <> · {t('activity.toolCount', { count: toolCount })}</>}
           </span>
         }
@@ -72,7 +77,7 @@ export function SilentRunLiveCard({ room, run }: { room: Room; run: RunningSilen
               eventId={id}
               eventType={event.getType()}
               roomId={room.roomId}
-              threadId={threadId ?? undefined}
+              threadId={threadId}
               displayName={displayName}
               msgType={typeof content.msgtype === 'string' ? content.msgtype : 'm.text'}
               ts={event.getTs()}

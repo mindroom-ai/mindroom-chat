@@ -18,7 +18,6 @@ import { Direction, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
-import { isRowlessSilentRun } from '../event-store/timeline/timelineRowTypes';
 import { SilentRunLiveCard } from './SilentRunLiveCard';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
 import {
@@ -473,9 +472,9 @@ export function RoomRowsTimeline({
     entries: loadedRoomEntries,
     isSkipped: isHiddenBeforeFolding,
     pinnedIds: membershipPinnedIds,
-    overviewLive: threadIndex.roomOverviewOrderActive
-      ? { room, events: renderableEvents }
-      : undefined,
+    room,
+    rowRevision: rowDataRevision,
+    overviewEvents: threadIndex.roomOverviewOrderActive ? renderableEvents : undefined,
     openState: state.membershipOpenState,
   });
   const shelfRows = useMemo(() => {
@@ -796,22 +795,12 @@ export function RoomRowsTimeline({
     readerScrolledRef,
   });
   const { virtualizer, virtualizerRef, heldLayout } = list;
-  const measurementHiddenIds = useMemo(() => {
-    let hidden: Set<string> | undefined;
-    for (const event of roomWindowRows) {
-      const id = event.getId();
-      if (id && isRowlessSilentRun(event) && !membershipFolds.view.breaks.has(id)) {
-        (hidden ??= new Set(groupedTailIds)).add(id);
-      }
-    }
-    return hidden ?? groupedTailIds ?? EMPTY_IDS;
-  }, [groupedTailIds, membershipFolds.view.breaks, roomWindowRows]);
   useTimelineRowMeasurementResets({
     virtualizer,
     events: roomWindowRows,
     estimate: estimateSize,
     indexOffset: roomLeadingOffset,
-    hiddenIds: measurementHiddenIds,
+    hiddenIds: groupedTailIds ?? EMPTY_IDS,
     pluginAnchors: pluginGroups?.byAnchor,
   });
   useMembershipFoldRowSizes(
@@ -1138,8 +1127,8 @@ export function RoomRowsTimeline({
     },
   });
 
-  const orderedRoomRuns = overviewLiveRuns.map((run) => (
-    <SilentRunLiveCard key={run.id} room={room} run={run} />
+  const orderedRoomRuns = overviewLiveRuns.map((event) => (
+    <SilentRunLiveCard key={event.getId()} room={room} event={event} />
   ));
   return (
     <TimelineViewport
