@@ -382,6 +382,21 @@ for (const arrival of ['before the edge', 'at the edge', 'in the same pane'] as 
     const samePane = arrival === 'in the same pane';
     if (!samePane) await page.setViewportSize({ width: 1920, height: 760 });
     const thread = await seed(page, 'delayed');
+    await page.addInitScript((root) => {
+      if (new URLSearchParams(location.search).get('threadId') !== root) return;
+      // This exercises takeover before the 1,500 ms reveal deadline, not the gap fallback.
+      // Keep browser input, animation frames and every other timer running normally.
+      const schedule = window.setTimeout.bind(window);
+      window.setTimeout = (callback, delay, ...args: unknown[]) =>
+        schedule(delay === 1_500 ? () => {} : callback, delay, ...args);
+      window.addEventListener(
+        'thread-takeover-complete',
+        () => {
+          window.setTimeout = schedule;
+        },
+        { once: true }
+      );
+    }, thread.root);
     const reachEdge = async () => {
       await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
       await pointAtScroller(page);
@@ -389,6 +404,7 @@ for (const arrival of ['before the edge', 'at the edge', 'in the same pane'] as 
     };
     try {
       await thread.open();
+      await expect(thread.rows).toHaveCSS('visibility', 'hidden');
       const top = () => scrollBox(page).evaluate((node) => node.scrollTop);
       const previous = await top();
       await pointAtScroller(page);
@@ -401,8 +417,10 @@ for (const arrival of ['before the edge', 'at the edge', 'in the same pane'] as 
         await page.mouse.wheel(0, 10_000);
         await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
       }
+      await expect(thread.rows).toBeVisible();
       await expect(thread.warning).toHaveCount(0);
       expect(thread.dispatched).toEqual([]);
+      await page.evaluate(() => window.dispatchEvent(new Event('thread-takeover-complete')));
 
       const pane = samePane ? thread.rows : await keepReadingPlaceOnSide(page);
       if (!samePane) {
