@@ -3,9 +3,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { EventEmitter } from 'events';
 import {
+  createClient,
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
+  Room,
   type IContent,
   type MatrixClient,
 } from 'matrix-js-sdk';
@@ -80,12 +82,14 @@ describe('QuestionCard', () => {
       readOnly = false,
       recommendationShortcut,
       relationsOf,
+      liveRoom,
       originalContent = content,
     }: {
       sender?: string;
       readOnly?: boolean;
       recommendationShortcut?: boolean;
       relationsOf?: () => unknown;
+      liveRoom?: Room;
       originalContent?: IContent;
     } = {}
   ) => {
@@ -102,7 +106,8 @@ describe('QuestionCard', () => {
       on: () => undefined,
       removeListener: () => undefined,
     };
-    const room = {
+    liveRoom?.getUnfilteredTimelineSet().addLiveEvent(mEvent, { addToState: false });
+    const room = liveRoom ?? {
       roomId: ROOM_ID,
       getMember: (userId: string) =>
         userId === COLLEAGUE ? { userId, roomId: ROOM_ID, rawDisplayName: 'Kai' } : null,
@@ -280,6 +285,40 @@ describe('QuestionCard', () => {
 
     act(() => chosen?.click());
     expect(buttons()).toEqual([chosen]);
+  });
+
+  it('updates on the first committed reference and keeps its choice over a losing reaction', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+    const room = new Room(ROOM_ID, mx, VIEWER);
+    const content = questionContent(QUESTION_HTML);
+    // Both options have the same value. Selection 2 must identify the green label.
+    const prompt = {
+      question_text: 'Which color?',
+      options: { '🔴': 'same', '1': 'same', '🟢': 'same', '2': 'same' },
+      option_labels: { '🔴': 'Red', '1': 'Red', '🟢': 'Green', '2': 'Green' },
+    };
+    render({ ...content, 'io.mindroom.interactive': prompt }, [], { liveRoom: room });
+    expect(card()?.dataset.questionCard).toBe('waiting');
+    const winner = new MatrixEvent({
+      event_id: '$winner',
+      room_id: ROOM_ID,
+      sender: AGENT,
+      type: 'io.mindroom.interactive_answer',
+      origin_server_ts: 3,
+      content: {
+        version: 1,
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+        revision_event_id: '$q',
+        selection_key: '2',
+        answerer_user_id: VIEWER,
+        'io.mindroom.suppress_push': true,
+      },
+    });
+    await act(async () => room.addLiveEvents([winner], { addToState: false }));
+    expect(card()?.dataset.questionCard).toBe('answered');
+    expect(buttons().map((button) => button.textContent)).toEqual(['🟢GreenYou chose']);
+    await act(async () => room.addLiveEvents([reaction(COLLEAGUE, '🔴')], { addToState: false }));
+    expect(buttons().map((button) => button.textContent)).toEqual(['🟢GreenYou chose']);
   });
 
   it('follows reactions as they come and go, from the first one on', () => {

@@ -614,6 +614,34 @@ describe('readThreadSignals', () => {
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
   });
 
+  it('closes a question on a live reference to an unopened thread reply without adding unread', async () => {
+    const { mx, room } = await setup(ME, [question('$q', 2000)]);
+    const before = readThreadSignals(room, ROOT, ME, NOW);
+    expect(before.pendingQuestion?.eventId).toBe('$q');
+    const receipt = new MatrixEvent({
+      event_id: '$winner',
+      room_id: ROOM_ID,
+      sender: AGENT,
+      type: 'io.mindroom.interactive_answer',
+      origin_server_ts: 2500,
+      content: {
+        version: 1,
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+        revision_event_id: '$q',
+        selection_key: '2',
+        answerer_user_id: BOB,
+        'io.mindroom.suppress_push': true,
+      },
+    });
+    await room.addLiveEvents([receipt], { addToState: false });
+    mx.emit(ClientEvent.Event, receipt);
+    const after = readThreadSignals(room, ROOT, ME, NOW);
+    expect(after.pendingQuestion).toBeUndefined();
+    expect(after.hasUnansweredQuestion).toBeFalsy();
+    expect(after.newCount).toBe(before.newCount);
+    expect(after.lastReply).toEqual(before.lastReply);
+  });
+
   it('drops a question the user answered by reaction or by writing', async () => {
     const { room } = await setup(ME, [question('$q', 2000)]);
     room.getUnfilteredTimelineSet().relations.aggregateChildEvent(
