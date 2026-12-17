@@ -129,6 +129,7 @@ function SecretRequestAnswer({
   const mx = useMatrixClient();
   const openSettings = useSetAtom(settingsModalAtom);
   const { apiUrl, pending } = useAgentMindroomServer(mx, roomId, agentUserId);
+  const unavailable = !pending && !apiUrl;
   const temporary = request.kind === 'temporary' ? request : undefined;
   // A new service this client cannot show is never saved here, but the person can still decline.
   const declineOnly = request.kind === 'key' && request.newService === null;
@@ -138,7 +139,7 @@ function SecretRequestAnswer({
   const keepLabelId = useId();
   const field = useRef<HTMLInputElement>(null);
   const [hasKey, setHasKey] = useState(false);
-  useReportUnsavedAnswer(!declineOnly && hasKey);
+  useReportUnsavedAnswer(!unavailable && !declineOnly && hasKey);
   const [visible, setVisible] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
@@ -168,7 +169,7 @@ function SecretRequestAnswer({
     };
   }, [keyboardAnswer]);
 
-  if (!pending && !apiUrl) {
+  if (unavailable) {
     // Never the published host: a person who trusts their own MindRoom server names it in Settings.
     return (
       <>
