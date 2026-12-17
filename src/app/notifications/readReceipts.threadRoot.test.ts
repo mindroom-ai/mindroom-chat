@@ -3,6 +3,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
 import { roomHaveUnread } from '../matrix/room';
+import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
 import { clearSeenThreadRoots } from '../matrix/seenThreadRoots';
 import { markThreadAsRead } from './readReceipts';
 
@@ -89,6 +90,7 @@ describe('reading the root of an opened thread', () => {
   afterEach(() => {
     Thread.hasServerSideSupport = previousThreadSupport;
     clearSeenThreadRoots(USER_ID);
+    clearScopedReceiptAcks(USER_ID);
     vi.restoreAllMocks();
   });
 

@@ -109,7 +109,8 @@ describe('thread receipt unread state with SDK models', () => {
   });
 
   it('keeps only accepted scoped receipts across SDK replay, including the identity of a tied finish', async () => {
-    const { mx, requests } = await setupRoom();
+    const { mx, thread, requests } = await setupRoom();
+    thread.rootEvent!.event.sender = USER_ID;
     const reply = message('$reply', 3000, '$root');
     const finish = editReply('$finish', 3000, '$reply', 'completed');
     reply.makeReplaced(finish);
