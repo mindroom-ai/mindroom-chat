@@ -152,6 +152,36 @@ describe('SDK redactions by someone who may not redact the event', () => {
     expect(copy?.isRedacted()).toBe(held ? true : undefined);
   });
 
+  it('follows the local echo ID of a reference only while its collection holds it', async () => {
+    const { room, add } = await moderatedRoom();
+    const parentId = '$detached';
+    const type = 'org.example.reference';
+    const reference = event({
+      event_id: '~local',
+      sender: AUTHOR,
+      type,
+      content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: parentId } },
+    });
+    reference.setStatus(EventStatus.SENDING);
+    room.relations.aggregateChildEvent(reference);
+    reference.replaceLocalEventId('$sent');
+    reference.setStatus(null);
+    await add(redaction('~local', AUTHOR));
+    expect(reference.isRedacted()).toBe(false);
+    await add(redaction('$sent', MODERATOR));
+    expect(reference.isRedacted()).toBe(true);
+
+    const withdrawn = event({ ...reference.event, event_id: '$withdrawn', unsigned: {}, content: {
+      'm.relates_to': { rel_type: RelationType.Reference, event_id: parentId },
+    } });
+    room.relations.aggregateChildEvent(withdrawn);
+    const children = room.relations.getChildEventsForEvent(parentId, RelationType.Reference, type);
+    expect(children?.getRelations()).toEqual([withdrawn]);
+    await children?.removeEvent(withdrawn);
+    room.tryApplyRedaction(redaction('$withdrawn', MODERATOR));
+    expect(withdrawn.isRedacted()).toBe(false);
+  });
+
   it('keeps the target of a second redaction of a removed message', async () => {
     const { add } = await moderatedRoom();
     await add(redaction('$message', AUTHOR));
