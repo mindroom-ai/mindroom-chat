@@ -130,15 +130,15 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up' | 'held-r
       const height = (pane: Locator) =>
         row(pane).evaluate((node) => node.getBoundingClientRect().height);
       const wideHeight = await height(main);
+      if (heldRoot) expect(dispatched).toEqual([]);
+      const pendingRead = heldRoot ? waitForRead() : undefined;
       await moveAside();
       await expect.poll(() => height(side)).toBeGreaterThan(wideHeight + 100);
       await expect.poll(() => gap(side)).toBeLessThanOrEqual(2);
       await expect(row(side).getByText(lastParagraph, { exact: true })).toBeInViewport();
-      if (heldRoot) {
-        expect(dispatched).toEqual([]);
-        const accepted = waitForRead();
+      if (pendingRead) {
         releaseMain();
-        expect((await accepted).status()).toBe(200);
+        expect((await pendingRead).status()).toBe(200);
         await expect.poll(() => gap(side)).toBeLessThanOrEqual(2);
       }
       expect(new Set(dispatched)).toEqual(new Set([finish]));
