@@ -167,6 +167,46 @@ describe('useThreadOpeningReveal', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it('reveals an unmeasured unread opening at the deadline without another geometry change', () => {
+    const rows = [
+      ...messages(2),
+      new MatrixEvent({
+        event_id: '$encrypted',
+        type: 'm.room.encrypted',
+        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$0' } },
+      }),
+    ];
+    const scrollRef = { current: scrollArea({ ...AT_END, mounted: [0, 1, 2] }) };
+    const readerTookOver = () => false;
+    // A deadline observer cannot defer reveal while waiting for a divider that has no DOM yet.
+    const onDeadline = vi.fn(() => true);
+    function Stable() {
+      shown.hidden = useThreadOpeningReveal({
+        viewKey: 'view',
+        opensAtLatest: true,
+        waitingToLand: true,
+        onDeadline,
+        rows,
+        scrollRef,
+        readerTookOver,
+        rangeEnd: 2,
+      });
+      return null;
+    }
+    act(() => {
+      renderer = create(<Stable />);
+    });
+    act(() => {
+      vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1);
+    });
+    expect(shown.hidden).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(shown.hidden).toBe(false);
+    expect(onDeadline).toHaveBeenCalledOnce();
+  });
+
   it('shows the rows when the reader takes over, or after a while', () => {
     const trace = vi.fn<ThreadViewportTrace>();
     const nextView = { viewKey: '!room|$other', trace };

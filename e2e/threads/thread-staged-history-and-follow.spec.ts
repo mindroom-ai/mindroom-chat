@@ -425,6 +425,7 @@ for (const action of ['header action', 'held press', 'scroll away', 'edit reply'
     const editor = preview.locator('[data-editable-name="MessageEditor"]');
     let held = false;
     try {
+      await expect(preview).toBeVisible();
       await expect(preview).toBeInViewport();
       await expect(newest).toHaveCount(0);
       await expectAtEdge(rows);
