@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadSpeechRuntime } from '../../lib/speechModelAssets';
+import { loadSpeechRuntime } from './speechModelAssets';
 import type { SileroVadRequest, SileroVadResponse } from './sileroVadWorker';
 
 const ort = vi.hoisted(() => {
@@ -20,8 +20,8 @@ const ort = vi.hoisted(() => {
   };
 });
 vi.mock('onnxruntime-web/wasm', () => ort);
-vi.mock('../../lib/speechModelAssets', async (original) => ({
-  ...(await original<typeof import('../../lib/speechModelAssets')>()),
+vi.mock('./speechModelAssets', async (original) => ({
+  ...(await original<typeof import('./speechModelAssets')>()),
   loadSpeechRuntime: vi.fn(async () => ({ moduleUrl: '/runtime.js', wasm: new ArrayBuffer(0) })),
 }));
 
@@ -58,7 +58,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   MockWorker.instances.length = 0;
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('loadSileroVad', () => {
   it('shares one worker and init, clones frames, and posts score/reset/release in order', async () => {
@@ -173,6 +176,26 @@ describe('loadSileroVad', () => {
       await vad.release();
     }
   );
+
+  it('retires a wedged worker with an abandoned init and can start fresh', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', MockWorker);
+    const { loadSileroVad } = await import('./sileroVad');
+    const abort = new AbortController();
+    const abandoned = loadSileroVad(abort.signal, { workerOnly: true });
+    abort.abort();
+    await expect(abandoned).rejects.toMatchObject({ name: 'AbortError' });
+    const blocked = expect(loadSileroVad()).rejects.toThrow('worker timed out');
+    await vi.advanceTimersByTimeAsync(8_000);
+    await blocked;
+    expect(MockWorker.instances[0]?.terminate).toHaveBeenCalledOnce();
+    const ready = loadSileroVad();
+    const worker = MockWorker.instances[1]!;
+    worker.reply({ id: worker.requests[0]!.id, ok: true, type: 'init' });
+    await vi.advanceTimersByTimeAsync(0);
+    worker.reply({ id: worker.requests[1]!.id, ok: true, type: 'create', sessionId: 2 });
+    await expect(ready).resolves.toHaveProperty('score');
+  });
 
   it('does not start the on-page runtime after aborting during worker startup', async () => {
     vi.stubGlobal('Worker', MockWorker);

@@ -3,6 +3,16 @@ import { MatrixHttpDiscoveryError, MindroomServerError } from '../../lib/mindroo
 import { createMeetingSpool } from './meetingSpool';
 import { startExternalCall, type ExternalCall, type ExternalCallHttp } from './externalCall';
 
+const { loadVad } = vi.hoisted(() => ({
+  loadVad: vi.fn<typeof import('../../lib/sileroVad').loadSileroVad>(),
+}));
+vi.mock('../../lib/sileroVad', () => ({ loadSileroVad: loadVad }));
+const vadWith = (score: (frame: Float32Array) => Promise<number>) => ({
+  score,
+  reset: vi.fn(),
+  release: vi.fn(async () => {}),
+});
+
 vi.mock('./encodeSpeechOgg', () => ({
   encodeSpeechOgg: async () => ({
     blob: new Blob(['Ogg'], { type: 'audio/ogg' }),
@@ -84,6 +94,7 @@ const online = (value: boolean) => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(session.startedAtMs);
+  loadVad.mockReset().mockImplementation(async () => vadWith(async () => 0.7));
   calls = [];
   browser = new EventTarget();
   network = { onLine: true };
@@ -99,6 +110,7 @@ afterEach(() => {
 
 function start({
   personalOnly = false,
+  resumeAfter,
   control = (path: string, init?: RequestInit): Promise<unknown> => {
     if (path === `${callPath}/pause`) {
       const body = JSON.parse(String(init?.body)) as { paused: boolean };
@@ -110,6 +122,7 @@ function start({
   upload = (): Promise<Response> => Promise.resolve(Response.json({ line: null })),
 }: {
   personalOnly?: boolean;
+  resumeAfter?: number;
   control?: (path: string, init?: RequestInit) => Promise<unknown>;
   upload?: ExternalCallHttp['send'];
   renew?: ExternalCallHttp['send'];
@@ -128,6 +141,7 @@ function start({
     session,
     http,
     personalOnly,
+    resumeAfter,
     onFailure,
     onGap,
     onReady,
@@ -198,6 +212,36 @@ describe('external call transport', () => {
       `${callPath}/leave`,
       expect.objectContaining({ method: 'POST' }),
     ]);
+  });
+
+  it('drains silent candidates on both lanes without a POST or receipt, preserving a real consent gap', async () => {
+    loadVad.mockImplementation(async () => vadWith(async () => 0.01));
+    const { call, send, onGap, request } = start({ resumeAfter: 1_020 });
+    call.push(pcmStretch(21, 'remote'));
+    call.push(pcmStretch(0, 'self'));
+    await expect(call.finish()).resolves.toBe('empty');
+    expect(send).not.toHaveBeenCalled();
+    expect(request.mock.lastCall?.[0]).toBe(`${callPath}/leave`);
+    expect(onGap).toHaveBeenCalledOnce();
+  });
+
+  it('releases an aborted score and cannot upload the stale head after resume', async () => {
+    const score = deferred<number>();
+    const vad = vadWith(vi.fn(() => score.promise));
+    loadVad.mockResolvedValueOnce(vad);
+    const { call, send, onFailure } = start();
+    call.push(pcmStretch(0, 'self'));
+    await flush();
+    expect(vad.score).toHaveBeenCalledOnce();
+    call.pause(true);
+    call.pause(false);
+    await flush();
+    score.resolve(0.99);
+    call.push(pcmStretch(1, 'self'));
+    await expect(call.finish()).resolves.toBe('empty');
+    expect(ids(send)).toEqual(['self:1']);
+    expect(vad.release).toHaveBeenCalledOnce();
+    expect(onFailure).not.toHaveBeenCalled();
   });
 
   it('drops both paused lanes, serializes server pause and resume, and drops untrimmable stale stretches', async () => {
@@ -500,6 +544,8 @@ describe('external call transport', () => {
     expect(formats()).toEqual(['audio/ogg', 'audio/ogg', 'audio/wav', 'audio/wav', 'audio/wav']);
     expect(ids(send)[2]).toEqual(ids(send)[0]);
     expect(ids(send)[3]).toEqual(ids(send)[0]);
+    // Two initial sessions, one fresh session for the retry, and one for the new remote head.
+    expect(loadVad).toHaveBeenCalledTimes(4);
     expect(onGap).not.toHaveBeenCalled();
   });
 

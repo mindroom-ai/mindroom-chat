@@ -1,7 +1,7 @@
-import { getSpeechModelDirectory } from '../../lib/speechModelAssets';
-import type { VadScorer } from './dictationSegmenter';
+import type { VadScorer } from './sileroVadFormat';
 import { loadSileroVadRuntime, type SileroVadSession } from './sileroVadRuntime';
 import type { SileroVadCommand, SileroVadRequest, SileroVadResponse } from './sileroVadWorker';
+import { getSpeechModelDirectory } from './speechModelAssets';
 
 export type SileroVadInstance = VadScorer & {
   reset: () => void;
@@ -39,8 +39,20 @@ const getWorker = (directory: string): WorkerClient | undefined => {
   let nextId = 0;
   const pending = new Map<
     number,
-    { resolve: (result: VadResult) => void; reject: (e: Error) => void }
+    {
+      resolve: (result: VadResult) => void;
+      reject: (e: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
+  const take = (id: number) => {
+    const request = pending.get(id);
+    if (request) {
+      clearTimeout(request.timer);
+      pending.delete(id);
+    }
+    return request;
+  };
   const send = (command: SileroVadCommand) =>
     new Promise<VadResult>((resolve, reject) => {
       if (failure) {
@@ -48,13 +60,16 @@ const getWorker = (directory: string): WorkerClient | undefined => {
         return;
       }
       const id = ++nextId;
-      pending.set(id, { resolve, reject });
+      // A caller may abandon a hung score or release. Retire the worker so its pending
+      // commands and recurrent states cannot accumulate behind the stalled inference.
+      const timer = setTimeout(() => fail(new Error('Silero VAD worker timed out.')), 8_000);
+      pending.set(id, { resolve, reject, timer });
       const request: SileroVadRequest = { id, ...command };
       try {
         // Structured clone, not transfer: the segmenter still needs frame.buffer for the WAV.
         worker.postMessage(request);
       } catch (error) {
-        pending.delete(id);
+        take(id);
         reject(error);
       }
     });
@@ -63,16 +78,14 @@ const getWorker = (directory: string): WorkerClient | undefined => {
     failure = error;
     if (sharedWorker?.send === send) sharedWorker = undefined;
     worker.terminate();
-    pending.forEach(({ reject }) => reject(error));
-    pending.clear();
+    for (const id of pending.keys()) take(id)?.reject(error);
   };
 
   let responded = false;
   worker.onmessage = ({ data }: MessageEvent<SileroVadResponse>) => {
     responded = true;
-    const request = pending.get(data.id);
+    const request = take(data.id);
     if (!request) return;
-    pending.delete(data.id);
     if (data.ok) request.resolve(data);
     else request.reject(new Error(data.error));
   };
@@ -94,7 +107,10 @@ const getWorker = (directory: string): WorkerClient | undefined => {
 
 const abortError = () => new DOMException('Aborted', 'AbortError');
 
-const loadInstance = async (signal?: AbortSignal): Promise<SileroVadInstance> => {
+const loadInstance = async (
+  signal?: AbortSignal,
+  workerOnly = false
+): Promise<SileroVadInstance> => {
   const directory = getSpeechModelDirectory();
   let worker = getWorker(directory);
   try {
@@ -124,6 +140,7 @@ const loadInstance = async (signal?: AbortSignal): Promise<SileroVadInstance> =>
       },
     };
   } else {
+    if (workerOnly) throw new Error('Silero VAD worker is unavailable.');
     const runtime = await loadSileroVadRuntime(directory);
     if (signal?.aborted) throw abortError();
     session = runtime.create();
@@ -143,9 +160,12 @@ const loadInstance = async (signal?: AbortSignal): Promise<SileroVadInstance> =>
 };
 
 /** Gets a fresh Silero hidden state pair, reusing the shared ONNX session. */
-export const loadSileroVad = (signal?: AbortSignal): Promise<SileroVadInstance> => {
+export const loadSileroVad = (
+  signal?: AbortSignal,
+  { workerOnly = false } = {}
+): Promise<SileroVadInstance> => {
   if (signal?.aborted) return Promise.reject(abortError());
-  const load = loadInstance(signal);
+  const load = loadInstance(signal, workerOnly);
   if (!signal) return load;
 
   return new Promise((resolve, reject) => {

@@ -147,7 +147,7 @@ describe('shared live capture and voice ownership architecture', () => {
       'composer/dictation/dictationSession.ts',
       'composer/dictation/dictationCheckpoint.ts',
       'composer/dictation/dictationAudioCapture.ts',
-      'composer/dictation/sileroVad.ts',
+      'lib/sileroVad.ts',
     ];
     expect(indicatorRuntimeLocal.filter((dep) => forbiddenIndicatorDeps.includes(dep))).toEqual([]);
 
@@ -165,7 +165,9 @@ describe('shared live capture and voice ownership architecture', () => {
 
     const journalRuntimeLocal = [
       ...resolvedDependencies(CAPTURE_JOURNAL, { includeTypeOnly: false }),
-    ].map(appRelativePath).sort();
+    ]
+      .map(appRelativePath)
+      .sort();
     expect(journalRuntimeLocal).toEqual([
       'composer/voice/voiceRecorderMime.ts',
       'lib/safeLocalStorage.ts',
