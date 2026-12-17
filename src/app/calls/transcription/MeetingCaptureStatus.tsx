@@ -1,7 +1,20 @@
+import { useEffect, useMemo, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { desktopBridge } from '../../lib/nativeShell';
+import type {
+  MeetingCaptureHost,
+  MeetingCaptureTelemetry,
+  MeetingInputDevices,
+} from '../../lib/meetingCaptureTypes';
+import { Select } from '../../ui/kit/Select';
 import { KitButton } from '../../ui/kit/Button';
-import { useRoomMeetingCapture, type CaptureProblem } from './meetingCaptureState';
+import {
+  useRoomMeetingCapture,
+  type CaptureProblem,
+  type CaptureView,
+  type MeetingCaptureControls,
+} from './meetingCaptureState';
 import * as css from './MeetingCaptureStatus.css';
 
 const copy = 'featureUi.calls.meeting';
@@ -32,6 +45,179 @@ const issueKind = (issue: CaptureProblem) => {
       return 'failed';
   }
 };
+
+const micLabel = 'featureUi.calls.devices.microphone';
+const settingsLabel = 'featureUi.quickCapture.screenshot.openSettings';
+
+function MeetingMeters({
+  devices,
+  subscribe,
+  settings,
+}: {
+  devices: MeetingInputDevices;
+  subscribe: NonNullable<MeetingCaptureHost['subscribeTelemetry']>;
+  settings?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [sample, setSample] = useState<MeetingCaptureTelemetry>();
+  const { sessionId, revision } = devices;
+  useEffect(() => {
+    let live = true;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = subscribe(sessionId, (value) => {
+        if (!live || value.sessionId !== sessionId || value.revision !== revision) return;
+        setSample(value);
+        clearTimeout(timeout);
+        timeout = setTimeout(() => setSample(undefined), 1000);
+      });
+    } catch {
+      // The capture bridge may have been torn down during navigation.
+    }
+    return () => {
+      live = false;
+      clearTimeout(timeout);
+      unsubscribe?.();
+    };
+  }, [subscribe, sessionId, revision]);
+  const lanes = [
+    ['mic', t(micLabel), sample?.micLevel],
+    ['app', t(`${copy}.appAudio`), sample?.remoteLevel],
+  ] as const;
+  return (
+    <>
+      {lanes.map(([id, label, level]) => (
+        <span key={id} className={css.Lane}>
+          <Text as="span" size="T200">
+            {label}
+          </Text>
+          <span className={css.Track} aria-hidden>
+            <span className={css.Fill} style={{ transform: `scaleX(${level ?? 0})` }} />
+          </span>
+        </span>
+      ))}
+      <span aria-live="polite" className={css.Cues}>
+        {sample?.micSilent && (
+          <Text as="span" size="T200">
+            {t(`${copy}.noMic`)}
+          </Text>
+        )}
+        {sample?.remoteSilent && (
+          <Text as="span" size="T200">
+            {t(`${copy}.noApp`)}
+          </Text>
+        )}
+      </span>
+      {sample?.checkSystemAudio && settings && (
+        <KitButton className={css.Action} size="sm" fill="None" onClick={settings}>
+          {t(settingsLabel)}
+        </KitButton>
+      )}
+    </>
+  );
+}
+
+function MeetingLiveControls({
+  roomId,
+  recording,
+  controller,
+  hasPermissionAction,
+}: {
+  roomId: string;
+  recording: NonNullable<CaptureView['recording']>;
+  controller: MeetingCaptureControls;
+  hasPermissionAction: boolean;
+}) {
+  const { t } = useTranslation();
+  const host = desktopBridge()?.meetingCapture;
+  const owner = useMemo(
+    () => ({ host, roomId, recording, controller }),
+    [host, roomId, recording, controller]
+  );
+  const [snapshot, setSnapshot] = useState<{ owner: typeof owner; devices: MeetingInputDevices }>();
+  const [forwarding, setForwarding] = useState<typeof snapshot>();
+  useEffect(() => {
+    const subscribe = host?.subscribeInputDevices;
+    if (!host || !subscribe) return undefined;
+    let live = true;
+    let unsubscribe: (() => void) | undefined;
+    let revision = 0;
+    void host
+      .getStatus()
+      .then(({ activeSession }) => {
+        if (
+          !live ||
+          !activeSession ||
+          activeSession.paused ||
+          activeSession.destinationId !== roomId ||
+          activeSession.appName !== recording.appName
+        )
+          return;
+        const { sessionId } = activeSession;
+        unsubscribe = subscribe(sessionId, (devices) => {
+          if (!live || devices.sessionId !== sessionId || devices.revision <= revision) return;
+          revision = devices.revision;
+          setSnapshot({ owner, devices });
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      unsubscribe?.();
+    };
+  }, [host, owner, roomId, recording]);
+  if (snapshot?.owner !== owner) return null;
+  const { devices } = snapshot;
+  if (!devices.running)
+    return (
+      <Text as="span" size="T200">
+        {t('featureUi.calls.panel.reconnecting')}
+      </Text>
+    );
+  const setInputDevice = host?.setInputDevice;
+  const subscribe = host?.subscribeTelemetry;
+  return (
+    <div className={css.Live}>
+      {setInputDevice && (
+        <div className={css.MicPicker}>
+          <Select
+            ariaLabel={t(micLabel)}
+            size="sm"
+            variant="ghost"
+            value={devices.selectedId ?? undefined}
+            disabled={forwarding === snapshot}
+            options={devices.devices.map(({ id, label, bluetooth }) => ({
+              value: id,
+              label,
+              detail: [
+                id === devices.defaultId && t('featureUi.calls.devices.systemDefault'),
+                id === devices.suggestedId && t(`${copy}.likelyMic`),
+                bluetooth && t(`${copy}.confirmMic`),
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            }))}
+            onChange={(id) => {
+              setForwarding(snapshot);
+              void setInputDevice(devices.sessionId, devices.revision, id)
+                .catch(() => undefined)
+                .finally(() => setForwarding((old) => (old === snapshot ? undefined : old)));
+            }}
+          />
+        </div>
+      )}
+      {subscribe && (
+        <MeetingMeters
+          key={devices.revision}
+          devices={devices}
+          subscribe={subscribe}
+          settings={hasPermissionAction ? undefined : () => controller.permission('system-audio')}
+        />
+      )}
+    </div>
+  );
+}
 
 export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
   const { t } = useTranslation();
@@ -70,7 +256,7 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
       }
     : permission
       ? {
-          label: t('featureUi.quickCapture.screenshot.openSettings'),
+          label: t(settingsLabel),
           run: () => controller.permission(permission),
         }
       : canRecover
@@ -110,6 +296,14 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
           </Text>
         )}
       </div>
+      {recording?.phase === 'live' && !recording.paused && !stopping && !finishing && !result && (
+        <MeetingLiveControls
+          roomId={roomId}
+          recording={recording}
+          controller={controller}
+          hasPermissionAction={Boolean(permission)}
+        />
+      )}
       {(recording || next) && (
         <div className={css.Actions}>
           {recording && (

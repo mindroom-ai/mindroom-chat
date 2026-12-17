@@ -8,6 +8,8 @@ import type {
   MeetingCaptureEvent,
   MeetingCaptureHost,
   MeetingCaptureStatus,
+  MeetingCaptureTelemetry,
+  MeetingInputDevices,
   MeetingDestinationOption,
   MeetingWatcherConfig,
 } from '../../src/app/lib/meetingCaptureTypes';
@@ -15,6 +17,8 @@ import {
   captureErrorCode,
   endReason,
   meetingId,
+  meetingInputDevices,
+  meetingTelemetry,
   meetingPermissions,
   meetingStretch,
   permissionKind,
@@ -80,6 +84,11 @@ export const createMeetingCapture = (
   });
 };
 
+type LiveSink = {
+  devices: (value: MeetingInputDevices) => void;
+  telemetry: (value: MeetingCaptureTelemetry) => void;
+};
+
 export class MeetingCaptureManager {
   private helper: Helper | undefined;
   private config = emptyConfig;
@@ -88,6 +97,12 @@ export class MeetingCaptureManager {
   private destination: MeetingDestinationOption | undefined;
   private saved = new Map<string, { destination: MeetingDestinationOption; eventId?: string }>();
   private discarding = false;
+  private stopping = false;
+  private liveSink?: LiveSink;
+  private devices?: MeetingInputDevices;
+  private revision = 0;
+  private pendingMeter?: { child: Helper; value: MeetingCaptureTelemetry };
+  private dispatchPending = false;
 
   constructor(
     private readonly reason: MeetingCaptureStatus['unsupportedReason'],
@@ -134,7 +149,79 @@ export class MeetingCaptureManager {
   }
 
   control(type: 'pause' | 'resume' | 'stop', sessionId: string): void {
-    if (this.active?.sessionId === sessionId) this.write({ type, sessionId });
+    if (this.active?.sessionId !== sessionId) return;
+    if (type === 'stop') {
+      this.stopping = true;
+      this.clearLive();
+    }
+    this.write({ type, sessionId });
+  }
+
+  setLiveSink(sink: LiveSink): void {
+    this.liveSink = sink;
+  }
+
+  private sideAllowed(sessionId: string): boolean {
+    return (
+      !!this.helper &&
+      this.active?.sessionId === sessionId &&
+      this.active.offerId === this.config.offerId &&
+      !this.active.paused &&
+      !this.discarding &&
+      !this.stopping
+    );
+  }
+
+  inputDevices(sessionId: string): MeetingInputDevices | null {
+    return this.sideAllowed(sessionId) ? (this.devices ?? null) : null;
+  }
+
+  setInputDevice(sessionId: string, revision: number, deviceId: string): boolean {
+    const devices = this.inputDevices(sessionId);
+    return (
+      !!devices?.running &&
+      devices.revision === revision &&
+      devices.devices.some(({ id }) => id === deviceId) &&
+      this.write({ type: 'set-input-device', sessionId, revision, deviceId })
+    );
+  }
+
+  private clearLive(resetRevision = false): void {
+    this.devices = undefined;
+    this.pendingMeter = undefined;
+    if (resetRevision) this.revision = 0;
+  }
+
+  private receiveLive(frame: Record<string, unknown>, sessionId: string): void {
+    const child = this.helper;
+    if (!child || !this.sideAllowed(sessionId)) return;
+    if (frame.type === 'input-devices') {
+      const value = meetingInputDevices(frame);
+      if (!value || value.revision <= this.revision) return;
+      this.revision = value.revision;
+      this.devices = value;
+      this.pendingMeter = undefined;
+      this.liveSink?.devices(value);
+      return;
+    }
+    const value = meetingTelemetry(frame);
+    if (!value || !this.devices?.running || this.devices.revision !== value.revision) return;
+    this.pendingMeter = { child, value };
+    if (this.dispatchPending) return;
+    this.dispatchPending = true;
+    queueMicrotask(() => {
+      this.dispatchPending = false;
+      const meter = this.pendingMeter;
+      this.pendingMeter = undefined;
+      if (
+        meter &&
+        this.helper === meter.child &&
+        this.sideAllowed(meter.value.sessionId) &&
+        this.devices?.running &&
+        this.devices.revision === meter.value.revision
+      )
+        this.liveSink?.telemetry(meter.value);
+    });
   }
 
   async openPermissionSettings(kind: PermissionKind): Promise<void> {
@@ -184,6 +271,8 @@ export class MeetingCaptureManager {
     this.active = null;
     this.destination = undefined;
     this.saved.clear();
+    this.clearLive(true);
+    this.stopping = false;
     this.discarding = false;
     this.permissions = unknownPermissions;
     if (child) {
@@ -243,9 +332,9 @@ export class MeetingCaptureManager {
     });
   }
 
-  private write(command: object): void {
+  private write(command: object): boolean {
     const input = this.helper?.stdin;
-    if (!input) return;
+    if (!input) return false;
     const frame = `${JSON.stringify(command)}\n`;
     const bytes = Buffer.byteLength(frame);
     // Allow one full command frame beyond Node's backpressure threshold.
@@ -253,9 +342,12 @@ export class MeetingCaptureManager {
       !input.writable ||
       bytes > maxCommandFrameBytes ||
       input.writableLength + bytes > input.writableHighWaterMark + maxCommandFrameBytes
-    )
+    ) {
       this.releaseHelper('helper-crashed');
-    else input.write(frame);
+      return false;
+    }
+    input.write(frame);
+    return true;
   }
 
   private receive(frame: Record<string, unknown>, fail: () => void): void {
@@ -306,6 +398,8 @@ export class MeetingCaptureManager {
           if (this.config.enabled) this.sendConfig();
           return;
         }
+        this.clearLive(true);
+        this.stopping = false;
         this.active = started;
         this.destination = destination;
         this.io.emit({ type: 'session-started', session: started });
@@ -338,7 +432,10 @@ export class MeetingCaptureManager {
     }
     const active = this.active;
     if (!active || frame.sessionId !== active.sessionId) return;
-    if (frame.type === 'session-paused' && typeof frame.paused === 'boolean') {
+    if (frame.type === 'input-devices' || frame.type === 'telemetry') {
+      this.receiveLive(frame, active.sessionId);
+    } else if (frame.type === 'session-paused' && typeof frame.paused === 'boolean') {
+      if (frame.paused) this.clearLive();
       this.active = { ...active, paused: frame.paused };
       this.io.emit({
         type: 'session-paused',
@@ -360,6 +457,8 @@ export class MeetingCaptureManager {
         }
         this.saved.set(active.sessionId, { destination: this.destination });
       }
+      this.clearLive(true);
+      this.stopping = false;
       this.active = null;
       this.destination = undefined;
       this.discarding = false;

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 @main
@@ -62,6 +63,8 @@ struct MeetingEpisodesTests {
         print("Meeting episode lifecycle passed (synthetic)")
         candidateOrder()
         captureClock()
+        panelGeometry()
+        hintAncestry()
         consentDefault()
         unreadableInput()
         print("Meeting candidate order and capture clock passed (synthetic)")
@@ -125,7 +128,9 @@ struct MeetingEpisodesTests {
         clock.setRecording(true, now: 100)
         clock.setRecording(true, now: 101)
         precondition(clock.elapsed(now: 102) == 2, "Repeated recording updates do not reset time")
-        clock.setRecording(false, now: 102.75)
+        precondition(clock.elapsed(now: 102.75) == 2)
+        precondition(clock.elapsed(now: 98) == 2, "An open clock cannot rewind")
+        clock.setRecording(false, now: 99)
         clock.setRecording(false, now: 109)
         precondition(clock.elapsed(now: 120) == 2, "Paused time does not count")
         clock.setRecording(true, now: 120)
@@ -136,6 +141,40 @@ struct MeetingEpisodesTests {
         precondition(clock.elapsed(now: 136) == 4, "A recovered route resumes the same clock")
         clock.setRecording(false, now: 136)
         precondition(clock.elapsed(now: 150) == 4, "Closing the route freezes the clock")
+    }
+
+    static func panelGeometry() {
+        let first = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let left = CGRect(x: -300, y: -100, width: 200, height: 200)
+        let size = CGSize(width: 100, height: 60)
+        func fit(_ point: CGPoint?, _ screens: [CGRect] = [first, left]) -> CGRect? {
+            meetingPanelFrame(size: size, anchor: point, visibleFrames: screens)
+        }
+        precondition(fit(nil)?.origin == CGPoint(x: 286, y: 224))
+        precondition(fit(CGPoint(x: CGFloat.nan, y: 4)) == fit(nil))
+        precondition(fit(CGPoint(x: -100, y: 100))?.origin == CGPoint(x: -200, y: 40)) // inclusive edge
+        precondition(fit(CGPoint(x: -90, y: 90))?.origin == CGPoint(x: -200, y: 30))
+        precondition(fit(CGPoint(x: -50, y: 60))?.origin == CGPoint(x: 0, y: 0)) // tied, first wins
+        precondition(fit(CGPoint(x: -150, y: -40), [first])?.origin == .zero)
+        precondition(fit(nil, [.zero, .infinite, .null]) == nil)
+        let tiny = CGRect(x: -40, y: 10, width: 20, height: 10)
+        precondition(fit(nil, [tiny]) == tiny)
+    }
+
+    static func hintAncestry() {
+        let app = MeetingApp(identity: .init(pid: 10, birth: 1), bundle: "example.parent", name: "Parent")
+        let child = MeetingApp(identity: .init(pid: 11, birth: 2), bundle: "example.child", name: "Child")
+        let reused = MeetingProcessID(pid: app.pid, birth: 3)
+        let stream = MeetingSnapshot.Stream(object: 41, lineage: [child.identity, app.identity], input: true)
+        let snapshot = MeetingSnapshot(apps: [app, child], streams: [stream])
+        precondition(snapshot.hintObjects(for: app) == [] && snapshot.hintObjects(for: child) == [41])
+        precondition(snapshot.scope(app) == [41], "The hint must not narrow the capture scope")
+        for line in [[], [reused]] {
+            let unknown = MeetingSnapshot(apps: [app], streams: [.init(object: 41, lineage: line, input: true)])
+            precondition(unknown.hintObjects(for: app) == nil)
+        }
+        let unknown = MeetingSnapshot(apps: [app], streams: [.init(object: 41, lineage: [app.identity], input: nil)])
+        precondition(unknown.hintObjects(for: app) == nil)
     }
 
     static func consentDefault() {

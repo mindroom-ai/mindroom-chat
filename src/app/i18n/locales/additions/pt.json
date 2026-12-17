@@ -900,6 +900,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "Áudio do aplicativo",
+        "likelyMic": "Microfone provavelmente usado pelo aplicativo",
+        "noMic": "Sem sinal do microfone",
+        "noApp": "Sem áudio do aplicativo",
+        "confirmMic": "Confirme no Mac",
         "start": "Transcrever uma reunião",
         "busy": "Já há uma reunião em andamento",
         "checking": "Verificando esta conversa…",

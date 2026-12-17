@@ -868,6 +868,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "앱 오디오",
+        "likelyMic": "앱에서 사용 중일 가능성이 높은 마이크",
+        "noMic": "마이크 신호 없음",
+        "noApp": "앱 오디오 없음",
+        "confirmMic": "Mac에서 확인",
         "start": "회의를 텍스트로 변환",
         "busy": "이미 회의가 진행 중입니다",
         "checking": "대화를 확인하는 중…",

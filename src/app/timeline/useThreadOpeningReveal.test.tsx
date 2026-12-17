@@ -2,6 +2,9 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as deepTrace from '../diagnostics/deepTrace';
+import * as timelineDebug from '../diagnostics/timelineDebug';
+import { createThreadViewportTrace, type ThreadViewportTrace } from './threadViewportTrace';
 import { THREAD_REVEAL_AFTER_MS, useThreadOpeningReveal } from './useThreadOpeningReveal';
 
 type Geometry = {
@@ -31,6 +34,7 @@ const edit = (index: number) =>
 const messages = (count: number) => Array.from({ length: count }, (_, index) => message(index));
 
 type Props = {
+  trace?: ThreadViewportTrace;
   viewKey?: string;
   opensAtLatest?: boolean;
   rows?: MatrixEvent[];
@@ -41,6 +45,7 @@ type Props = {
 const shown: { hidden?: boolean } = {};
 
 function Harness({
+  trace,
   viewKey = '!room|$thread',
   opensAtLatest = true,
   rows = messages(21),
@@ -49,6 +54,7 @@ function Harness({
 }: Props) {
   shown.hidden = useThreadOpeningReveal({
     viewKey,
+    trace,
     opensAtLatest,
     rows,
     scrollRef: { current: scrollArea(geometry) },
@@ -76,6 +82,7 @@ describe('useThreadOpeningReveal', () => {
     act(() => renderer?.unmount());
     renderer = undefined;
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('hides the rows of a thread opening at its newest reply until they rest at the end', () => {
@@ -150,16 +157,45 @@ describe('useThreadOpeningReveal', () => {
     expect(shown.hidden).toBe(false);
   });
 
-  it('shows the rows when the reader takes over, or after a while', () => {
-    render({ geometry: AT_TOP });
-    render({ geometry: AT_TOP, tookOver: true });
+  it('reveals without logging when deep trace recording is disabled', () => {
+    vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(false);
+    const log = vi.spyOn(timelineDebug, 'logTimelineDebug');
+    const trace = createThreadViewportTrace('thread-open#1#synthetic');
+    render({ geometry: AT_TOP, trace });
+    render({ geometry: AT_TOP, tookOver: true, trace });
     expect(shown.hidden).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+  });
 
-    render({ geometry: AT_TOP, viewKey: '!room|$other' });
+  it('shows the rows when the reader takes over, or after a while', () => {
+    const trace = vi.fn<ThreadViewportTrace>();
+    const nextView = { viewKey: '!room|$other', trace };
+    render({ ...nextView, geometry: AT_TOP });
     expect(shown.hidden).toBe(true);
     act(() => {
-      vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS);
+      vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1);
+    });
+    const changed = { ...AT_TOP, scrollHeight: 3100 };
+    render({ ...nextView, geometry: changed, rows: messages(28) });
+    expect(shown.hidden).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     expect(shown.hidden).toBe(false);
+    expect(trace.mock.calls).toEqual([
+      [
+        'reveal',
+        expect.objectContaining(changed),
+        { timedOut: true, rowCount: 28, openingActive: true },
+      ],
+    ]);
+
+    render({ viewKey: '!room|$last', geometry: AT_TOP, tookOver: true, trace });
+    expect(shown.hidden).toBe(false);
+    expect(trace.mock.lastCall?.[2]).toMatchObject({
+      timedOut: false,
+      readyAtEnd: false,
+      openingActive: false,
+    });
   });
 });

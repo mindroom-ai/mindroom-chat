@@ -868,6 +868,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "Audio aplikasi",
+        "likelyMic": "Mik yang mungkin digunakan aplikasi",
+        "noMic": "Tidak ada sinyal mik",
+        "noApp": "Tidak ada audio aplikasi",
+        "confirmMic": "Konfirmasi di Mac",
         "start": "Transkripsikan rapat",
         "busy": "Rapat sudah berlangsung",
         "checking": "Memeriksa percakapan ini…",

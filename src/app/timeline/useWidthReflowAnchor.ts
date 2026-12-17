@@ -125,6 +125,7 @@ export const useWidthReflowAnchor = ({
     clientHeight: number;
     scrollHeight: number;
     scrollTop: number;
+    openingPin?: { top: number; revision: number };
     outsideListHeight: number;
     beforeList: Element | null;
   }>(undefined);
@@ -358,24 +359,31 @@ export const useWidthReflowAnchor = ({
     (scroll: HTMLDivElement) => {
       const v = virtualizerRef.current;
       const previous = committed.current;
-      if (!v || previous?.scroll !== scroll) return;
+      if (!v || previous?.scroll !== scroll) return undefined;
       if (hasAnySmoothScrollPhase(v)) {
         reset();
-        return;
+        return undefined;
       }
       if (!sessionRef.current) {
+        const pin = previous.openingPin;
+        const placed = pin?.revision === bottomFollow?.readRevision() ? pin : undefined;
+        if (placed && scroll.scrollTop < placed.top - 1 && !clampedBelow(scroll, placed.top)) {
+          // Leave unreported reader motion for the opening owner to release, not the old anchor.
+          previous.scrollTop = scroll.scrollTop;
+          return false;
+        }
         const block = visibleBlock.current;
         sessionRef.current = captureWidthReflowSession({
           measurements: v.measurementsCache,
           pendingClickAnchor: pendingClick.current,
           visibleBlockAnchor: block && previous.inner.contains(block.element) ? block : undefined,
           latestAtTop: latestAtTopRef.current,
-          scrollTop: previous.scrollTop,
+          scrollTop: placed?.top ?? previous.scrollTop,
           scrollHeight: previous.scrollHeight,
           clientHeight: previous.clientHeight,
           holdOffset: readVirtualizerHoldOffset(v),
           wasNearBottom:
-            control?.readWasNearBottom?.() ??
+            (placed ? true : control?.readWasNearBottom?.()) ??
             bottomFollow?.isFollowing(previous, latestAtTopRef.current),
           listTop: committedListTopRef.current,
           headerInset: readTopInset(scroll),
@@ -384,7 +392,7 @@ export const useWidthReflowAnchor = ({
         clearBlock();
         expectedScrollTop.current = scroll.scrollTop;
       }
-      if (!sessionRef.current) return;
+      if (!sessionRef.current) return undefined;
       cancelSettle.current?.();
       // Eviction can change list height even if no mounted row changed. Keep it out of RO.
       cancelSettle.current = afterTwoFrames(() => {
@@ -415,6 +423,7 @@ export const useWidthReflowAnchor = ({
           flushSync(requestCommit);
         } else finish(scroll);
       });
+      return undefined;
     },
     [
       bottomFollow,
@@ -551,7 +560,7 @@ export const useWidthReflowAnchor = ({
       };
       control.reset = reset;
       control.onViewportResize = (rewrapped, topGrowth) => {
-        if (rewrapped) ensure(scroll);
+        if (rewrapped && ensure(scroll) === false) return false;
         const session = sessionRef.current;
         if (latestAtTopRef.current || (session && session.kind !== 'live-end')) return false;
         const v = virtualizerRef.current;
@@ -570,6 +579,15 @@ export const useWidthReflowAnchor = ({
       };
       control.noteWrite = noteWrite;
       control.noteThreadOpeningPin = () => {
+        // The opening pin lands after our layout commit but before native scroll readback.
+        const previous = committed.current;
+        const top = scroll.scrollTop;
+        if (
+          bottomFollow &&
+          previous?.scroll === scroll &&
+          Math.abs(top - bottomOffset(scroll)) <= 1
+        )
+          previous.openingPin = { top, revision: bottomFollow.readRevision() };
         const session = sessionRef.current;
         if (!session || session.kind === 'live-end') return;
         // A pin after cached rows become live supersedes the old reading position.
@@ -631,6 +649,7 @@ export const useWidthReflowAnchor = ({
       }
       if (Math.abs(top - previous.scrollTop) > 1) visibleBlock.current = undefined;
       previous.scrollTop = top;
+      previous.openingPin = undefined;
       snapshotAtRest(scroll);
     };
     scroll.addEventListener('click', onClick, true);
@@ -659,6 +678,7 @@ export const useWidthReflowAnchor = ({
     };
   }, [
     applySessionAnchor,
+    bottomFollow,
     threadViewport,
     clearBlock,
     clearClick,

@@ -16,6 +16,7 @@ type VirtualizerInternals = {
   _holdOffset?: number;
   _externalScrollHold?: boolean;
   _canWriteScroll?: () => boolean;
+  _awaitingCommandReadBack?: () => boolean;
   _liveClassificationOffset?: () => number | null;
   _unseenLiveOffset?: () => number | null;
   _measureElement?: (row: Element, index: number) => void;
@@ -54,6 +55,11 @@ export const isActiveSmoothScroll = (virtualizer: unknown): boolean =>
 export const isProgrammaticTargetScroll = (virtualizer: unknown): boolean => {
   const state = readInternals(virtualizer)?.scrollState;
   return Boolean(state && !state.toEnd);
+};
+
+export const isAwaitingVirtualizerEndReadback = (virtualizer: unknown): boolean => {
+  const internal = readInternals(virtualizer);
+  return Boolean(internal?.scrollState?.toEnd && internal._awaitingCommandReadBack?.());
 };
 
 export const hasPendingVirtualizerAnchor = (virtualizer: unknown): boolean =>

@@ -884,6 +884,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "App-audio",
+        "likelyMic": "Waarschijnlijke app-microfoon",
+        "noMic": "Geen microfoonsignaal",
+        "noApp": "Geen app-audio",
+        "confirmMic": "Bevestig op de Mac",
         "start": "Vergadering transcriberen",
         "busy": "Er is al een vergadering bezig",
         "checking": "Gesprek wordt gecontroleerd…",

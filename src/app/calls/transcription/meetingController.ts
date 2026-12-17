@@ -3,22 +3,22 @@ import {
   type ActiveMeetingSession,
   type MeetingCaptureEvent,
 } from '../../lib/meetingCaptureTypes';
-import {
-  AUDIO_QUEUE_LIMIT,
-  startExternalCall,
-  type ExternalCall,
-  type ExternalCallReceipt,
-} from './externalCall';
+import { untilAborted } from '../../lib/mindroomRequestError';
+import { startExternalCall, type ExternalCall, type ExternalCallReceipt } from './externalCall';
 import type { CaptureProblem, CaptureView, Destination } from './meetingCaptureState';
 import { createMeetingOffers, type MeetingOfferInputs, type VerifiedChoice } from './meetingOffers';
+import { createMeetingSpool, sweepMeetingSpool, type MeetingSpool } from './meetingSpool';
 
-type Stretch = Extract<MeetingCaptureEvent, { type: 'audio-stretch' }>;
 type End = Extract<MeetingCaptureEvent, { type: 'session-ended' }>;
 type Session = {
   choice: VerifiedChoice;
   native: ActiveMeetingSession;
   check: AbortController;
-  held: Record<Stretch['source'], Stretch[]>;
+  spool: MeetingSpool;
+  resumeAfter?: number;
+  stoppedAt?: number;
+  earlyTimer?: ReturnType<typeof setTimeout>;
+  confirming?: boolean;
   call?: ExternalCall;
   ended?: End;
 };
@@ -49,13 +49,19 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
   const changes = new Set<() => void>();
   let view: CaptureView = { pending: false, finishing: false, gap: false };
   let active: Session | undefined;
-  let draining: ExternalCall | undefined;
+  let draining: Session | undefined;
   let release: Promise<void> | undefined;
 
   const update = (patch: Partial<CaptureView>) => {
     if (scope.signal.aborted) return;
     view = { ...view, ...patch };
-    changes.forEach((change) => change());
+    changes.forEach((change) => {
+      try {
+        change();
+      } catch {
+        /* An observer cannot interrupt capture cleanup. */
+      }
+    });
   };
   const occupied = () => !!active || view.finishing;
   const offers = createMeetingOffers(inputs, {
@@ -65,13 +71,25 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     update,
   });
 
-  const fail = (item: Session, issue: CaptureProblem) => {
-    if (active !== item || scope.signal.aborted) return;
-    item.call?.dispose();
-    item.call = undefined;
+  const owns = (item: Session) => !scope.signal.aborted && (active === item || draining === item);
+  const gap = (item: Session) => {
+    if (owns(item)) update({ gap: true });
+  };
+  const destroy = (item: Session) => {
+    clearTimeout(item.earlyTimer);
     item.check.abort();
-    item.held = { self: [], remote: [] };
+    if (item.call) item.call.dispose();
+    else {
+      const dropped = item.spool.hasPending();
+      item.spool.close();
+      if (dropped) gap(item);
+    }
+  };
+  const fail = (item: Session, issue: CaptureProblem) => {
+    if (!owns(item) || item.check.signal.aborted) return;
+    destroy(item);
     update({ issue });
+    if (active !== item) return;
     // Replacing a healthy watcher would drop native suppression for this mic episode.
     if (issue !== 'roomBusy' || !item.choice.dispatch.authorize()) offers.invalidate();
     if (item.ended) {
@@ -121,7 +139,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       choice,
       native,
       check: new AbortController(),
-      held: { self: [], remote: [] },
+      spool: createMeetingSpool(native, () => gap(item)),
     };
     active = item;
     update({
@@ -132,6 +150,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       gap: false,
       recording: recording(item, 'checking'),
     });
+    if (item.check.signal.aborted) return;
     let fresh: Destination;
     try {
       fresh = await offers.reverify(choice, item.check.signal);
@@ -141,6 +160,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     }
     if (active !== item || item.check.signal.aborted || scope.signal.aborted) return;
     if (
+      !dispatch.authorize() ||
       destination.personal !== fresh.personal ||
       destination.label !== fresh.label ||
       (item.ended && !offers.isCurrentChoice(choice, native.bundleId))
@@ -149,25 +169,31 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       return;
     }
     if (!item.ended) update({ recording: recording(item, 'starting') });
+    if (!owns(item) || item.check.signal.aborted) return;
+    clearTimeout(item.earlyTimer);
     item.call = startExternalCall({
       http: dispatch.http,
       session: item.native,
       personalOnly: destination.personal,
-      onFailure: (issue = 'callFailed') => fail(item, issue),
-      onGap: () => update({ gap: true }),
+      authorize: dispatch.authorize,
+      spool: item.spool,
+      resumeAfter: item.resumeAfter,
+      onFailure: (issue) => fail(item, issue),
+      onGap: () => gap(item),
       onReady: (callId) => {
-        if (active !== item || item.check.signal.aborted) return;
+        if (active !== item || item.ended || item.check.signal.aborted || scope.signal.aborted)
+          return;
         update({ recording: recording(item, 'live') });
-        showLive(destination.id, callId);
+        if (active === item && !item.check.signal.aborted && dispatch.authorize())
+          showLive(destination.id, callId);
       },
     });
-    if (!item.native.paused)
-      for (const stretch of [...item.held.self, ...item.held.remote]) item.call.push(stretch);
-    item.held = { self: [], remote: [] };
     if (item.ended) void end(item, item.ended);
   };
 
   const end = async (item: Session, event: End) => {
+    if (active !== item || scope.signal.aborted) return;
+    item.stoppedAt ??= Date.now();
     const error =
       event.reason === 'app-exited' && event.errorCode === 'APP_EXITED'
         ? undefined
@@ -177,7 +203,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
             : event.reason === 'permission-revoked' || event.reason === 'error'
               ? 'CAPTURE_FAILED'
               : undefined));
-    const call = item.call;
+    const call = item.check.signal.aborted ? undefined : item.call;
     const { destination, dispatch } = item.choice;
     // A clean native end may flush speech before the existing admission check answers.
     if (
@@ -185,17 +211,19 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       !call &&
       !item.check.signal.aborted &&
       !item.native.paused &&
-      (item.held.self.length || item.held.remote.length) &&
+      item.spool.hasPending() &&
       offers.isCurrentChoice(item.choice) &&
       dispatch.authorize()
     ) {
+      if (item.ended) return;
       item.ended = event;
+      item.earlyTimer = setTimeout(() => fail(item, 'callFailed'), 30_000);
       update({ recording: undefined, stopping: false, finishing: true });
       return;
     }
+    if (error || !call) destroy(item);
     active = undefined;
-    item.check.abort();
-    draining = error ? undefined : call;
+    draining = !error && call ? item : undefined;
     update({
       recording: undefined,
       stopping: false,
@@ -203,37 +231,33 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       ...(error && { issue: error }),
     });
     try {
-      if (error || !call) {
-        call?.dispose();
-        return;
-      }
-      const receipt = await call.finish().finally(() => {
-        draining = undefined;
-      });
-      if (scope.signal.aborted) return;
-      if (!receipt) {
-        update({ issue: 'callFailed' });
-        return;
-      }
+      if (error || !call || !owns(item)) return;
+      const receipt = await call.finish(item.stoppedAt);
+      if (!owns(item) || item.check.signal.aborted || !receipt) return;
+      item.confirming = true;
       if (receipt === 'empty') return;
       const { id, label } = destination;
       const eventId = dispatch.authorize()
-        ? await confirmDelivery(id, receipt, scope.signal)
+        ? await untilAborted(confirmDelivery(id, receipt, item.check.signal), scope.signal)
         : undefined;
-      if (scope.signal.aborted) return;
-      if (!eventId || !dispatch.authorize()) {
-        update({ issue: 'deliveryUnconfirmed' });
+      if (!owns(item)) return;
+      if (!eventId || item.check.signal.aborted || !dispatch.authorize()) {
+        if (!view.issue) update({ issue: 'deliveryUnconfirmed' });
         return;
       }
       update({ result: { destination, eventId } });
+      if (!owns(item) || item.check.signal.aborted || !dispatch.authorize()) return;
       await host
         .notifySaved(event.sessionId, { roomId: id, destinationLabel: label, eventId })
         .catch(() => undefined);
     } catch {
-      update({ issue: 'deliveryUnconfirmed' });
+      if (owns(item) && !view.issue) update({ issue: 'deliveryUnconfirmed' });
     } finally {
-      if (call && !error) update({ finishing: false });
-      void offers.refresh(event.reason !== 'helper-crashed');
+      if (draining === item) {
+        draining = undefined;
+        update({ finishing: false });
+      }
+      if (!scope.signal.aborted) void offers.refresh(event.reason !== 'helper-crashed');
     }
   };
 
@@ -268,30 +292,28 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       return;
     }
     if (item.ended || item.check.signal.aborted) return;
+    if (!item.choice.dispatch.authorize()) {
+      fail(item, 'destinationChanged');
+      return;
+    }
     if (event.type === 'session-paused') {
+      const changed = event.paused !== item.native.paused;
       item.native = { ...item.native, paused: event.paused };
-      if (event.paused) {
-        const dropped = event.discardedSpeech || item.held.self.length || item.held.remote.length;
-        item.held = { self: [], remote: [] };
-        if (dropped) update({ gap: true });
-      }
-      item.call?.pause(event.paused);
+      if (item.call && changed) item.call.pause(event.paused, event.discardedSpeech);
+      else if (event.paused) {
+        const dropped = changed && item.spool.reset();
+        if (dropped || event.discardedSpeech) gap(item);
+      } else if (changed) item.resumeAfter = Date.now();
       if (view.recording) update({ recording: recording(item, view.recording.phase) });
     } else if (!item.native.paused) {
       if (item.call) item.call.push(event);
-      else {
-        const queue = item.held[event.source];
-        if (queue.length >= AUDIO_QUEUE_LIMIT) {
-          queue.shift();
-          update({ gap: true });
-        }
-        queue.push(event);
-      }
+      else item.spool.append(event);
     }
   };
   const warnBeforeShutdown = (event: Event) => {
-    if (active || draining) event.preventDefault();
+    if (active || (draining && !draining.confirming)) event.preventDefault();
   };
+  void sweepMeetingSpool();
   globalThis.addEventListener(MEETING_CAPTURE_PENDING_EVENT, warnBeforeShutdown);
   const unsubscribe = host.subscribe(listener);
   void host
@@ -300,7 +322,11 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       if (scope.signal.aborted) return;
       offers.status(snapshot.activeSession && !active ? await offers.reset() : snapshot);
     })
-    .catch(() => update({ issue: 'hostFailed' }));
+    .catch(() => {
+      const item = active ?? draining;
+      if (item) fail(item, 'hostFailed');
+      else update({ issue: 'hostFailed' });
+    });
 
   return {
     get: () => view,
@@ -314,14 +340,18 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     setWatcher: offers.setWatcher,
     recheckRoom: (id: string) => {
       if (scope.signal.aborted) return;
-      const item = active;
+      const item = active ?? draining;
       // Do not wait for the next request to detect loss of the pinned destination.
       if (
         item?.choice.destination.id === id &&
         !item.check.signal.aborted &&
         !item.choice.dispatch.authorize()
-      )
-        fail(item, 'destinationChanged');
+      ) {
+        if (item.confirming) {
+          item.check.abort();
+          update({});
+        } else fail(item, 'destinationChanged');
+      }
       // Recompute recovery eligibility without dropping the room pin used to place the warning.
       if (view.issue === 'deliveryUnconfirmed' && view.roomId === id) update({});
       offers.recheckRoom(id);
@@ -331,6 +361,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       const item = active;
       if (!item || item.ended || view.stopping) return;
       if (action === 'stop') update({ stopping: true });
+      if (active !== item || scope.signal.aborted) return;
       void host[action](item.native.sessionId).catch(() => fail(item, 'hostFailed'));
     },
     permission: (kind: 'microphone' | 'system-audio') => {
@@ -345,9 +376,8 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       scope.abort();
       unsubscribe();
       globalThis.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, warnBeforeShutdown);
-      active?.check.abort();
-      active?.call?.dispose();
-      draining?.dispose();
+      if (active) destroy(active);
+      if (draining) destroy(draining);
       active = undefined;
       draining = undefined;
       changes.clear();

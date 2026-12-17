@@ -1,10 +1,12 @@
 import {
   createClient,
+  EventStatus,
   EventType,
   KnownMembership,
   MatrixEvent,
   Room,
   RoomEvent,
+  type IContent,
 } from 'matrix-js-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { discoverThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
@@ -12,16 +14,19 @@ import {
   observeThreadLinks,
   threadLinkIndex,
 } from '../../event-store/thread-links/threadLinkIndex';
+import { threadForkContent } from '../../event-store/threads/threadFork';
 import { isRecord } from '../../lib/isRecord';
 import { markClientClosed, markClientDeactivated } from '../../matrix/client/closeClient';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
 import { deferred } from '../open/test-utils/deferred';
+import { observeNewForkLinks } from './observeNewForkLinks';
 import { addThreadLink, resolvePastedThread, unlinkThreads } from './threadLinkActions';
 
 const sender = '@casey:example.org';
 const first = { roomId: '!planning:example.org', threadId: '$planning' };
 const second = { roomId: '!notes:example.org', threadId: '$notes' };
+const megolm = 'm.megolm.v1.aes-sha2';
 
 function setup() {
   const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
@@ -29,6 +34,7 @@ function setup() {
     const room = new Room(roomId, mx, sender);
     room.updateMyMembership(KnownMembership.Join);
     mx.store.storeRoom(room);
+    mx.reEmitter.reEmit(room, [RoomEvent.LocalEchoUpdated]);
     return room;
   });
   const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (roomId, eventId) => ({
@@ -78,6 +84,176 @@ it('sends only local root references, and removes a pair when either room accept
   expect(threadLinkIndex(mx).connections(second)).toEqual([]);
 });
 
+function pendingMessage(room: Room, content: IContent, status: EventStatus = EventStatus.SENDING) {
+  const event = new MatrixEvent({
+    event_id: `~${room.roomId}:txn`,
+    room_id: room.roomId,
+    sender,
+    type: EventType.RoomMessage,
+    content,
+  });
+  event.setTxnId('txn');
+  event.setStatus(status);
+  room.addPendingEvent(event, 'txn');
+  return event;
+}
+
+function markEncrypted(room: Room) {
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: room.roomId,
+      type: EventType.RoomEncryption,
+      state_key: '',
+      content: { algorithm: megolm },
+    }),
+  ]);
+}
+
+const forkAtReply = (room: Room) =>
+  threadForkContent({ ...first, eventId: '$cutoff' }, room.roomId);
+
+it.each([false, true])(
+  'links an acknowledged fork to its parent root, not the cutoff (encrypted cross-room media: %s)',
+  async (crossRoom) => {
+    const { mx, rooms, fetch, send } = setup();
+    const room = rooms[crossRoom ? 1 : 0]!;
+    const fork = { roomId: room.roomId, threadId: '$newFork' };
+    onTestFinished(observeNewForkLinks(mx));
+    const content = {
+      msgtype: crossRoom ? 'm.file' : 'm.text',
+      body: crossRoom ? 'notes.pdf' : 'New fork',
+      ...forkAtReply(room),
+    };
+    const echo = pendingMessage(room, content);
+    expect(fetch).not.toHaveBeenCalled();
+    const remoteEcho = () =>
+      new MatrixEvent({
+        ...echo.event,
+        event_id: fork.threadId,
+        unsigned: { transaction_id: 'txn' },
+      });
+
+    // The send response can come first (SENT), or /sync can already have acknowledged it.
+    if (crossRoom) {
+      markEncrypted(room);
+      const wire = { algorithm: megolm, ciphertext: 'opaque' };
+      echo.makeEncrypted(EventType.RoomMessageEncrypted, wire, '', '');
+      expect(echo.getOriginalContent()).toEqual(content);
+      const fetchOther = fetch.getMockImplementation()!;
+      fetch.mockImplementation(async (...args) =>
+        args[1] === fork.threadId ? remoteEcho().event : fetchOther(...args)
+      );
+      type CryptoBackend = Parameters<MatrixEvent['attemptDecryption']>[0];
+      const clear = deferred<Awaited<ReturnType<CryptoBackend['decryptEvent']>>>();
+      const decryptEvent = vi.fn<CryptoBackend['decryptEvent']>(() => clear.promise);
+      const crypto: Pick<CryptoBackend, 'decryptEvent'> = { decryptEvent };
+      mx['cryptoBackend'] = crypto as CryptoBackend;
+
+      room.updatePendingEvent(echo, EventStatus.SENT, fork.threadId);
+      await vi.waitFor(() =>
+        expect(fetch).toHaveBeenCalledWith(fork.roomId, fork.threadId, {
+          abortSignal: expect.any(AbortSignal),
+        })
+      );
+      await vi.waitFor(() => expect(decryptEvent).toHaveBeenCalledOnce());
+      const [fetched] = decryptEvent.mock.calls[0]!;
+      expect(fetched).not.toBe(echo);
+      expect(fetched.getOriginalContent()).toEqual(wire);
+      expect(send).not.toHaveBeenCalled();
+      clear.resolve({ clearEvent: { type: EventType.RoomMessage, content } });
+    } else room.handleRemoteEcho(remoteEcho(), echo);
+    await vi.waitFor(() => expect(threadLinkIndex(mx).connectionTo(first, fork)).toBeDefined());
+    expect(send.mock.calls.map((call) => call.slice(0, 3))).toEqual(
+      [first, fork].map(({ roomId, threadId }) => [
+        roomId,
+        MINDROOM_THREAD_LINK,
+        expect.objectContaining({
+          'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
+        }),
+      ])
+    );
+
+    await unlinkThreads(mx, first, fork);
+    fetch.mockClear();
+    send.mockClear();
+    room.handleRemoteEcho(remoteEcho(), echo);
+    await vi.dynamicImportSettled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  }
+);
+
+it('does not hold up a restored fork Retry when a link marker is slow and rejected', async () => {
+  const { mx, rooms, send } = setup();
+  const room = rooms[1]!;
+  const sent = { event_id: '$retried' };
+  onTestFinished(observeNewForkLinks(mx));
+  const echo = pendingMessage(
+    room,
+    { msgtype: 'm.text', body: 'Restored fork', ...forkAtReply(room) },
+    EventStatus.NOT_SENT
+  );
+  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue(sent);
+  const marker = deferred<typeof sent>();
+  send.mockReturnValueOnce(marker.promise);
+  expect(send).not.toHaveBeenCalled();
+
+  await expect(mx.resendEvent(echo, room)).resolves.toEqual(sent);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  marker.reject(new Error('Cannot write thread link'));
+  expect(room.findEventById(sent.event_id)).toBe(echo);
+});
+
+it('does not link a historical fork, a pasted URL, or an edit of a fork root', async () => {
+  const { mx, rooms, fetch, send } = setup();
+  const room = rooms[1]!;
+  const otherRoom = rooms[0]!;
+  onTestFinished(observeNewForkLinks(mx));
+  const forkContent = { msgtype: 'm.text', body: 'An existing fork', ...forkAtReply(room) };
+  await room.addLiveEvents(
+    [
+      new MatrixEvent({
+        event_id: '$existing',
+        room_id: room.roomId,
+        sender,
+        type: EventType.RoomMessage,
+        content: forkContent,
+      }),
+    ],
+    { addToState: false }
+  );
+  otherRoom.updatePendingEvent(
+    pendingMessage(otherRoom, {
+      msgtype: 'm.text',
+      body: `https://matrix.to/#/${room.roomId}/$existing`,
+    }),
+    EventStatus.SENT,
+    '$url'
+  );
+  const edit = pendingMessage(room, {
+    ...forkContent,
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$existing' },
+  });
+  room.updatePendingEvent(edit, EventStatus.SENT, '$edit');
+  await vi.dynamicImportSettled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('does not trust a SENT echo when the server denies reading that root', async () => {
+  const { mx, rooms, fetch, send } = setup();
+  const room = rooms[1]!;
+  const event = pendingMessage(room, { msgtype: 'm.text', body: 'New fork' });
+  room.updatePendingEvent(event, EventStatus.SENT, second.threadId);
+  fetch.mockRejectedValue(new Error('Cannot read root'));
+  const signal = new AbortController().signal;
+  await expect(addThreadLink(mx, first, second, signal)).rejects.toThrow('Cannot read root');
+  expect(fetch).toHaveBeenCalledWith(second.roomId, second.threadId, {
+    abortSignal: expect.any(AbortSignal),
+  });
+  expect(send).not.toHaveBeenCalled();
+});
+
 const olderId = 'a'.repeat(64);
 function seedOlderPair({ mx, rooms, relations }: ReturnType<typeof setup>) {
   const marker = ({ roomId, threadId }: typeof first, eventId: string) => ({
@@ -90,14 +266,7 @@ function seedOlderPair({ mx, rooms, relations }: ReturnType<typeof setup>) {
     content: linkRecordContent({ threadId, id: olderId, op: 'link' }),
   });
   threadLinkIndex(mx).record(new MatrixEvent(marker(first, '$olderHere')));
-  rooms[1]!.currentState.setStateEvents([
-    new MatrixEvent({
-      room_id: second.roomId,
-      type: EventType.RoomEncryption,
-      state_key: '',
-      content: { algorithm: 'm.megolm.v1.aes-sha2' },
-    }),
-  ]);
+  markEncrypted(rooms[1]!);
   const other = marker(second, '$olderThere');
   vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
     if (e.getId() === other.event_id) e['setClearData']({ clearEvent: other });

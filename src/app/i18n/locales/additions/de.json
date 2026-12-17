@@ -884,6 +884,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "App-Audio",
+        "likelyMic": "Vermutliches App-Mikrofon",
+        "noMic": "Kein Mikrofonsignal",
+        "noApp": "Kein App-Audio",
+        "confirmMic": "Auf dem Mac bestätigen",
         "start": "Besprechung transkribieren",
         "busy": "Eine Besprechung läuft bereits",
         "checking": "Unterhaltung wird geprüft…",
