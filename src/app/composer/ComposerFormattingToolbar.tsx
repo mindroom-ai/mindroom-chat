@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import classNames from 'classnames';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Range, Transforms, type Editor } from 'slate';
 import { ReactEditor, useSlate } from 'slate-react';
@@ -101,7 +102,7 @@ function FormatButton({
 
 const renderFormatButtons = (
   actions: ReturnType<typeof formatActions>,
-  t: ReturnType<typeof useTranslation>['t'],
+  t: TFunction,
   inline: boolean
 ) =>
   actions.map(({ format, icon, labelKey, pressed, onPress }, index) => (
