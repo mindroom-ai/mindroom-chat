@@ -78,6 +78,7 @@ export function createMeetingOffers(
   // Keep a native rearm pending if another verification is already in flight.
   let dirty: 'verify' | 'rearm' | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let localPass: AbortController | undefined;
 
   const localRoomId = () => (localPref.enabled ? localPref.roomId : null);
   const anyEnabled = () => Boolean(localRoomId() || hints?.enabled);
@@ -155,9 +156,12 @@ export function createMeetingOffers(
   };
   const candidateIds = (source?: MeetingWatcherOptions) =>
     [...new Set(source?.roomIds)].slice(0, 20);
-  const pluginChoices = async (source?: MeetingWatcherOptions): Promise<VerifiedChoice[]> => {
+  const pluginChoices = async (
+    source?: MeetingWatcherOptions,
+    caller = signal
+  ): Promise<VerifiedChoice[]> => {
     if (!source) return [];
-    const checks = await Promise.allSettled(candidateIds(source).map((id) => check(id, signal)));
+    const checks = await Promise.allSettled(candidateIds(source).map((id) => check(id, caller)));
     return checks.flatMap((result) =>
       result.status === 'fulfilled' ? [{ ...result.value, source: 'plugin', hints: source }] : []
     );
@@ -295,12 +299,16 @@ export function createMeetingOffers(
     try {
       const current = hints;
       const id = localRoomId();
+      // Cancel the whole obsolete verification pass, not any installed offer or capture.
+      localPass = id ? new AbortController() : undefined;
+      const caller = localPass?.signal ?? signal;
       const [local, plugins] = await Promise.all([
-        id ? check(id, signal, undefined, undefined, true).catch(() => undefined) : undefined,
-        current?.enabled ? pluginChoices(current) : [],
+        id ? check(id, caller, undefined, undefined, true).catch(() => undefined) : undefined,
+        current?.enabled ? pluginChoices(current, caller) : [],
       ]);
       if (signal.aborted) return;
       if (
+        caller.aborted ||
         current !== hints ||
         id !== localRoomId() ||
         occupied() ||
@@ -322,6 +330,7 @@ export function createMeetingOffers(
     } catch {
       if (anyEnabled()) scheduleRetry();
     } finally {
+      localPass = undefined;
       update({ pending: false });
       void refresh();
     }
@@ -369,7 +378,9 @@ export function createMeetingOffers(
     },
     setLocalWatcher: (pref: LocalMeetingWatcherPref) => {
       if (signal.aborted || arePlainValuesEqual(pref, localPref)) return;
+      const previousId = localRoomId();
       localPref = pref;
+      if (previousId !== localRoomId()) localPass?.abort();
       wake();
       update({});
     },

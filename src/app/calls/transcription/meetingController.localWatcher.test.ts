@@ -49,6 +49,71 @@ it('waits for confirmed host support, then keeps local and SDK offers distinct',
   );
 });
 
+function stallLocalVerification(x: ReturnType<typeof rig>) {
+  let stalled: AbortSignal | undefined;
+  const resolveDispatch = x.resolveDispatch.getMockImplementation()!;
+  x.resolveDispatch.mockImplementation(async (id, signal, explicit) => {
+    const dispatch = await resolveDispatch(id, signal, explicit);
+    return id === shared.id ? { ...dispatch, usesMatrixVerification: true } : dispatch;
+  });
+  const request = x.request.getMockImplementation()!;
+  const query = new URLSearchParams({ roomId: shared.id }).toString();
+  x.request.mockImplementation((path, init) => {
+    const signal = init?.signal;
+    if (!path.endsWith(`/destination?${query}`) || !signal) return request(path, init);
+    stalled = signal;
+    return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  return () => stalled;
+}
+
+it('releases the manual action when a stalled local room is opted out', async () => {
+  const x = rig();
+  const stalled = stallLocalVerification(x);
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  await vi.waitFor(() => expect(stalled()).toBeDefined());
+  expect(x.controller.get().pending).toBe(true);
+
+  x.controller.setLocalWatcher({ enabled: false, roomId: shared.id });
+  expect(stalled()?.aborted).toBe(true);
+  await vi.waitFor(() => expect(x.controller.get().pending).toBe(false));
+  await x.controller.start(personal.id);
+  expect(x.host.requestManualPrompt).toHaveBeenCalledOnce();
+  x.consent(personal.id);
+  await vi.waitFor(() =>
+    expect(x.controller.get().recording).toMatchObject({
+      phase: 'live',
+      destination: { id: personal.id },
+    })
+  );
+});
+
+it('verifies a replacement without waiting for the obsolete local room or disarming the SDK', async () => {
+  const x = rig();
+  x.controller.setWatcher({ ...suggestedRooms, roomIds: [personal.id] });
+  await vi.waitFor(() => expect(x.controller.get().status?.watcherEnabled).toBe(true));
+  const sdkOffer = x.host.setWatcherConfig.mock.lastCall?.[0];
+  const stalled = stallLocalVerification(x);
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  await vi.waitFor(() => expect(stalled()).toBeDefined());
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toBe(sdkOffer);
+
+  x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+  expect(stalled()?.aborted).toBe(true);
+  await vi.waitFor(() =>
+    expect(x.controller.getLocalWatcherStatus()).toMatchObject({
+      phase: 'ready',
+      destination: { id: personal.id },
+    })
+  );
+  expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
+    true,
+    true,
+  ]);
+});
+
 it('fences old consent immediately while a replacement local room is still verifying', async () => {
   const x = rig();
   x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
