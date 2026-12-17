@@ -1,6 +1,7 @@
 import { ClientEvent, createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { markClientClosed } from '../client/closeClient';
+import { createMatrixClient } from '../client/matrixClientFactory';
 import {
   MINDROOM_ACTIVE_RUNS_EVENT,
   onActiveRunsLive,
@@ -226,6 +227,47 @@ describe('parseActiveRunsStateEvent and selectActiveRuns', () => {
 });
 
 describe('roomActiveRuns', () => {
+  it.each([false, true])(
+    'keeps the replay fenced if no reader is mounted during reconnect (prior reader: %s)',
+    async (priorReader) => {
+      const store = createClient({ baseUrl: 'http://localhost:1' }).store;
+      const client = createMatrixClient({
+        baseUrl: 'http://localhost:1',
+        userId: VIEWER,
+        timelineSupport: true,
+        store,
+      });
+      const room = new Room('!room:example.org', client, VIEWER, { timelineSupport: true });
+      const sync = vi.spyOn(client, 'getSyncStateData');
+      await room.addLiveEvents([membershipEvent(AGENT, 'join'), activeRunsEvent()], {
+        addToState: true,
+        fromCache: true,
+      });
+      const replay = { fromCache: true };
+      sync.mockReturnValue(replay);
+      client.emit(ClientEvent.Sync, SyncState.Prepared, null, replay);
+      if (priorReader) onActiveRunsLive(client, vi.fn())();
+
+      const error = { error: new Error('offline') };
+      sync.mockReturnValue(error);
+      client.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Prepared, error);
+      const onReady = vi.fn();
+      onActiveRunsLive(client, onReady);
+      const beforeLive = roomActiveRuns(room, NOW).threads.has('$root1');
+
+      const live = { fromCache: false };
+      sync.mockReturnValue(live);
+      client.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Reconnecting, live);
+      const afterLive = roomActiveRuns(room, NOW).threads.has('$root1');
+      markClientClosed(client);
+      expect({ beforeLive, afterLive, wakeups: onReady.mock.calls.length }).toEqual({
+        beforeLive: false,
+        afterLive: true,
+        wakeups: 1,
+      });
+    }
+  );
+
   it('keeps replay gated through a reconnect and drops its one sync listener when the client closes', async () => {
     const room = makeRoom();
     const { client } = room;
