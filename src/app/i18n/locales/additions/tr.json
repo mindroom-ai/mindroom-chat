@@ -871,6 +871,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "Uygulama sesi",
+        "likelyMic": "Uygulamanın muhtemel mikrofonu",
+        "noMic": "Mikrofon sinyali yok",
+        "noApp": "Uygulama sesi yok",
+        "confirmMic": "Mac’te onaylayın",
         "start": "Toplantıyı yazıya dök",
         "busy": "Zaten devam eden bir toplantı var",
         "checking": "Sohbet doğrulanıyor…",

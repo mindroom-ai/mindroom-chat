@@ -855,6 +855,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "應用程式音訊",
+        "likelyMic": "應用程式可能正在使用的麥克風",
+        "noMic": "沒有麥克風訊號",
+        "noApp": "沒有應用程式音訊",
+        "confirmMic": "在 Mac 上確認",
         "start": "轉錄會議",
         "busy": "已有會議正在進行",
         "checking": "正在驗證此對話…",

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Darwin
 import Foundation
 
@@ -6,6 +7,10 @@ import Foundation
 struct MeetingHelperTests {
     @MainActor static func main() throws {
         wireAndConsent()
+        sideCommandsAndPressure()
+        inputPolicy()
+        sleepAndActivity()
+        meters()
         episodesAndScope()
         onlyWatcherAutoEndsWhenMuted()
         emptyScopeUsesAutoEndClock()
@@ -40,6 +45,170 @@ struct MeetingHelperTests {
         precondition(reader.append(Data((String(json.dropFirst(14)) + "\n").utf8)) == [Data(json.utf8)])
         precondition(reader.append(Data(repeating: 32, count: MeetingCommand.maxBytes + 1)).isEmpty)
         precondition(reader.append(Data(("discarded\n" + json + "\n").utf8)) == [Data(json.utf8)])
+    }
+
+    static func sideCommandsAndPressure() {
+        let session = UUID().uuidString, choice = UUID().uuidString
+        func command(_ session: String, _ revision: String, _ choice: String) -> MeetingCommand? {
+            MeetingCommand.decode(Data(#"{"type":"set-input-device","sessionId":"\#(session)","deviceId":"\#(choice)","revision":\#(revision)}"#.utf8))
+        }
+        guard case let .setInputDevice(id, revision, device)? = command(session, "1", choice),
+              id == session, revision == 1, device == choice else { fatalError("choice command") }
+        for bad in ["0", "-1", "1.25", "9007199254740992", "true", #""1""#] {
+            precondition(command(session, bad, choice) == nil)
+        }
+        precondition(command("not-native", "1", choice) == nil && command(session, "1", "not-a-choice") == nil)
+
+        var budget = MeetingOutputBudget()
+        precondition(!budget.reserve(513, sideLimit: 512))
+        precondition(budget.reserve(512, sideLimit: 512)) // writer stalled in the side slot
+        var latest = 0
+        for revision in 1...10_000 {
+            precondition(!budget.reserve(512, sideLimit: 512))
+            latest = revision
+        }
+        precondition(budget.reserve(MeetingOutputBudget.reliableLimit, sideLimit: nil))
+        budget.release(512, sideLimit: 512)
+        precondition(!budget.reserve(10, sideLimit: 32_768)) // reliable work has precedence
+        precondition(!budget.reserve(1, sideLimit: nil))
+        budget.release(MeetingOutputBudget.reliableLimit, sideLimit: nil)
+        precondition(latest == 10_000 && budget.reserve(32_768, sideLimit: 32_768))
+        budget.release(32_768, sideLimit: 32_768)
+        precondition(!budget.side && budget.reliable == 0)
+    }
+
+    static func inputPolicy() {
+        let usb = kAudioDeviceTransportTypeUSB, bt = kAudioDeviceTransportTypeBluetooth, le = kAudioDeviceTransportTypeBluetoothLE
+        let mic = MeetingInput(object: 1, uid: "pin", label: "Desk", transport: usb)
+        let duplex = MeetingInput(object: 2, uid: "headset", label: "Desk", transport: bt)
+        let moved = MeetingInput(object: 5, uid: mic.uid, label: mic.label, transport: mic.transport)
+        let reused = MeetingInput(object: 1, uid: "different", label: mic.label, transport: mic.transport)
+        func inventory(_ inputs: [MeetingInput], output: UInt32? = nil) -> MeetingInputInventory {
+            MeetingInputInventory(topology: .init(input: 1, output: 3, available: [1, 2, 3, 4]), inputs: inputs,
+                                  unresolved: false, outputTransport: output, directions: [
+                                      1: .init(input: true, output: false), 2: .init(input: true, output: true),
+                                      3: .init(input: false, output: true), 6: .init(input: true, output: false),
+                                  ])
+        }
+        for output in [usb, bt, nil] {
+            let devices = inventory([mic, duplex], output: output)
+            precondition(devices.resolve(mic.pin)?.pin.mayOpen(approval: nil) == true)
+            for transport in [bt, le] {
+                let pin = MeetingInputPin(uid: duplex.uid, transport: transport)
+                precondition(pin.bluetooth && !pin.mayOpen(approval: nil) && !pin.mayOpen(approval: mic.pin))
+                precondition(pin.mayOpen(approval: pin))
+                precondition(!pin.mayOpen(approval: .init(uid: mic.uid, transport: transport)))
+            }
+        }
+        precondition(!MeetingInputPin(uid: "virtual", transport: kAudioDeviceTransportTypeAggregate).mayOpen(approval: nil))
+        let devices = inventory([mic, duplex])
+        let hints: [([UInt32]?, Bool, MeetingInput?)] = [
+            ([1], true, mic), ([1, 1, 3, 4], false, mic), ([1, 3], true, nil),
+            ([1, 2], false, nil), ([2], false, nil), ([1, 6], true, nil), ([1, 8], false, nil),
+            ([3, 4], false, nil), (nil, false, nil),
+        ]
+        for (list, scoped, expected) in hints {
+            precondition(devices.hint(processObjects: [100, 101], excluding: 4) { _ in list.map { ($0, scoped) } } == expected)
+        }
+        precondition(inventory([moved, reused]).resolve(mic.pin) == moved)
+        precondition(inventory([duplex, reused]).resolve(mic.pin) == nil)
+        precondition(meetingUniqueInputs([mic, moved, duplex], counts: [mic.uid: 2, duplex.uid: 1]) == [duplex])
+        let named = meetingUniqueInputs([mic, duplex], counts: [mic.uid: 1, duplex.uid: 1])
+        precondition(named.map(\.label) == ["Desk (1)", "Desk (2)"])
+        precondition(MeetingInput.label("  音\n  Café\u{202E} ") == "音 Café")
+        precondition(MeetingInput.label(String(repeating: "音", count: 100), suffix: " (2)").unicodeScalars.count == 80)
+
+        let app = MeetingApp(identity: .init(pid: 42, birth: 1), bundle: "example.app", name: "App")
+        let active = MeetingSession(app: app, destination: .init(id: "room", label: "Room"), manual: true, usingMic: false)
+        func sample(_ list: [MeetingInput], hint: MeetingInput? = nil) {
+            let devices = inventory(list)
+            active.updateChoices(devices, menu: .init(devices, selected: active.pin, suggested: hint))
+        }
+        active.pin = mic.pin
+        active.audio = MeetingAudio()
+        sample([mic, duplex])
+        let selection = active.live!.selected!, proposed = active.live!.choices[1].id
+        precondition(active.revision == 1 && active.choice(selection, revision: 1) == mic)
+        active.proposal = .init(revision: 1, id: proposed, pin: duplex.pin)
+        sample([mic, duplex])
+        precondition(active.revision == 1 && active.proposal != nil)
+        sample([mic, duplex], hint: duplex)
+        precondition(active.revision == 2 && active.proposal == nil && active.choice(proposed, revision: 1) == nil)
+        precondition(active.live?.selected == selection && active.pin == mic.pin)
+        active.paused = true
+        active.pin = nil
+        active.closeAudio()
+        sample([duplex, reused])
+        precondition(active.live?.selected == nil && active.deviceFields?["selectedId"] is NSNull)
+        sample([mic, duplex])
+        precondition(active.paused && active.audio == nil && active.pin == nil && active.choice(selection, revision: active.revision) == nil)
+        active.pin = mic.pin // explicit paused picker selection, not an automatic replug
+        sample([mic, duplex])
+        precondition(active.live?.selected != selection && active.live?.route == nil)
+    }
+
+    static func sleepAndActivity() {
+        for sleeping in [false, true] {
+            for (running, managing, desired) in [(false, false, MeetingActivity.none), (false, true, .observing), (true, true, .recording)] {
+                precondition(MeetingActivity.desired(shuttingDown: false, sleeping: sleeping, running: running, managing: managing)
+                    == (sleeping ? .none : desired))
+                precondition(MeetingActivity.desired(shuttingDown: true, sleeping: sleeping, running: running, managing: managing) == .none)
+            }
+        }
+        let now = ContinuousClock().now
+        var sleep = MeetingSleep()
+        precondition(!sleep.wake() && sleep.suspend(continuous: now, uptime: 20))
+        precondition(!sleep.suspend(continuous: now.advanced(by: .seconds(1)), uptime: 21))
+        precondition(!sleep.missedWake(continuous: now.advanced(by: .seconds(8)), uptime: 28))
+        precondition(sleep.missedWake(continuous: now.advanced(by: .seconds(8)), uptime: 27))
+        precondition(sleep.wake() && !sleep.wake() && !sleep.sleeping)
+
+        let app = MeetingApp(identity: .init(pid: 42, birth: 1), bundle: "example.app", name: "App")
+        let active = MeetingSession(app: app, destination: .init(id: "room", label: "Room"), manual: true, usingMic: false)
+        active.interruptedBySleep = true
+        active.prepareWake(now: 40)
+        active.prepareWake(now: 42)
+        active.rebuildRoute(now: 42, final: nil)
+        active.rebuildRoute(now: 46, final: nil)
+        precondition(active.wakeUntil == 50 && active.recoverBy == 50)
+        active.clearRepair()
+        active.rebuildRoute(now: 60, final: nil)
+        active.prepareWake(now: 62)
+        precondition(active.wakeUntil == nil && active.recoverBy == 63)
+        active.clearRepair()
+        active.paused = true
+        active.interruptedBySleep = true
+        active.prepareWake(now: 70)
+        active.rebuildRoute(now: 75, final: nil)
+        precondition(active.wakeUntil == nil && active.recoverBy == nil && active.paused)
+    }
+
+    static func meters() {
+        var gate = MeetingStretcher()
+        var mic = MeetingMeter(now: 0), remote = MeetingMeter(now: 0)
+        func energy(_ sample: Int16, stamp: Int64) -> Int64 {
+            precondition(gate.append(Array(repeating: sample, count: 320), atMs: stamp).isEmpty)
+            return gate.takeEnergy()
+        }
+        let dither = energy(1, stamp: 0)
+        precondition(energy(-1, stamp: 20) == dither)
+        let quiet = energy(5, stamp: 40), signal = energy(6, stamp: 60)
+        precondition(gate.takeEnergy() == 0)
+        for now in 1...17 {
+            precondition(!mic.take(energy: now.isMultiple(of: 2) ? dither : quiet, now: Double(now)).silent)
+            precondition(!remote.take(energy: signal, now: Double(now)).silent)
+        }
+        precondition(!mic.hasSignal && remote.hasSignal)
+        precondition(!mic.take(energy: 0, now: 17.99).silent && mic.take(energy: 0, now: 18).silent)
+        precondition(!mic.take(energy: signal, now: 18.1).silent && mic.hasSignal)
+        precondition(mic.take(energy: energy(.min, stamp: 90), now: 18.2).level == 1)
+        precondition(mic.take(energy: 0, now: 18.3).level > 0 && mic.take(energy: 0, now: 18.41).level == 0)
+        precondition(!mic.take(energy: 0, now: 38).silent, "Don't credit unobserved sample time")
+        mic = MeetingMeter(now: 40)
+        precondition(!mic.hasSignal && !mic.take(energy: 0, now: 40).silent)
+        _ = gate.append(Array(repeating: Int16.max, count: 320), atMs: 110)
+        _ = gate.append(Array(repeating: 0, count: 320), atMs: 900)
+        precondition(gate.takeEnergy() == Int64(Int16.max) * Int64(Int16.max) * 320, "A gate cut must not erase meter energy")
     }
 
     @MainActor static func episodesAndScope() {

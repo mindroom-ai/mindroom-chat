@@ -1,4 +1,5 @@
 import AppKit
+import CoreFoundation
 
 @MainActor
 private final class MeetingPanelWindow: NSPanel {
@@ -17,6 +18,22 @@ private final class MeetingButton: NSButton {
 @MainActor
 private final class MeetingPicker: NSPopUpButton {
     var changed: (() -> Void)?
+    private var micMenu: MeetingMicMenu?
+    var micPin: MeetingInputPin? {
+        let index = indexOfSelectedItem - 1
+        guard let inputs = micMenu?.inputs, inputs.indices.contains(index) else { return nil }
+        return inputs[index].pin
+    }
+
+    func updateMics(_ choices: MeetingMicMenu, selected: MeetingInputPin?) {
+        if choices != micMenu {
+            while numberOfItems > 1 { removeItem(at: numberOfItems - 1) }
+            for input in choices.inputs { menu?.addItem(NSMenuItem(title: choices.title(input), action: nil, keyEquivalent: "")) }
+            micMenu = choices
+        }
+        let index = choices.inputs.firstIndex { $0.pin == selected }.map { $0 + 1 } ?? 0
+        if indexOfSelectedItem != index { selectItem(at: index) }
+    }
     @objc func invoke() { changed?() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var needsPanelToBecomeKey: Bool { true }
@@ -27,29 +44,52 @@ private final class MeetingGlass: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-private func clamp(_ frame: NSRect, to area: NSRect) -> NSRect {
-    let x = max(area.minX, min(area.maxX - frame.width, frame.minX))
-    let y = max(area.minY, min(area.maxY - frame.height, frame.minY))
-    return NSRect(x: x, y: y, width: frame.width, height: frame.height)
-}
-
 @MainActor
 private final class MeetingSurface: NSView {
     private var dragStart: (pointer: NSPoint, frame: NSRect)?
+    private var moved = false
+    var dragging: Bool { dragStart != nil }
+    var saveAnchor: ((CGPoint?) -> Void)?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         dragStart = window.map { (NSEvent.mouseLocation, $0.frame) }
+        moved = false
     }
     override func mouseDragged(with event: NSEvent) {
         let pointer = NSEvent.mouseLocation
-        guard let dragStart, let window,
+        guard let dragStart, let window, pointer != dragStart.pointer || moved,
               let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? window.screen else { return }
         // Use the original pointer offset, not the last (possibly clamped) window frame.
         let frame = dragStart.frame.offsetBy(dx: pointer.x - dragStart.pointer.x, dy: pointer.y - dragStart.pointer.y)
-        window.setFrameOrigin(clamp(frame, to: screen.visibleFrame).origin)
+        let anchor = CGPoint(x: frame.maxX, y: frame.maxY)
+        if let fitted = meetingPanelFrame(size: frame.size, anchor: anchor, visibleFrames: [screen.visibleFrame]) {
+            moved = moved || fitted != window.frame
+            window.setFrame(fitted, display: true)
+        }
     }
-    override func mouseUp(with event: NSEvent) { dragStart = nil }
+    override func mouseUp(with event: NSEvent) {
+        dragStart = nil
+        saveAnchor?(moved ? window.map { CGPoint(x: $0.frame.maxX, y: $0.frame.maxY) } : nil)
+        moved = false
+    }
+}
+
+@MainActor
+private final class MeetingMeterTrack: NSView {
+    var level = 0.0 { didSet { if oldValue != level { needsDisplay = true } } }
+    override var intrinsicContentSize: NSSize { NSSize(width: 46, height: 4) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let rail = NSBezierPath(roundedRect: bounds, xRadius: 2, yRadius: 2)
+        NSColor.tertiaryLabelColor.setFill()
+        rail.fill()
+        rail.addClip()
+        let width = reduced ? 8 : bounds.width * level
+        NSColor.secondaryLabelColor.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: width, height: bounds.height), xRadius: 2, yRadius: 2).fill()
+    }
 }
 
 @MainActor
@@ -62,7 +102,23 @@ final class MeetingPanel {
                                           backing: .buffered, defer: false)
     private var timer: Timer?
     private weak var promptStatus: NSTextField?
-    private var updateCapture: ((CaptureState, Int) -> Void)?
+    private static let anchorKey = "meeting.panel.topRight.v1"
+    private static let bluetoothWarning = "Using this Bluetooth mic may lower headphone audio quality."
+    private var preferredAnchor: CGPoint? = {
+        guard let values = UserDefaults.standard.array(forKey: MeetingPanel.anchorKey) as? [NSNumber], values.count == 2,
+              values.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue.isFinite }) else { return nil }
+        return CGPoint(x: values[0].doubleValue, y: values[1].doubleValue)
+    }()
+    private var width: CGFloat = 0
+    private var remembersAnchor = false
+    private var wantsVisible = false
+    private var updatePromptMic: ((MeetingMicMenu, Bool, Bool) -> Void)?
+    var promptMic: MeetingInputPin? { promptPicker?.micPin }
+    var promptApp: MeetingApp? { selectedPromptApp?() }
+    private weak var promptPicker: MeetingPicker?
+    private var selectedPromptApp: (() -> MeetingApp?)?
+    private var updateCapture: ((CaptureState, Int, MeetingMicMenu, MeetingInputPin?, String?, String?, Bool) -> Void)?
+    private var meterUpdate: ((MeetingLane, MeetingLane, Bool) -> Void)?
     var showingToast: Bool { timer != nil }
 
     init() {
@@ -85,25 +141,34 @@ final class MeetingPanel {
         timer = nil
         promptStatus = nil
         updateCapture = nil
+        meterUpdate = nil
+        updatePromptMic = nil
+        selectedPromptApp = nil
+        promptPicker = nil
+        wantsVisible = false
         panel.orderOut(nil)
         panel.contentView = nil
     }
 
     // Keep the same consent controls and choices if the trigger is unreadable after permission returns.
     func setPromptVisible(_ visible: Bool) {
-        if visible && !panel.isVisible { panel.orderFrontRegardless() }
+        wantsVisible = visible
+        if visible { refit() }
         if !visible { panel.orderOut(nil) }
     }
 
     func showMicInputUnavailable() {
         guard let promptStatus else { return }
         promptStatus.stringValue = "Not recording. Couldn’t verify mic activity. Try again."
-        place(width: panel.frame.width, anchor: panel.frame)
         setPromptVisible(true)
     }
 
+    func promptInputs(_ menu: MeetingMicMenu, initial: Bool = false, clear: Bool = false) {
+        updatePromptMic?(menu, initial, clear)
+    }
+
     func prompt(app: MeetingApp?, choices: [MeetingApp], micUsers: Set<MeetingProcessID>, config: MeetingConfig, manual: Bool,
-                transcribe: @escaping (MeetingApp, String) -> Void, dismiss: @escaping (MeetingApp?) -> Void) {
+                appChanged: @escaping () -> Void, transcribe: @escaping (MeetingApp, String, MeetingInputPin) -> Void, dismiss: @escaping (MeetingApp?) -> Void) {
         hide()
         let width: CGFloat = 356
         let titleText = app.map { manual ? $0.name : "\($0.name) is using the microphone" } ?? "Choose a meeting app"
@@ -116,6 +181,11 @@ final class MeetingPanel {
             let index = (appPicker?.indexOfSelectedItem ?? 0) - 1
             return app ?? (choices.indices.contains(index) ? choices[index] : nil)
         }
+        selectedPromptApp = selectedApp
+        let micPicker = picker("Choose a microphone", options: [])
+        promptPicker = micPicker
+        let warning = label(Self.bluetoothWarning)
+        warning.isHidden = true
         let destination = picker("Choose who can read them", options: config.destinations.map { option in
             let name = config.destinations.filter { $0.label == option.label }.count > 1
                 ? "\(option.label) (\(option.id))" : option.label
@@ -124,17 +194,17 @@ final class MeetingPanel {
         if let index = config.destinations.firstIndex(where: { $0.id == config.defaultID && $0.personal == true }) {
             destination.selectItem(at: index + 1)
         }
-        let start = button("Transcribe") { [weak destination] in
+        let start = button("Transcribe") { [weak destination, weak micPicker] in
             let index = (destination?.indexOfSelectedItem ?? 0) - 1
-            guard config.destinations.indices.contains(index), let target = selectedApp() else { return }
-            transcribe(target, config.destinations[index].id)
+            guard config.destinations.indices.contains(index), let target = selectedApp(), let pin = micPicker?.micPin else { return }
+            transcribe(target, config.destinations[index].id, pin)
         }
         start.bezelColor = .controlAccentColor
         let cancel = button("Dismiss") { dismiss(selectedApp()) }
         cancel.keyEquivalent = "\u{1b}"
 
         let audience = label("")
-        let update: (_ resize: Bool) -> Void = { [weak self, weak start, weak destination, weak audience] resize in
+        let update: (_ resize: Bool) -> Void = { [weak self, weak start, weak destination, weak audience, weak warning, weak micPicker] resize in
             let index = (destination?.indexOfSelectedItem ?? 0) - 1
             let room = config.destinations.indices.contains(index) ? config.destinations[index] : nil
             if let room {
@@ -144,10 +214,20 @@ final class MeetingPanel {
             } else {
                 audience?.stringValue = "Choose a conversation before you transcribe."
             }
-            start?.isEnabled = selectedApp() != nil && room != nil
-            if resize, let self { self.place(width: width, anchor: self.panel.frame) }
+            let pin = micPicker?.micPin
+            start?.isEnabled = selectedApp() != nil && room != nil && pin != nil
+            let hidden = pin?.bluetooth != true
+            let changed = warning?.isHidden != hidden
+            warning?.isHidden = hidden
+            if resize || changed { self?.refit() }
         }
-        appPicker.changed = { update(false) }
+        appPicker.changed = { appChanged(); update(false) }
+        micPicker.changed = { update(false) }
+        updatePromptMic = { [weak micPicker] menu, initial, clear in
+            let preferred = menu.defaultPin.flatMap { $0.bluetooth ? nil : $0 }
+            micPicker?.updateMics(menu, selected: clear ? nil : initial ? preferred : micPicker?.micPin)
+            update(false)
+        }
         destination.changed = { update(true) }
         update(false)
 
@@ -161,13 +241,17 @@ final class MeetingPanel {
         var body: [NSView] = [header, title, status]
         if app == nil { body.append(appPicker) }
         body += [label("Audio", bold: true),
-                 label("Your default microphone and all audio from the selected app. For a browser, that includes every tab.")]
+                 label("Records the microphone you choose and all audio from the selected app, including every browser tab. You can change the mic during recording. If it disconnects, recording pauses instead of switching mics."),
+                 micPicker, warning]
         if manual { body.append(label("Use Stop to end recording. Closing a tab may not stop it.")) }
         body += [label("Transcript & notes", bold: true), destination, audience, row([NSView(), cancel, start])]
-        show(body, width: width)
+        show(body, width: width, remember: true)
     }
 
-    func capture(app: String, personal: Bool, toggle: @escaping () -> Void, stop: @escaping () -> Void, open: @escaping () -> Void) {
+    func capture(app: String, personal: Bool, toggle: @escaping () -> Void, stop: @escaping () -> Void,
+                 open: @escaping () -> Void, choose: @escaping (MeetingInputPin) -> Void,
+                 confirm: @escaping () -> Void, cancel: @escaping () -> Void, settings: @escaping () -> Void) {
+        hide()
         let state = label("", size: 14, bold: true)
         let indicator = label("●", size: 12)
         indicator.setAccessibilityElement(false)
@@ -184,21 +268,80 @@ final class MeetingPanel {
         appLabel.lineBreakMode = .byTruncatingTail
         appLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         appLabel.toolTip = app
-        updateCapture = { status, elapsed in
+        let micTrack = MeetingMeterTrack(), appTrack = MeetingMeterTrack()
+        [micTrack, appTrack].forEach {
+            $0.widthAnchor.constraint(equalToConstant: 46).isActive = true
+            $0.heightAnchor.constraint(equalToConstant: 4).isActive = true
+            $0.setAccessibilityElement(false)
+        }
+        let micName = NSTextField(labelWithString: "")
+        micName.font = .systemFont(ofSize: 11)
+        micName.lineBreakMode = .byTruncatingTail
+        micName.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let micPicker = picker("Choose a microphone", options: [])
+        micPicker.changed = { [weak micPicker] in if let pin = micPicker?.micPin { choose(pin) } }
+        let note = label("")
+        let confirmation = row([NSView(), button("Cancel", cancel), button("Use mic", confirm)])
+        let hint = label("")
+        hint.preferredMaxLayoutWidth = 196
+        let settingsButton = button("Open Settings", settings)
+        settingsButton.isHidden = true
+        let hints = row([hint, NSView(), settingsButton])
+        [micPicker, note, confirmation, hints].forEach { $0.isHidden = true }
+        updateCapture = { [weak self] status, elapsed, menu, pin, explanation, proposal, sleeping in
             if state.stringValue != status.rawValue {
                 state.stringValue = status.rawValue
-                indicator.textColor = status == .recording ? .systemRed : status == .paused ? .secondaryLabelColor : .systemOrange
+                indicator.textColor = status == .recording ? .systemRed : .secondaryLabelColor
                 toggleButton.title = status == .paused ? "Resume" : "Pause"
             }
             let time = String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
             if duration.stringValue != time { duration.stringValue = time }
+            let input = menu.inputs.first { $0.pin == pin }
+            let name = input?.label ?? ""
+            if name != micName.stringValue {
+                micName.stringValue = name
+                micName.toolTip = name
+                micName.setAccessibilityLabel("Microphone: \(name)")
+            }
+            let paused = status == .paused
+            toggleButton.isEnabled = !paused || (!sleeping && input != nil)
+            micPicker.isEnabled = !sleeping
+            if paused { micPicker.updateMics(menu, selected: pin) }
+            let text = [explanation, proposal, (proposal != nil || (paused && pin?.bluetooth == true))
+                ? Self.bluetoothWarning : nil].compactMap { $0 }.joined(separator: "\n")
+            let resize = micPicker.isHidden == paused || note.stringValue != text || confirmation.isHidden == (proposal != nil)
+            micPicker.isHidden = !paused
+            note.isHidden = text.isEmpty
+            if note.stringValue != text { note.stringValue = text }
+            confirmation.isHidden = proposal == nil
+            if resize { self?.refit() }
         }
-        tick(state: .recording, elapsed: 0)
+        meterUpdate = { [weak self] mic, remote, checkSystemAudio in
+            micTrack.level = mic.level
+            appTrack.level = remote.level
+            let text = [mic.silent ? "No mic signal" : nil, remote.silent ? "No app audio" : nil]
+                .compactMap { $0 }.joined(separator: " · ")
+            guard hint.stringValue != text || settingsButton.isHidden == checkSystemAudio else { return }
+            hint.stringValue = text
+            hints.isHidden = text.isEmpty
+            settingsButton.isHidden = !checkSystemAudio
+            self?.refit()
+        }
         show([row([indicator, state, duration, NSView(), stopButton]),
-              row([appLabel, NSView(), toggleButton, button("Open room", open)])], width: 332, anchor: panel.frame)
+              row([appLabel, NSView(), toggleButton, button("Open room", open)]),
+              row([label("Mic", size: 11), micTrack, micName, NSView(), label("App", size: 11), appTrack]),
+              micPicker, note, confirmation, hints], width: 332, remember: true)
     }
 
-    func tick(state: CaptureState, elapsed: Int) { updateCapture?(state, elapsed) }
+    func tick(state: CaptureState, elapsed: Int, menu: MeetingMicMenu, pin: MeetingInputPin?,
+              note: String?, proposal: String?, sleeping: Bool) {
+        updateCapture?(state, elapsed, menu, pin, note, proposal, sleeping)
+        if state != .recording { updateMeters(mic: .init(), remote: .init(), checkSystemAudio: false) }
+    }
+
+    func updateMeters(mic: MeetingLane, remote: MeetingLane, checkSystemAudio: Bool) {
+        meterUpdate?(mic, remote, checkSystemAudio)
+    }
 
     func toast(_ text: String, action: String? = nil, perform: (() -> Void)? = nil) {
         hide()
@@ -251,7 +394,7 @@ final class MeetingPanel {
         return stack
     }
 
-    private func show(_ views: [NSView], width: CGFloat, anchor: NSRect? = nil) {
+    private func show(_ views: [NSView], width: CGFloat, remember: Bool = false) {
         // Use an opaque surface when Reduce Transparency is on; don't dim the text or controls.
         let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let surface = MeetingSurface(frame: .zero)
@@ -289,23 +432,41 @@ final class MeetingPanel {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         panel.contentView = surface
-        place(width: width, anchor: anchor)
-        panel.orderFrontRegardless()
+        self.width = width
+        remembersAnchor = remember
+        wantsVisible = true
+        if remember {
+            surface.saveAnchor = { [weak self] anchor in
+                if let anchor, anchor.x.isFinite, anchor.y.isFinite {
+                    self?.preferredAnchor = anchor
+                    UserDefaults.standard.set([Double(anchor.x), Double(anchor.y)], forKey: Self.anchorKey)
+                }
+                self?.refit()
+            }
+        }
+        refit()
     }
 
-    private func place(width: CGFloat, anchor: NSRect?) {
-        let anchoredScreen = anchor.flatMap { frame in
-            NSScreen.screens.first { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) }
-        }
-        guard let content = panel.contentView,
-              let area = (anchoredScreen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
-        let limit = content.widthAnchor.constraint(equalToConstant: width)
+    func refit() {
+        guard wantsVisible, let surface = panel.contentView as? MeetingSurface, !surface.dragging else { return }
+        let main = NSScreen.main
+        let areas = (main.map { [$0] } ?? []) + NSScreen.screens.filter { $0 != main }
+        let frames = areas.map(\.visibleFrame)
+        let anchor = remembersAnchor ? preferredAnchor : nil
+        guard let fitted = meetingPanelFrame(size: CGSize(width: width, height: 1), anchor: anchor,
+                                             visibleFrames: frames) else { return }
+        let limit = surface.widthAnchor.constraint(equalToConstant: fitted.width)
         limit.isActive = true
-        let height = ceil(content.fittingSize.height)
+        if let stack = surface.subviews.last as? NSStackView {
+            for case let label as NSTextField in stack.arrangedSubviews {
+                label.preferredMaxLayoutWidth = max(1, fitted.width - 28)
+            }
+        }
+        let height = ceil(surface.fittingSize.height)
         limit.isActive = false
-        // Resize around the existing top-right corner, including after the user moves the panel.
-        let x = (anchor?.maxX ?? area.maxX - 14) - width
-        let y = (anchor?.maxY ?? area.maxY - 16) - height
-        panel.setFrame(clamp(NSRect(x: x, y: y, width: width, height: height), to: area), display: true)
+        guard let frame = meetingPanelFrame(size: CGSize(width: fitted.width, height: height), anchor: anchor,
+                                            visibleFrames: frames) else { return }
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
 }
