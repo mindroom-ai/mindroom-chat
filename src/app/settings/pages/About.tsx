@@ -313,66 +313,65 @@ function TourSetting({ onStart }: { onStart: () => void }) {
   );
 }
 
-type PendingUpdate = { kind: 'checking' | 'restarting' };
-type UpdateOutcome =
-  { kind: 'checked'; outcome: DesktopUpdateCheckOutcome } | { kind: 'restartFailed' };
-type UpdateRowState = {
+type UpdateCheck = {
   scope: { version: string | undefined };
-  operation?: PendingUpdate | UpdateOutcome;
+  pending?: boolean;
+  outcome?: DesktopUpdateCheckOutcome;
 };
+type UpdateRestart = { version?: string; pending: boolean };
 
 /** In-app update check and install control for the packaged Electron desktop app. */
 function AppUpdateSetting() {
   const { t } = useTranslation();
   const readyVersion = useSyncExternalStore(subscribeToNewVersion, getReadyVersion);
-  const [{ scope, operation }, setState] = useState<UpdateRowState>(() => ({
-    scope: { version: readyVersion },
-  }));
-  const checking = operation?.kind === 'checking';
-  const restarting = operation?.kind === 'restarting';
+  const [{ scope, pending: checking = false, outcome: checkOutcome }, setCheck] =
+    useState<UpdateCheck>(() => ({ scope: { version: readyVersion } }));
+  const [restart, setRestart] = useState<UpdateRestart>();
+  const restarting = restart?.pending ?? false;
 
-  // The installer hides its staged version while restarting. A quit veto can restore that same
-  // version without superseding the attempt. A concrete replacement still starts a new scope.
-  if (scope.version !== readyVersion && (!restarting || readyVersion !== undefined)) {
-    setState({
-      scope: { version: readyVersion },
-      operation: checking || restarting ? operation : undefined,
-    });
+  if (scope.version !== readyVersion) {
+    setCheck({ scope: { version: readyVersion }, pending: checking });
+    // A quit veto can restore an install's hidden version, but a replacement invalidates its result.
+    if (
+      restart?.version !== undefined &&
+      restart.version !== readyVersion &&
+      (!restarting || readyVersion !== undefined)
+    ) {
+      setRestart(restarting ? { pending: true } : undefined);
+    }
   }
 
-  const start = (kind: PendingUpdate['kind']) => {
-    const attempt: PendingUpdate = { kind };
-    setState({ scope, operation: attempt });
-    return (result?: UpdateOutcome) =>
-      setState((current) =>
-        current.operation !== attempt
-          ? current
-          : { ...current, operation: current.scope === scope ? result : undefined }
-      );
-  };
-
   const handleCheck = async () => {
-    const finish = start('checking');
+    setCheck({ scope, pending: true });
+    let checkResult: DesktopUpdateCheckOutcome | undefined;
     try {
       const { outcome, version } = await checkNativeUpdate();
-      finish(version ? undefined : { kind: 'checked', outcome });
+      checkResult = version ? undefined : outcome;
     } catch {
-      finish({ kind: 'checked', outcome: 'error' });
+      checkResult = 'error';
     }
+    setCheck((current) => ({
+      scope: current.scope,
+      outcome: current.scope === scope ? checkResult : undefined,
+    }));
   };
 
   const handleRestart = () => {
-    const finish = start('restarting');
+    setRestart({ version: readyVersion, pending: true });
     void reloadForNewVersion().catch(() => {
       // Sample at rejection: a version restored after the timeout must not inherit it.
-      finish(getReadyVersion() === readyVersion ? { kind: 'restartFailed' } : undefined);
+      const version = getReadyVersion();
+      setRestart((current) =>
+        version !== undefined && current?.version === version
+          ? { version, pending: false }
+          : undefined
+      );
     });
   };
 
-  const checkOutcome = operation?.kind === 'checked' ? operation.outcome : undefined;
   const description =
     readyVersion !== undefined
-      ? operation?.kind === 'restartFailed'
+      ? restart?.version === readyVersion && !restarting
         ? t('featureUi.settings.about.updateInstallFailed')
         : t('featureUi.settings.about.updateReady', { version: readyVersion })
       : checking
@@ -421,7 +420,7 @@ function AppUpdateSetting() {
             radii="300"
             outlined
             before={checking ? <Spinner size="100" /> : undefined}
-            disabled={checking || restarting}
+            disabled={checking}
             onClick={() => void handleCheck()}
           >
             <Text size="B300">{t('featureUi.settings.about.checkForUpdates')}</Text>
