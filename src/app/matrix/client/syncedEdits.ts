@@ -339,7 +339,7 @@ const isQuietReply = (event: MatrixEvent, room?: Room): boolean => {
 export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean =>
   isQuietReply(event, room) && !room?.client?.isUserIgnored?.(event.getSender() ?? '');
 
-/** Wire-only hints affect accounting while no clear replacement is available, never UI. */
+/** Wire hints help accounting until clear content is available; they cannot create Working. */
 export const isQuietBeforeDelivery = (event: MatrixEvent, room?: Room): boolean =>
   isQuietReply(event, room) ||
   (hasPendingQuietDecryption(event, room) && !quietReplacementContent(event, room));

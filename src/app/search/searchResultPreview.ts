@@ -104,9 +104,7 @@ const getSerializedReplacementContent = (
   return replacement.content;
 };
 
-export const getRawSearchResultContent = (
-  event: IEventWithRoomId
-): IEventWithRoomId['content'] => {
+export const getRawSearchResultContent = (event: IEventWithRoomId): IEventWithRoomId['content'] => {
   const relation = event.content?.['m.relates_to'];
   const inlineNewContent = event.content?.['m.new_content'];
   if (relation?.rel_type === RelationType.Replace && isRecord(inlineNewContent)) {
