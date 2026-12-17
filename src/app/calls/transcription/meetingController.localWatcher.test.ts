@@ -224,6 +224,63 @@ it('defers local updates throughout capture and delivery, even when opting out',
   );
 });
 
+it.each(['delivery', 'watcher loss'] as const)(
+  'verifies SDK rooms before rearming a local replacement after %s',
+  async (rearmAfter) => {
+    const x = rig();
+    x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+    x.controller.setWatcher({ ...suggestedRooms, roomIds: [personal.id] });
+    await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].destinations.map(({ id }) => id)).toEqual([
+      shared.id,
+      personal.id,
+    ]);
+    if (rearmAfter === 'delivery') {
+      x.consent();
+      await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+      x.speech('self');
+      x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'auto-end' });
+      await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+    } else {
+      x.emit({ type: 'status', status: { ...(await x.host.getStatus()), watcherEnabled: false } });
+    }
+
+    const replacement = { ...shared, id: '!replacement:example.org' };
+    const request = x.request.getMockImplementation()!;
+    let failSdkCheck!: () => void;
+    x.request.mockImplementation(async (path, init) => {
+      if (!path.includes('/destination?')) return request(path, init);
+      const id = new URL(path, 'https://example.org').searchParams.get('roomId');
+      if (id === personal.id) {
+        return new Promise((resolve) => {
+          failSdkCheck = () => resolve(undefined);
+        });
+      }
+      return id === replacement.id ? replacement : undefined;
+    });
+    x.host.setWatcherConfig.mockClear();
+    x.controller.setLocalWatcher({ enabled: true, roomId: replacement.id });
+    if (rearmAfter === 'delivery') {
+      expect(x.host.setWatcherConfig).not.toHaveBeenCalled();
+      x.report('$row');
+    }
+
+    await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalled());
+    expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([false]);
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].observeOnly).toBe(true);
+    await vi.waitFor(() => expect(failSdkCheck).toBeTypeOf('function'));
+    failSdkCheck();
+    await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+    expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
+      false,
+      true,
+    ]);
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].destinations.map(({ id }) => id)).toEqual([
+      replacement.id,
+    ]);
+  }
+);
+
 it.each(['off', 'noRoom'] as const)(
   'keeps the saved transcript action when local detection stops through delivery (%s)',
   async (phase) => {

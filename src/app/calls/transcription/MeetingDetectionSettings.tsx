@@ -7,7 +7,7 @@ import { roomMindroomSignals, useRoomRoutingRevision } from '../../computer/useR
 import type { MeetingCaptureStatus } from '../../lib/meetingCaptureTypes';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
-import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
+import { allRoomsAtom } from '../../matrix/state/roomList';
 import { getMeetingDetectionAtom } from '../../preferences/meetingDetection';
 import { isolateInSentence } from '../../ui/directional';
 import { SettingTile } from '../../ui/SettingTile';
@@ -24,7 +24,7 @@ const copy = 'featureUi.settings.meetingDetection';
 const audioKinds = ['microphone', 'systemAudio'] as const;
 
 const useDestinationOptions = (client: MatrixClient, roomId: string | null) => {
-  const roomIds = useAtomValue(navigationRoomsAtom);
+  const roomIds = useAtomValue(allRoomsAtom);
   const revision = useRoomRoutingRevision(client, true, true);
   return useMemo(() => {
     void revision;

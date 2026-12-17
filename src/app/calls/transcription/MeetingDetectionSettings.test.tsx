@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
+import { archivedRoomsAtom, navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import {
   clearMeetingDetectionStore,
@@ -42,8 +43,13 @@ afterEach(() => {
   capture.retry.mockClear();
 });
 
-function rig(initial?: { enabled: boolean; roomId: string | null }, savedName?: string) {
+function rig(
+  initial?: { enabled: boolean; roomId: string | null },
+  savedName?: string,
+  archived: string[] = []
+) {
   const store = createStore();
+  store.set(archivedRoomsAtom, new Set(archived));
   const pref = getMeetingDetectionAtom(sessionId);
   if (initial) store.set(pref, initial);
   const ids = [work, recent, notes, ordinary, '!encrypted:example.org'];
@@ -120,6 +126,14 @@ it('does not select a conversation for you; it lists only eligible candidates wi
   fireEvent.click(screen.getByRole('menuitemradio', { name: /!work:example.org/ }));
   expect(store.get(pref)).toEqual({ enabled: true, roomId: work });
   expect(network).not.toHaveBeenCalled();
+});
+
+it('allows choosing an eligible room hidden from navigation by archiving', () => {
+  const { store, pref } = rig({ enabled: true, roomId: null }, undefined, [notes]);
+  expect(store.get(navigationRoomsAtom)).not.toContain(notes);
+  fireEvent.click(screen.getByRole('button', { name: 'Transcript destination' }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Meeting notes' }));
+  expect(store.get(pref)).toEqual({ enabled: true, roomId: notes });
 });
 
 it('keeps a missing saved destination visible and offers clear, retry and permission actions', () => {

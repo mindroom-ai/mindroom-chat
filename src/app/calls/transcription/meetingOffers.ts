@@ -311,22 +311,24 @@ export function createMeetingOffers(
     void apply(disabled).catch(() => undefined);
     return true;
   };
-  const retireStaleLocal = () => {
+  const armedOffer = () =>
+    installed?.applied && installed.config.enabled && get().status?.watcherEnabled
+      ? installed
+      : undefined;
+  const retireStaleLocal = (reuse: boolean) => {
     if (!installed?.config.enabled) return undefined;
     const local = installed.choices.find(({ source }) => source === 'local');
     if (!local || (local.destination.id === localRoomId() && usable(local))) return undefined;
-    // Fence consent for the old room before awaiting a new verification.
+    // Fence old consent without rearming from stale pins. Only a live reuse pass
+    // can keep SDK choices enabled while the replacement is being verified.
     const remaining =
-      hints?.enabled && installed.hints === hints
+      reuse && armedOffer() && hints?.enabled && installed.hints === hints
         ? installed.choices.filter(({ source }) => source === 'plugin')
         : [];
     return configure(remaining, true, hints?.preferred ?? null);
   };
   const automaticPlan = (reuse: boolean) => {
-    const pins =
-      reuse && installed?.applied && installed.config.enabled && get().status?.watcherEnabled
-        ? installed.choices.filter(usable)
-        : [];
+    const pins = (reuse ? armedOffer()?.choices : undefined)?.filter(usable) ?? [];
     const local = localChoice(pins);
     // A local pin covers only its own room, and must never be reused as an SDK pin.
     const sdk = hints?.enabled
@@ -351,7 +353,7 @@ export function createMeetingOffers(
     const caller = automaticPass.signal;
     update({});
     try {
-      const retiring = retireStaleLocal();
+      const retiring = retireStaleLocal(reason === 'reuse');
       if (retiring) {
         // The SDK-only handoff must be applied before deriving reuse or replacing the offer again.
         await retiring;
@@ -379,7 +381,7 @@ export function createMeetingOffers(
         rooms.slice(0, MAX_DESTINATIONS),
         true,
         local?.destination.personal ? id : (current?.preferred ?? null),
-        reason === 'rearm' && !retiring
+        reason === 'rearm'
       );
     } catch {
       // Failed native configuration leaves the offer unavailable, just like a failed check.
