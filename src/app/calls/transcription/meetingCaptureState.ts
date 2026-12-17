@@ -24,7 +24,7 @@ export type CaptureView = {
     destination: Destination;
     phase: 'checking' | 'starting' | 'live' | 'paused';
   };
-  pending: boolean;
+  pending: boolean; // Explicit start, not background watcher verification.
   prompting?: boolean;
   stopping?: boolean;
   issue?: CaptureProblem;

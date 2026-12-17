@@ -69,16 +69,53 @@ function stallLocalVerification(x: ReturnType<typeof rig>) {
   return () => stalled;
 }
 
+it('starts a manual recording while the opted-in room is still verifying', async () => {
+  const x = rig();
+  const request = x.request.getMockImplementation()!;
+  const stalled = stallLocalVerification(x);
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  await vi.waitFor(() => expect(stalled()).toBeDefined());
+  expect(x.controller.getLocalWatcherStatus().phase).toBe('checking');
+  const menuBusy = x.controller.get().pending;
+
+  await x.controller.start(personal.id);
+  expect(x.host.requestManualPrompt).toHaveBeenCalledOnce();
+  expect(menuBusy).toBe(false);
+  expect(stalled()?.aborted).toBe(true);
+  expect(x.host.setWatcherConfig).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      enabled: false,
+      destinations: [{ id: personal.id, label: personal.label, personal: true }],
+    })
+  );
+  x.consent(personal.id);
+  await vi.waitFor(() =>
+    expect(x.controller.get().recording).toMatchObject({
+      phase: 'live',
+      destination: { id: personal.id },
+    })
+  );
+
+  // The original preference should resume after the explicit recording ends.
+  x.request.mockImplementation(request);
+  x.controller.control('stop');
+  await vi.waitFor(() =>
+    expect(x.controller.getLocalWatcherStatus()).toMatchObject({
+      phase: 'ready',
+      destination: { id: shared.id },
+    })
+  );
+});
+
 it('releases the manual action when a stalled local room is opted out', async () => {
   const x = rig();
   const stalled = stallLocalVerification(x);
   x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
   await vi.waitFor(() => expect(stalled()).toBeDefined());
-  expect(x.controller.get().pending).toBe(true);
+  expect(x.controller.getLocalWatcherStatus().phase).toBe('checking');
 
   x.controller.setLocalWatcher({ enabled: false, roomId: shared.id });
   expect(stalled()?.aborted).toBe(true);
-  await vi.waitFor(() => expect(x.controller.get().pending).toBe(false));
   await x.controller.start(personal.id);
   expect(x.host.requestManualPrompt).toHaveBeenCalledOnce();
   x.consent(personal.id);
@@ -252,12 +289,14 @@ it('keeps observing when an overlapping SDK choice must be verified after local 
   await vi.waitFor(() => expect(finishVerification).toBeTypeOf('function'));
   expect(x.resolveDispatch).toHaveBeenLastCalledWith(shared.id, expect.any(AbortSignal), false);
   finishVerification();
-  await vi.waitFor(() => expect(x.controller.get().pending).toBe(false));
-  expect(x.host.setWatcherConfig.mock.calls).toEqual([[armed], [holding]]);
-  expect(x.posts()).toEqual([]);
-
   x.controller.recheckRoom(shared.id);
   await vi.waitFor(() => expect(x.controller.get().status?.watcherEnabled).toBe(true));
+  expect(x.host.setWatcherConfig.mock.calls).toEqual([
+    [armed],
+    [holding],
+    [expect.objectContaining({ enabled: true })],
+  ]);
+  expect(x.posts()).toEqual([]);
   expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
     enabled: true,
     destinations: armed.destinations,

@@ -533,9 +533,9 @@ it.each(['restore', 'prompt', 'recording', 'delivery'] as const)(
     expect(x.controller.get().finishing).toBe(true);
     const configsAtStop = x.host.setWatcherConfig.mock.calls.length;
     x.report('$row');
-    await vi.waitFor(() =>
-      expect(x.controller.get().finishing || x.controller.get().pending).toBe(false)
-    );
+    await vi.waitFor(() => expect(x.controller.get().finishing).toBe(false));
+    if (optOutAt === 'restore')
+      await vi.waitFor(() => expect(x.controller.get().status?.watcherEnabled).toBe(true));
     expect(x.host.notifySaved).toHaveBeenCalledWith('native-1', {
       roomId: shared.id,
       destinationLabel: shared.label,
