@@ -12,8 +12,13 @@ import { getEditedEvent } from '../../matrix/room';
 import { createSessionId } from '../../matrix/session/sessions';
 import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
 import { resetCacheStoreForTesting } from '../cache/db';
-import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
+import {
+  loadCachedRoomEvent,
+  loadCachedThreadEvent,
+  loadRoomCachedPaginationSnapshot,
+} from '../cache/eventRepository';
 import { createEnginePersistFacade } from '../engine/enginePersistFacade';
+import { prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import {
   getHistoryReplies,
   getShownHistoryReplies,
@@ -237,14 +242,14 @@ describe('takePageThreadEvents', () => {
     expect(takePageThreadEvents(edge)).toEqual([]);
   });
 
-  it('restores the winning answer when Classic caches a question from an older page', async () => {
+  it.each(['thread', 'room'])('restores the winning answer when Classic caches a %s question from an older page', async (scope) => {
     onTestFinished(resetCacheStoreForTesting);
     const agent = '@mindroom_code:example.org';
     const winner = '@bob:example.org';
     const loser = '@charlie:example.org';
     const question = {
       ...raw('$question', 2, {
-        ...inThread,
+        ...(scope === 'thread' ? inThread : {}),
         'io.mindroom.interactive': {
           question_text: 'Which report?',
           options: { '✅': 'Good', '1': 'Good', '❌': 'Bad', '2': 'Bad' },
@@ -272,6 +277,7 @@ describe('takePageThreadEvents', () => {
       content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$question', key: '❌' } },
     };
     const { mx, room, edge, request } = setup([reaction, answer, raw('$newer', 4)]);
+    const pageIds = (timeline: typeof edge) => timeline.getEvents().map((event) => event.getId());
     const viewer = mx.getSafeUserId();
     trustAgentsOfViewer(viewer);
     const sessionId = createSessionId(mx.getHomeserverUrl(), viewer);
@@ -282,6 +288,7 @@ describe('takePageThreadEvents', () => {
         ...takePageThreadEvents(edge),
       ]);
     await paginateRoomHistory(mx, room, edge, true, 50, true);
+    expect(pageIds(edge)).toEqual(['$newer']);
     persist(['$newer']);
     await vi.waitFor(async () =>
       expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$newer')).toBeDefined()
@@ -291,26 +298,49 @@ describe('takePageThreadEvents', () => {
 
     const selected = (currentRoom: Room, timeline: typeof edge) => {
       const replies = getShownHistoryReplies(currentRoom, [timeline], FILTERS);
-      expect(replies.map((reply) => reply.getId())).toEqual(['$question']);
-      const [reply] = replies;
-      const question = reply && readLiveQuestion({ event: reply, content: reply.getContent() });
-      return question && readRoomQuestionAnswer(currentRoom, question, viewer);
+      expect(replies.map((reply) => reply.getId())).toEqual(scope === 'thread' ? ['$question'] : []);
+      expect(pageIds(timeline)).not.toContain('$winner');
+      const event = (scope === 'thread' ? replies : timeline.getEvents())
+        .find((candidate) => candidate.getId() === '$question');
+      const shown = event && readLiveQuestion({ event, content: event.getContent() });
+      return shown && readRoomQuestionAnswer(currentRoom, shown, viewer);
     };
     const expected = { key: '✅', senderId: winner };
     expect(selected(room, edge)).toEqual(expected);
-    persist(['$root']);
+    persist(['$root', '$question']);
     await vi.waitFor(async () =>
-      expect(await loadCachedThreadEvent(sessionId, ROOM_ID, '$root', '$reaction')).toBeDefined()
+      expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$root')).toBeDefined()
     );
 
     const { mx: coldMx, room: coldRoom, edge: coldEdge } = setup([]);
-    await keepCachedHistoryReplies({
-      mx: coldMx,
-      room: coldRoom,
-      timeline: coldEdge,
-      sessionId,
-      from: { eventId: '$root', ts: 1 },
-    });
+    if (scope === 'thread') {
+      await vi.waitFor(async () =>
+        expect(await loadCachedThreadEvent(sessionId, ROOM_ID, '$root', '$reaction')).toBeDefined()
+      );
+      await keepCachedHistoryReplies({
+        mx: coldMx,
+        room: coldRoom,
+        timeline: coldEdge,
+        sessionId,
+        from: { eventId: '$root', ts: 1 },
+      });
+    } else {
+      const { events, beforeToken } = await loadRoomCachedPaginationSnapshot({
+        sessionId,
+        roomId: ROOM_ID,
+        limit: 50,
+        mapEvent: coldMx.getEventMapper(),
+      });
+      await prependCachedRoomTimeline({
+        mx: coldMx,
+        room: coldRoom,
+        events,
+        firstTimeline: coldEdge,
+        beforeToken,
+        showThreadRepliesInRoom: true,
+      });
+      expect(pageIds(coldEdge)).toEqual(['$root', '$question', '$newer']);
+    }
     expect(selected(coldRoom, coldEdge)).toEqual(expected);
   });
 });

@@ -8,8 +8,10 @@ import {
   Room,
   type IEvent,
 } from 'matrix-js-sdk';
+import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { insertCachedRoomTimeline } from '../event-store/sdk/roomTimelineSdk';
 import { aggregateSyncedQuestionAnswers } from '../matrix/client/clientSyncPolicy';
 import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -20,7 +22,16 @@ import { buildActivityRows } from './activityRows';
 
 afterEach(cleanup);
 
-it.each(['unchanged', 'answered', 'edited and answered', 'reordered', 'deleted'])(
+it.each([
+  'unchanged',
+  'answered',
+  'edited and answered',
+  'reordered',
+  'deleted',
+  'cold with winner',
+  'cold with edit',
+  'cold unchanged',
+])(
   'labels only the actual answer when the mounted question is %s',
   async (change) => {
     const viewer = '@alice:example.org';
@@ -28,7 +39,10 @@ it.each(['unchanged', 'answered', 'edited and answered', 'reordered', 'deleted']
     const roomId = '!questions:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    const request = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    mx.canSupport.set(Feature.RelationsRecursion, ServerSupport.Stable);
+    const cold = change.startsWith('cold');
+    const sends = change === 'unchanged' || change === 'cold unchanged';
     const previousThreadSupport = Thread.hasServerSideSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
     onTestFinished(() => {
@@ -54,8 +68,6 @@ it.each(['unchanged', 'answered', 'edited and answered', 'reordered', 'deleted']
       sender: viewer,
       content: { msgtype: 'm.text', body: 'Prepare report' },
     });
-    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
-    room.createThread('$root', root, [], false);
     const sync = async (incoming: MatrixEvent) => {
       await room.addLiveEvents([incoming], { addToState: false });
       mx.emit(ClientEvent.Event, incoming);
@@ -65,15 +77,53 @@ it.each(['unchanged', 'answered', 'edited and answered', 'reordered', 'deleted']
       body: 'Which report?',
       'io.mindroom.interactive': { question_text: 'Which report?', options },
     });
-    await sync(
-      event('$q', -2000, {
+    const options = { '✅': 'Good', '1': 'Good', '❌': 'Bad', '2': 'Bad' };
+    const question = event('$q', -2000, {
+      content: {
+        ...prompt(options),
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      },
+    });
+    const replacement = (choices: Record<string, string>) =>
+      event('$edit', -1500, {
         content: {
-          ...prompt({ '✅': 'Good', '1': 'Good', '❌': 'Bad', '2': 'Bad' }),
-          'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+          ...prompt(choices),
+          'm.new_content': prompt(choices),
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$q' },
         },
-      })
-    );
-    expect(room.findEventById('$q')).toBeDefined();
+      });
+    const receipt = (rev = '$q') =>
+      event('$accepted', -1000, {
+        type: 'io.mindroom.interactive_answer',
+        content: {
+          version: 1,
+          revision_event_id: rev,
+          selection_key: rev === '$edit' ? '3' : '1',
+          answerer_user_id: '@bob:example.org',
+          'io.mindroom.suppress_push': true,
+          'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+        },
+      });
+    const fetch = vi.spyOn(mx, 'fetchRelations');
+    if (cold) {
+      root.setUnsigned({
+        'm.relations': {
+          'm.thread': { count: 1, latest_event: question.event, current_user_participated: true },
+        },
+      });
+      await insertCachedRoomTimeline({ mx, room, events: [root] });
+      expect(room.getThread('$root')?.initialEventsFetched).toBe(false);
+      expect(room.findEventById('$q')).toBeUndefined();
+      vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+      const history = change === 'cold with winner' ? receipt() :
+        change === 'cold with edit' ? replacement(options) : undefined;
+      request.mockResolvedValue({ chunk: [history?.event, question.event].filter(Boolean) });
+    } else {
+      room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+      room.createThread('$root', root, [], false);
+      await sync(question);
+      expect(room.findEventById('$q')).toBeDefined();
+    }
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: '$root',
@@ -95,34 +145,14 @@ it.each(['unchanged', 'answered', 'edited and answered', 'reordered', 'deleted']
     const edit = change === 'edited and answered' || change === 'reordered';
     const won = change === 'answered' || change === 'edited and answered';
     if (edit) {
-      const options: Record<string, string> =
+      await sync(replacement(
         change === 'reordered'
           ? { '✅': 'Good', '2': 'Good', '❌': 'Bad', '1': 'Bad' }
-          : { '✅': 'Good', '1': 'Good', '❌': 'Bad', '2': 'Bad', '➖': 'Mixed', '3': 'Mixed' };
-      await sync(
-        event('$edit', -1500, {
-          content: {
-            ...prompt(options),
-            'm.new_content': prompt(options),
-            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$q' },
-          },
-        })
-      );
+          : { ...options, '➖': 'Mixed', '3': 'Mixed' }
+      ));
     }
     if (won) {
-      await sync(
-        event('$accepted', -1000, {
-          type: 'io.mindroom.interactive_answer',
-          content: {
-            version: 1,
-            revision_event_id: edit ? '$edit' : '$q',
-            selection_key: edit ? '3' : '1',
-            answerer_user_id: '@bob:example.org',
-            'io.mindroom.suppress_push': true,
-            'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
-          },
-        })
-      );
+      await sync(receipt(edit ? '$edit' : '$q'));
       expect(readThreadSignals(room, '$root', viewer, now).pendingQuestion).toBeUndefined();
     }
     if (change === 'deleted') {
@@ -131,9 +161,15 @@ it.each(['unchanged', 'answered', 'edited and answered', 'reordered', 'deleted']
       );
       expect(room.findEventById('$q')?.isRedacted()).toBe(true);
     }
+    if (cold) expect(fetch).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Bad' })));
-    expect(send).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
-    if (change === 'unchanged')
+    expect(send).toHaveBeenCalledTimes(sends ? 1 : 0);
+    if (cold) {
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        roomId, '$root', null, null, expect.objectContaining({ recurse: true })
+      );
+    }
+    if (sends)
       expect(send).toHaveBeenCalledWith(
         roomId,
         '$root',
@@ -141,9 +177,9 @@ it.each(['unchanged', 'answered', 'edited and answered', 'reordered', 'deleted']
         { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$q', key: '❌' } },
         expect.any(String)
       );
-    if (won || change === 'unchanged') {
+    if (won || change === 'cold with winner' || sends) {
       expect(screen.queryByRole('button', { name: 'Bad' })).toBeNull();
-      expect(screen.getByText(won ? 'Answered' : 'Answered: Bad')).toBeTruthy();
+      expect(screen.getByText(sends ? 'Answered: Bad' : 'Answered')).toBeTruthy();
     } else {
       expect(screen.queryByText(/^Answered/)).toBeNull();
       expect(screen.getByRole('alert')).toBeTruthy();
