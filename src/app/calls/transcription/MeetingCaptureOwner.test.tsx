@@ -371,6 +371,72 @@ const publish = (mx: MatrixClient, apiOrigin: string) => {
   });
 };
 
+it.each(['absent', 'empty'])(
+  'verifies a Matrix-only room without waiting for /versions (configured trust: %s)',
+  async (trust) => {
+    const t = rig(trust === 'empty' ? { mindroom: { computers: { trustedApiUrls: [] } } } : {});
+    publish(t.mx, publishedOrigin);
+    const versions = vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}));
+    let loaded!: () => void;
+    const loadMembers = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          loaded = resolve;
+        })
+    );
+    Object.assign(t.mx.getRoom(roomId)!, {
+      membersLoaded: () => false,
+      loadMembersIfNeeded: loadMembers,
+    });
+    const start = await screen.findByRole('button', { name: 'Start' });
+    vi.useFakeTimers();
+    fireEvent.click(start);
+    expect(loadMembers).toHaveBeenCalledOnce();
+    expect(t.hellos).toHaveLength(0);
+    expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
+    await act(async () => loaded());
+    expect(t.host.requestManualPrompt).toHaveBeenCalledOnce();
+    expect(versions).not.toHaveBeenCalled();
+    expect(t.requests.map(({ method, path }) => [method, path])).toEqual([
+      ['GET', `${API}/destination`],
+    ]);
+  }
+);
+
+it('waits for a valid slow Matrix hello and destination read before prompting', async () => {
+  const t = rig();
+  const start = await screen.findByRole('button', { name: 'Start' });
+  vi.useFakeTimers();
+  // Native AbortSignal timeouts do not use Vitest's fake clock.
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const deadline = new AbortController();
+    setTimeout(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')), ms);
+    return deadline.signal;
+  });
+  const hello = t.onHello.getMockImplementation()!;
+  const http = t.onHttp.getMockImplementation()!;
+  t.onHello.mockImplementation((...args) => {
+    setTimeout(() => hello(...args), 13_000);
+  });
+  t.onHttp.mockImplementation((...args) => {
+    setTimeout(() => http(...args), 18_000);
+  });
+  try {
+    fireEvent.click(start);
+    await act(() => vi.advanceTimersByTimeAsync(12_000));
+    expect(t.hellos.length).toBeGreaterThan(0);
+    expect(t.host.setWatcherConfig).not.toHaveBeenCalled();
+    expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(19_100));
+    expect(t.host.requestManualPrompt).toHaveBeenCalledOnce();
+    expect(t.requests.map(({ method, path }) => [method, path])).toEqual([
+      ['GET', `${API}/destination`],
+    ]);
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
 const directRequests = (
   mx: MatrixClient,
   binding: { current: 'bound' | 'unbound' | 'unavailable' },

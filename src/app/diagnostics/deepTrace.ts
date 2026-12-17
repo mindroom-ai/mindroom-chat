@@ -309,6 +309,7 @@ const nowMonotonic = (): number =>
 const roundMetric = (value: number): number => Math.round(value * 10) / 10;
 
 const STATIC_EVENT_NAMES = new Set([
+  'calls.meeting.manual_verification_failed',
   ...Object.values(THREAD_TRACE_PHASES).map(([name]) => name),
   'dictation.start.browser.mic_settled',
   'dictation.start.browser.mic_start',

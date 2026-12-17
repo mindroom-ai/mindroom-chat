@@ -14,7 +14,11 @@ import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { createSessionId, getActiveSession } from '../../matrix/session/sessions';
 import type { ExternalCallHttp } from './externalCall';
 
-export type MeetingDispatch = { http: ExternalCallHttp; authorize: () => boolean };
+export type MeetingDispatch = {
+  http: ExternalCallHttp;
+  authorize: () => boolean;
+  hasMatrix: boolean;
+};
 type Deployment = { origin: string; authorize: () => boolean };
 
 export const meetingRoomEligible = (room: Room | null): room is Room =>
@@ -117,6 +121,7 @@ export async function resolveMeetingDispatch(
   };
   return {
     authorize,
+    hasMatrix: transport.hasMatrix,
     http: {
       request: <T>(path: string, init?: RequestInit) =>
         guarded(async () => {

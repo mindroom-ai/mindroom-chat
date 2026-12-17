@@ -156,20 +156,17 @@ export const resolveRoomMindroomTransport = async (
   room: Room,
   signal: AbortSignal
 ) => {
+  const configuredTrust = () => trustedServerOrigins(getClientConfig()?.mindroom?.computers);
   const [bound] = await untilAborted(
     Promise.all([
-      readOpenIdBinding(mx),
+      configuredTrust()?.size ? readOpenIdBinding(mx) : false,
       room.membersLoaded() ? undefined : room.loadMembersIfNeeded().catch(() => undefined),
     ]),
     signal
   );
-  const computers = getClientConfig()?.mindroom?.computers;
   const published = roomAgentServers(room);
-  const server = publishedServer(
-    published,
-    bound ? 'bound' : 'unbound',
-    trustedServerOrigins(computers) ?? new Set<string>()
-  );
+  const trusted = configuredTrust();
+  const server = bound && trusted?.size ? trustedPublishedServer(published, trusted) : undefined;
   const { roomId } = room;
   if (room.getMyMembership() !== 'join' || mx.getRoom(roomId) !== room) return undefined;
   const transport = roomTransport(mx, roomId, room.getJoinedMembers(), published, server?.apiUrl);
@@ -182,7 +179,7 @@ export const resolveRoomMindroomTransport = async (
         return pin.roomId === roomId && room.getMember(pin.agentUserId)?.membership === 'join';
       if (targetKey !== transport.directOrigin || !server) return false;
       // The origin must still be published by the same joined agent and allowed by current config.
-      const trusted = trustedServerOrigins(getClientConfig()?.mindroom?.computers);
+      const trusted = configuredTrust();
       return (
         room.getMember(server.agentUserId)?.membership === 'join' &&
         trusted?.has(targetKey) === true &&
