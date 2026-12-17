@@ -1253,6 +1253,25 @@ describe('the live transcript in the window', () => {
     expect(document.querySelector('[data-call-stage]')).not.toBeNull();
   });
 
+  it('shows unavailable without a transcript switch or pane before the room call first joins transcription', () => {
+    roomCall([me, person('@ana:panel.test')]);
+    store.set(callTranscriptionAtom, { roomId: room.roomId, status: 'unavailable' });
+    store.set(getCallWindowSettingsAtom(USER), { mode: 'floating', transcript: true });
+    renderPanel({ frame: frame() });
+    expect(button('Transcript')).toBeNull();
+    expect(button('Live transcript')).toBeNull();
+    expect(transcript()).toBeNull();
+    expect(screen.getByText('Transcripts are unavailable')).toBeTruthy();
+    expect(document.querySelector('[data-call-stage]')).not.toBeNull();
+
+    act(() => transcribed());
+    expect(button('Live transcript')).not.toBeNull();
+    expect(transcript()).not.toBeNull();
+    act(() => store.set(callTranscriptionAtom, { roomId: room.roomId, status: 'unavailable' }));
+    expect(button('Transcript')).not.toBeNull();
+    expect(transcript()).not.toBeNull();
+  });
+
   it("leaves the focus the rail's call button hands the window to its handle, not the transcript", () => {
     roomCall([me, person('@ana:panel.test')]);
     transcribed();
@@ -1310,7 +1329,8 @@ describe('the live transcript in the window', () => {
     expect(button('Pause transcription')).toBeNull();
 
     press('Live transcript');
-    expect(store.get(transcriptPanelAtom)).toEqual({ roomId: room.roomId, replacedCall: true });
+    expect(store.get(transcriptPanelAtom)?.roomId).toBe(room.roomId);
+    expect(store.get(transcriptPanelAtom)?.replacedCall).toBe(store.get(activeCallAtom)?.call);
     expect(store.get(callPanelRoomAtom)).toBeUndefined();
   });
 

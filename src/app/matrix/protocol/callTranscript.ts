@@ -1,7 +1,12 @@
 import { isRecord } from '../../lib/isRecord';
 import { isUserId } from '../matrix';
 import { isTrustedMindroomAgent, type RoomTrustContext } from './agentTrustStore';
-import { MAX_CALL_SECONDS, readCallNotes } from './callRow';
+import {
+  MAX_CALL_SECONDS,
+  readCallNotes,
+  readExternalCall,
+  type ExternalCallMetadata,
+} from './callRow';
 
 /**
  * The structured transcript MindRoom adds to the message it posts after a voice call, beside the
@@ -29,11 +34,13 @@ export const CALL_TRANSCRIPT_TURN_PREVIEW_LENGTH = 1000;
 export type CallTranscriptTurn = {
   sender: string;
   text: string;
+  /** Remote app audio. `sender` still identifies the authenticated recorder, not the speaker. */
+  speaker?: 'others';
   /** Whole seconds from the call's start to the turn's; missing in older transcripts. */
   offsetSeconds?: number;
 };
 
-export type CallTranscript = {
+export type CallTranscript = ExternalCallMetadata & {
   /** Whole seconds from the start of the call to its end. */
   durationSeconds: number;
   turns: CallTranscriptTurn[];
@@ -48,8 +55,13 @@ export type CallTranscript = {
   moreTurns?: number;
 };
 
-/** The body MindRoom writes for a call between people when no model writes notes. */
-const SUMMARY_ONLY_BODY = /^Call · \d+ min$/;
+/** Without notes, only the heading is shown. External calls append turns to the plain body. */
+const isSummaryOnly = (body: unknown, external: boolean): boolean => {
+  if (typeof body !== 'string') return false;
+  if (!external) return /^Call · \d+ min$/.test(body.trim());
+  const [heading] = body.split('\n\nTranscript (Others are unidentified, not the recorder):\n', 1);
+  return /^(?:External call|Call in .+) · \d+ min$/.test(heading?.trim() ?? '');
+};
 
 /** The memberships a speaker of a voice call with an agent may have: joined. */
 const JOINED: ReadonlySet<string> = new Set(['join']);
@@ -63,14 +75,17 @@ const WAS_IN_ROOM: ReadonlySet<string> = new Set(['join', 'leave', 'ban']);
  * A run of turns by one speaker; `index` is its first turn's place in the transcript and
  * `offsetSeconds` that turn's time, when it has one.
  */
-export type CallTranscriptGroup = {
-  sender: string;
+export type CallTranscriptGroup = Pick<
+  CallTranscriptTurn,
+  'sender' | 'speaker' | 'offsetSeconds'
+> & {
   texts: string[];
   index: number;
-  offsetSeconds?: number;
 };
 
-const isTurn = (value: unknown): value is Record<string, unknown> & CallTranscriptTurn => {
+const isTurn = (
+  value: unknown
+): value is Record<string, unknown> & Pick<CallTranscriptTurn, 'sender' | 'text'> => {
   if (!isRecord(value)) return false;
   const { sender, text } = value;
   return (
@@ -118,19 +133,21 @@ export const readCallTranscript = (
   const shown = past === -1 ? turns : turns.slice(0, past);
   const callId = readCallNotes(content);
   if (shown.length === 0 || (shown.length < turns.length && callId === undefined)) return undefined;
-  const { body } = content;
+  const external = readExternalCall(value);
   return {
     durationSeconds: Math.round(duration),
-    turns: shown.map(({ sender, text, offset_seconds: offset }) => ({
+    ...external,
+    turns: shown.map(({ sender, text, speaker, offset_seconds: offset }) => ({
       sender,
       text,
+      ...(speaker === 'others' ? { speaker } : {}),
       offsetSeconds: readOffset(offset, duration),
     })),
     ...(callId === undefined
       ? {}
       : {
           callId,
-          summaryOnly: typeof body === 'string' && SUMMARY_ONLY_BODY.test(body.trim()),
+          summaryOnly: isSummaryOnly(content.body, external.source === 'external'),
           ...(shown.length < turns.length ? { moreTurns: turns.length - shown.length } : {}),
         }),
   };
@@ -171,10 +188,11 @@ export const callTranscriptSpeakersTrusted = (
 export const groupCallTranscriptTurns = (
   turns: readonly CallTranscriptTurn[]
 ): CallTranscriptGroup[] =>
-  turns.reduce<CallTranscriptGroup[]>((groups, { sender, text, offsetSeconds }, index) => {
+  turns.reduce<CallTranscriptGroup[]>((groups, { sender, speaker, text, offsetSeconds }, index) => {
     const last = groups[groups.length - 1];
-    if (last?.sender === sender) last.texts.push(text);
-    else groups.push({ sender, texts: [text], index, offsetSeconds });
+    if (last?.sender === sender && last.speaker === speaker) last.texts.push(text);
+    else
+      groups.push({ sender, ...(speaker ? { speaker } : {}), texts: [text], index, offsetSeconds });
     return groups;
   }, []);
 

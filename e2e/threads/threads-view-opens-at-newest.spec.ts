@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import {
   expect,
   test,
@@ -112,6 +113,15 @@ const seed = async (label: string): Promise<Seeded> => {
   const senders = [reader, colleague, agent] as const;
   const eventIds: string[] = [];
   for (let index = 1; index <= MESSAGE_COUNT; index += 1) {
+    if (index === MESSAGE_COUNT) {
+      // Last Reply keeps natural order on timestamp ties. Leave a full millisecond after
+      // the penultimate send completes so the last root gets a newer timestamp.
+      const nextTick = performance.now() + 1;
+      while (performance.now() < nextTick) {
+        // eslint-disable-next-line no-await-in-loop -- yield until a full tick has elapsed
+        await setImmediate();
+      }
+    }
     const sender = senders[index % senders.length] ?? reader;
     // eslint-disable-next-line no-await-in-loop
     const eventId = await sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {

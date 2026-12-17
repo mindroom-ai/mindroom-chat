@@ -28,6 +28,8 @@ import * as footnoteCss from '../../rich-text/Footnote.css';
 import * as taskListCss from '../../rich-text/TaskList.css';
 import * as disclosureCss from './RevealDetails.css';
 import { renderCustomHtmlElement } from './customHtmlRenderers';
+import { getPasteMarkerFromNode } from '../pasteAttachments';
+import { PasteMarkerBadge } from './PasteMarkerBadge';
 import { InlineImage } from './InlineImage';
 import { renderRoomMentions } from './roomMentions';
 import { MermaidBlock } from './MermaidBlock';
@@ -35,7 +37,7 @@ import { renderTextWithMatrixMath } from '../../rich-text/matrixMath';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { getCodeBlockLanguage } from '../../rich-text/code/codeBlockLanguage';
 import { FootnoteItem, FootnoteLink } from '../../rich-text/Footnote';
-import { isFootnoteHref, isFootnoteId } from '../../rich-text/sanitize';
+import { customHtmlSanitizerPolicy, isFootnoteHref, isFootnoteId } from '../../rich-text/sanitize';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { CheckedMessageLink } from '../../rich-text/CheckedMessageLink';
 import { MessageLinkHostContext } from '../../rich-text/messageLinkCards';
@@ -159,9 +161,11 @@ export const renderTextWithLatex = (
     highlightRegex?: RegExp;
     keyPrefix?: string;
     roomMention?: boolean;
+    noninteractive?: boolean;
   }
 ): ReactNode => {
   const shown = revealDirectionControls(text);
+  if (params.noninteractive) return renderStyledText(shown, params.highlightRegex);
   const { roomMention } = params;
   const render = () =>
     renderTextWithMatrixMath(shown, {
@@ -680,6 +684,8 @@ type ReactCustomHtmlParserParams = {
   matrixMentions?: boolean;
   /** Do not open a confirmation dialog for an authored link. */
   passive?: boolean;
+  /** A glance surface cannot mount focusable elements, disclosures or lazy rich embeds. */
+  noninteractive?: boolean;
 };
 
 /** Parser options that render message HTML in a room (`roomId`, for member names). */
@@ -746,6 +752,7 @@ export const getReactCustomHtmlParser = (
               linkify: !hasAncestor(domNode, ['a']),
               linkifyOpts: params.linkifyOpts,
               highlightRegex: params.highlightRegex,
+              noninteractive: params.noninteractive,
             })}
           </>
         );
@@ -754,8 +761,22 @@ export const getReactCustomHtmlParser = (
 
       const { name, attribs } = domNode;
       const children = domNode.children;
+      if (params.noninteractive) {
+        // Keep hidden content out of the tree, including out of a slider's value description.
+        if (customHtmlSanitizerPolicy.allowedTags.includes(name)) return <></>;
+        if (name === 'details') {
+          const shown =
+            'open' in attribs
+              ? children
+              : children.filter((child) => isTag(child) && child.name === 'summary').slice(0, 1);
+          return <div>{domToReact(shown as DOMNode[], parserOptions)}</div>;
+        }
+        if (name === 'summary')
+          return <strong>{domToReact(children as DOMNode[], parserOptions)}</strong>;
+      }
 
       if (name === 'span' && 'data-mx-spoiler' in attribs) {
+        if (params.noninteractive) return <span>{attribs['data-mx-spoiler'] || '•••'}</span>;
         const inner = withoutAttribute(attribs, 'data-mx-spoiler');
         return (
           <Spoiler reason={attribs['data-mx-spoiler'] || undefined}>
@@ -765,7 +786,12 @@ export const getReactCustomHtmlParser = (
         );
       }
 
-      const customElement = renderCustomElement(name, attribs, children, parserOptions, domNode);
+      const pasteMarker = params.noninteractive && getPasteMarkerFromNode(domNode);
+      if (pasteMarker) return <PasteMarkerBadge marker={pasteMarker} />;
+
+      const customElement =
+        !params.noninteractive &&
+        renderCustomElement(name, attribs, children, parserOptions, domNode);
       if (customElement) return customElement;
 
       const props = attributesToProps(attribs);
@@ -783,6 +809,13 @@ export const getReactCustomHtmlParser = (
       }
 
       switch (name) {
+        // Interactive tables were handled by the custom renderer above.
+        case 'table':
+          return (
+            <table {...props} className={classNames(css.Table, props.className)}>
+              {domToReact(children as DOMNode[], parserOptions)}
+            </table>
+          );
         case 'br':
           return isInterParagraphBreak(domNode, interParagraphBreaks) ? (
             <br {...props} data-inter-paragraph-break="" />
@@ -838,7 +871,7 @@ export const getReactCustomHtmlParser = (
           );
         }
         case 'ul': {
-          const taskList = isTaskList(children);
+          const taskList = !params.noninteractive && isTaskList(children);
           return (
             <ul
               {...props}
@@ -858,6 +891,8 @@ export const getReactCustomHtmlParser = (
         case 'li': {
           const footnoteId = isFootnoteId(attribs.id) ? attribs.id : undefined;
           if (footnoteId || hasClass(attribs.class, 'footnote-item')) {
+            if (params.noninteractive)
+              return <li>{domToReact(children as DOMNode[], parserOptions)}</li>;
             const { id: _rawId, ...restProps } = props;
             return (
               <FootnoteItem
@@ -869,6 +904,7 @@ export const getReactCustomHtmlParser = (
               </FootnoteItem>
             );
           }
+          if (params.noninteractive) return undefined;
           if (domNode.parent && isTag(domNode.parent) && domNode.parent.name === 'ul') {
             const task = extractTaskListItem(children);
             if (task) {
@@ -910,12 +946,26 @@ export const getReactCustomHtmlParser = (
           }
           return undefined;
         case 'pre':
+          if (params.noninteractive) {
+            return (
+              <pre className={classNames(css.CodeBlock, css.MarginSpaced)}>
+                {domToReact(children as DOMNode[], revealingText(parserOptions))}
+              </pre>
+            );
+          }
           return (
             <CodeBlock opts={parserOptions} highlightRegex={params.highlightRegex}>
               {children}
             </CodeBlock>
           );
         case 'code':
+          if (params.noninteractive) {
+            return (
+              <code className={hasAncestor(domNode, ['pre']) ? css.CodeBlockInternal : css.Code}>
+                {domToReact(children as DOMNode[], revealingText(parserOptions))}
+              </code>
+            );
+          }
           return (
             <code {...props} className={classNames(css.Code, props.className)}>
               {renderStyledText(
@@ -931,6 +981,14 @@ export const getReactCustomHtmlParser = (
             return <span>{domToReact(children as DOMNode[], parserOptions)}</span>;
           }
           stripLinkTextBidi(children);
+          if (params.noninteractive) {
+            return linkTextMisleads(textContent(children, true), href) &&
+              !containsSpoiler(children) ? (
+              <bdi dir="ltr">{displayAddress(href)}</bdi>
+            ) : (
+              <span>{domToReact(children as DOMNode[], parserOptions)}</span>
+            );
+          }
           if (isFootnoteHref(href)) {
             const isBackref = hasClass(attribs.class, 'footnote-backref');
             const { id: _rawId, target: _target, rel: _rel, ...restProps } = props;
@@ -1045,3 +1103,16 @@ export const getReactCustomHtmlParser = (
   };
   return baseOptions;
 };
+
+export const getPassiveMessageHtmlParser = (
+  mx: MatrixClient,
+  roomId: string | undefined,
+  noninteractive = false
+) =>
+  getReactCustomHtmlParser(mx, roomId, {
+    linkifyOpts: LINKIFY_OPTS,
+    matrixMentions: false,
+    mxcImages: false,
+    passive: true,
+    noninteractive,
+  });

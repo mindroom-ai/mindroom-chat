@@ -64,7 +64,8 @@ const FOLD_BUTTON = '[data-message-fold] > * > [data-message-disclosure] > butto
  * Code block and file actions, and expanded activity headers. They can sit under a toolbar that
  * moves down into a row.
  */
-const CONTENT_ACTIONS = `[data-code-block-actions], [data-file-actions], [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
+const FILE_ACTIONS = '[data-file-actions]';
+const CONTENT_ACTIONS = `[data-code-block-actions], ${FILE_ACTIONS}, [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
 /**
  * The tight wrapper around a message's sender name and timestamp at the start of its header row.
  * When wide enough to reach under the toolbar (narrow viewports or long names), the toolbar keeps
@@ -303,6 +304,7 @@ export const useToolbarClearance = (
         : Infinity;
       // Stop at the body, not the row edge: the row's padding joins the pill to the hover area.
       const resting = Math.min(usual, bodyTop - bar.height);
+      let fileObstructed = false;
       const placementAt = (inlineStart: boolean, detached: boolean) => {
         // Both edges use the same inset. Mirror the measured footprint for the other edge,
         // regardless of the writing direction or which edge is currently rendered.
@@ -345,7 +347,13 @@ export const useToolbarClearance = (
             contentActions,
             currentEdge ? previous?.offset : undefined
           ) ?? resting;
-        if (!readingBody) return top;
+        if (!readingBody) {
+          // Keep the keyboard position, but don’t let a pointer pill cover file actions.
+          fileObstructed = Array.from(row.querySelectorAll(FILE_ACTIONS))
+            .flatMap(controlSpan)
+            .some((span) => top < span.bottom && top + bar.height > span.top);
+          return top;
+        }
 
         const visibleBottom = Math.min(
           window.innerHeight,
@@ -416,7 +424,7 @@ export const useToolbarClearance = (
       const position = fit(false) ?? (focused ? fit(true) : undefined);
       const top = position?.top;
       const offset = top === usual ? undefined : top;
-      const placement = position ? position.placement : 'obstructed';
+      const placement = position && !fileObstructed ? position.placement : 'obstructed';
       if (offset !== previous?.offset || placement !== previous?.placement) {
         setClearance({ offset, placement });
       }

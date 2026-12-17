@@ -29,7 +29,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
  * `joining` until MindRoom first answers (and silently while it does not); `transcribing`;
- * `unavailable` while it cannot be reached or fails after it once answered; `off` for good once
+ * `unavailable` on a conflict or failure after admission; `off` for good once
  * it says this room is not transcribed.
  */
 export type TranscriberStatus = 'joining' | 'transcribing' | 'unavailable' | 'off';
@@ -72,8 +72,8 @@ export class CallTranscriber {
   private callId?: string;
 
   /**
-   * A call route answered in this call. Until one has, a failure stays silent: a server from
-   * before this feature refuses these routes for good (its cross-origin rules), and is not down.
+   * A check-in succeeded. Until then, failures other than an explicit conflict stay silent:
+   * a server from before this feature refuses these routes (its cross-origin rules), and is not down.
    */
   private answered = false;
 
@@ -295,7 +295,14 @@ export class CallTranscriber {
       if (isNotTranscribed(error)) this.turnOff();
       else if (error instanceof TranscriptionApiError && error.code === 'too-many-requests') {
         if (!this.ending) this.retryJoin(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
-      } else if (this.answered) this.setStatus('unavailable');
+      } else if (
+        this.answered ||
+        (error instanceof TranscriptionApiError &&
+          error.status === 409 &&
+          error.code === 'call-in-progress')
+      ) {
+        this.setStatus('unavailable');
+      }
     }
     this.updateCapture();
   }

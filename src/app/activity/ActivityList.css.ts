@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
+import { approvalArgumentsArea } from '../approvals/ApprovalArgumentFields.css';
 import { ACTION_TOUCH_ROW_GAP } from '../approvals/approvalTouchSpacing';
 import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
 import { globalTouchTarget, touchTarget } from '../ui/styles/touchTarget';
@@ -173,6 +174,9 @@ export const Body = style({ ...stack, flexGrow: 1, minInlineSize: 0, rowGap: bod
 // The arguments toggle reaches above and below its box. Count the space already provided by
 // Body and Actions before reserving room between it, the opener and the answer buttons.
 globalStyle(`${Body} > [data-approval-arguments]`, {
+  // Activity supplies the width; timeline bubbles still size to their argument content.
+  containerName: approvalArgumentsArea,
+  containerType: 'inline-size',
   '@media': {
     '(pointer: coarse)': {
       paddingBlockStart: `max(0px, ${ACTION_TOUCH_ROW_GAP} / 2 - ${bodyRowGap})`,

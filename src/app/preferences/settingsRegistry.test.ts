@@ -120,7 +120,7 @@ describe('settings registry', () => {
     const webSettings = getShownSettings(WEB).map((setting) => setting.id);
     const appSettings = getShownSettings(app).map((setting) => setting.id);
     expect(webSettings).toContain('connectedAccounts');
-    expect(appSettings).not.toContain('connectedAccounts');
+    expect(appSettings).toContain('connectedAccounts');
     expect(webSettings).not.toContain('pushNotifications');
     expect(appSettings).toContain('pushNotifications');
     expect(webSettings).not.toContain('iosMicrophonePriority');

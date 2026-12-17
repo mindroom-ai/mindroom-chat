@@ -8,6 +8,8 @@ import { rememberDirectoryViaServers } from '../matrix/directoryViaServers';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { getActiveSession, updateSessionLastPath } from '../matrix/session/sessions';
 import { resolveSessionRestorePath } from '../routes/sessionRouteRestore';
+import { isConnectionsHandoff, isConnectionsPath } from '../routes/pathUtils';
+import { isBundledApp } from '../lib/nativeShell';
 import {
   canonicalizeSessionPathname,
   pathnameContainsAliasRoute,
@@ -50,7 +52,8 @@ type ClientLayoutProps = ClientFrameProps & {
 let routeOpener: { key: string; sessionId: string } | undefined;
 
 /** Pages the MindRoom runtime serves at this origin; the tab only passes through them. */
-const isRuntimeHandOffPath = (pathname: string): boolean =>
+const isRuntimePassThroughPath = (pathname: string): boolean =>
+  !isConnectionsPath(pathname) &&
   RUNTIME_NAVIGATION_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 
 /** Shows and remembers the active account's route, replacing room aliases with room IDs. */
@@ -68,10 +71,10 @@ export function ClientLayout({
   const router = useContext(UNSAFE_DataRouterContext)?.router;
   const sessionId = activeSession?.sessionId;
 
-  const handOff = isRuntimeHandOffPath(pathname);
+  const runtimePassThrough = isRuntimePassThroughPath(pathname);
   const restoringSession =
     !!sessionId &&
-    !handOff &&
+    !runtimePassThrough &&
     !!routeOpener &&
     routeOpener.key === key &&
     routeOpener.sessionId !== sessionId;
@@ -86,7 +89,7 @@ export function ClientLayout({
     pathnameContainsAliasRoute(canonicalizeSessionPathname(mx, pathname));
 
   useEffect(() => {
-    if (!sessionId || handOff) return;
+    if (!sessionId || runtimePassThrough) return;
     if (restoringSession) {
       void navigate(resolveSessionRestorePath(getActiveSession()?.lastKnownPath), {
         replace: true,
@@ -94,9 +97,12 @@ export function ClientLayout({
       return;
     }
     routeOpener = { key, sessionId };
+    // The Connections chooser belongs to this visit, but Back from the portal restores Chat.
+    if (isConnectionsPath(pathname) && isConnectionsHandoff(pathname, search, isBundledApp()))
+      return;
     const storedPathname = canonicalizeSessionPathname(mx, pathname);
     updateSessionLastPath(sessionId, `${storedPathname}${search}${hash}`);
-  }, [mx, sessionId, handOff, restoringSession, pathname, search, hash, key, navigate]);
+  }, [mx, sessionId, runtimePassThrough, restoringSession, pathname, search, hash, key, navigate]);
 
   useEffect(() => {
     if (!sessionId || !hasAlias) return undefined;

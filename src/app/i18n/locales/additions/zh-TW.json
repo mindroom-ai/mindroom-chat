@@ -409,7 +409,11 @@
       "forgotPassword": "忘記密碼？",
       "mayUseSso": "此帳號可能使用 {{provider}} 登入。請使用上方的 {{provider}} 按鈕。"
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "登出會結束會議轉錄，尚未傳送的音訊可能會遺失。"
+    },
     "partUnavailable": {
+      "finishMeeting": "請先完成會議轉錄，再繼續。",
       "failed": "無法載入。請檢查網路連線後再試一次。",
       "retry": "重試",
       "reloadNeeded": "需要重新載入頁面才能載入此內容。未傳送的訊息、已加入的檔案和進行中的通話將會遺失。",
@@ -850,6 +854,31 @@
       "subspaceOptions": "{{name}} 選項"
     },
     "calls": {
+      "meeting": {
+        "start": "轉錄會議",
+        "busy": "已有會議正在進行",
+        "checking": "正在驗證此對話…",
+        "consent": "請在 Mac 提示中確認會議。",
+        "live": "正在錄音",
+        "paused": "錄音已暫停",
+        "stopping": "正在停止錄音…",
+        "finishing": "錄音已停止。正在完成逐字稿…",
+        "saved": "逐字稿已儲存",
+        "private": "私人",
+        "shared": "共享",
+        "gap": "部分音訊無法轉錄。",
+        "pause": "暫停轉錄",
+        "resume": "繼續轉錄",
+        "stop": "停止轉錄",
+        "open": "開啟逐字稿",
+        "issue": {
+          "ineligible": "無法驗證此對話是否可以轉錄。",
+          "roomBusy": "此對話已有通話。",
+          "permission": "音訊權限已被拒絕。",
+          "unconfirmed": "無法確認逐字稿。",
+          "failed": "無法繼續轉錄。"
+        }
+      },
       "panel": {
         "title": "通話",
         "close": "關閉通話檢視",
@@ -915,6 +944,11 @@
       "access": {
         "membersCannotJoin": "此聊天室的成員無法加入其中的通話。",
         "allowMembers": "允許成員加入"
+      },
+      "external": {
+        "title": "外部通話",
+        "inApp": "{{appName}} 中的通話",
+        "others": "其他人"
       },
       "transcript": {
         "title": "語音通話",
@@ -1784,6 +1818,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "管理連線前，請為這部裝置上的此帳戶選擇並儲存受信任的 MindRoom 伺服器。",
+      "chooseServer": "選擇一部 MindRoom 伺服器來管理其連線。",
+      "untrustedServer": "此連結指定的伺服器不適用於此帳號。請選擇受信任的伺服器以繼續。",
+      "loading": "正在載入連線…",
+      "unsupported": "此 MindRoom 伺服器不支援在 Chat 中管理連線。請改用瀏覽器開啟入口網站。",
+      "denied": "此伺服器不允許此帳號使用連線管理。",
+      "unavailable": "無法從此伺服器載入連線。",
+      "browserFailed": "無法開啟瀏覽器。請再試一次。"
+    },
+    "connectionsNav": {
+      "description": "管理代理程式使用的帳號、金鑰、聯絡人和應用程式。",
+      "sidebarLabel": "在側邊欄顯示連線",
+      "sidebarDescription": "隱藏後，仍可在首頁的 ⋮ 選單中開啟連線。此設定會在您的裝置間同步。",
+      "manageAccounts": "管理帳號",
+      "agentServices": "管理代理程式連線"
+    },
     "titlebar": {
       "back": "返回",
       "forward": "前進",
@@ -2714,6 +2765,10 @@
     "replyInThread": "在討論串中回覆…",
     "newThread": "新討論串…",
     "newThreadIn": "在 {{room}} 中建立新討論串…",
+    "modelChangeDraftEdited": "等待切換模型時，草稿已變更。請確認內容後重新傳送。",
+    "modelChangePending": "訊息未傳送。請等模型切換完成後再傳送。",
+    "modelChangeNotConfirmed": "由於未能確認模型切換成功，訊息未傳送。",
+    "modelChangeSending": "模型切換後傳送…",
     "newThreadWith": "與 {{name}} 建立新討論串…",
     "aiEdit": {
       "actions": {

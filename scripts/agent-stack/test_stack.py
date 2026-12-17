@@ -385,6 +385,7 @@ def up_args(**changes: object) -> argparse.Namespace:
         "calls": None,
         "calls_profile": "realtime",
         "client_sessions": False,
+        "connections": False,
         "computers": False,
         "computer_image": None,
         "computer_tools": "browser_mcp",
@@ -1050,6 +1051,13 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(settings, {})
         self.assertEqual(json.loads(self.settings(0, True)["MINDROOM_COMPUTER_ALLOWED_ORIGINS"]), ["http://127.0.0.1:4200"])
         self.assertEqual(stack.option_env(42, False, None), [])
+
+    def test_connections_options_enable_mcp_and_allow_only_the_slot_chat(self) -> None:
+        settings = dict(line.split("=", 1) for line in stack.option_env(42, True, None, connections=True))
+        self.assertEqual(settings["MINDROOM_MCP_GATEWAY_ENABLED"], "true")
+        self.assertEqual(json.loads(settings["MINDROOM_CONNECTIONS_ALLOWED_ORIGINS"]), ["http://127.0.0.1:4342"])
+        self.assertNotIn("MINDROOM_MCP_GATEWAY_ENABLED", self.settings(42, True))
+        self.assertNotIn("MINDROOM_CONNECTIONS_ALLOWED_ORIGINS", self.settings(42, True))
 
     def test_computers_run_docker_workers_from_the_image_and_admit_the_slot_chat(self) -> None:
         settings = self.settings(42, True, "mindroom-client-e2e-worker:0123456789ab")

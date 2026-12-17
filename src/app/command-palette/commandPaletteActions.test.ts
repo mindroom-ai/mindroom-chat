@@ -24,6 +24,7 @@ describe('getCommandPaletteQuickActions', () => {
       'create-space',
       'go-saved',
       'go-reminders',
+      'go-threads',
       'page-theme',
       'toggle-theme',
       'page-message-layout',
@@ -87,6 +88,7 @@ describe('getCommandPaletteQuickActions', () => {
       'create-space': Icons.SpacePlus,
       'go-saved': Icons.Bookmark,
       'go-reminders': Icons.Clock,
+      'go-threads': Icons.Thread,
       'mark-current-room-read': Icons.CheckTwice,
       'copy-current-room-link': Icons.Link,
       'open-current-room-settings': Icons.Setting,
@@ -277,6 +279,7 @@ describe('commandPaletteStaticActionPaths', () => {
       goSaved: '/activity/?tab=saved',
       goReminders: '/activity/?tab=reminders',
       goAgentActions: '/audit/',
+      goThreads: '/threads/',
     });
   });
 });

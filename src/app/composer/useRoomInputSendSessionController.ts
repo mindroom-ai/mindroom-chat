@@ -54,7 +54,7 @@ import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
 import { isMidTurnMode, type MidTurnMode } from '../preferences/midTurnModes';
 import { getRoomMessageSentNotificationEventId } from '../event-store/timeline/roomMessageSent';
-import { getMessageRelation } from '../matrix/send/composeMessageRelation';
+import { getMessageRelation, getReplyThreadRootId } from '../matrix/send/composeMessageRelation';
 import {
   type ThreadForkRef,
   threadForkContent,
@@ -229,6 +229,8 @@ export type StartRoomInputSendSessionOptions = {
   batch?: {
     fileItems: TUploadItem[];
     uploads?: Upload[];
+    /** False admits only this batch, without retrying an earlier session’s failed files. */
+    retryExistingFailures?: boolean;
   };
   context?: RoomInputSendContext;
   completeWithinCall?: boolean;
@@ -236,12 +238,8 @@ export type StartRoomInputSendSessionOptions = {
   composerContext?: ComposerContext;
   composerAlreadyReset?: boolean;
   onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
-  /**
-   * Asked for this send, with the room it goes to, just before its text message goes out, after
-   * anything it waited for (its long-text upload): false sends nothing, and the text returns to
-   * the composer.
-   */
-  beforeSend?: (room: Room) => boolean;
+  /** False keeps this event from going out and gives the composer back any unsent content. */
+  beforeSend?: (room: Room, threadId?: string) => boolean;
   /**
    * Hears of the local echo of this send's text message, in the room it goes to, as it is made:
    * also after the composer has gone, or shows another room.
@@ -397,7 +395,7 @@ const placeMessage = async (
   rawContent: IContent
 ): Promise<{
   content: IContent;
-  relation: IContent['m.relates_to'] | undefined;
+  relation: ReturnType<typeof getMessageRelation>;
   settleFork?: (rootId?: string) => void;
 }> => {
   const content = session.midTurnMode
@@ -579,6 +577,7 @@ export const useRoomInputSendSessionController = ({
   const composerKey =
     stagedDraftKey ?? voiceComposerKey({ roomId, threadId: composerThreadId, threadView });
   const composerKeyRef = useLatestRef(composerKey);
+  const clientRef = useLatestRef(mx);
   const composerContextRef = useRef({ roomId, threadId: composerThreadId });
   composerContextRef.current = { roomId, threadId: composerThreadId };
   const onRoomMessageSentRef = useLatestRef(onRoomMessageSent);
@@ -586,8 +585,9 @@ export const useRoomInputSendSessionController = ({
   const showsContext = useCallback(
     (context?: ComposerContext) =>
       (mountedRef?.current ?? true) &&
+      clientRef.current === mx &&
       (!context || sameComposerContext(composerContextRef.current, context)),
-    [mountedRef]
+    [clientRef, mountedRef, mx]
   );
   const restoreText = useCallback(
     (context: ComposerContext, fragment: Descendant[]) => {
@@ -622,9 +622,8 @@ export const useRoomInputSendSessionController = ({
                 markedContent,
                 buildLongTextPreview(markedContent)
               );
-        if (session.beforeSend?.(session.room) === false) {
-          throw new Error('The message can no longer go where it was sent.');
-        }
+        if (session.beforeSend?.(session.room, getReplyThreadRootId(relation)) === false)
+          throw new BeforeSendRefusedError();
       } catch (error) {
         settleFork?.();
         throw error;
@@ -696,7 +695,7 @@ export const useRoomInputSendSessionController = ({
         settleFork?.();
         return;
       }
-      if (session.beforeSend?.(session.room) === false) {
+      if (session.beforeSend?.(session.room, getReplyThreadRootId(relation)) === false) {
         settleFork?.();
         throw new BeforeSendRefusedError();
       }
@@ -980,7 +979,11 @@ export const useRoomInputSendSessionController = ({
           restoreResetFallback();
           throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
         }
-        if (hasRoomInputSendFailures(existingSession) && !composerAlreadyReset) {
+        if (
+          batch?.retryExistingFailures !== false &&
+          hasRoomInputSendFailures(existingSession) &&
+          !composerAlreadyReset
+        ) {
           // Send again: the attachments whose send failed go out again; text being sent stays
           // in the composer meanwhile. An explicit menu pick overrides the session's saved mode.
           if (explicitMidTurnMode && resolvedMidTurnMode) {

@@ -418,7 +418,11 @@
       "forgotPassword": "Wachtwoord vergeten?",
       "mayUseSso": "Dit account gebruikt mogelijk inloggen met {{provider}}. Gebruik de knop {{provider}} hierboven."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Als je uitlogt, stopt de transcriptie van de vergadering. Niet-verzonden audio kan verloren gaan."
+    },
     "partUnavailable": {
+      "finishMeeting": "Rond de transcriptie van de vergadering af voordat je verdergaat.",
       "failed": "Dit kon niet worden geladen. Controleer je verbinding en probeer het opnieuw.",
       "retry": "Opnieuw proberen",
       "reloadNeeded": "Hiervoor moet de pagina opnieuw worden geladen. Niet-verzonden berichten, toegevoegde bestanden en een lopend gesprek gaan dan verloren.",
@@ -866,6 +870,31 @@
       "subspaceOptions": "Opties voor {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Vergadering transcriberen",
+        "busy": "Er is al een vergadering bezig",
+        "checking": "Gesprek wordt gecontroleerd…",
+        "consent": "Bevestig de vergadering in het Mac-venster.",
+        "live": "Opname loopt",
+        "paused": "Opname gepauzeerd",
+        "stopping": "Opname wordt gestopt…",
+        "finishing": "Opname gestopt. Het transcript wordt afgerond…",
+        "saved": "Transcriptie opgeslagen",
+        "private": "Privé",
+        "shared": "Gedeeld",
+        "gap": "Een deel van de audio kon niet worden getranscribeerd.",
+        "pause": "Transcriptie pauzeren",
+        "resume": "Transcriptie hervatten",
+        "stop": "Transcriptie stoppen",
+        "open": "Transcriptie openen",
+        "issue": {
+          "ineligible": "Dit gesprek kon niet worden geverifieerd voor transcriptie.",
+          "roomBusy": "Er is al een oproep in dit gesprek.",
+          "permission": "Toegang tot audio is geweigerd.",
+          "unconfirmed": "Het transcript kon niet worden bevestigd.",
+          "failed": "De transcriptie kon niet worden voortgezet."
+        }
+      },
       "panel": {
         "title": "Oproep",
         "close": "Oproepweergave sluiten",
@@ -933,6 +962,11 @@
       "access": {
         "membersCannotJoin": "Leden van deze ruimte kunnen niet aan de gesprekken deelnemen.",
         "allowMembers": "Leden laten deelnemen"
+      },
+      "external": {
+        "title": "Extern gesprek",
+        "inApp": "Gesprek in {{appName}}",
+        "others": "Anderen"
       },
       "transcript": {
         "title": "Spraakoproep",
@@ -1814,6 +1848,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Kies en bewaar een vertrouwde MindRoom-server voor dit account op dit apparaat voordat je verbindingen beheert.",
+      "chooseServer": "Kies een MindRoom-server om de verbindingen ervan te beheren.",
+      "untrustedServer": "Deze link verwijst naar een server die niet beschikbaar is voor dit account. Kies een vertrouwde server om door te gaan.",
+      "loading": "Verbindingen worden geladen…",
+      "unsupported": "Deze MindRoom-server ondersteunt Verbindingen in Chat niet. Open in plaats daarvan het portaal in je browser.",
+      "denied": "Deze server staat Verbindingen voor dit account niet toe.",
+      "unavailable": "Verbindingen konden niet worden geladen vanaf deze server.",
+      "browserFailed": "De browser kon niet worden geopend. Probeer het opnieuw."
+    },
+    "connectionsNav": {
+      "description": "Beheer de accounts, sleutels, contacten en apps die je agents gebruiken.",
+      "sidebarLabel": "Verbindingen in de zijbalk tonen",
+      "sidebarDescription": "Ook als je Verbindingen verbergt, staat het nog in het ⋮-menu in Home. Deze instelling wordt tussen je apparaten gesynchroniseerd.",
+      "manageAccounts": "Accounts beheren",
+      "agentServices": "Verbindingen van de agent beheren"
+    },
     "titlebar": {
       "back": "Terug",
       "forward": "Vooruit",
@@ -2807,6 +2858,10 @@
     "replyInThread": "Antwoorden in thread…",
     "newThread": "Nieuwe thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
+    "modelChangeDraftEdited": "Het concept is gewijzigd tijdens het wachten op de modelwissel. Controleer het en verstuur het opnieuw.",
+    "modelChangePending": "Niet verstuurd. Wacht tot het model is gewijzigd en verstuur het bericht daarna opnieuw.",
+    "modelChangeNotConfirmed": "Je bericht is niet verstuurd omdat de modelwissel niet is bevestigd.",
+    "modelChangeSending": "Versturen na modelwissel…",
     "newThreadWith": "Nieuwe thread met {{name}}…",
     "aiEdit": {
       "actions": {

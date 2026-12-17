@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassFloating, glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 import { controlsTopInset, headerInset } from '../../ui/styles/RoomOverlay.css';
 
@@ -68,7 +69,7 @@ export const UploadBoard = style([
     maxHeight: '50vh',
     minHeight: 0,
     display: 'flex',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.composer,
     flexFlow: 'column',
     overflow: 'hidden',
     color: color.Surface.OnContainer,

@@ -1,12 +1,27 @@
 // @vitest-environment jsdom
-import { useRef, useState } from 'react';
+import { type ComponentProps, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { TimelineMinimap, useTimelineMinimapInView } from './TimelineMinimap';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import * as attachmentRepository from '../event-store/cache/attachmentRepository';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
+import {
+  createPasteMarker,
+  formatPasteMarkerAsHtml,
+  getPasteFileName,
+  withPasteAttachmentMetadata,
+} from '../matrix/protocol/pasteAttachmentMarker';
+import { SUBMISSION_CONTENT_KEY, type SubmissionPart } from '../matrix/protocol/submission';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { attachmentSendRows, EMPTY_ATTACHMENT_SEND_ROWS } from './attachmentSendRows';
+import { TimelineMinimap as Rail, useTimelineMinimapInView } from './TimelineMinimap';
 import * as css from './TimelineMinimap.css';
 import {
   TIMELINE_MINIMAP_MAX_SLOTS,
   TimelineMinimapItem,
+  deriveTimelineMinimapItems,
   resolveTimelineMinimapSlotIndex,
   resolveTimelineMinimapTopPercent,
 } from './timelineMinimapViewModel';
@@ -22,18 +37,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const ITEMS = [
-  { id: '$a', userText: 'First turn', agentText: 'First reply' },
-  { id: '$b', userText: 'Second turn', agentText: 'Second reply' },
-  { id: '$c', userText: 'Third turn', agentText: 'Third reply' },
-];
+const previewBodySelector = `.${css.MinimapPreviewBody.replaceAll(' ', '.')}`;
 
-const makeItems = (count: number): TimelineMinimapItem[] =>
-  Array.from({ length: count }, (_, index) => ({
-    id: `$m${index}`,
-    userText: `Turn ${index + 1}`,
-    agentText: `Reply ${index + 1}`,
-  }));
+const ME = '@reader:example.org';
+const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+const message = (id: string, content: Record<string, unknown>) =>
+  new MatrixEvent({
+    event_id: id,
+    type: 'm.room.message',
+    room_id: '!room:example.org',
+    sender: ME,
+    content: { msgtype: 'm.text', ...content },
+  });
+const item = (id: string, body: string): TimelineMinimapItem => ({
+  id,
+  bodyEvent: message(id, { body }),
+});
+const ITEMS = [item('$a', 'First turn'), item('$b', 'Second turn'), item('$c', 'Third turn')];
+const makeItems = (count: number) =>
+  Array.from({ length: count }, (_, index) => item(`$m${index}`, `Turn ${index + 1}`));
+
+function TimelineMinimap(props: Omit<ComponentProps<typeof Rail>, 'getContent'>) {
+  return (
+    <MatrixClientProvider value={mx}>
+      <ClientConfigProvider value={{ messageRendering: { linkFavicons: true } }}>
+        <Rail
+          {...props}
+          getContent={(event) =>
+            getLatestMessageContent(event, getEditedEvent(event.getId()!, event, undefined))
+          }
+        />
+      </ClientConfigProvider>
+    </MatrixClientProvider>
+  );
+}
 
 const mockRailRect = (rail: HTMLElement) => {
   rail.getBoundingClientRect = () =>
@@ -75,9 +112,240 @@ function InViewHarness({ items }: { items: readonly TimelineMinimapItem[] }) {
 }
 
 describe('TimelineMinimap', () => {
+  it('mounts only the selected message, shows its formatted edit and never activates its links or disclosures', () => {
+    const bodyEvent = message('$root', { body: 'Original route' });
+    const next = message('$b', { body: 'Second turn\nBring https://example.org/checklist' });
+    const show = (events: MatrixEvent[]) => (
+      <TimelineMinimap
+        items={deriveTimelineMinimapItems(events, EMPTY_ATTACHMENT_SEND_ROWS, () => false)}
+        stripMap={new Map()}
+        onSelect={vi.fn()}
+      />
+    );
+    const { container, rerender } = render(show([bodyEvent, next]));
+    const rail = screen.getByRole('slider');
+    expect(screen.queryByText('Original route')).toBeNull();
+    fireEvent.focus(rail);
+    expect(rail.getAttribute('aria-valuetext')).toBe('Original route');
+
+    const replacement = message('$edit', {
+      body: '* Check the route.',
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: '> <@other:example.org> Quoted history\n\nPlain fallback, Closed notes, Hidden stop',
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<mx-reply>Quoted history</mx-reply><p>Check the <strong>route</strong>.</p>' +
+          '<p>See <a href="https://example.org/route">the map</a> or https://example.org/backup.</p>' +
+          '<pre><code>next_stop()</code></pre><img src="mxc://example.org/file" alt="map sketch">' +
+          '<ul><li>[x] Checked the map</li><li>[ ] Confirm the route</li></ul>' +
+          '<p>Permit<sup class="footnote-ref"><a id="fnref1" href="#fn1">[1]</a></sup></p>' +
+          '<section class="footnotes"><ol class="footnotes-list"><li id="fn1" class="footnote-item">' +
+          'The west gate closes at dusk.</li></ol></section>' +
+          '<details><summary>Notes</summary>Closed notes</details><span data-mx-spoiler>Hidden stop</span>',
+      },
+    });
+    bodyEvent.makeReplaced(replacement);
+    // Thread bootstrap can load the replacement alongside the two actual messages.
+    rerender(show([bodyEvent, replacement, next]));
+    const preview = container.querySelector(previewBodySelector);
+    expect(preview?.querySelector('strong')?.textContent).toBe('route');
+    expect(preview?.querySelector('pre code')?.textContent).toBe('next_stop()');
+    expect(preview?.textContent).toContain('the map');
+    expect(preview?.textContent).toContain('map sketch');
+    expect(Array.from(preview?.querySelectorAll('ul > li') ?? [], (li) => li.textContent)).toEqual([
+      '[x] Checked the map',
+      '[ ] Confirm the route',
+    ]);
+    expect(preview?.querySelector('sup')?.textContent).toBe('[1]');
+    expect(preview?.querySelector('ol li')?.textContent).toBe('The west gate closes at dusk.');
+    expect(preview?.querySelector('[id]')).toBeNull();
+    expect(rail.getAttribute('aria-valuetext') ?? '').toContain('Check the route.');
+    expect(preview?.textContent).not.toMatch(
+      /Original route|Plain fallback|Quoted history|Closed notes|Hidden stop/
+    );
+    expect(rail.childElementCount).toBe(2); // Only the painted ticks are inside the button.
+    expect(
+      container.querySelector('a, details, img, input, [tabindex], [role="button"]')
+    ).toBeNull();
+    expect(container.querySelectorAll('button')).toHaveLength(1);
+
+    fireEvent.keyDown(rail, { key: 'End' });
+    expect(container.querySelector('strong, a')).toBeNull();
+    expect(screen.getByText(/^Second turn/).textContent).toBe(
+      'Second turn\nBring https://example.org/checklist'
+    );
+    expect(rail.getAttribute('aria-valuenow')).toBe('1');
+    expect(rail.getAttribute('aria-valuetext')).toBe(
+      'Second turn Bring https://example.org/checklist'
+    );
+
+    fireEvent.keyDown(rail, { key: 'ArrowUp' });
+    expect(rail.getAttribute('aria-valuenow')).toBe('0');
+    const value = rail.getAttribute('aria-valuetext') ?? '';
+    expect(value).toContain('Check the route.');
+    expect(value).toContain('the map');
+    expect(value).toContain('next_stop()');
+    expect(value).toContain('map sketch');
+    expect(value).toContain('Notes');
+    expect(value).toContain('[x] Checked the map');
+    expect(value).toContain('[ ] Confirm the route');
+    expect(value).toContain('Permit[1]');
+    expect(value).toContain('The west gate closes at dusk.');
+    expect(value).not.toMatch(
+      /Original route|Plain fallback|Quoted history|Closed notes|Hidden stop/
+    );
+
+    fireEvent.blur(rail);
+    expect(container.querySelector(previewBodySelector)).toBeNull();
+    expect(rail.getAttribute('aria-valuetext') ?? '').not.toContain('Check the route.');
+  });
+
+  it('rechecks preview overflow when the same message remounts after the rail is hidden', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(80);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(20);
+    const items = [item('$fallback', ''), ITEMS[1]!];
+    const show = (rows: typeof items) => (
+      <TimelineMinimap items={rows} stripMap={new Map()} onSelect={vi.fn()} />
+    );
+    const { container, rerender } = render(show(items));
+    const preview = () => container.querySelector(previewBodySelector);
+    fireEvent.focus(screen.getByRole('slider'));
+    expect(preview()?.hasAttribute('data-more-end')).toBe(true);
+    rerender(show(items.slice(0, 1)));
+    expect(preview()).toBeNull();
+    rerender(show(items));
+    expect(preview()?.hasAttribute('data-more-end')).toBe(true);
+  });
+
+  it('strips the Matrix reply quote from a plain media caption and the slider value', () => {
+    const items = [
+      item('$root', 'First turn'),
+      {
+        id: '$reply',
+        bodyEvent: message('$reply', {
+          msgtype: 'm.image',
+          url: 'mxc://example.org/map',
+          filename: 'harbor.png',
+          body: '> <@other:example.org> Previously suggested route\n> via the north pier\n\nUse the south pier instead?',
+          'm.relates_to': { 'm.in_reply_to': { event_id: '$root' } },
+        }),
+      },
+    ];
+    const { container } = render(
+      <TimelineMinimap items={items} stripMap={new Map()} onSelect={vi.fn()} />
+    );
+    const rail = screen.getByRole('slider');
+    fireEvent.focus(rail);
+    fireEvent.keyDown(rail, { key: 'ArrowDown' });
+    expect(container.querySelector(previewBodySelector)?.textContent).toBe(
+      'Use the south pier instead?'
+    );
+    expect(rail.getAttribute('aria-valuetext')).toBe('Use the south pier instead?');
+  });
+
+  it('shows a static paste badge in a grouped composer caption, not the serialized marker', () => {
+    const id = 'paste-a3f19c';
+    const paste = { id, chars: 33727, fileName: getPasteFileName(id) };
+    const raw = createPasteMarker(paste);
+    const part = (index: number, role: SubmissionPart['role']): SubmissionPart => ({
+      version: 2,
+      id: 'paste-send',
+      index,
+      total: 2,
+      more: index === 0,
+      role,
+    });
+    const anchor = message(
+      '$file',
+      withPasteAttachmentMetadata(
+        {
+          msgtype: 'm.file',
+          body: paste.fileName,
+          url: 'mxc://example.org/paste',
+          info: { mimetype: 'text/plain' },
+          [SUBMISSION_CONTENT_KEY]: part(0, 'attachment'),
+        },
+        paste
+      )
+    );
+    const caption = message('$caption', {
+      body: `${raw}\n\nCan you check this route?`,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>${formatPasteMarkerAsHtml({ ...paste, raw })}</p><p>Can you check this route?</p>`,
+      [SUBMISSION_CONTENT_KEY]: part(1, 'caption'),
+    });
+    const rows = [anchor, caption, message('$b', { body: 'Next question' })];
+    const room = new Room(anchor.getRoomId()!, mx, ME);
+    const groups = attachmentSendRows({ room, rows });
+    const items = deriveTimelineMinimapItems(rows, groups, () => false);
+    expect(items[0]).toEqual({ id: '$file', bodyEvent: caption });
+    const { container } = render(
+      <TimelineMinimap items={items} stripMap={new Map()} onSelect={vi.fn()} />
+    );
+    const rail = screen.getByRole('slider');
+    fireEvent.focus(rail);
+    const preview = container.querySelector(previewBodySelector);
+    expect(preview?.querySelector('[data-mindroom-paste-badge]')?.textContent).toBe(
+      'Pasted text · 33.7K chars'
+    );
+    for (const text of [preview?.textContent ?? '', rail.getAttribute('aria-valuetext') ?? '']) {
+      expect(text).toContain('Can you check this route?');
+      expect(text).toContain('Pasted text');
+      expect(text).not.toMatch(/mindroom-paste|paste-a3f19c/);
+    }
+    expect(container.querySelectorAll('button')).toHaveLength(1);
+  });
+
+  it.each(['warm', 'cold'] as const)(
+    'shows a formatted long message without requesting hydration (%s cache)',
+    async (cache) => {
+      const bodyEvent = message(`$long-${cache}`, {
+        msgtype: 'm.file',
+        url: `mxc://example.org/long-${cache}`,
+        filename: 'message-content.json',
+        body: 'Can we try **the route**? ||Hidden waypoint||\n\n[Message continues in attached file]',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
+      if (cache === 'warm') {
+        await hydrateLongTextSource(
+          getLongTextSource(bodyEvent.getContent())!,
+          async () =>
+            JSON.stringify({
+              msgtype: 'm.text',
+              body: 'Is the marked route usable? Hidden waypoint',
+              format: 'org.matrix.custom.html',
+              formatted_body:
+                '<p>Is the <strong>marked route</strong> usable? <span data-mx-spoiler>Hidden waypoint</span></p>',
+            }),
+          mx
+        );
+      }
+      const hydrate = vi.spyOn(attachmentRepository, 'hydrateCachedLongText');
+      const items = [item('$root', 'First turn'), { id: bodyEvent.getId()!, bodyEvent }];
+      const { container } = render(
+        <TimelineMinimap items={items} stripMap={new Map()} onSelect={vi.fn()} />
+      );
+      const rail = screen.getByRole('slider');
+      fireEvent.focus(rail);
+      fireEvent.keyDown(rail, { key: 'ArrowDown' });
+      const preview = container.querySelector(previewBodySelector);
+      const question = cache === 'warm' ? 'Is the marked route usable?' : 'Can we try the route?';
+      expect(preview?.querySelector('strong')?.textContent).toBe(
+        cache === 'warm' ? 'marked route' : 'the route'
+      );
+      expect(preview?.textContent ?? '').toContain(question);
+      expect(preview?.textContent ?? '').not.toContain('Hidden waypoint');
+      expect(rail.getAttribute('aria-valuetext') ?? '').toContain(question);
+      expect(rail.getAttribute('aria-valuetext') ?? '').not.toContain('Hidden waypoint');
+      expect(hydrate).not.toHaveBeenCalled();
+    }
+  );
+
   it('jumps on a plain Space or Enter, never on a chord, which it still cancels, or a key another listener took', () => {
     const onSelect = vi.fn();
-    const items = ['$a', '$b'].map((id) => ({ id, userText: id, agentText: null }));
+    const items = ['$a', '$b'].map((id) => item(id, id));
     render(<TimelineMinimap items={items} stripMap={new Map()} onSelect={onSelect} />);
     const rail = screen.getByRole('slider');
     fireEvent.focus(rail);

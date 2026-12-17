@@ -38,6 +38,7 @@ export const directRequestInit = ({
   targetKey: _target,
   timeoutMs: _timeoutMs,
   directTimeoutMs: _directTimeoutMs,
+  probeTimeoutMs: _probeTimeoutMs,
   background: _background,
   idempotent: _idempotent,
   githubProxyReadPath: _githubProxyReadPath,

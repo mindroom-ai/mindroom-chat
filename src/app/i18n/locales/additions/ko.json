@@ -409,7 +409,11 @@
       "forgotPassword": "비밀번호를 잊으셨나요?",
       "mayUseSso": "이 계정은 {{provider}} 로그인을 사용할 수 있습니다. 위의 {{provider}} 버튼을 사용하세요."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "로그아웃하면 회의 녹취가 종료됩니다. 아직 전송하지 않은 오디오가 손실될 수 있습니다."
+    },
     "partUnavailable": {
+      "finishMeeting": "계속하기 전에 회의 녹취를 완료하세요.",
       "failed": "불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.",
       "retry": "다시 시도",
       "reloadNeeded": "이것을 불러오려면 페이지를 새로고침해야 합니다. 보내지 않은 메시지, 첨부한 파일, 진행 중인 통화는 사라집니다.",
@@ -850,6 +854,31 @@
       "subspaceOptions": "{{name}} 옵션"
     },
     "calls": {
+      "meeting": {
+        "start": "회의를 텍스트로 변환",
+        "busy": "이미 회의가 진행 중입니다",
+        "checking": "대화를 확인하는 중…",
+        "consent": "Mac의 확인 창에서 회의를 승인하세요.",
+        "live": "녹음 중",
+        "paused": "녹음 일시 정지됨",
+        "stopping": "녹음을 중지하는 중…",
+        "finishing": "녹음이 중지되었습니다. 기록을 마무리하는 중…",
+        "saved": "변환된 텍스트를 저장했습니다",
+        "private": "비공개",
+        "shared": "공유",
+        "gap": "일부 오디오를 텍스트로 변환하지 못했습니다.",
+        "pause": "텍스트 변환 일시 정지",
+        "resume": "텍스트 변환 재개",
+        "stop": "텍스트 변환 중지",
+        "open": "변환된 텍스트 열기",
+        "issue": {
+          "ineligible": "이 대화에서 텍스트 변환이 가능한지 확인하지 못했습니다.",
+          "roomBusy": "이 대화에서 이미 통화가 진행 중입니다.",
+          "permission": "오디오 권한이 거부되었습니다.",
+          "unconfirmed": "기록을 확인할 수 없습니다.",
+          "failed": "텍스트 변환을 계속할 수 없습니다."
+        }
+      },
       "panel": {
         "title": "통화",
         "close": "통화 보기 닫기",
@@ -915,6 +944,11 @@
       "access": {
         "membersCannotJoin": "이 방의 멤버는 통화에 참여할 수 없습니다.",
         "allowMembers": "멤버 참여 허용"
+      },
+      "external": {
+        "title": "외부 통화",
+        "inApp": "{{appName}}에서의 통화",
+        "others": "다른 참가자"
       },
       "transcript": {
         "title": "음성 통화",
@@ -1784,6 +1818,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "연결을 관리하기 전에 이 기기에서 이 계정에 사용할 신뢰할 수 있는 MindRoom 서버를 선택하고 저장하세요.",
+      "chooseServer": "연결을 관리할 MindRoom 서버를 선택하세요.",
+      "untrustedServer": "이 링크에 지정된 서버는 이 계정에서 사용할 수 없습니다. 계속하려면 신뢰할 수 있는 서버를 선택하세요.",
+      "loading": "연결을 불러오는 중…",
+      "unsupported": "이 MindRoom 서버는 Chat 내 연결 관리를 지원하지 않습니다. 대신 브라우저에서 포털을 여세요.",
+      "denied": "이 서버는 이 계정에 연결 관리 권한을 허용하지 않았습니다.",
+      "unavailable": "이 서버에서 연결을 불러오지 못했습니다.",
+      "browserFailed": "브라우저를 열지 못했습니다. 다시 시도하세요."
+    },
+    "connectionsNav": {
+      "description": "에이전트가 사용하는 계정, 키, 연락처, 앱을 관리합니다.",
+      "sidebarLabel": "사이드바에 연결 표시",
+      "sidebarDescription": "숨겨도 홈의 ⋮ 메뉴에서 연결을 열 수 있습니다. 이 설정은 모든 기기에서 동기화됩니다.",
+      "manageAccounts": "계정 관리",
+      "agentServices": "에이전트 연결 관리"
+    },
     "titlebar": {
       "back": "뒤로",
       "forward": "앞으로",
@@ -2714,6 +2765,10 @@
     "replyInThread": "스레드에 답장…",
     "newThread": "새 스레드…",
     "newThreadIn": "{{room}}에 새 스레드…",
+    "modelChangeDraftEdited": "모델이 바뀌기를 기다리는 동안 초안이 변경되었습니다. 내용을 확인한 뒤 다시 보내세요.",
+    "modelChangePending": "메시지가 전송되지 않았습니다. 모델 변경이 끝나면 다시 보내세요.",
+    "modelChangeNotConfirmed": "모델 변경이 확인되지 않아 메시지가 전송되지 않았습니다.",
+    "modelChangeSending": "모델 변경 후 전송…",
     "newThreadWith": "{{name}}에게 새 스레드…",
     "aiEdit": {
       "actions": {

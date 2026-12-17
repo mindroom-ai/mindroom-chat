@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Outlet, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider, useScreenSizeContext } from '../lib/hooks/useScreenSize';
+import { MEETING_CAPTURE_PENDING_EVENT } from '../lib/meetingCaptureTypes';
+import { getConnectPath } from '../routes/pathUtils';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 import { createRouter } from './Router';
 
@@ -158,4 +160,65 @@ describe('Home and Direct indexes', () => {
   it('still shows Welcome at Direct', async () => {
     expect(await open('/direct/', ScreenSize.Desktop, 'Welcome page')).toBe('/direct/');
   });
+});
+
+describe('leaving the signed-in routes during meeting transcription', () => {
+  it.each(['pairing', 'Back', 'browser'] as const)(
+    'handles %s at the account boundary',
+    async (flow) => {
+      const base = '/desktop';
+      const room = '/activity/!room:x/';
+      const connect = getConnectPath('ABCD-EFGH');
+      const veto = vi.fn((event: Event) => event.preventDefault());
+      vi.stubGlobal('__APP_BASE_PATH__', base);
+      if (flow !== 'browser') vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+      window.history.replaceState(null, '', `${base}/login/`);
+      const router = createRouter({});
+      window.addEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
+      try {
+        renderRouter(router, ScreenSize.Desktop);
+        await act(() => router.navigate('/activity/'));
+        await act(() => router.navigate(room, { replace: true }));
+        await screen.findByText('Room route');
+        expect(veto).not.toHaveBeenCalled();
+
+        const leave = async () => {
+          if (flow === 'Back') {
+            // The title bar steps through the browser's history, not a new router push.
+            await act(async () => {
+              const popped = new Promise<void>((resolve) => {
+                window.addEventListener('popstate', () => resolve(), { once: true });
+              });
+              window.history.back();
+              await popped;
+            });
+          } else {
+            await act(() => router.navigate(connect));
+          }
+        };
+        const current = window.location.href;
+        const index = window.history.state.idx;
+        const count = window.history.length;
+        await leave();
+        if (flow !== 'browser') {
+          expect(screen.queryByText('Room route')).not.toBeNull();
+          expect(screen.getByRole('dialog').textContent).toContain('Finish meeting transcription');
+          await waitFor(() => expect(window.location.href).toBe(current));
+          expect(window.history.state.idx).toBe(index);
+          expect(window.history.length).toBe(count);
+          fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+          window.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
+          await leave();
+        } else {
+          expect(veto).not.toHaveBeenCalled();
+        }
+        expect(window.location.pathname).toBe(`${base}${flow === 'Back' ? '/login/' : '/connect'}`);
+        expect(screen.queryByText('Room route')).toBeNull();
+      } finally {
+        window.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
+        router.dispose();
+        vi.unstubAllGlobals();
+      }
+    }
+  );
 });

@@ -59,7 +59,7 @@ verify_universal() {
 }
 
 verify_signed_artifacts() {
-  local dmg="$1" arm64_zip="$2" x64_zip="$3" pair arch zip unpack_dir app helper desktop_helper addon update_hud control_hud
+  local dmg="$1" arm64_zip="$2" x64_zip="$3" pair arch zip unpack_dir app helper desktop_helper addon update_hud control_hud meeting_helper
   require_files "$dmg" "$arm64_zip" "$x64_zip"
 
   verify_codesign_identity "$dmg" 0
@@ -83,10 +83,13 @@ verify_signed_artifacts() {
     verify_universal "$addon"
     verify_universal "$update_hud"
     verify_universal "$control_hud"
+    meeting_helper="$app/Contents/Resources/mindroom-meeting-helper"
+    verify_universal "$meeting_helper"
     verify_codesign_identity "$app" 1
     verify_codesign_identity "$helper" 1
     verify_codesign_identity "$update_hud" 1 "chat.mindroom.update-hud"
     verify_codesign_identity "$control_hud" 1 "chat.mindroom.control-hud"
+    verify_codesign_identity "$meeting_helper" 1 "chat.mindroom.meeting-helper"
     verify_codesign_identity "$addon" 0
     desktop_helper="$app/Contents/Helpers/MindRoom Desktop Helper.app"
     if [[ "$arch" == "arm64" ]]; then

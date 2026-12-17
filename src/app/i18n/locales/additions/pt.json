@@ -427,7 +427,11 @@
       "forgotPassword": "Esqueceu-se da palavra-passe?",
       "mayUseSso": "Esta conta pode usar o login com {{provider}}. Use o botão {{provider}} acima."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Sair da conta encerra a transcrição da reunião. O áudio ainda não enviado pode ser perdido."
+    },
     "partUnavailable": {
+      "finishMeeting": "Conclua a transcrição da reunião antes de continuar.",
       "failed": "Não foi possível carregar. Verifique sua conexão e tente novamente.",
       "retry": "Tentar novamente",
       "reloadNeeded": "Para carregar isto, é preciso recarregar a página. Mensagens não enviadas, arquivos anexados e uma chamada em andamento seriam perdidos.",
@@ -882,6 +886,31 @@
       "subspaceOptions": "Opções de {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Transcrever uma reunião",
+        "busy": "Já há uma reunião em andamento",
+        "checking": "Verificando esta conversa…",
+        "consent": "Confirme a reunião na janela do Mac.",
+        "live": "Gravando",
+        "paused": "Gravação pausada",
+        "stopping": "Parando a gravação…",
+        "finishing": "Gravação encerrada. Finalizando a transcrição…",
+        "saved": "Transcrição salva",
+        "private": "Privada",
+        "shared": "Compartilhada",
+        "gap": "Não foi possível transcrever parte do áudio.",
+        "pause": "Pausar transcrição",
+        "resume": "Retomar transcrição",
+        "stop": "Parar transcrição",
+        "open": "Abrir transcrição",
+        "issue": {
+          "ineligible": "Não foi possível verificar esta conversa para transcrição.",
+          "roomBusy": "Já há uma chamada nesta conversa.",
+          "permission": "A permissão de áudio foi negada.",
+          "unconfirmed": "Não foi possível confirmar a transcrição.",
+          "failed": "Não foi possível continuar a transcrição."
+        }
+      },
       "panel": {
         "title": "Chamada",
         "close": "Fechar a visão da chamada",
@@ -951,6 +980,11 @@
       "access": {
         "membersCannotJoin": "Os membros desta sala não podem entrar nas suas chamadas.",
         "allowMembers": "Permitir que os membros entrem"
+      },
+      "external": {
+        "title": "Chamada externa",
+        "inApp": "Chamada em {{appName}}",
+        "others": "Outras pessoas"
       },
       "transcript": {
         "title": "Chamada de voz",
@@ -1844,6 +1878,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Escolha e guarde um servidor MindRoom de confiança para esta conta neste dispositivo antes de gerir as ligações.",
+      "chooseServer": "Escolha um servidor MindRoom para gerenciar suas conexões.",
+      "untrustedServer": "Este link aponta para um servidor que não está disponível para esta conta. Escolha um servidor confiável para continuar.",
+      "loading": "Carregando Conexões…",
+      "unsupported": "Este servidor MindRoom não oferece Conexões dentro do Chat. Em vez disso, abra o portal no navegador.",
+      "denied": "Este servidor não permitiu que esta conta usasse Conexões.",
+      "unavailable": "Não foi possível carregar Conexões deste servidor.",
+      "browserFailed": "Não foi possível abrir o navegador. Tente novamente."
+    },
+    "connectionsNav": {
+      "description": "Gerencie as contas, chaves, contatos e aplicativos usados pelos seus agentes.",
+      "sidebarLabel": "Mostrar Conexões na barra lateral",
+      "sidebarDescription": "Se ocultar Conexões, você ainda pode acessá-las pelo menu ⋮ na página inicial. Esta opção é sincronizada entre seus dispositivos.",
+      "manageAccounts": "Gerenciar contas",
+      "agentServices": "Gerenciar conexões do agente"
+    },
     "titlebar": {
       "back": "Voltar",
       "forward": "Avançar",
@@ -2900,6 +2951,10 @@
     "replyInThread": "Responder no tópico…",
     "newThread": "Novo tópico…",
     "newThreadIn": "Novo tópico em {{room}}…",
+    "modelChangeDraftEdited": "O rascunho foi alterado durante a mudança de modelo. Verifique o rascunho e envie novamente.",
+    "modelChangePending": "Mensagem não enviada. Aguarde até que a mudança de modelo termine e envie novamente.",
+    "modelChangeNotConfirmed": "A sua mensagem não foi enviada porque a mudança de modelo não foi confirmada.",
+    "modelChangeSending": "Envio após a mudança de modelo…",
     "newThreadWith": "Novo tópico com {{name}}…",
     "aiEdit": {
       "actions": {

@@ -1,4 +1,5 @@
 import { type ComponentType, lazy, Suspense, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Navigate,
   Outlet,
@@ -6,6 +7,8 @@ import {
   createBrowserRouter,
   createHashRouter,
   createRoutesFromElements,
+  matchRoutes,
+  useBlocker,
   useLocation,
   useRouteError,
 } from 'react-router-dom';
@@ -23,6 +26,7 @@ import {
   USAGE_PATH,
   AUDIT_PATH,
   CONNECTIONS_PATH,
+  CONNECTIONS_ALIAS_PATH,
   CONNECT_PATH,
   DIRECT_CREATE_PATH,
   DIRECT_PATH,
@@ -57,6 +61,10 @@ import {
   THREADS_ROOM_PATH,
 } from '../routes/paths';
 import { getAppBasePath } from '../lib/basePath';
+import { meetingCapturePending } from '../lib/meetingCaptureTypes';
+import { desktopBridge } from '../lib/nativeShell';
+import { ActionDialog } from '../ui/ActionDialog';
+import { KitButton } from '../ui/kit/Button';
 import { moveWaitingUniversalLinkAfterHash } from '../native/nativeUniversalLinks';
 import { markPageStartup } from '../lib/startupTimeline';
 import {
@@ -234,8 +242,34 @@ function SpaceLobbyRedirect() {
   return <Navigate to={getSpaceLobbyPath(decodeRouteParam(segment))} replace />;
 }
 
+const SIGNED_IN_ROUTE_ID = 'signed-in';
+type IsSignedInPath = (pathname: string) => boolean;
+
+/** Leaving this branch unmounts the account’s meeting capture and its audio queue. */
+function MeetingRouteBlocker({ isSignedInPath }: { isSignedInPath: IsSignedInPath }) {
+  const { t } = useTranslation();
+  const blocker = useBlocker(
+    ({ nextLocation }) => !isSignedInPath(nextLocation.pathname) && meetingCapturePending()
+  );
+  return blocker.state === 'blocked' ? (
+    <ActionDialog
+      label={t('sharedUi.partUnavailable.finishMeeting')}
+      onClose={blocker.reset}
+      busy={false}
+    >
+      <KitButton onClick={blocker.reset}>{t('threadActions.cancel')}</KitButton>
+    </ActionDialog>
+  ) : null;
+}
+
 /** Signed-in routes send signed-out visitors to login and remember where they were going. */
-function ProtectedRoutes({ hashRouter }: { hashRouter: ClientConfig['hashRouter'] }) {
+function ProtectedRoutes({
+  hashRouter,
+  isSignedInPath,
+}: {
+  hashRouter: ClientConfig['hashRouter'];
+  isSignedInPath: IsSignedInPath;
+}) {
   const decision = resolveProtectedRouteRedirect(currentHref(), hashRouter);
   if (decision) {
     if (decision.afterLoginPath) setAfterLoginRedirectPath(decision.afterLoginPath);
@@ -245,6 +279,7 @@ function ProtectedRoutes({ hashRouter }: { hashRouter: ClientConfig['hashRouter'
   return (
     <>
       <HistoryStackRecorder />
+      {desktopBridge()?.meetingCapture && <MeetingRouteBlocker isSignedInPath={isSignedInPath} />}
       <ClientRoot>
         <SignedInChrome />
       </ClientRoot>
@@ -267,6 +302,8 @@ export const createRouter = (clientConfig: ClientConfig) => {
   // A deployment that turns Local MindRoom off has no pairing page. /connect still needs its own
   // route, which sends it to `/`: without one it would open as a space named "connect".
   const localMindroomOffered = sidebar?.showMindRoom ?? true;
+  const isSignedInPath: IsSignedInPath = (pathname) =>
+    matchRoutes(routes, pathname)?.some(({ route }) => route.id === SIGNED_IN_ROUTE_ID) ?? false;
   const routes = createRoutesFromElements(
     <Route errorElement={<RethrowRouteError />}>
       <Route path={ROOT_PATH} element={<RootRedirect />} />
@@ -306,16 +343,22 @@ export const createRouter = (clientConfig: ClientConfig) => {
         <Route path={REGISTER_PATH} Component={Register} />
         <Route path={RESET_PASSWORD_PATH} Component={ResetPassword} />
       </Route>
-      <Route element={<ProtectedRoutes hashRouter={hashRouter} />}>
+      <Route
+        id={SIGNED_IN_ROUTE_ID}
+        element={<ProtectedRoutes hashRouter={hashRouter} isSignedInPath={isSignedInPath} />}
+      >
         {/* The portal hand-off asks the signed-in client for an OpenID token. */}
-        <Route
-          path={CONNECTIONS_PATH}
-          element={
-            <PageMain>
-              <ConnectionsRoute />
-            </PageMain>
-          }
-        />
+        {[CONNECTIONS_PATH, CONNECTIONS_ALIAS_PATH].map((path) => (
+          <Route
+            key={path}
+            path={path}
+            element={
+              <PageMain>
+                <ConnectionsRoute />
+              </PageMain>
+            }
+          />
+        ))}
         {/* A mailed invitation link. Its own route, or it would open as a space named "invite". */}
         <Route path={INVITE_PATH} element={<InvitePage />} />
         <Route path={HOME_PATH} element={<SectionPage navId="home" nav={<Home />} />}>

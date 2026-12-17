@@ -17,6 +17,7 @@ import { FocusTrap } from 'focus-trap-react';
 import { Navigate } from 'react-router-dom';
 import { useStore } from 'jotai';
 import { pendingUploadSendsAtom } from '../composer/pendingUploadSend';
+import { detachedDictationSendsAtom } from '../composer/roomInputDrafts';
 import { useTranslation } from 'react-i18next';
 import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import type { ISyncStateData } from 'matrix-js-sdk/lib/sync';
@@ -40,6 +41,7 @@ import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
 import { closeClient } from '../matrix/client/closeClient';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
+import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
 import {
@@ -544,10 +546,12 @@ function ClientSession({ session, children }: ClientSessionProps) {
   useEffect(() => {
     if (!mx) return undefined;
     const stopThreadLinks = observeThreadLinks(mx);
+    const stopForkLinks = observeNewForkLinks(mx);
     const created = createSyncEngine({ mx, getPrefetchConfig, subscribePrefetchConfig });
     created.start();
     setEngine(created);
     return () => {
+      stopForkLinks();
       stopThreadLinks();
       created.stop();
       setEngine((current) => (current === created ? undefined : current));
@@ -658,7 +662,11 @@ export function ClientRoot({ children }: { children: ReactNode }) {
   const store = useStore();
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (store.get(pendingUploadSendsAtom).size === 0) return;
+      if (
+        store.get(pendingUploadSendsAtom).size === 0 &&
+        ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
+      )
+        return;
       event.preventDefault();
       event.returnValue = true;
     };

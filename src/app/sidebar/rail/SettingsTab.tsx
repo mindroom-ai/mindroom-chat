@@ -31,7 +31,7 @@ import { QuickAccountMenu } from '../../account/switcher/QuickAccountMenu';
 import * as quickSwitchCss from '../../account/switcher/QuickAccountMenu.css';
 import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitch';
 import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../../account/LogoutDialog';
-import { desktopBridge } from '../../lib/nativeShell';
+import { desktopBridge, runIfMeetingCaptureIdle } from '../../lib/nativeShell';
 import { useShortcut } from '../../shortcuts/useShortcut';
 
 const AVATAR_SIZE = 96;
@@ -175,35 +175,45 @@ export function SettingsTab({
 
   const closeMenu = useCallback(() => setMenuButton(undefined), []);
 
-  const failed = useCallback(() => {
+  const failed = (reason?: 'meeting') => {
     setMenuButton(undefined);
-    setError(t('accountSwitcher.actionError'));
+    setError(
+      reason === 'meeting'
+        ? t('sharedUi.partUnavailable.finishMeeting')
+        : t('accountSwitcher.actionError')
+    );
     setSwitcherOpen(true);
-  }, [t]);
-
-  const handleSwitch = (session: StoredSession) => {
-    let next: StoredSession | undefined;
-    try {
-      next = setActiveSession(session.sessionId);
-    } catch {
-      next = undefined;
-    }
-    if (!next) {
-      failed();
-      return;
-    }
-    setError(undefined);
-    setSwitcherOpen(false);
-    // The stored path of the account chosen; the store's copy may already point elsewhere.
-    void navigate(resolveSessionRestorePath(session.lastKnownPath));
   };
+
+  const whenMeetingIdle = (action: () => void) => {
+    void runIfMeetingCaptureIdle(action, () => failed('meeting'));
+  };
+
+  const handleSwitch = (session: StoredSession) =>
+    whenMeetingIdle(() => {
+      let next: StoredSession | undefined;
+      try {
+        next = setActiveSession(session.sessionId);
+      } catch {
+        next = undefined;
+      }
+      if (!next) {
+        failed();
+        return;
+      }
+      setError(undefined);
+      setSwitcherOpen(false);
+      // The stored path of the account chosen; the store's copy may already point elsewhere.
+      void navigate(resolveSessionRestorePath(session.lastKnownPath));
+    });
 
   const closeLeaving = useCallback(() => setLeaving(undefined), []);
 
-  const handleAddAccount = () => {
-    setSwitcherOpen(false);
-    void navigate(withAddAccountSearch(getLoginPath(activeSession?.baseUrl)));
-  };
+  const handleAddAccount = () =>
+    whenMeetingIdle(() => {
+      setSwitcherOpen(false);
+      void navigate(withAddAccountSearch(getLoginPath(activeSession?.baseUrl)));
+    });
 
   const openSettings = () => {
     setSwitcherOpen(false);

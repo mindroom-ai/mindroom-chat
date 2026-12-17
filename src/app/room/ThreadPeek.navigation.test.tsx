@@ -16,22 +16,22 @@ import { renderMatrixMention } from '../messages/html/react-custom-html-parser';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
-import { MessageLinkCards } from './MessageLinkCards';
+import { HOVER_CARD_DELAY_MS, MessageLinkCards } from './MessageLinkCards';
 
 const ME = '@reader:example.org';
 const ROOM = '!room:example.org';
 const SOURCE = '$source';
 const TARGET = '$target';
+const REPLY = '$reply';
 const from = withSearchParam(getHomeRoomPath(ROOM), { threadId: SOURCE });
-const to = withSearchParam(getHomeRoomPath(ROOM), { threadId: TARGET });
 
-function ThreadRoute({ mx }: { mx: MatrixClient }) {
+function ThreadRoute({ mx, eventId }: { mx: MatrixClient; eventId: string }) {
   useHistoryStackRecorder(undefined);
   const { search } = useLocation();
   if (new URLSearchParams(search).get('threadId') !== SOURCE) return <p>Destination thread</p>;
   return (
     <MessageLinkCards roomId={ROOM}>
-      {renderMatrixMention(mx, ROOM, getMatrixToRoomEvent(ROOM, TARGET), {}, 'Read update')}
+      {renderMatrixMention(mx, ROOM, getMatrixToRoomEvent(ROOM, eventId), {}, 'Read update')}
     </MessageLinkCards>
   );
 }
@@ -42,11 +42,16 @@ afterEach(() => {
 });
 
 it.each([
-  ['browser', createBrowserRouter, '/chat'],
-  ['hash', createHashRouter, '#/chat'],
+  ['browser', TARGET, createBrowserRouter, '/chat'],
+  ['hash', TARGET, createHashRouter, '#/chat'],
+  ['browser', REPLY, createBrowserRouter, '/chat'],
+  ['hash', REPLY, createHashRouter, '#/chat'],
 ] as const)(
-  'opens from a source thread under a %s router with a basename',
-  async (_mode, makeRouter, prefix) => {
+  'opens the linked event under a %s router with a basename (%s)',
+  async (_mode, eventId, makeRouter, prefix) => {
+    const to = withSearchParam(getHomeRoomPath(ROOM, eventId === TARGET ? undefined : eventId), {
+      threadId: TARGET,
+    });
     const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
     const room = new Room(ROOM, mx, ME);
     room.updateMyMembership('join');
@@ -59,13 +64,24 @@ it.each([
       content: { msgtype: 'm.text', body: 'Target root' },
     });
     room.createThread(TARGET, root, [], false);
+    room.addKnownEvent(
+      new MatrixEvent({
+        ...root.event,
+        event_id: REPLY,
+        content: {
+          msgtype: 'm.text',
+          body: 'Target reply',
+          'm.relates_to': { rel_type: 'm.thread', event_id: TARGET },
+        },
+      })
+    );
     window.history.replaceState(
       null,
       '',
       prefix.startsWith('#') ? `/${prefix}${from}` : `${prefix}${from}`
     );
 
-    const router = makeRouter([{ path: '*', element: <ThreadRoute mx={mx} /> }], {
+    const router = makeRouter([{ path: '*', element: <ThreadRoute mx={mx} eventId={eventId} /> }], {
       basename: '/chat',
     });
     try {
@@ -76,8 +92,24 @@ it.each([
           </ClientConfigProvider>
         </MatrixClientProvider>
       );
-      void act(() => screen.getByRole('link', { name: 'Read update' }).focus());
-      const open = await screen.findByRole('link', { name: 'Open thread' });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        void act(() => {
+          screen.getByRole('link', { name: 'Read update' }).focus();
+          vi.advanceTimersByTime(HOVER_CARD_DELAY_MS);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      const open = screen.getByRole('link', { name: 'Open thread' });
+      if (eventId === REPLY) {
+        expect(screen.getByText('Target reply')).toBeTruthy();
+        void act(() => {
+          room.forgetKnownEvent(REPLY);
+        });
+        expect(screen.getByText('No reply preview available.')).toBeTruthy();
+        expect(screen.queryByText('Target reply')).toBeNull();
+      }
       expect(open.getAttribute('href')).toBe(`${prefix}${to}`);
 
       const useNativeLink = vi.fn((event: MouseEvent) => {
@@ -92,6 +124,8 @@ it.each([
 
       fireEvent.click(open);
       expect(await screen.findByText('Destination thread')).toBeTruthy();
+      const { pathname, search } = router.state.location;
+      expect(pathname + search).toBe(`${prefix.replace(/^#/, '')}${to}`);
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
         exitPath: from,

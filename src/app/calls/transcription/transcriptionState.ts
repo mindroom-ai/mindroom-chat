@@ -1,4 +1,4 @@
-import { atom } from 'jotai';
+import { atom, useAtomValue } from 'jotai';
 import type { LiveCall, TranscriptCall, TranscriptLine } from './api';
 
 /**
@@ -36,6 +36,19 @@ export type LiveUpdate =
   | { type: 'line'; line: TranscriptLine };
 
 export const liveTranscriptAtom = atom<LiveTranscript | undefined>(undefined);
+
+const windowTranscriptRoomAtom = atom((get) => {
+  const transcription = get(callTranscriptionAtom);
+  if (transcription?.status === 'transcribing') return transcription.roomId;
+  if (transcription?.status !== 'unavailable') return undefined;
+  const live = get(liveTranscriptAtom);
+  return live?.roomId === transcription.roomId && live.call?.id && live.call.source !== 'external'
+    ? live.roomId
+    : undefined;
+});
+
+export const useCanShowCallTranscript = (roomId: string) =>
+  useAtomValue(windowTranscriptRoomAtom) === roomId;
 
 /**
  * `added` among `lines` in the order they were said, each in place of an earlier copy of it, and

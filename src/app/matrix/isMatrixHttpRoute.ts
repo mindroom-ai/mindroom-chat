@@ -7,6 +7,7 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
   const verb = method.toUpperCase();
   if (!isHttpMethod(verb)) return false;
   if (path === '/api/plugins' || path === '/api/github/status') return verb === 'GET';
+  if (path === '/api/call-transcripts/v1/destination') return verb === 'GET';
   if (
     path === '/api/client/agents' ||
     path === '/api/client/codex-usage' ||

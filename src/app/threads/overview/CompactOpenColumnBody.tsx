@@ -19,6 +19,7 @@ import classNames from 'classnames';
 import { Text } from 'folds';
 import { tabbablesOf } from '../../lib/overlayFocus';
 import { VirtualTile } from '../../ui/VirtualTile';
+import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
 import type { ColumnViewport } from '../../ui/scrollAnchorMemory';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
@@ -127,6 +128,7 @@ export function CompactOpenColumnBody({
   renderCard,
 }: CompactOpenColumnBodyProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const extentRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ key: string; pointerId?: number }>(undefined);
   const request = useRef<ColumnCardRequest>(undefined);
   const [rem, setRem] = useState(rootRem);
@@ -340,6 +342,13 @@ export function CompactOpenColumnBody({
     }
   }, [cardId, first, rem, requestCard, virtual]);
 
+  const listMotion = useListMotion(
+    extentRef,
+    rootIds.length <= MOST_ROWS_IN_MOTION ? rootIds.join(',') : undefined,
+    ids,
+    true
+  );
+
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);
     const target = reverse ? 'last' : undefined;
@@ -427,7 +436,8 @@ export function CompactOpenColumnBody({
           {emptyNeedsYouLabel}
         </Text>
       )}
-      <div className={css.ColumnExtent} style={{ height: virtual.getTotalSize() }}>
+      <div ref={extentRef} className={css.ColumnExtent} style={{ height: virtual.getTotalSize() }}>
+        {listMotion}
         {singleRoom ? (
           <ColumnCardWindow
             singleRoom={singleRoom}

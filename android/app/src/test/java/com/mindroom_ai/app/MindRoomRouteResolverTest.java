@@ -53,6 +53,7 @@ public class MindRoomRouteResolverTest {
             "/invite",
             "/shell-approval",
             "/connections",
+            "/manage-connections/?view=models",
             "/settings",
             "/settings/general",
             "/canvases",

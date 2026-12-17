@@ -197,6 +197,27 @@ it('keeps an authenticated call target agent-scoped when its election has to be 
   expect(t.hellos.map(({ scope }) => scope)).toEqual(['room', 'agent']);
 });
 
+it('does not dispatch a pinned write when the caller loses authority during encryption', async () => {
+  const t = setup();
+  const preflight = await t.carrier.send(getPath);
+  const targetKey = responseTargetKeys.get(preflight);
+  expect(targetKey).toBeDefined();
+  let authorized = true;
+  const encrypt = t.encryptToDeviceMessages.getMockImplementation()!;
+  t.encryptToDeviceMessages.mockImplementationOnce((...args) => {
+    authorized = false;
+    return encrypt(...args);
+  });
+  await expect(
+    t.carrier.send(
+      '/api/call-transcripts/v1/calls/call-1/leave',
+      { method: 'POST', targetKey },
+      () => authorized
+    )
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(t.put).toHaveBeenCalledOnce();
+});
+
 it('P3: probes the addressed agent and can read the built-in plugin list', async () => {
   const t = setup();
   const carrier = t.carrierFor(roomId, agent);

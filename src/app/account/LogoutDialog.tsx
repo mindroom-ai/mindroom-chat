@@ -8,8 +8,9 @@ import { CriticalSpinner } from '../ui/kit/Button.css';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
+import { meetingCapturePending } from '../lib/meetingCaptureTypes';
 import { createSessionRequestClient, logoutStoredSession } from './lifecycle/initMatrix';
-import { logoutClient } from './lifecycle/sessionLifecycle';
+import { logoutClient, MeetingCaptureInProgress } from './lifecycle/sessionLifecycle';
 import type { StoredSession } from '../matrix/session/sessions';
 import { ContainerColor } from '../ui/styles/ContainerColor.css';
 import { describeKnownError } from '../lib/describeError';
@@ -77,6 +78,7 @@ export function LogoutDialog({
   const client = useMatrixClient();
   const alive = useAlive();
   const [risk, setRisk] = useState<EncryptionRisk>('none');
+  const [meetingPending, setMeetingPending] = useState(() => !session && meetingCapturePending());
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState<{ logoutError: unknown }>();
 
@@ -102,11 +104,12 @@ export function LogoutDialog({
         await logoutStoredSession(session);
         if (alive()) handleClose();
       } else {
-        await logoutClient(client);
+        await logoutClient(client, meetingPending);
       }
     } catch (logoutError) {
       if (!alive()) return;
-      setError({ logoutError });
+      if (!session && logoutError instanceof MeetingCaptureInProgress) setMeetingPending(true);
+      else setError({ logoutError });
       setLoggingOut(false);
     }
   };
@@ -153,6 +156,17 @@ export function LogoutDialog({
                     'sharedUi.logoutDialog.enableDeviceVerificationOrExportYourEncryptedDataFromSettingsToAvoid'
                   )}
             </Text>
+          </Box>
+        )}
+        {meetingPending && !session && (
+          <Box
+            className={ContainerColor({ variant: 'Warning' })}
+            style={RISK_PANEL_SHAPE}
+            alignItems="Center"
+            gap="200"
+          >
+            <Icon size="100" src={Icons.Warning} filled />
+            <Text size="T200">{t('sharedUi.logoutDialog.meetingAudioWarning')}</Text>
           </Box>
         )}
         <Box direction="Column" gap="100">

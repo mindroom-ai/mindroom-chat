@@ -20,6 +20,7 @@ import { useEditor } from '../editor/Editor';
 import { Button, Icon, Icons, Text } from 'folds';
 import { Page, PageHero, PageHeroSection } from '../ui/page/Page';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
+import { desktopBridge } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
@@ -36,6 +37,7 @@ import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import type { RoomRowsPlace } from '../timeline/roomTimelineScroll';
 import { RoomTimeline, type RoomTimelineProps } from '../timeline/RoomTimeline';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
+import { MeetingCaptureStatus } from '../calls/transcription/MeetingCaptureStatus';
 import { RoomHeaderSlot } from './RoomHeaderSlot';
 import { ConversationCover } from './ConversationCover';
 import {
@@ -651,6 +653,7 @@ export function RoomView(props: RoomViewProps) {
       peekingForwardOnly,
     ]
   );
+  const meetingCapture = !!desktopBridge()?.meetingCapture;
   const roomHeader = useCallback(
     (headerRef: RefObject<HTMLDivElement | null>) => (
       <>
@@ -662,12 +665,16 @@ export function RoomView(props: RoomViewProps) {
           openPoll={columnFills ? openPoll : undefined}
           {...stableHeaderProps}
         />
+        {meetingCapture && !peekingForwardOnly && columnFills && (
+          <MeetingCaptureStatus roomId={room.roomId} />
+        )}
         {!peekingForwardOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
       </>
     ),
     [
       columnFills,
       hasMindroomAgents,
+      meetingCapture,
       openPoll,
       stableHeaderProps,
       peekingForwardOnly,
@@ -760,6 +767,9 @@ export function RoomView(props: RoomViewProps) {
                     }
               }
             />
+            {meetingCapture && !peekingOnly && !columnFills && !pendingFills && (
+              <MeetingCaptureStatus roomId={roomId} />
+            )}
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
           </>
         )}
@@ -809,7 +819,10 @@ export function RoomView(props: RoomViewProps) {
         >
           <div ref={columnRef} style={COLUMN_STYLE}>
             {pendingThread.selected ? (
-              <PendingSubmissionPane pending={pendingThread.selected} back={pendingThread.back} />
+              <>
+                {meetingCapture && pendingFills && <MeetingCaptureStatus roomId={roomId} />}
+                <PendingSubmissionPane pending={pendingThread.selected} back={pendingThread.back} />
+              </>
             ) : !crossRoomFork && !peekingForwardOnly && threadState.threadNotFound ? (
               // A thread that is not this room's, nor of any joined room the client knows. Filling
               // the page, the column has the room's header the room area hides.
@@ -822,6 +835,7 @@ export function RoomView(props: RoomViewProps) {
                     {...stableHeaderProps}
                   />
                 )}
+                {meetingCapture && columnFills && <MeetingCaptureStatus roomId={roomId} />}
                 <PageHeroSection>
                   <PageHero
                     icon={<Icon size="600" src={Icons.Thread} />}

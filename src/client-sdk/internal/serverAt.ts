@@ -2,9 +2,9 @@
 // that `/fixtures` gives fixture pages. Not a subpath: only the SDK's own modules import it.
 import { Kind, OperationTypeNode, parse } from 'graphql';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { DispatchAuthority } from '../../app/computer/clientSessions';
 import { mindroomTransport, type MindroomTransport } from '../../app/computer/mindroomTransport';
 import { isRecord } from '../../app/lib/isRecord';
+import type { DispatchAuthority } from '../../app/lib/mindroomHttp';
 import type { MindroomHttp, MindroomServer } from '../server';
 
 const knownServers = new WeakMap<MindroomTransport, Map<string, MindroomServer>>();

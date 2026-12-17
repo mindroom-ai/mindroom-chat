@@ -408,7 +408,8 @@ export const UsageFooter = style([
   centeredRow(config.space.S200),
   {
     flex: 'none',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
     paddingBlock: config.space.S100,
     paddingInline: config.space.S300,
     borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
@@ -416,19 +417,18 @@ export const UsageFooter = style([
   },
 ]);
 
-export const UsageUpdated = style([muted, ellipsis]);
+export const UsageUpdated = style([muted, ellipsis, { marginInlineEnd: 'auto' }]);
 
 export const UsageLink = style([
   control,
   {
-    marginInlineStart: 'auto',
     paddingBlock: config.space.S100,
     paddingInline: config.space.S200,
     borderRadius: config.radii.R300,
     color: color.Primary.Main,
     fontSize: config.fontSize.T200,
     fontWeight: config.fontWeight.W500,
-    whiteSpace: 'nowrap',
+    overflowWrap: 'anywhere',
     selectors: hoverAndFocus(color.Surface.ContainerHover, color.Primary.Main),
   },
 ]);

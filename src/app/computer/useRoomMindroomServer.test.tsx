@@ -60,7 +60,12 @@ const client = () => {
   return mx;
 };
 
-const server = (preference: string | null, deploymentUrl?: string, trustedApiUrls?: string[]) => {
+const server = (
+  preference: string | null,
+  deploymentUrl?: string,
+  trustedApiUrls?: string[],
+  allowDeploymentFallback = true
+) => {
   const store = createStore();
   store.set(getComputerServicePreferenceAtom(VIEWER), preference);
   const mx = client();
@@ -73,7 +78,12 @@ const server = (preference: string | null, deploymentUrl?: string, trustedApiUrl
       </ClientConfigProvider>
     </Provider>
   );
-  return renderHook(() => useRoomMindroomServer(mx, ROOM.roomId), { wrapper }).result.current;
+  return renderHook(
+    () => useRoomMindroomServer(mx, ROOM.roomId, true, { allowDeploymentFallback }),
+    {
+      wrapper,
+    }
+  ).result.current;
 };
 
 beforeEach(() => {
@@ -84,6 +94,12 @@ beforeEach(() => {
 });
 
 describe('useRoomMindroomServer', () => {
+  it('keeps independent room reads off the bare configured deployment', () => {
+    expect(server(null, DEPLOYMENT, [PUBLISHED], false).apiUrl).toBeUndefined();
+    state.published = PUBLISHED;
+    expect(server(null, DEPLOYMENT, [PUBLISHED], false).apiUrl).toBe(PUBLISHED);
+  });
+
   // This device's choice of server for agents' computers, or computers turned off, never counts:
   // call transcripts and plugin routes need the MindRoom whose router is in the room.
   describe.each([null, 'https://other.example.org', ''])('with the preference %j', (preference) => {

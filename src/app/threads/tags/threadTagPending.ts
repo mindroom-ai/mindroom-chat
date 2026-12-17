@@ -22,7 +22,14 @@ type PendingThread = {
 /** Pending writes belong to the SDK room that sent them, not any room with the same ID. */
 const pendingTags = new Map<Room, { threads: Map<string, PendingThread>; version: number }>();
 let pendingVersion = 0;
-type PendingThreadTagsListener = (room: Room, threadRootId: string, local: boolean) => void;
+/** The key of a single write, whether a new addition or a removal (including rollback). */
+type PendingThreadTagChange = { tagName: string; added: boolean };
+type PendingThreadTagsListener = (
+  room: Room,
+  threadRootId: string,
+  local: boolean,
+  change?: PendingThreadTagChange
+) => void;
 const pendingListeners = new Set<PendingThreadTagsListener>();
 
 export const hasPendingThreadTags = (
@@ -34,10 +41,15 @@ export const hasPendingThreadTags = (
   return tagName === undefined ? writes !== undefined : writes?.has(tagName) === true;
 };
 
-const emitPendingChange = (room: Room, threadRootId: string, local = true) => {
+const emitPendingChange = (
+  room: Room,
+  threadRootId: string,
+  local = true,
+  change?: PendingThreadTagChange
+) => {
   const pending = pendingTags.get(room);
   if (pending) pending.version = ++pendingVersion;
-  pendingListeners.forEach((listener) => listener(room, threadRootId, local));
+  pendingListeners.forEach((listener) => listener(room, threadRootId, local, change));
 };
 
 const deletePendingThread = (room: Room, threadRootId: string) => {
@@ -90,7 +102,7 @@ export const setPendingThreadTag = (
   }, PENDING_TIMEOUT_MS);
   threads.set(threadRootId, { writes, timeout });
   pendingTags.set(room, owner);
-  emitPendingChange(room, threadRootId);
+  emitPendingChange(room, threadRootId, true, { tagName, added: metadata !== null });
 };
 
 /** Forgets one tag write without clearing a replacement. */
@@ -105,7 +117,7 @@ export const clearPendingThreadTag = (
   if (!writes || (expected && writes.get(tagName)?.receipt !== expected) || !writes.delete(tagName))
     return;
   if (writes.size === 0) deletePendingThread(room, threadRootId);
-  emitPendingChange(room, threadRootId, local);
+  emitPendingChange(room, threadRootId, local, { tagName, added: false });
 };
 
 const stateConfirmsRemoval = (room: Room, stateKey: string, eventId: string) => {

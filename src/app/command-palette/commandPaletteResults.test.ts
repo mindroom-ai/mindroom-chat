@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import type { TFunction } from 'i18next';
+import { describe, expect, it, vi } from 'vitest';
+import { translateFromEn } from '../../test/utils/i18n';
+import { getSpaceLobbyPath, getSpaceThreadsPath } from '../routes/pathUtils';
+import { getCommandPaletteSpaceCommands } from './commandPaletteActions';
 import { withRecentVisits } from './commandPaletteRecentVisits';
 import { getCommandPaletteLocalSections, rankCommandPalettePeople } from './commandPaletteResults';
 import type {
@@ -83,6 +87,34 @@ describe('getCommandPaletteLocalSections', () => {
     // "Dark" is the theme's whole name; the room and the thread only hold the word.
     expect(sections('dark').map(([id]) => id)).toEqual(['actions', 'threads', 'rooms', 'users']);
   });
+
+  it.each([
+    ['Cedar Lab threads', 'threads', getSpaceThreadsPath],
+    ['overview Cedar Lab', 'overview', getSpaceLobbyPath],
+  ] as const)(
+    'ranks the exact scoped command "%s" between exact and partial thread names',
+    (query, destination, path) => {
+      const roomId = '!cedar-lab:example.org';
+      const navigate = vi.fn();
+      const source = {
+        ...SOURCE,
+        commands: getCommandPaletteSpaceCommands(
+          { roomId, name: 'Cedar Lab', idOrAlias: roomId, current: false },
+          navigate,
+          translateFromEn as unknown as TFunction
+        ),
+        threads: [thread('thread:partial', `${query} for December`)],
+      };
+      const [first] = getCommandPaletteLocalSections({ source, tab: 'all', searchText: query });
+      expect(first?.items[0]?.id).toBe(`space-${destination}:${roomId}`);
+      first?.items[0]?.onSelect?.();
+      expect(navigate).toHaveBeenCalledWith(path(roomId));
+
+      expect(sections(query.slice(0, -1), 'all', source)[0]).toEqual(['threads', 'thread:partial']);
+      const exactThread = { ...source, threads: [thread('thread:exact', query)] };
+      expect(sections(query, 'all', exactThread)[0]).toEqual(['threads', 'thread:exact']);
+    }
+  );
 
   it('puts a section that holds the text at a word start above one that holds it inside a word', () => {
     const source = {

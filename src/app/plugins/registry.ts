@@ -47,6 +47,8 @@ export type ClientPlugin = {
   railTabs?: readonly PluginRailTab[];
   /** Deletes what the plugin keeps for `userId` outside its storage (`pluginStorage.ts`). */
   forgetAccount?: (userId: string) => void | Promise<void>;
+  /** Components mounted for the signed-in account, independent of room, page and rail (SDK 89). */
+  accountSlot?: readonly ComponentType[];
   roomHeaderSlot?: readonly RoomHeaderSlotComponent[];
   sidePanels?: readonly SidePanel[];
   headerActions?: readonly HeaderAction[];
@@ -75,6 +77,7 @@ export type RegisteredPlugin = {
   readonly pages: readonly PluginPage[];
   readonly railTabs: readonly PluginRailTab[];
   readonly forgetAccount?: ClientPlugin['forgetAccount'];
+  readonly accountSlot?: readonly ComponentType[];
   readonly roomHeaderSlot: readonly RoomHeaderSlotComponent[];
   readonly sidePanels: readonly SidePanel[];
   readonly headerActions: readonly HeaderAction[];
@@ -131,6 +134,7 @@ const register = ({
   const formatters = isRecord(plugin) ? plugin.messageBodyFormatters : undefined;
   const pages = isRecord(plugin) ? plugin.pages : undefined;
   const tabs = isRecord(plugin) ? plugin.railTabs : undefined;
+  const accountSlot = isRecord(plugin) ? plugin.accountSlot : undefined;
   const headerSlot = isRecord(plugin) ? plugin.roomHeaderSlot : undefined;
   const panels = isRecord(plugin) ? plugin.sidePanels : undefined;
   const actions = isRecord(plugin) ? plugin.headerActions : undefined;
@@ -180,6 +184,7 @@ const register = ({
         ? (plugin.forgetAccount.bind(plugin) as ClientPlugin['forgetAccount'])
         : undefined,
     // Its slot renders each entry in a boundary, so one that is no component only fails there.
+    accountSlot: Object.freeze(Array.isArray(accountSlot) ? [...accountSlot] : []),
     roomHeaderSlot: Object.freeze(Array.isArray(headerSlot) ? [...headerSlot] : []),
     sidePanels: Object.freeze(Array.isArray(panels) ? panels.filter(isSidePanel) : []),
     headerActions: Object.freeze(Array.isArray(actions) ? actions.filter(isHeaderAction) : []),

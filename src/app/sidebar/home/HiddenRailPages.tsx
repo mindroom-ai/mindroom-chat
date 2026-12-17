@@ -1,9 +1,11 @@
 import { Suspense, type ComponentProps } from 'react';
 import { Icons } from 'folds';
+import { IconPlug } from '@tabler/icons-react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MenuEntry } from '../../ui/MenuEntry';
+import { useOpenConnections } from '../../routes/useOpenConnections';
 import {
   getCanvasesPath,
   getDirectPath,
@@ -85,6 +87,7 @@ type HiddenRailPagesProps = {
 export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const openConnections = useOpenConnections();
   const offered = useOfferedRailButtons();
   const shown = useRailButtons();
   const pluginTabs = usePluginRailTabs(registeredPlugins, usePluginClientConfig());
@@ -97,19 +100,9 @@ export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps
   const threads = hidden('threads');
   const canvases = hidden('canvases') && hasCanvases;
   const usage = hidden('usage') && hasUsage;
+  const connections = hidden('connections');
   const explore = hidden('explore');
   const createSpace = hidden('createSpace');
-  if (
-    !direct &&
-    !threads &&
-    !canvases &&
-    !usage &&
-    !explore &&
-    !createSpace &&
-    !pluginTabs.length
-  ) {
-    return null;
-  }
 
   const closeThen = (open: () => void) => () => {
     onClose();
@@ -153,6 +146,13 @@ export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps
       {pluginTabs.map((tab) => (
         <HiddenPluginPage key={tab.key} tab={tab} onClose={onClose} />
       ))}
+      {connections && (
+        <HiddenPageEntry
+          before={<IconPlug size={20} aria-hidden="true" />}
+          label={t('settings.general.connections.sectionTitle')}
+          onSelect={closeThen(openConnections)}
+        />
+      )}
       {explore && (
         <HiddenPageEntry
           icon={Icons.Explore}

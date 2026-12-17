@@ -14,6 +14,7 @@ import {
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
+  sendStateEvent,
 } from '../helpers/matrix';
 
 const QUESTION = 'Which format should I export?';
@@ -53,10 +54,11 @@ const setup = async (page: Page) => {
     invite: [agent.userId],
   });
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
-  const ask = (key: string, answerLabel = ANSWER_LABEL) =>
+  const ask = (key: string, answerLabel = ANSWER_LABEL, threadId?: string) =>
     sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
       body: QUESTION,
+      ...(threadId && { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } }),
       'io.mindroom.interactive': {
         creator_agent: 'format_helper',
         question_text: QUESTION,
@@ -65,10 +67,10 @@ const setup = async (page: Page) => {
         recommended_key: key,
       },
     });
-  const open = async () => {
+  const open = async (viewMode: 'threaded' | 'compact' = 'threaded') => {
     await seedSettings(page, { enterForNewline: false, hideThreadFilterBar: true });
     await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode });
     await page.goto(`/home/${encodeURIComponent(roomId)}`);
   };
   return { ask, open, reader, roomId };
@@ -134,6 +136,64 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
   await expect(shortCard.locator('[data-question-stacked]')).toBeVisible();
   await expectHintBeside(shortCard.getByRole('button', { name: /PDF/ }), 'PDF');
 });
+
+for (const start of ['composer', 'banner'] as const) {
+  test(
+    `answers from banner padding but not after removing a tag from ${start}`,
+    { tag: '@webkit' },
+    async ({ page }) => {
+      test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+      const { ask, open, reader, roomId } = await setup(page);
+      const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: 'Export the monthly totals',
+      });
+      await sendStateEvent(
+        HOMESERVER,
+        reader.accessToken,
+        roomId,
+        'com.mindroom.thread.tags',
+        JSON.stringify([rootId, 'export-check']),
+        { set_by: reader.userId, set_at: new Date().toISOString() }
+      );
+      const questionId = await ask(ANSWER, 'Spreadsheet', rootId);
+      await open('compact');
+      await page.locator(`[data-compact-room-view] [data-thread-root-id="${rootId}"]`).click();
+      await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === rootId);
+
+      const pane = page.locator('[data-conversation-pane="active"]');
+      const banner = pane.locator('[data-thread-context-banner]');
+      const card = pane.locator(`[data-message-id="${questionId}"] [data-question-card]`);
+      const recommended = card.getByRole('button', { name: /Spreadsheet/ });
+      const remove = banner.getByRole('button', { name: 'Remove export-check tag' });
+      await expect(recommended).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Enter$/);
+      const clicks = await recommended.evaluateHandle((button) => {
+        const observed = { count: 0 };
+        button.addEventListener('click', () => {
+          observed.count += 1;
+        });
+        return observed;
+      });
+      const clickPadding = () => banner.click({ position: { x: 6, y: 4 } });
+      if (start === 'composer') {
+        const editor = pane.locator('[data-slate-editor="true"]');
+        await editor.click();
+        await expect(editor).toBeFocused();
+      } else {
+        await clickPadding();
+        await expect(banner).toBeFocused();
+      }
+      await remove.click();
+      await expect(remove).toHaveCount(0);
+      await page.keyboard.press(CHORD);
+      expect(await clicks.jsonValue()).toEqual({ count: 0 });
+
+      await clickPadding();
+      await page.keyboard.press(CHORD);
+      await expect(recommended).toHaveAttribute('aria-pressed', 'true');
+    }
+  );
+}
 
 test.describe('touch-only questions', () => {
   test.use(PHONE);

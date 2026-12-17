@@ -15,6 +15,8 @@ import {
   watchComposerAccount,
 } from '../composer/roomInputDrafts';
 import { claimPendingUpload } from '../composer/pendingUploadSend';
+import { startDetachedDictationSend } from '../composer/dictation/dictationSendHandoff';
+import type { DictationSession } from '../composer/dictation/dictationSession';
 import type { TUploadItem } from '../matrix/state/upload';
 import { agentCallFailureAtom } from '../calls/agent/agentCaller';
 import { initClient } from '../account/lifecycle/initMatrix';
@@ -212,6 +214,92 @@ describe('ClientRoot when an account session ends', () => {
     renderer = undefined;
     expect(leave()).toBe(true);
     pending.finish();
+  });
+
+  it('warns before reload after Matrix accepts the model command but before its result', async () => {
+    const page = new EventTarget();
+    vi.stubGlobal('addEventListener', page.addEventListener.bind(page));
+    vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page));
+    await showPagesOf('alice');
+    const leave = () => page.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(leave()).toBe(true);
+
+    // Only the model result is outstanding. Neither a Matrix send nor an upload is in flight.
+    let rejectChange!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      rejectChange = resolve;
+    });
+    const threadId = '$thread';
+    const composerContext = { roomId: ROOM_ID, threadId };
+    const replyDraft = { userId: '@carol:example.org', eventId: '$question', body: 'Question' };
+    const replyAtom = roomIdToReplyDraftAtomFamily(ROOM_ID);
+    store.set(replyAtom, replyDraft);
+    const startSendSession = vi.fn(async () => undefined);
+    const restoreText = vi.fn();
+    startDetachedDictationSend({
+      store,
+      mx: createClient() as never,
+      ownerKey: 'draft',
+      draftKey: 'draft',
+      roomName: 'Test room',
+      sendContext: {
+        ...composerContext,
+        room: { roomId: ROOM_ID } as never,
+        replyDraft,
+        threadingEnabled: true,
+        signalBridgedRoom: false,
+      },
+      composerContext,
+      session: {
+        finish: async () => ({ status: 'completed', text: 'with examples' }),
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+      } as DictationSession,
+      modelChange: {
+        settled,
+        isApplied: () => false,
+        threadId,
+        pendingMessage: 'Waiting',
+        onUnconfirmed: vi.fn(),
+      },
+      docSnapshot: [{ type: 'paragraph', children: [{ text: 'Explain this' }] }],
+      savedSelection: null,
+      pendingMarks: null,
+      stagedSnapshot: [],
+      tracksEnrollment: false,
+      midTurnMode: 'queue',
+      explicitMidTurnMode: false,
+      isMarkdown: false,
+      ownUserId: '@alice:example.org',
+      parseCommands: false,
+      commandsSnapshot: {},
+      mindroomCommands: [],
+      attachments: {
+        snapshot: () => ({ staged: [], enrolled: [], uploads: [] }),
+        append: vi.fn(),
+        remove: vi.fn(),
+        release: vi.fn(),
+        enroll: vi.fn(),
+        clearEnrollment: vi.fn(),
+        protectPasteItems: () => vi.fn(),
+        subscribe: () => vi.fn(),
+      },
+      sessions: { startSendSession, restoreText },
+      restoreReplyDraft: (reply) => store.set(replyAtom, reply),
+    });
+    await flush();
+    expect(startSendSession).not.toHaveBeenCalled();
+    expect(restoreText).not.toHaveBeenCalled();
+    expect(leave()).toBe(false);
+
+    rejectChange();
+    await flush();
+    expect(startSendSession).not.toHaveBeenCalled();
+    expect(restoreText).toHaveBeenCalledWith(composerContext, [
+      { type: 'paragraph', children: [{ text: 'Explain this with examples' }] },
+    ]);
+    expect(store.get(replyAtom)).toEqual(replyDraft);
+    expect(leave()).toBe(true);
   });
 
   it('gives the next account empty composers in a room both accounts share', async () => {

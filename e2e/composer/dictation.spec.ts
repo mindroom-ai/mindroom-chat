@@ -8,6 +8,7 @@ import {
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
+import { createThreadFixture } from '../helpers/matrix';
 
 // Streaming voice-to-composer dictation: plays a real spoken recording through the AudioWorklet
 // and Silero VAD against mocked /api/dictation/v1/* routes, proving an early segment upload
@@ -364,6 +365,155 @@ test('Finish and send survives immediate switch to another room while transcript
     await expect.poll(() => decodeURIComponent(page.url())).toContain(roomAId);
     await expect(page.getByText(sentText)).toBeVisible({ timeout: 30_000 });
     await expect(composer).not.toContainText(sentText);
+  } finally {
+    await context.close();
+  }
+});
+
+test('Enter finishes and sends dictation once while reading the thread', async ({ browser }) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'needs the disposable homeserver (just hs-up)');
+  test.slow();
+
+  const user = await registerDisposableUser(`dict_enter_${RUN}`, PASSWORD);
+  const { roomId, rootId, replyBody } = await createThreadFixture(HOMESERVER, user.accessToken, {
+    name: `Thread dictation ${RUN}`,
+    rootBody: 'Thread for dictation',
+    replyBody: 'An existing reply to read',
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1600, height: 900 },
+    serviceWorkers: 'block',
+  });
+  try {
+    await context.grantPermissions(['microphone']);
+    await context.addInitScript(installSpokenMicrophone, SPEECH_BASE64);
+    await context.addInitScript(() =>
+      localStorage.setItem('mindroom.threadColumn.layout', '"beside"')
+    );
+    await serveDictationApi(context, user, () => {});
+    const page = await context.newPage();
+    const sent: unknown[] = [];
+    page.on('request', (request) => {
+      if (
+        request.method() === 'PUT' &&
+        new URL(request.url()).pathname.includes('/send/m.room.message/')
+      ) {
+        sent.push(request.postDataJSON());
+      }
+    });
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: user.username,
+      password: PASSWORD,
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+
+    const thread = page.getByTestId('thread-column');
+    const composer = page.locator('[data-editable-name="RoomInput"]:visible');
+    await expect(composer).toHaveCount(2, { timeout: 45_000 });
+    await thread.getByRole('button', { name: 'Dictate', exact: true }).click({ timeout: 30_000 });
+    const transcript = 'Ship the dictation feature today.';
+    await expect(thread.getByTestId('dictation-preview')).toContainText(transcript, {
+      timeout: 30_000,
+    });
+
+    await thread.getByText(replyBody, { exact: true }).click();
+    await expect(
+      thread.locator('[data-message-reading-row]').filter({ hasText: replyBody })
+    ).toBeFocused();
+    await page.keyboard.press('Shift+Enter');
+    await expect(thread.getByRole('button', { name: 'Finish and send' })).toBeEnabled();
+    await page.keyboard.press('Enter');
+
+    await expect(thread.getByTestId('dictation-preview')).toHaveCount(0);
+    await expect(thread.getByText(transcript, { exact: true })).toBeVisible();
+    await expect
+      .poll(() => sent)
+      .toMatchObject([
+        { body: transcript, 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } },
+      ]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('Enter in a thread with a failed dictation send leaves room dictation live', async ({
+  browser,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'needs the disposable homeserver (just hs-up)');
+  test.slow();
+
+  const user = await registerDisposableUser(`dict_enter_blocked_${RUN}`, PASSWORD);
+  const { roomId, rootId, replyBody } = await createThreadFixture(HOMESERVER, user.accessToken, {
+    name: `Blocked thread dictation ${RUN}`,
+    rootBody: 'Thread for a failed dictation send',
+    replyBody: 'A reply in the blocked thread',
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1600, height: 900 },
+    serviceWorkers: 'block',
+  });
+  try {
+    await context.grantPermissions(['microphone']);
+    await context.addInitScript(installSpokenMicrophone, SPEECH_BASE64);
+    await context.addInitScript(() =>
+      localStorage.setItem('mindroom.threadColumn.layout', '"beside"')
+    );
+    await serveDictationApi(context, user, () => {});
+    const page = await context.newPage();
+    const transcribeUrl = (url: URL) =>
+      url.origin === MINDROOM_API && url.pathname === '/api/dictation/v1/transcribe';
+    await page.route(transcribeUrl, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      await route.fulfill({ status: 400, headers: CORS, json: { error: 'Transcription failed' } });
+    });
+    let messageSends = 0;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'PUT' &&
+        new URL(request.url()).pathname.includes('/send/m.room.message/')
+      ) {
+        messageSends += 1;
+      }
+    });
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: user.username,
+      password: PASSWORD,
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+
+    const thread = page.getByTestId('thread-column');
+    const roomFooter = page.locator('[data-footer-of="room"]:visible');
+    await Promise.all([
+      page.waitForResponse(
+        (response) => transcribeUrl(new URL(response.url())) && response.status() === 400,
+        { timeout: 30_000 }
+      ),
+      thread.getByRole('button', { name: 'Dictate', exact: true }).click({ timeout: 30_000 }),
+    ]);
+    await thread.getByRole('button', { name: 'Finish and send' }).click();
+    const retry = thread.getByRole('button', { name: 'Retry and send' });
+    await expect(retry).toBeEnabled();
+    await page.unroute(transcribeUrl);
+
+    await roomFooter.getByRole('button', { name: 'Dictate', exact: true }).click();
+    const roomFinish = roomFooter.getByRole('button', { name: 'Finish and send' });
+    await expect(roomFinish).toBeEnabled();
+    await expect(roomFooter.getByTestId('dictation-preview')).toContainText(
+      'Ship the dictation feature today.',
+      { timeout: 30_000 }
+    );
+
+    await thread.getByText(replyBody, { exact: true }).click();
+    await expect(
+      thread.locator('[data-message-reading-row]').filter({ hasText: replyBody })
+    ).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    await expect(roomFinish).toBeEnabled();
+    await expect(retry).toBeEnabled();
+    expect(messageSends).toBe(0);
   } finally {
     await context.close();
   }

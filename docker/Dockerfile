@@ -11,6 +11,7 @@ FROM --platform=$BUILDPLATFORM node:24-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY patches patches
+COPY vendor/connections vendor/connections
 RUN npm ci
 COPY . .
 # The version the build reports (scripts/build-version.mjs). .git stays out of the build context,

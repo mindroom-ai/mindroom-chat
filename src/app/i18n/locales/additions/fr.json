@@ -427,7 +427,11 @@
       "forgotPassword": "Mot de passe oublié ?",
       "mayUseSso": "Ce compte utilise peut-être la connexion avec {{provider}}. Utilisez le bouton {{provider}} ci-dessus."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "La déconnexion met fin à la transcription de la réunion. L’audio qui n’a pas encore été envoyé peut être perdu."
+    },
     "partUnavailable": {
+      "finishMeeting": "Terminez la transcription de la réunion avant de continuer.",
       "failed": "Impossible de charger cet élément. Vérifiez votre connexion et réessayez.",
       "retry": "Réessayer",
       "reloadNeeded": "Pour le charger, la page doit être rechargée. Les messages non envoyés, les fichiers joints et un appel en cours seraient perdus.",
@@ -882,6 +886,31 @@
       "subspaceOptions": "Options de {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Transcrire une réunion",
+        "busy": "Une réunion est déjà en cours",
+        "checking": "Vérification de la conversation…",
+        "consent": "Confirmez la réunion dans la fenêtre du Mac.",
+        "live": "Enregistrement",
+        "paused": "Enregistrement en pause",
+        "stopping": "Arrêt de l’enregistrement…",
+        "finishing": "Enregistrement arrêté. Finalisation de la transcription…",
+        "saved": "Transcription enregistrée",
+        "private": "Privé",
+        "shared": "Partagé",
+        "gap": "Une partie de l’audio n’a pas pu être transcrite.",
+        "pause": "Mettre la transcription en pause",
+        "resume": "Reprendre la transcription",
+        "stop": "Arrêter la transcription",
+        "open": "Ouvrir la transcription",
+        "issue": {
+          "ineligible": "Cette conversation n’a pas pu être vérifiée pour la transcription.",
+          "roomBusy": "Un appel est déjà en cours dans cette conversation.",
+          "permission": "L’accès à l’audio a été refusé.",
+          "unconfirmed": "Impossible de confirmer la transcription.",
+          "failed": "La transcription n’a pas pu continuer."
+        }
+      },
       "panel": {
         "title": "Appel",
         "close": "Fermer la vue d’appel",
@@ -951,6 +980,11 @@
       "access": {
         "membersCannotJoin": "Les membres de ce salon ne peuvent pas rejoindre ses appels.",
         "allowMembers": "Autoriser les membres"
+      },
+      "external": {
+        "title": "Appel externe",
+        "inApp": "Appel dans {{appName}}",
+        "others": "Autres personnes"
       },
       "transcript": {
         "title": "Appel vocal",
@@ -1844,6 +1878,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Choisissez et enregistrez un serveur MindRoom de confiance pour ce compte sur cet appareil avant de gérer les connexions.",
+      "chooseServer": "Choisissez un serveur MindRoom pour gérer ses connexions.",
+      "untrustedServer": "Ce lien désigne un serveur qui n’est pas disponible pour ce compte. Choisissez un serveur de confiance pour continuer.",
+      "loading": "Chargement de Connexions…",
+      "unsupported": "Ce serveur MindRoom ne prend pas en charge Connexions dans Chat. Ouvrez plutôt le portail dans le navigateur.",
+      "denied": "Ce serveur n’a pas autorisé ce compte à utiliser Connexions.",
+      "unavailable": "Impossible de charger Connexions depuis ce serveur.",
+      "browserFailed": "Impossible d’ouvrir le navigateur. Réessayez."
+    },
+    "connectionsNav": {
+      "description": "Gérez les comptes, clés, contacts et applications utilisés par vos agents.",
+      "sidebarLabel": "Afficher Connexions dans la barre latérale",
+      "sidebarDescription": "Même masqué, Connexions reste accessible dans le menu ⋮ de l’accueil. Ce réglage est synchronisé sur vos appareils.",
+      "manageAccounts": "Gérer les comptes",
+      "agentServices": "Gérer les connexions de l’agent"
+    },
     "titlebar": {
       "back": "Retour",
       "forward": "Avancer",
@@ -2900,6 +2951,10 @@
     "replyInThread": "Répondre dans le fil…",
     "newThread": "Nouveau fil…",
     "newThreadIn": "Nouveau fil dans {{room}}…",
+    "modelChangeDraftEdited": "Le brouillon a été modifié pendant le changement de modèle. Relisez-le, puis renvoyez-le.",
+    "modelChangePending": "Message non envoyé. Attendez la fin du changement de modèle, puis renvoyez-le.",
+    "modelChangeNotConfirmed": "Votre message n’a pas été envoyé, car le changement de modèle n’a pas été confirmé.",
+    "modelChangeSending": "Envoi après le changement de modèle…",
     "newThreadWith": "Nouveau fil avec {{name}}…",
     "aiEdit": {
       "actions": {
