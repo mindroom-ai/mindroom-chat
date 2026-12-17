@@ -5,7 +5,7 @@ import { isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { getEditedEvent } from '../matrix/room';
 
-/** The first unread row we can identify in the history available at opening. */
+/** The first unread row, null for Latest, or undefined while the boundary is unknown. */
 export const firstUnreadThreadRow = ({
   room,
   thread,
@@ -22,7 +22,7 @@ export const firstUnreadThreadRow = ({
   events: readonly MatrixEvent[];
   historyStartsAtRoot: boolean;
   visibleRow: (event: MatrixEvent) => string | undefined;
-}): string | undefined => {
+}): string | null | undefined => {
   const root = events.find((event) => event.getId() === threadId);
   const rootRow = root && visibleRow(root);
   if (root && rootRow && isMainTimelineMessageUnread(room, root, viewerId)) return rootRow;
@@ -43,18 +43,18 @@ export const firstUnreadThreadRow = ({
     thread,
     knownTargets: collectThreadReceiptEvents(replies),
     includeUnresolvedUnthreaded: false,
+    acknowledgedOnly: true,
     onUnresolved: () => {
       unresolved = true;
     },
   });
-  if (unresolved) return undefined;
   // A receipt inside the loaded window can establish the boundary without older pages.
   if (!historyStartsAtRoot && !replies.some(({ event }) => !isAfterThreadReceipt(state, event)))
     return undefined;
   for (const { event, finish } of replies) {
     if (event.getSender() === viewerId || !isAfterThreadReceipt(state, event, finish)) continue;
     const row = visibleRow(event);
-    if (row) return row;
+    if (row) return unresolved ? undefined : row;
   }
-  return undefined;
+  return null;
 };

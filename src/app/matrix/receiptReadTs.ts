@@ -13,6 +13,7 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../lib/isRecord';
 import { isClientClosed, onClientClose } from './client/closeClient';
 import { readSavedReceiptEventTs } from './client/savedSyncReceipts';
+import { scopedReceiptAcks } from './scopedReceiptAcks';
 import {
   confirmedReceiptTarget,
   receiptTargetEvents,
@@ -287,10 +288,10 @@ const seenReceipts = (room: Room, userId: string, threadId: string): SeenReceipt
   return receipts;
 };
 
-const unthreadedReceipts = (room: Room, userId: string) => {
+const unthreadedReceipts = (room: Room, userId: string, acknowledgedOnly = false) => {
   const receipts: { eventId: string | undefined; ts: number }[] = seenReceipts(room, userId, '');
   const sdk = room?.getLastUnthreadedReceiptFor?.(userId);
-  if (sdk) receipts.push({ eventId: unthreadedReceiptEvents.get(sdk), ts: sdk.ts });
+  if (sdk && !acknowledgedOnly) receipts.push({ eventId: unthreadedReceiptEvents.get(sdk), ts: sdk.ts });
   return receipts;
 };
 
@@ -311,6 +312,7 @@ export const unthreadedReceiptReadTs = (
 export const contextReceiptReadTs = (room: Room, userId: string, lookup?: RoomReceiptLookup) =>
   maxOf(
     unthreadedReceiptReadTs(room, userId, room, lookup),
+    ...scopedReceiptAcks(userId, room?.roomId, MAIN_ROOM_TIMELINE).map((ack) => ack[3]),
     ...seenReceipts(room, userId, MAIN_ROOM_TIMELINE).map(({ eventId, ts }) =>
       receiptReadTs(room, room, eventId, ts, lookup, userId)
     )
@@ -324,12 +326,13 @@ export const threadedReceiptEventIds = (
   room: Room,
   userId: string,
   threadId: string,
-  thread?: Thread | null
+  thread?: Thread | null,
+  acknowledgedOnly = false
 ) => {
   const ids = acknowledgedThreadReceiptEventIds(room, userId, threadId);
   for (const type of readTypes) {
     // An SDK synthetic receipt can mask the real receipt outside the loaded timeline.
-    for (const realOnly of [false, true]) {
+    for (const realOnly of acknowledgedOnly ? [true] : [false, true]) {
       const receipt = thread?.getReadReceiptForUserId?.(userId, realOnly, type);
       if (receipt && receipt.data?.thread_id === threadId) ids.add(receipt.eventId);
     }
@@ -348,6 +351,7 @@ export const exactThreadReceiptState = (
     knownEvents = [],
     knownTargets,
     includeUnresolvedUnthreaded = true,
+    acknowledgedOnly = false,
     onUnresolved,
   }: {
     thread?: Thread | null | undefined;
@@ -356,6 +360,7 @@ export const exactThreadReceiptState = (
     knownTargets?: ReadonlyMap<string, MatrixEvent> | undefined;
     /** Display can estimate with receipt time; sending must use actual event positions. */
     includeUnresolvedUnthreaded?: boolean;
+    acknowledgedOnly?: boolean;
     onUnresolved?: () => void;
   } = {}
 ) => {
@@ -367,7 +372,7 @@ export const exactThreadReceiptState = (
     findRoomReceiptEvent(room, id, lookup) ??
     knownEvents.find((event) => event?.getId() === id) ??
     knownTargets?.get(id);
-  for (const { eventId, ts } of unthreadedReceipts(room, userId)) {
+  for (const { eventId, ts } of unthreadedReceipts(room, userId, acknowledgedOnly)) {
     const resolved = eventId
       ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
       : undefined;
@@ -377,7 +382,9 @@ export const exactThreadReceiptState = (
   }
   const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
-  for (const id of threadedReceiptEventIds(room, userId, threadId, thread)) {
+  if (roomId) for (const [, , id, ts] of scopedReceiptAcks(userId, roomId, threadId)) advance(id, ts);
+  for (const id of threadedReceiptEventIds(room, userId, threadId, thread, acknowledgedOnly)) {
+    if (readPositions.has(id)) continue;
     const raw = find(id);
     const owner = receiptTargetThreadId(roomId, raw, find);
     const ts =

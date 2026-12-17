@@ -673,7 +673,11 @@ test(`${title} (phone, Chromium)`, async ({ browser, baseURL }) => {
   }
 });
 
-test('a held incremental sync cannot choose a bare thread landing', async ({ page }) => {
-  test.setTimeout(120_000);
-  await threadOpenLandings(page, 'held-sync', true);
+test.describe('fixed stale sync', () => {
+  test.use({ screenshot: 'off' });
+
+  test('a held incremental sync cannot choose a bare thread landing', async ({ page }) => {
+    test.setTimeout(120_000);
+    await threadOpenLandings(page, 'held-sync', true);
+  });
 });

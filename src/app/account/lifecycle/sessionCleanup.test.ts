@@ -39,6 +39,7 @@ import {
   sidebarFoldsCacheStorageKey,
   sidebarFoldsPendingStorageKey,
 } from '../../preferences/accountStorageKeys';
+import { clearScopedReceiptAcks, scopedReceiptAcks } from '../../matrix/scopedReceiptAcks';
 import { pendingRoamingSettingsKey } from '../../preferences/roamingSettings';
 import {
   clearThreadReceiptTargets,
@@ -141,6 +142,26 @@ it('clears only the logged-out account receipt targets from storage and memory',
   expect(getRoomReceiptTargetTs(bob, room, '$target')).toBe(123);
   clearThreadReceiptTargets(alice);
   clearThreadReceiptTargets(bob);
+});
+
+it('clears acknowledged receipt positions only for the removed account', async () => {
+  const values = stubLocalStorage();
+  const alice = '@ack-alice:example.org';
+  const bob = '@ack-bob:example.org';
+  const room = '!room:example.org';
+  const fact = [room, '$root', '$target', 123];
+  const key = (user: string) => `mindroom.scopedReceiptAcks:${encodeURIComponent(user)}`;
+  for (const user of [alice, bob]) {
+    values.set(key(user), JSON.stringify([fact]));
+    expect(scopedReceiptAcks(user, room, '$root')).toEqual([fact]);
+  }
+  await clearUserUiState(alice);
+  expect(values.has(key(alice))).toBe(false);
+  expect(scopedReceiptAcks(alice, room, '$root')).toEqual([]);
+  expect(values.has(key(bob))).toBe(true);
+  expect(scopedReceiptAcks(bob, room, '$root')).toEqual([fact]);
+  clearScopedReceiptAcks(alice);
+  clearScopedReceiptAcks(bob);
 });
 
 it('drops the signed-out computer preference and the legacy key, but keeps the other account', async () => {

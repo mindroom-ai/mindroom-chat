@@ -20,6 +20,7 @@ import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdi
 import { SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
 import * as roomUnread from '../matrix/state/roomToUnread';
+import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
@@ -102,6 +103,7 @@ describe('thread receipt unread state with SDK models', () => {
 
   afterEach(() => {
     clearThreadReceiptTargets(USER_ID);
+    clearScopedReceiptAcks(USER_ID);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
   });
@@ -136,8 +138,12 @@ describe('thread receipt unread state with SDK models', () => {
     expect(read().readPositions.get('$finish')).toBe(3000);
     expect(isAfterThreadReceipt(read(), reply, finish)).toBe(false);
     expect(read('$other').readUpToTs).toBeUndefined();
-    expect(getMainTimelineReadTs(new Room(ROOM_ID, mx, USER_ID), USER_ID)).toBe(-Infinity);
-
+    const nextReplay = new Room(ROOM_ID, mx, USER_ID);
+    expect(getMainTimelineReadTs(nextReplay, USER_ID)).toBe(-Infinity);
+    replay.getUnfilteredTimelineSet().addLiveEvent(message('$main', 4000), { addToState: false });
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    expect(getMainTimelineReadTs(nextReplay, USER_ID)).toBe(4000);
+    expect(read().readUpToTs).toBe(3000);
   });
 
   it('does not carry a guest echo or a late signout response into a reload', async () => {

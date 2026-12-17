@@ -27,7 +27,6 @@ import {
   markThreadFinishAsRead,
   threadOpeningReceiptTarget,
 } from '../notifications/readReceipts';
-import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
 import { ThreadTimelineHeader } from '../threads/ThreadTimelineHeader';
@@ -350,7 +349,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     | undefined
   >(visit, () => undefined);
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
-  const openingPending = bareOpening && !opening && openingAtLatest;
+  const opened = useViewScopedFlag(visit);
+  const openingPending = bareOpening && !opening && !opened.current.value && openingAtLatest;
   const opensAtLatest = openingAtLatest && !forkAt && !opening?.eventId;
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const unreadIndex = opening?.eventId ? threadEventIndexMap.get(opening.eventId) : undefined;
@@ -1268,15 +1268,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
   );
   const { open, history } = session.snapshot;
-  const serverSyncApplied = useServerSyncApplied(mx);
   useLayoutEffect(() => {
     if (!openingPending || !bottomFollow.isOpeningThread(visit) || !threadEvents.length) return;
     // startOpen can reset this route before its new state is published.
-    if (
-      !open.settled ||
-      !serverSyncApplied ||
-      open.editResetEpoch !== session.commands.readEditResetEpoch()
-    )
+    if (!open.windowReady || open.editResetEpoch !== session.commands.readEditResetEpoch())
       return;
     const eventId = viewerId
       ? firstUnreadThreadRow({
@@ -1294,9 +1289,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             return !isReplyAboveRowHidden(event) && threadEventIndexMap.has(id) ? id : undefined;
           },
         })
-      : undefined;
+      : null;
+    if (eventId === undefined) return;
     setOpening({
-      eventId,
+      eventId: eventId ?? undefined,
       events: ownThreadEvents,
       target: threadOpeningReceiptTarget(room, threadId, ownThreadEvents),
     });
@@ -1342,16 +1338,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
-  const opened = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey: visit,
     opensAtLatest: openingAtLatest,
     waitingToLand: openingPending || unreadIndex !== undefined,
     onDeadline: bareOpening
       ? () => {
-          if (!bottomFollow.isOpeningThread(visit)) return;
-          // Reveal the available rows without reading or repositioning the unfinished opening.
           opened.current.value = true;
+          if (!bottomFollow.isOpeningThread(visit)) return;
+          // Retire unread selection, but let a late first page take the normal Latest position.
+          setOpening(undefined);
+          if (!threadEvents.length) return;
           bottomFollow.disarm();
           const area = scrollRef.current;
           if (area) setAtBottom(isAtLatestEdge(area));

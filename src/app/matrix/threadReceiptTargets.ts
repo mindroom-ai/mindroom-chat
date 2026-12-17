@@ -44,12 +44,12 @@ const parse = (raw: string | null): Target[] => {
   }
 };
 
-const newest = (entries: Target[]): Targets => {
+export const boundedReceiptFacts = (entries: Target[], keyOf: (target: Target) => string) => {
   const targets: Targets = new Map();
   const counts = new Map<string, number>();
   for (const target of entries.sort((a, b) => b[3] - a[3])) {
-    const [roomId, , eventId] = target;
-    const key = targetKey(roomId, eventId);
+    const [roomId] = target;
+    const key = keyOf(target);
     const count = counts.get(roomId) ?? 0;
     if (targets.has(key) || count >= MAX_PER_ROOM) continue;
     targets.set(key, target);
@@ -58,6 +58,9 @@ const newest = (entries: Target[]): Targets => {
   }
   return targets;
 };
+
+const newest = (entries: Target[]) =>
+  boundedReceiptFacts(entries, ([roomId, , eventId]) => targetKey(roomId, eventId));
 
 const cached = (userId: string): Targets => {
   const known = cache.get(userId);

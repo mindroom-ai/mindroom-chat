@@ -3,6 +3,7 @@ import { getSafeLocalStorage, getStorageKeysSafe, removeStorageItemSafe } from '
 export const CACHE_OWNED_LOCAL_STORAGE_PREFIXES = [
   'mindroom_client_',
   'mindroom.threadReceiptTargets:',
+  'mindroom.scopedReceiptAcks:',
   'mx_pending_events_',
   'mxjssdk_memory_filter_',
 ] as const;
