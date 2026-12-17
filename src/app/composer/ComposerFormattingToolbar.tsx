@@ -294,6 +294,7 @@ export function ComposerInlineFormatting({
             liveAnchor
             available={count < formatCount}
             unavailableFocus={toggleRef}
+            editorOnTriggerDismiss={editor}
             beforeOpen={() => {
               savedSelection.current = { range: editor.selection, marks: editor.marks };
             }}

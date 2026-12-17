@@ -10,6 +10,8 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
+import type { Editor } from 'slate';
+import { ReactEditor } from 'slate-react';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { Box, Icon, Icons, toRem, type IconSrc, type RectCords } from 'folds';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -49,6 +51,8 @@ type ComposerMenuButtonProps = {
   available?: boolean;
   /** Keep focus on pointer down until the caller has saved the editor selection. */
   beforeOpen?: () => void;
+  /** Resume typing when the pointer dismisses the menu at its covered opener. */
+  editorOnTriggerDismiss?: Editor;
   /** The menu's entries, `MenuEntry` rows that close the menu through the controls. */
   children(controls: ComposerMenuControls): ReactNode;
 };
@@ -72,6 +76,7 @@ export function ComposerMenuButton({
   unavailableFocus,
   available = true,
   beforeOpen,
+  editorOnTriggerDismiss,
   children,
 }: ComposerMenuButtonProps) {
   const [open, setOpen] = useState<RectCords | { closeLabel: string }>();
@@ -137,9 +142,29 @@ export function ComposerMenuButton({
               returnFocusOnDeactivate: false,
               isKeyForward: arrowKey('arrowdown'),
               isKeyBackward: arrowKey('arrowup'),
-              // A press on the button closes the menu here too; the shared Menu drops the click
-              // that ends it (ui/glass/menuBehaviour.ts).
-              clickOutsideDeactivates: close,
+              // The shared Menu drops the click that ends this press on the opener.
+              clickOutsideDeactivates: (event) => {
+                const trigger = buttonRef.current;
+                const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+                if (
+                  editorOnTriggerDismiss &&
+                  point &&
+                  event.target === menuRef.current?.closest('[data-popout]') &&
+                  trigger?.contains(
+                    document.elementsFromPoint(point.clientX, point.clientY)[1] ?? null
+                  )
+                ) {
+                  event.preventDefault();
+                  afterCloseRef.current = () => {
+                    const active = document.activeElement;
+                    if (active !== document.body && active !== trigger) return;
+                    const marks = editorOnTriggerDismiss.marks;
+                    ReactEditor.focus(editorOnTriggerDismiss);
+                    editorOnTriggerDismiss.marks = marks;
+                  };
+                }
+                return close();
+              },
               escapeDeactivates: () => {
                 afterCloseRef.current = focusButton;
                 return close();

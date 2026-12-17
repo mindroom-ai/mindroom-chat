@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Icons, type IconSrc, type RectCords } from 'folds';
+import type { Editor } from 'slate';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import { MenuEntry } from '../ui/MenuEntry';
 import { useDebugMode } from '../diagnostics/useDebugMode';
@@ -15,6 +16,7 @@ export type ComposerExtraVoiceAction = {
 };
 
 type ComposerActionsMenuProps = {
+  editorOnTriggerDismiss?: Editor;
   formattingOpen?: boolean;
   onAttach(): void;
   /** Stages this device's diagnostics as a file; offered while debug mode is on. */
@@ -33,6 +35,7 @@ type ComposerActionsMenuProps = {
  * Emoji here to leave more room for text.
  */
 export function ComposerActionsMenu({
+  editorOnTriggerDismiss,
   formattingOpen,
   onAttach,
   onAttachAppLogs,
@@ -45,7 +48,11 @@ export function ComposerActionsMenu({
   const debugMode = useDebugMode();
 
   return (
-    <ComposerMenuButton label={t('composer.moreActions')} icon={Icons.PlusCircle}>
+    <ComposerMenuButton
+      label={t('composer.moreActions')}
+      icon={Icons.PlusCircle}
+      editorOnTriggerDismiss={editorOnTriggerDismiss}
+    >
       {({ choose, chooseAt }) => (
         <>
           <MenuEntry

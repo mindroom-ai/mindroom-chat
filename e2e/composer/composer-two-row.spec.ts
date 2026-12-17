@@ -780,10 +780,12 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await navigate(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
   const column = page.getByTestId('thread-column');
   const thread = column.locator('[data-footer-of="thread"]');
+  const threadText = thread.locator('[data-editable-name="RoomInput"]');
+  const threadDraft = 'Thread-only draft.';
   const threadFormatting = thread.getByRole('button', { name: 'Formatting', exact: true });
   const splitter = column.getByRole('separator');
   await splitter.press('Home');
-  await thread.locator('[data-editable-name="RoomInput"]').fill(draft);
+  await threadText.fill(threadDraft);
   await expect(thread.getByRole('button', { name: 'AI edit', exact: true })).toBeVisible();
   await expect(thread.getByRole('button', { name: 'Dictate', exact: true })).toBeVisible();
   await checkThreadModel();
@@ -803,6 +805,30 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await formatting.click();
   await expect(button(page, 'More formatting')).toBeVisible();
   await expectInlineGeometry(page, toolbar);
+
+  const dismissAt = async (name: string, destination = button(page, name)) => {
+    const menu = page.getByRole('menu', { name, exact: true });
+    await button(page, name).click();
+    await expect(menu).toBeVisible();
+    const { x, y, width, height } = await boxOf(name, destination);
+    // The backdrop, not the covered trigger, receives this press.
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await expect(menu).toBeHidden();
+  };
+  await text.fill(draft);
+  await text.press('ControlOrMeta+b');
+  await dismissAt('More formatting');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Period');
+  await expect(text).toHaveText(`${draft} .`);
+  await dismissAt('More actions');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Period');
+  await expect(text).toHaveText(`${draft} . .`);
+  await expect(text.locator('strong')).toHaveText('. .');
+  await expect(threadText).toHaveText(threadDraft);
+  await dismissAt('More actions', threadText);
+  await expect(text).not.toBeFocused();
 
   const send = button(page, 'Send message');
   await page.setViewportSize({ width: (await widths(page)).viewport, height: 240 });
