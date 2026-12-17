@@ -254,9 +254,11 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
   it('pages on an upward wheel after moving a short caught-up thread to another pane', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const probe = vi.spyOn(await import('../../event-store/cache/cacheProbe'), 'countCacheProbe');
+    const paginate = vi.spyOn(await import('../roomTimelinePaginationWindow'), 'useThreadAutoPaginateBack');
     const threadId = '$short-handoff';
     const { initialEvents, model } = buildThread(threadId, '$short-');
-    const room = makeRoom({ liveEvents: [] });
+    Object.assign(model, { initialEventsFetched: true, initialize: () => undefined });
+    const room = makeRoom({ liveEvents: [model.rootEvent] });
     room.getThread = () => model;
     setThreadEvents([model.rootEvent, initialEvents.at(-1)!]);
     const { createNodeMock, renderThread, scrollElement } = makePinHarness(RoomTimeline, room, {
@@ -270,12 +272,14 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         renderer = create(renderThread(threadId), { createNodeMock });
         await flushAsyncWork(15);
       });
+      expect(paginate.mock.lastCall?.[0]).toMatchObject({ showLoadOlder: true, allowShortWheel: true, paginatingBack: false });
       await act(async () => {
         scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: -80 }));
         await flushAsyncWork();
       });
       expect(probe).toHaveBeenCalledWith('threadAutoPaginateBackFired');
     } finally {
+      paginate.mockRestore();
       probe.mockRestore();
       act(() => renderer?.unmount());
     }

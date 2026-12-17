@@ -23,7 +23,7 @@ import {
 } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
-import { markThreadFinishAsRead } from '../notifications/readReceipts';
+import { markThreadFinishAsRead, onThreadMarkedRead } from '../notifications/readReceipts';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
 import { ThreadTimelineHeader } from '../threads/ThreadTimelineHeader';
@@ -91,6 +91,7 @@ import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
   getEventElementById,
+  isAtLatestEdge,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
@@ -1460,6 +1461,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const scroller = scrollRef.current;
     return showsReadableRows && !(checksPreview && scroller && hasOpeningPreview(scroller));
   }, [checksPreview, hasOpeningPreview, scrollRef, showsReadableRows]);
+  useLayoutEffect(() => {
+    if (edgeReadAllowed || hideOpeningThreadRows || !timelineAtLiveEnd || restoring) return;
+    return onThreadMarkedRead((readRoom, rootId) => {
+      const area = scrollRef.current;
+      if (readRoom !== room || rootId !== threadId || !area || !isAtLatestEdge(area)) return;
+      opening.markedReadAtEdge();
+      forceLayoutRender();
+    });
+  }, [edgeReadAllowed, hideOpeningThreadRows, opening, restoring, room, scrollRef, threadId, timelineAtLiveEnd]);
   useThreadReadingPlace(
     threadReadingMemory,
     scrollElement,

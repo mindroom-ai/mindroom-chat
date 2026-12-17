@@ -7,6 +7,9 @@ export type ThreadReadProtection = 'pending' | 'pending-at-edge' | 'gap' | 'unre
 export const needsThreadHistory = (proof?: ThreadReadProtection) =>
   proof === 'gap' || proof === 'pending' || proof === 'pending-at-edge';
 
+export const allowsThreadEdgeRead = (proof?: ThreadReadProtection) =>
+  proof === undefined || proof === 'end';
+
 type Start = 'pending' | 'latest' | 'target' | 'restore' | 'none';
 type Proof =
   | { arrived: boolean; preview?: MatrixEvent }
@@ -29,9 +32,9 @@ export const createThreadOpeningVisit = (
     : initial;
   let destination: Start | ThreadOpeningChoice = start;
   const placing = () => owner.isOpeningThread(visit, automatic);
-  const canRead = () => proof === undefined || proof === 'end';
   const protection = (): ThreadReadProtection | undefined =>
     typeof proof === 'object' ? (proof.arrived ? 'pending-at-edge' : 'pending') : proof;
+  const canRead = () => allowsThreadEdgeRead(protection());
   const preview = () => typeof proof === 'object' ? proof.preview : undefined;
   const incomplete = () => proof === 'gap' || (!!preview() && (destination === 'gap' || (typeof destination === 'object' && destination.incomplete)));
   return {
@@ -83,6 +86,10 @@ export const createThreadOpeningVisit = (
       else if (proof === 'unreached') proof = 'end';
       else return false;
       return true;
+    },
+    markedReadAtEdge() {
+      owner.finishPlacement(visit);
+      proof = 'end';
     },
     jumpToLatest() {
       proof = undefined;

@@ -315,7 +315,8 @@ const threadReceiptReads = (
   thread: Thread,
   userId: string | null,
   target: MatrixEvent,
-  parent?: MatrixEvent
+  parent?: MatrixEvent,
+  realOnly = false
 ) => {
   const targetId = target.getId();
   if (!targetId) return true;
@@ -324,6 +325,7 @@ const threadReceiptReads = (
   const { readPositions } = exactThreadReceiptState(room, userId, thread.id, {
     thread,
     knownEvents: [target, parent, finish],
+    realOnly,
     includeUnresolvedUnthreaded: false,
   });
   const events = thread.events ?? [];
@@ -446,6 +448,16 @@ const reachedReply = (
   return reply === renderTail ? target : newer(finishingEditOf(renderTail, thread), target);
 };
 
+// Explicit whole-thread reads only. A passive receipt, including a synthetic local echo,
+// cannot tell an open view that the reader chose to acknowledge missing history.
+const markedRead = new Set<(room: Room, rootId: string) => void>();
+export const onThreadMarkedRead = (listener: (room: Room, rootId: string) => void) => {
+  markedRead.add(listener);
+  return () => {
+    markedRead.delete(listener);
+  };
+};
+
 /**
  * Reads one thread: its root (`markThreadRootAsRead`), then a receipt scoped to the thread on its
  * newest reply or the edit that finished one (`latestThreadReply`), or on `seen`, an event of the
@@ -490,14 +502,26 @@ export const markThreadAsRead = async (
     shown?.find((event) => event.getId() === target.relationEventId) ??
     (target === tail?.target ? tail.parent : undefined) ??
     sdkTail;
-  if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent)) return;
+  const explicit = !shown && !seen;
+  const confirm = () => {
+    if (!explicit || !markedRead.size) return;
+    const live = room.getThread(rootId);
+    if (live && wholeThreadTail(room, live).target?.getId() === targetId)
+      markedRead.forEach((notify) => notify(room, rootId));
+  };
+  if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent)) {
+    if (explicit && threadReceiptReads(room, current, mx.getUserId(), target, parent, true))
+      confirm();
+    return;
+  }
   const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
   // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
   const liveTail = !shown && current ? wholeThreadTail(room, current).target : undefined;
   const reachesTail = shown
     ? !current || receiptReachesKnownTail(current, target, shown)
     : !liveTail || liveTail.getTs() <= target.getTs();
-  await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
+  const sent = reachesTail ? sendOwnReceipt(sendTarget) : sendTarget();
+  await send(sent?.then(confirm));
 };
 
 const readShownThreadReplies = async (

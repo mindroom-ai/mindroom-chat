@@ -888,6 +888,7 @@ vi.mock('../../notifications/readReceipts', () => ({
   markMainTimelineAsRead: vi.fn(),
   markRoomAndThreadsAsRead: vi.fn(),
   markThreadAsRead: vi.fn(),
+  onThreadMarkedRead: () => undefined,
 }));
 
 vi.mock('../../lib/dom', async (importOriginal) => ({

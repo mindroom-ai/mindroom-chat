@@ -1,5 +1,5 @@
 import type { ScrollToBottomState } from './bottomFollowOwner';
-import type { ThreadReadProtection } from './threadOpeningVisit';
+import { allowsThreadEdgeRead, type ThreadReadProtection } from './threadOpeningVisit';
 import {
   useCallback,
   useEffect,
@@ -180,7 +180,11 @@ export const useThreadReadingPlace = (
       const view = scrollElement.getBoundingClientRect();
       if (!view.height) return;
       const protection = latest.current.readProtection();
-      if (isAtLatestEdge(scrollElement) && latest.current.canKeepLatest()) {
+      if (
+        allowsThreadEdgeRead(protection) &&
+        isAtLatestEdge(scrollElement) &&
+        latest.current.canKeepLatest()
+      ) {
         memory.place = moving ? { latest: true, readProtection: protection } : undefined;
         return;
       }

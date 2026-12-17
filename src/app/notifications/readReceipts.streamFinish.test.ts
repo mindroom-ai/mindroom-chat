@@ -1,7 +1,7 @@
 import { MatrixEvent, ReceiptType, RelationType } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
-import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
+import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead, onThreadMarkedRead } from './readReceipts';
 
 // A streamed reply ends with an edit the server counts as new, so the thread receipt has to reach
 // that edit. The SDK's thread model holds the edits of its replies, marked with the thread's ID.
@@ -87,6 +87,31 @@ const receiptTarget = (mx: ReturnType<typeof setup>) => {
 };
 
 describe('markThreadAsRead, streamed replies', () => {
+  it('only confirms an explicit read of the current tail after a successful send', async () => {
+    const answer = reply('$answer', 2);
+    const events = [answer];
+    const mx = setup(events);
+    const confirmed = vi.fn();
+    const stop = onThreadMarkedRead(confirmed);
+    const mark = (shown?: MatrixEvent[]) =>
+      markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false, undefined, shown);
+    try {
+      mx.sendReceipt.mockResolvedValue(undefined);
+      await mark(events);
+      mx.sendReceipt.mockRejectedValueOnce(new Error('offline'));
+      await mark();
+      mx.sendReceipt.mockImplementationOnce(async () => {
+        events.push(editIn('$finish', 4, '$answer', 'completed'));
+      });
+      await mark();
+      expect(confirmed).not.toHaveBeenCalled();
+      await mark();
+      expect(confirmed).toHaveBeenCalledExactlyOnceWith(mx.getRoom(), THREAD_ID);
+    } finally {
+      stop();
+    }
+  });
+
   it('sends the thread receipt on the edit that finished the reply', async () => {
     const answer = reply('$answer', 2);
     const finish = editIn('$finish', 4, '$answer', 'completed');
