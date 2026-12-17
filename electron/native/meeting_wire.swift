@@ -196,7 +196,8 @@ struct MeetingEpisodes {
 
 // The writer holds this reservation through the entire line, but never holds the lock across write().
 struct MeetingOutputBudget {
-    static let reliableLimit = 4 * 1_300_000
+    static let maxFrameBytes = 1_300_000 // Includes the newline.
+    static let reliableLimit = 4 * maxFrameBytes
     private(set) var reliable = 0
     private(set) var side = false
 

@@ -766,6 +766,7 @@ it.each(['pause', 'stop', 'replace offer', 'release', 'crash'] as const)(
 it.each([true, false])(
   'keeps a protected owner through a bounded holding frame (discard=%s)',
   async (discard) => {
+    vi.useFakeTimers({ toFake: ['performance'] });
     const { helper, manager, events } = fixture();
     const telemetry = vi.fn();
     manager.setLiveSink({ devices: vi.fn(), telemetry });
@@ -785,13 +786,17 @@ it.each([true, false])(
       helper.emitMessage(frame);
     expect(manager.status().activeSession?.holdingRemainingMs).toBeUndefined();
     helper.emitMessage(hold);
-    helper.emitMessage(hold);
     helper.emitMessage({ type: 'session-paused', sessionId, paused: true });
     expect(manager.status().activeSession).toMatchObject({
       privacyWindowMs: 10_000,
       holdingRemainingMs: 9_999,
       paused: false,
     });
+    vi.advanceTimersByTime(2_500);
+    helper.emitMessage(hold); // A duplicate must not extend the deadline.
+    expect(manager.status().activeSession?.holdingRemainingMs).toBe(7_499);
+    vi.advanceTimersByTime(8_000);
+    expect(manager.status().activeSession?.holdingRemainingMs).toBe(0);
     expect(manager.inputDevices(sessionId)).toBeNull();
     manager.control('stop', sessionId);
     manager.control('resume', sessionId);

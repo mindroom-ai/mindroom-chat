@@ -95,7 +95,7 @@ export class MeetingCaptureManager {
   private config = emptyConfig;
   private helperSupportsDiscard?: boolean;
   private permissions = unknownPermissions;
-  private active: ActiveMeetingSession | null = null;
+  private active: (ActiveMeetingSession & { holdingUntil?: number }) | null = null;
   private destination: MeetingDestinationOption | undefined;
   private saved = new Map<string, { destination: MeetingDestinationOption; eventId?: string }>();
   private discarding = false;
@@ -112,12 +112,23 @@ export class MeetingCaptureManager {
   ) {}
 
   status(): MeetingCaptureStatus {
+    let activeSession: ActiveMeetingSession | null = null;
+    if (this.active) {
+      const { holdingUntil, ...session } = this.active;
+      activeSession =
+        holdingUntil === undefined
+          ? session
+          : {
+              ...session,
+              holdingRemainingMs: Math.max(0, Math.ceil(holdingUntil - performance.now())),
+            };
+    }
     return {
       supported: this.reason === undefined,
       ...(this.reason ? { unsupportedReason: this.reason } : {}),
       watcherEnabled: this.helper !== undefined && this.config.enabled,
       permissions: this.permissions,
-      activeSession: this.active,
+      activeSession,
     };
   }
 
@@ -474,20 +485,20 @@ export class MeetingCaptureManager {
         remainingMs === undefined ||
         !active.privacyWindowMs ||
         active.paused ||
-        active.holdingRemainingMs !== undefined ||
+        active.holdingUntil !== undefined ||
         this.discarding
       )
         return;
       this.stopping = true;
       this.clearLive();
-      this.active = { ...active, holdingRemainingMs: remainingMs };
+      this.active = { ...active, holdingUntil: performance.now() + remainingMs };
       this.io.emit({ type: 'session-holding', sessionId: active.sessionId, remainingMs });
     } else if (frame.type === 'session-gap' && active.privacyWindowMs && !this.discarding) {
       this.io.emit({ type: 'session-gap', sessionId: active.sessionId });
     } else if (
       frame.type === 'session-paused' &&
       typeof frame.paused === 'boolean' &&
-      active.holdingRemainingMs === undefined &&
+      active.holdingUntil === undefined &&
       !this.discarding
     ) {
       if (frame.paused) this.clearLive();

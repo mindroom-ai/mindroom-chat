@@ -17,7 +17,7 @@ type Session = {
   spool: MeetingSpool;
   resumeAfter?: number;
   holdingUntil?: number;
-  offRecord?: boolean;
+  intentionalPause?: boolean;
   stoppedAt?: number;
   earlyTimer?: ReturnType<typeof setTimeout>;
   confirming?: boolean;
@@ -30,7 +30,7 @@ const recording = (
     native: { appName, paused, privacyWindowMs },
     choice: { destination },
     holdingUntil,
-    offRecord,
+    intentionalPause,
   }: Session,
   phase: NonNullable<CaptureView['recording']>['phase']
 ): CaptureView['recording'] => ({
@@ -39,7 +39,7 @@ const recording = (
   destination,
   ...(privacyWindowMs !== undefined && { privacyWindowMs }),
   ...(holdingUntil !== undefined && { holdingUntil }),
-  ...(offRecord && { offRecord }),
+  ...(paused && intentionalPause && { offRecord: true }),
   phase:
     holdingUntil !== undefined
       ? 'holding'
@@ -197,6 +197,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       authorize: dispatch.authorize,
       spool: item.spool,
       resumeAfter: item.resumeAfter,
+      intentionalPause: item.intentionalPause,
       onFailure: (issue) => fail(item, issue),
       onGap: () => gap(item),
       onReady: (callId) => {
@@ -343,7 +344,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       const intentional =
         event.paused && !!item.native.privacyWindowMs && event.intentional === true;
       item.native = { ...item.native, paused: event.paused };
-      item.offRecord = intentional;
+      if (changed && event.paused) item.intentionalPause = intentional;
       if (item.call && changed) item.call.pause(event.paused, event.discardedSpeech, intentional);
       else if (event.paused) {
         const dropped = changed && item.spool.reset();
@@ -352,7 +353,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       if (view.recording)
         update({
           recording: recording(item, view.recording.phase),
-          ...(intentional && { discarded: true }),
+          discarded: event.paused && (intentional || view.discarded),
         });
     } else if (event.type === 'audio-stretch' && !item.native.paused) {
       if (item.call) item.call.push(event);

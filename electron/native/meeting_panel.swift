@@ -171,7 +171,7 @@ final class MeetingPanel {
     func prompt(app: MeetingApp?, choices: [MeetingApp], micUsers: Set<MeetingProcessID>, config: MeetingConfig, manual: Bool,
                 appChanged: @escaping () -> Void, transcribe: @escaping (MeetingApp, String, MeetingInputPin, Bool) -> Void, dismiss: @escaping (MeetingApp?) -> Void) {
         hide()
-        let width: CGFloat = 356
+        let width: CGFloat = config.supportsPrivacyHold ? 380 : 356
         let titleText = app.map { manual ? $0.name : "\($0.name) is using the microphone" } ?? "Choose a meeting app"
         let title = label(titleText, size: 17, bold: true)
         let appPicker = picker("Select an app", options: choices.map { choice in

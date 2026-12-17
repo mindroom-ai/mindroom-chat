@@ -303,9 +303,13 @@ describe('external call transport', () => {
     }
   );
 
-  it.each([false, true])(
-    'keeps only the post-acknowledgment PCM tail (protected=%s)',
-    async (privacy) => {
+  it.each([
+    { privacy: false, intentional: false },
+    { privacy: true, intentional: false },
+    { privacy: true, intentional: true },
+  ])(
+    'keeps only the post-acknowledgment PCM tail (protected=$privacy, intentional=$intentional)',
+    async ({ privacy, intentional }) => {
       const resume = deferred<unknown>();
       const { call, send, onGap } = start({
         privacy,
@@ -318,7 +322,7 @@ describe('external call transport', () => {
         },
       });
       await flush();
-      call.pause(true);
+      call.pause(true, undefined, intentional);
       call.push(pcmStretch(680, 'self')); // Discarded by the host pause gate even if its clock looks new.
       call.pause(false);
       await flush(700);
@@ -331,7 +335,7 @@ describe('external call transport', () => {
       expect(onGap).not.toHaveBeenCalled();
       resume.resolve(snapshot());
       await flush();
-      expect(onGap).toHaveBeenCalledTimes(privacy ? 0 : 2);
+      expect(onGap).toHaveBeenCalledTimes(intentional ? 0 : 2);
       const invalid = pcmStretch(699, 'remote');
       invalid.wav[36] = 0; // Not canonical data framing; it must not be rewritten.
       call.push(invalid);
@@ -342,7 +346,7 @@ describe('external call transport', () => {
       call.push(fresh);
       await call.finish();
       expect(ids(send)).toEqual(['self:700', 'remote:700', 'remote:710']);
-      expect(onGap).toHaveBeenCalledTimes(privacy ? 1 : 5); // Malformed WAV is still a gap.
+      expect(onGap).toHaveBeenCalledTimes(intentional ? 1 : 5); // Malformed WAV is still a gap.
       for (const [i, event] of [self, remote, fresh].entries()) {
         const form = send.mock.calls[i]?.[1]?.body as FormData;
         const bytes = await (form.get('audio') as File).arrayBuffer();

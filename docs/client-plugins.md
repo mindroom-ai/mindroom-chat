@@ -33,6 +33,8 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 `controller.control('pause' | 'resume' | 'stop')` controls the same recording as the room's controls. `controller.permission('microphone' | 'system-audio')` opens System Settings only on request. `controller.open(roomId, threadId?)` opens the joined conversation or its thread. `state.recording` describes the active recording; `state.finishing` covers drain and pending delivery. `state.result` has the verified destination and the Matrix call-row thread root when delivery is confirmed, not when an upload or leave request returns. `state.gap` reports audio that could not be transcribed. `state.issue` gives a `CaptureProblem` a plugin can explain in its UI.
 
+Since version 90, `state.recording.privacyWindowMs` identifies a recording with an opt-in privacy hold. After Stop, the `holding` phase means private audio is still waiting to be released, with `holdingUntil` on the same clock as `performance.now()`. `offRecord` marks an intentional protected pause, and `state.discarded` reports an intentional discard separately from `state.gap`. `controller.control('discardAndEnd')` ends a protected recording without releasing its held audio.
+
 Plugins with optional detection settings may register **one** stable `useMeetingWatcher({ enabled, roomIds, preferred, ignored })` from an `accountSlot` component, or pass `undefined` to withdraw the suggestions. Persist the user preference in your own account-scoped plugin storage. `roomIds` are hints, at most 20; Chat independently checks them with the core service. Only a verified personal room can be preselected. `enabled` must be false until the user opts in; merely installing or opening Chat never starts a watcher or requests permission.
 
 ### `matrix`
@@ -267,7 +269,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 89), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 90), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -360,6 +362,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 87 `ClientPlugin.matchHistoricalActivity` and `HistoricalActivityEvent` in `core`
 - version 88 `HistoricalActivityMatch` in `core` adds a structured join result to `matchHistoricalActivity`
 - version 89 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
+- version 90 `desktop`'s `CaptureView` adds the `holding` phase and `privacyWindowMs`, `holdingUntil`, `offRecord`, and `discarded`; `MeetingCaptureControls` adds `discardAndEnd`
 
 ## Page zoom
 

@@ -59,6 +59,7 @@ export function startExternalCall({
   spool,
   authorize,
   resumeAfter: initialCutoff,
+  intentionalPause: initialIntentionalPause = false,
   onFailure,
   onGap,
   onReady,
@@ -69,6 +70,7 @@ export function startExternalCall({
   spool: MeetingSpool;
   authorize: () => boolean;
   resumeAfter?: number;
+  intentionalPause?: boolean;
   onFailure: (issue: Failure) => void;
   onGap: () => void;
   onReady?: (id: string) => void;
@@ -91,6 +93,7 @@ export function startExternalCall({
   let wakeDrain: (() => void) | undefined;
   let possibleLines = 0;
   let paused = false;
+  let pauseWasIntentional = initialIntentionalPause;
   let resumeAfter = initialCutoff;
   let disconnected = offline();
   let gate = false;
@@ -377,7 +380,8 @@ export function startExternalCall({
     if (!head) return;
     const event = await spool.read(head);
     if (!event || !canSend(signal)) return;
-    const protectedCutoff = session.privacyWindowMs !== undefined ? resumeAfter : undefined;
+    const protectedCutoff =
+      pauseWasIntentional && session.privacyWindowMs !== undefined ? resumeAfter : undefined;
     if (protectedCutoff !== undefined && event.startedAtMs + event.durationMs <= protectedCutoff) {
       spool.ack(head); // Intentionally purged, not a transport failure or a quarantined upload.
       return;
@@ -492,6 +496,7 @@ export function startExternalCall({
     paused = next;
     let dropped = false;
     if (next) {
+      pauseWasIntentional = intentional === true;
       audio.abort();
       audio = new AbortController();
       dropped = spool.reset();
@@ -537,7 +542,7 @@ export function startExternalCall({
   globalThis.addEventListener?.('offline', lostConnection);
   globalThis.document?.addEventListener('visibilitychange', visible);
   step(admit);
-  if (session.paused) pause(true);
+  if (session.paused) pause(true, undefined, initialIntentionalPause);
   return {
     push(event) {
       if (stopAt !== undefined || !working() || paused) return;

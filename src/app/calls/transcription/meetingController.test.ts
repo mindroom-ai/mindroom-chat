@@ -1291,7 +1291,7 @@ it.each([false, true])(
   }
 );
 
-it('acknowledges intentional pause separately from a protected sleep gap', async () => {
+it('clears intentional discard on resume without clearing a protected sleep gap', async () => {
   const x = rig(true);
   await x.controller.start(shared.id);
   x.consent();
@@ -1309,6 +1309,12 @@ it('acknowledges intentional pause separately from a protected sleep gap', async
   expect(x.controller.get()).toMatchObject({
     recording: { phase: 'paused' },
     discarded: true,
+    gap: true,
+  });
+  x.emit({ type: 'session-paused', sessionId, paused: false });
+  expect(x.controller.get()).toMatchObject({
+    recording: { phase: 'live', paused: false },
+    discarded: false,
     gap: true,
   });
 });

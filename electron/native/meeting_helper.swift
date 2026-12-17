@@ -13,7 +13,7 @@ private final class MeetingOutput: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         // Only the main loop produces reliable frames; the writer can only free space here.
-        return budget.reliable <= MeetingOutputBudget.reliableLimit - 1_300_000
+        return budget.reliable <= MeetingOutputBudget.reliableLimit - MeetingOutputBudget.maxFrameBytes
     }
 
     @discardableResult
@@ -26,7 +26,7 @@ private final class MeetingOutput: @unchecked Sendable {
         var message = fields
         message["type"] = type
         guard var bytes = try? JSONSerialization.data(withJSONObject: message, options: .withoutEscapingSlashes),
-              bytes.count < 1_300_000 else {
+              bytes.count < MeetingOutputBudget.maxFrameBytes else {
             if side { lock.unlock() } else { failed() }
             return false
         }
