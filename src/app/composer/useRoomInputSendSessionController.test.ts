@@ -806,25 +806,26 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
   it('starts the sends queued behind a taken-over send with the composer holding it', async () => {
     const { api, mx, unmount, mountAgain } = renderHarness();
     const file = createFile('first.txt');
+    const queuedItem = createUploadItem(createFile('queued.txt'));
     api.selectedFilesRef.current = [createUploadItem(file)];
     api.uploadsRef.current = [loadingUpload(file)];
     await act(async () => {
       await api.startSendSession();
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'queued' } });
+      api.selectedFilesRef.current.push(queuedItem);
+      await api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'queued' },
+        batch: { fileItems: [queuedItem] },
+      });
     });
     unmount();
     const again = mountAgain();
-    // Staged in the composer that took over, as the queued text goes out with it.
-    const later = createFile('later.txt');
-    again.api.selectedFilesRef.current = [
-      ...again.api.selectedFilesRef.current,
-      createUploadItem(later),
-    ];
-    again.api.uploadsRef.current = [successUpload(file), loadingUpload(later)];
+    // The composer that took over has the staged attachment and watches its upload.
+    again.api.selectedFilesRef.current.push(queuedItem);
+    again.api.uploadsRef.current = [successUpload(file), loadingUpload(queuedItem.file)];
     await act(async () => {
       await again.api.processSendSession();
     });
-    await vi.waitFor(() => expect(again.api.sendSessionFilesRef.current).toEqual([later]));
+    await vi.waitFor(() => expect(again.api.sendSessionFilesRef.current).toEqual([queuedItem.file]));
     expect(sentBodies(mx)).toEqual(['first.txt']);
   });
 
@@ -2548,13 +2549,17 @@ describe('useRoomInputSendSessionController submission markers', () => {
     ]);
   });
 
-  it('sends the next queued text when an earlier pending upload was cancelled', async () => {
-    const { api, mx } = renderHarness({ threadId: '$thread' });
-    const activeFile = createFile('active.txt');
-    const activeItem = createUploadItem(activeFile);
-    api.selectedFilesRef.current = [activeItem];
-    api.uploadsRef.current = [loadingUpload(activeFile)];
-    await act(async () => api.startSendSession({ batch: { fileItems: [activeItem] } }));
+  it('skips a cancelled upload and sends the queued text without files staged after Send', async () => {
+    const { api, mx, unmount } = renderHarness({ threadId: '$thread' });
+    const sidecar = createDeferred<{ content_uri: string }>();
+    mx.uploadContent.mockReturnValueOnce(sidecar.promise);
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'Long text '.repeat(5_000) },
+      });
+    });
+    expect(mx.uploadContent).toHaveBeenCalledTimes(1);
 
     const cancelledFile = createFile('cancelled.txt');
     const cancelledItem = createUploadItem(cancelledFile);
@@ -2584,13 +2589,16 @@ describe('useRoomInputSendSessionController submission markers', () => {
       })
     );
     expect(pending.cancellable).toBe(true);
-    act(() => pending.cancel());
+    act(() => {
+      pending.cancel();
+      api.selectedFilesRef.current = [];
+      api.uploadsRef.current = [];
+    });
     expect(onCancelled).toHaveBeenCalledExactlyOnceWith('restore', cancelledCaption);
 
     const onFollowUp = vi.fn();
     await act(async () =>
       api.startSendSession({
-        batch: { fileItems: [] },
         textContent: {
           msgtype: 'm.text',
           body: 'Independent follow-up',
@@ -2602,13 +2610,27 @@ describe('useRoomInputSendSessionController submission markers', () => {
     expect(sentBodies(mx)).toEqual([]);
     expect(onFollowUp).not.toHaveBeenCalled();
 
-    api.uploadsRef.current = [successUpload(activeFile), successUpload(cancelledFile)];
-    await act(async () => api.processSendSession());
-    expect(sentBodies(mx)).toEqual(['active.txt', 'Independent follow-up']);
+    const laterItem = createUploadItem(createFile('unsent.txt'));
+    api.selectedFilesRef.current = [laterItem];
+    api.uploadsRef.current = [successUpload(laterItem.file)];
+    unmount();
+    await act(async () => {
+      sidecar.resolve({ content_uri: 'mxc://mindroom/sidecar' });
+      await sending;
+    });
+    await vi.waitFor(() => expect(onFollowUp).toHaveBeenCalledTimes(1));
+    expect(mx.sendMessage).toHaveBeenCalledTimes(2);
+    expect(mx.sendMessage.mock.calls[0]?.[1]).toMatchObject({
+      msgtype: 'm.file',
+      url: 'mxc://mindroom/sidecar',
+    });
     expect(mx.sendMessage.mock.calls[1]?.[1]).toMatchObject({
+      msgtype: 'm.text',
+      body: 'Independent follow-up',
       [MID_TURN_MODE_KEY]: 'steer',
       'm.relates_to': threadFallback('$thread'),
     });
+    expect(api.selectedFilesRef.current).toEqual([laterItem]);
     expect(onCancelled).toHaveBeenCalledTimes(1);
     expect(onFollowUp).toHaveBeenCalledTimes(1);
   });
