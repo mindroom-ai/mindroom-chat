@@ -58,10 +58,10 @@ const captureShot = async (page: Page, name: string) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
-test('Home opens the same newest agent DM that Direct Messages lists first', async ({ page }) => {
+const seedAgentDms = async (name: string) => {
   const [viewer, agent] = await Promise.all([
-    registerDisposableUser(`hda_recency_${RUN}`, PASSWORD),
-    registerAgentAccount(HOMESERVER, `recency_${RUN}`),
+    registerDisposableUser(`hda_${name}_${RUN}`, PASSWORD),
+    registerAgentAccount(HOMESERVER, `${name}_${RUN}`),
   ]);
   await setDisplayName(agent.accessToken, agent.userId, 'Review Agent');
   const createDm = (name: string) =>
@@ -72,22 +72,7 @@ test('Home opens the same newest agent DM that Direct Messages lists first', asy
       isDirect: true,
     });
   const [older, newer] = await Promise.all([createDm('Earlier DM'), createDm('Thread reply DM')]);
-  const archivePath = (roomId: string) =>
-    `/user/${encodeURIComponent(viewer.userId)}/rooms/${encodeURIComponent(roomId)}/account_data/io.mindroom.archived`;
-  const isArchived = async (roomId: string) =>
-    (
-      await matrixFetch<{ archived: boolean }>(HOMESERVER, archivePath(roomId), {
-        accessToken: viewer.accessToken,
-      })
-    ).archived;
   await Promise.all([
-    ...[older, newer].map((roomId) =>
-      matrixFetch(HOMESERVER, archivePath(roomId), {
-        method: 'PUT',
-        accessToken: viewer.accessToken,
-        body: JSON.stringify({ archived: false }),
-      })
-    ),
     joinRoom(HOMESERVER, agent.accessToken, older),
     joinRoom(HOMESERVER, agent.accessToken, newer),
     setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'm.direct', {
@@ -102,6 +87,28 @@ test('Home opens the same newest agent DM that Direct Messages lists first', asy
     msgtype: 'm.text',
     body: 'A newer message than the other thread root',
   });
+  return { viewer, agent, older, newer, root };
+};
+
+test('Home opens the same newest agent DM that Direct Messages lists first', async ({ page }) => {
+  const { viewer, agent, older, newer, root } = await seedAgentDms('recency');
+  const archivePath = (roomId: string) =>
+    `/user/${encodeURIComponent(viewer.userId)}/rooms/${encodeURIComponent(roomId)}/account_data/io.mindroom.archived`;
+  const isArchived = async (roomId: string) =>
+    (
+      await matrixFetch<{ archived: boolean }>(HOMESERVER, archivePath(roomId), {
+        accessToken: viewer.accessToken,
+      })
+    ).archived;
+  await Promise.all(
+    [older, newer].map((roomId) =>
+      matrixFetch(HOMESERVER, archivePath(roomId), {
+        method: 'PUT',
+        accessToken: viewer.accessToken,
+        body: JSON.stringify({ archived: false }),
+      })
+    )
+  );
 
   await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
   const nav = homeNav(page);
@@ -161,6 +168,50 @@ test('Home opens the same newest agent DM that Direct Messages lists first', asy
   await archive.click();
   await expect.poll(() => isArchived(newer)).toBe(true);
   expect(await isArchived(older)).toBe(false);
+});
+
+test('Home keeps an Invite draft tied to its original agent DM', async ({ page }) => {
+  const [{ viewer, agent, older, newer, root }, invitee] = await Promise.all([
+    seedAgentDms('invite_draft'),
+    registerDisposableUser(`hda_invitee_${RUN}`, PASSWORD),
+  ]);
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
+  await homeNav(page).getByRole('tab', { name: /^Agents(?:,|$)/ }).click();
+  const agents = page.getByTestId('home-agents-section');
+  await roomLink(agents, older).hover();
+  await agents.getByRole('button', { name: 'More Options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Invite', exact: true }).click();
+
+  const dialog = page.getByRole('dialog', { name: /^Invite to .*Earlier DM/ });
+  await dialog.getByRole('button', { name: '+ Add invite note', exact: true }).click();
+  const note = dialog.getByPlaceholder('Add a note to your invite...');
+  const draft = 'Please join this conversation.';
+  await note.fill(draft);
+
+  await sendRoomMessage(HOMESERVER, agent.accessToken, newer, {
+    msgtype: 'm.text',
+    body: 'A thread reply makes this the primary DM',
+    ...threadRelation(root),
+  });
+  await expect(roomLink(agents, newer)).toHaveCount(1);
+  await expect(roomLink(agents, older)).toHaveCount(0);
+  await expect(note).toHaveValue(draft);
+
+  const search = dialog.getByRole('searchbox');
+  await search.fill(invitee.userId);
+  await search.press('Enter');
+  const invitationIn = async (roomId: string) => {
+    const { chunk } = await matrixFetch<{
+      chunk: { state_key: string; content: { membership: string; reason?: string } }[];
+    }>(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/members?membership=invite`, {
+      accessToken: viewer.accessToken,
+    });
+    return chunk.find((event) => event.state_key === invitee.userId)?.content;
+  };
+  await expect
+    .poll(() => invitationIn(older))
+    .toMatchObject({ membership: 'invite', reason: draft });
+  expect(await invitationIn(newer)).toBeUndefined();
 });
 
 test('browses and filters Home lists without losing conversations or Direct Messages rail preferences', async ({
