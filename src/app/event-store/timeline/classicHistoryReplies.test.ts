@@ -11,12 +11,8 @@ import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import { getEditedEvent } from '../../matrix/room';
 import { createSessionId } from '../../matrix/session/sessions';
 import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
-import { resetCacheStoreForTesting } from '../cache/db';
-import {
-  loadCachedRoomEvent,
-  loadCachedThreadEvent,
-  loadRoomCachedPaginationSnapshot,
-} from '../cache/eventRepository';
+import { loadLatestCachedRoomEvents, resetCacheStoreForTesting } from '../cache/db';
+import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
 import { createEnginePersistFacade } from '../engine/enginePersistFacade';
 import { prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import {
@@ -325,16 +321,11 @@ describe('takePageThreadEvents', () => {
         from: { eventId: '$root', ts: 1 },
       });
     } else {
-      const { events, beforeToken } = await loadRoomCachedPaginationSnapshot({
-        sessionId,
-        roomId: ROOM_ID,
-        limit: 50,
-        mapEvent: coldMx.getEventMapper(),
-      });
+      const { events, beforeToken } = await loadLatestCachedRoomEvents(sessionId, ROOM_ID, 50);
       await prependCachedRoomTimeline({
         mx: coldMx,
         room: coldRoom,
-        events,
+        events: events.map(coldMx.getEventMapper()).reverse(),
         firstTimeline: coldEdge,
         beforeToken,
         showThreadRepliesInRoom: true,
