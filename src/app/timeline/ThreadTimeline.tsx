@@ -1289,7 +1289,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           },
         })
       : undefined;
-    if (!deadline && !open.settled && (!timelineAtLiveEnd || eventId === undefined)) return false;
+    if (!deadline && !open.settled && !(timelineAtLiveEnd && eventId === null)) return false;
     const snapshot = {
       eventId: eventId ?? undefined,
       events: ownThreadEvents,
@@ -1405,7 +1405,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     settings.hideActivity,
   ]);
-  const readableLiveEnd = timelineAtLiveEnd && !restoring && !hideOpeningThreadRows && receiptsReady;
+  const readableLiveEnd =
+    timelineAtLiveEnd && !restoring && !hideOpeningThreadRows && receiptsReady;
   const readableLiveEndRef = useLatestRef(readableLiveEnd);
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
