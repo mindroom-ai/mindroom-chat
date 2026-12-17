@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObjec
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
-import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEventEvent, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { getLinkedQuestionSource } from '../../event-store/timeline/linkedQuestionSource';
@@ -43,8 +43,8 @@ type QuestionCardProps = {
   showText: boolean;
 };
 
-/** Read again when the SDK creates or changes either answer collection. */
-const useQuestionAnswerUpdates = (mEvent: MatrixEvent, room: Room | null) => {
+/** Read again on answer collection changes or redaction of the displayed question. */
+const useQuestionAnswerUpdates = (mEvent: MatrixEvent, room: Room | null, editId?: string) => {
   const [, refresh] = useReducer((count: number) => count + 1, 0);
   const eventId = mEvent.getId();
   const timeline = room?.getUnfilteredTimelineSet();
@@ -60,6 +60,24 @@ const useQuestionAnswerUpdates = (mEvent: MatrixEvent, room: Room | null) => {
     events.forEach((event) => event?.on(MatrixEventEvent.RelationsCreated, refresh));
     return () => events.forEach((event) => event?.off(MatrixEventEvent.RelationsCreated, refresh));
   }, [mEvent, room, eventId]);
+  useEffect(() => {
+    if (!room || !eventId) return undefined;
+    // A detached snapshot keeps its content when the room redacts the live original or edit.
+    const onRedaction = (event: MatrixEvent) => {
+      if (!event.isRedaction()) return;
+      const target = event.getAssociatedId();
+      if (target && (target === eventId || target === editId)) refresh();
+    };
+    room.on?.(RoomEvent.Redaction, onRedaction);
+    room.on?.(RoomEvent.RedactionCancelled, onRedaction);
+    // A redaction of a bundled edit may only arrive on the room timeline.
+    room.on?.(RoomEvent.Timeline, onRedaction);
+    return () => {
+      room.removeListener?.(RoomEvent.Redaction, onRedaction);
+      room.removeListener?.(RoomEvent.RedactionCancelled, onRedaction);
+      room.removeListener?.(RoomEvent.Timeline, onRedaction);
+    };
+  }, [room, eventId, editId]);
   useEffect(() => {
     const relations = [reactions, answers];
     const changes = [RelationsEvent.Add, RelationsEvent.Remove, RelationsEvent.Redaction] as const;
@@ -202,12 +220,13 @@ export function QuestionCard({
   const room = roomId ? mx.getRoom(roomId) : null;
   const eventId = mEvent.getId();
   const answerThreadId = threadId ?? mEvent.threadRootId;
-  useQuestionAnswerUpdates(mEvent, room);
   const edit = contentRevision
     ? contentRevision === mEvent
       ? undefined
       : contentRevision
     : getEditedEvent(eventId ?? '', mEvent, room?.getThread(answerThreadId ?? '')?.timelineSet);
+  const editId = edit?.getId();
+  useQuestionAnswerUpdates(mEvent, room, editId);
   const shown = { event: mEvent, edit };
   const answer =
     snapshotTargetId !== undefined && snapshotTargetId !== eventId
@@ -256,7 +275,10 @@ export function QuestionCard({
     if (!room || !eventId) return;
     setPending(true);
     setFailed(false);
-    answerQuestion(mx, room, answerThreadId, { ...question, eventId, event: mEvent }, key)
+    answerQuestion(mx, room, answerThreadId, { ...question, eventId, editId, event: mEvent }, key)
+      .then((result) => {
+        if (result === 'stale') setFailed(true);
+      })
       .catch(() => setFailed(true))
       .finally(() => setPending(false));
   };

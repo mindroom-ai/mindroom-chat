@@ -560,7 +560,7 @@ describe('ActivityList', () => {
   });
 
   it('answers a question with the option picked', async () => {
-    mocks.answerQuestion.mockResolvedValue(undefined);
+    mocks.answerQuestion.mockResolvedValue('sent');
     renderList({ rows: ROWS, hiddenAutomations: 0 });
     const row = within(rowByTitle('Thread q'));
     const suggestion = row.getByRole('button', { name: 'v4 draft · Recommended' });
@@ -574,7 +574,8 @@ describe('ActivityList', () => {
       mocks.rooms.get('!q:x'),
       '$q-root',
       question,
-      '✅'
+      '✅',
+      undefined
     );
     expect(within(rowByTitle('Thread q')).getByText('Answered: v3 final')).toBeTruthy();
   });

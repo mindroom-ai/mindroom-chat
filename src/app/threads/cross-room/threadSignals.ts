@@ -72,7 +72,11 @@ export type ThreadReply = {
   /** The reply as the timeline gives it to a plugin's message renderer, while one has a preview. */
   event?: PluginEvent;
 };
-export type ThreadQuestion = InteractiveQuestion & { eventId: string; senderId: string };
+export type ThreadQuestion = InteractiveQuestion & {
+  eventId: string;
+  editId?: string;
+  senderId: string;
+};
 export type ThreadOutcome = {
   kind: 'finished' | 'stopped';
   senderId: string;
@@ -324,10 +328,15 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   return { thread, all, rootRevision, rootSender, replies, detached };
 };
 
-const readQuestion = ({ event, content }: Shown): ThreadQuestion | undefined => {
+const readQuestion = ({ event, content, edit }: Shown): ThreadQuestion | undefined => {
   const question = readInteractiveQuestion(content, event.getOriginalContent());
   return (
-    question && { eventId: event.getId() ?? '', senderId: event.getSender() ?? '', ...question }
+    question && {
+      eventId: event.getId() ?? '',
+      editId: edit?.getId(),
+      senderId: event.getSender() ?? '',
+      ...question,
+    }
   );
 };
 

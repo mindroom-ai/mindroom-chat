@@ -13,13 +13,23 @@ const client = () =>
   }) as unknown as MatrixClient & { sendEvent: ReturnType<typeof vi.fn> };
 
 describe('answerQuestion', () => {
+  const text = 'Ship it?';
   const question = {
     eventId: '$q',
-    text: 'Ship it?',
+    text,
     options: [
       { key: '✅', label: 'Yes' },
       { key: '❌', label: 'No' },
     ],
+    event: new MatrixEvent({
+      event_id: '$q',
+      room_id: '!r:x',
+      sender: '@mindroom_code:x',
+      type: 'm.room.message',
+      content: {
+        'io.mindroom.interactive': { question_text: text, options: { '✅': 'Yes', '❌': 'No' } },
+      },
+    }),
   };
   const reaction = (sender: string, key: string) =>
     new MatrixEvent({
@@ -40,9 +50,9 @@ describe('answerQuestion', () => {
       }),
     }) as unknown as Room;
 
-  it('answers with the option reaction in the thread', async () => {
+  it('answers with the option reaction in the thread even with a detached original', async () => {
     const mx = client();
-    await answerQuestion(mx, roomWith([]), '$root', question, '✅');
+    expect(await answerQuestion(mx, roomWith([]), '$root', question, '✅')).toBe('sent');
     expect(mx.sendEvent).toHaveBeenCalledWith(
       '!r:x',
       '$root',

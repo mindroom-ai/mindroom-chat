@@ -170,7 +170,7 @@ describe('SearchResultBody', () => {
     }
   );
 
-  it.each(['original', 'bundled', 'standalone', 'detached'])(
+  it.each(['original', 'bundled', 'bundled edit redaction', 'standalone', 'detached'])(
     'keeps the %s question hit bound to its displayed revision without sending',
     async (kind) => {
       const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
@@ -206,6 +206,7 @@ describe('SearchResultBody', () => {
         },
       });
       const blueEdit = edit('$blue', 2, 'Blue');
+      const hitWithBundle = { ...original, unsigned: { 'm.relations': { 'm.replace': blueEdit } } };
       const later = new MatrixEvent(edit('$yellow', 3, 'Yellow'));
       const receipt = (revision: string, target = original.event_id) =>
         new MatrixEvent({
@@ -231,7 +232,9 @@ describe('SearchResultBody', () => {
       } else {
         await actualRoom.addLiveEvents(
           [
-            new MatrixEvent(original),
+            new MatrixEvent(
+              kind === 'bundled edit redaction' ? structuredClone(hitWithBundle) : original
+            ),
             later,
             ...(kind === 'standalone' ? [] : [receipt('$yellow')]),
           ],
@@ -240,16 +243,9 @@ describe('SearchResultBody', () => {
         client.emit(ClientEvent.Event, later);
       }
       const send = vi.spyOn(client, 'sendEvent').mockResolvedValue({ event_id: '$stale-click' });
-      renderHit(
-        kind === 'original'
-          ? original
-          : kind === 'bundled'
-            ? { ...original, unsigned: { 'm.relations': { 'm.replace': blueEdit } } }
-            : blueEdit,
-        [],
-        actualRoom,
-        client
-      );
+      const hit =
+        kind === 'original' ? original : kind.startsWith('bundled') ? hitWithBundle : blueEdit;
+      renderHit(hit, [], actualRoom, client);
       const choices = Array.from(questionCard()?.querySelectorAll('button') ?? []);
       expect(choices).toHaveLength(2);
       const choice = choices.find((button) => button.textContent?.includes('Blue'));
@@ -276,6 +272,31 @@ describe('SearchResultBody', () => {
       );
       expect(questionCard()?.dataset.questionCard).toBe('answered');
       expect(questionCard()?.textContent).toContain('BlueYou chose');
+      if (kind.startsWith('bundled')) {
+        const redacts = kind === 'bundled' ? original.event_id : blueEdit.event_id;
+        await act(async () =>
+          actualRoom.addLiveEvents(
+            [
+              new MatrixEvent({
+                ...original,
+                event_id: '$redaction',
+                origin_server_ts: 5,
+                type: EventType.RoomRedaction,
+                redacts,
+                content: {},
+              }),
+            ],
+            { addToState: false }
+          )
+        );
+        expect(
+          actualRoom.findEventById(redacts)?.isRedacted() ||
+            actualRoom.redactedBundledEdits.has(redacts)
+        ).toBe(true);
+        expect.soft(questionCard()?.textContent).not.toMatch(/Answered|You chose/);
+        renderHit(hit, [], actualRoom, client);
+        expect(questionCard()?.textContent).not.toMatch(/Answered|You chose/);
+      }
     }
   );
 

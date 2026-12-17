@@ -156,6 +156,14 @@ export const readRoomQuestionAnswer = (
   const revision = shown && (shown.edit ?? shown.event);
   const revisionId = revision?.getId();
   if (
+    shown?.event.isRedacted() ||
+    shown?.edit?.isRedacted() ||
+    (room &&
+      (isKnownRedactedEventId(room, eventId) ||
+        (revisionId && revisionId !== eventId && isKnownRedactedEventId(room, revisionId))))
+  )
+    return undefined;
+  if (
     timelineSet &&
     shown &&
     revision &&
@@ -164,12 +172,9 @@ export const readRoomQuestionAnswer = (
     shown.event.getId() === eventId &&
     isEventId(revisionId) &&
     !revision.status &&
-    !revision.isRedacted() &&
     !isUnreadableYet(revision) &&
     (!shown.edit || isSameSenderEditEvent(shown.event, shown.edit)) &&
-    !shown.event.isRedacted() &&
     !isUnreadableYet(shown.event) &&
-    (!room || !isKnownRedactedEventId(room, revisionId)) &&
     isTrustedMindroomAgent(sender, viewerId, room ?? shown.event.getRoomId())
   ) {
     for (const candidate of getQuestionAnswerRelations(timelineSet, eventId)?.getRelations() ??

@@ -168,5 +168,20 @@ describe('committed question answers', () => {
     expect(read()).toEqual({ key: '🟢', senderId: '@plugin-user:x' });
     winner.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', redacts: '$valid' }), room);
     expect(read()).toEqual({ key: '🔴', senderId: ME });
+    await room.addLiveEvents(
+      [
+        new MatrixEvent({
+          event_id: '$remove-edit',
+          room_id: ROOM_ID,
+          sender: AGENT,
+          type: 'm.room.redaction',
+          redacts: '$edit',
+          content: {},
+        }),
+      ],
+      { addToState: false }
+    );
+    expect(room.redactedBundledEdits.has('$edit')).toBe(true);
+    expect(read()).toBeUndefined();
   });
 });

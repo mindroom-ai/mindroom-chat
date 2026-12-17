@@ -691,7 +691,7 @@ describe('readThreadSignals', () => {
     expect(read()?.eventId).toBe('$q');
   });
 
-  it('does not send a losing reaction for an io.mindroom.latest_reply question', async () => {
+  it('answers a detached io.mindroom.latest_reply question only before a winner arrives', async () => {
     const root = event({ id: ROOT, ts: 1000, sender: ME });
     const title = event({
       id: '$title',
@@ -717,12 +717,14 @@ describe('readThreadSignals', () => {
     expect(room.findEventById('$q')).toBeUndefined();
     const pending = readThreadSignals(room, ROOT, ME, NOW).pendingQuestion!;
     expect(pending.eventId).toBe('$q');
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$sent' });
+    expect(await answerQuestion(mx, room, ROOT, pending, '✅')).toBe('sent');
+    expect(send).toHaveBeenCalledOnce();
     const winner = new MatrixEvent(structuredClone(committedAnswer));
     await room.addLiveEvents([winner], { addToState: false, fromCache: true });
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
-    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$loser' });
-    await answerQuestion(mx, room, ROOT, pending, '✅');
-    expect(send).not.toHaveBeenCalled();
+    expect(await answerQuestion(mx, room, ROOT, pending, '✅')).toBe('answered');
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it.each([false, true])(
