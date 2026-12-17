@@ -298,10 +298,11 @@ describe('large pastes in a draft restored after a reload', () => {
     ];
     const room = { roomId: ROOM_ID, name: 'Log review', hasEncryptionStateEvent: () => false };
     const homeDraftKey = getHomeAskDraftKey(USER);
+    const mx = { cancelUpload: vi.fn() } as unknown as MatrixClient;
     let feature!: ReturnType<typeof useRoomInputAttachments>;
     const HomeHarness = () => {
       feature = useRoomInputAttachments({
-        mx: { cancelUpload: vi.fn() } as never,
+        mx,
         userId: USER,
         room: room as unknown as Room,
         roomId: ROOM_ID,

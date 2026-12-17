@@ -3,6 +3,7 @@ import {
   ReactNode,
   RefObject,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -22,6 +23,7 @@ import { useFileDropZone } from '../lib/hooks/useFileDrop';
 import { useFilePicker } from '../lib/hooks/useFilePicker';
 import {
   getRoomInputDraftKey,
+  discardStagedUpload,
   roomIdToMsgDraftAtomFamily,
   keepStagedFileNames,
   roomIdToUploadItemsAtomFamily,
@@ -29,7 +31,10 @@ import {
   composerUploadItemsAtom,
   type StagedList,
 } from './roomInputDrafts';
-import { useConversationDraftView } from '../navigation/conversationView';
+import {
+  ConversationDraftViewContext,
+  useConversationDraftView,
+} from '../navigation/conversationView';
 import { forgetPastesOutsideDraft, keepPasteText, readKeptPasteTexts } from './keptPastes';
 import {
   createUploadFamilyObserverAtom,
@@ -42,6 +47,8 @@ import {
 import { getDataTransferFiles } from '../lib/dom';
 import { desktopBridge } from '../lib/nativeShell';
 import { getMatrixUploadErrorMessage, type TUploadContent } from '../matrix/matrix';
+import { isClientDeactivated } from '../matrix/client/closeClient';
+import { captureAccountGuard } from './capture/liveCapture';
 import { useMediaConfig } from '../matrix/hooks/useMediaConfig';
 import {
   createPasteId,
@@ -193,13 +200,27 @@ export const useRoomInputAttachments = ({
   const maxUploadSize = useMediaConfig()[MEDIA_UPLOAD_SIZE_KEY];
   // Another view of the room (a plugin's thread view) stages its own files, and keeps no names.
   const view = useConversationDraftView();
-  const current = useRef({ room, roomId, draftKey, editor });
-  current.current = { room, roomId, draftKey, editor };
+  const appDraft = useContext(ConversationDraftViewContext);
+  const durable = appDraft?.view !== undefined;
+  const getDraftKey = appDraft?.getDraftKey;
+  const [sameAccount] = useState(() => captureAccountGuard(store));
+  const active = useCallback(
+    () => sameAccount() && !isClientDeactivated(mx) && (!getDraftKey || !!getDraftKey()),
+    [getDraftKey, mx, sameAccount]
+  );
+  const current = useRef({ room, roomId, draftKey, editor, view });
+  current.current = { room, roomId, draftKey, editor, view };
   const listKey = useCallback(
     (targetRoomId?: string) => stagedListKey ?? targetRoomId ?? current.current.roomId,
     [stagedListKey]
   );
   const itemsAtom = composerUploadItemsAtom(listKey(roomId), view);
+  const durableList = durable ? itemsAtom : undefined;
+  // Detached sends and asynchronous preparation still address the list they started with.
+  const getTargetAtom = useCallback(
+    (targetRoomId?: string) => durableList ?? composerUploadItemsAtom(listKey(targetRoomId), view),
+    [durableList, listKey, view]
+  );
   const roomItems = useAtomValue(itemsAtom);
   const [boardOpen, setBoardOpen] = useState(true);
   useEffect(() => {
@@ -207,7 +228,7 @@ export const useRoomInputAttachments = ({
   }, [pendingUpload]);
 
   // Which draft owns a staged paste file.
-  const owners = useRef(new Map<TUploadContent, string | undefined>());
+  const owners = useRef(new WeakMap<TUploadContent, string | undefined>());
   const enrolled = useRef<TUploadItem[]>([]);
   const [enrolledFiles, setEnrolledFiles] = useState<ReadonlySet<TUploadContent>>(() => new Set());
   const leases = useRef(new Map<TUploadContent, number>());
@@ -257,7 +278,7 @@ export const useRoomInputAttachments = ({
   // The names of a composer's staged files follow every change, so a reload can say what it lost.
   const keepNames = useCallback(
     (targetRoomId: string) => {
-      if (!userId || view !== undefined) return;
+      if (!active() || !userId || view !== undefined) return;
       const key = listKey(targetRoomId);
       keepStagedFileNames(
         stagedListKey ?? getRoomInputDraftKey(userId, targetRoomId),
@@ -265,17 +286,18 @@ export const useRoomInputAttachments = ({
         store
       );
     },
-    [listKey, stagedListKey, store, userId, view]
+    [active, listKey, stagedListKey, store, userId, view]
   );
 
   // Paste files belong to the draft they were pasted into; other files to the room's composer,
   // whichever conversation it shows.
   const ownedByCurrent = useCallback(
     (item: TUploadItem) =>
+      durable ||
       !isPasteItem(item) ||
       !owners.current.has(item.file) ||
       owners.current.get(item.file) === current.current.draftKey,
-    []
+    [durable]
   );
 
   // Upload progress of every staged or claimed file wakes the listeners too: a send session
@@ -286,11 +308,8 @@ export const useRoomInputAttachments = ({
   const syncUploadWatches = useCallback(() => {
     if (!mounted.current) return;
     const needed = new Set<TUploadContent>(enrolled.current.map((item) => item.file));
-    watchedRooms.current.forEach((watchedRoomId) =>
-      store
-        .get(composerUploadItemsAtom(watchedRoomId, view))
-        .forEach((item) => needed.add(item.file))
-    );
+    const lists = durableList ? [durableList] : [...watchedRooms.current].map(getTargetAtom);
+    lists.forEach((list) => store.get(list).forEach((item) => needed.add(item.file)));
     uploadWatches.current.forEach((unsubscribe, file) => {
       if (needed.has(file)) return;
       unsubscribe();
@@ -300,7 +319,7 @@ export const useRoomInputAttachments = ({
       if (uploadWatches.current.has(file)) return;
       uploadWatches.current.set(file, store.sub(roomUploadAtomFamily(file), notify));
     });
-  }, [notify, store, view]);
+  }, [durableList, getTargetAtom, notify, store]);
 
   // An unmounted composer has no listeners left to wake; the next one watches the files again.
   useEffect(() => {
@@ -315,7 +334,7 @@ export const useRoomInputAttachments = ({
     const uploadOf = (item: TUploadItem): Upload => store.get(roomUploadAtomFamily(item.file));
 
     const snapshot = (targetRoomId?: string): AttachmentSnapshot => {
-      const all = store.get(composerUploadItemsAtom(listKey(targetRoomId), view));
+      const all = store.get(getTargetAtom(targetRoomId));
       const claimed = store.get(claimedUploadFilesAtom);
       const staged =
         targetRoomId === undefined
@@ -327,7 +346,7 @@ export const useRoomInputAttachments = ({
     };
 
     const append = (targetRoomId: string, items: TUploadItem[]) => {
-      if (items.length === 0) return;
+      if (!active() || items.length === 0) return;
       const key = listKey(targetRoomId);
       const owner = key === listKey() ? current.current.draftKey : undefined;
       items.forEach((item) => {
@@ -335,7 +354,7 @@ export const useRoomInputAttachments = ({
         // A file that could not be prepared shows its error on its card instead of uploading.
         if (item.prepError) store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
       });
-      store.set(composerUploadItemsAtom(key, view), {
+      store.set(getTargetAtom(key), {
         type: 'PUT',
         item: items,
       });
@@ -346,22 +365,12 @@ export const useRoomInputAttachments = ({
     };
 
     const remove = (targetRoomId: string, files: TUploadContent[]) => {
-      if (files.length === 0) return;
+      if (files.length === 0 || !active()) return;
       const removed = new Set(files);
-      const listAtom = composerUploadItemsAtom(listKey(targetRoomId), view);
+      const listAtom = getTargetAtom(targetRoomId);
       const items = store.get(listAtom).filter((item) => removed.has(item.file));
       // A removed file's compression or upload in flight is cancelled; its card would otherwise finish it.
-      items.forEach((item) => {
-        if (item.compression?.status === 'compressing') {
-          item.compression.cancel();
-          roomUploadAtomFamily.remove(item.file);
-          return;
-        }
-        const upload = store.get(roomUploadAtomFamily(item.file));
-        if (upload.status !== UploadStatus.Loading) return;
-        mx.cancelUpload(upload.promise);
-        store.set(roomUploadAtomFamily(item.file), { status: UploadStatus.Idle });
-      });
+      items.forEach((item) => discardStagedUpload(store, mx, item));
       if (items.length > 0) {
         store.set(listAtom, { type: 'DELETE', item: items });
         keepNames(targetRoomId);
@@ -384,7 +393,7 @@ export const useRoomInputAttachments = ({
     const release = (targetRoomId: string, files: TUploadContent[]) => {
       if (files.length === 0) return;
       const released = new Set(files);
-      const listAtom = composerUploadItemsAtom(listKey(targetRoomId), view);
+      const listAtom = getTargetAtom(targetRoomId);
       const items = store.get(listAtom).filter((item) => released.has(item.file));
       if (items.length > 0) {
         store.set(listAtom, { type: 'DELETE', item: items });
@@ -408,10 +417,11 @@ export const useRoomInputAttachments = ({
         if (!item) return;
         const next = { ...item, deliveryError: getMatrixUploadErrorMessage(error, 'send') };
         enrolled.current = enrolled.current.map((it) => (it.file === file ? next : it));
-        const list = composerUploadItemsAtom(listKey(target), view);
+        const list = getTargetAtom(target);
         store.set(list, { type: 'REPLACE', item, replacement: next });
       },
       restage: (target, files, key) => {
+        if (!active()) return;
         const items = trackedAttachments(snapshot(target));
         const item = files.flatMap((file) => items.get(file) ?? []);
         release(target, files);
@@ -462,6 +472,8 @@ export const useRoomInputAttachments = ({
       },
     };
   }, [
+    active,
+    getTargetAtom,
     keepNames,
     listKey,
     mx,
@@ -472,7 +484,6 @@ export const useRoomInputAttachments = ({
     syncEnrolled,
     syncUploadWatches,
     userId,
-    view,
   ]);
 
   // Files staged from outside (another composer instance, a restored draft) are watched as well.
@@ -531,7 +542,7 @@ export const useRoomInputAttachments = ({
     const restore = async (): Promise<boolean> => {
       const { roomId: restoreRoomId, draftKey: restoreDraftKey } = current.current;
       const wanted = missingPastes();
-      if (wanted.length === 0 || !userId) return true;
+      if (wanted.length === 0 || !userId || !active() || current.current.view !== view) return true;
       const texts = await readKeptPasteTexts(
         userId,
         wanted,
@@ -556,7 +567,9 @@ export const useRoomInputAttachments = ({
         editor: activeEditor,
       } = current.current;
       if (
+        !active() ||
         !mounted.current ||
+        current.current.view !== view ||
         (stagedListKey === undefined && activeRoomId !== restoreRoomId) ||
         activeDraftKey !== restoreDraftKey
       ) {
@@ -579,14 +592,10 @@ export const useRoomInputAttachments = ({
     const next = pasteRestores.current.then(restore, restore);
     pasteRestores.current = next.catch(() => true);
     return next;
-  }, [access, missingPastes, prepareLocalItems, stagedListKey, userId]);
+  }, [access, active, missingPastes, prepareLocalItems, stagedListKey, userId, view]);
   const restorePastesRef = useRef(restorePastes);
   restorePastesRef.current = restorePastes;
 
-  const getTargetAtom = useCallback(
-    (targetRoomId: string) => composerUploadItemsAtom(listKey(targetRoomId), view),
-    [listKey, view]
-  );
   const beginStaging = useCallback(
     (targetRoomId: string) => {
       const { pendingStaging } = getTargetAtom(targetRoomId);
@@ -630,13 +639,17 @@ export const useRoomInputAttachments = ({
     const parked = roomIdToUploadItemsAtomFamily(draftKey);
     const adopt = () => {
       const items = store.get(parked);
-      if (!items.length) return;
+      if (!items.length || !active()) return;
+      const staged = new Set(store.get(itemsAtom).map((item) => item.file));
       store.set(parked, { type: 'RESET' });
-      access.append(roomId, items);
+      access.append(
+        roomId,
+        items.filter((item) => !staged.has(item.file))
+      );
     };
     adopt();
     return store.sub(parked, adopt);
-  }, [access, draftKey, roomId, stagedListKey, store, view]);
+  }, [access, active, draftKey, itemsAtom, roomId, stagedListKey, store, view]);
 
   // Commits deferred staged files to `targetRoom` at Send time: encrypts iff `targetRoom` is
   // encrypted, resets transient errors for retry, and blocks files over the server's size limit.
@@ -757,7 +770,14 @@ export const useRoomInputAttachments = ({
           draftKey: activeDraftKey,
           editor: activeEditor,
         } = current.current;
-        if (!userId || !mounted.current || activeRoomId !== roomId || activeDraftKey !== draftKey) {
+        if (
+          !userId ||
+          !active() ||
+          !mounted.current ||
+          current.current.view !== view ||
+          activeRoomId !== roomId ||
+          activeDraftKey !== draftKey
+        ) {
           return undefined;
         }
         const keptDraftKey = draftKey ?? getRoomInputDraftKey(userId, roomId);
@@ -770,7 +790,7 @@ export const useRoomInputAttachments = ({
         return forgetPastesOutsideDraft(userId, keptDraftKey, held);
       })
       .catch(() => undefined);
-  }, [draftKey, roomId, store, userId]);
+  }, [active, draftKey, roomId, store, userId, view]);
 
   // Synchronous when every chip has its file, so a plain send starts in the same task.
   const settlePastes = useCallback(
@@ -782,7 +802,7 @@ export const useRoomInputAttachments = ({
 
   const stageFiles = useCallback(
     async (files: File[], asked?: { roomId: string; draftKey?: string; alwaysZip?: boolean }) => {
-      if (files.length === 0) return;
+      if (files.length === 0 || !active()) return;
       const targetRoomId = asked?.roomId ?? current.current.roomId;
       const targetRoom =
         (asked && typeof mx.getRoom === 'function' ? mx.getRoom(targetRoomId) : undefined) ??
@@ -804,10 +824,12 @@ export const useRoomInputAttachments = ({
 
       const stagedItems = new Array<TUploadItem>(files.length);
       const commit = (): boolean => {
-        if (!mounted.current) return false;
+        if (!active() || (!mounted.current && (!durable || asked))) return false;
         if (
           asked &&
-          (current.current.roomId !== asked.roomId || current.current.draftKey !== asked.draftKey)
+          (current.current.roomId !== asked.roomId ||
+            current.current.draftKey !== asked.draftKey ||
+            current.current.view !== view)
         ) {
           // eslint-disable-next-line no-console
           console.warn('[composer] files not attached: the conversation changed');
@@ -848,13 +870,16 @@ export const useRoomInputAttachments = ({
     },
     [
       access,
+      active,
       beginStaging,
       compressInlineImages,
       createPendingAutoZip,
       createPendingVideo,
+      durable,
       mx,
       prepareLocalItems,
       store,
+      view,
     ]
   );
 
@@ -872,8 +897,8 @@ export const useRoomInputAttachments = ({
           markedAsSpoiler: false,
           mindroomPasteAttachment: marker,
         }));
-        // A paste finishing after sign-out or unmount has nowhere left to go.
-        if (!mounted.current) return;
+        if (!active() || (!mounted.current && !durable)) return;
+        const destination = getDraftKey?.() ?? pasteDraftKey;
         const [item] = items;
         if (!item) return;
         const node = item.prepError
@@ -885,13 +910,15 @@ export const useRoomInputAttachments = ({
 
         // The text is kept with the draft too, so a reload does not lose it.
         if (!item.prepError && userId) {
-          const keptDraftKey = pasteDraftKey ?? getRoomInputDraftKey(userId, pasteRoomId);
+          const keptDraftKey = destination ?? getRoomInputDraftKey(userId, pasteRoomId);
           keepPasteText(userId, keptDraftKey, fileName, text).catch(() => undefined);
         }
 
         if (
+          mounted.current &&
           (stagedListKey !== undefined || current.current.roomId === pasteRoomId) &&
-          current.current.draftKey === pasteDraftKey
+          current.current.draftKey === destination &&
+          current.current.view === view
         ) {
           access.append(pasteRoomId, items);
           const activeEditor = current.current.editor;
@@ -910,13 +937,13 @@ export const useRoomInputAttachments = ({
         if (item.prepError) {
           store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
         }
-        store.set(composerUploadItemsAtom(listKey(pasteRoomId), view), {
+        store.set(getTargetAtom(pasteRoomId), {
           type: 'PUT',
           item: items,
         });
         keepNames(pasteRoomId);
-        if (pasteDraftKey) {
-          const draftAtom = roomIdToMsgDraftAtomFamily(pasteDraftKey);
+        if (destination) {
+          const draftAtom = roomIdToMsgDraftAtomFamily(destination);
           store.set(draftAtom, appendToDraft(store.get(draftAtom), node));
         }
         notify();
@@ -926,9 +953,12 @@ export const useRoomInputAttachments = ({
     },
     [
       access,
+      active,
       beginStaging,
+      durable,
+      getDraftKey,
+      getTargetAtom,
       keepNames,
-      listKey,
       notify,
       prepareLocalItems,
       stagedListKey,

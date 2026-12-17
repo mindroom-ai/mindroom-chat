@@ -31,7 +31,7 @@ import type {
 } from '../dictation/dictationAudioCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
-import { composerReplyDraftAtom, composerUploadItemsAtom } from '../roomInputDrafts';
+import { composerUploadItemsAtom } from '../roomInputDrafts';
 import { useReportComposerWork } from '../useReportComposerWork';
 import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
 import { Anchor, Docked, PhoneSelection } from './ComposerAiEdit.css';
@@ -154,7 +154,9 @@ async function mount({
   const draft: Descendant[] = initialDraft ?? [{ type: BlockType.Paragraph, children: [{ text }] }];
   const sent = vi.fn<(body: string) => void>();
   const pillRendered = vi.fn();
-  const draftView = next ? { composerWork: createComposerWorkSignal() } : undefined;
+  const draftView = next
+    ? { view: 'app-thread', composerWork: createComposerWorkSignal() }
+    : undefined;
   function Harness({
     id,
     autocomplete,
@@ -180,11 +182,7 @@ async function mount({
       trackSelectionRange: !phoneLayout,
       transcriber: voice ? () => voice : undefined,
     });
-    useReportComposerWork(
-      composerReplyDraftAtom(id, undefined),
-      composerUploadItemsAtom(id, undefined),
-      !!ai.panel
-    );
+    useReportComposerWork(id, composerUploadItemsAtom(id, draftView?.view), !!ai.panel);
     return (
       <div ref={container} className={Anchor}>
         {!ai.panel && ai.selection && (
@@ -270,6 +268,7 @@ async function mount({
     sent,
     pillRendered,
     roomId,
+    draftView,
   };
 }
 const find = (name: string) =>
@@ -820,7 +819,7 @@ it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to
 
 it('blocks thread stepping through an AI prompt, review, and retry until Undo', async () => {
   const next = vi.fn(() => true);
-  const { content, store, roomId } = await mount({ next });
+  const { content, store, roomId, draftView } = await mount({ next });
   const chevron = find('Focus the next thread')!;
   const nextShortcut = () => runShortcut('nextThread', new KeyboardEvent('keydown'));
   const expectBlocked = () => {
@@ -831,7 +830,7 @@ it('blocks thread stepping through an AI prompt, review, and retry until Undo', 
   };
 
   // Starting a paste may precede the banner's next render.
-  const { pendingStaging } = composerUploadItemsAtom(roomId, undefined);
+  const { pendingStaging } = composerUploadItemsAtom(roomId, draftView?.view);
   await act(async () => {
     expect(chevron.disabled).toBe(false);
     store.set(pendingStaging, 1);

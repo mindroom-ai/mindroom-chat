@@ -7,7 +7,7 @@ import { atom, type createStore, type WritableAtom } from 'jotai';
 import { pendingUploadSendsAtom } from './pendingUploadSend';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
-import type { IEventRelation, Room } from 'matrix-js-sdk';
+import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
 import type { TUploadContent } from '../matrix/matrix';
 import { isRecord } from '../lib/isRecord';
 import {
@@ -17,7 +17,12 @@ import {
   removeStorageItemSafe,
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
-import { createUploadAtom, type TUploadAtom, type TUploadItem } from '../matrix/state/upload';
+import {
+  createUploadAtom,
+  UploadStatus,
+  type TUploadAtom,
+  type TUploadItem,
+} from '../matrix/state/upload';
 import { isEncryptedRoomOf } from '../matrix/client/encryptedRoomTextOffDisk';
 import { getActiveSession, subscribeToSessionStore } from '../matrix/session/sessions';
 import { clearKeptPastes } from './keptPastes';
@@ -560,9 +565,29 @@ export const composerUploadItemsAtom = (roomId: string, view: string | undefined
 export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 
 /** The upload state of a staged file. */
-export const roomUploadAtomFamily = atomFamily((file: TUploadContent): TUploadAtom =>
-  createUploadAtom(file)
+const uploadAtoms = new WeakMap<TUploadContent, TUploadAtom>();
+export const roomUploadAtomFamily = Object.assign(
+  (file: TUploadContent): TUploadAtom => {
+    const existing = uploadAtoms.get(file);
+    if (existing) return existing;
+    const upload = createUploadAtom(file);
+    uploadAtoms.set(file, upload);
+    return upload;
+  },
+  { remove: (file: TUploadContent) => uploadAtoms.delete(file) }
 );
+
+/** Discards a staged file, invalidating any outstanding compression or upload. */
+export const discardStagedUpload = (store: JotaiStore, mx: MatrixClient, item: TUploadItem) => {
+  if (item.compression?.status === 'compressing') item.compression.cancel();
+  const uploadAtom = roomUploadAtomFamily(item.file);
+  const upload = store.get(uploadAtom);
+  if (upload.status === UploadStatus.Loading) {
+    store.set(uploadAtom, { status: UploadStatus.Idle });
+    mx.cancelUpload(upload.promise);
+  }
+  roomUploadAtomFamily.remove(item.file);
+};
 
 /**
  * Keeps the names of the files staged under canonical `draftKey`, so the composer after a reload
@@ -651,10 +676,19 @@ export const voiceComposerKey = ({
 /** The composers of thread views that are mounted, by `voiceComposerKey`, each one entry. */
 export const threadViewVoiceComposersAtom = atom<readonly { key: string; view: string }[]>([]);
 
-/**
- * A destination's composers against an offered draft: empty, holding the offer, or busy with its
- * work, in each composer mounted for it (folded too): a thread's views, or the room's page.
- */
+export type AppThreadDraft = {
+  client: MatrixClient;
+  view: string;
+  getDraftKey: () => string | undefined;
+  mount: () => () => void;
+  prune: () => void;
+  dispose: () => void;
+};
+
+/** App thread draft handles, keyed by room and canonical root, including work left offscreen. */
+export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new Map());
+
+/** A destination's composers (including drafts left offscreen) against an offered draft. */
 export const composerOfferAtom = (
   key: [string, string, string?],
   offer: Descendant[],
@@ -663,17 +697,21 @@ export const composerOfferAtom = (
   atom((get): 'empty' | 'offered' | 'busy' => {
     const [, roomId, threadId] = key;
     const owner = voiceComposerKey({ roomId, threadId, threadView: threadId !== undefined });
-    const draftViews = threadId
+    const draftViews: (string | undefined)[] = threadId
       ? get(threadViewVoiceComposersAtom).flatMap((c) => (c.key === owner ? [c.view] : []))
       : [undefined];
+    const appView = threadId && get(appThreadDraftsAtom).get(owner)?.view;
+    if (appView && !draftViews.includes(appView)) draftViews.push(appView);
     const voice = get(pendingVoiceSendDraftAtom)?.context;
     const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
     const busy =
       (!!parked && voiceComposerKey(parked) === owner) ||
-      draftViews.some(
-        (v) =>
-          get(composerUploadItemsAtom(roomId, v)).length || get(composerReplyDraftAtom(roomId, v))
-      );
+      draftViews.some((v) => {
+        const items = composerUploadItemsAtom(roomId, v);
+        return (
+          get(items).length || get(items.pendingStaging) || get(composerReplyDraftAtom(roomId, v))
+        );
+      });
     const draft = get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(...key)));
     if (busy || draft.length === 0) return busy ? 'busy' : 'empty';
     return JSON.stringify(draft) === JSON.stringify(offer) ? 'offered' : 'busy';
@@ -694,9 +732,10 @@ export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   store.get(captureDiscardsInFlightAtom) > 0 ||
   store.get(voiceAutoSendPendingAtom) ||
   store.get(detachedDictationSendsAtom).size > 0 ||
-  [...roomIdToUploadItemsAtomFamily.getParams()].some(
-    (roomId) => store.get(roomIdToUploadItemsAtomFamily(roomId)).length > 0
-  ) ||
+  [...roomIdToUploadItemsAtomFamily.getParams()].some((roomId) => {
+    const items = roomIdToUploadItemsAtomFamily(roomId);
+    return store.get(items).length > 0 || store.get(items.pendingStaging) > 0;
+  }) ||
   [...roomIdToReplyDraftAtomFamily.getParams()].some(
     (key) => store.get(roomIdToReplyDraftAtomFamily(key)) !== undefined
   );
@@ -718,6 +757,7 @@ const dropEveryEntry = (family: { setShouldRemove: (test: (() => boolean) | null
  * microphone is released at once, and neither writes anything under the next account.
  */
 export const forgetComposerStateOfSession = (store: JotaiStore): void => {
+  store.get(appThreadDraftsAtom).forEach((draft) => draft.dispose());
   abortAllMediaCompressions();
   dropEveryEntry(roomIdToReplyDraftAtomFamily);
   dropEveryEntry(roomIdToUploadItemsAtomFamily);

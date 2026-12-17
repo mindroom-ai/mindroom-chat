@@ -46,7 +46,7 @@ export type UseMediaCompressionOptions = {
   deferUpload: boolean;
   sendingDeferred?: boolean;
   maxUploadSize: number | undefined;
-  owners: RefObject<Map<TUploadContent, string | undefined>>;
+  owners: RefObject<WeakMap<TUploadContent, string | undefined>>;
   enrolled: RefObject<TUploadItem[]>;
   getTargetAtom: (roomId: string) => StagedList;
   keepNames: (roomId: string) => void;

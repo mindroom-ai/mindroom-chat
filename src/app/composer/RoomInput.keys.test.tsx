@@ -1,6 +1,6 @@
 import React, { createRef, useEffect } from 'react';
 import { Button } from 'folds';
-import { Provider, createStore } from 'jotai';
+import { Provider, atom, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Node, Transforms, type Descendant } from 'slate';
 import { withHistory } from 'slate-history';
@@ -35,10 +35,12 @@ import {
   composerStateKey,
   createComposerWorkSignal,
   shownConversationViewsAtom,
+  useConversationDraftView,
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import {
+  composerReplyDraftAtom,
   composerUploadItemsAtom,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
@@ -262,7 +264,7 @@ vi.mock('../matrix/send/roomInputUploadPreparation', () => ({
 }));
 vi.mock('./useRoomInputAttachments', () => ({
   useRoomInputAttachments: ({ roomId }: { roomId: string }) => ({
-    itemsAtom: composerUploadItemsAtom(roomId, undefined),
+    itemsAtom: composerUploadItemsAtom(roomId, useConversationDraftView()),
     access: {
       snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
       remove: (_roomId: string, files: TUploadContent[]) => {
@@ -559,7 +561,7 @@ describe('sending after a thread model pick', () => {
       room,
       threadId: modelThread,
       store,
-      draftView: { composerWork },
+      draftView: { view: 'app-thread', composerWork },
     });
     let finish!: () => void;
     getUserDeviceInfo.mockReturnValueOnce(
@@ -1710,5 +1712,51 @@ describe('composer', () => {
     await mountComposer(text);
     await pressEnter();
     expect(state.startSendSession).toHaveBeenCalledTimes(1);
+  });
+});
+
+it.each([true, false])('reports only unsafe work for stepping (app draft: %s)', async (durable) => {
+  const store = createStore();
+  const roomId = '!work:example.org';
+  const room = { roomId, name: 'Work' } as Room;
+  const composerWork = createComposerWorkSignal();
+  const view = durable ? 'app-draft' : undefined;
+  await mountComposer([], {
+    room,
+    threadId: '$root',
+    store,
+    view: 'view',
+    draftView: { view, composerWork },
+  });
+  const reply = composerReplyDraftAtom(roomId, view ?? 'view');
+  const files = composerUploadItemsAtom(roomId, view ?? 'view');
+  const file = new File(['notes'], 'notes.txt');
+  const item = {
+    file,
+    originalFile: file,
+    encInfo: undefined,
+    metadata: { markedAsSpoiler: false },
+  };
+  expect(store.get(composerWork)).toBe(false);
+  act(() => {
+    store.set(reply, { userId: '@guest:example.org', eventId: '$reply', body: 'A reply' });
+    expect(store.get(composerWork)).toBe(!durable);
+    store.set(files, { type: 'PUT', item });
+    expect(store.get(composerWork)).toBe(!durable);
+    store.set(files.pendingStaging, 1);
+    expect(store.get(composerWork)).toBe(true);
+    store.set(files.pendingStaging, 0);
+    store.set(files, {
+      type: 'REPLACE',
+      item,
+      replacement: {
+        ...item,
+        compression: { status: 'compressing', progressAtom: atom(0), cancel: vi.fn() },
+      },
+    });
+    expect(store.get(composerWork)).toBe(true);
+    store.set(files, { type: 'RESET' });
+    store.set(reply, undefined);
+    expect(store.get(composerWork)).toBe(false);
   });
 });

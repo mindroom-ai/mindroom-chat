@@ -178,8 +178,8 @@ export function ThreadView({
   const draft = useAppThreadDraft(client, room, threadId, appOwned && !sourceRoom && !forkAt);
   const [composerWork] = useState(createComposerWorkSignal);
   const draftView = useMemo(
-    () => ({ view: draft?.view, composerWork }),
-    [draft?.view, composerWork]
+    () => ({ view: draft?.view, getDraftKey: draft?.getDraftKey, composerWork }),
+    [draft?.view, draft?.getDraftKey, composerWork]
   );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;

@@ -73,7 +73,9 @@ const stageThreadDraft = async (page: Page) => {
   await reply.getByRole('button', { name: 'Reply', exact: true }).click();
   const chooser = page.waitForEvent('filechooser');
   await draftFooter(page).getByRole('button', { name: 'Attach files', exact: true }).click();
-  await (await chooser).setFiles({
+  await (
+    await chooser
+  ).setFiles({
     name: DRAFT_FILE,
     mimeType: 'text/plain',
     buffer: Buffer.from('Orchard notes'),
@@ -214,7 +216,11 @@ test('full-screen stepping leaves an invalid title draft available to correct', 
 
 test('Previous and Next keep a full-screen draft on its own thread', async ({ page }) => {
   test.setTimeout(180_000);
-  const [first, second, third] = (await openOrchard(page, 'staged', 1280)) as [string, string, string];
+  const [first, second, third] = (await openOrchard(page, 'staged', 1280)) as [
+    string,
+    string,
+    string,
+  ];
   await card(page, second).click();
   await expect.poll(() => openThread(page)).toBe(second);
   const target = await stageThreadDraft(page);
@@ -234,6 +240,15 @@ test('Previous and Next keep a full-screen draft on its own thread', async ({ pa
   await nextThread(page).click();
   await expect.poll(() => openThread(page)).toBe(second);
   await expectThreadDraft(page, target);
+
+  await draftFooter(page).getByRole('button', { name: 'Cancel Upload', exact: true }).click();
+  await draftFooter(page).getByRole('button', { name: 'Cancel reply', exact: true }).click();
+  await clearComposer(composer(page));
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(third);
+  await previousThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(second);
+  await expectThreadDraft(page);
 });
 
 for (const exit of ['Back', 'a committed narrow swipe'] as const) {
@@ -483,6 +498,7 @@ test('cross-room stepping waits for attachment preparation', async ({ page }) =>
     });
     await expect(page.locator('html')).toHaveAttribute('data-orchard-photo-preparing', 'true');
     await expect(attachment).toHaveCount(0);
+    await banner(page).getByRole('button', { name: 'Thread options', exact: true }).focus();
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await settle(page);
     expect(openThread(page)).toBe(from);

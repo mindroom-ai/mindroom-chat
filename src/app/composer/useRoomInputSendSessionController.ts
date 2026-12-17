@@ -22,7 +22,7 @@ import {
 } from './roomInputDrafts';
 import type { PendingUploadSend } from './pendingUploadSend';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
-import { useInConversationView } from '../navigation/conversationView';
+import { useAppThreadDraftView, useInConversationView } from '../navigation/conversationView';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import {
@@ -564,6 +564,7 @@ export const useRoomInputSendSessionController = ({
 } => {
   const store = useStore();
   const threadView = useInConversationView();
+  const durable = useAppThreadDraftView() !== undefined;
   const [slot, setSlot] = useState(createSendSlot);
   const slotRef = useRef(slot);
   slotRef.current = slot;
@@ -1149,7 +1150,7 @@ export const useRoomInputSendSessionController = ({
           if (stop === 'dispose') return clearSendSession(activeSlot);
           const { composer: owner, composerContext: origin, roomId: target } = session;
           const root = session.rootEventId;
-          if (root || (threadView && !stagedDraftKey && !owner.showsContext(origin))) {
+          if (root || (threadView && !durable && !stagedDraftKey && !owner.showsContext(origin))) {
             const key = getRoomInputDraftKey(mx.getUserId() ?? '', target, root ?? origin.threadId);
             const unsent = session.orderedFiles.filter((file) => !session.sentFiles.has(file));
             owner.attachments.restage?.(target, unsent, key);
@@ -1208,6 +1209,7 @@ export const useRoomInputSendSessionController = ({
       forkStart,
       stagedDraftKey,
       takeRootModelDraft,
+      durable,
       replyDraft,
       threadingEnabled,
       room,
@@ -1300,13 +1302,15 @@ export const useRoomInputSendSessionController = ({
     };
     // Files from another board (the room's, taken over by a thread's view) leave that one.
     const onBoard = new Set(attachments.snapshot(session.roomId).staged.map((item) => item.file));
+    const missing = items.filter((item) => !onBoard.has(item.file));
     if (previous !== attachments) {
       previous.release(
         session.roomId,
-        items.map((item) => item.file).filter((file) => !onBoard.has(file))
+        missing.map((item) => item.file)
       );
+      previous.clearEnrollment(items.map((item) => item.file));
     }
-    attachments.append(session.roomId, items);
+    attachments.append(session.roomId, missing);
     attachments.enroll(items);
     parked.adopted = true;
     slotRef.current = parked;

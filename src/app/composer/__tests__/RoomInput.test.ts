@@ -57,7 +57,9 @@ import type { RoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { TUploadItem, Upload, UploadStatus } from '../../matrix/state/upload';
 import {
+  ConversationDraftViewContext,
   ConversationViewContext,
+  createComposerWorkSignal,
   HOME_ASK_VIEW,
   composerStateKey,
 } from '../../navigation/conversationView';
@@ -1098,6 +1100,7 @@ const createRoomInputTree = (
     onRestoreDestination?: (roomId: string) => void;
     ask?: React.ComponentProps<typeof RoomInput>['ask'];
     view?: string;
+    appDraftView?: string;
     fileDropContainerRef?: React.RefObject<HTMLElement | null>;
   }
 ) => {
@@ -1120,7 +1123,15 @@ const createRoomInputTree = (
   });
   const composer = props?.pendingPane
     ? React.createElement(PendingRoomInput, { context: props.pendingPane.context, input })
-    : input;
+    : props?.appDraftView
+      ? React.createElement(
+          ConversationDraftViewContext,
+          {
+            value: { view: props.appDraftView, composerWork: createComposerWorkSignal() },
+          },
+          input
+        )
+      : input;
   return React.createElement(
     Provider,
     { store },
@@ -1723,6 +1734,34 @@ describe('RoomInput', () => {
     expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toEqual([]);
 
     renderer.unmount();
+  });
+
+  it('continues a claimed thread send exactly once across closing and reopening its draft', async () => {
+    const store = createStore();
+    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const item = createUploadItem(new File(['notes'], 'slow.txt'));
+    const files = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const media = createDeferred<{ content_uri: string }>();
+    store.set(files, { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(item.file), { promise: media.promise });
+    const { renderer } = await renderRoomInput(store, props);
+    await submitComposer();
+    expect(store.get(pendingUploadSendsAtom).size).toBe(1);
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    await act(async () => renderer.unmount());
+
+    const reopened = await renderRoomInput(store, props);
+    expect(store.get(files)).toEqual([item]);
+    expect(mxState.cancelUpload).not.toHaveBeenCalled();
+    await act(async () => media.resolve({ content_uri: 'mxc://mindroom/slow' }));
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
+      url: 'mxc://mindroom/slow',
+      'm.relates_to': { event_id: '$thread', rel_type: 'm.thread' },
+    });
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    expect(store.get(files)).toEqual([]);
+    act(() => reopened.renderer.unmount());
   });
 
   it('keeps a paste upload claimed by send after the session-start editor reset', async () => {

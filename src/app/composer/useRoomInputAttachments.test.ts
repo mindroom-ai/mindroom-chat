@@ -19,9 +19,15 @@ import {
   roomUploadAtomFamily,
   getRoomInputDraftKey,
   clearRoomInputDrafts,
+  forgetComposerStateOfSession,
   roomIdToMsgDraftAtomFamily,
 } from './roomInputDrafts';
-import { ConversationViewContext, HOME_ASK_VIEW } from '../navigation/conversationView';
+import {
+  ConversationDraftViewContext,
+  createComposerWorkSignal,
+  ConversationViewContext,
+  HOME_ASK_VIEW,
+} from '../navigation/conversationView';
 import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { toMatrixUploadError } from '../matrix/matrix';
@@ -127,6 +133,7 @@ const renderHarness = (
   options?: {
     stagedListKey?: string;
     view?: string;
+    durable?: boolean;
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
     isMarkdown?: boolean;
@@ -179,6 +186,9 @@ const renderHarness = (
     });
     return feature.board;
   };
+  const draftView = options?.durable
+    ? { view: options.view, composerWork: createComposerWorkSignal() }
+    : undefined;
   const wrap = (props: { threadId?: string; roomId?: string; room?: Room } = {}) =>
     React.createElement(
       Provider,
@@ -187,7 +197,11 @@ const renderHarness = (
         ? React.createElement(
             ConversationViewContext,
             { value: options.view },
-            React.createElement(Harness, props)
+            React.createElement(
+              ConversationDraftViewContext,
+              { value: draftView },
+              React.createElement(Harness, props)
+            )
           )
         : React.createElement(Harness, props)
     );
@@ -726,6 +740,35 @@ describe('smart paste routing', () => {
 });
 
 describe('attachment staging ownership', () => {
+  it.each(['unmount', 'session ends'] as const)(
+    'finishes file preparation only for a surviving draft: %s',
+    async (exit) => {
+      let finish!: (items: TUploadItem[]) => void;
+      const prepare = vi.fn(
+        () =>
+          new Promise<TUploadItem[]>((resolve) => {
+            finish = resolve;
+          })
+      );
+      const harness = renderHarness(prepare, { view: 'stable-orchard-draft', durable: true });
+      const item = createUploadItem('notes.txt');
+      const files = harness.feature.itemsAtom;
+      act(() =>
+        harness.feature.onPaste({
+          clipboardData: { files: [item.file] },
+          preventDefault: vi.fn(),
+        } as never)
+      );
+      expect(harness.store.get(files.pendingStaging)).toBe(1);
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledWith([item.file]));
+      act(() => harness.renderer.unmount());
+      if (exit === 'session ends') forgetComposerStateOfSession(harness.store);
+      await act(async () => finish([item]));
+      expect(harness.store.get(files.pendingStaging)).toBe(0);
+      expect(harness.store.get(files)).toEqual(exit === 'unmount' ? [item] : []);
+    }
+  );
+
   it.each([false, true])(
     'does not recover a delayed paste after logout (preparation failure: %s)',
     async (fails) => {

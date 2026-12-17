@@ -21,17 +21,21 @@ export const createComposerWorkSignal = () => {
   );
 };
 
-/** App-owned slots may share a draft key across mounts; the composer signal belongs to this view. */
+/** App-owned drafts have a stable view key; the composer work signal belongs to the mounted slot. */
 export const ConversationDraftViewContext = createContext<
   | {
       view?: string;
+      /** The current text draft of this handle, including a pending root's promotion. */
+      getDraftKey?: () => string | undefined;
       composerWork: ReturnType<typeof createComposerWorkSignal>;
     }
   | undefined
 >(undefined);
+export const useAppThreadDraftView = (): string | undefined =>
+  useContext(ConversationDraftViewContext)?.view;
 export const useConversationDraftView = (): string | undefined => {
   const view = useContext(ConversationViewContext);
-  return useContext(ConversationDraftViewContext)?.view ?? view;
+  return useAppThreadDraftView() ?? view;
 };
 export const useComposerWork = () =>
   useContext(ConversationDraftViewContext)?.composerWork ?? noComposerWork;

@@ -551,25 +551,24 @@ export function RoomInput({
       replyDraft?: IReplyDraft;
     }) => {
       if (!ownsReplyDraft()) return;
-      const replyAtom = composerReplyDraftAtom(replyRoomId, view);
+      const target = replyRoomId === roomId ? replyAtom : composerReplyDraftAtom(replyRoomId, view);
       // A reply chosen after this send started stays for the next message.
-      if (consumed && hasMatchingReplyDraft(consumed, store.get(replyAtom))) {
-        store.set(replyAtom, undefined);
+      if (consumed && hasMatchingReplyDraft(consumed, store.get(target))) {
+        store.set(target, undefined);
         // The composer may show another room by now; its kept reply goes too.
         if (userId && view === undefined) keepReplyDraft(userId, replyRoomId, undefined);
       }
     },
-    [ownsReplyDraft, store, userId, view]
+    [ownsReplyDraft, replyAtom, roomId, store, userId, view]
   );
 
   const restoreReplyDraft = useCallback(
     (saved: IReplyDraft) => {
-      const replyAtom = composerReplyDraftAtom(roomId, view);
-      if (store.get(replyAtom) !== undefined) return;
+      if (!ownsReplyDraft() || store.get(replyAtom) !== undefined) return;
       store.set(replyAtom, saved);
       if (userId && view === undefined) keepReplyDraft(userId, roomId, saved);
     },
-    [roomId, store, userId, view]
+    [ownsReplyDraft, replyAtom, roomId, store, userId, view]
   );
 
   const restoreDictationAttachments = useCallback(
@@ -775,7 +774,7 @@ export function RoomInput({
   });
   const { clear: clearAiEdit, onChange: onAiEditChange, onKeyDown: onAiEditKeyDown } = aiEdit;
   useReportComposerWork(
-    replyAtom,
+    roomId,
     attachments.itemsAtom,
     !!aiEdit.panel || waitingForModel || dictation.voiceFallbackPending
   );
