@@ -969,9 +969,8 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     expect(sentBodies(mx)).toEqual(['other']);
   });
 
-  it('keeps the sends of two composers mounted for the same thread apart', async () => {
+  it('keeps sends to one thread separate in composers sharing a room key', async () => {
     const { api, mx, mountAgain } = renderHarness({ threadId: '$shared' });
-    // A second view of the same thread, mounted beside the first, with files of its own.
     const other = mountAgain();
     const slow = createFile('slow.txt');
     api.selectedFilesRef.current = [createUploadItem(slow)];
@@ -993,10 +992,10 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
   });
 
   it('keeps the first offer for a shared thread without later offering the hidden send', async () => {
-    const { mx, mountAgain, unmount } = renderHarness({ threadId: '$shared' });
+    const { mx, mountThreadView, unmount } = renderHarness();
     unmount();
-    const first = mountAgain();
-    const second = mountAgain();
+    const first = mountThreadView('$shared');
+    const second = mountThreadView('$shared');
     const slow = createFile('slow.txt');
     const offered = createFile('offered.txt');
     first.api.selectedFilesRef.current = [createUploadItem(slow)];
@@ -1010,7 +1009,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     // The send that started second makes the first offer.
     second.unmount();
     first.unmount();
-    const replacement = mountAgain();
+    const replacement = mountThreadView('$shared');
     expect(replacement.current().joinedSendPending).toBe(true);
     expect(replacement.api.selectedFilesRef.current.map((item) => item.file)).toEqual([offered]);
     replacement.api.uploadsRef.current = [successUpload(offered)];

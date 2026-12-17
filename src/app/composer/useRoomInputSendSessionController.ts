@@ -181,7 +181,10 @@ type ClientSends = {
   slots: Set<SendSlot>;
   listeners: Set<(finished?: SendSlot) => void>;
 };
-const sendsByClient = new WeakMap<MatrixClient, ClientSends>();
+// Fast Refresh replaces this module while mounted slots and in-flight sends stay alive.
+const hotData = import.meta.hot?.data as { sends?: WeakMap<MatrixClient, ClientSends> } | undefined;
+const sendsByClient = hotData?.sends ?? new WeakMap<MatrixClient, ClientSends>();
+if (hotData) hotData.sends = sendsByClient;
 const sendsOf = (mx: MatrixClient): ClientSends => {
   let sends = sendsByClient.get(mx);
   if (!sends) sendsByClient.set(mx, (sends = { slots: new Set(), listeners: new Set() }));
