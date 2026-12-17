@@ -1,13 +1,12 @@
-import { useContext, useMemo, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useContext, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Box, Icon, IconButton, Icons } from 'folds';
-import { atom, useAtomValue, useStore } from 'jotai';
-import { composerReplyDraftAtom, composerUploadItemsAtom } from '../composer/roomInputDrafts';
+import { useAtomValue, useStore } from 'jotai';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';
-import { useConversationDraftView } from '../navigation/conversationView';
+import { useComposerWork } from '../navigation/conversationView';
 import { getSecondThreadKeyTarget } from '../navigation/secondThread';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { fieldStateOf, type ShortcutId } from '../shortcuts/shortcuts';
@@ -66,25 +65,18 @@ export function ThreadBannerBackButton({
 export type ThreadStepActions = { previous?: () => boolean; next?: () => boolean };
 
 export function ThreadBannerStepButtons({
-  roomId,
   editingTitle,
   previous,
   next,
-}: ThreadStepActions & { roomId: string; editingTitle: boolean }) {
+}: ThreadStepActions & { editingTitle: boolean }) {
   const { t } = useTranslation();
-  const view = useConversationDraftView();
   const store = useStore();
   const timelineEditInProgress = useContext(TimelineEditInProgress);
   const editInProgress = editingTitle || timelineEditInProgress;
-  // Text survives a route replacement; an attachment or selected reply goes with the view.
-  const canStepAtom = useMemo(() => {
-    const list = composerUploadItemsAtom(roomId, view);
-    const reply = composerReplyDraftAtom(roomId, view);
-    return atom((get) => !get(reply) && get(list).length === 0 && get(list.pendingStaging) === 0);
-  }, [roomId, view]);
-  const draftAllowsStep = useAtomValue(canStepAtom);
+  const composerWork = useComposerWork();
+  const composerBlocksStep = useAtomValue(composerWork);
   const runStep = (run?: () => boolean) =>
-    !editInProgress && store.get(canStepAtom) && (run?.() ?? false);
+    !editInProgress && !store.get(composerWork) && (run?.() ?? false);
   const step = (event: KeyboardEvent, run?: () => boolean) => {
     const { target } = event;
     return (
@@ -122,7 +114,7 @@ export function ThreadBannerStepButtons({
           fill="None"
           aria-label={label}
           {...shortcutAttributes(shortcut)}
-          disabled={!draftAllowsStep || editInProgress || !run}
+          disabled={composerBlocksStep || editInProgress || !run}
           onClick={() => runStep(run)}
         >
           <Icon src={icon} size="100" />
