@@ -100,7 +100,7 @@ import {
 import { CanvasResponseReceipt } from '../canvas/CanvasResponseReceipt';
 import { readCallTranscript } from '../../matrix/protocol/callTranscript';
 import { CallTranscriptCard } from './CallTranscriptCard';
-import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
+import { readInteractiveQuestion, type ShownQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../question/QuestionCard';
 import { ownDirectionLine } from '../../ui/directional';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -146,7 +146,7 @@ export type RenderAgentMessageContentOptions = {
   edited?: boolean;
   contentRevisionTs?: number;
   contentRevision?: MatrixEvent;
-  questionSnapshotId?: string;
+  questionSnapshot?: ShownQuestion | null;
   content: Record<string, unknown>;
   pluginFormattedBody?: string;
   pendingSend?: boolean;
@@ -333,24 +333,26 @@ function AgentReplyBody({
       ? (getAiRunInfo(renderableContent) ?? getAiRunInfo(outerContent))?.error
       : undefined
   );
+  const { questionSnapshot } = options;
+  const questionEvent = questionSnapshot?.event ?? mEvent;
   const question = useStableJson(
-    fromMindroomAgent && mEvent
-      ? readInteractiveQuestion(outerContent, mEvent.getOriginalContent())
+    fromMindroomAgent && questionEvent
+      ? readInteractiveQuestion(outerContent, questionEvent.getOriginalContent())
       : undefined
   );
   const renderQuestionCard = useMemo(
     () =>
-      question && mEvent
+      question && questionEvent
         ? (showText: boolean) => (
             <QuestionCard
               question={question}
-              mEvent={mEvent}
-              roomId={options.roomId ?? mEvent.getRoomId()}
+              mEvent={questionEvent}
+              roomId={options.roomId ?? questionEvent.getRoomId()}
               threadId={options.threadId}
               askedAt={options.contentRevisionTs}
               contentRevision={options.contentRevision}
-              readOnly={options.readOnly || options.questionSnapshotId !== undefined}
-              snapshotTargetId={options.questionSnapshotId}
+              readOnly={options.readOnly || questionSnapshot !== undefined}
+              snapshot={questionSnapshot}
               recommendationShortcut={options.recommendationShortcut}
               passive={options.passive}
               showText={showText}
@@ -359,13 +361,13 @@ function AgentReplyBody({
         : undefined,
     [
       question,
-      mEvent,
+      questionEvent,
+      questionSnapshot,
       options.roomId,
       options.threadId,
       options.contentRevisionTs,
       options.contentRevision,
       options.readOnly,
-      options.questionSnapshotId,
       options.recommendationShortcut,
       options.passive,
     ]

@@ -19,6 +19,8 @@ import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { readChatUiAction } from '../matrix/protocol/chatUiProtocol';
+import { makeUiEvent, makeUiRoom, viewerId as canvasViewer } from '../ui-actions/testUtils';
 import { makeHighlightRegex } from './highlightRegex';
 import { SearchResultBody } from './SearchResultBody';
 
@@ -66,7 +68,7 @@ describe('SearchResultBody', () => {
   ) => {
     act(() => {
       root.render(
-        <ClientConfigProvider value={{}}>
+        <ClientConfigProvider value={{ mindroom: { canvas: { enabled: true } } }}>
           <MatrixClientProvider value={client}>
             <SearchResultBody
               room={actualRoom}
@@ -158,7 +160,8 @@ describe('SearchResultBody', () => {
         ],
         { addToState: false }
       );
-      renderHit(revision, [], actualRoom, client);
+      vi.spyOn(client, 'fetchRoomEvent').mockResolvedValue(revision);
+      await act(async () => renderHit(revision, [], actualRoom, client));
       expect(questionCard()?.dataset.questionCard).toBe('answered');
       const chosen = questionCard()?.querySelector<HTMLButtonElement>('[aria-expanded="false"]');
       expect(chosen?.disabled).toBe(false);
@@ -206,6 +209,7 @@ describe('SearchResultBody', () => {
         },
       });
       const blueEdit = edit('$blue', 2, 'Blue');
+      const fetch = vi.spyOn(client, 'fetchRoomEvent').mockResolvedValue(blueEdit);
       const hitWithBundle = { ...original, unsigned: { 'm.relations': { 'm.replace': blueEdit } } };
       const later = new MatrixEvent(edit('$yellow', 3, 'Yellow'));
       const receipt = (revision: string, target = original.event_id) =>
@@ -254,6 +258,7 @@ describe('SearchResultBody', () => {
       expect(send).not.toHaveBeenCalled();
       expect(choices.every((button) => button.disabled)).toBe(true);
       expect(questionCard()?.textContent).not.toMatch(/Waiting for you|You chose/);
+      expect(fetch).not.toHaveBeenCalled();
       if (detached) {
         // The replacement ID is not another logical question, even with a reference to it.
         await actualRoom.addLiveEvents([receipt('$blue', '$blue')], {
@@ -299,6 +304,156 @@ describe('SearchResultBody', () => {
       }
     }
   );
+
+  it.each(['$original', '$revision'])(
+    'checks homeserver redaction of detached %s without trusting the sync hint',
+    async (target) => {
+      const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+      const actualRoom = new Room(ROOM_ID, client, VIEWER);
+      client.store.storeRoom(actualRoom);
+      const content = {
+        msgtype: MsgType.Text,
+        body: 'Which color?',
+        'io.mindroom.interactive': {
+          question_text: 'Which color?',
+          options: { '🟢': 'Green', '1': 'Green', '🔵': 'Blue', '2': 'Blue' },
+        },
+      };
+      const original: IEventWithRoomId = {
+        room_id: ROOM_ID,
+        sender: AGENT,
+        event_id: '$original',
+        type: EventType.RoomMessage,
+        origin_server_ts: 1,
+        content,
+      };
+      const revision: IEventWithRoomId = {
+        ...original,
+        event_id: '$revision',
+        origin_server_ts: 2,
+        content: {
+          ...content,
+          'm.new_content': content,
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$original' },
+        },
+      };
+      const hit = { ...original, unsigned: { 'm.relations': { 'm.replace': revision } } };
+      const winner = new MatrixEvent({
+        ...original,
+        event_id: '$winner',
+        type: 'io.mindroom.interactive_answer',
+        origin_server_ts: 3,
+        content: {
+          version: 1,
+          'm.relates_to': { rel_type: RelationType.Reference, event_id: '$original' },
+          revision_event_id: '$revision',
+          selection_key: '2',
+          answerer_user_id: VIEWER,
+          'io.mindroom.suppress_push': true,
+        },
+      });
+      await actualRoom.addLiveEvents([winner], { addToState: false, fromCache: true });
+      expect(actualRoom.relations.getAllChildEventsForEvent('$original')).toContain(winner);
+      const redaction = (redacts: string, sender: string) => ({
+        ...original,
+        event_id: `$redaction-${redacts}-${sender}`,
+        origin_server_ts: 4,
+        type: EventType.RoomRedaction,
+        sender,
+        redacts,
+        content: {},
+      });
+      let removed = false;
+      const fetch = vi.spyOn(client, 'fetchRoomEvent').mockImplementation(async (roomId, id) => {
+        expect(roomId).toBe(ROOM_ID);
+        expect(['$original', '$revision']).toContain(id);
+        const observed = id === '$original' ? original : revision;
+        return removed && id === target
+          ? {
+              ...observed,
+              content: {},
+              ...(id === '$original' && { unsigned: { redacted_because: redaction(target, AGENT) } }),
+            }
+          : observed;
+      });
+      const sync = async (raw: IEventWithRoomId) => {
+        const event = new MatrixEvent(raw);
+        await act(async () => {
+          await actualRoom.addLiveEvents([event], { addToState: false });
+          client.emit(ClientEvent.Event, event);
+        });
+      };
+      const mount = () => act(async () => renderHit(hit, [], actualRoom, client));
+      const remount = async () => {
+        act(() => root.unmount());
+        root = createRoot(container);
+        await mount();
+      };
+      expect(actualRoom.findEventById('$original')).toBeUndefined();
+      expect(actualRoom.findEventById('$revision')).toBeUndefined();
+      await mount();
+      expect(questionCard()?.textContent).toContain('BlueYou chose');
+      fetch.mockClear();
+      await sync(redaction(target, '@outsider:elsewhere.org'));
+      expect(questionCard()?.textContent).toContain('BlueYou chose');
+      expect.soft(fetch).toHaveBeenCalledWith(ROOM_ID, target, expect.anything());
+
+      if (target === '$original') {
+        await sync({
+          ...original,
+          event_id: '$reaction',
+          type: EventType.Reaction,
+          sender: VIEWER,
+          content: { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$original', key: '🟢' } },
+        });
+        await sync(redaction('$winner', AGENT));
+        expect(questionCard()?.textContent).toContain('GreenYou chose');
+        await remount();
+        expect(questionCard()?.textContent).toContain('GreenYou chose');
+      }
+      removed = true;
+      await sync(redaction(target, AGENT));
+      expect(actualRoom.findEventById(target)).toBeUndefined();
+      expect(actualRoom.redactedBundledEdits.has(target)).toBe(false);
+      expect.soft(questionCard()?.textContent).not.toMatch(/Answered|You chose/);
+      await remount();
+      expect(questionCard()?.textContent).not.toMatch(/Answered|You chose/);
+    }
+  );
+
+  it('keeps a standalone canvas edit hit inert even for its requester', async () => {
+    const { mx: client, room: actualRoom } = makeUiRoom();
+    vi.spyOn(client, 'getRoom').mockReturnValue(actualRoom);
+    trustAgentsOfViewer(canvasViewer);
+    const original = makeUiEvent(
+      { action: 'show_canvas', inline: true, thread_id: null, canvas: { title: 'Live canvas', html: '<p>Live</p>' } }
+    );
+    delete original.getContent()['m.relates_to'];
+    await actualRoom.addLiveEvents([original], { addToState: false });
+    expect(actualRoom.findEventById(original.getId()!)).toBe(original);
+    expect(readChatUiAction(original, canvasViewer, actualRoom)).toMatchObject({ inline: true });
+    await act(async () => renderHit(original.event as IEventWithRoomId, [], actualRoom, client));
+    expect(container.querySelector('[data-inline-canvas]')).not.toBeNull();
+    const edited = {
+      ...original.getContent(),
+      'io.mindroom.ui_action': {
+        ...original.getContent()['io.mindroom.ui_action'],
+        canvas: { title: 'Matched canvas', html: '<p>Matched</p>' },
+      },
+    };
+    await act(async () => renderHit({
+      ...(original.event as IEventWithRoomId),
+      event_id: '$canvas-edit',
+      origin_server_ts: 100_001,
+      content: {
+        ...edited,
+        'm.new_content': edited,
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: original.getId() },
+      },
+    }, [], actualRoom, client));
+    expect(container.textContent).toContain('Matched canvas');
+    expect(container.querySelector('[data-inline-canvas]')).toBeNull();
+  });
 
   it('refreshes an already displayed transcript when discovery grants and revokes trust', () => {
     const sender = '@scribe:example.org';

@@ -175,9 +175,11 @@ export function SearchResultBody({
 
   const edited = isSearchResultEdited(event);
   const original =
-    target.mainEventId === event.event_id ? undefined : room.findEventById?.(target.mainEventId);
-  const sameSender =
-    original && original.getSender() === matrixEvent.getSender() && !original.isRedacted();
+    target.mainEventId === event.event_id ? matrixEvent : room.findEventById?.(target.mainEventId);
+  const questionSnapshot =
+    original?.getRoomId() === room.roomId && original.getSender() === matrixEvent.getSender()
+      ? { event: original, edit: revision === original ? undefined : revision }
+      : null;
   let body: React.ReactNode;
   // A call's transcript shows as its card, open at the match, whatever the length of its body.
   if (shouldUseLightweightSearchResultBody(content) && !readCallTranscript(content)) {
@@ -202,9 +204,8 @@ export function SearchResultBody({
     // Search shows a question snapshot; Open takes the user to the live revision to answer.
     body = (
       <RenderMessageContent
-        mEvent={sameSender ? original : matrixEvent}
-        contentRevision={revision}
-        questionSnapshotId={target.mainEventId}
+        mEvent={matrixEvent}
+        questionSnapshot={questionSnapshot}
         eventId={target.mainEventId}
         roomId={room.roomId}
         eventType={event.type}

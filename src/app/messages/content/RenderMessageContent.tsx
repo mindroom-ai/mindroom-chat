@@ -1,4 +1,5 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
+import type { ShownQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
@@ -99,7 +100,7 @@ type RenderMessageContentProps = BodyOptions & {
   edited?: boolean;
   contentRevisionTs?: number;
   contentRevision?: MatrixEvent;
-  questionSnapshotId?: string;
+  questionSnapshot?: ShownQuestion | null;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */
@@ -160,7 +161,7 @@ function CoreMessageContent({
   edited,
   contentRevisionTs,
   contentRevision,
-  questionSnapshotId,
+  questionSnapshot,
   content,
   mediaAutoLoad,
   autoPreview,
@@ -274,7 +275,7 @@ function CoreMessageContent({
     edited: showEdited,
     contentRevisionTs,
     contentRevision,
-    questionSnapshotId,
+    questionSnapshot,
     content,
     pluginFormattedBody,
     pendingSend,

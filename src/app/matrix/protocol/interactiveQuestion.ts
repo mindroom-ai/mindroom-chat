@@ -141,7 +141,7 @@ export const aggregateQuestionAnswer = (room: Room, event: MatrixEvent, targetId
   firstAnswerListeners.get(room)?.emit(targetId);
 };
 
-type ShownQuestion = { event: MatrixEvent; edit?: MatrixEvent };
+export type ShownQuestion = { event: MatrixEvent; edit?: MatrixEvent };
 
 /** An agent's confirmed choice for the revision actually shown outranks any option reaction. */
 export const readRoomQuestionAnswer = (

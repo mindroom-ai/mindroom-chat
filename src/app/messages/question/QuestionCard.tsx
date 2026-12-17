@@ -15,6 +15,7 @@ import {
   onFirstQuestionAnswer,
   readRoomQuestionAnswer,
   type InteractiveQuestion,
+  type ShownQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
 import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { ownDirectionLine } from '../../ui/directional';
@@ -23,6 +24,7 @@ import { transition } from '../../ui/styles/transition';
 import { LONGEST_PLAY_MS, motionAllowed } from '../../ui/listMotion';
 import { answerQuestion } from '../reactions/answerQuestion';
 import * as css from './QuestionCard.css';
+import { useQuestionSnapshotVerification } from './useQuestionSnapshotVerification';
 
 type QuestionCardProps = {
   question: InteractiveQuestion;
@@ -33,7 +35,8 @@ type QuestionCardProps = {
   askedAt?: number;
   /** The original or exact replacement that supplied the content on screen. */
   contentRevision?: MatrixEvent;
-  snapshotTargetId?: string;
+  /** Search uses the original and exact displayed revision, or null if the original is unknown. */
+  snapshot?: ShownQuestion | null;
   /** Shown in another thread's view (a fork's prefix): it answers nothing there. */
   readOnly?: boolean;
   recommendationShortcut?: boolean;
@@ -208,7 +211,7 @@ export function QuestionCard({
   threadId,
   askedAt = mEvent.replacingEvent()?.getTs() ?? mEvent.getTs(),
   contentRevision,
-  snapshotTargetId,
+  snapshot,
   readOnly = false,
   recommendationShortcut = false,
   passive = false,
@@ -220,18 +223,22 @@ export function QuestionCard({
   const room = roomId ? mx.getRoom(roomId) : null;
   const eventId = mEvent.getId();
   const answerThreadId = threadId ?? mEvent.threadRootId;
-  const edit = contentRevision
-    ? contentRevision === mEvent
-      ? undefined
-      : contentRevision
-    : getEditedEvent(eventId ?? '', mEvent, room?.getThread(answerThreadId ?? '')?.timelineSet);
+  const edit = snapshot
+    ? snapshot.edit
+    : contentRevision
+      ? contentRevision === mEvent
+        ? undefined
+        : contentRevision
+      : getEditedEvent(eventId ?? '', mEvent, room?.getThread(answerThreadId ?? '')?.timelineSet);
   const editId = edit?.getId();
   useQuestionAnswerUpdates(mEvent, room, editId);
-  const shown = { event: mEvent, edit };
-  const answer =
-    snapshotTargetId !== undefined && snapshotTargetId !== eventId
+  const candidate =
+    snapshot === null
       ? undefined
-      : readRoomQuestionAnswer(room ?? undefined, eventId ?? '', question, viewerId, shown);
+      : readRoomQuestionAnswer(room ?? undefined, eventId ?? '', question, viewerId, snapshot ?? { event: mEvent, edit });
+  // Ordinary rows and unanswered snapshots do not need a homeserver read.
+  const verified = useQuestionSnapshotVerification(mx, room, candidate ? (snapshot ?? undefined) : undefined);
+  const answer = verified ? candidate : undefined;
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [peek, setPeek] = useState(false);
