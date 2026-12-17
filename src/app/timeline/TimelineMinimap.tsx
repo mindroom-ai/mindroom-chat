@@ -9,7 +9,7 @@ import {
   RefObject,
   useCallback,
   useEffect,
-  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -210,9 +210,9 @@ export function TimelineMinimap({
   onScrub,
 }: TimelineMinimapProps) {
   const { t, i18n } = useTranslation();
-  const previewBodyId = useId();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const railRef = useRef<HTMLButtonElement>(null);
+  const previewBodyRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ pointerId: number; lastItemId: string; unblock: () => void } | null>(
     null
   );
@@ -298,21 +298,36 @@ export function TimelineMinimap({
     content?.msgtype === MsgType.Text ||
     content?.msgtype === MsgType.Notice ||
     content?.msgtype === MsgType.Emote;
+  const rawBody = content
+    ? text && typeof content.body === 'string'
+      ? content.body
+      : getMediaCaption(content)
+    : undefined;
+  const messageLabel = t('mindroomUi.threads.timelineMinimap.message');
   const body =
-    (content &&
-      (text && typeof content.body === 'string'
-        ? trimReplyFromBody(content.body)
-        : (getMediaCaption(content) ?? getLocalizedThreadMessagePreviewText(content, t)))) ||
-    t('mindroomUi.threads.timelineMinimap.message');
+    (rawBody === undefined
+      ? content && getLocalizedThreadMessagePreviewText(content, t)
+      : trimReplyFromBody(rawBody)) || messageLabel;
   const customBody = content
     ? getFormattedMessageBody(
         text ? withTextBodyHtmlFallback({ ...content, body }, false) : content
       )
     : undefined;
-  // An HTML message's plain fallback can include text the visible body keeps hidden.
   const valueText = customBody
     ? undefined
-    : revealDirectionControls(body.replace(/\s+/g, ' ').trim());
+    : revealDirectionControls(body.replace(/\s+/g, ' ').trim()) || messageLabel;
+
+  useLayoutEffect(() => {
+    if (shouldHide || !customBody) return;
+    const preview = previewBodyRef.current;
+    if (!preview) return;
+    // The passive preview omits hidden content that the Matrix fallback can still contain.
+    // Read the rendered text so block boundaries become spaces without parsing the body again.
+    const renderedText = (preview.innerText ?? preview.textContent ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    railRef.current?.setAttribute('aria-valuetext', renderedText || messageLabel);
+  }, [customBody, messageLabel, shouldHide]);
 
   const resolveActiveIndexFromPointer = useCallback(
     (event: MouseEvent<HTMLElement>) => {
@@ -366,7 +381,6 @@ export function TimelineMinimap({
           aria-valuemax={items.length - 1}
           aria-valuenow={resolvedActiveIndex ?? undefined}
           aria-valuetext={valueText}
-          aria-describedby={customBody ? previewBodyId : undefined}
           onBlur={clearHover}
           onFocus={() => setActiveIndex((current) => current ?? 0)}
           onPointerDown={(event) => {
@@ -502,7 +516,7 @@ export function TimelineMinimap({
             )}
             <div
               className={css.MinimapPreviewBody}
-              id={previewBodyId}
+              ref={previewBodyRef}
               dir="auto"
               style={{ whiteSpace: customBody ? 'normal' : 'pre-wrap' }}
             >

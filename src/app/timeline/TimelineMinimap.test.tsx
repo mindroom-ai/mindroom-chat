@@ -117,7 +117,7 @@ describe('TimelineMinimap', () => {
         'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
         'm.new_content': {
           msgtype: 'm.text',
-          body: 'Plain fallback',
+          body: '> <@other:example.org> Quoted history\n\nPlain fallback, Closed notes, Hidden stop',
           format: 'org.matrix.custom.html',
           formatted_body:
             '<mx-reply>Quoted history</mx-reply><p>Check the <strong>route</strong>.</p>' +
@@ -128,11 +128,12 @@ describe('TimelineMinimap', () => {
       })
     );
     rerender(show());
-    const preview = document.getElementById(rail.getAttribute('aria-describedby')!);
+    const preview = container.querySelector(`.${css.MinimapPreviewBody}`);
     expect(preview?.querySelector('strong')?.textContent).toBe('route');
     expect(preview?.querySelector('pre code')?.textContent).toBe('next_stop()');
     expect(preview?.textContent).toContain('the map');
     expect(preview?.textContent).toContain('map sketch');
+    expect(rail.getAttribute('aria-valuetext') ?? '').toContain('Check the route.');
     expect(preview?.textContent).not.toMatch(
       /Original route|Plain fallback|Quoted history|Closed notes|Hidden stop/
     );
@@ -146,8 +147,51 @@ describe('TimelineMinimap', () => {
       'Second turn\nBring https://example.org/checklist'
     );
     expect(rail.getAttribute('aria-valuenow')).toBe('1');
+    expect(rail.getAttribute('aria-valuetext')).toBe(
+      'Second turn Bring https://example.org/checklist'
+    );
+
+    fireEvent.keyDown(rail, { key: 'ArrowUp' });
+    expect(rail.getAttribute('aria-valuenow')).toBe('0');
+    const value = rail.getAttribute('aria-valuetext') ?? '';
+    expect(value).toContain('Check the route.');
+    expect(value).toContain('the map');
+    expect(value).toContain('next_stop()');
+    expect(value).toContain('map sketch');
+    expect(value).toContain('Notes');
+    expect(value).not.toMatch(
+      /Original route|Plain fallback|Quoted history|Closed notes|Hidden stop/
+    );
+
     fireEvent.blur(rail);
-    expect(screen.queryByText(/^Second turn/)).toBeNull();
+    expect(container.querySelector(`.${css.MinimapPreviewBody}`)).toBeNull();
+    expect(rail.getAttribute('aria-valuetext') ?? '').not.toContain('Check the route.');
+  });
+
+  it('strips the Matrix reply quote from a plain media caption and the slider value', () => {
+    const items = [
+      item('$root', 'First turn'),
+      {
+        id: '$reply',
+        bodyEvent: message('$reply', {
+          msgtype: 'm.image',
+          url: 'mxc://example.org/map',
+          filename: 'harbor.png',
+          body: '> <@other:example.org> Previously suggested route\n> via the north pier\n\nUse the south pier instead?',
+          'm.relates_to': { 'm.in_reply_to': { event_id: '$root' } },
+        }),
+      },
+    ];
+    const { container } = render(
+      <TimelineMinimap items={items} stripMap={new Map()} onSelect={vi.fn()} />
+    );
+    const rail = screen.getByRole('slider');
+    fireEvent.focus(rail);
+    fireEvent.keyDown(rail, { key: 'ArrowDown' });
+    expect(container.querySelector(`.${css.MinimapPreviewBody}`)?.textContent).toBe(
+      'Use the south pier instead?'
+    );
+    expect(rail.getAttribute('aria-valuetext')).toBe('Use the south pier instead?');
   });
 
   it('jumps on a plain Space or Enter, never on a chord, which it still cancels, or a key another listener took', () => {

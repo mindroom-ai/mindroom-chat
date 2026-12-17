@@ -155,6 +155,10 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
   ).toBeVisible();
   await expect(minimap.locator('strong')).toHaveText('setup');
   await expect(minimap.getByText('Where does it start?', { exact: true })).toBeVisible();
+  await expect(rail).toHaveAttribute(
+    'aria-valuetext',
+    'Question number 1 about the setup? Where does it start?'
+  );
   await expect(minimap.getByText(/^Answer number 2\./)).toHaveCount(0);
   await page.screenshot({ path: 'ui-audit/minimap-hover.png' });
   for (let index = 2; index < QUESTION_COUNT; index += 1) {
