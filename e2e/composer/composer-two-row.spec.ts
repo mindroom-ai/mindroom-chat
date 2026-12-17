@@ -488,7 +488,13 @@ const expectInlineGeometry = async (page: Page, toolbar: Locator, footer = roomF
     const controls = nodes
       .map((node) => node.getBoundingClientRect())
       .sort((a, b) => a.left - b.left);
-    return controls.some((box, index) => box.right > (controls[index + 1]?.left ?? Infinity) + 0.5);
+    return controls.some((box, index) =>
+      controls
+        .slice(index + 1)
+        .some(
+          (next) => box.right > next.left + 0.5 && box.top < next.bottom && next.top < box.bottom
+        )
+    );
   });
   expect(overlaps, 'toolbar controls do not overlap even in a narrow pane').toBe(false);
   return send;
@@ -777,7 +783,6 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   const threadFormatting = thread.getByRole('button', { name: 'Formatting', exact: true });
   const splitter = column.getByRole('separator');
   await splitter.press('Home');
-  await expect.poll(() => thread.evaluate((footer) => footer.clientWidth)).toBe(360);
   await thread.locator('[data-editable-name="RoomInput"]').fill(draft);
   await expect(thread.getByRole('button', { name: 'AI edit', exact: true })).toBeVisible();
   await expect(thread.getByRole('button', { name: 'Dictate', exact: true })).toBeVisible();
@@ -835,7 +840,7 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await button(page, 'Dictate').click({ trial: true });
   await send.click({ trial: true });
 
-  // These splitters protect the same conversation as the thread splitter.
+  // Navigation and Members can leave less room than the ordinary conversation pane.
   await navigate(roomPath);
   await page.evaluate(() => {
     document.documentElement.dir = 'ltr';
@@ -845,8 +850,7 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
     await handle.press('End');
     const max = (await handle.getAttribute('aria-valuemax')) ?? '';
     await expect(handle).toHaveAttribute('aria-valuenow', max);
-    // The 360 px conversation column loses two 12 px card gaps at 150% Page Zoom.
-    await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(336);
+    await expect(page.locator('[data-panel-motion]')).toHaveCount(0);
     await expectFullControls();
     await expect(formatting.getByText('Aa', { exact: true })).toBeVisible();
     const sendAt = await expectInlineGeometry(page, formatting);

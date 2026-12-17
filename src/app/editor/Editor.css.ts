@@ -52,6 +52,9 @@ export const EditorStackedFrame = style({
 
 const narrowWidth = '(width < 32rem)';
 const narrowFrame = `${frame} ${narrowWidth}`;
+// At 150% zoom the six-bar model, three leading icons, More, Hide, Dictate and Send
+// need about 280px including dividers and gaps.
+const tinyFrame = `${frame} (width < 280px)`;
 const stackedAreas = '"text text text" "bottom bottom bottom" "before . after"';
 export const compactControlWidth = createVar();
 export const compactControlPadding = createVar();
@@ -65,6 +68,15 @@ export const EditorOptions = style({
     [narrowFrame]: {
       paddingInline: compactControlGap,
       columnGap: compactControlGap,
+    },
+    [tinyFrame]: {
+      '@media': {
+        // Leave room for the 44px touch layers even when Page Zoom shrinks the buttons.
+        '(pointer: coarse)': {
+          paddingBlock: `max(${config.space.S200}, calc((44px - 2rem) / 2))`,
+          rowGap: `max(${config.space.S300}, calc(44px - 2rem))`,
+        },
+      },
     },
   },
 });
@@ -143,6 +155,17 @@ export const EditorGridInline = style({
     // Leave room for overflow and collapse when zoom enlarges the model's effort glyph.
     [`${frame} (width < 336px)`]: {
       vars: { [compactControlWidth]: '24px', [compactControlGap]: '2px' },
+    },
+    [tinyFrame]: {
+      // Give the leading tools their own space before Aa opens so Send never moves.
+      gridTemplateColumns: 'minmax(0, 1fr) max-content',
+      gridTemplateAreas: '"text text" "before before" "bottom after"',
+      vars: {
+        [controlsWrap]: 'wrap',
+        [bottomPadding]: `0 ${compactControlGap}`,
+        [bottomRule]: 'none',
+      },
+      '@media': { '(pointer: coarse)': { vars: { [compactControlGap]: '4px' } } },
     },
   },
 });
