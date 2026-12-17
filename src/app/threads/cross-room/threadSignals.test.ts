@@ -652,44 +652,59 @@ describe('readThreadSignals', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('applies a real redaction to an answer seen in saved sync before its parent', async () => {
-    const { mx, room, thread } = await setup(ME, []);
-    onTestFinished(aggregateSyncedQuestionAnswers(mx));
-    const winner = new MatrixEvent(structuredClone(committedAnswer));
-    await room.addLiveEvents([winner], { addToState: false, fromCache: true });
-    expect(room.findEventById('$winner')).toBeUndefined();
-    expect(thread.replayEvents?.some((event) => event.getId() === '$winner')).not.toBe(true);
-    expect(room.relations.getAllChildEventsForEvent('$q')).toContain(winner);
-    thread.addEvents([question('$q', 2000)], false);
-    await vi.waitFor(() => expect(room.findEventById('$q')).toBeDefined());
-    const read = () => readThreadSignals(room, ROOT, ME, NOW).pendingQuestion;
-    expect(read()).toBeUndefined();
-    const redact = (id: string, sender: string) =>
-      room.addLiveEvents(
-        [
-          new MatrixEvent({
-            event_id: id,
-            room_id: ROOM_ID,
-            sender,
-            type: 'm.room.redaction',
-            redacts: '$winner',
-            origin_server_ts: 3000,
-            content: {},
-          }),
-        ],
-        { addToState: false, fromCache: true }
-      );
-    await redact('$wrong-server', '@outsider:elsewhere.org');
-    expect(read()).toBeUndefined();
-    await redact('$right-server', AGENT);
-    expect(read()?.eventId).toBe('$q');
-    expect(winner.isRedacted()).toBe(true);
-    await room.addLiveEvents([new MatrixEvent(structuredClone(committedAnswer))], {
-      addToState: false,
-      fromCache: true,
-    });
-    expect(read()?.eventId).toBe('$q');
-  });
+  it.each(['10', '11', 'org.matrix.hydra.11'])(
+    'applies a v%s receipt redaction after saved sync saw the answer before its parent',
+    async (version) => {
+      const { mx, room, thread } = await setup(ME, []);
+      onTestFinished(aggregateSyncedQuestionAnswers(mx));
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          event_id: '$create',
+          room_id: ROOM_ID,
+          sender: AGENT,
+          type: 'm.room.create',
+          state_key: '',
+          content: { creator: AGENT, room_version: version },
+        }),
+      ]);
+      expect(room.getVersion()).toBe(version);
+      const winner = new MatrixEvent(structuredClone(committedAnswer));
+      await room.addLiveEvents([winner], { addToState: false, fromCache: true });
+      expect(room.findEventById('$winner')).toBeUndefined();
+      expect(thread.replayEvents?.some((event) => event.getId() === '$winner')).not.toBe(true);
+      expect(room.relations.getAllChildEventsForEvent('$q')).toContain(winner);
+      thread.addEvents([question('$q', 2000)], false);
+      await vi.waitFor(() => expect(room.findEventById('$q')).toBeDefined());
+      const read = () => readThreadSignals(room, ROOT, ME, NOW).pendingQuestion;
+      expect(read()).toBeUndefined();
+      const redact = async (id: string, sender: string) => {
+        const redaction = mx.getEventMapper()({
+          event_id: id,
+          room_id: ROOM_ID,
+          sender,
+          type: 'm.room.redaction',
+          origin_server_ts: 3000,
+          ...(version === '10'
+            ? { redacts: '$winner', content: {} }
+            : { content: { redacts: '$winner' } }),
+        });
+        await room.addLiveEvents([redaction], { addToState: false, fromCache: true });
+        return redaction;
+      };
+      const rejected = await redact('$wrong-server', '@outsider:elsewhere.org');
+      expect(rejected.event.redacts).toBeUndefined();
+      expect(rejected.event.content?.redacts).toBeUndefined();
+      expect(read()).toBeUndefined();
+      await redact('$right-server', AGENT);
+      expect(read()?.eventId).toBe('$q');
+      expect(winner.isRedacted()).toBe(true);
+      await room.addLiveEvents([new MatrixEvent(structuredClone(committedAnswer))], {
+        addToState: false,
+        fromCache: true,
+      });
+      expect(read()?.eventId).toBe('$q');
+    }
+  );
 
   it('answers a detached io.mindroom.latest_reply question only before a winner arrives', async () => {
     const root = event({ id: ROOT, ts: 1000, sender: ME });
