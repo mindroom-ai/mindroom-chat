@@ -93,7 +93,7 @@ final class MeetingBleedGate {
             stats.demean(Self.bins)
             let score = stats.rr >= Double(Self.bins * Self.refEnergy) ? stats.correlation : 0
             if delay != nil {
-                if score >= 0.94 { return nil } // The full-rate matched frame already passed the residual veto.
+                if score >= 0.94 { return nil } // A strong alternate delay makes the tracked path unreliable.
             } else {
                 scores[offset] = score
                 if score > scores[best] { best = offset }
@@ -107,26 +107,34 @@ final class MeetingBleedGate {
         return shallowest + (last - best) * Self.step
     }
 
-    private func match(_ mic: [Int16], at index: Int, near center: Int, lags: ClosedRange<Int>)
+    private func match(_ mic: [Int16], at index: Int, near center: Int, lags: ClosedRange<Int>, locked: Bool)
         -> (delay: Int, gain: Double, elevatedResidual: Bool)? {
-        var best = Moments(), delay = center
+        var best = Moments(), correlation = 0.0, delay = center
         for candidate in max(lags.lowerBound, center - Self.step)...min(lags.upperBound, center + Self.step) {
             var stats = Moments()
             for i in 0..<Self.size { stats.add(Double(mic[i]), sample(index - candidate + i)) }
             stats.demean(Self.size)
-            if stats.correlation > best.correlation { best = stats; delay = candidate }
+            let score = stats.correlation
+            if score > correlation || (candidate == center && correlation == 0) {
+                best = stats; correlation = score; delay = candidate
+            }
         }
-        let correlation = best.correlation
-        // A residual is evidence of double-talk only if there is still a recognizable echo component.
-        guard correlation >= 0.5, best.rr >= Double(Self.size * Self.refEnergy) else { return nil }
-        let gain = best.mr / best.rr
-        guard (0.015...2).contains(gain) else { return nil }
+        let speechEnergy = Double(Self.size * Self.refEnergy)
+        guard best.rr >= speechEnergy else { return nil }
+        let coupling = best.mr / best.rr
+        let stable = (0.015...2).contains(coupling) &&
+            (hits == 0 || (abs(delay - lag) <= Self.step && abs(coupling - gain) <= 0.15 * gain))
+        let unexplained = best.mm - coupling * best.mr
+        // Even allowing a gain change, the residual can exceed both the speech floor and the
+        // echo power predicted by the trusted lock. This admits speech, never suppression.
+        let dominantSpeech = locked && unexplained > max(speechEnergy, gain * gain * best.rr)
+        guard dominantSpeech || (stable && correlation >= 0.5) else { return nil }
         // Absolute veto below the speech floor, also over short windows to catch a quiet onset.
-        var error = 0.0, elevatedResidual = false
+        var error = 0.0, elevatedResidual = dominantSpeech
         for i in 0..<Self.size {
             let ref = sample(index - delay + i)
             guard abs(ref) < 32_000 else { return nil }
-            let residual = Double(mic[i]) - gain * ref
+            let residual = Double(mic[i]) - coupling * ref
             if abs(residual) >= 192 { elevatedResidual = true }
             error += residual * residual
             if i % 80 == 79 {
@@ -134,18 +142,23 @@ final class MeetingBleedGate {
                 error = 0
             }
         }
-        guard elevatedResidual || (correlation >= 0.90 && best.mm - gain * best.mr <= 0.05 * best.mm) else { return nil }
-        return (delay, gain, elevatedResidual)
+        if elevatedResidual { return locked ? (delay, coupling, true) : nil }
+        guard stable, correlation >= 0.90, unexplained <= 0.05 * best.mm else { return nil }
+        return (delay, coupling, false)
     }
 
     private func jointlyQuiet(_ mic: [Int16], at index: Int) -> Bool {
-        var micEnergy = 0.0, refEnergy = 0.0
+        var micEnergy = 0.0, echoEnergy = 0.0, error = 0.0
         for i in 0..<Self.size {
-            let m = Double(mic[i]), r = sample(index - lag + i)
-            micEnergy += m * m; refEnergy += r * r
+            let ref = sample(index - lag + i)
+            guard abs(ref) < 32_000 else { return false }
+            let m = Double(mic[i]), echo = gain * ref
+            let residual = m - echo
+            micEnergy += m * m; echoEnergy += echo * echo; error += residual * residual
         }
         let limit = Double(Self.size * Self.quietEnergy)
-        return micEnergy < limit && refEnergy < limit
+        // Compare both levels on the mic scale, with a tighter allowance for unexplained noise.
+        return max(micEnergy, echoEnergy) < limit && error < limit / 4
     }
 
     func classify(_ mic: [Int16], at hostTime: Double?) -> MeetingStretcher.FrameDisposition {
@@ -183,9 +196,7 @@ final class MeetingBleedGate {
         }
         var result: MeetingStretcher.FrameDisposition = .pass
         if let center = locked ? lag : coarsePeak(at: index, lags: lags),
-           let match = match(mic, at: index, near: center, lags: lags),
-           (hits == 0 || (abs(match.delay - lag) <= Self.step && abs(match.gain - gain) <= 0.15 * gain)),
-           (!match.elevatedResidual || locked),
+           let match = match(mic, at: index, near: center, lags: lags, locked: locked),
            !periodic(),
            (!locked || coarsePeak(at: index, lags: lags, tracking: match.delay) != nil) {
             if !match.elevatedResidual {
