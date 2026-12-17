@@ -17,6 +17,7 @@ import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import {
   composerUploadItemsAtom,
   roomUploadAtomFamily,
+  getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   clearRoomInputDrafts,
   forgetComposerStateOfSession,
@@ -753,7 +754,9 @@ describe('attachment staging ownership', () => {
     const file = createUploadItem('undelivered.txt');
     const caption = 'Caption for the undelivered file';
     act(() => {
-      store.set(parked.parkedCaption, [{ type: 'paragraph', children: [{ text: caption }] }]);
+      store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), [
+        { type: 'paragraph', children: [{ text: caption }] },
+      ]);
       store.set(parked, { type: 'PUT', item: file });
     });
     expect(harness.feature.access.snapshot().staged).toEqual([]);

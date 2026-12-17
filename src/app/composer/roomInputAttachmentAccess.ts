@@ -64,7 +64,7 @@ export type RoomInputAttachmentAccess = {
     roomId: string,
     files: TUploadContent[],
     draftKey: string,
-    caption?: Descendant[]
+    offeredCaption?: Descendant[]
   ) => void;
   enroll: (items: TUploadItem[]) => void;
   /** Releases the files a send session claimed with `enroll`. */

@@ -6,7 +6,7 @@ import {
 } from '../../matrix/protocol/threadModel';
 import { atom, type Atom, Provider, createStore } from 'jotai';
 import { act, create, ReactTestRenderer, type TestRendererOptions } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import {
   createClient,
   EventStatus,
@@ -1461,76 +1461,110 @@ describe('RoomInput', () => {
     }
   );
 
-  it('keeps a failed room batch separate from a newer offscreen draft in its promoted thread', async () => {
-    const onRoomMessageSent = vi.fn(() => true);
-    const { store, renderer } = await renderRoomInput(createStore(), {
-      pendingPane: { context: ROOM_ID },
-      onRoomMessageSent,
-    });
-    const root = '$file-root';
-    const first = createUploadItem(new File(['first'], 'first.txt'));
-    const second = createUploadItem(new File(['second'], 'second.txt'));
-    act(() => stageUploadItems(store, [first, second], [first.file, second.file]));
-    const caption = 'Caption for the original batch';
-    stageComposerText(caption);
-    resetEditorOnNextSend();
-    const delivery = createDeferred<{ event_id: string }>();
-    mxState.sendMessage
-      .mockResolvedValueOnce({ event_id: root })
-      .mockReturnValueOnce(delivery.promise);
-    let sending!: Promise<void>;
-    await act(async () => {
-      sending = getPrimarySendButton(renderer).props.onClick();
-    });
-    expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(root);
-    expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
-    act(() => renderer.unmount());
+  it.each(['same page', 'account switch', 'reload'] as const)(
+    'keeps a failed batch separate from a newer draft in its promoted thread (%s)',
+    async (returning) => {
+      const saved = new Map<string, string>();
+      const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: (key: string) => saved.get(key) ?? null,
+          setItem: (key: string, value: string) => saved.set(key, value),
+          removeItem: (key: string) => saved.delete(key),
+        },
+      });
+      onTestFinished(() => {
+        if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+      });
+      const onRoomMessageSent = vi.fn(() => true);
+      const { store, renderer } = await renderRoomInput(createStore(), {
+        pendingPane: { context: ROOM_ID },
+        onRoomMessageSent,
+      });
+      const root = '$file-root';
+      const first = createUploadItem(new File(['first'], 'first.txt'));
+      const second = createUploadItem(new File(['second'], 'second.txt'));
+      act(() => stageUploadItems(store, [first, second], [first.file, second.file]));
+      const caption = 'Caption for the original batch';
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      const delivery = createDeferred<{ event_id: string }>();
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: root })
+        .mockReturnValueOnce(delivery.promise);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(root);
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+      act(() => renderer.unmount());
 
-    const threadProps = { threadId: root, view: 'full', appDraftView: 'owned-thread' };
-    const firstVisit = await renderRoomInput(store, threadProps);
-    const board = composerUploadItemsAtom(ROOM_ID, threadProps.appDraftView);
-    const own = createUploadItem(new File(['own'], 'unrelated.txt'));
-    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, root);
-    const text = roomIdToMsgDraftAtomFamily(key);
-    const ownDraft: Descendant[] = [
-      { type: 'paragraph', children: [{ text: 'New thread draft' }] },
-    ];
-    act(() => {
-      store.set(board, { type: 'PUT', item: own });
-      firstVisit.renderer.unmount();
-    });
-    store.set(text, ownDraft);
-    await act(async () => {
-      delivery.reject(new Error('Delivery failed'));
-      await sending;
-    });
+      const threadProps = { threadId: root, view: 'full', appDraftView: 'owned-thread' };
+      const firstVisit = await renderRoomInput(store, threadProps);
+      const board = composerUploadItemsAtom(ROOM_ID, threadProps.appDraftView);
+      const own = createUploadItem(new File(['own'], 'unrelated.txt'));
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, root);
+      const text = roomIdToMsgDraftAtomFamily(key);
+      const ownDraft: Descendant[] = [
+        { type: 'paragraph', children: [{ text: 'New thread draft' }] },
+      ];
+      act(() => {
+        store.set(board, { type: 'PUT', item: own });
+        firstVisit.renderer.unmount();
+      });
+      store.set(text, ownDraft);
+      await act(async () => {
+        delivery.reject(new Error('Delivery failed'));
+        await sending;
+      });
 
-    const reopened = await renderRoomInput(store, threadProps);
-    const parked = roomIdToUploadItemsAtomFamily(key);
-    expect(store.get(board)).toEqual([own]);
-    expect(store.get(text)).toEqual(ownDraft);
-    expect(store.get(parked)).toMatchObject([
-      { file: second.file, deliveryError: 'Delivery failed' },
-    ]);
-    expect(
-      reopened.renderer.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem)
-    ).toEqual([own]);
-    act(() => store.set(text, []));
-    // The offer sees the parked files even without a mounted view or text to protect.
-    expect(
-      store.get(composerOfferAtom([USER_ID, ROOM_ID, root], [], (_room, threadId) => threadId))
-    ).toBe('busy');
-    act(() => store.set(roomUploadAtomFamily(own.file), { mxc: 'mxc://mindroom/unrelated' }));
-    stageComposerText('');
-    await act(async () => getPrimarySendButton(reopened.renderer).props.onClick());
-    expect(
-      mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
-    ).toEqual(['first.txt', 'second.txt', 'unrelated.txt']);
-    expect(store.get(board).map((item) => item.file)).toEqual([second.file]);
-    expect(store.get(text)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
-    expect(store.get(parked)).toEqual([]);
-    act(() => reopened.renderer.unmount());
-  });
+      const parked = roomIdToUploadItemsAtomFamily(key);
+      expect(store.get(board)).toEqual([own]);
+      expect(store.get(text)).toEqual(ownDraft);
+      expect(store.get(parked)).toMatchObject([
+        { file: second.file, deliveryError: 'Delivery failed' },
+      ]);
+      if (returning !== 'same page') {
+        // The original account is retained, but its in-memory upload board is gone.
+        act(() => forgetComposerStateOfSession(store));
+        const returnedStore = returning === 'reload' ? createStore() : store;
+        const returned = await renderRoomInput(returnedStore, threadProps);
+        expect(returnedStore.get(text)).toEqual(ownDraft);
+        expect(returnedStore.get(roomIdToUploadItemsAtomFamily(key))).toEqual([]);
+        await act(async () => returnedStore.set(text, []));
+        const recovered = [{ type: 'paragraph', children: [{ text: caption }] }];
+        expect(returnedStore.get(text)).toEqual(recovered);
+        expect(createStore().get(text)).toEqual(recovered);
+        await act(async () => returnedStore.set(text, []));
+        expect(returnedStore.get(text)).toEqual([]);
+        expect([...saved.values()].some((value) => value.includes(caption))).toBe(false);
+        act(() => returned.renderer.unmount());
+        return;
+      }
+      const reopened = await renderRoomInput(store, threadProps);
+      expect(
+        reopened.renderer.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem)
+      ).toEqual([own]);
+      act(() => store.set(text, []));
+      // The offer sees the parked files even without a mounted view or text to protect.
+      expect(
+        store.get(composerOfferAtom([USER_ID, ROOM_ID, root], [], (_room, threadId) => threadId))
+      ).toBe('busy');
+      act(() => store.set(roomUploadAtomFamily(own.file), { mxc: 'mxc://mindroom/unrelated' }));
+      stageComposerText('');
+      await act(async () => getPrimarySendButton(reopened.renderer).props.onClick());
+      expect(
+        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+      ).toEqual(['first.txt', 'second.txt', 'unrelated.txt']);
+      expect(store.get(board).map((item) => item.file)).toEqual([second.file]);
+      expect(store.get(text)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+      expect(store.get(parked)).toEqual([]);
+      act(() => reopened.renderer.unmount());
+    }
+  );
 
   it('uses ordinary thread navigation when a room-mode room in Compact has no pending pane', async () => {
     threadModeState.mode = 'room';

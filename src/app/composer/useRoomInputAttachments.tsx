@@ -23,6 +23,7 @@ import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { useFileDropZone } from '../lib/hooks/useFileDrop';
 import { useFilePicker } from '../lib/hooks/useFilePicker';
 import {
+  getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   discardStagedUpload,
   roomIdToMsgDraftAtomFamily,
@@ -422,13 +423,13 @@ export const useRoomInputAttachments = ({
         const list = getTargetAtom(target);
         store.set(list, { type: 'REPLACE', item, replacement: next });
       },
-      restage: (target, files, key, caption) => {
+      restage: (target, files, key, offeredCaption) => {
         if (!active()) return;
         const items = trackedAttachments(snapshot(target));
         const item = files.flatMap((file) => items.get(file) ?? []);
         release(target, files);
         const parked = roomIdToUploadItemsAtomFamily(key);
-        if (caption) store.set(parked.parkedCaption, caption);
+        if (offeredCaption) store.set(parked.offeredCaption, offeredCaption);
         store.set(parked, { type: 'PUT', item });
         if (!userId) return;
         for (const entry of item) {
@@ -644,19 +645,21 @@ export const useRoomInputAttachments = ({
     if (passive || !draftKey || !view || stagedListKey) return undefined;
     const parked = roomIdToUploadItemsAtomFamily(draftKey);
     const draft = roomIdToMsgDraftAtomFamily(draftKey);
+    const blockedCaption = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(draftKey));
     const reply = composerReplyDraftAtom(roomId, view);
     const ready = atom((get) => {
-      if (!get(parked).length) return false;
-      const caption = get(parked.parkedCaption);
+      const blocked = get(blockedCaption).length > 0;
+      if (!get(parked).length && !blocked) return false;
+      const offered = get(parked.offeredCaption);
       // Non-app views still recover their own legacy offscreen sends as before.
-      if (!durable && !caption) return true;
+      if (!durable && !offered && !blocked) return true;
       const text = get(draft);
       // The same fragment may already be saved by recovery into a previously empty draft.
       return (
         !get(itemsAtom).length &&
         !get(itemsAtom.pendingStaging) &&
         !get(reply) &&
-        (!text.length || text === caption) &&
+        (!text.length || (!blocked && text === offered)) &&
         !get(pendingUploadSendsAtom).has(draftKey)
       );
     });
@@ -665,10 +668,13 @@ export const useRoomInputAttachments = ({
       if (disposed || !active() || !store.get(ready)) return;
       const staged = new Set(store.get(itemsAtom).map((item) => item.file));
       const items = store.get(parked).filter((item) => !staged.has(item.file));
-      const caption = store.get(parked.parkedCaption);
+      const caption = store.get(blockedCaption);
       store.set(parked, { type: 'RESET' });
       access.append(roomId, items);
-      if (caption?.length && store.get(draft) !== caption) store.set(draft, caption);
+      if (caption.length) {
+        store.set(draft, caption);
+        store.set(blockedCaption, []);
+      }
     };
     // Let Slate finish saving before restoring a caption. Layout cleanup revokes the old view
     // on Back or a step, even when adoption was already queued.

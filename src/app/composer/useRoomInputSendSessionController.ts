@@ -14,6 +14,7 @@ import { BlockType } from '../editor/types';
 import { resetEditor, resetEditorHistory, restoreEditorContent } from '../editor/utils';
 import {
   composerOfferAtom,
+  getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   IReplyDraft,
   restoreTextToDraft,
@@ -1295,6 +1296,7 @@ export const useRoomInputSendSessionController = ({
             const caption = root
               ? (session.textPending && session.composerFallback) || []
               : undefined;
+            let offeredCaption: Descendant[] | undefined;
             if (root && caption?.length) {
               if (!unsent.length) restoreTextToDraft(store, key, caption);
               else if (
@@ -1304,9 +1306,12 @@ export const useRoomInputSendSessionController = ({
               ) {
                 // Retain the ordinary caption recovery when it does not overlap a newer draft.
                 store.set(roomIdToMsgDraftAtomFamily(key), caption);
+                offeredCaption = caption;
+              } else {
+                restoreTextToDraft(store, getBlockedCaptionDraftKey(key), caption);
               }
             }
-            if (unsent.length > 0) owner.attachments.restage?.(target, unsent, key, caption);
+            if (unsent.length > 0) owner.attachments.restage?.(target, unsent, key, offeredCaption);
           }
           if (root) consumeSessionText(session);
           else restoreComposerFallback(session);

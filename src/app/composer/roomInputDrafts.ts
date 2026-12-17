@@ -280,6 +280,10 @@ const createMsgDraftAtom = (draftKey: string): WritableAtom<Descendant[], [Desce
 /** The unsent message of a composer, keyed by `getRoomInputDraftKey`. */
 export const roomIdToMsgDraftAtomFamily = atomFamily(createMsgDraftAtom);
 
+/** A failed batch caption blocked by another draft, under the same account and cleanup. */
+export const getBlockedCaptionDraftKey = (draftKey: string): string =>
+  JSON.stringify([getDraftUserId(draftKey), null, 'blocked-caption', draftKey]);
+
 /**
  * In-memory draft updates written in the current store (`undefined` until this store writes the
  * key), so sidebar observers can react to live edits without touching `roomIdToMsgDraftAtomFamily`.
@@ -523,13 +527,14 @@ const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
 
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
-  const parkedCaption = atom<Descendant[] | undefined>(undefined);
+  // Identity only: this batch's caption already belongs to the ordinary text draft.
+  const offeredCaption = atom<Descendant[] | undefined>(undefined);
   const list = atom<TUploadItem[], [TUploadListAction], void>(
     (get) => get(itemsAtom),
     (get, set, action) => {
       const current = get(itemsAtom);
       if (action.type === 'RESET') {
-        set(parkedCaption, undefined);
+        set(offeredCaption, undefined);
         if (current.length > 0) set(itemsAtom, []);
         return;
       }
@@ -553,7 +558,7 @@ const createUploadListAtom = () => {
     }
   );
   // Inline preparation has no list entry yet, but belongs to the same draft and lifetime.
-  return Object.assign(list, { pendingStaging: atom(0), parkedCaption });
+  return Object.assign(list, { pendingStaging: atom(0), offeredCaption });
 };
 
 /** Files staged in a room's composer, in the order they were added. */
