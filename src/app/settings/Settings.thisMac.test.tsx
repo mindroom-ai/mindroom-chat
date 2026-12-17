@@ -143,6 +143,7 @@ async function expectRevealedMeetingDetection() {
 
 it('keeps phone Settings usable while This Mac loads, then reveals the initial setting', async () => {
   let finishLoading: () => void = () => undefined;
+  let back: HTMLElement;
   thisMacChunk.pending = new Promise<void>((resolve) => {
     finishLoading = resolve;
   });
@@ -154,7 +155,7 @@ it('keeps phone Settings usable while This Mac loads, then reveals the initial s
       request: { initialPage: 'thisMac', initialSetting: 'meetingDetection' },
     });
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
+    back = screen.getByRole('button', { name: 'Back' });
     expect(screen.queryByRole('switch', { name: 'Offer to transcribe meetings' })).toBeNull();
     act(() => {
       vi.advanceTimersByTime(2100);
@@ -165,6 +166,7 @@ it('keeps phone Settings usable while This Mac loads, then reveals the initial s
     thisMacChunk.pending = undefined;
   }
   await expectRevealedMeetingDetection();
+  expect(screen.getByRole('button', { name: 'Back' })).toBe(back);
 });
 
 it('loads the lazy This Mac page and reveals Meeting detection from Settings search', async () => {
@@ -233,3 +235,12 @@ it.each(['menu', 'search', 'mobile back'])(
     else expect(screen.getByRole('heading', { name: 'Chats' })).toBeTruthy();
   }
 );
+
+it('does not apply a pending This Mac link after the user edits and clears search', () => {
+  const discover = openSettings({ route: '/settings/thisMac' });
+  search('Media compression');
+  search('');
+  discover();
+  expect(screen.getByRole('heading', { name: 'Appearance' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'This Mac' })).toBeTruthy();
+});

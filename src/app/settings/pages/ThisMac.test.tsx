@@ -81,7 +81,7 @@ function open(supported: boolean, status?: DesktopAccessBridge['status']) {
     <Provider store={store}>
       <ClientConfigProvider value={{}}>
         <MatrixClientProvider value={mx}>
-          <ThisMac requestClose={vi.fn()} />
+          <ThisMac />
         </MatrixClientProvider>
       </ClientConfigProvider>
     </Provider>
@@ -117,6 +117,15 @@ it.each([false, true])(
     expect(Boolean(screen.queryByRole('switch', { name: toggleLabel }))).toBe(supported);
   }
 );
+
+it('places Meeting detection before Computer Access rows added by the snapshot', async () => {
+  open(true, access());
+  const toggle = screen.getByRole('switch', { name: toggleLabel });
+  const permission = await screen.findByText('Accessibility');
+  expect(
+    toggle.compareDocumentPosition(permission) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+});
 
 it.each(['unavailable snapshot', 'load error'])(
   'keeps Meeting detection working after a Computer Access %s',

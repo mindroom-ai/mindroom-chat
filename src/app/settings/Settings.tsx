@@ -30,7 +30,6 @@ import {
 import {
   SETTINGS_GROUPS,
   getShownSettings,
-  isSettingsPageShown,
   resolveSettingsPageId,
   type SettingsPageId,
 } from '../preferences/settingsRegistry';
@@ -85,15 +84,13 @@ type SettingsProps = {
 };
 
 type PageContentProps = {
-  page: SettingsPageId;
+  page: Exclude<SettingsPageId, 'thisMac'>;
   requestClose: () => void;
   /** Closes the whole dialog, for pages that navigate away from Settings. */
   closeDialog: () => void;
 };
 
-const LazyThisMacSettingsPage = lazy(() =>
-  import('./pages/ThisMac').then((mod) => ({ default: mod.ThisMac }))
-);
+const LazyThisMac = lazy(() => import('./pages/ThisMac').then((mod) => ({ default: mod.ThisMac })));
 
 function SettingsPageContent({ page, requestClose, closeDialog }: PageContentProps) {
   switch (page) {
@@ -119,8 +116,6 @@ function SettingsPageContent({ page, requestClose, closeDialog }: PageContentPro
       return <LanguageRegion requestClose={requestClose} />;
     case 'mindroom':
       return <MindroomSettingsPage requestClose={requestClose} onNavigate={closeDialog} />;
-    case 'thisMac':
-      return <LazyThisMacSettingsPage requestClose={requestClose} />;
     case 'mindroom.local-mindroom':
       return <LocalMindroom requestClose={requestClose} onNavigate={closeDialog} />;
     case 'storage':
@@ -259,14 +254,12 @@ export function Settings({
   const [activePage, setActivePage] = useState<SettingsPageId | undefined>(() =>
     resolveSettingsInitialPage(initialPage, viewport, context, recoveredPage)
   );
-  const [requestedPage] = useState(() => resolveSettingsPageId(initialPage));
-  const requestedPageShown =
-    requestedPage !== undefined && isSettingsPageShown(requestedPage, context);
-  const initialPageResolvedRef = useRef(requestedPage === undefined || requestedPageShown);
-  const userNavigatedRef = useRef(false);
+  const waitForThisMac =
+    resolveSettingsPageId(initialPage) === 'thisMac' && activePage !== 'thisMac';
+  const pendingThisMac = useRef(waitForThisMac);
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<SettingsTarget | undefined>(() =>
-    initialSetting ? { id: initialSetting, seq: 0 } : undefined
+    initialSetting && !waitForThisMac ? { id: initialSetting, seq: 0 } : undefined
   );
   const searchValues = useSettingsSearchValues();
   const offeredPlugins = useMemo(
@@ -285,25 +278,27 @@ export function Settings({
   );
 
   const selectPage = useCallback((page: SettingsPageId) => {
-    userNavigatedRef.current = true;
+    pendingThisMac.current = false;
     setActivePage(page);
     setTarget(undefined);
   }, []);
+  const changeQuery = useCallback((query: string) => {
+    pendingThisMac.current = false;
+    setQuery(query);
+  }, []);
   const openResult = useCallback((result: SettingsSearchResult) => {
-    userNavigatedRef.current = true;
+    pendingThisMac.current = false;
     setActivePage(result.setting.page);
     setTarget((previous) => ({ id: result.setting.id, seq: (previous?.seq ?? 0) + 1 }));
   }, []);
 
-  // A cold deep link can arrive before meeting capture support is known.
+  // A cold This Mac request without Computer Access can arrive before meeting support is known.
   useEffect(() => {
-    if (initialPageResolvedRef.current || userNavigatedRef.current || !requestedPageShown) return;
-    initialPageResolvedRef.current = true;
-    setActivePage(requestedPage);
-    if (initialSetting) {
-      setTarget((previous) => ({ id: initialSetting, seq: (previous?.seq ?? 0) + 1 }));
-    }
-  }, [initialSetting, requestedPage, requestedPageShown]);
+    if (!pendingThisMac.current || !context.meetingCapture) return;
+    pendingThisMac.current = false;
+    setActivePage('thisMac');
+    if (initialSetting) setTarget({ id: initialSetting, seq: 0 });
+  }, [context.meetingCapture, initialSetting]);
 
   useEffect(() => {
     onActivePageChange?.(activePage);
@@ -337,7 +332,7 @@ export function Settings({
   const isMobile = viewport === ScreenSize.Mobile;
 
   const stepBack = useCallback(() => {
-    userNavigatedRef.current = true;
+    pendingThisMac.current = false;
     setActivePage(undefined);
   }, []);
 
@@ -381,7 +376,7 @@ export function Settings({
       <Box grow="Yes" direction="Column" style={{ minHeight: 0 }}>
         <SettingsSearch
           query={query}
-          onQueryChange={setQuery}
+          onQueryChange={changeQuery}
           results={results}
           onChoose={openResult}
           title={menuTitle}
@@ -397,28 +392,26 @@ export function Settings({
   const content =
     activePage === undefined ? undefined : (
       <SettingsPageDetail target={target}>
-        <SettingsPageContent
-          page={activePage}
-          requestClose={handlePageRequestClose}
-          closeDialog={requestClose}
-        />
+        {activePage === 'thisMac' ? (
+          <LazyThisMac />
+        ) : (
+          <SettingsPageContent
+            page={activePage}
+            requestClose={handlePageRequestClose}
+            closeDialog={requestClose}
+          />
+        )}
       </SettingsPageDetail>
     );
   const detail = content && (
     <SettingsBreadcrumbRoot value={dialogTitle}>
       {activePage === 'thisMac' ? (
-        <Suspense
-          fallback={
-            <SettingsPageFrame
-              title={t('featureUi.desktopAccess.settings.title')}
-              requestClose={handlePageRequestClose}
-            >
-              <Spinner size="200" aria-hidden />
-            </SettingsPageFrame>
-          }
+        <SettingsPageFrame
+          title={t('featureUi.desktopAccess.settings.title')}
+          requestClose={handlePageRequestClose}
         >
-          {content}
-        </Suspense>
+          <Suspense fallback={<Spinner size="200" aria-hidden />}>{content}</Suspense>
+        </SettingsPageFrame>
       ) : (
         content
       )}

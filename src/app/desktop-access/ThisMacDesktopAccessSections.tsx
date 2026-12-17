@@ -19,7 +19,6 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { SettingTile } from '../ui/SettingTile';
 import { AdvancedFold } from '../ui/settings/AdvancedFold';
-import { SettingsPageFrame, type SettingsPageProps } from '../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../ui/settings/SettingsSection';
 import { requireOwnedPairedController } from './agentOwnership';
 import {
@@ -52,18 +51,6 @@ type StatusPillInfo = {
 
 const actionSlot = (stacked: boolean, actions: ReactNode) =>
   stacked ? { children: actions } : { after: actions };
-
-export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
-  const dt = useDesktopT();
-  return (
-    <SettingsPageFrame
-      title={dt('featureUi.desktopAccess.settings.title', 'This Mac')}
-      requestClose={requestClose}
-    >
-      <ThisMacDesktopAccessSections />
-    </SettingsPageFrame>
-  );
-}
 
 /** Account-scoped controls and device-wide permissions and revoke-all. */
 export function ThisMacDesktopAccessSections() {

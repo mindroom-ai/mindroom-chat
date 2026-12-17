@@ -47,7 +47,7 @@ const PAGE_FILES: Record<Exclude<SettingsPageId, 'sidebar'>, string[]> = {
   ],
   thisMac: [
     'settings/pages/ThisMac.tsx',
-    'desktop-access/ThisMacSettingsPage.tsx',
+    'desktop-access/ThisMacDesktopAccessSections.tsx',
     'desktop-access/BrowserControlSection.tsx',
     'calls/transcription/MeetingDetectionSettings.tsx',
   ],
