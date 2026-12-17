@@ -221,7 +221,7 @@ describe('large pastes in a draft restored after a reload', () => {
     store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), draftWithPaste());
     await keepPasteText(USER, key, marker.fileName, LOG);
     await keepPasteText(USER, key, orphan, LOG);
-    const newer = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
+    const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
     const { editor, feature } = await openRestoredDraft(newer, store, threadId);
     await expect.poll(async () => (await readKeptPasteTexts(USER, [orphan], key)).size).toBe(0);
     expect(store.get(draft)).toEqual(newer);
