@@ -94,6 +94,7 @@ import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
   getEventElementById,
+  isAtLatestEdge,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
 import {
@@ -1271,6 +1272,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const decideOpening = (deadline = false) => {
     if (!openingPending || !bottomFollow.isOpeningThread(visit) || !threadEvents.length)
       return false;
+    // startOpen can reset this route before its new state is published.
+    if (open.editResetEpoch !== session.commands.readEditResetEpoch()) return false;
     if (!deadline && (!open.settled || !serverSyncApplied)) return false;
     const eventId = viewerId
       ? firstUnreadThreadRow({
@@ -1348,7 +1351,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     onDeadline: !bareOpening
       ? undefined
       : () => {
-          if (openingPending && (!threadEvents.length || decideOpening(true))) return true;
+          if (openingPending && bottomFollow.isOpeningThread(visit)) {
+            decideOpening(true);
+            return true;
+          }
+          const area = scrollRef.current;
+          if (unreadIndex !== undefined && area) setAtBottom(isAtLatestEdge(area));
           bottomFollow.disarm();
           return false;
         },
