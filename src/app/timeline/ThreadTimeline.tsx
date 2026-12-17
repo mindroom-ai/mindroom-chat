@@ -1269,12 +1269,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const { open, history } = session.snapshot;
   const serverSyncApplied = useServerSyncApplied(mx);
-  const decideOpening = (deadline = false) => {
-    if (!openingPending || !bottomFollow.isOpeningThread(visit) || !threadEvents.length)
-      return false;
+  useLayoutEffect(() => {
+    if (!openingPending || !bottomFollow.isOpeningThread(visit) || !threadEvents.length) return;
     // startOpen can reset this route before its new state is published.
-    if (open.editResetEpoch !== session.commands.readEditResetEpoch()) return false;
-    if (!deadline && (!open.settled || !serverSyncApplied)) return false;
+    if (
+      !open.settled ||
+      !serverSyncApplied ||
+      open.editResetEpoch !== session.commands.readEditResetEpoch()
+    )
+      return;
     const eventId = viewerId
       ? firstUnreadThreadRow({
           room,
@@ -1292,16 +1295,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           },
         })
       : undefined;
-    const snapshot = {
+    setOpening({
       eventId,
       events: ownThreadEvents,
       target: threadOpeningReceiptTarget(room, threadId, ownThreadEvents),
-    };
-    setOpening((current) => current ?? snapshot);
-    return true;
-  };
-  useLayoutEffect(() => {
-    decideOpening();
+    });
   });
   const followRepairedEdits = useTimelineLiveEnd({
     ...timelineLiveEndBase(mx, scroll, list),
@@ -1344,22 +1342,21 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
+  const opened = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey: visit,
     opensAtLatest: openingAtLatest,
     waitingToLand: openingPending || unreadIndex !== undefined,
-    onDeadline: !bareOpening
-      ? undefined
-      : () => {
-          if (openingPending && bottomFollow.isOpeningThread(visit)) {
-            decideOpening(true);
-            return true;
-          }
-          const area = scrollRef.current;
-          if (unreadIndex !== undefined && area) setAtBottom(isAtLatestEdge(area));
+    onDeadline: bareOpening
+      ? () => {
+          if (!bottomFollow.isOpeningThread(visit)) return;
+          // Reveal the available rows without reading or repositioning the unfinished opening.
+          opened.current.value = true;
           bottomFollow.disarm();
-          return false;
-        },
+          const area = scrollRef.current;
+          if (area) setAtBottom(isAtLatestEdge(area));
+        }
+      : undefined,
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1374,11 +1371,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const readingSuspended = restoring || hideOpeningThreadRows;
   useThreadReadingPlace(threadReadingMemory, scrollElement, readingSuspended, atLiveEndRef);
   const readerSees = useReaderSees();
-  const opened = useViewScopedFlag(visit);
   useLayoutEffect(() => {
     if (hideOpeningThreadRows || !opening || opened.current.value) return;
     opened.current.value = true;
-    bottomFollow.disarm();
+    if (bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
     // The divider is emitted by the message renderer, not by the virtual row shell.
     const presented = opening.eventId
       ? unreadMarkerRef.current
@@ -1401,6 +1397,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     opened,
     ledger.virtualInnerRef,
     bottomFollow,
+    visit,
     scrollRef,
     readerSees,
     mx,
