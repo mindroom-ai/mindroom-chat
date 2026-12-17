@@ -29,8 +29,7 @@ const EMPTY_SPEC_VERSIONS: ServerSpecVersions = { versions: [] };
 type ProbeScope = { baseUrl: string; userId: string | undefined };
 type ProbeOutcome =
   | { status: 'ready'; versions: ServerSpecVersions }
-  | { status: 'failed'; background: boolean; request: typeof fetch }
-  | { status: 'continued' };
+  | { status: 'failed'; hadCachedContent: boolean; continued: boolean; request: typeof fetch };
 
 type SpecVersionsProps = {
   baseUrl: string;
@@ -151,7 +150,8 @@ function ConnectionError({ baseUrl, onRetry, onContinue }: ConnectionErrorProps)
  * Provides the homeserver's `/_matrix/client/versions` to the client. With a
  * cached answer for this account the client renders at once and the cache
  * refreshes in the background; otherwise it waits for the server, unless
- * cached rooms may already show. The same request runs even when those rooms arrive mid-start.
+ * cached rooms may already show or the user chooses Continue.
+ * The same request runs even when cached rooms arrive mid-start.
  */
 export function SpecVersions({
   baseUrl,
@@ -173,18 +173,16 @@ export function SpecVersions({
   );
   const [probe, setProbe] = useState<ProbeScope & { outcome: ProbeOutcome }>();
   const outcome = probe?.baseUrl === baseUrl && probe.userId === userId ? probe.outcome : undefined;
-  const showWithoutProbe = cachedVersions !== undefined || allowCachedContent;
-  // Keeping a pending probe is different from recovering after it failed. When restored rooms
-  // bypass a foreground error (including Continue), give them one background refresh.
-  const recoverAfterRestore =
-    showWithoutProbe &&
-    (outcome?.status === 'continued' || (outcome?.status === 'failed' && !outcome.background));
-  // A token rotation can recover a failed foreground attempt, not restart a settled success.
-  // Keep its reason when room restoration arrives while the new credential's request is pending.
-  const retryAfterCredentials =
-    outcome?.status === 'failed' && !outcome.background && outcome.request !== request;
+  const canShowCachedContent = cachedVersions !== undefined || allowCachedContent;
+  const continued = outcome?.status === 'failed' && outcome.continued;
+  const showWithoutProbe = canShowCachedContent || continued;
+  // Continue changes presentation without consuming recovery on restore or credential rotation.
+  const canRecover = outcome?.status === 'failed' && !outcome.hadCachedContent;
+  const recoverAfterRestore = canShowCachedContent && canRecover;
+  // Keep this reason if rooms arrive while the new credential's request is pending.
+  const retryAfterCredentials = canRecover && outcome.request !== request;
   const probeReason =
-    cancelling || (!userId && showWithoutProbe)
+    cancelling || (!userId && canShowCachedContent)
       ? undefined
       : retryAfterCredentials
         ? 'credentials'
@@ -206,7 +204,12 @@ export function SpecVersions({
       if (!result) {
         setProbe({
           ...scope,
-          outcome: { status: 'failed', background: showWithoutProbe, request: startedWith },
+          outcome: {
+            status: 'failed',
+            hadCachedContent: canShowCachedContent,
+            continued,
+            request: startedWith,
+          },
         });
         return;
       }
@@ -262,7 +265,7 @@ export function SpecVersions({
         <ConnectionError
           baseUrl={baseUrl}
           onRetry={() => setProbe(undefined)}
-          onContinue={() => setProbe({ baseUrl, userId, outcome: { status: 'continued' } })}
+          onContinue={() => setProbe({ baseUrl, userId, outcome: { ...outcome, continued: true } })}
         />
       );
     }
