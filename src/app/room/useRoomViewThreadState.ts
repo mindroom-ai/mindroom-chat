@@ -108,6 +108,7 @@ type UseRoomViewThreadStateOptions = {
   eventId?: string;
   forkAt?: string;
   hasMindroomAgents?: boolean;
+  hasPluginPanel?: boolean;
   room: Room;
   preserveOverviewOnOpen?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
@@ -171,6 +172,7 @@ export const useRoomViewThreadState = ({
   eventId,
   forkAt,
   hasMindroomAgents = true,
+  hasPluginPanel = false,
   preserveOverviewOnOpen,
   room,
   threadBodySwipeWithin,
@@ -515,7 +517,8 @@ export const useRoomViewThreadState = ({
     locationState,
     roomId,
     effectiveThreadId,
-    navigateRoomThread
+    navigateRoomThread,
+    hasPluginPanel
   );
 
   const handleSwipeForwardToThread = useCallback(() => {

@@ -1004,7 +1004,8 @@ export const useRoomInputAttachments = ({
     // The export takes a moment, and this composer can move to another room or thread meanwhile:
     // the logs go only to the conversation they were asked for in.
     const { roomId, draftKey } = current.current;
-    buildDiagnosticsExport()
+    const finishStaging = beginStaging(roomId);
+    void buildDiagnosticsExport()
       .then(({ blob, fileName }) =>
         stageFiles([new File([blob], fileName, { type: 'application/json' })], {
           roomId,
@@ -1015,8 +1016,9 @@ export const useRoomInputAttachments = ({
       .catch((error: unknown) => {
         // eslint-disable-next-line no-console
         console.warn('[composer] could not attach app logs', error);
-      });
-  }, [stageFiles]);
+      })
+      .finally(finishStaging);
+  }, [beginStaging, stageFiles]);
 
   const pickFiles = useFilePicker(
     useCallback((files: File[]) => void stageFiles(files).catch(() => undefined), [stageFiles]),

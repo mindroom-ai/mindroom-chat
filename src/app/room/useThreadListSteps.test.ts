@@ -1,4 +1,6 @@
+// @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, Room, type Thread } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
@@ -8,7 +10,8 @@ import {
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
 } from '../event-store/cache/eventRepository';
-import { threadListNeighbor } from './useThreadListSteps';
+import { withThreadListOrder } from '../navigation/threadListOrder';
+import { threadListNeighbor, useThreadListSteps } from './useThreadListSteps';
 
 const mx = createClient({ baseUrl: 'https://example.org', userId: '@me:example.org' });
 const roomA = new Room('!a:example.org', mx, mx.getSafeUserId());
@@ -90,4 +93,36 @@ it('skips removed discussions and unjoined rooms, but keeps surviving replies an
   expect.soft(threadListNeighbor(mx, sessionId, order, 0, 1)).toBe(order[1]);
   threads.mockRestore();
   rooms.mockRestore();
+});
+
+it('blocks a cross-room direction without skipping it while a plugin panel is open', () => {
+  roomA.updateMyMembership('join');
+  roomB.updateMyMembership('leave');
+  mx.store.storeRoom(roomA);
+  mx.store.storeRoom(roomB);
+  const { roomId } = roomA;
+  const visit = withThreadListOrder(mx, undefined, [
+    { roomId, threadId: '$previous' },
+    { roomId, threadId: '$current' },
+    { roomId: roomB.roomId, threadId: '$otherRoom' },
+    { roomId, threadId: '$next' },
+  ]);
+  const navigate = vi.fn();
+  const { result, rerender } = renderHook(
+    ({ panelOpen }) =>
+      useThreadListSteps(mx, 'panel-test', visit, roomId, '$current', navigate, panelOpen),
+    { initialProps: { panelOpen: true } }
+  );
+  const next = result.current?.next;
+  expect(next).toBeDefined();
+  roomB.updateMyMembership('join');
+  expect(next?.()).toBe(false);
+  expect(navigate).not.toHaveBeenCalled();
+  rerender({ panelOpen: true });
+  expect(result.current?.next).toBeUndefined();
+  expect(result.current?.previous?.()).toBe(true);
+  expect(navigate.mock.lastCall?.slice(0, 2)).toEqual([roomId, '$previous']);
+  rerender({ panelOpen: false });
+  expect(result.current?.next?.()).toBe(true);
+  expect(navigate.mock.lastCall?.slice(0, 2)).toEqual([roomB.roomId, '$otherRoom']);
 });

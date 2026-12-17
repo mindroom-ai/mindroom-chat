@@ -1555,6 +1555,7 @@ function RoomContent() {
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
                     hasKeptThread={!!kept}
+                    hasPluginPanel={!!pluginPanel}
                     keepThreadOverview={overviewOrigin}
                     allowKeepDrag={secondFits}
                     onSwapThreads={secondShown && second.verified ? swapThreads : undefined}

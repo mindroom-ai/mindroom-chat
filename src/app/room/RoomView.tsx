@@ -116,6 +116,7 @@ export type RoomViewProps = Omit<
   onThreadLoadError?: (threadId: string) => void;
   onKeepThread?: (exit: () => void) => void;
   hasKeptThread?: boolean;
+  hasPluginPanel?: boolean;
   keepThreadOverview?: ThreadOverviewIdentity;
   allowKeepDrag?: boolean;
   onSwapThreads?: () => void;
@@ -147,6 +148,7 @@ export function RoomView(props: RoomViewProps) {
     onThreadLoadError,
     onKeepThread,
     hasKeptThread,
+    hasPluginPanel,
     keepThreadOverview,
     allowKeepDrag,
     onSwapThreads,
@@ -312,6 +314,7 @@ export function RoomView(props: RoomViewProps) {
     forkAt,
     eventId,
     hasMindroomAgents,
+    hasPluginPanel,
     preserveOverviewOnOpen: !phone && !!keepThreadOverview,
     viewOverride: stableHeaderProps.viewOverride?.viewMode,
     enterLiveForwardPeek,
