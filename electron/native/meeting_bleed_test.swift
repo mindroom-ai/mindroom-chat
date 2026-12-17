@@ -246,22 +246,24 @@ enum MeetingBleedTests {
     }
 
     private static func pausedAndReflectedEcho() throws {
-        for pauseFrames in [6, 30] {
-            let strideFrames = 10 + pauseFrames, end = start + 8 * strideFrames * size
-            let quietPCM = speech(pauseFrames * size).map { $0 < 0 ? Int16(-110) : 110 }
-            for pausePCM in [silence(pauseFrames), quietPCM] {
-                var bursts = speech(end)
-                for i in 0..<8 {
-                    let pause = start + (i * strideFrames + 10) * size - lag
-                    bursts.replaceSubrange(pause..<pause + pausePCM.count, with: pausePCM)
-                }
-                let mic = echo(bursts, until: end)
-                for stop in [true, false] {
-                    let tail = stop ? [] : silence(80)
-                    let output = try runPCM(mic + tail, reference: bursts + tail, stop: stop)
-                    precondition(output.drained["self"] == nil && output.stopped["self"] == nil,
-                                 "\(pauseFrames * 20) ms pauses must not accumulate acquisition echo")
-                }
+        // At half gain, ±300 reference PCM is below the mic voice floor but can still trigger a failed match.
+        let cases: [(Int, Int16, Int)] = [(6, 0, 8), (6, 110, 8), (30, 0, 8), (30, 110, 8), (30, 300, 12)]
+        for (pauseFrames, amplitude, burstCount) in cases {
+            let strideFrames = 10 + pauseFrames, end = start + burstCount * strideFrames * size
+            let pausePCM = speech(pauseFrames * size).map { $0 < 0 ? -amplitude : amplitude }
+            var bursts = speech(end)
+            for i in 0..<burstCount {
+                let pause = start + (i * strideFrames + 10) * size - lag
+                bursts.replaceSubrange(pause..<pause + pausePCM.count, with: pausePCM)
+            }
+            let mic = echo(bursts, until: end)
+            let durations = try [true, false].map { stop in
+                let tail = stop ? [] : silence(80)
+                let output = try runPCM(mic + tail, reference: bursts + tail, stop: stop)
+                return ((output.drained["self"] ?? []) + (output.stopped["self"] ?? [])).map(\.durationMs)
+            }
+            guard durations.allSatisfy(\.isEmpty) else {
+                fatalError("\(pauseFrames * 20) ms pauses at ±\(amplitude) emitted self audio (Stop, drain): \(durations)")
             }
         }
 

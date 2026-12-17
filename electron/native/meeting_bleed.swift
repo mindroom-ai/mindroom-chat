@@ -26,7 +26,7 @@ final class MeetingBleedGate {
     private var written = 0
     private var micEnd: Double?
     private var route: (output: AudioObjectID, activatedAt: Double)?
-    private var lag = 0, gain = 0.0, hits = 0, retry = 0
+    private var lag = 0, gain = 0.0, hits = 0
     private var lastMatch = 0.0
     private var lowMic = [Double](repeating: 0, count: bins)
     private var lowRef = [Double](repeating: 0, count: bins + maxLag / step)
@@ -43,7 +43,6 @@ final class MeetingBleedGate {
         written = 0
         micEnd = nil
         hits = 0
-        retry = 0
     }
 
     func reference(_ pcm: [Int16], at hostTime: Double?) {
@@ -154,10 +153,10 @@ final class MeetingBleedGate {
     func classify(_ mic: [Int16], at hostTime: Double?) -> MeetingStretcher.FrameDisposition {
         guard let route else { return .pass }
         guard let hostTime, hostTime.isFinite, hostTime > 0, hostTime >= route.activatedAt else {
-            micEnd = nil; hits = 0; retry = 0
+            micEnd = nil; hits = 0
             return .pass
         }
-        if let micEnd, abs(micEnd - hostTime) >= 0.5 / Self.rate { hits = 0; retry = 0 }
+        if let micEnd, abs(micEnd - hostTime) >= 0.5 / Self.rate { hits = 0 }
         micEnd = hostTime + Double(Self.size) / Self.rate
         guard let remoteEnd else { return .pass }
         let offset = ((hostTime - remoteEnd) * Self.rate).rounded()
@@ -170,7 +169,6 @@ final class MeetingBleedGate {
         let locked = hits >= Self.lockFrames
         guard first <= last, !locked || (first...last).contains(lag) else { hits = 0; return .pass }
         let lags = first...last
-        if retry > 0 { retry -= 1; return .pass }
         guard mic.count == Self.size, !mic.contains(where: { abs(Int($0)) >= 32_000 }) else { hits = 0; return .pass }
         var energy = 0.0
         for i in 0..<Self.bins {
@@ -195,7 +193,7 @@ final class MeetingBleedGate {
             return hits >= Self.lockFrames ? .suppress : .echoCandidate
         }
         hits = 0
-        retry = 3 // No hangover; pass this frame and avoid a wide search on every miss.
+        // The next frame must be classified: a miss during a pause says nothing about resumed playback.
         return .pass
     }
 
