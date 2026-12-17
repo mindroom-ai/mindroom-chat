@@ -177,7 +177,7 @@ describe('loadSileroVad', () => {
     }
   );
 
-  it('retires a wedged worker with an abandoned init and can start fresh', async () => {
+  it('retires a wedged worker-only init without interrupting regular callers', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('Worker', MockWorker);
     const { loadSileroVad } = await import('./sileroVad');
@@ -185,16 +185,27 @@ describe('loadSileroVad', () => {
     const abandoned = loadSileroVad(abort.signal, { workerOnly: true });
     abort.abort();
     await expect(abandoned).rejects.toMatchObject({ name: 'AbortError' });
-    const blocked = expect(loadSileroVad()).rejects.toThrow('worker timed out');
+    const dictation = loadSileroVad();
+    void dictation.catch(() => undefined);
+    const blocked = expect(loadSileroVad(undefined, { workerOnly: true })).rejects.toThrow(
+      'worker timed out'
+    );
     await vi.advanceTimersByTimeAsync(8_000);
     await blocked;
     expect(MockWorker.instances[0]?.terminate).toHaveBeenCalledOnce();
-    const ready = loadSileroVad();
+    expect(MockWorker.instances).toHaveLength(2);
     const worker = MockWorker.instances[1]!;
-    worker.reply({ id: worker.requests[0]!.id, ok: true, type: 'init' });
-    await vi.advanceTimersByTimeAsync(0);
-    worker.reply({ id: worker.requests[1]!.id, ok: true, type: 'create', sessionId: 2 });
-    await expect(ready).resolves.toHaveProperty('score');
+    expect(worker.terminate).not.toHaveBeenCalled();
+    const createId = await worker.initAndWaitForCreate();
+    worker.reply({ id: createId, ok: true, type: 'create', sessionId: 2 });
+    await expect(dictation).resolves.toHaveProperty('score');
+
+    const retried = loadSileroVad(undefined, { workerOnly: true });
+    expect(MockWorker.instances).toHaveLength(3);
+    const fresh = MockWorker.instances[2]!;
+    const retryId = await fresh.initAndWaitForCreate();
+    fresh.reply({ id: retryId, ok: true, type: 'create', sessionId: 1 });
+    await expect(retried).resolves.toHaveProperty('score');
   });
 
   it('does not start the on-page runtime after aborting during worker startup', async () => {

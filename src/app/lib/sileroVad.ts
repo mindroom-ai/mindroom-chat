@@ -16,7 +16,7 @@ type WorkerClient = {
 
 class WorkerStartupError extends Error {}
 
-let sharedWorker: WorkerClient | undefined;
+const workers: Partial<Record<'regular' | 'bounded', WorkerClient>> = {};
 
 const getAbsoluteDirectory = (directory: string) => {
   try {
@@ -26,8 +26,10 @@ const getAbsoluteDirectory = (directory: string) => {
   }
 };
 
-const getWorker = (directory: string): WorkerClient | undefined => {
-  if (sharedWorker || typeof Worker !== 'function') return sharedWorker;
+const getWorker = (directory: string, bounded: boolean): WorkerClient | undefined => {
+  // A deadline on abandoned meeting work must not kill a slow dictation load.
+  const key = bounded ? 'bounded' : 'regular';
+  if (workers[key] || typeof Worker !== 'function') return workers[key];
   let worker: Worker;
   try {
     worker = new Worker(new URL('./sileroVadWorker.ts', import.meta.url), { type: 'module' });
@@ -42,7 +44,7 @@ const getWorker = (directory: string): WorkerClient | undefined => {
     {
       resolve: (result: VadResult) => void;
       reject: (e: Error) => void;
-      timer: ReturnType<typeof setTimeout>;
+      timer: ReturnType<typeof setTimeout> | undefined;
     }
   >();
   const take = (id: number) => {
@@ -62,7 +64,9 @@ const getWorker = (directory: string): WorkerClient | undefined => {
       const id = ++nextId;
       // A caller may abandon a hung score or release. Retire the worker so its pending
       // commands and recurrent states cannot accumulate behind the stalled inference.
-      const timer = setTimeout(() => fail(new Error('Silero VAD worker timed out.')), 8_000);
+      const timer = bounded
+        ? setTimeout(() => fail(new Error('Silero VAD worker timed out.')), 8_000)
+        : undefined;
       pending.set(id, { resolve, reject, timer });
       const request: SileroVadRequest = { id, ...command };
       try {
@@ -76,7 +80,7 @@ const getWorker = (directory: string): WorkerClient | undefined => {
   const fail = (error: Error) => {
     if (failure) return;
     failure = error;
-    if (sharedWorker?.send === send) sharedWorker = undefined;
+    if (workers[key]?.send === send) delete workers[key];
     worker.terminate();
     for (const id of pending.keys()) take(id)?.reject(error);
   };
@@ -101,8 +105,7 @@ const getWorker = (directory: string): WorkerClient | undefined => {
       throw error;
     }
   );
-  sharedWorker = { ready, send };
-  return sharedWorker;
+  return (workers[key] = { ready, send });
 };
 
 const abortError = () => new DOMException('Aborted', 'AbortError');
@@ -112,7 +115,7 @@ const loadInstance = async (
   workerOnly = false
 ): Promise<SileroVadInstance> => {
   const directory = getSpeechModelDirectory();
-  let worker = getWorker(directory);
+  let worker = getWorker(directory, workerOnly);
   try {
     if (worker) await worker.ready;
   } catch (error) {
@@ -159,7 +162,7 @@ const loadInstance = async (
   };
 };
 
-/** Gets a fresh Silero hidden state pair, reusing the shared ONNX session. */
+/** Gets a fresh Silero hidden state pair. Worker-only callers share a separate, bounded worker. */
 export const loadSileroVad = (
   signal?: AbortSignal,
   { workerOnly = false } = {}
