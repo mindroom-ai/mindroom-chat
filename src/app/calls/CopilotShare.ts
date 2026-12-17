@@ -31,7 +31,19 @@ import { activeMemberships, membershipIdentity } from './callMemberships';
 import { sendScreenConsent, type ScreenConsent } from './callKeyProvider';
 
 export type CopilotStatus =
-  'selecting' | 'publishing' | 'permission' | 'unavailable' | 'protected' | 'agent' | 'stopped';
+  | 'selecting'
+  | 'publishing'
+  | 'permission'
+  | 'unavailable'
+  | 'no-windows'
+  | 'unverified'
+  | 'protected'
+  | 'agent'
+  | 'stopped';
+
+const pickerFailure = (code: string | boolean) =>
+  code === 'no-windows' || code === 'unverified' ? code : 'unavailable';
+
 type Options = {
   mx: MatrixClient;
   room: Room;
@@ -173,8 +185,8 @@ export class CopilotShare {
       media.on(RoomEvent.TrackUnpublished, this.check);
       media.on(RoomEvent.SignalReconnecting, this.lost);
       media.on(RoomEvent.ParticipantEncryptionStatusChanged, this.encryptionChanged);
-      this.unsubscribe = capture.onStop((id, unavailable) => {
-        if (this.id === id) this.stop(unavailable ? 'unavailable' : undefined);
+      this.unsubscribe = capture.onStop((id, reason) => {
+        if (this.id === id) this.stop(reason ? pickerFailure(reason) : undefined);
       });
       this.shellOff = desktopBridge()?.onShellEvent((event) => {
         if (event.type === 'window-hidden') this.stop();
@@ -188,8 +200,9 @@ export class CopilotShare {
       }
       this.id = picker.value;
       const selected = await capture.ready(this.id);
-      if (selected.ok && !selected.value) return this.stop();
-      if (!selected.ok || !this.check()) return this.lost();
+      if (!selected.ok) return this.stop(pickerFailure(selected.code));
+      if (!selected.value) return this.stop();
+      if (!this.check()) return;
       this.deadline = performance.now() + 15_000;
       this.timeout = window.setTimeout(() => this.stop('agent'), 15_000);
       // Discovering a previously untracked agent can itself emit device and trust updates.

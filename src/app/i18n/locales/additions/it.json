@@ -963,6 +963,8 @@
         "shareAgentError": "Condivisione dello schermo interrotta. Impossibile verificare la connessione per la condivisione con l’agente. Attendi che si unisca e riprova.",
         "shareWithAgent": "Condividi con {{agent}}",
         "shareUnavailable": "Per condividere lo schermo servono l’app Mac su macOS 15.2 o successivo, una chiamata privata con l’agente e una finestra supportata.",
+        "shareNoWindows": "Apri su questa scrivania una finestra di un’app supportata come TextEdit, poi riprova.",
+        "shareUnverified": "Impossibile verificare se la condivisione è sicura. Fai clic fuori dai campi delle password e chiudi le finestre protette, poi riprova.",
         "shareProtected": "Condivisione interrotta per la privacy. Chiudi le finestre protette prima di condividere di nuovo.",
         "screenShareStoppedInBackground": "La condivisione dello schermo si è interrotta quando hai lasciato l’app.",
         "shareAgain": "Condividi di nuovo",

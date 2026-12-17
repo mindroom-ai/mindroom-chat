@@ -95,6 +95,35 @@ describe('native copilot session', () => {
     expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', id, true);
   });
 
+  it.each([
+    ['no-windows', true],
+    ['unverified', false],
+  ] as const)(
+    'drains %s after helper exit for both Stop and ready (ready pending: %s)',
+    async (reason, pendingReady) => {
+      const id = await start();
+      const pending = pendingReady ? invoke('ready', id) : undefined;
+      child.emit('exit', 0, null);
+      child.stdout.write(`${JSON.stringify({ type: 'unavailable', reason })}\n`);
+      child.emit('close', 0, null);
+      expect(sender.mainFrame.send.mock.calls).toEqual([['desktop:copilot-stopped', id, reason]]);
+      expect(await invoke('ready', 'wrong')).toEqual({ ok: false, code: 'NOT_READY' });
+      expect(await (pending ?? invoke('ready', id))).toEqual({ ok: false, code: reason });
+      expect(await invoke('frame', id)).toMatchObject({ ok: false });
+      expect(getCopilotCapture(owner)).toBeUndefined();
+    }
+  );
+
+  it.each([false, true])('drops unknown or late reasons (selected: %s)', async (picked) => {
+    const id = await start();
+    if (picked) child.stdout.write(`${selected}\n`);
+    child.emit('exit', 0, null);
+    const reason = picked ? 'no-windows' : 'arbitrary detail';
+    child.stdout.write(`${JSON.stringify({ type: 'unavailable', reason })}\n`);
+    expect(sender.mainFrame.send.mock.calls).toEqual([['desktop:copilot-stopped', id, true]]);
+    expect(await invoke('ready', id)).toEqual({ ok: false, code: 'NOT_READY' });
+  });
+
   it('fences an exited child immediately but drains a final normal Stop, not late pixels', async () => {
     const id = await start();
     child.stdout.write(`${selected}\n`);
