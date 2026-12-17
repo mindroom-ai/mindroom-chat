@@ -21,6 +21,7 @@ import {
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 
 import { createDirectRoom } from '../../matrix/createRoom';
+import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   useStateEventCallback,
@@ -113,12 +114,13 @@ const listedDirectRooms = (mx: MatrixClient, agentId: string): Room[] => {
     : [];
 };
 
-const isAnswer = (e: MatrixEvent): boolean =>
+const isAnswer = (e: MatrixEvent, room: Room | undefined): boolean =>
   e.getType() === 'm.room.message' &&
   !e.isRedacted() &&
   !e.isDecryptionFailure() &&
   e.getRelation()?.rel_type !== RelationType.Replace &&
-  !isThreadSummaryEvent(e);
+  !isThreadSummaryEvent(e) &&
+  !isQuietBeforeDelivery(e, room);
 
 const answerKey = (roomId: string, senderId: string): string => `${roomId}\0${senderId}`;
 
@@ -135,7 +137,7 @@ const readLastAnswers = (rooms: Iterable<Room>, threads: Iterable<CrossRoomThrea
     const read = (events: MatrixEvent[], threadId?: string) =>
       events.forEach((event) => {
         const sender = event.getSender();
-        if (!sender || !isAnswer(event)) return;
+        if (!sender || !isAnswer(event, room)) return;
         note(room.roomId, sender, event.getTs());
         if (threadId) inThread.add(answerKey(threadId, sender));
       });
@@ -396,10 +398,11 @@ export const useHomeAgents = (): HomeAgent[] => {
 
   useEffect(() => {
     const onMessage = (e: MatrixEvent) => {
+      const room = mx.getRoom(e.getRoomId?.()) ?? undefined;
       if (
         !e.isState() &&
-        isAnswer(e) &&
-        isTrustedMindroomResponder(e.getSender(), mx.getUserId(), mx.getRoom(e.getRoomId?.()))
+        isAnswer(e, room) &&
+        isTrustedMindroomResponder(e.getSender(), mx.getUserId(), room)
       )
         bumpEvent();
     };

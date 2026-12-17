@@ -8,6 +8,7 @@ import {
   type IRoomTimelineData,
   type Room,
 } from 'matrix-js-sdk';
+import { isQuietBeforeDelivery } from '../matrix/client/syncedEdits';
 import { createDecryptionWaits, isAwaitingDecryption } from '../matrix/decryptionWaits';
 import {
   hasTerminalStreamMetadata,
@@ -145,6 +146,7 @@ export function RoomMessageAnnouncer({
       if (event.getSender() === myUserId || event.getTs() < earliest || isExcluded(event)) return;
       if (threadId && !eventBelongsToThread(event, threadId)) return;
       if (event.getContent<Content>()[THREAD_SUMMARY_METADATA_KEY] !== undefined) return;
+      if (isQuietBeforeDelivery(event, room)) return;
       const id = event.getId();
       // A message that arrives waiting for an approval is read at once: it asks for the reader.
       if (id && isAiRunStreaming(event.getContent<Content>())) {
