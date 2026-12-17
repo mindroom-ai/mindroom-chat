@@ -14,7 +14,7 @@ import {
   getContainerEntries,
   isTimestampField,
   makeStringSnippet,
-  splitHighlightSegments,
+  type HighlightSegment,
   type JsonContainer,
   type TreeFilterResult,
   type TreeStructureMeta,
@@ -61,29 +61,15 @@ const CopyMiniIcon = ({ className }: { className: string }) => (
   </svg>
 );
 
-const HighlightedText = ({
-  text,
-  query,
-  styles,
-}: {
-  text: string;
-  query: string;
-  styles: TreeStyles;
-}) =>
-  !query ? (
-    <>{text}</>
-  ) : (
-    <>
-      {splitHighlightSegments(text, query).map((seg, i) =>
-        seg.match ? (
-          <mark key={i} className={styles.MatchMark}>
-            {seg.text}
-          </mark>
-        ) : (
-          <React.Fragment key={i}>{seg.text}</React.Fragment>
-        )
-      )}
-    </>
+const renderHighlights = (segments: HighlightSegment[] | undefined, markClass: string) =>
+  segments?.map((seg, i) =>
+    seg.match ? (
+      <mark key={i} className={markClass}>
+        {seg.text}
+      </mark>
+    ) : (
+      <React.Fragment key={i}>{seg.text}</React.Fragment>
+    )
   );
 
 type TreeRowProps = {
@@ -152,14 +138,14 @@ function JsonTreeNode({
   const foldBtnRef = useRef<HTMLButtonElement>(null);
   if (!ctx || (ctx.filter && !ctx.filter.visiblePaths.has(path))) return null;
 
-  const query = ctx.filter?.query ?? '';
   const shownKey = keyName !== undefined ? revealDirectionControls(keyName) : undefined;
   const comma = hasTrailingComma ? <span className="token punctuation">,</span> : null;
   const keyPrefix = keyName !== undefined && (
     <>
       <span className="token property">
         &quot;
-        <HighlightedText text={formatJsonStringInner(keyName)} query={query} styles={styles} />
+        {renderHighlights(ctx.filter?.keyHighlights.get(path), styles.MatchMark) ??
+          formatJsonStringInner(keyName)}
         &quot;
       </span>
       <span className="token punctuation">: </span>
@@ -286,7 +272,9 @@ function JsonTreeNode({
           ? 'token tag'
           : 'token string';
   const quoted = tokenClass === 'token string';
-  const leafText = quoted ? formatJsonStringInner(String(value)) : String(value);
+  const leafText =
+    renderHighlights(ctx.filter?.valueHighlights.get(path), styles.MatchMark) ??
+    (quoted ? formatJsonStringInner(String(value)) : String(value));
   const hint =
     ctx.eventDefaults && typeof value === 'number' && isTimestampField(keyName, value)
       ? formatTimestampHint(value, ctx.language)
@@ -314,7 +302,7 @@ function JsonTreeNode({
       ) : (
         <span className={tokenClass}>
           {quoted && '"'}
-          <HighlightedText text={leafText} query={query} styles={styles} />
+          {leafText}
           {quoted && '"'}
         </span>
       )}

@@ -10,6 +10,7 @@ export const MAX_TREE_NODES = 5_000;
 export const MAX_TREE_DEPTH = 64;
 export const MAX_RAW_HIGHLIGHT_LENGTH = 200_000;
 
+const MAX_TREE_HIGHLIGHTS = 500;
 const DEFAULT_COLLAPSED_KEYS = new Set(['m.mentions', 'm.relates_to', 'io.mindroom.tool_trace']);
 
 export type JsonContainer = Record<string, unknown> | unknown[];
@@ -24,6 +25,8 @@ export type TreeFilterResult = {
   visiblePaths: Set<string>;
   autoExpandPaths: Set<string>;
   matchedValuePaths: Set<string>;
+  keyHighlights: ReadonlyMap<string, HighlightSegment[]>;
+  valueHighlights: ReadonlyMap<string, HighlightSegment[]>;
 };
 export type HighlightSegment = { text: string; match: boolean };
 
@@ -118,7 +121,18 @@ export const computeTreeFilter = (root: unknown, rawQuery: string): TreeFilterRe
   const visiblePaths = new Set<string>();
   const autoExpandPaths = new Set<string>();
   const matchedValuePaths = new Set<string>();
+  const keyHighlights = new Map<string, HighlightSegment[]>();
+  const valueHighlights = new Map<string, HighlightSegment[]>();
+  let remainingHighlights = MAX_TREE_HIGHLIGHTS;
   let matchCount = 0;
+
+  // Budget marks across the whole tree, without limiting what the matcher can find.
+  const highlight = (target: Map<string, HighlightSegment[]>, path: string, text: string) => {
+    if (!remainingHighlights) return;
+    const segments = splitHighlightSegments(text, query, remainingHighlights);
+    target.set(path, segments);
+    for (const segment of segments) if (segment.match) remainingHighlights -= 1;
+  };
 
   const visit = (
     node: unknown,
@@ -126,11 +140,16 @@ export const computeTreeFilter = (root: unknown, rawQuery: string): TreeFilterRe
     key: string | undefined,
     ancestorMatched: boolean
   ): boolean => {
-    const keyMatches = key !== undefined && matcher.test(formatJsonStringInner(key));
+    const keyText = key === undefined ? undefined : formatJsonStringInner(key);
+    const keyMatches = keyText !== undefined && matcher.test(keyText);
+    if (keyMatches) highlight(keyHighlights, path, keyText);
     if (node === null || typeof node !== 'object') {
       const text = typeof node === 'string' ? formatJsonStringInner(node) : String(node);
       const valueMatches = matcher.test(text);
-      if (valueMatches) matchedValuePaths.add(path);
+      if (valueMatches) {
+        matchedValuePaths.add(path);
+        highlight(valueHighlights, path, text);
+      }
       if (keyMatches || valueMatches) matchCount += 1;
       if (keyMatches || valueMatches || ancestorMatched) visiblePaths.add(path);
       return keyMatches || valueMatches;
@@ -149,14 +168,27 @@ export const computeTreeFilter = (root: unknown, rawQuery: string): TreeFilterRe
   };
 
   visit(root, '', undefined, false);
-  return { query, matchCount, visiblePaths, autoExpandPaths, matchedValuePaths };
+  return {
+    query,
+    matchCount,
+    visiblePaths,
+    autoExpandPaths,
+    matchedValuePaths,
+    keyHighlights,
+    valueHighlights,
+  };
 };
 
 /** Splits `text` case-insensitively on `query` for `<mark>` highlighting, preserving Unicode indices. */
-export const splitHighlightSegments = (text: string, query: string): HighlightSegment[] => {
-  if (!query) return [{ text, match: false }];
+export const splitHighlightSegments = (
+  text: string,
+  query: string,
+  limit = MAX_TREE_HIGHLIGHTS
+): HighlightSegment[] => {
+  if (!query || limit <= 0) return [{ text, match: false }];
   const segments: HighlightSegment[] = [];
   let cursor = 0;
+  let matches = 0;
   for (const match of text.matchAll(searchRegex(query, 'giu'))) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
@@ -164,6 +196,7 @@ export const splitHighlightSegments = (text: string, query: string): HighlightSe
     if (start > cursor) segments.push({ text: text.slice(cursor, start), match: false });
     segments.push({ text: text.slice(start, end), match: true });
     cursor = end;
+    if (++matches >= limit) break;
   }
   if (cursor < text.length) segments.push({ text: text.slice(cursor), match: false });
   return segments.length > 0 ? segments : [{ text, match: false }];

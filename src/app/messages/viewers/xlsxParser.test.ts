@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { Blob as NodeBlob } from 'node:buffer';
 import { describe, expect, it, vi } from 'vitest';
+import { MAX_TABLE_TEXT_CHARS } from './tableData';
 import { readXlsx } from './xlsxParser';
 import { fixtureZip, workbookParts } from './zipFixture.test.shared';
 
@@ -87,6 +88,38 @@ describe('readXlsx', () => {
       });
     }
   );
+
+  it.each([
+    ['', false],
+    ['<v>1</v>', true],
+  ])('skips a far-right cell (%s) without dropping later rows', async (value, truncated) => {
+    const workbook = await read({
+      ...workbookParts,
+      [first]: worksheet(
+        `<row r="1"><c r="GS1" s="1">${value}</c></row><row r="2"><c r="A2"><v>42</v></c></row>`
+      ),
+    });
+    await expect(workbook.readSheet(0, signal())).resolves.toEqual({
+      headers: ['A'],
+      rows: [[''], ['42']],
+      truncated,
+    });
+  });
+
+  it('charges the resolved length of each shared-string reference to the sheet text budget', async () => {
+    const shared = 'x'.repeat(25_000);
+    const previewRows = Math.floor(MAX_TABLE_TEXT_CHARS / shared.length);
+    const ref = '<row><c t="s"><v>0</v></c></row>';
+    const workbook = await read({
+      ...workbookParts,
+      'xl/sharedStrings.xml': `<sst><si><t>${shared}</t></si></sst>`,
+      [first]: worksheet(ref.repeat(previewRows + 1)),
+    });
+    const sheet = await workbook.readSheet(0, signal());
+    expect(sheet).toMatchObject({ headers: ['A'], truncated: true });
+    expect(sheet.rows).toHaveLength(previewRows);
+    expect(sheet.rows.at(-1)).toEqual([shared]);
+  });
 
   it('rejects XML declarations before DOM parsing and refuses external-only sheet targets', async () => {
     const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');

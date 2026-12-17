@@ -31,6 +31,21 @@ it('shares filtering, folding and per-field copy controls without Matrix-specifi
   expect(Object.prototype).not.toHaveProperty('safe');
 });
 
+it('bounds highlights across the tree without masking matches beyond the budget', () => {
+  const first = 'hit '.repeat(400);
+  const middle = `${'hit '.repeat(200)}middle`;
+  const last = `${'x'.repeat(20_000)}HIT at the end`;
+  const { container } = open(JSON.stringify({ first, middle, last }));
+  const search = screen.getByRole('searchbox', { name: 'Filter keys or values…' });
+  fireEvent.change(search, { target: { value: 'hit' } });
+
+  expect(container.querySelectorAll('mark')).toHaveLength(500);
+  expect(screen.getByText('3 matches')).toBeTruthy();
+  expect(
+    Array.from(container.querySelectorAll('.token.string'), (node) => node.textContent)
+  ).toEqual([JSON.stringify(first), JSON.stringify(middle), JSON.stringify(last)]);
+});
+
 it.each([
   ['{"broken":}', /Invalid JSON/],
   [' '.repeat(2_000_001), /too large/],

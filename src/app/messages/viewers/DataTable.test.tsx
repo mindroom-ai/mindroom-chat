@@ -79,6 +79,21 @@ it('sorts mixed labels naturally, filters safely displayed text, and Escape clea
   await waitFor(() => expect(cells()).toHaveLength(4));
 });
 
+it('bounds cell display without losing the original text for filtering or copying', async () => {
+  const prefix = 'x'.repeat(4094);
+  const value = `\u202e${prefix}🌱hidden suffix`;
+  render(
+    <DataTable name="measurements" data={{ headers: ['Item'], rows: [[value], ['short']] }} />
+  );
+  const input = screen.getByRole('searchbox', { name: 'Filter rows…' });
+  fireEvent.change(input, { target: { value: 'hidden suffix' } });
+  await waitFor(() => expect(cells()).toHaveLength(1));
+  const cell = cells()[0]!;
+  expect(cell.textContent).toBe(`<U+202E>${prefix}…`);
+  fireEvent.keyDown(cell, { key: 'Enter' });
+  await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(value, cell));
+});
+
 it('moves one cell tab stop in RTL and copies original values without a button tab stop', async () => {
   document.documentElement.dir = 'rtl';
   render(

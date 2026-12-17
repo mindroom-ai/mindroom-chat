@@ -4,6 +4,7 @@ import {
   MAX_TABLE_CELLS,
   MAX_TABLE_COLUMNS,
   MAX_TABLE_ROWS,
+  MAX_TABLE_TEXT_CHARS,
   type TableData,
 } from './tableData';
 import { isSafeZipPath, openZip, ZipError, type ZipReader } from './zipReader';
@@ -166,6 +167,7 @@ function parseSheet(
   let rowNumber = 0;
   let height = 0;
   let width = 0;
+  let textChars = 0;
   let truncated = false;
   if (sheetData) {
     rows: for (const row of elements(sheetData, 'row')) {
@@ -185,20 +187,27 @@ function parseSheet(
           column = columnIndex(coordinate[1]);
           y = Number(coordinate[2]);
         } else column += 1;
-        if (column >= MAX_TABLE_COLUMNS || y > MAX_TABLE_ROWS || cells.length >= MAX_TABLE_CELLS) {
-          truncated = true;
-          break rows;
-        }
         const value = readCell(cell, strings, dates, date1904);
         if (!value) continue;
+        if (column >= MAX_TABLE_COLUMNS) {
+          truncated = true;
+          continue;
+        }
         const nextWidth = Math.max(width, column + 1);
         const nextHeight = Math.max(height, y);
-        if (nextWidth * nextHeight > MAX_TABLE_CELLS) {
+        // A shared string costs its full length each time it appears in the table.
+        if (
+          y > MAX_TABLE_ROWS ||
+          cells.length >= MAX_TABLE_CELLS ||
+          nextWidth * nextHeight > MAX_TABLE_CELLS ||
+          textChars + value.length > MAX_TABLE_TEXT_CHARS
+        ) {
           truncated = true;
           break rows;
         }
         width = nextWidth;
         height = nextHeight;
+        textChars += value.length;
         cells.push([y - 1, column, value]);
       }
     }

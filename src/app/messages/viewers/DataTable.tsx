@@ -20,6 +20,13 @@ import * as css from './DataTable.css';
 type Sort = { column: number; direction: 'ascending' | 'descending' };
 type Cell = { row: number; column: number };
 const cellId = (cell: Cell) => `${cell.row}:${cell.column}`;
+const MAX_CELL_DISPLAY_CHARS = 4_096;
+
+function displayCellText(value: string): string {
+  if (value.length <= MAX_CELL_DISPLAY_CHARS) return revealDirectionControls(value);
+  const prefix = value.slice(0, MAX_CELL_DISPLAY_CHARS).replace(/[\uD800-\uDBFF]$/u, '');
+  return `${revealDirectionControls(prefix)}…`;
+}
 
 function visibleIndices(
   rows: TableData['rows'],
@@ -333,7 +340,7 @@ export function DataTable({
                         aria-keyshortcuts="Enter Space"
                       >
                         <span dir="auto" className={css.CellText}>
-                          {revealDirectionControls(value)}
+                          {displayCellText(value)}
                         </span>
                         {(hovered === id ||
                           (active?.row === index && active.column === column)) && (
