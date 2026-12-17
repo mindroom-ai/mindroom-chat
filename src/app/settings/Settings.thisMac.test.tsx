@@ -25,9 +25,9 @@ const thisMacChunk = vi.hoisted(() => ({ pending: undefined as Promise<void> | u
 vi.mock(import('./pages/ThisMac'), async (original) => {
   const { ThisMac } = await original();
   return {
-    ThisMac: (props: ComponentProps<typeof ThisMac>) => {
+    ThisMac: () => {
       if (thisMacChunk.pending) use(thisMacChunk.pending);
-      return <ThisMac {...props} />;
+      return <ThisMac />;
     },
   };
 });
