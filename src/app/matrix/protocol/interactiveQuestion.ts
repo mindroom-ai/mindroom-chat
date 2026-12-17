@@ -13,7 +13,7 @@ import { INTERACTIVE_QUESTION_KEY } from './metadata';
 export const INTERACTIVE_INSTRUCTION_TEXT = 'React with an emoji or type the number to respond.';
 
 /** One answer an agent offers: the reaction `key` that picks it (an emoji) and its label. */
-export type QuestionOption = Readonly<{ key: string; label: string; selectionKey?: string }>;
+export type QuestionOption = Readonly<{ key: string; label: string; value: string; selectionKey?: string }>;
 export const INTERACTIVE_ANSWER_EVENT = 'io.mindroom.interactive_answer';
 export type InteractiveQuestion = Readonly<{
   text: string;
@@ -92,10 +92,12 @@ export const readInteractiveQuestion = (
   const keys = [...aliases.keys(), ...emojiKeys.filter((key) => !aliases.has(key))];
   const options = keys.map((key) => {
     const label = labels[key];
+    const value = String(values[key]);
     const selectionKey = aliases.get(key);
     return {
       key,
-      label: typeof label === 'string' && label ? label : String(values[key]),
+      value,
+      label: typeof label === 'string' && label ? label : value,
       ...(selectionKey !== undefined && { selectionKey }),
     };
   });
@@ -175,41 +177,94 @@ export const aggregateQuestionAnswer = (room: Room, event: MatrixEvent, targetId
   firstAnswerListeners.get(room)?.emit(targetId);
 };
 
-export type ShownQuestion = { event: MatrixEvent; edit?: MatrixEvent };
+type QuestionRevision = Readonly<{
+  event: MatrixEvent;
+  edit?: MatrixEvent;
+  eventId: string;
+  revisionId: string;
+  senderId: string;
+}>;
+
+export type LiveQuestion = Readonly<{
+  kind: 'live';
+  prompt: InteractiveQuestion;
+  revision: QuestionRevision;
+}>;
+
+export type QuestionSnapshot = Readonly<{
+  kind: 'snapshot';
+  prompt: InteractiveQuestion;
+  /** A standalone search hit can show its choices without proving the original. */
+  revision?: QuestionRevision;
+}>;
+
+export type DisplayedQuestion = LiveQuestion | QuestionSnapshot;
+
+const questionRevision = (event: MatrixEvent, edit?: MatrixEvent): QuestionRevision | undefined => {
+  const eventId = event.getId();
+  const revisionId = (edit ?? event).getId();
+  const senderId = event.getSender();
+  return eventId && revisionId && senderId ? { event, edit, eventId, revisionId, senderId } : undefined;
+};
+
+/** Content and its exact revision must come from the same presentation, not a later edit lookup. */
+export const readLiveQuestion = ({
+  event,
+  edit,
+  content,
+}: {
+  event: MatrixEvent;
+  edit?: MatrixEvent;
+  content: Record<string, unknown>;
+}): LiveQuestion | undefined => {
+  const prompt = readInteractiveQuestion(content, event.getOriginalContent?.());
+  const revision = prompt && questionRevision(event, edit);
+  return prompt && revision ? { kind: 'live', prompt, revision } : undefined;
+};
+
+export const readQuestionSnapshot = (
+  content: Record<string, unknown>,
+  hit: MatrixEvent,
+  displayed: MatrixEvent,
+  original: MatrixEvent | undefined
+): QuestionSnapshot | undefined => {
+  const prompt = readInteractiveQuestion(content, (original ?? hit).getOriginalContent());
+  return prompt && {
+    kind: 'snapshot',
+    prompt,
+    revision: original && questionRevision(original, original === displayed ? undefined : displayed),
+  };
+};
 
 /** An agent's confirmed choice for the revision actually shown outranks any option reaction. */
 export const readRoomQuestionAnswer = (
   room: Room | undefined,
-  eventId: string,
-  question: InteractiveQuestion,
+  { prompt, revision }: DisplayedQuestion,
   viewerId: string | undefined,
-  shown?: ShownQuestion,
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined = room?.getUnfilteredTimelineSet()
 ): QuestionAnswer | undefined => {
-  const sender = shown?.event.getSender();
-  const revision = shown && (shown.edit ?? shown.event);
-  const revisionId = revision?.getId();
+  if (!revision || !timelineSet) return undefined;
+  const { event, edit, eventId, revisionId, senderId } = revision;
+  const shown = edit ?? event;
   if (
-    shown?.event.isRedacted() ||
-    shown?.edit?.isRedacted() ||
+    event.getId() !== eventId ||
+    shown.getId() !== revisionId ||
+    event.getSender() !== senderId ||
+    event.isRedacted() ||
+    edit?.isRedacted() ||
     (room &&
       (isKnownRedactedEventId(room, eventId) ||
-        (revisionId && revisionId !== eventId && isKnownRedactedEventId(room, revisionId))))
+        (edit && isKnownRedactedEventId(room, revisionId))))
   )
     return undefined;
   if (
-    timelineSet &&
-    shown &&
-    revision &&
-    sender &&
     isEventId(eventId) &&
-    shown.event.getId() === eventId &&
     isEventId(revisionId) &&
-    !revision.status &&
-    !isUnreadableYet(revision) &&
-    (!shown.edit || isSameSenderEditEvent(shown.event, shown.edit)) &&
-    !isUnreadableYet(shown.event) &&
-    isTrustedMindroomAgent(sender, viewerId, room ?? shown.event.getRoomId())
+    !shown.status &&
+    !isUnreadableYet(shown) &&
+    (!edit || isSameSenderEditEvent(event, edit)) &&
+    !isUnreadableYet(event) &&
+    isTrustedMindroomAgent(senderId, viewerId, room ?? event.getRoomId())
   ) {
     for (const candidate of getQuestionAnswerRelations(timelineSet, eventId)?.getRelations() ??
       []) {
@@ -222,8 +277,8 @@ export const readRoomQuestionAnswer = (
         candidate.isState() ||
         candidate.isRedacted() ||
         isUnreadableYet(candidate) ||
-        candidate.getRoomId() !== shown.event.getRoomId() ||
-        candidate.getSender() !== sender ||
+        candidate.getRoomId() !== event.getRoomId() ||
+        candidate.getSender() !== senderId ||
         relation?.rel_type !== RelationType.Reference ||
         relation.event_id !== eventId ||
         (room && isKnownRedactedEventId(room, id))
@@ -240,16 +295,16 @@ export const readRoomQuestionAnswer = (
         !NUMBER_KEY.test(selection) ||
         typeof answerer !== 'string' ||
         !isStrictMatrixUserId(answerer) ||
-        isTrustedMindroomAgent(answerer, viewerId, room ?? shown.event.getRoomId())
+        isTrustedMindroomAgent(answerer, viewerId, room ?? event.getRoomId())
       )
         continue;
-      const option = question.options.find(({ selectionKey }) => selectionKey === selection);
+      const option = prompt.options.find(({ selectionKey }) => selectionKey === selection);
       if (option) return { key: option.key, senderId: answerer };
     }
   }
   return readQuestionAnswer(
-    (timelineSet && getEventReactions(timelineSet, eventId)?.getRelations()) ?? [],
-    question,
+    getEventReactions(timelineSet, eventId)?.getRelations() ?? [],
+    prompt,
     viewerId,
     room
   );

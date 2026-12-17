@@ -9,20 +9,17 @@ import {
 import { abortDeadline } from '../../lib/combineAbortSignals';
 import { isEventId } from '../../lib/matrixIds';
 import { getRedactionTargetId } from '../../matrix/eventRevision';
-import type { ShownQuestion } from '../../matrix/protocol/interactiveQuestion';
+import type { QuestionSnapshot } from '../../matrix/protocol/interactiveQuestion';
 
 /** A sync redaction of an unseen event is only a hint. Check the exact IDs with the homeserver. */
 export function useQuestionSnapshotVerification(
   mx: MatrixClient,
   room: Room | null,
-  snapshot: ShownQuestion | undefined
+  revision: QuestionSnapshot['revision']
 ): boolean {
-  const missing = (event?: MatrixEvent) => {
-    const id = event?.getId();
-    return isEventId(id) && !room?.findEventById?.(id) ? id : undefined;
-  };
-  const originalId = missing(snapshot?.event);
-  const editId = missing(snapshot?.edit);
+  const missing = (id?: string) => isEventId(id) && !room?.findEventById?.(id) ? id : undefined;
+  const originalId = missing(revision?.eventId);
+  const editId = revision?.edit && missing(revision.revisionId);
   const key = `${originalId ?? ''}\0${editId ?? ''}`;
   const [verified, setVerified] = useState<{ room: Room; key: string }>();
   useEffect(() => {

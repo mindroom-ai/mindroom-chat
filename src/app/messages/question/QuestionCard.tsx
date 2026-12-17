@@ -8,14 +8,13 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import { getLinkedQuestionSource } from '../../event-store/timeline/linkedQuestionSource';
 import { usePauseAnimationWhenHidden } from '../../lib/hooks/usePauseWhenHidden';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getEditedEvent, getEventReactions, getMemberDisplayName } from '../../matrix/room';
+import { getEventReactions, getMemberDisplayName } from '../../matrix/room';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import {
   getQuestionAnswerRelations,
   onFirstQuestionAnswer,
   readRoomQuestionAnswer,
-  type InteractiveQuestion,
-  type ShownQuestion,
+  type DisplayedQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
 import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { ownDirectionLine } from '../../ui/directional';
@@ -24,19 +23,13 @@ import { transition } from '../../ui/styles/transition';
 import { LONGEST_PLAY_MS, motionAllowed } from '../../ui/listMotion';
 import { answerQuestion } from '../reactions/answerQuestion';
 import * as css from './QuestionCard.css';
+import { getRedactionTargetId } from '../../matrix/eventRevision';
 import { useQuestionSnapshotVerification } from './useQuestionSnapshotVerification';
 
 type QuestionCardProps = {
-  question: InteractiveQuestion;
-  /** The agent's message that asks it, whose reactions answer it. */
-  mEvent: MatrixEvent;
+  question: DisplayedQuestion;
   roomId: string | undefined;
   threadId: string | undefined;
-  askedAt?: number;
-  /** The original or exact replacement that supplied the content on screen. */
-  contentRevision?: MatrixEvent;
-  /** Search uses the original and exact displayed revision, or null if the original is unknown. */
-  snapshot?: ShownQuestion | null;
   /** Shown in another thread's view (a fork's prefix): it answers nothing there. */
   readOnly?: boolean;
   recommendationShortcut?: boolean;
@@ -47,9 +40,9 @@ type QuestionCardProps = {
 };
 
 /** Read again on answer collection changes or redaction of the displayed question. */
-const useQuestionAnswerUpdates = (mEvent: MatrixEvent, room: Room | null, editId?: string) => {
+const useQuestionAnswerUpdates = ({ revision }: DisplayedQuestion, room: Room | null) => {
   const [, refresh] = useReducer((count: number) => count + 1, 0);
-  const eventId = mEvent.getId();
+  const { event: mEvent, eventId, revisionId } = revision ?? {};
   const timeline = room?.getUnfilteredTimelineSet();
   const reactions = timeline && eventId ? getEventReactions(timeline, eventId) : undefined;
   const answers = timeline && eventId ? getQuestionAnswerRelations(timeline, eventId) : undefined;
@@ -67,9 +60,8 @@ const useQuestionAnswerUpdates = (mEvent: MatrixEvent, room: Room | null, editId
     if (!room || !eventId) return undefined;
     // A detached snapshot keeps its content when the room redacts the live original or edit.
     const onRedaction = (event: MatrixEvent) => {
-      if (!event.isRedaction()) return;
-      const target = event.getAssociatedId();
-      if (target && (target === eventId || target === editId)) refresh();
+      const target = getRedactionTargetId(event);
+      if (target && (target === eventId || target === revisionId)) refresh();
     };
     room.on?.(RoomEvent.Redaction, onRedaction);
     room.on?.(RoomEvent.RedactionCancelled, onRedaction);
@@ -80,7 +72,7 @@ const useQuestionAnswerUpdates = (mEvent: MatrixEvent, room: Room | null, editId
       room.removeListener?.(RoomEvent.RedactionCancelled, onRedaction);
       room.removeListener?.(RoomEvent.Timeline, onRedaction);
     };
-  }, [room, eventId, editId]);
+  }, [room, eventId, revisionId]);
   useEffect(() => {
     const relations = [reactions, answers];
     const changes = [RelationsEvent.Add, RelationsEvent.Remove, RelationsEvent.Redaction] as const;
@@ -206,12 +198,8 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
  */
 export function QuestionCard({
   question,
-  mEvent,
   roomId,
   threadId,
-  askedAt = mEvent.replacingEvent()?.getTs() ?? mEvent.getTs(),
-  contentRevision,
-  snapshot,
   readOnly = false,
   recommendationShortcut = false,
   passive = false,
@@ -221,32 +209,17 @@ export function QuestionCard({
   const mx = useMatrixClient();
   const viewerId = mx.getUserId() ?? undefined;
   const room = roomId ? mx.getRoom(roomId) : null;
-  const eventId = mEvent.getId();
-  const answerThreadId = threadId ?? mEvent.threadRootId;
-  const edit = snapshot
-    ? snapshot.edit
-    : contentRevision
-      ? contentRevision === mEvent
-        ? undefined
-        : contentRevision
-      : getEditedEvent(eventId ?? '', mEvent, room?.getThread(answerThreadId ?? '')?.timelineSet);
-  const editId = edit?.getId();
-  useQuestionAnswerUpdates(mEvent, room, editId);
-  const candidate =
-    snapshot === null
-      ? undefined
-      : readRoomQuestionAnswer(
-          room ?? undefined,
-          eventId ?? '',
-          question,
-          viewerId,
-          snapshot ?? { event: mEvent, edit }
-        );
+  const { prompt, revision } = question;
+  const { event: mEvent, eventId, edit } = revision ?? {};
+  const askedAt = edit?.getTs() ?? mEvent?.getTs();
+  const answerThreadId = threadId ?? mEvent?.threadRootId;
+  useQuestionAnswerUpdates(question, room);
+  const candidate = readRoomQuestionAnswer(room ?? undefined, question, viewerId);
   // Ordinary rows and unanswered snapshots do not need a homeserver read.
   const verified = useQuestionSnapshotVerification(
     mx,
     room,
-    candidate ? (snapshot ?? undefined) : undefined
+    candidate && question.kind === 'snapshot' ? revision : undefined
   );
   const answer = verified ? candidate : undefined;
   const [pending, setPending] = useState(false);
@@ -277,6 +250,7 @@ export function QuestionCard({
   }, [refocus]);
 
   const canAnswer =
+    question.kind === 'live' &&
     !readOnly &&
     !passive &&
     !!room &&
@@ -289,10 +263,10 @@ export function QuestionCard({
       : undefined;
 
   const choose = (key: string) => {
-    if (!room || !eventId) return;
+    if (!canAnswer || !room || question.kind !== 'live') return;
     setPending(true);
     setFailed(false);
-    answerQuestion(mx, room, answerThreadId, { ...question, eventId, editId, event: mEvent }, key)
+    answerQuestion(mx, room, answerThreadId, question, key)
       .then((result) => {
         if (result === 'stale') setFailed(true);
       })
@@ -305,16 +279,17 @@ export function QuestionCard({
   else if (canAnswer) status = t('mindroomUi.messages.questionCard.waiting');
 
   // Once answered, the chosen option alone, with the others while they fold or on a peek.
-  const options = question.options.filter(
+  const options = prompt.options.filter(
     (option) => !answer || option.key === answer.key || folding || peek
   );
 
-  const recommendation = canAnswer && !answer ? question.recommendedKey : undefined;
+  const recommendation = canAnswer && !answer ? prompt.recommendedKey : undefined;
   const showShortcut =
     recommendationShortcut &&
     canAnswer &&
     recommendation !== undefined &&
     !pending &&
+    !!mEvent &&
     !!getLinkedQuestionSource(room, mEvent, eventId);
 
   const optionsRef = useRef<HTMLDivElement>(null);
@@ -349,7 +324,7 @@ export function QuestionCard({
       touch?.removeEventListener('change', measure);
       list.removeAttribute('data-question-stacked');
     };
-  }, [question, recommendation]);
+  }, [prompt, recommendation]);
 
   return (
     <section
@@ -385,7 +360,7 @@ export function QuestionCard({
             className={classNames(css.Question, answer && css.QuestionAnswered)}
             {...ownDirectionLine}
           >
-            {question.text}
+            {prompt.text}
           </Text>
         </div>
       )}

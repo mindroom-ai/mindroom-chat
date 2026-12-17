@@ -4,7 +4,7 @@ import { logger } from 'matrix-js-sdk/lib/logger';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   INTERACTIVE_ANSWER_EVENT,
-  readInteractiveQuestion,
+  readLiveQuestion,
   readRoomQuestionAnswer,
 } from '../../matrix/protocol/interactiveQuestion';
 import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
@@ -293,9 +293,8 @@ describe('takePageThreadEvents', () => {
       const replies = getShownHistoryReplies(currentRoom, [timeline], FILTERS);
       expect(replies.map((reply) => reply.getId())).toEqual(['$question']);
       const [reply] = replies;
-      const prompt = readInteractiveQuestion(reply!.getContent());
-      expect(prompt).toBeDefined();
-      return readRoomQuestionAnswer(currentRoom, '$question', prompt!, viewer, { event: reply! });
+      const question = reply && readLiveQuestion({ event: reply, content: reply.getContent() });
+      return question && readRoomQuestionAnswer(currentRoom, question, viewer);
     };
     const expected = { key: '✅', senderId: winner };
     expect(selected(room, edge)).toEqual(expected);

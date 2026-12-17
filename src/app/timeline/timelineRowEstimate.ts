@@ -21,9 +21,9 @@ import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { htmlBlockStarts } from '../matrix/protocol/toolPositions';
 import {
   INTERACTIVE_INSTRUCTION_TEXT,
-  readInteractiveQuestion,
+  readLiveQuestion,
   readRoomQuestionAnswer,
-  type InteractiveQuestion,
+  type LiveQuestion,
 } from '../matrix/protocol/interactiveQuestion';
 import {
   getCachedLongTextContent,
@@ -524,7 +524,7 @@ type RowEstimate = PollEstimateState & {
   hydratedContent?: object;
   previewUrls: readonly string[];
   previewRaws: readonly (IPreviewUrlResponse | undefined)[];
-  question?: InteractiveQuestion;
+  question?: LiveQuestion;
   questionAnswered?: boolean;
   isPoll: boolean;
   pollLanguage?: string;
@@ -608,15 +608,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     urlPreviewCacheOwner && urls.length
       ? urls.map((url) => peekUrlPreview(urlPreviewCacheOwner, url, event.getTs()))
       : NO_PREVIEWS;
-  const isAnswered = (iq: InteractiveQuestion, edit: MatrixEvent | undefined) =>
-    !!readRoomQuestionAnswer(
-      timelineSet?.room,
-      id ?? '',
-      iq,
-      timelineSet?.room?.myUserId ?? sender,
-      { event, edit },
-      timelineSet
-    );
+  const isAnswered = (question: LiveQuestion) =>
+    !!readRoomQuestionAnswer(timelineSet?.room, question, timelineSet?.room?.myUserId ?? sender, timelineSet);
 
   const isAgent = isTrustedAgentSender(sender, event.getRoomId?.());
   const known = rowEstimates.get(event);
@@ -632,7 +625,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     (!known.longTextSource || cachedSidecar(known.longTextSource) === known.hydratedContent) &&
     (known.previewUrls.length === 0 ||
       sameItems(known.previewRaws, cachedPreviews(known.previewUrls))) &&
-    (!known.question || isAnswered(known.question, known.resolvedEdit) === known.questionAnswered)
+    (!known.question || isAnswered(known.question) === known.questionAnswered)
   ) {
     if (!known.isPoll || !known.poll) return known;
     pollState = readPollState(timelineSet, event, known.poll);
@@ -658,9 +651,10 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
       }
     : base;
 
-  const q = isAgent ? readInteractiveQuestion(content, event.getOriginalContent?.()) : undefined;
-  const answered = !!q && isAnswered(q, resolvedEdit);
-  const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
+  const q = isAgent ? readLiveQuestion({ event, edit: resolvedEdit, content }) : undefined;
+  const answered = !!q && isAnswered(q);
+  const optionCount = q?.prompt.options.length;
+  const qCounts = optionCount ? { total: optionCount, shown: answered ? 1 : optionCount } : undefined;
   const isSummaryMarker = !!getThreadSummaryInfo(content)?.summaryText;
   const isCanvasReceipt =
     matchesEnum(type, EventType.RoomMessage) && !longTextSource && !!readCanvasResponse(base);

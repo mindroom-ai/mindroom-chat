@@ -12,7 +12,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
+import { readLiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../../messages/question/QuestionCard';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import { ShortcutRoot } from './ShortcutRoot';
@@ -183,8 +183,7 @@ it.each([
         <Pane
           timelineChildren={
             <QuestionCard
-              question={readInteractiveQuestion(question.getContent())!}
-              mEvent={question}
+              question={readLiveQuestion({ event: question, content: question.getContent() })!}
               roomId={ROOM}
               threadId={threadId}
               recommendationShortcut
@@ -279,8 +278,7 @@ it.each(['cached history', 'a detached page'])(
           timelineChildren={
             <>
               <QuestionCard
-                question={readInteractiveQuestion(question.getContent())!}
-                mEvent={question}
+                question={readLiveQuestion({ event: question, content: question.getContent() })!}
                 roomId={ROOM}
                 threadId="$root"
                 recommendationShortcut

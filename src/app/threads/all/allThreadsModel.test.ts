@@ -1,3 +1,4 @@
+import { liveQuestionFixture } from '../../../test/utils/liveQuestion';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { overlayCrossRoomTriggers } from '../../event-store/threads/threadWorkflowOverlay';
 import {
@@ -131,12 +132,10 @@ it('moves a read scheduled thread from Later to Needs you until its question is 
     nextScheduledTs: NOW + DAY,
   };
   const entry = makeSpaceThreadEntry(entryOptions);
-  const question = {
-    eventId: '$question',
-    senderId: '@mindroom_paper:example.org',
+  const question = liveQuestionFixture('$question', '@mindroom_paper:example.org', {
     text: 'Use this draft?',
-    options: [{ key: '👍', label: 'Yes' }],
-  };
+    options: [{ key: '👍', label: 'Yes', value: 'yes' }],
+  });
   const run = (waiting: boolean, thread = entry) =>
     filterAndSortMultiRoomThreads({
       entries: [thread],
@@ -231,12 +230,7 @@ it('treats triggers as Later, not scheduled, for indexed and zero-reply roots al
         automation: false,
         pendingQuestion:
           waiting && entry.key === indexed.key
-            ? {
-                eventId: '$question',
-                senderId: '@mindroom_helper:example.org',
-                text: 'Continue?',
-                options: [],
-              }
+            ? liveQuestionFixture('$question', '@mindroom_helper:example.org')
             : undefined,
       }),
     });

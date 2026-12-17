@@ -11,7 +11,7 @@ import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
-import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
+import { readLiveQuestion, type InteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getCachedLongTextContent } from '../../matrix/protocol/longText';
 import { sanitizeContentForSender } from '../../matrix/protocol/untrustedContent';
@@ -117,7 +117,7 @@ export const visibleHtmlText = (html: string): string =>
 const visibleBodyText = (
   display: Record<string, unknown>,
   content: Record<string, unknown>,
-  event: MatrixEvent,
+  question: InteractiveQuestion | undefined,
   agentReply: boolean,
   chronological: boolean,
   sanitizeOptions: TimelineFindEntry['sanitizeOptions']
@@ -127,9 +127,6 @@ const visibleBodyText = (
   const body = trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
   if (!html) return runError ? stripTrailingRunErrorText(body, runError).body : body;
   if (!agentReply && !chronological) return visibleHtmlText(html);
-  const question = agentReply
-    ? readInteractiveQuestion(content, event.getOriginalContent())
-    : undefined;
   const mentionBody = chronological && hasRoomMention(display) ? body : undefined;
   const schemes = chronological ? sanitizeOptions?.additionalAllowedUriSchemes : undefined;
   const project = () => {
@@ -167,10 +164,8 @@ export function extractSearchableFields(
 
   if (entry.historicalActivityBody !== undefined)
     return [{ field: 'body', text: entry.historicalActivityBody }];
-  const content = getLatestMessageContent(
-    event,
-    getEditedEvent(event.getId() ?? '', event, timelineSet)
-  );
+  const edit = getEditedEvent(event.getId() ?? '', event, timelineSet);
+  const content = getLatestMessageContent(event, edit);
   if (content.msgtype === 'm.bad.encrypted') return [];
   const fields: SearchableField[] = [];
   const add = (field: TimelineFindField, text: unknown) => {
@@ -198,11 +193,13 @@ export function extractSearchableFields(
       : fromAgent && isText
         ? withTextBodyHtmlFallback(content, fromAgent)
         : content;
+    const agentReply = fromAgent && (!!sidecar || isText);
+    const question = agentReply ? readLiveQuestion({ event, edit, content }) : undefined;
     const body = visibleBodyText(
       display,
       content,
-      event,
-      fromAgent && (!!sidecar || isText),
+      question?.prompt,
+      agentReply,
       !!chronologicalRoom && (!!sidecar || isText),
       sanitizeOptions
     );

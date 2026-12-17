@@ -1,14 +1,15 @@
-import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import {
   getBundledThreadPreviews,
   type ThreadBundleEvidence,
 } from '../../event-store/threads/threadBundledPreviews';
 import { resolveThreadRevision } from '../../event-store/threads/threadRevision';
 import {
-  readInteractiveQuestion,
+  readLiveQuestion,
   readRoomQuestionAnswer,
-  type InteractiveQuestion,
+  type LiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { toggleReaction } from './reactionToggle';
 
 export type AnswerQuestionResult = 'sent' | 'answered' | 'stale';
@@ -18,11 +19,13 @@ export const answerQuestion = async (
   mx: MatrixClient,
   room: Room,
   threadId: string | undefined,
-  question: InteractiveQuestion & { eventId: string; editId?: string; event?: MatrixEvent },
+  question: LiveQuestion,
   key: string,
-  bundle?: ThreadBundleEvidence
+  /** Activity resolves from current room evidence instead of falling back to its old row copy. */
+  projection?: { bundle?: ThreadBundleEvidence }
 ): Promise<AnswerQuestionResult> => {
-  const { eventId } = question;
+  const { eventId, senderId, revisionId, event } = question.revision;
+  const { bundle } = projection ?? {};
   const thread = threadId ? room.getThread?.(threadId) : undefined;
   const root = thread?.rootEvent ?? (threadId ? room.findEventById?.(threadId) : undefined);
   const bundled = root && getBundledThreadPreviews(room, root).reply;
@@ -32,7 +35,7 @@ export const answerQuestion = async (
     eventId,
     [
       room.findEventById?.(eventId),
-      question.event,
+      projection ? undefined : event,
       thread?.replyToEvent,
       bundled,
       bundle?.sdkReply,
@@ -42,21 +45,26 @@ export const answerQuestion = async (
     thread?.timelineSet ?? room.getUnfilteredTimelineSet()
   );
   if (!revision?.event || !revision.content) return 'stale';
-  const shown = { event: revision.event, edit: revision.shown };
-  const current = readInteractiveQuestion(revision.content, shown.event.getOriginalContent());
-  if (!current) return 'stale';
-  // A winner's numbered choice belongs to the current options, not the ones on the clicked row.
-  if (readRoomQuestionAnswer(room, eventId, current, mx.getUserId() ?? undefined, shown))
-    return 'answered';
+  const current = readLiveQuestion({ event: revision.event, edit: revision.shown, content: revision.content });
+  const viewerId = mx.getUserId() ?? undefined;
   if (
-    shown.edit?.getId() !== question.editId ||
-    !current.options.some((option) => option.key === key) ||
-    current.text !== question.text ||
-    current.options.length !== question.options.length ||
-    current.options.some(({ key: currentKey, label, selectionKey }, index) => {
-      const option = question.options[index];
+    !current ||
+    current.revision.senderId !== senderId ||
+    !isTrustedMindroomAgent(senderId, viewerId, room)
+  )
+    return 'stale';
+  // A winner's numbered choice belongs to the current options, not the ones on the clicked row.
+  if (readRoomQuestionAnswer(room, current, viewerId)) return 'answered';
+  const { prompt } = current;
+  if (
+    current.revision.revisionId !== revisionId ||
+    !prompt.options.some((option) => option.key === key) ||
+    prompt.text !== question.prompt.text ||
+    prompt.options.length !== question.prompt.options.length ||
+    prompt.options.some(({ key: currentKey, label, value, selectionKey }, index) => {
+      const option = question.prompt.options[index];
       return (
-        option?.key !== currentKey || option.label !== label || option.selectionKey !== selectionKey
+        option?.key !== currentKey || option.label !== label || option.value !== value || option.selectionKey !== selectionKey
       );
     })
   )

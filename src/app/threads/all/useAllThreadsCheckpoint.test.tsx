@@ -232,7 +232,7 @@ const setup = (
     });
     const waiting = entries.flatMap((entry) => {
       const { pendingQuestion } = signalsOf(entry);
-      return pendingQuestion ? [pendingQuestion.eventId] : [];
+      return pendingQuestion ? [pendingQuestion.revision.eventId] : [];
     });
     return (
       <output

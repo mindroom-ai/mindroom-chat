@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { liveQuestionFixture } from '../../../test/utils/liveQuestion';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { Direction, MatrixEvent, MatrixEventEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -403,12 +404,10 @@ it('drops Later styling while a scheduled thread has an unanswered question', ()
     lastActivityTs: NOW - 1000,
     scheduledTaskCount: 1,
   });
-  const question = {
-    eventId: '$question',
-    senderId: '@mindroom_helper:example.org',
+  const question = liveQuestionFixture('$question', '@mindroom_helper:example.org', {
     text: 'Use this draft?',
-    options: [{ key: '👍', label: 'Yes' }],
-  };
+    options: [{ key: '👍', label: 'Yes', value: 'yes' }],
+  });
   const row = (waiting: boolean) => {
     const { entryByKey } = filterAndSortMultiRoomThreads({
       entries: [entry],

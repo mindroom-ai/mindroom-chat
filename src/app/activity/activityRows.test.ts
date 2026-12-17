@@ -1,3 +1,4 @@
+import { liveQuestionFixture } from '../../test/utils/liveQuestion';
 import { createStore } from 'jotai';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -182,7 +183,7 @@ describe('buildActivityRows', () => {
   });
 
   it('leaves out a resolved thread, whatever waits in it or names the user', () => {
-    const question = { eventId: '$q', senderId: '@mindroom_mind:x', text: 'q', options: [] };
+    const question = liveQuestionFixture('$q', '@mindroom_mind:x');
     const resolved = { isResolved: true, resolvedTs: NOW - 60_000 };
     // Its news came before the resolve, though its last activity (a title notice) came after.
     const before = { newsTs: NOW - 120_000, otherNewsTs: NOW - 120_000 };
@@ -262,7 +263,7 @@ describe('buildActivityRows', () => {
 
   it('keeps an older thread while it waits for the user', () => {
     const old = { lastActivityTs: NOW - ACTIVITY_READ_WINDOW_MS - DAY };
-    const question = { eventId: '$q', senderId: '@mindroom_mind:x', text: 'q', options: [] };
+    const question = liveQuestionFixture('$q', '@mindroom_mind:x');
     const { rows } = build([[entry('asks', old), { pendingQuestion: question }]]);
     expect(kinds(rows)).toEqual(['asks:question']);
   });
@@ -482,7 +483,7 @@ describe('filterActivityRows', () => {
           outcome: { kind: 'finished', senderId: '@mindroom_code:x', ts: NOW, durationMs: 90_000 },
         },
       ],
-      [entry('q'), { pendingQuestion: { eventId: '$q', senderId: 'a', text: 'q', options: [] } }],
+      [entry('q'), { pendingQuestion: liveQuestionFixture('$q', 'a') }],
     ],
     { invites: [{ roomId: '!inv:x', ts: NOW }] }
   );

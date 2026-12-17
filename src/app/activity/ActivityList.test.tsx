@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { liveQuestionFixture } from '../../test/utils/liveQuestion';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, type ComponentProps } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -160,16 +161,14 @@ const approvalRecord = {
   },
 } as unknown as ThreadApprovalRecord;
 
-const question = {
-  eventId: '$q',
-  senderId: '@mindroom_mind:x',
+const question = liveQuestionFixture('$q', '@mindroom_mind:x', {
   text: 'Which deck should I polish?',
   recommendedKey: '📄',
   options: [
-    { key: '✅', label: 'v3 final' },
-    { key: '📄', label: 'v4 draft' },
+    { key: '✅', label: 'v3 final', value: 'v3' },
+    { key: '📄', label: 'v4 draft', value: 'v4' },
   ],
-};
+});
 
 const ROWS: ActivityRow[] = [
   // The router posts approval cards; the row names the agent that asks.
@@ -575,7 +574,7 @@ describe('ActivityList', () => {
       '$q-root',
       question,
       '✅',
-      undefined
+      { bundle: undefined }
     );
     expect(within(rowByTitle('Thread q')).getByText('Answered: v3 final')).toBeTruthy();
   });

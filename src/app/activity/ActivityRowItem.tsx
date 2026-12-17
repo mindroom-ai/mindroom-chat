@@ -84,7 +84,7 @@ type ActionState =
 const actionTarget = (row: ActivityRow): string => {
   if (row.type === 'invite') return row.roomId;
   const question = row.signals.pendingQuestion;
-  return row.signals.pendingApproval?.eventId ?? question?.editId ?? question?.eventId ?? '';
+  return row.signals.pendingApproval?.eventId ?? question?.revision.revisionId ?? '';
 };
 
 /** The answer buttons of a row that waits for one, with their sending state and error. */
@@ -185,23 +185,23 @@ function RowActions({
   } else if (row.kind === 'question' && row.signals.pendingQuestion && room) {
     const question = row.signals.pendingQuestion;
     const { threadRootId, threadBundle } = row.entry;
-    buttons = question.options.map((option) => (
+    buttons = question.prompt.options.map((option) => (
       <Button
         key={option.key}
         size="300"
         variant="Primary"
-        fill={option.key === question.recommendedKey ? 'Solid' : 'Soft'}
+        fill={option.key === question.prompt.recommendedKey ? 'Solid' : 'Soft'}
         radii="300"
         className={css.ActionButton}
         disabled={busy}
         onClick={run(
-          () => answerQuestion(mx, room, threadRootId, question, option.key, threadBundle),
+          () => answerQuestion(mx, room, threadRootId, question, option.key, { bundle: threadBundle }),
           t('activity.actions.answered', { label: option.label })
         )}
       >
         <Text size="B300" {...ownDirectionBlock}>
           {option.label}
-          {option.key === question.recommendedKey && (
+          {option.key === question.prompt.recommendedKey && (
             <> · {t('mindroomUi.messages.questionCard.recommended')}</>
           )}
         </Text>
@@ -292,7 +292,7 @@ export const ActivityRowItem = memo(function ActivityRowItem({
     const { approval } = row.signals.pendingApproval;
     preview = contactApprovalHeading([approval], t) ?? revealDirectionControls(approval.toolName);
   } else if (row.kind === 'question' && row.signals.pendingQuestion) {
-    preview = revealDirectionControls(row.signals.pendingQuestion.text);
+    preview = revealDirectionControls(row.signals.pendingQuestion.prompt.text);
   } else if (row.signals.lastOtherReply) {
     preview = replyPreview ?? threadPreviewText(t, row.signals.lastOtherReply.preview);
   } else if (!row.signals.lastReply) {

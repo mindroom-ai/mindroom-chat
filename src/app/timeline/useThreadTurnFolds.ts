@@ -3,7 +3,7 @@ import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
-import { getEditedEvent, getEventReactions, reactionOrEditEvent } from '../matrix/room';
+import { getEditedEvent, getEventReactions, getLatestMessageContent, reactionOrEditEvent } from '../matrix/room';
 import {
   isTrustedMindroomAgent,
   roomTrustContextFor,
@@ -21,7 +21,7 @@ import { pickRenderer } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import {
-  readInteractiveQuestion,
+  readLiveQuestion,
   readRoomQuestionAnswer,
 } from '../matrix/protocol/interactiveQuestion';
 import {
@@ -71,12 +71,9 @@ export const turnRowWaits = (
   if (isEventStreaming(event, getEventReactions(timelineSet, eventId), timelineSet)) return true;
   // A question waits until its card would show an answer, whatever
   // the person wrote since.
-  const question = readInteractiveQuestion(getContent(event), event.getOriginalContent());
-  const edit = question && getEditedEvent(eventId, event, timelineSet);
-  return (
-    !!question &&
-    !readRoomQuestionAnswer(timelineSet.room ?? room, eventId, question, viewerId, { event, edit })
-  );
+  const edit = getEditedEvent(eventId, event, timelineSet);
+  const question = readLiveQuestion({ event, edit, content: getLatestMessageContent(event, edit) });
+  return !!question && !readRoomQuestionAnswer(timelineSet.room ?? room, question, viewerId);
 };
 
 /**

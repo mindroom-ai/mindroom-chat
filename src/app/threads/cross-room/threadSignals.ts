@@ -34,10 +34,10 @@ import { isCallRowEvent } from '../../matrix/protocol/callRow';
 import { hasLongTextMetadata } from '../../matrix/protocol/longText';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import {
-  readInteractiveQuestion,
+  readLiveQuestion,
   readInteractiveSourceEventId,
   readRoomQuestionAnswer,
-  type InteractiveQuestion,
+  type LiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
 import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceholder';
 import { readTriggerHealth } from '../../matrix/protocol/triggerHealth';
@@ -72,11 +72,6 @@ export type ThreadReply = {
   /** The reply as the timeline gives it to a plugin's message renderer, while one has a preview. */
   event?: PluginEvent;
 };
-export type ThreadQuestion = InteractiveQuestion & {
-  eventId: string;
-  editId?: string;
-  senderId: string;
-};
 export type ThreadOutcome = {
   kind: 'finished' | 'stopped';
   senderId: string;
@@ -89,7 +84,7 @@ export type ThreadSignals = {
   pendingApproval?: ThreadApprovalRecord;
   /** For stale cleanup even when someone else must decide. */
   hasPendingApproval?: boolean;
-  pendingQuestion?: ThreadQuestion;
+  pendingQuestion?: LiveQuestion;
   /** For stale cleanup even if Activity no longer shows the question or it asks someone else. */
   hasUnansweredQuestion?: boolean;
   mentionedMe: boolean;
@@ -328,21 +323,6 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   return { thread, all, rootRevision, rootSender, replies, detached };
 };
 
-const readQuestion = ({ event, content, edit }: Shown): ThreadQuestion | undefined => {
-  const question = readInteractiveQuestion(content, event.getOriginalContent());
-  return (
-    question && {
-      eventId: event.getId() ?? '',
-      editId: edit?.getId(),
-      senderId: event.getSender() ?? '',
-      ...question,
-    }
-  );
-};
-
-const questionSourceId = ({ event, content }: Shown): string | undefined =>
-  readInteractiveSourceEventId(content, event.getOriginalContent());
-
 const readOutcome = ({ event, content, editTs, finish }: Shown): ThreadOutcome | undefined => {
   const run = getAiRunInfo(content);
   const runStatus = run?.status?.toLowerCase();
@@ -486,7 +466,7 @@ export const readThreadSignals = (
       : newestOther && isAgent(newestOther.event.getSender())
         ? newestOther
         : undefined;
-  const question = newestAgentReply && readQuestion(newestAgentReply);
+  const question = newestAgentReply && readLiveQuestion(newestAgentReply);
   // A streamed reply asks once its last edit adds the question.
   const askedAt = newestAgentReply
     ? (newestAgentReply.editTs ?? newestAgentReply.event.getTs())
@@ -499,14 +479,17 @@ export const readThreadSignals = (
       ({ event }) => event !== newestAgentReply.event && event.getTs() > askedAt
     ) &&
     // One answer per question: anyone's answer closes it, as the question card shows.
-    !readRoomQuestionAnswer(room, question.eventId, question, userId, newestAgentReply)
+    !readRoomQuestionAnswer(room, question, userId)
       ? question
       : undefined;
   let pendingQuestion = resolvedTs === undefined ? unansweredQuestion : undefined;
   if (pendingQuestion && newestAgentReply) {
     // The message it answers, or the router's relay of it, names whom the agent asks.
     // The first turn of a thread answers its root, which the thread's events need not hold.
-    const sourceId = questionSourceId(newestAgentReply);
+    const sourceId = readInteractiveSourceEventId(
+      newestAgentReply.content,
+      pendingQuestion.revision.event.getOriginalContent()
+    );
     const source =
       sourceId === rootId
         ? root

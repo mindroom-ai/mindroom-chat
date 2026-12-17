@@ -1,5 +1,5 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
-import type { ShownQuestion } from '../../matrix/protocol/interactiveQuestion';
+import type { QuestionSnapshot } from '../../matrix/protocol/interactiveQuestion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
@@ -100,7 +100,8 @@ type RenderMessageContentProps = BodyOptions & {
   edited?: boolean;
   contentRevisionTs?: number;
   contentRevision?: MatrixEvent;
-  questionSnapshot?: ShownQuestion | null;
+  /** Search supplies its decoded snapshot (or null); the live renderer must not reinterpret it. */
+  questionSnapshot?: QuestionSnapshot | null;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */

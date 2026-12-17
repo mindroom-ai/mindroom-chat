@@ -242,7 +242,7 @@ describe('readThreadSignals', () => {
     const local = { waiting: [pending], repliesRead: true };
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
     expect(readThreadSignals(room, ROOT, ME, NOW, undefined, local)).toMatchObject({
-      pendingQuestion: { eventId: '$pending' },
+      pendingQuestion: { revision: { eventId: '$pending' } },
       newCount: 0,
     });
     expect(
@@ -530,7 +530,7 @@ describe('readThreadSignals', () => {
 
     // A thread-list refresh changes the conversational reply while the SDK still shows the title.
     setBundledReply(question('$question', 3000));
-    expect(read().pendingQuestion).toMatchObject({ eventId: '$question' });
+    expect(read().pendingQuestion).toMatchObject({ revision: { eventId: '$question' } });
   });
 
   it('refreshes cached fallback signals when only the matching latest event gains an edit', async () => {
@@ -570,7 +570,7 @@ describe('readThreadSignals', () => {
   it('stops waiting on a question nobody answered once it is a week old', async () => {
     const { room } = await setup(ME, [question('$q', 2000)]);
     expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
-      pendingQuestion: { eventId: '$q' },
+      pendingQuestion: { revision: { eventId: '$q' } },
       waitsUntil: 2000 + QUESTION_WAITS_MS,
     });
     expect(
@@ -614,7 +614,7 @@ describe('readThreadSignals', () => {
       content: { 'com.mindroom.original_sender': ME },
     });
     const { room: mine } = await setup(ME, [relay, asks('$q', '$relay')]);
-    expect(readThreadSignals(mine, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(mine, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
   });
 
   it("drops a question someone else answered, and keeps one with only the agent's own options", async () => {
@@ -629,7 +629,7 @@ describe('readThreadSignals', () => {
       });
     const { room } = await setup(ME, [question('$q', 2000)]);
     room.getUnfilteredTimelineSet().relations.aggregateChildEvent(react(AGENT, '✅'));
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
     room.getUnfilteredTimelineSet().relations.aggregateChildEvent(react(BOB, '✅'));
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
   });
@@ -637,7 +637,7 @@ describe('readThreadSignals', () => {
   it('closes a question on a live reference to an unopened thread reply without adding unread', async () => {
     const { mx, room } = await setup(ME, [question('$q', 2000)]);
     const before = readThreadSignals(room, ROOT, ME, NOW);
-    expect(before.pendingQuestion?.eventId).toBe('$q');
+    expect(before.pendingQuestion?.revision.eventId).toBe('$q');
     const receipt = new MatrixEvent({ ...committedAnswer });
     onTestFinished(aggregateSyncedQuestionAnswers(mx));
     await room.addLiveEvents([receipt], { addToState: false });
@@ -783,7 +783,7 @@ describe('readThreadSignals', () => {
       const signals = readThreadSignals(room, ROOT, ME, NOW);
       expect(signals.lastReply?.eventId).toBe('$q');
       if (encrypted) {
-        expect(signals.pendingQuestion?.eventId).toBe('$q');
+        expect(signals.pendingQuestion?.revision.eventId).toBe('$q');
         expect(sealedReceipt).toBeDefined();
         await sealedReceipt?.attemptDecryption({
           decryptEvent: async () => ({
@@ -826,7 +826,7 @@ describe('readThreadSignals', () => {
     await room.addLiveEvents([receipt], { addToState: false });
     mx.emit(ClientEvent.Event, receipt);
     await vi.waitFor(() => expect(receipt.isDecryptionFailure()).toBe(true));
-    expect(read().pendingQuestion?.eventId).toBe('$q');
+    expect(read().pendingQuestion?.revision.eventId).toBe('$q');
 
     await receipt.attemptDecryption(crypto);
     expect(read().pendingQuestion).toBeUndefined();
@@ -891,7 +891,7 @@ describe('readThreadSignals', () => {
         },
       }),
     ]);
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
   });
 
   it('counts a failed trigger health notice without clearing the question or run outcome', async () => {
@@ -918,7 +918,7 @@ describe('readThreadSignals', () => {
     readUpTo(room, '$finished', finishedAt);
 
     expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
-      pendingQuestion: { eventId: '$q' },
+      pendingQuestion: { revision: { eventId: '$q' } },
       outcome: { kind: 'finished', ts: finishedAt },
       newCount: 1,
       newSenderIds: [AGENT],
@@ -1577,7 +1577,7 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       ],
       { opened: true }
     );
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
     const resolved = readThreadSignals(room, ROOT, ME, NOW, 2500);
     expect(resolved.newsTs).toBe(3000);
     expect(resolved.pendingQuestion).toBeUndefined();
@@ -1629,7 +1629,7 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       ],
       { opened: true }
     );
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
 
     thread.addEvent(event({ id: '$bob', ts: 3500, sender: BOB }), false);
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
@@ -1823,7 +1823,7 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       ],
       { opened: true }
     );
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
 
     room.getUnfilteredTimelineSet().relations.aggregateChildEvent(
       new MatrixEvent({

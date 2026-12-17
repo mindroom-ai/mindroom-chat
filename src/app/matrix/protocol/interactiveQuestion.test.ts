@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   questionOptionReactionKeys,
   readRoomQuestionAnswer,
+  readLiveQuestion,
   readInteractiveQuestion,
   readInteractiveSourceEventId,
   readQuestionAnswer,
@@ -38,8 +39,8 @@ describe('readInteractiveQuestion', () => {
     expect(readInteractiveQuestion(content)).toEqual({
       text: 'Which color?',
       options: [
-        { key: '🔴', label: 'Red', selectionKey: '1' },
-        { key: '🟢', label: 'Green', selectionKey: '2' },
+        { key: '🔴', label: 'Red', value: 'red', selectionKey: '1' },
+        { key: '🟢', label: 'Green', value: 'green', selectionKey: '2' },
       ],
     });
   });
@@ -60,8 +61,8 @@ describe('readInteractiveQuestion', () => {
     expect(duplicate(order)).toEqual({
       text: 'Which color?',
       options: [
-        { key: '🔴', label: 'Same', selectionKey: '1' },
-        { key: '🟢', label: 'Same', selectionKey: '2' },
+        { key: '🔴', label: 'Same', value: 'same', selectionKey: '1' },
+        { key: '🟢', label: 'Same', value: 'same', selectionKey: '2' },
       ],
       recommendedKey: '🟢',
     });
@@ -185,7 +186,7 @@ describe('committed question answers', () => {
     const edit = getEditedEvent('$q', event, timeline);
     expect(edit?.getId()).toBe('$edit');
     const read = () =>
-      readRoomQuestionAnswer(room, '$q', readInteractiveQuestion(content)!, ME, { event, edit });
+      readRoomQuestionAnswer(room, readLiveQuestion({ event, edit, content })!, ME);
     const winner = recorded('$valid', '$edit');
     await room.addLiveEvents(
       [

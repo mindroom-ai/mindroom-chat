@@ -738,7 +738,7 @@ export const createCheckpointRoomReader = (
       (local || thread) &&
       getThreadSignalsReader(room.client).read(room, entry, userId, now, local);
     const waitingIds = new Set<string>();
-    if (signals?.pendingQuestion) waitingIds.add(signals.pendingQuestion.eventId);
+    if (signals?.pendingQuestion) waitingIds.add(signals.pendingQuestion.revision.eventId);
     if (signals?.pendingApproval) waitingIds.add(signals.pendingApproval.eventId);
     if (evidence.keepPeople) {
       for (const id of fact?.waitingIds ?? []) {

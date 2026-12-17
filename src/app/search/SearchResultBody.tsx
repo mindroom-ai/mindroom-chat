@@ -26,6 +26,7 @@ import type { ResultItem } from './useMessageSearch';
 import * as css from './SearchResultBody.css';
 import { matchesEnum } from '../lib/matchesEnum';
 import { readCallTranscript } from '../matrix/protocol/callTranscript';
+import { readQuestionSnapshot } from '../matrix/protocol/interactiveQuestion';
 import { revealDirectionControls } from '../ui/directional';
 import { ThreadSummaryCard } from '../messages/thread-summary/ThreadSummaryCard';
 import { useThreadSummaryStateMap } from '../event-store/threads/threadSummaryState';
@@ -176,10 +177,14 @@ export function SearchResultBody({
   const edited = isSearchResultEdited(event);
   const original =
     target.mainEventId === event.event_id ? matrixEvent : room.findEventById?.(target.mainEventId);
-  const questionSnapshot =
+  const questionSnapshot = readQuestionSnapshot(
+    content,
+    matrixEvent,
+    revision,
     original?.getRoomId() === room.roomId && original.getSender() === matrixEvent.getSender()
-      ? { event: original, edit: revision === original ? undefined : revision }
-      : null;
+      ? original
+      : undefined
+  );
   let body: React.ReactNode;
   // A call's transcript shows as its card, open at the match, whatever the length of its body.
   if (shouldUseLightweightSearchResultBody(content) && !readCallTranscript(content)) {
@@ -205,7 +210,7 @@ export function SearchResultBody({
     body = (
       <RenderMessageContent
         mEvent={matrixEvent}
-        questionSnapshot={questionSnapshot}
+        questionSnapshot={questionSnapshot ?? null}
         eventId={target.mainEventId}
         roomId={room.roomId}
         eventType={event.type}

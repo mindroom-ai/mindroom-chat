@@ -198,7 +198,7 @@ describe('QuestionCard', () => {
         expect.anything(),
         expect.objectContaining({ roomId: ROOM_ID }),
         '$root',
-        expect.objectContaining({ eventId: '$q' }),
+        expect.objectContaining({ revision: expect.objectContaining({ eventId: '$q' }) }),
         key
       );
       render(content, [reaction(VIEWER, key)]);
@@ -242,7 +242,7 @@ describe('QuestionCard', () => {
       expect.anything(),
       expect.objectContaining({ roomId: ROOM_ID }),
       '$root',
-      expect.objectContaining({ eventId: '$q' }),
+      expect.objectContaining({ revision: expect.objectContaining({ eventId: '$q' }) }),
       '🟢'
     );
     expect(buttons().every((button) => button.disabled)).toBe(true);
