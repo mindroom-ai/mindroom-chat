@@ -844,7 +844,7 @@ it('remembers a reading place at a history edge or a protected live edge', () =>
   expect(memory.place).toEqual({ eventId: '$reply', offset: -100 });
   canKeepLatest = true;
   memory.capture?.();
-  expect(memory.place).toBeUndefined();
+  expect(memory.place).toEqual({ latest: true, readProtection: undefined });
   for (const protection of ['unreached', 'pending-at-edge', 'gap'] as const) {
     render(<ReadingPlace protection={protection} />);
     memory.capture?.();
@@ -856,7 +856,7 @@ it('remembers a reading place at a history edge or a protected live edge', () =>
   expect(memory.place).toEqual({ eventId: '$reply', offset: -100, readProtection: 'end' });
   canKeepLatest = true;
   memory.capture?.();
-  expect(memory.place).toBeUndefined();
+  expect(memory.place).toEqual({ latest: true, readProtection: 'end' });
 });
 
 describe('jump target in an open thread', () => {

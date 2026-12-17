@@ -18,10 +18,36 @@ import {
   useThreadReturnPlace,
   useTimelineRowJumps,
   type RoomRowsPlace,
+  type ThreadReadingMemory,
 } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 
 describe('initial thread reading place', () => {
+  it.each([undefined, '$permalink'])(
+    'consumes Latest once, below explicit focus (%s)',
+    (eventId) => {
+      const latest = { latest: true, readProtection: 'end' } as const;
+      const memory: ThreadReadingMemory = { place: latest };
+      let place: ThreadReadingMemory['place'];
+      function Reader({ eventId }: { eventId?: string }) {
+        [place] = useInitialThreadReadingPlace('thread', eventId, memory);
+        return null;
+      }
+      let reader: ReactTestRenderer;
+      act(() => {
+        reader = create(createElement(Reader, { eventId }));
+      });
+      expect(place).toBe(eventId ? undefined : latest);
+      expect(memory.place).toBeUndefined();
+      act(() => reader.unmount());
+      act(() => {
+        reader = create(createElement(Reader, {}));
+      });
+      expect(place).toBeUndefined();
+      act(() => reader.unmount());
+    }
+  );
+
   it.each(['permalink', 'latest'])('does not revive a saved position after %s', (action) => {
     const memory = { place: { eventId: '$scrolled-reply', offset: -30 } };
     let place: ReturnType<typeof useInitialThreadReadingPlace>[0];

@@ -68,7 +68,11 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   ) => {
     if (threadVisit === visit) return readProtection;
     const next = threadDestination(visit, nextVisit);
-    return next === 'restore' ? restored : next === 'pending' ? 'pending' : undefined;
+    return next === 'restore' || (next === 'latest' && nextVisit === 'latest')
+      ? restored
+      : next === 'pending'
+        ? 'pending'
+        : undefined;
   };
   const mayFollowThreadEdge = () => allowsThreadEdgeRead(readProtection);
   const revokePlacement = () => {

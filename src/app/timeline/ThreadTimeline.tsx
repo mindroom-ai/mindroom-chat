@@ -172,11 +172,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canCompose: canComposeDraft = true,
   } = props;
   const viewKey = `${room.roomId}|${threadId}`;
-  const [restore, clearReadingPlace] = useInitialThreadReadingPlace(
+  const [handoff, clearReadingPlace] = useInitialThreadReadingPlace(
     viewKey,
     eventId,
     threadReadingMemory
   );
+  const restore = handoff && !('latest' in handoff) ? handoff : undefined;
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;
   const restoring = !!restore && !threadUserScrolled;
@@ -197,8 +198,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const initialDestination = eventId
     ? 'target'
-    : restore
-      ? 'restore'
+    : handoff
+      ? restore
+        ? 'restore'
+        : 'latest'
       : isLocalEchoEventId(threadId)
         ? 'none'
         : forkAt
@@ -340,7 +343,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const unreadIndex = unreadOpening && threadEventIndexMap.get(unreadOpening.eventId);
   const getReadProtection = () => bottomFollow.threadReadProtection(visit);
-  const restoredProtection = restore?.readProtection;
+  const restoredProtection = handoff?.readProtection;
   const readProtection = bottomFollow.threadReadProtection(
     visit,
     initialDestination,

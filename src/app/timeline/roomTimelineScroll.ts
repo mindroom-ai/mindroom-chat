@@ -146,7 +146,10 @@ export type ThreadReadingPlace = {
   offset: number;
   readProtection?: ThreadReadProtection;
 };
-export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => void };
+export type ThreadReadingMemory = {
+  place?: ThreadReadingPlace | { latest: true; readProtection: ThreadReadProtection | undefined };
+  capture?: () => void;
+};
 
 /** A handoff target is read once per conversation view. A permalink or Latest supersedes it. */
 export const useInitialThreadReadingPlace = (
@@ -157,6 +160,10 @@ export const useInitialThreadReadingPlace = (
   const [place, setPlace] = useViewScopedState(viewKey, () =>
     eventId ? undefined : memory?.place
   );
+  useLayoutEffect(() => {
+    // Only an explicit pane move carries Latest, and the incoming view consumes it once.
+    if (memory?.place && 'latest' in memory.place) memory.place = undefined;
+  }, [memory, viewKey]);
   if (eventId && place) setPlace(undefined);
   return [eventId ? undefined : place, useCallback(() => setPlace(undefined), [setPlace])] as const;
 };
@@ -172,7 +179,7 @@ export const useThreadReadingPlace = (
   const latest = useLatestRef({ canKeepLatest, readProtection });
   useLayoutEffect(() => {
     if (!memory || !scrollElement || suspended) return undefined;
-    const capture = () => {
+    const capture = (moving = false) => {
       const view = scrollElement.getBoundingClientRect();
       if (!view.height) return;
       const protection = latest.current.readProtection();
@@ -181,7 +188,7 @@ export const useThreadReadingPlace = (
         isAtLatestEdge(scrollElement) &&
         latest.current.canKeepLatest()
       ) {
-        memory.place = undefined;
+        memory.place = moving ? { latest: true, readProtection: protection } : undefined;
         return;
       }
       const top = view.top + readScrollPadding(scrollElement).top;
@@ -201,15 +208,16 @@ export const useThreadReadingPlace = (
     };
     let capturedForMove = false;
     const forMove = () => {
-      capture();
+      capture(true);
       capturedForMove = true;
     };
     memory.capture = forMove;
-    scrollElement.addEventListener('scroll', capture, { passive: true });
+    const onScroll = () => capture();
+    scrollElement.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       if (!capturedForMove) capture();
       if (memory.capture === forMove) memory.capture = undefined;
-      scrollElement.removeEventListener('scroll', capture);
+      scrollElement.removeEventListener('scroll', onScroll);
     };
   }, [latest, memory, scrollElement, suspended]);
 };
