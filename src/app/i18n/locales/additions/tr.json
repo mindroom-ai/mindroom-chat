@@ -313,6 +313,8 @@
       "previewByteLimit": "Bu dosya önizleme sınırlarını aşıyor. Görüntülemek için indirin.",
       "invalidDelimitedText": "Ayraçlı metin bozuk. Ham metin gösteriliyor.",
       "filterTable": "Satırları filtrele…",
+      "peekTotalRows": "Satır: {{rows}}",
+      "peekShownRows": "{{rows}} satırdan {{shown}} tanesi gösteriliyor",
       "tableCounts": "Satır: {{rows}} · Sütun: {{columns}} · Eşleşme: {{matches}}",
       "tableTruncated": "Tablonun ilk bölümü gösteriliyor. Tüm satır ve sütunlar için dosyayı indirin.",
       "invalidJson": "Geçersiz JSON. Ham metin gösteriliyor.",

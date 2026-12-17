@@ -72,6 +72,7 @@ type TreeCtx = {
   filter: TreeFilterResult | null;
   language: string;
   eventDefaults?: boolean;
+  compact?: boolean;
   toggleContainer: (path: string) => void;
   toggleString: (path: string) => void;
   copy: (id: string, text: string, el: Element) => void;
@@ -107,14 +108,16 @@ function JsonTreeNode({
       <span className="token punctuation">: </span>
     </>
   );
-  const rowCopy = {
-    copied: ctx.copiedId === `row:${path}`,
-    label:
-      shownKey !== undefined
-        ? t('sharedUi.eventSourceViewer.copyField', { field: shownKey })
-        : t('sharedUi.eventSourceViewer.copyValue'),
-    onClick: (el: Element) => ctx.copy(`row:${path}`, formatCopyValue(value), el),
-  };
+  const rowCopy = ctx.compact
+    ? undefined
+    : {
+        copied: ctx.copiedId === `row:${path}`,
+        label:
+          shownKey !== undefined
+            ? t('sharedUi.eventSourceViewer.copyField', { field: shownKey })
+            : t('sharedUi.eventSourceViewer.copyValue'),
+        onClick: (el: Element) => ctx.copy(`row:${path}`, formatCopyValue(value), el),
+      };
   const foldBtn = (collapsed: boolean, disabled: boolean, name: string, onClick: () => void) => (
     <button
       ref={foldBtnRef}
@@ -162,19 +165,25 @@ function JsonTreeNode({
       return (
         <div>
           <TreeRow
-            gutter={foldBtn(true, false, label, () => ctx.toggleContainer(path))}
+            gutter={
+              ctx.compact ? undefined : foldBtn(true, false, label, () => ctx.toggleContainer(path))
+            }
             copy={rowCopy}
           >
             {keyPrefix}
             <span className="token punctuation">{open}</span>
-            <button
-              type="button"
-              className={css.FoldPill}
-              aria-expanded={false}
-              onClick={() => unfoldKeepingFocus(ctx.toggleContainer)}
-            >
+            {ctx.compact ? (
               <IsolatedText text={summary} />
-            </button>
+            ) : (
+              <button
+                type="button"
+                className={css.FoldPill}
+                aria-expanded={false}
+                onClick={() => unfoldKeepingFocus(ctx.toggleContainer)}
+              >
+                <IsolatedText text={summary} />
+              </button>
+            )}
             <span className="token punctuation">{close}</span>
             {comma}
           </TreeRow>
@@ -183,17 +192,23 @@ function JsonTreeNode({
     }
     const { filter } = ctx;
     const visible = filter ? entries.filter((e) => filter.visiblePaths.has(e.path)) : entries;
+    // The modal owns the full interactive tree. A peek doesn't mount thousands of clipped nodes.
+    const shown = ctx.compact ? visible.slice(0, 12) : visible;
     return (
       <div>
         <TreeRow
-          gutter={foldBtn(false, forceOpen, label, () => ctx.toggleContainer(path))}
+          gutter={
+            ctx.compact
+              ? undefined
+              : foldBtn(false, forceOpen, label, () => ctx.toggleContainer(path))
+          }
           copy={rowCopy}
         >
           {keyPrefix}
           <span className="token punctuation">{open}</span>
         </TreeRow>
         <div className={depth < MAX_INDENT_DEPTH ? css.TreeChildren : undefined}>
-          {visible.map((e, i) => (
+          {shown.map((e, i) => (
             <JsonTreeNode
               key={e.segment}
               ctx={ctx}
@@ -204,6 +219,7 @@ function JsonTreeNode({
               hasTrailingComma={i < visible.length - 1}
             />
           ))}
+          {shown.length < visible.length && <TreeRow>…</TreeRow>}
         </div>
         <TreeRow>
           <span className="token punctuation">{close}</span>
@@ -228,6 +244,15 @@ function JsonTreeNode({
           ? 'token tag'
           : 'token string';
   const quoted = tokenClass === 'token string';
+  if (ctx.compact && folded && typeof value === 'string') {
+    return (
+      <TreeRow>
+        {keyPrefix}
+        <span className="token string">{makeStringSnippet(value)}</span>
+        {comma}
+      </TreeRow>
+    );
+  }
   const leafText =
     renderHighlights(ctx.filter?.valueHighlights.get(path)) ??
     (quoted ? formatJsonStringInner(String(value)) : String(value));

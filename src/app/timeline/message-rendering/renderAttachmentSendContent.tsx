@@ -57,8 +57,18 @@ export const renderAttachmentSendContent = ({
   const captionId = group.caption?.getId() ?? '';
   const pastes = pasteAttachments?.byCaption.get(captionId);
   pastes?.forEach(({ event }) => renderedEvents?.push(event));
-  const members = group.members.map((event) => {
+  const slots = group.members.map((event) => {
     const id = event.getId()!;
+    return {
+      event,
+      id,
+      shownInCaption: !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id),
+    };
+  });
+  const collapseFiles =
+    slots.filter(({ event, shownInCaption }) => event !== group.caption && !shownInCaption).length >
+    1;
+  const members = slots.map(({ event, id, shownInCaption }) => {
     const root = event.threadRootId;
     const memberSet = memberTimelineSet(room, event, timelineSet);
     const edit = getEditedEvent(id, event, memberSet);
@@ -75,6 +85,7 @@ export const renderAttachmentSendContent = ({
     const body = (hydrateLongText: boolean, albumMore?: number, withinFileGroup?: boolean) => (
       <Content
         {...template}
+        autoPreview={event !== group.caption && collapseFiles ? false : template.autoPreview}
         eventId={id}
         mEvent={event}
         eventType={event.getType()}
@@ -94,7 +105,6 @@ export const renderAttachmentSendContent = ({
         wrapTextBody={undefined}
       />
     );
-    const shownInCaption = !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
     // The row handles a non-caption anchor. The thread footer only handles a failed original root.
     const ownsRetry =
       event === group.caption

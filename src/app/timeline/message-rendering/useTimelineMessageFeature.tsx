@@ -876,7 +876,7 @@ export const useTimelineMessageFeature = ({
         failedSend,
         getContent: (() => content) as <T>() => T,
         mediaAutoLoad: !!mediaAutoLoad,
-        autoPreview: Boolean(mediaAutoLoad),
+        autoPreview: Boolean(mediaAutoLoad) && !row.multiAttachmentGroup,
         wrapFileCaption: foldCaptionOnly ? wrapInFold : undefined,
         wrapTextBody: foldTextBody ? wrapInFold : undefined,
         urlPreview: !!eventShowUrlPreview,

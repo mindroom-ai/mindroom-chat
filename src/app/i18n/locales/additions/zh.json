@@ -308,6 +308,8 @@
       "previewByteLimit": "此文件超出预览限制，请下载查看。",
       "invalidDelimitedText": "分隔文本的格式有误，正在显示原始文本。",
       "filterTable": "筛选行…",
+      "peekTotalRows": "行数：{{rows}}",
+      "peekShownRows": "显示 {{rows}} 行中的 {{shown}} 行",
       "tableCounts": "行数：{{rows}} · 列数：{{columns}} · 匹配：{{matches}}",
       "tableTruncated": "仅显示表格的前一部分。请下载文件以查看所有行和列。",
       "invalidJson": "JSON 格式无效，正在显示原始文本。",

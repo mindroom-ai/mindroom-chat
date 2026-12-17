@@ -2,14 +2,13 @@ import { useId, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { Icon, Icons, Spinner } from 'folds';
+import { Icon, IconButton, Icons, Spinner } from 'folds';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { revealDirectionControls } from '../../ui/directional';
-import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { HtmlViewer } from '../viewers/HtmlViewer';
 import { MarkdownViewer } from '../viewers/MarkdownViewer';
-import { StructuredTextViewer } from '../viewers/lazyAttachmentViewers';
+import { LazyInlineAttachmentPeek, StructuredTextViewer } from '../viewers/lazyAttachmentViewers';
 import { FileContent } from './FileContent';
 import {
   getFileLanguageName,
@@ -76,7 +75,8 @@ function TextFilePreview({
     autoPreview: autoPreview && !html,
     structured: structuredKind !== undefined,
   });
-  const { drawerOpen, request, failed, text } = media;
+  const { request, failed, text } = media;
+  const drawerOpen = !html && media.drawerOpen;
   const previewLabel = t(
     drawerOpen ? 'sharedUi.fileContent.hidePreview' : 'sharedUi.fileContent.preview'
   );
@@ -87,11 +87,23 @@ function TextFilePreview({
     structuredKind ?? (html ? 'html' : isMarkdownFile(body, mimeType) ? 'markdown' : 'text');
   const source = { owner, url, mimeType, encInfo };
   const Viewer = kind === 'html' ? HtmlViewer : kind === 'markdown' ? MarkdownViewer : undefined;
+  const peekKind = kind === 'markdown' ? kind : structuredKind;
+  const sourcePreview =
+    text === undefined ? undefined : (
+      <CodeBlockView
+        source={text}
+        language={language}
+        label={language}
+        collapsedLines={COLLAPSED_LINES}
+        longLinesThreshold={COLLAPSED_LINES}
+        embedded
+      />
+    );
   return (
     <>
       {renderRow(
         <FileContent mimeType={mimeType}>
-          {media.canPreview && (
+          {!html && media.canPreview && (
             <IconButton
               ref={previewButton}
               size="300"
@@ -105,7 +117,7 @@ function TextFilePreview({
               disabled={request === 'full'}
               onClick={() => media.togglePreview(previewButton)}
             >
-              <Icon size="100" src={drawerOpen ? Icons.EyeBlind : Icons.Eye} />
+              <Icon size="100" src={drawerOpen ? Icons.ChevronTop : Icons.ChevronBottom} />
             </IconButton>
           )}
           {media.canOpen && (
@@ -124,7 +136,7 @@ function TextFilePreview({
               {request === 'full' ? (
                 <Spinner size="100" variant="Secondary" />
               ) : (
-                <Icon size="100" src={Icons.External} />
+                <Icon size="100" src={Icons.Eye} />
               )}
             </IconButton>
           )}
@@ -135,15 +147,17 @@ function TextFilePreview({
         <div className={css.FilePreview} id={drawerId}>
           {text === undefined ? (
             <InlineTextAttachmentLoading />
-          ) : (
-            <CodeBlockView
-              source={text}
-              language={language}
-              label={language}
-              collapsedLines={COLLAPSED_LINES}
-              longLinesThreshold={COLLAPSED_LINES}
-              embedded
+          ) : peekKind ? (
+            <LazyInlineAttachmentPeek
+              kind={peekKind}
+              name={body}
+              text={text}
+              fallback={sourcePreview}
+              loading={<InlineTextAttachmentLoading />}
+              onOpenFull={(opener) => media.open('full', opener)}
             />
+          ) : (
+            sourcePreview
           )}
         </div>
       )}

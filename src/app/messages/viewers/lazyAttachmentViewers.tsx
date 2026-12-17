@@ -1,4 +1,6 @@
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
+import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import type { InlineAttachmentPeekProps } from './InlineAttachmentPeek';
 import { lazyPart, type PartLoadRetry } from '../../lib/lazyPart';
 import type { StructuredTextKind } from '../content/fileTextPreview';
 import type { TextAttachmentSourceProps } from './TextAttachmentViewer';
@@ -46,6 +48,23 @@ export function LazyXlsxViewer(props: WorkbookViewerProps) {
   return (
     <Suspense fallback={<AttachmentLoadStatus {...props} />}>
       <Xlsx {...props} />
+    </Suspense>
+  );
+}
+
+const InlinePeek = lazyPart(
+  () => import('./InlineAttachmentPeek'),
+  ({ fallback }) => <>{fallback}</>
+);
+
+export function LazyInlineAttachmentPeek(
+  props: InlineAttachmentPeekProps & { loading: ReactNode }
+) {
+  const { loading, ...peek } = props;
+  if (peek.text.length > MAX_TEXT_HIGHLIGHT_LENGTH) return <>{peek.fallback}</>;
+  return (
+    <Suspense fallback={loading}>
+      <InlinePeek {...peek} />
     </Suspense>
   );
 }

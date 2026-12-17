@@ -645,6 +645,7 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
     a.index === b.index &&
     a.timelineSet === b.timelineSet &&
     a.collapse === b.collapse &&
+    a.multiAttachmentGroup === b.multiAttachmentGroup &&
     a.highlighted === b.highlighted &&
     a.previousEventId === b.previousEventId &&
     quiet?.length === nextQuiet?.length &&
@@ -865,7 +866,7 @@ export const renderTimelineTiles = (p: {
       })
     );
   };
-  const anchorByTail = messageData.attachmentSends?.anchorByTail;
+  const { byAnchor, anchorByTail } = messageData.attachmentSends ?? {};
   const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
@@ -877,6 +878,22 @@ export const renderTimelineTiles = (p: {
       !threadId && messageData.readHistoricalActivity
         ? (event) => messageData.readHistoricalActivity?.(event) !== undefined
         : undefined,
+    countGroupedAttachments: byAnchor?.size
+      ? (event) => {
+          const group = byAnchor.get(event.getId() ?? '');
+          if (!group) return undefined;
+          const captionId = group.caption?.getId() ?? '';
+          return group.members.filter(
+            (member) =>
+              member !== group.caption &&
+              !captionShowsHiddenPaste(
+                messageData.pasteAttachments,
+                captionId,
+                member.getId() ?? ''
+              )
+          ).length;
+        }
+      : undefined,
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,
@@ -937,6 +954,7 @@ export const renderTimelineTiles = (p: {
         index: eventIndex,
         timelineSet,
         collapse: context.collapse,
+        multiAttachmentGroup: context.multiAttachmentGroup,
         highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
         previousEventId: replyNeedingNoQuote(
           event,

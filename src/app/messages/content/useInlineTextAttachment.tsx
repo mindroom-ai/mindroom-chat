@@ -60,7 +60,7 @@ export function useInlineTextAttachment({
   const [requested, setRequested] = useState<ManualRequest | null>();
   const [failed, setFailed] = useState<ManualRequest>();
   const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
-  const [showPreview, setShowPreview] = useState(false);
+  const [shownBy, setShownBy] = useState<'auto' | 'preview'>();
   const [viewerText, setViewerText] = useState<string | typeof BYTE_LIMIT>();
   const [returnFocusTo, setReturnFocusTo] = useState<AttachmentOpener>();
   const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
@@ -97,7 +97,7 @@ export function useInlineTextAttachment({
       setLoaded(text === undefined ? 'binary' : fits ? { text } : 'oversize');
       if (text !== undefined) {
         if (intent === 'full' || !fits) setViewerText(text);
-        else setShowPreview(true);
+        else setShownBy(intent);
       }
       setFailed(undefined);
     } catch (error) {
@@ -122,7 +122,12 @@ export function useInlineTextAttachment({
 
   const text = typeof loaded === 'object' ? loaded.text : undefined;
   const canPreview = !tooLarge && typeof loaded !== 'string';
-  const drawerOpen = showPreview || request === 'auto' || (request === 'preview' && canPreview);
+  // Revoking auto-preview hides only an automatic opening, not the already loaded source.
+  const drawerOpen =
+    shownBy === 'preview' ||
+    (shownBy === 'auto' && eligible) ||
+    request === 'auto' ||
+    (request === 'preview' && canPreview);
   const open = (intent: ManualRequest, opener: AttachmentOpener) => {
     setReturnFocusTo(opener);
     if (intent === 'full' && text !== undefined) setViewerText(text);
@@ -131,8 +136,8 @@ export function useInlineTextAttachment({
   const togglePreview = (opener: AttachmentOpener) => {
     if (drawerOpen) {
       setRequested(null);
-      setShowPreview(false);
-    } else if (text !== undefined) setShowPreview(true);
+      setShownBy(undefined);
+    } else if (text !== undefined) setShownBy('preview');
     else open('preview', opener);
   };
   const closeViewer = () => setViewerText(undefined);

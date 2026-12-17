@@ -235,6 +235,7 @@ const mountFeature = async (
     tilePlacement?: { start: number };
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
+    pasteAttachments?: TimelineMessageData['pasteAttachments'];
   }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
@@ -258,6 +259,7 @@ const mountFeature = async (
     voiceTranscripts: NO_VOICE_TRANSCRIPTS,
     replyCards: options?.replyCards,
     attachmentSends: options?.attachmentSends,
+    pasteAttachments: options?.pasteAttachments,
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
   };
@@ -952,7 +954,8 @@ describe('timeline message feature', () => {
     expect(expanded()).toBe(true);
   });
 
-  it('shares one surface only across consecutive ordinary files in a send', async () => {
+  it('shares one surface only across consecutive ordinary files and suppresses auto-preview within the send', async () => {
+    settingsState.mediaAutoLoad = true;
     const names = ['tracks.zip', 'map.pdf', 'notes.txt', 'markers.xlsx', 'readme.docx'];
     const members = names.map(
       (name, index) =>
@@ -990,9 +993,72 @@ describe('timeline message feature', () => {
       ['$file0', '$file1'],
       ['$file3', '$file4'],
     ]);
-    expect(renderedContent(renderer).map((body) => body.props.eventId)).toEqual([
-      ...members.map((event) => event.getId()),
-      '$unrelated',
+    expect(
+      renderedContent(renderer).map(({ props }) => [props.eventId, props.autoPreview])
+    ).toEqual([...members.map((event) => [event.getId(), false]), ['$unrelated', true]]);
+  });
+
+  it('updates a mounted send with one visible file when a standalone attachment joins its author group', async () => {
+    settingsState.mediaAutoLoad = true;
+    const notes = makeEvent('$notes', {
+      content: { msgtype: 'm.file', body: 'notes.md', url: 'mxc://example.org/notes' },
+      ts: 1_700_000_000_000,
+    }) as unknown as MatrixEvent;
+    const caption = makeEvent('$caption', {
+      content: { msgtype: 'm.text', body: 'Sample notes' },
+      ts: notes.getTs(),
+    }) as unknown as MatrixEvent;
+    const metrics = makeEvent('$metrics', {
+      content: { msgtype: 'm.file', body: 'metrics.csv', url: 'mxc://example.org/metrics' },
+      ts: notes.getTs() + 1000,
+    }) as unknown as MatrixEvent;
+    const paste = makeEvent('$paste', {
+      content: { msgtype: 'm.file', body: 'paste.txt', url: 'mxc://example.org/paste' },
+      ts: notes.getTs(),
+    }) as unknown as MatrixEvent;
+    const rows = [rowFor(notes), rowFor(paste, 1)];
+    const { renderer, update } = await mountFeature(rows, undefined, undefined, {
+      tilePlacement: { start: 0 },
+      attachmentSends: {
+        byAnchor: new Map([
+          ['$notes', { anchor: notes, caption, members: [notes, paste, caption] }],
+        ]),
+        hiddenEventIds: new Set(['$caption', '$paste']),
+        anchorByTail: new Map([['$caption', '$notes']]),
+      },
+      pasteAttachments: {
+        hiddenEventIds: new Set(['$paste']),
+        byCaption: new Map([
+          [
+            '$caption',
+            new Map([
+              [
+                'sample',
+                {
+                  event: paste,
+                  attachment: {
+                    id: 'sample',
+                    fileName: 'paste.txt',
+                    mxcUri: 'mxc://example.org/paste',
+                    mimeType: 'text/plain',
+                  },
+                },
+              ],
+            ]),
+          ],
+        ]),
+      },
+    });
+    const files = () =>
+      renderedContent(renderer)
+        .filter(({ props }) => props.msgType === 'm.file')
+        .map(({ props }) => [props.eventId, props.autoPreview]);
+    expect(files()).toEqual([['$notes', true]]);
+    rows.push(rowFor(metrics, 2));
+    update();
+    expect(files()).toEqual([
+      ['$notes', false],
+      ['$metrics', false],
     ]);
   });
 

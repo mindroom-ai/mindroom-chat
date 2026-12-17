@@ -313,6 +313,8 @@
       "previewByteLimit": "Dit bestand overschrijdt de limieten voor het voorbeeld. Download het om het te bekijken.",
       "invalidDelimitedText": "De gescheiden tekst is ongeldig. De brontekst wordt weergegeven.",
       "filterTable": "Rijen filteren…",
+      "peekTotalRows": "Rijen: {{rows}}",
+      "peekShownRows": "{{shown}} van {{rows}} rijen weergegeven",
       "tableCounts": "Rijen: {{rows}} · Kolommen: {{columns}} · Resultaten: {{matches}}",
       "tableTruncated": "Alleen het eerste deel van de tabel wordt weergegeven. Download het bestand voor alle rijen en kolommen.",
       "invalidJson": "Ongeldige JSON. De brontekst wordt weergegeven.",

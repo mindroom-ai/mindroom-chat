@@ -318,6 +318,8 @@
       "previewByteLimit": "Ce fichier dépasse les limites de l’aperçu. Téléchargez-le pour le consulter.",
       "invalidDelimitedText": "Le texte délimité est mal formé. Affichage du texte brut.",
       "filterTable": "Filtrer les lignes…",
+      "peekTotalRows": "Lignes : {{rows}}",
+      "peekShownRows": "{{shown}} lignes sur {{rows}} affichées",
       "tableCounts": "Lignes : {{rows}} · Colonnes : {{columns}} · Résultats : {{matches}}",
       "tableTruncated": "Seule la première partie du tableau est affichée. Téléchargez le fichier pour voir toutes les lignes et colonnes.",
       "invalidJson": "JSON non valide. Affichage du texte brut.",

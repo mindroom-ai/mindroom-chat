@@ -120,7 +120,7 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   expect(download).toHaveBeenCalledOnce();
 });
 
-it('leaves HTML compact with auto-load enabled but can preview source or open the sandbox', async () => {
+it('only opens HTML in the full viewer, even with auto-load enabled', async () => {
   const name = 'quarterly-report.html';
   const text = '<style>h1 { color: navy; }</style><h1>Project metrics</h1>';
   provideFile(text);
@@ -140,12 +140,9 @@ it('leaves HTML compact with auto-load enabled but can preview source or open th
     </MatrixClientProvider>
   );
   expect(download).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'Preview', expanded: false })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
   expect(embedded(container)).toBeNull();
 
-  click('Preview');
-  await waitFor(() => expect(embedded(container)?.querySelector('code')?.textContent).toBe(text));
-  click('Hide preview');
   click(`Open ${name}`);
   const opened = await screen.findByRole('dialog', { name });
   expect(within(opened).getByRole('tab', { name: 'Rendered', selected: true })).toBeTruthy();
@@ -189,7 +186,8 @@ it.each([
 ] as const)(
   'reopens %s Markdown from preview text and retries downloading its original bytes',
   async (_, encInfo) => {
-    const source = '# Release notes';
+    const source =
+      '# Release notes\n\n[Guide](https://example.org/guide) ![Chart](https://example.org/chart.png)';
     const bytes = new TextEncoder().encode(`\uFEFF${source}`);
     const blob = await new Response(bytes, { headers: { 'Content-Type': 'text/markdown' } }).blob();
     download
@@ -199,11 +197,17 @@ it.each([
     const { container } = render(markdownCard(encInfo));
 
     click('Preview');
-    await waitFor(() =>
-      expect(embedded(container)?.querySelector('code')?.textContent).toBe(source)
-    );
-    const opened = within(await openMarkdown());
+    const drawer = within(container);
+    expect(await drawer.findByRole('heading', { name: 'Release notes' })).toBeTruthy();
+    expect(drawer.getByText('Chart')).toBeTruthy();
+    expect(drawer.queryByRole('img')).toBeNull();
+    expect(drawer.queryByRole('link', { name: 'Guide' })).toBeNull();
+    expect(drawer.queryByRole('tablist')).toBeNull();
+    expect(embedded(container)).toBeNull();
+    click(fullView);
+    const opened = within(await screen.findByRole('dialog', { name: 'release-notes.md' }));
     expect(opened.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+    expect(opened.getByRole('link', { name: 'Guide' })).toBeTruthy();
     fireEvent.click(opened.getByRole('button', { name: 'Close' }));
 
     const reopened = within(await openMarkdown());
@@ -387,7 +391,7 @@ it('aborts on replacement and unmount, discarding a late result', async () => {
   expect(secondSignal?.aborted).toBe(true);
 });
 
-const csvCard = (name = 'report.csv', mimeType = 'text/csv') => (
+const peekCard = (name = 'report.csv', mimeType = 'text/csv') => (
   <MatrixClientProvider value={client}>
     <InlineFilePreview
       client={client}
@@ -402,34 +406,100 @@ const csvCard = (name = 'report.csv', mimeType = 'text/csv') => (
   </MatrixClientProvider>
 );
 
-it('keeps CSV in the collapsed source drawer and lazy-loads a table in the full viewer', async () => {
-  const source = 'name,amount\r\npear,10\r\nplum,2';
-  provideFile(source);
-  const { container } = render(csvCard());
+it('renders five bidi-safe CSV rows and opens the complete viewer from the footer without fetching again', async () => {
+  provideFile('name,amount\r\npear\u202e,10\r\nplum,2\r\nplum,3\r\nplum,4\r\nplum,5\r\nlast,6');
+  const { container } = render(peekCard());
   click('Preview');
-  await waitFor(() =>
-    expect(embedded(container)?.querySelector('code')?.textContent).toContain('pear,10')
-  );
-  expect(screen.queryByRole('table')).toBeNull();
-  click('Open report.csv');
-  expect(await screen.findByRole('table', { name: 'report.csv' })).toBeTruthy();
-  expect(download).toHaveBeenCalledTimes(1);
+  const table = within(await screen.findByRole('table', { name: 'report.csv' }));
+  expect(table.getAllByRole('row')).toHaveLength(6);
+  expect(table.getByRole('columnheader', { name: 'amount' })).toBeTruthy();
+  expect(table.getByRole('cell', { name: 'pear<U+202E>' }).querySelector('bdi')).toBeTruthy();
+  expect(table.queryByRole('cell', { name: 'last' })).toBeNull();
+  expect(screen.getByText('Showing 5 of 6 rows')).toBeTruthy();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(embedded(container)).toBeNull();
+  click(fullView);
+  const viewer = within(await screen.findByRole('dialog', { name: 'report.csv' }));
+  expect(await viewer.findByRole('searchbox')).toBeTruthy();
+  expect(download).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['metrics.tsv', 'text/tab-separated-values', 'sample\tunit\nrain\tmm', 'rain'],
+  ['events.jsonl', 'application/x-ndjson', '{"sample":"rain"}', 'rain'],
+])('renders %s as a table with its total row count', async (name, mime, text, value) => {
+  provideFile(text);
+  render(peekCard(name, mime));
+  click('Preview');
+  const table = within(await screen.findByRole('table', { name }));
+  expect(table.getByRole('columnheader', { name: 'sample' })).toBeTruthy();
+  expect(table.getByRole('cell', { name: value })).toBeTruthy();
+  expect(screen.getByText('Rows: 1')).toBeTruthy();
+});
+
+it('renders a shallow JSON peek without hidden controls and keeps the full tree in the viewer', async () => {
+  const name = 'config.json';
+  provideFile('{"mode":"demo","nested":{"detail":"deeper"}}');
+  render(peekCard(name, 'application/json'));
+  click('Preview');
+  expect(await screen.findByText('"mode"')).toBeTruthy();
+  expect(screen.getByText('1 key')).toBeTruthy();
+  expect(screen.queryByText('"detail"')).toBeNull();
+  expect(screen.queryByRole('button', { name: /expand|copy/i })).toBeNull();
+  click(fullView);
+  const viewer = within(await screen.findByRole('dialog', { name }));
+  expect(await viewer.findByText('"detail"')).toBeTruthy();
+});
+
+it.each([
+  ['metrics.csv', 'text/csv', 'sample,unit\n"unterminated'],
+  ['metrics.tsv', 'text/tab-separated-values', 'sample'],
+  ['config.json', 'application/json', '{not JSON'],
+  ['events.jsonl', 'application/jsonl', '{"sample":1}\nbroken'],
+  ['notes.md', 'text/markdown', '# Notes\n'.padEnd(MAX_TEXT_HIGHLIGHT_LENGTH + 1, 'x')],
+])(
+  'falls back to five source lines when %s cannot be rendered as a peek',
+  async (name, mime, text) => {
+    provideFile(text);
+    const { container } = render(peekCard(name, mime));
+    click('Preview');
+    await waitFor(() => expect(embedded(container)?.querySelector('code')?.textContent).toBe(text));
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('button', { name: fullView })).toBeNull();
+  }
+);
+
+it('folds a previously automatic peek on live arrival, but keeps a manual opening and its cached text', async () => {
+  provideFile();
+  const { container, rerender } = render(card(diff.length));
+  await waitFor(() => expect(embedded(container)).not.toBeNull());
+
+  rerender(card(diff.length, false));
+  expect(screen.getByRole('button', { name: 'Preview', expanded: false })).toBeTruthy();
+  expect(embedded(container)).toBeNull();
+  click('Preview');
+  expect(embedded(container)?.querySelector('code')?.textContent).toContain('+new<U+202E>');
+  expect(download).toHaveBeenCalledOnce();
+
+  rerender(card(diff.length));
+  rerender(card(diff.length, false));
+  expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
 });
 
 it('drops the byte-limit result only when a filename edit crosses the structured boundary', async () => {
   const limit = 10 * 1024 * 1024;
   download.mockRejectedValueOnce(new AttachmentByteLimitError(limit));
   provideFile('plain source');
-  const { rerender } = render(csvCard('report.tsv', 'text/plain'));
+  const { rerender } = render(peekCard('report.tsv', 'text/plain'));
   click('Open report.tsv');
   expect((await screen.findByRole('alert')).textContent).toMatch(/exceeds the preview limits/);
 
-  rerender(csvCard('renamed.tsv', 'text/plain'));
+  rerender(peekCard('renamed.tsv', 'text/plain'));
   expect(screen.getByRole('dialog', { name: 'renamed.tsv' })).toBeTruthy();
   expect(screen.getByRole('alert')).toBeTruthy();
   expect(download).toHaveBeenCalledOnce();
 
-  rerender(csvCard('renamed.txt', 'text/plain'));
+  rerender(peekCard('renamed.txt', 'text/plain'));
   expect(screen.queryByRole('dialog')).toBeNull();
   click('Open renamed.txt');
   const opened = await screen.findByRole('dialog', { name: 'renamed.txt' });
@@ -439,7 +509,7 @@ it('drops the byte-limit result only when a filename edit crosses the structured
 
 it('enforces a hard structured-text download cap and still offers an original download', async () => {
   download.mockRejectedValueOnce(new AttachmentByteLimitError(10 * 1024 * 1024));
-  render(csvCard());
+  render(peekCard());
   click('Open report.csv');
   const opened = await screen.findByRole('dialog', { name: 'report.csv' });
   expect(within(opened).getByRole('alert').textContent).toMatch(/exceeds the preview limits/);

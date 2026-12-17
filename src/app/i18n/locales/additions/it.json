@@ -318,6 +318,8 @@
       "previewByteLimit": "Il file supera i limiti dell’anteprima. Scaricalo per visualizzarlo.",
       "invalidDelimitedText": "Il testo delimitato non è valido. Viene mostrato il testo originale.",
       "filterTable": "Filtra righe…",
+      "peekTotalRows": "Righe: {{rows}}",
+      "peekShownRows": "{{shown}} di {{rows}} righe visualizzate",
       "tableCounts": "Righe: {{rows}} · Colonne: {{columns}} · Risultati: {{matches}}",
       "tableTruncated": "Viene mostrata la prima parte della tabella. Scarica il file per vedere tutte le righe e colonne.",
       "invalidJson": "JSON non valido. Viene mostrato il testo originale.",

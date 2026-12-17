@@ -308,6 +308,8 @@
       "previewByteLimit": "このファイルはプレビューの上限を超えています。ダウンロードして表示してください。",
       "invalidDelimitedText": "区切り付きテキストの形式が正しくありません。元のテキストを表示します。",
       "filterTable": "行を絞り込む…",
+      "peekTotalRows": "行：{{rows}}",
+      "peekShownRows": "{{rows}} 行中 {{shown}} 行を表示",
       "tableCounts": "行：{{rows}} · 列：{{columns}} · 一致：{{matches}}",
       "tableTruncated": "表の先頭部分を表示しています。すべての行と列を見るにはファイルをダウンロードしてください。",
       "invalidJson": "無効な JSON です。元のテキストを表示します。",

@@ -17,21 +17,12 @@ import { CopyMiniIcon } from './CopyMiniIcon';
 import { lateralStep, rovingHorizontalIndex } from './rovingNav';
 import { useCopyFeedback } from './useViewerCopyFeedback';
 import { columnLetter, type TableData } from './tableData';
+import { displayCellText } from './tableCellText';
 import * as css from './DataTable.css';
 
 type Sort = { column: number; direction: 'ascending' | 'descending' };
 type Cell = { row: number; column: number };
 const cellId = (cell: Cell) => `${cell.row}:${cell.column}`;
-const MAX_CELL_DISPLAY_CHARS = 4_096;
-
-function displayCellText(value: string): string {
-  const clipped = value.length > MAX_CELL_DISPLAY_CHARS;
-  const preview = clipped
-    ? value.slice(0, MAX_CELL_DISPLAY_CHARS).replace(/[\uD800-\uDBFF]$/u, '')
-    : value;
-  const singleLine = revealDirectionControls(preview).replace(/\r\n|[\r\n\u2028\u2029]/g, ' ↵ ');
-  return clipped ? `${singleLine}…` : singleLine;
-}
 
 function visibleIndices(
   rows: TableData['rows'],

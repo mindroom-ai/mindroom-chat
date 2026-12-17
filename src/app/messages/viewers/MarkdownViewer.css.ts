@@ -22,3 +22,10 @@ export const MarkdownPage = style({
   lineHeight: 1.6,
   overflowWrap: 'anywhere',
 });
+
+export const CompactMarkdownPage = style({
+  paddingInline: config.space.S300,
+  paddingBlock: config.space.S200,
+  overflowWrap: 'anywhere',
+  display: 'flow-root',
+});
