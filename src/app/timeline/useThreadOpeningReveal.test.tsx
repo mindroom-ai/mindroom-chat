@@ -157,6 +157,31 @@ describe('useThreadOpeningReveal', () => {
     expect(shown.hidden).toBe(false);
   });
 
+  it('reveals a measured unread landing when placement ends without another geometry change', () => {
+    const rows = messages(21);
+    const scrollRef = { current: scrollArea(AT_TOP) };
+    let opening = true;
+    const readerTookOver = () => !opening;
+    function Stable({ opensAtLatest }: { opensAtLatest: boolean }) {
+      shown.hidden = useThreadOpeningReveal({
+        viewKey: 'view',
+        opensAtLatest,
+        waitingToLand: true,
+        rows,
+        scrollRef,
+        readerTookOver,
+      });
+      return null;
+    }
+    act(() => {
+      renderer = create(<Stable opensAtLatest />);
+    });
+    expect(shown.hidden).toBe(true);
+    opening = false;
+    act(() => renderer?.update(<Stable opensAtLatest={false} />));
+    expect(shown.hidden).toBe(false);
+  });
+
   it('reveals without logging when deep trace recording is disabled', () => {
     vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(false);
     const log = vi.spyOn(timelineDebug, 'logTimelineDebug');
