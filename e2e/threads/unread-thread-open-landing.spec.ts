@@ -216,6 +216,79 @@ const recordFrames = (key: string) => {
 const readFrames = (page: Page) =>
   page.evaluate(() => (Reflect.get(window, 'landingFrames') ?? []) as Frame[]);
 
+const firstParagraph = 'First, inspect the entry for the release candidate.';
+const lastParagraph = 'Finally, record the decision in the handoff.';
+const paragraphs = [
+  firstParagraph,
+  ...Array.from(
+    { length: 52 },
+    (_, i) =>
+      `Step ${i + 1}. Compare this result against the independent record before moving on.`
+  ),
+  lastParagraph,
+];
+const fullAnswer = {
+  body: paragraphs.join('\n\n'),
+  format: 'org.matrix.custom.html',
+  formatted_body: paragraphs.map((text) => `<p>${text}</p>`).join(''),
+  msgtype: 'm.text',
+  'io.mindroom.stream_status': 'completed',
+};
+
+test('a finish recovered after the placeholder is visible opens at the start of the answer', async ({
+  page,
+}) => {
+  const reader = await registerDisposableUser(`repair_reader_${RUN}`, PASSWORD);
+  const agent = await registerAgentAccount(HOMESERVER, 'reviewer');
+  const name = `Answer recovery ${RUN}`;
+  const room = await createRoom(HOMESERVER, reader.accessToken, { name, invite: [agent.userId] });
+  await joinRoom(HOMESERVER, agent.accessToken, room);
+  const root = await sendRoomMessage(HOMESERVER, reader.accessToken, room, {
+    msgtype: 'm.text',
+    body: 'Explain the review process',
+  });
+  const reply = await sendRoomMessage(HOMESERVER, agent.accessToken, room, {
+    msgtype: 'm.text',
+    body: 'Thinking…',
+    'io.mindroom.stream_status': 'streaming',
+    ...threadRelation(root),
+  });
+  await postReadReceipt(HOMESERVER, reader.accessToken, room, root, 'main');
+  await postReadReceipt(HOMESERVER, reader.accessToken, room, reply, root);
+  const finish = await sendRoomMessage(HOMESERVER, agent.accessToken, room, {
+    ...fullAnswer,
+    'm.new_content': fullAnswer,
+    'm.relates_to': { rel_type: 'm.replace', event_id: reply },
+  });
+
+  const hide = threadHistory.withholdEvents(new Set([finish]));
+  await page.route(threadHistory.withheldEventPaths, hide);
+  const held = threadHistory.deferred<void>();
+  await page.route('**/relations/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (!decodeURIComponent(url.pathname).includes(`/relations/${reply}/m.replace`))
+      return hide(route);
+    await held.promise;
+    await route.continue();
+  });
+  const { dispatched, acknowledged } = threadHistory.trackReads(page)(root);
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await expect(page.getByRole('link', { name }).first()).toBeVisible();
+  await page.goto(threadHistory.threadPath(room, root));
+  const box = threadHistory.scrollBox(page);
+  await expect(box.getByText('Thinking…', { exact: true })).toBeVisible();
+  held.resolve();
+  await expect(box.getByText(lastParagraph)).toBeAttached();
+  await threadHistory.settlePaint(page);
+  await expect(box.getByText(firstParagraph)).toBeInViewport();
+  await expect(box.getByText(lastParagraph)).not.toBeInViewport();
+  expect(dispatched).not.toContain(finish);
+  await threadHistory.pointAtScroller(page);
+  await page.mouse.wheel(0, 10_000);
+  await expect(box.getByText(lastParagraph)).toBeInViewport();
+  await expect.poll(() => acknowledged).toContain(finish);
+});
+
 const threadOpenLandings = async (page: Page, browserName: string) => {
   const reader = await registerDisposableUser(`utol_reader_${browserName}_${RUN}`, PASSWORD);
   const people: [DisposableUser, DisposableUser] = [
@@ -250,24 +323,6 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     'io.mindroom.stream_status': 'streaming',
     ...threadRelation(tallRoot),
   });
-  const firstParagraph = 'First, inspect the entry for the release candidate.';
-  const lastParagraph = 'Finally, record the decision in the handoff.';
-  const paragraphs = [
-    firstParagraph,
-    ...Array.from(
-      { length: 52 },
-      (_, i) =>
-        `Step ${i + 1}. Compare this result against the independent record before moving on.`
-    ),
-    lastParagraph,
-  ];
-  const fullAnswer = {
-    body: paragraphs.join('\n\n'),
-    format: 'org.matrix.custom.html',
-    formatted_body: paragraphs.map((text) => `<p>${text}</p>`).join(''),
-    msgtype: 'm.text',
-    'io.mindroom.stream_status': 'completed',
-  };
   const bytes = Buffer.from(JSON.stringify(fullAnswer));
   const upload = await fetch(`${HOMESERVER}/_matrix/media/v3/upload?filename=verification.json`, {
     method: 'POST',
