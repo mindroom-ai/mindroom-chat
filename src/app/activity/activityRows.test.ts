@@ -230,12 +230,7 @@ describe('buildActivityRows', () => {
 
   it('lists a resolved thread with news as a reply even if its signals carry a question', () => {
     const thread = entry('asks', { isResolved: true, resolvedTs: NOW - 2 * 3600_000 });
-    const pendingQuestion = {
-      eventId: '$q',
-      senderId: '@mindroom_mind:x',
-      text: 'Which deck should I polish?',
-      options: [],
-    };
+    const pendingQuestion = liveQuestionFixture('$q', '@mindroom_mind:x');
     const { rows } = build([
       [thread, { newsTs: NOW - 3600_000, otherNewsTs: NOW - 3600_000, pendingQuestion }],
     ]);

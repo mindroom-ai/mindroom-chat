@@ -1,6 +1,7 @@
 import { MatrixEvent, RelationType } from 'matrix-js-sdk';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { readLiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { answerQuestion } from './answerQuestion';
 
 const ME = '@alice:x';
@@ -14,23 +15,16 @@ const client = () =>
 
 describe('answerQuestion', () => {
   const text = 'Ship it?';
-  const question = {
-    eventId: '$q',
-    text,
-    options: [
-      { key: '✅', label: 'Yes' },
-      { key: '❌', label: 'No' },
-    ],
-    event: new MatrixEvent({
-      event_id: '$q',
-      room_id: '!r:x',
-      sender: '@mindroom_code:x',
-      type: 'm.room.message',
-      content: {
-        'io.mindroom.interactive': { question_text: text, options: { '✅': 'Yes', '❌': 'No' } },
-      },
-    }),
-  };
+  const event = new MatrixEvent({
+    event_id: '$q',
+    room_id: '!r:x',
+    sender: '@mindroom_code:x',
+    type: 'm.room.message',
+    content: {
+      'io.mindroom.interactive': { question_text: text, options: { '✅': 'Yes', '❌': 'No' } },
+    },
+  });
+  const question = readLiveQuestion({ event, content: event.getContent() })!;
   const reaction = (sender: string, key: string) =>
     new MatrixEvent({
       event_id: `$${sender}${key}`,
