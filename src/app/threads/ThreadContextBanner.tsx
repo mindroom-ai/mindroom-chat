@@ -70,6 +70,8 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   ThreadBannerActions,
   ThreadBannerBackButton,
+  ThreadBannerStepButtons,
+  type ThreadStepActions,
   ThreadBannerMoveActions,
   type ThreadMoveActions,
 } from './ThreadBannerChrome';
@@ -98,6 +100,7 @@ export interface ThreadContextBannerProps extends ThreadMoveActions {
   threadId: string;
   summaryInfo?: ThreadSummaryInfo;
   onExitThread: () => void;
+  threadSteps?: ThreadStepActions;
   /** Takes the thread's column beside the room's messages from filling the page (More menu). */
   onShowBeside?: () => void;
   /** Fills the room page with the thread's column (More menu). */
@@ -293,6 +296,7 @@ export function ThreadContextBanner({
   threadId,
   summaryInfo,
   onExitThread,
+  threadSteps,
   onShowBeside,
   onShowFull,
   onClose,
@@ -564,6 +568,13 @@ export function ThreadContextBanner({
     />
   );
 
+  const leadingActions = threadSteps && !onClose ? (
+    <Box alignItems="Center" shrink="No" className={css.LeadingActions}>
+      {backButton}
+      <ThreadBannerStepButtons {...threadSteps} />
+    </Box>
+  ) : backButton;
+
   const moveActions = <ThreadBannerMoveActions {...{ onSwap, onExpand }} />;
   return (
     <>
@@ -634,7 +645,7 @@ export function ThreadContextBanner({
           // Collapsed to back and Show details; the tint still says resolved or snoozed, and
           // auto-approval and an active permissions grant stay in view.
           <Box alignItems="Center" gap="100">
-            {backButton}
+            {leadingActions}
             <AutoApproveChip room={room} threadId={threadId} />
             <ThreadApprovalPermissions />
             {pluginControls}
@@ -672,7 +683,7 @@ export function ThreadContextBanner({
               rowLayout === 'stacked' && css.StackedPhoneTitleRow
             )}
           >
-            {backButton}
+            {leadingActions}
             {/* Keyed, so a title under the buttons follows them in the DOM and keeps its state. */}
             {inRowOrder([
               <div key="title" className={css.TitleColumn}>

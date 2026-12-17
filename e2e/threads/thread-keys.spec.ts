@@ -187,6 +187,13 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
     await settle(page);
     expect(openThread(page)).toBe(second);
     expect(await composerText(page)).toBe('draft');
+    await nextThread(page).click();
+    await expect.poll(() => openThread(page)).toBe(third);
+    await expect.poll(() => composerText(page)).toBe('');
+    await previousThread(page).click();
+    await expect.poll(() => openThread(page)).toBe(second);
+    await expect.poll(() => composerText(page)).toBe('draft');
+    await composer(page).click();
     await expect(async () => {
       await page.keyboard.press('ControlOrMeta+a');
       await page.keyboard.press('Backspace');

@@ -645,9 +645,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { onOpenThread } = props;
   const { navigateRoomThread } = env;
   const openThread = useCallback(
-    (id: string) => {
-      if (onOpenThread) onOpenThread(id);
-      else navigateRoomThread(room.roomId, id);
+    (id: string, _summary?: string, compactOrder?: readonly string[]) => {
+      if (!onOpenThread) navigateRoomThread(room.roomId, id);
+      else if (compactOrder) onOpenThread(id, compactOrder);
+      else onOpenThread(id);
     },
     [navigateRoomThread, onOpenThread, room.roomId]
   );

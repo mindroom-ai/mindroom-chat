@@ -513,6 +513,14 @@ export function RoomView(props: RoomViewProps) {
       ?.querySelector<HTMLElement>('[data-room-footer="true"] [contenteditable="true"]')
       ?.focus();
   }, []);
+  const isSameRoomForkDraft = !crossRoomFork && Boolean(openThreadId && isEventId(forkAt));
+  const parentCollapsed = usePaneCollapsed();
+  const parentPassive = usePassivePeek();
+  const threadSteps =
+    columnFills && !peekingOnly && !crossRoomFork && !isSameRoomForkDraft &&
+    !behindPanel && !covered && !phoneLayerOpen && !parentCollapsed && !parentPassive
+      ? threadState.threadSteps
+      : undefined;
   // Before the effect below that sends the focus of a closed thread column to the composer: the
   // card of a thread the keys left takes it first.
   const unlessCardTakesFocus = useThreadKeys({
@@ -520,6 +528,7 @@ export function RoomView(props: RoomViewProps) {
     areaRef,
     openThreadId: openThreadId ?? crossRoomFork?.threadId,
     viewMode,
+    threadSteps,
     onOpenThread: threadState.handleOpenThread,
     onExitThread: exitThreadColumn,
     onFocusComposer: focusConversation,
@@ -579,9 +588,6 @@ export function RoomView(props: RoomViewProps) {
 
   const onShowBeside = columnFills && threadLayout.roomy ? showBeside : undefined;
   const onShowFull = columnFills ? undefined : showFull;
-  const isSameRoomForkDraft = !crossRoomFork && Boolean(openThreadId && isEventId(forkAt));
-  const parentCollapsed = usePaneCollapsed();
-  const parentPassive = usePassivePeek();
   const [pollOpener, setPollOpener] = useState<() => void>();
   const publishPollOpener = useCallback((open: (() => void) | undefined) => {
     setPollOpener(() => open);
@@ -627,6 +633,7 @@ export function RoomView(props: RoomViewProps) {
             threadId={renderedThreadId}
             summaryInfo={summaryInfo}
             onExitThread={peekingForwardOnly ? NOOP : exitThreadColumn}
+            threadSteps={threadSteps}
             onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
             onShowFull={peekingForwardOnly ? undefined : onShowFull}
             onKeepOnSide={canKeep ? keepThread : undefined}
@@ -650,6 +657,7 @@ export function RoomView(props: RoomViewProps) {
       onSwapThreads,
       renderedThreadId,
       summaryInfo,
+      threadSteps,
       peekingForwardOnly,
     ]
   );

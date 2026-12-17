@@ -190,7 +190,7 @@ it.each(['offered', 'declined', 'no second column'])(
       expect(onThreadClick).not.toHaveBeenCalled();
     } else {
       expect(open).not.toHaveBeenCalled();
-      expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$b', undefined);
+      expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$b', undefined, ['$b']);
     }
   }
 );

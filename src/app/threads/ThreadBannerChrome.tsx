@@ -56,6 +56,34 @@ export function ThreadBannerBackButton({
   );
 }
 
+export type ThreadStepActions = { previous?: () => boolean; next?: () => boolean };
+
+export function ThreadBannerStepButtons({ previous, next }: ThreadStepActions) {
+  const { t } = useTranslation();
+  const buttons = [
+    { shortcut: 'previousThread', label: t('shortcuts.actions.previousThread'), run: previous, icon: Icons.ChevronTop },
+    { shortcut: 'nextThread', label: t('shortcuts.actions.nextThread'), run: next, icon: Icons.ChevronBottom },
+  ] as const;
+  return buttons.map(({ shortcut, label, run, icon }) => (
+    <IconTooltip key={shortcut} label={label} shortcut={shortcut}>
+      {(ref) => (
+        <IconButton
+          ref={ref}
+          className={toolbarCss.MessageOptionsButton}
+          variant="SurfaceVariant"
+          fill="None"
+          aria-label={label}
+          {...shortcutAttributes(shortcut)}
+          disabled={!run}
+          onClick={run}
+        >
+          <Icon src={icon} size="100" />
+        </IconButton>
+      )}
+    </IconTooltip>
+  ));
+}
+
 export type ThreadMoveActions = {
   onKeepOnSide?: () => void;
   onSwap?: () => void;
