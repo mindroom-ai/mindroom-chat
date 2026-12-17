@@ -195,8 +195,8 @@ it.each(['thisMac', 'mac'])(
     const discover = openSettings({ route: `/settings/${page}` });
     expect(screen.getByRole('heading', { name: 'Appearance' })).toBeTruthy();
     discover();
-    expect(await screen.findByRole('heading', { name: 'This Mac' })).toBeTruthy();
-    expect(screen.getByText('Meeting detection')).toBeTruthy();
+    expect(await screen.findByText('Meeting detection')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'This Mac' })).toBeTruthy();
     expect(screen.queryByText('Mac Computer Access')).toBeNull();
   }
 );
