@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixEvent, Room, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+  SyncState,
+} from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
+import { useThreadStreamingState } from '../../../event-store/threads/useThreadStreamingState';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../../matrix/protocol/activeRunsContract';
 import { setKnownMindroomAgents } from '../../../matrix/protocol/agentTrustStore';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../../matrix/protocol/scheduledTaskContract';
@@ -87,7 +96,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const setupRoom = async (initialState: MatrixEvent[] = []) => {
+const setupRoom = async (initialState: MatrixEvent[] = [], fromCache = false) => {
   const client = createClient({
     baseUrl: 'http://localhost:1',
     userId: VIEWER,
@@ -95,6 +104,9 @@ const setupRoom = async (initialState: MatrixEvent[] = []) => {
   });
   vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
   const room = new Room(ROOM_ID, client, VIEWER, { timelineSupport: true });
+  const syncStateData = fromCache
+    ? vi.spyOn(client, 'getSyncStateData').mockReturnValue({ fromCache: true })
+    : undefined;
   room.updateMyMembership('join');
   vi.spyOn(client, 'getRoom').mockImplementation((id) => (id === ROOM_ID ? room : null));
   vi.spyOn(client, 'getUserId').mockReturnValue(VIEWER);
@@ -121,12 +133,17 @@ const setupRoom = async (initialState: MatrixEvent[] = []) => {
       root,
       reply,
     ],
-    { addToState: true }
+    { addToState: true, fromCache }
   );
   room.createThread('$root', root, [reply], false);
 
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM_ID] });
+  let composerWorking: boolean | undefined;
+  function ComposerProbe() {
+    composerWorking = useThreadStreamingState(room, '$root');
+    return null;
+  }
   function Probe() {
     useCrossRoomThreadIndex();
     return null;
@@ -135,6 +152,7 @@ const setupRoom = async (initialState: MatrixEvent[] = []) => {
     renderer = create(
       <Provider store={store}>
         <Probe />
+        {fromCache && <ComposerProbe />}
       </Provider>
     );
   });
@@ -152,10 +170,55 @@ const setupRoom = async (initialState: MatrixEvent[] = []) => {
   const entryOf = (id: string) =>
     store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(ROOM_ID, id));
 
-  return { client, room, store, emitActiveRuns, entryOf };
+  const firstLiveSync = () => {
+    const data = { fromCache: false };
+    syncStateData?.mockReturnValue(data);
+    client.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Prepared, data);
+  };
+
+  return {
+    client,
+    room,
+    store,
+    emitActiveRuns,
+    entryOf,
+    composerWorking: () => composerWorking,
+    firstLiveSync,
+  };
 };
 
 describe('useCrossRoomThreadIndex active_runs', () => {
+  it('keeps the thread list and composer in sync from cached startup through live sync and expiry', async () => {
+    const { entryOf, composerWorking, firstLiveSync } = await setupRoom(
+      [activeRuns([{ thread_id: '$root' }])],
+      true
+    );
+    const read = () => {
+      const entry = entryOf('$root');
+      return {
+        composer: composerWorking(),
+        threadList: entry && threadBoardColumn(entry.threadRecord, Date.now()),
+      };
+    };
+    const cached = read();
+
+    // The first live delta need not repeat a still-current state event.
+    await act(async () => {
+      firstLiveSync();
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    const live = read();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect({ cached, live, expired: read() }).toEqual({
+      cached: { composer: false, threadList: 'open' },
+      live: { composer: true, threadList: 'working' },
+      expired: { composer: false, threadList: 'open' },
+    });
+  });
+
   it('expires schedules and active runs that become visible after agent discovery', async () => {
     const sender = '@custom:example.org';
     const executeAt = START_TS + 10_000;
