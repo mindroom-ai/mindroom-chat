@@ -127,14 +127,22 @@ describe('thread receipt unread state with SDK models', () => {
     await rejected;
     expect(read().readUpToTs).toBeUndefined();
 
-    // Use a fresh SDK room so the first send's optimistic echo cannot hide the retry.
-    vi.spyOn(mx, 'getRoom').mockReturnValue(replay);
     const older = message('$older', 2500, '$root');
     const delayed = deferred<Record<string, never>>();
     requests.mockReturnValueOnce(delayed.promise);
     const olderRead = markThreadAsRead(mx, ROOM_ID, '$root', false, undefined, [older]);
     await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
-    await dispatch();
+    const accepted = deferred<Record<string, never>>();
+    requests.mockReturnValueOnce(accepted.promise);
+    // A same-page Jump reads the same scoped finish as the failed opening.
+    const jump = () => markThreadAsRead(mx, ROOM_ID, '$root', true, undefined, [reply]);
+    const first = jump();
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(3));
+    const concurrent = jump();
+    await Promise.resolve();
+    accepted.resolve({});
+    await Promise.all([first, concurrent]);
+    expect(requests).toHaveBeenCalledTimes(3);
     delayed.resolve({});
     await olderRead;
     expect(requests).toHaveBeenLastCalledWith(
@@ -148,6 +156,9 @@ describe('thread receipt unread state with SDK models', () => {
     expect(read('$other').readUpToTs).toBeUndefined();
     const nextReplay = new Room(ROOM_ID, mx, USER_ID);
     expect(getMainTimelineReadTs(nextReplay, USER_ID)).toBe(-Infinity);
+    vi.spyOn(mx, 'getRoom').mockReturnValue(replay);
+    await jump();
+    expect(requests).toHaveBeenCalledTimes(3);
     replay.getUnfilteredTimelineSet().addLiveEvent(message('$main', 4000), { addToState: false });
     await markMainTimelineAsRead(mx, ROOM_ID, false);
     expect(getMainTimelineReadTs(nextReplay, USER_ID)).toBe(4000);

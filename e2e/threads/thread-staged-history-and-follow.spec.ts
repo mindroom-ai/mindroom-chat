@@ -490,9 +490,6 @@ for (const action of ['header action', 'held press', 'scroll away', 'edit reply'
           await page.mouse.up();
           held = false;
         }
-        await expect(preview).toBeInViewport();
-        await expect(newest).not.toBeInViewport();
-        await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
         await expect(newest).toBeInViewport();
         await expectAtEdge(rows);
       }

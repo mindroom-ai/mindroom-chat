@@ -511,13 +511,18 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
       expect(await page.evaluate(() => document.hasFocus())).toBe(true);
       await expect.poll(() => read.dispatched).toEqual([backlog.newestId]);
       await expect.poll(() => read.responses).toEqual([[backlog.newestId, 403]]);
-      failReceipt = false;
-
       await page.evaluate(() => localStorage.setItem('e2e-unfocused-opening', 'true'));
       await page.reload();
       await checkStart('failed-receipt-reload');
       expect(read.dispatched).toEqual([backlog.newestId]);
       await page.evaluate(() => localStorage.removeItem('e2e-unfocused-opening'));
+      await page.reload();
+      await checkStart('second-rejected-opening');
+      await expect.poll(() => read.responses).toEqual([
+        [backlog.newestId, 403],
+        [backlog.newestId, 403],
+      ]);
+      failReceipt = false;
       await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
       await expect.poll(() => read.acknowledged).toEqual([backlog.newestId]);
       // Wait for the browser to consume the successful response, not for saved sync to flush.
@@ -526,7 +531,7 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
       for (const frame of await frames('stale-sync-after-jump')) {
         expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
       }
-      expect(read.dispatched).toEqual([backlog.newestId, backlog.newestId]);
+      expect(read.dispatched).toEqual(Array<string>(3).fill(backlog.newestId));
     } finally {
       sync.resolve();
     }

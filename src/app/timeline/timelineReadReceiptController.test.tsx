@@ -629,6 +629,30 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       expect(markThreadAsRead).toHaveBeenCalledTimes(1);
     });
 
+    it('leaves a fitting encrypted reply unread after reveal until the renderer can show it', () => {
+      const reply = { getId: () => '$encrypted' } as MatrixEvent;
+      const options = {
+        ...optionsWith({ ...openThread, threadEvents: [reply], threadEventsLength: 1 }),
+        hasUnreadableThreadReplies: true,
+      };
+      mount(options);
+      reportAnchor(true);
+      focusWindow();
+      runFrames();
+      expect(markThreadAsRead).not.toHaveBeenCalled();
+
+      rerender({ ...options, hasUnreadableThreadReplies: false });
+      runFrames();
+      expect(markThreadAsRead).toHaveBeenCalledExactlyOnceWith(
+        mx,
+        room.roomId,
+        '$thread',
+        false,
+        undefined,
+        [reply]
+      );
+    });
+
     it('does not read the thread when the reader stays 38 px above the bottom', async () => {
       const area = restingArea();
       anchorAt(538);
