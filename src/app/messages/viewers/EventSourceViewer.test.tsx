@@ -9,6 +9,7 @@ import deAdditions from '../../i18n/locales/additions/de.json';
 import arAdditions from '../../i18n/locales/additions/ar.json';
 import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { EventSourceViewer } from './EventSourceViewer';
+import { MAX_TREE_NODES } from './jsonSourceTree';
 
 const copyToClipboard = vi.hoisted(() => vi.fn(async (_text: string) => true));
 const copyContainers = vi.hoisted((): unknown[] => []);
@@ -64,14 +65,7 @@ vi.mock('./EventSourceViewer.css', () =>
       'DocTab',
       'DocTabActive',
       'DocTabs',
-      'EmptyFilter',
       'EventSourceViewer',
-      'FilterCount',
-      'FilterGroup',
-      'FilterField',
-      'FoldButton',
-      'FoldPill',
-      'MatchMark',
       'MetaBadgeEdited',
       'MetaBadgeEncrypted',
       'MetaChip',
@@ -80,22 +74,37 @@ vi.mock('./EventSourceViewer.css', () =>
       'MetaChipValue',
       'MetaChipValueTechnical',
       'RawPre',
+      'StripBar',
+      'ToolbarButton',
+      'ViewerContent',
+      'ViewerHeader',
+    ].map((k) => [k, k])
+  )
+);
+
+vi.mock('./JsonTreeView.css', () =>
+  Object.fromEntries(
+    [
+      'EmptyFilter',
+      'FilterCount',
+      'FilterGroup',
+      'FilterField',
+      'FoldButton',
+      'FoldPill',
+      'MatchMark',
       'RowCopyBtn',
       'RowCopyBtnCopied',
       'RowCopyIcon',
-      'StripBar',
       'StringLenPill',
       'StringPillWrap',
       'StringPreviewBtn',
       'TimestampHint',
-      'ToolbarButton',
       'TreeChildren',
       'TreeGutter',
       'TreeLine',
       'TreeRoot',
       'TreeText',
-      'ViewerContent',
-      'ViewerHeader',
+      'ToolbarButton',
     ].map((k) => [k, k])
   )
 );
@@ -483,6 +492,18 @@ describe('EventSourceViewer', () => {
     rFocus.unmount();
   });
 
+  it('locks an oversized event in Raw mode', async () => {
+    const i18n = await createTestI18n();
+    const event = makePlainEvent('$evt_oversized', 'Oversized event', {
+      readings: Array.from({ length: MAX_TREE_NODES + 1 }, () => 0),
+    });
+    const r = renderViewer(i18n, event);
+    expect(btnByText(r, 'Raw')?.props).toMatchObject({ disabled: true, 'aria-pressed': true });
+    expect(textOf(r.root.findByType('pre'))).toContain('Oversized event');
+    expect(r.root.findAllByProps({ className: 'TreeRoot' })).toHaveLength(0);
+    act(() => r.unmount());
+  });
+
   it('auto-enables Raw for >5,000-node tabs and drops Raw overrides when a live edit crosses the limit', async () => {
     const i18n = await createTestI18n();
     const target = makePlainEvent('$evt_raw_1', 'Bench readings');
@@ -498,7 +519,7 @@ describe('EventSourceViewer', () => {
     expect(rawPressed()).toBe(false);
 
     const hugeEdit = makeEditEvent('$evt_raw_huge', '$evt_raw_1', 'Bench full', {
-      readings: Array.from({ length: 5005 }, (_, i) => i),
+      readings: Array.from({ length: MAX_TREE_NODES + 1 }, (_, i) => i),
     });
     act(() => {
       target.makeReplaced(hugeEdit);

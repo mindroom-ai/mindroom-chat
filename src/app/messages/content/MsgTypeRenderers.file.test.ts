@@ -150,6 +150,12 @@ describe('MFile', () => {
       'sheet',
       'XLSX',
     ],
+    [
+      'report',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'sheet',
+      'XLSX',
+    ],
   ])('keeps the %s type label consistent with %s', (body, mimetype, kind, label) => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
