@@ -10,6 +10,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import { usePersistedDisclosure } from '../../ui/manualExpansionState';
 import { decodeInlinePreviewText, MAX_STRUCTURED_TEXT_BYTES } from './fileTextPreview';
 import {
   AttachmentByteLimitError,
@@ -48,6 +49,7 @@ export function useInlineTextAttachment({
   autoPreview,
   structured = false,
   fallbackFocusTo,
+  previewKey,
 }: {
   client: MatrixClient;
   url: string;
@@ -58,11 +60,15 @@ export function useInlineTextAttachment({
   autoPreview: boolean;
   structured?: boolean;
   fallbackFocusTo?: AttachmentOpener;
+  previewKey?: string;
 }) {
-  const [requested, setRequested] = useState<ManualRequest | null>();
+  const [manualPreview, setManualPreview] = usePersistedDisclosure(previewKey);
+  const [requested, setRequested] = useState<ManualRequest | null | undefined>(() =>
+    manualPreview ? 'preview' : undefined
+  );
   const [failed, setFailed] = useState<ManualRequest>();
   const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
-  const [shownBy, setShownBy] = useState<'auto' | 'preview'>();
+  const [autoOpened, setAutoOpened] = useState(false);
   const [viewerText, setViewerText] = useState<string | typeof BYTE_LIMIT>();
   const [returnFocusTo, setReturnFocusTo] = useState<AttachmentOpener>();
   const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
@@ -97,13 +103,15 @@ export function useInlineTextAttachment({
       const text = decodeInlinePreviewText(bytes);
       const fits = blob.size <= MAX_FILE_PREVIEW_BYTES;
       setLoaded(text === undefined ? 'binary' : fits ? { text } : 'oversize');
+      if (intent === 'preview' && (text === undefined || !fits)) setManualPreview(false);
       if (text !== undefined) {
         if (intent === 'full' || !fits) setViewerText(text);
-        else setShownBy(intent);
+        else if (intent === 'auto') setAutoOpened(true);
       }
       setFailed(undefined);
     } catch (error) {
       if (!signal.aborted && intent !== 'auto') {
+        if (intent === 'preview') setManualPreview(false);
         if (structured && error instanceof AttachmentByteLimitError) {
           setLoaded('oversize');
           setViewerText(BYTE_LIMIT);
@@ -126,20 +134,23 @@ export function useInlineTextAttachment({
   const canPreview = !tooLarge && typeof loaded !== 'string';
   // Revoking auto-preview hides only an automatic opening, not the already loaded source.
   const drawerOpen =
-    shownBy === 'preview' ||
-    (shownBy === 'auto' && eligible) ||
+    (text !== undefined && (manualPreview || (autoOpened && eligible))) ||
     request === 'auto' ||
     (request === 'preview' && canPreview);
   const open = (intent: ManualRequest, opener: AttachmentOpener) => {
     setReturnFocusTo(opener);
     if (intent === 'full' && text !== undefined) setViewerText(text);
-    else setRequested(intent);
+    else {
+      if (intent === 'preview') setManualPreview(true);
+      setRequested(intent);
+    }
   };
   const togglePreview = (opener: AttachmentOpener) => {
     if (drawerOpen) {
       setRequested(null);
-      setShownBy(undefined);
-    } else if (text !== undefined) setShownBy('preview');
+      setManualPreview(false);
+      setAutoOpened(false);
+    } else if (text !== undefined) setManualPreview(true);
     else open('preview', opener);
   };
   const closeViewer = () => setViewerText(undefined);

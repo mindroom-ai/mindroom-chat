@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { type ComponentProps, type ReactNode } from 'react';
+import { useContext, type ComponentProps, type ReactNode } from 'react';
 import {
   createClient,
   EventStatus,
@@ -46,6 +46,7 @@ import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
+import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { attachmentSendRows } from '../attachmentSendRows';
@@ -1000,6 +1001,10 @@ describe('timeline message feature', () => {
 
   it('updates a mounted send with one visible file when a standalone attachment joins its author group', async () => {
     settingsState.mediaAutoLoad = true;
+    function CaptionPaste() {
+      return <span data-paste-auto-preview={useContext(PasteAttachmentsContext)?.autoPreview} />;
+    }
+    messageContentMock.render = (id) => id === '$caption' && <CaptionPaste />;
     const notes = makeEvent('$notes', {
       content: { msgtype: 'm.file', body: 'notes.md', url: 'mxc://example.org/notes' },
       ts: 1_700_000_000_000,
@@ -1060,6 +1065,7 @@ describe('timeline message feature', () => {
       ['$notes', false],
       ['$metrics', false],
     ]);
+    expect(renderer.root.findByProps({ 'data-paste-auto-preview': true })).toBeTruthy();
   });
 
   it.each(['@alice:example.org', '@mindroom_helper:example.org'])(

@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from 'react';
+import { useCallback, useId, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -64,7 +64,28 @@ function TextFilePreview({
   const drawerId = useId();
   const previewButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
+  // A ref cleanup runs before the drawer is removed, while it can still own focus.
+  const drawerRef = useCallback((drawer: HTMLDivElement | null) => {
+    if (!drawer) return undefined;
+    return () => {
+      if (drawer.contains(drawer.ownerDocument.activeElement)) {
+        previewButton.current?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   const html = !structuredKind && isHtmlFile(body, mimeType);
+  // A complete send can remount the card under another parent. Keep the manual choice, not its text.
+  const previewKey =
+    owner && !html
+      ? `attachment-preview:${JSON.stringify([
+          owner.roomId,
+          owner.eventId,
+          url,
+          mimeType,
+          encInfo?.hashes?.sha256,
+          !!structuredKind,
+        ])}`
+      : undefined;
   const media = useInlineTextAttachment({
     client,
     url,
@@ -75,6 +96,7 @@ function TextFilePreview({
     autoPreview: autoPreview && !html,
     structured: structuredKind !== undefined,
     fallbackFocusTo: openButton,
+    previewKey,
   });
   const { request, failed, text } = media;
   const drawerOpen = !html && media.drawerOpen;
@@ -145,7 +167,7 @@ function TextFilePreview({
         </FileContent>
       )}
       {drawerOpen && (
-        <div className={css.FilePreview} id={drawerId}>
+        <div ref={drawerRef} className={css.FilePreview} id={drawerId}>
           {text === undefined ? (
             <InlineTextAttachmentLoading />
           ) : peekKind ? (

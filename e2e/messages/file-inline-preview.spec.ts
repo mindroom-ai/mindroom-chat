@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  SUBMISSION_CONTENT_KEY,
+  type SubmissionPart,
+} from '../../src/app/matrix/protocol/submission';
 import { loginWithPassword } from '../helpers/auth';
 import {
   attachBrowserDiagnostics,
@@ -63,7 +67,8 @@ type FileFixture = { name: string; mimeType: string; source: string };
 const sendFile = async (
   writer: MatrixSession,
   roomId: string,
-  { name, mimeType, source }: FileFixture
+  { name, mimeType, source }: FileFixture,
+  part?: SubmissionPart
 ) => {
   const response = await fetch(`${HOMESERVER}/_matrix/media/v3/upload`, {
     method: 'POST',
@@ -77,6 +82,7 @@ const sendFile = async (
     body: name,
     url,
     info: { mimetype: mimeType, size: Buffer.byteLength(source) },
+    ...(part && { [SUBMISSION_CONTENT_KEY]: part }),
   });
   return { eventId, mediaId: url.slice(url.lastIndexOf('/') + 1) };
 };
@@ -190,6 +196,37 @@ test('a single small source file opens its inline preview automatically', async 
     timeout: 30_000,
   });
   await expect(code(diffRow)).toHaveText(DIFF.source);
+});
+
+test('keeps a manually opened preview when the final attachment completes its send', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  test.setTimeout(90_000);
+  const reader = await registerDisposableUser(`preview_partial_${randomUUID()}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: ROOM_NAME });
+  const part: SubmissionPart = {
+    id: randomUUID(),
+    version: 2,
+    index: 0,
+    total: 2,
+    role: 'attachment',
+    more: true,
+  };
+  const diff = await sendFile(reader, roomId, DIFF, part);
+  await openPreviewRoom(page, reader, roomId);
+  const diffRow = row(page, diff.eventId);
+  await expect(code(diffRow)).toHaveText(DIFF.source, { timeout: 30_000 });
+  await button(diffRow, 'Hide preview').click();
+  await button(diffRow, 'Preview').click();
+  await expect(code(diffRow)).toHaveText(DIFF.source);
+
+  const python = await sendFile(reader, roomId, PYTHON, { ...part, index: 1, more: false });
+  await expect(diffRow.getByText(PYTHON.name, { exact: true })).toBeVisible();
+  await expect(row(page, python.eventId)).toHaveCount(0);
+  await expect(code(diffRow)).toHaveText(DIFF.source);
+  await expect(button(diffRow, 'Hide preview')).toHaveAttribute('aria-expanded', 'true');
+  await expect(button(diffRow, 'Preview')).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('grouped source files stay collapsed until their previews are opened', async ({

@@ -343,7 +343,6 @@ export const foldTimelineRowContexts = ({
     }
   }
   let above: MatrixEvent | undefined;
-  let aboveHasRow = false;
   let dayChanged = false;
   let dateAbove = showFirstDate ? previousDatedRow(Math.max(before, 0)) : undefined;
   let replyRun = primeReplyRun(
@@ -369,35 +368,37 @@ export const foldTimelineRowContexts = ({
     quietRun = [];
   };
 
-  // Read the full author group at either window edge. The unread line can repeat an author
-  // heading, but marking an event as read should not change which previews open automatically.
-  const neighbor = (index: number, step: -1 | 1) => {
-    for (let i = index + step; i >= 0; i += step) {
-      const event = getEvent(i);
-      if (!event) break;
-      if (event.getId() && !isSkipped(event)) return { index: i, event };
-    }
-    return undefined;
+  const authorGroupRow = (index: number, event: MatrixEvent) => {
+    const hasRow = !isFoldBreak(index) && !isRowlessTimelineEvent(event);
+    const canGroup = hasRow && !breaksAuthorGroup?.(event);
+    const insertsAfter = hasRow && hasContentAfter(event);
+    return {
+      index,
+      event,
+      hasRow,
+      insertsAfter,
+      joinsPrevious: canGroup && index !== groupStartIndex,
+      joinsNext: canGroup && !insertsAfter,
+    };
   };
-  type GroupRow = { index: number; event: MatrixEvent };
-  const sameAttachmentGroup = (prev: GroupRow, next: GroupRow) =>
-    next.index !== groupStartIndex &&
-    !isFoldBreak(prev.index) &&
-    !isFoldBreak(next.index) &&
-    !isRowlessTimelineEvent(prev.event) &&
-    !isRowlessTimelineEvent(next.event) &&
-    !breaksAuthorGroup?.(prev.event) &&
-    !breaksAuthorGroup?.(next.event) &&
-    !hasContentAfter(prev.event) &&
-    continuesGroup(prev.event, next.event);
+  type GroupRow = ReturnType<typeof authorGroupRow>;
+  const joinsAuthorGroup = (prev: GroupRow | undefined, next: GroupRow) =>
+    !!prev?.joinsNext && next.joinsPrevious && continuesGroup(prev.event, next.event);
+  let aboveGroup: GroupRow | undefined;
+
+  // Read past the window edges, but ignore the unread line. It repeats the author heading
+  // without changing which previews open automatically.
   const attachmentCount = (event: MatrixEvent): number =>
     countGroupedAttachments?.(event) ?? countStandaloneAttachment(event);
   const hasAttachmentNeighbor = (start: GroupRow, step: -1 | 1): boolean => {
     let current = start;
-    for (let next = neighbor(current.index, step); next; next = neighbor(current.index, step)) {
-      if (!(step < 0 ? sameAttachmentGroup(next, current) : sameAttachmentGroup(current, next)))
-        break;
-      if (attachmentCount(next.event) > 0) return true;
+    for (let index = start.index + step; index >= 0; index += step) {
+      const event = getEvent(index);
+      if (!event) break;
+      if (!event.getId() || isSkipped(event)) continue;
+      const next = authorGroupRow(index, event);
+      if (!(step < 0 ? joinsAuthorGroup(next, current) : joinsAuthorGroup(current, next))) break;
+      if (attachmentCount(event) > 0) return true;
       current = next;
     }
     return false;
@@ -425,22 +426,14 @@ export const foldTimelineRowContexts = ({
         above = event;
         dayChanged = false;
       } else above ??= event;
-      aboveHasRow = false;
+      aboveGroup = undefined;
       replyRun = {};
     } else if (event?.getId() && !isSkipped(event)) {
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
-      const hasRow = !isRowlessTimelineEvent(event);
-      const insertsAfter = hasRow && hasContentAfter(event);
-      const breaksGroup = hasRow && breaksAuthorGroup?.(event);
+      const row = authorGroupRow(index, event);
+      const { hasRow, insertsAfter } = row;
       const absoluteIndex = getAbsoluteIndex?.(index);
-      const groupsWithAbove =
-        hasRow &&
-        aboveHasRow &&
-        !breaksGroup &&
-        !dayChanged &&
-        index !== groupStartIndex &&
-        !!above &&
-        continuesGroup(above, event);
+      const groupsWithAbove = !dayChanged && joinsAuthorGroup(aboveGroup, row);
       const unreadDivider =
         hasRow &&
         shouldRenderUnreadDividerAt({
@@ -461,7 +454,6 @@ export const foldTimelineRowContexts = ({
       if (hasRow) {
         const count = attachmentCount(event);
         if (count > 0) {
-          const row = { index, event };
           if (count > 1 || hasAttachmentNeighbor(row, -1) || hasAttachmentNeighbor(row, 1)) {
             context.multiAttachmentGroup = true;
           }
@@ -488,7 +480,7 @@ export const foldTimelineRowContexts = ({
         }
       }
       above = event;
-      aboveHasRow = hasRow && !insertsAfter && !breaksGroup;
+      aboveGroup = row;
     }
   }
   endQuietRun();

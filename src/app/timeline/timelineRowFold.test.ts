@@ -123,28 +123,31 @@ describe('foldTimelineRowContexts', () => {
   it.each([
     { day: 'the same day', minutesBefore: 1, dayDivider: false },
     { day: 'the previous day', minutesBefore: 2, dayDivider: true },
-  ])('seeds only the date when a slice follows a row from $day', ({ minutesBefore, dayDivider }) => {
-    const minute = (new Date(2026, 10, 3, 0, 1).getTime() - START) / MINUTE;
-    const message = { sender: '@maya:x', type: 'm.room.message' };
-    const before = toEvent({ ...message, id: '$before', minute: minute - minutesBefore });
-    const first = toEvent({ ...message, id: '$first', minute, replyTo: '$before' });
-    const rows = foldMountedTimelineRowContexts({
-      indexes: [0],
-      getEvent: (index) => (index === 0 ? first : undefined),
-      isSkipped: () => false,
-      getDatedRowBeforeWindow: () => before,
-      getAbsoluteIndex: (index) => [9, 10][index + 1],
-      readUptoAbsoluteIndex: 8,
-      showFirstDate: true,
-    });
+  ])(
+    'seeds only the date when a slice follows a row from $day',
+    ({ minutesBefore, dayDivider }) => {
+      const minute = (new Date(2026, 10, 3, 0, 1).getTime() - START) / MINUTE;
+      const message = { sender: '@maya:x', type: 'm.room.message' };
+      const before = toEvent({ ...message, id: '$before', minute: minute - minutesBefore });
+      const first = toEvent({ ...message, id: '$first', minute, replyTo: '$before' });
+      const rows = foldMountedTimelineRowContexts({
+        indexes: [0],
+        getEvent: (index) => (index === 0 ? first : undefined),
+        isSkipped: () => false,
+        getDatedRowBeforeWindow: () => before,
+        getAbsoluteIndex: (index) => [9, 10][index + 1],
+        readUptoAbsoluteIndex: 8,
+        showFirstDate: true,
+      });
 
-    expect(rows.get(0)).toEqual({
-      dayDivider,
-      collapse: false,
-      unreadDivider: false,
-      inPlaceReplyEventId: undefined,
-    });
-  });
+      expect(rows.get(0)).toEqual({
+        dayDivider,
+        collapse: false,
+        unreadDivider: false,
+        inPlaceReplyEventId: undefined,
+      });
+    }
+  );
 
   describe('the unread divider at the first row of a window that starts after the read marker', () => {
     // The room's rows by their place in the loaded timeline; the window mounts the last three.
@@ -679,6 +682,8 @@ it('counts visible attachments across both edges of sparse mounted author groups
   );
   const foldOptions = {
     getEvent: (index: number) => events[index],
+    getAbsoluteIndex: (index: number) => index,
+    readUptoAbsoluteIndex: 2,
     isSkipped: (event: MatrixEvent) =>
       ['$grouped-file', '$hidden-paste'].includes(event.getId() ?? ''),
     countGroupedAttachments: (event: MatrixEvent) => (event.getId() === '$caption' ? 1 : undefined),
@@ -688,6 +693,7 @@ it('counts visible attachments across both edges of sparse mounted author groups
     indexes: events.map((_, index) => index),
   });
   const multiple = [...whole].filter(([, context]) => context.multiAttachmentGroup);
+  expect(whole.get(3)).toMatchObject({ unreadDivider: true, collapse: false });
   expect(multiple.map(([index]) => events[index]?.getId())).toEqual([
     '$caption',
     '$audio',

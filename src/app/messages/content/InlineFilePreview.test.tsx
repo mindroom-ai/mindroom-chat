@@ -391,14 +391,15 @@ it('aborts on replacement and unmount, discarding a late result', async () => {
   expect(secondSignal?.aborted).toBe(true);
 });
 
-const peekCard = (name = 'report.csv', mimeType = 'text/csv') => (
+const peekCard = (name = 'report.csv', mimeType = 'text/csv', autoPreview = false) => (
   <MatrixClientProvider value={client}>
     <InlineFilePreview
       client={client}
       body={name}
       mimeType={mimeType}
       url={url}
-      autoPreview={false}
+      size={400}
+      autoPreview={autoPreview}
       renderRow={(actions) => <div>{actions}</div>}
     >
       <span>Original download</span>
@@ -485,6 +486,37 @@ it('folds a previously automatic peek on live arrival, but keeps a manual openin
   rerender(card(diff.length, false));
   expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
 });
+
+it.each(['table', 'full view', 'card', 'dialog'] as const)(
+  'folds an automatic peek without losing focus from %s',
+  async (target) => {
+    const name = 'report.csv';
+    provideFile('item,count\npear,2');
+    const { rerender } = render(peekCard(name, 'text/csv', true));
+    const table = await screen.findByRole('region', { name });
+    const fromDrawer = target === 'table' || target === 'full view';
+    const fullViewButton = screen.getByRole('button', { name: fullView });
+    if (target === 'dialog') fireEvent.click(fullViewButton);
+    const focused = {
+      table,
+      'full view': fullViewButton,
+      card: screen.getByRole('button', { name: `Open ${name}` }),
+      dialog:
+        target === 'dialog'
+          ? await within(await screen.findByRole('dialog', { name })).findByRole('button', {
+              name: 'Close',
+            })
+          : undefined,
+    }[target]!;
+    focused.focus();
+    expect(document.activeElement).toBe(focused);
+
+    rerender(peekCard(name, 'text/csv'));
+    const toggle = screen.getByRole('button', { name: 'Preview', expanded: false });
+    expect(screen.queryByRole('region', { name })).toBeNull();
+    expect(document.activeElement).toBe(fromDrawer ? toggle : focused);
+  }
+);
 
 it('drops the byte-limit result only when a filename edit crosses the structured boundary', async () => {
   const limit = 10 * 1024 * 1024;

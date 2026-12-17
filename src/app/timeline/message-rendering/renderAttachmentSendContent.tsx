@@ -151,7 +151,7 @@ export const renderAttachmentSendContent = ({
               pastes &&
               pasteAttachments && {
                 pastes,
-                autoPreview: !!template.autoPreview,
+                autoPreview: !!template.mediaAutoLoad,
                 hiddenEventIds: pasteAttachments.hiddenEventIds,
               }
             }
