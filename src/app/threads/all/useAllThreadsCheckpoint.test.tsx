@@ -25,7 +25,10 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
+import {
+  MINDROOM_ACTIVE_RUNS_EVENT,
+  observeActiveRunsSync,
+} from '../../matrix/protocol/activeRunsContract';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
 import {
   clearThreadReceiptTargets,
@@ -45,6 +48,7 @@ import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThrea
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
 import { useThreadOverviewRefreshCounter } from '../overview/threadOverviewRefreshCounter';
 import { useRoomThreadSummaryState } from '../../event-store/threads/useRoomThreadSummaryState';
+import { useThreadStreamingState } from '../../event-store/threads/useThreadStreamingState';
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { displayThreadMessageCount } from '../overview/compactThreadCardViewModel';
@@ -4151,6 +4155,78 @@ const sectionAgentMember = (room: Room) => {
   room.currentState.setStateEvents([member]);
   return member;
 };
+
+it.each([false, true])(
+  'moves a cached zero-reply Space card into Working on the first live sync (early mount: %s)',
+  async (early) => {
+    const { room, multi, store, wrapper } = coldVisit();
+    const mx = room.client;
+    const sync = vi.spyOn(mx, 'getSyncStateData').mockReturnValue(null);
+    observeActiveRunsSync(mx);
+    const agent = sectionAgentMember(room).getStateKey()!;
+    const { key, threadRootId } = liveBench(room);
+    const ts = Date.now();
+    const run = new MatrixEvent({
+      type: MINDROOM_ACTIVE_RUNS_EVENT,
+      event_id: '$cached-zero-reply-run',
+      room_id: room.roomId,
+      sender: agent,
+      state_key: agent,
+      origin_server_ts: ts,
+      content: {
+        version: 1,
+        updated_at: ts,
+        ttl_ms: 30_000,
+        threads: [{ thread_id: threadRootId }],
+      },
+    });
+    const replay = () => {
+      const cached = { fromCache: true };
+      sync.mockReturnValue(cached);
+      room.currentState.setStateEvents([run]);
+      mx.emit(RoomStateEvent.Events, run, room.currentState, null);
+      mx.emit(ClientEvent.Sync, SyncState.Prepared, null, cached);
+    };
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
+    if (!early) replay();
+
+    const space = multi('space');
+    const status = () => space.result.current.result.entryByKey.get(key)?.threadRecord.status;
+    const section = () =>
+      space.result.current.result.sections.find(({ rootIds }) => rootIds.includes(key))?.id;
+    await waitFor(() => expect(space.result.current.checkpoint.restored).toBe(true));
+    expect(room.getThread(threadRootId)).toBeNull();
+    expect(store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
+    vi.useFakeTimers();
+    try {
+      if (early) {
+        act(() => {
+          replay();
+          // Let cache-state invalidation finish before the event-free live delta.
+          vi.advanceTimersByTime(150);
+        });
+      }
+      const composer = renderHook(() => useThreadStreamingState(room, threadRootId), { wrapper });
+      expect(composer.result.current).toBe(false);
+      expect(status()).toMatchObject({ replyCount: 0, isStreaming: false });
+      expect(section()).not.toBe('working');
+
+      // The first live delta need not repeat the state event or deliver any room events.
+      act(() => {
+        const live = { fromCache: false };
+        sync.mockReturnValue(live);
+        mx.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Prepared, live);
+        vi.advanceTimersByTime(150);
+      });
+      expect(composer.result.current).toBe(true);
+      expect(store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
+      expect(status()).toMatchObject({ replyCount: 0, isStreaming: true });
+      expect(section()).toBe('working');
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
 
 it.each(['thread update', 'sync reset'])(
   'moves a read All Threads card into Quiet when only its SDK highlight count clears (%s)',

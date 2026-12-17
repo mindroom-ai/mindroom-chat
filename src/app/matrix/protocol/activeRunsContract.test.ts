@@ -228,6 +228,41 @@ describe('parseActiveRunsStateEvent and selectActiveRuns', () => {
 
 describe('roomActiveRuns', () => {
   it.each([false, true])(
+    'wakes early attached readers only when cached state was replayed (%s)',
+    (replayed) => {
+      const store = createClient({ baseUrl: 'http://localhost:1' }).store;
+      const client = createMatrixClient({
+        baseUrl: 'http://localhost:1',
+        userId: VIEWER,
+        accessToken: 'fixture-token',
+        store,
+      });
+      const sync = vi.spyOn(client, 'getSyncStateData').mockReturnValue(null);
+      const keep = vi.fn();
+      const gone = vi.fn();
+      const waiting = client.listenerCount(ClientEvent.Sync);
+      onActiveRunsLive(client, keep);
+      const unsubscribe = onActiveRunsLive(client, gone);
+      expect(client.listenerCount(ClientEvent.Sync)).toBe(waiting);
+
+      if (replayed) {
+        const cached = { fromCache: true };
+        sync.mockReturnValue(cached);
+        client.emit(ClientEvent.Sync, SyncState.Prepared, null, cached);
+      }
+      expect(keep).not.toHaveBeenCalled();
+      unsubscribe();
+      const live = { fromCache: false };
+      sync.mockReturnValue(live);
+      client.emit(ClientEvent.Sync, SyncState.Prepared, null, live);
+      expect(keep).toHaveBeenCalledTimes(replayed ? 1 : 0);
+      expect(gone).not.toHaveBeenCalled();
+      expect(client.listenerCount(ClientEvent.Sync)).toBe(waiting - 1);
+      markClientClosed(client);
+    }
+  );
+
+  it.each([false, true])(
     'keeps the replay fenced if no reader is mounted during reconnect (prior reader: %s)',
     async (priorReader) => {
       const store = createClient({ baseUrl: 'http://localhost:1' }).store;

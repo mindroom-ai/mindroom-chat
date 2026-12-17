@@ -82,7 +82,7 @@ export const observeActiveRunsSync = (client: MatrixClient): void => {
     if (state !== SyncState.Prepared && state !== SyncState.Syncing) return;
     replayGates.set(client, null);
     stop();
-    gate.listeners.forEach((notify) => notify());
+    if (gate.replaying) gate.listeners.forEach((notify) => notify());
     gate.listeners.clear();
   };
   replayGates.set(client, gate);
@@ -94,12 +94,13 @@ export const observeActiveRunsSync = (client: MatrixClient): void => {
   });
 };
 
-/** Wake interested readers once, even if the first live delta repeats no active-runs state. */
+/** Wake readers after cache replay, even if they attached before it or no run state is repeated. */
 export const onActiveRunsLive = (client: MatrixClient, listener: () => void): (() => void) => {
-  if (!isReplayingActiveRuns(client)) return () => {};
-  observeActiveRunsSync(client);
+  const replaying = isReplayingActiveRuns(client);
+  if (replaying) observeActiveRunsSync(client);
   const gate = replayGates.get(client);
   if (!gate) return () => {};
+  gate.replaying ||= replaying;
   gate.listeners.add(listener);
   return () => gate.listeners.delete(listener);
 };
