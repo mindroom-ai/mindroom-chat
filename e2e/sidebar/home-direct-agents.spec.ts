@@ -176,7 +176,9 @@ test('Home keeps an Invite draft tied to its original agent DM', async ({ page }
     registerDisposableUser(`hda_invitee_${RUN}`, PASSWORD),
   ]);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
-  await homeNav(page).getByRole('tab', { name: /^Agents(?:,|$)/ }).click();
+  await homeNav(page)
+    .getByRole('tab', { name: /^Agents(?:,|$)/ })
+    .click();
   const agents = page.getByTestId('home-agents-section');
   await roomLink(agents, older).hover();
   await agents.getByRole('button', { name: 'More Options', exact: true }).click();
