@@ -78,7 +78,10 @@ export function ThreadBannerStepButtons({
   const canvasWork = useCanvasWork();
   const canvasBlocksStep = useAtomValue(canvasWork).length > 0;
   const runStep = (run?: () => boolean) =>
-    !editInProgress && !store.get(composerWork) && !store.get(canvasWork).length && (run?.() ?? false);
+    !editInProgress &&
+    !store.get(composerWork) &&
+    !store.get(canvasWork).length &&
+    (run?.() ?? false);
   const step = (event: KeyboardEvent, run?: () => boolean) => {
     const { target } = event;
     return (

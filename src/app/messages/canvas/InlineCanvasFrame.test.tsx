@@ -840,7 +840,17 @@ describe('InlineCanvasFrame as a host', () => {
     });
   });
 
-  it('blocks Full thread steps while either a timeline or folded panel answer is staged', async () => {
+  it('blocks Full thread steps while either a timeline or folded panel answer is staged', async ({
+    onTestFinished,
+  }) => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    onTestFinished(() => vi.unstubAllGlobals());
     const work = createCanvasWork();
     const inlineRequest = event();
     const panelRequest = makeUiEvent({ action: 'show_canvas', canvas }, { event_id: '$panel' });
