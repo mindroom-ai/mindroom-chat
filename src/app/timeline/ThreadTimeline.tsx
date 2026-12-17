@@ -113,6 +113,7 @@ import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { isFirstDecryptionPending } from './message-rendering/useDecryptionRepaint';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { firstUnreadThreadRow } from './threadOpeningUnread';
 import { hasMeasuredThreadOpeningWindow } from './timelineOpeningGeometry';
 import { useReaderSees } from './useReaderSees';
@@ -1376,18 +1377,23 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const presented = opening.eventId
       ? unreadMarkerRef.current
       : ledger.virtualInnerRef.current?.querySelector('[data-message-id]');
-    if (presented && scrollRef.current?.clientHeight && readerSees()) {
-      // Visibility is the commit point; Back cannot cancel the frozen scoped receipt.
-      void markThreadAsRead(
-        mx,
-        room.roomId,
-        threadId,
-        settings.hideActivity,
-        undefined,
-        opening.events,
-        { target: opening.target }
-      );
+    const area = scrollRef.current;
+    if (!presented || !area?.clientHeight || !readerSees()) return;
+    if (opening.eventId) {
+      const { top, bottom } = readableScrollBounds(area);
+      const divider = presented.getBoundingClientRect();
+      if (divider.bottom <= top || divider.top >= bottom) return;
     }
+    // Visibility is the commit point; Back cannot cancel the frozen scoped receipt.
+    void markThreadAsRead(
+      mx,
+      room.roomId,
+      threadId,
+      settings.hideActivity,
+      undefined,
+      opening.events,
+      { target: opening.target }
+    );
   }, [
     hideOpeningThreadRows,
     opening,

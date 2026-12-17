@@ -1,8 +1,14 @@
 import type { ReceiptType, MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { isEventId, isRoomId } from '../lib/matrixIds';
-import { getSafeLocalStorage, getStorageItemSafe, removeStorageItemSafe, setStorageItemSafe } from '../lib/safeLocalStorage';
+import {
+  getSafeLocalStorage,
+  getStorageItemSafe,
+  removeStorageItemSafe,
+  setStorageItemSafe,
+} from '../lib/safeLocalStorage';
 import { isClientDeactivated } from './client/closeClient';
+import { confirmedReceiptTarget } from './receiptTargets';
 import { boundedReceiptFacts } from './threadReceiptTargets';
 
 // A successful POST can precede saved sync. Keep its exact position, not the SDK's local echo.
@@ -11,8 +17,11 @@ const keyOf = (user: string) => `mindroom.scopedReceiptAcks:${encodeURIComponent
 const scopeKey = (roomId: string, scope: string) => `${roomId}\n${scope}`;
 const accounts = new Map<string, { byScope: Map<string, Ack[]> }>();
 const valid = (value: unknown): value is Ack =>
-  Array.isArray(value) && value.length === 4 && isRoomId(value[0]) &&
-  (value[1] === MAIN_ROOM_TIMELINE || isEventId(value[1])) && isEventId(value[2]) &&
+  Array.isArray(value) &&
+  value.length === 4 &&
+  isRoomId(value[0]) &&
+  (value[1] === MAIN_ROOM_TIMELINE || isEventId(value[1])) &&
+  isEventId(value[2]) &&
   Number.isFinite(value[3]);
 const parse = (raw: string | null): Ack[] => {
   try {
@@ -24,7 +33,11 @@ const parse = (raw: string | null): Ack[] => {
 };
 const index = (facts: Ack[]) => {
   const byScope = new Map<string, Ack[]>();
-  for (const ack of boundedReceiptFacts(facts, ([room, scope, event]) => `${scopeKey(room, scope)}\n${event}`).values()) {
+  const bounded = boundedReceiptFacts(
+    facts,
+    ([room, scope, event]) => `${scopeKey(room, scope)}\n${event}`
+  );
+  for (const ack of bounded.values()) {
     const key = scopeKey(ack[0], ack[1]);
     const entries = byScope.get(key);
     if (!entries) byScope.set(key, [ack]);
@@ -48,17 +61,27 @@ export const clearScopedReceiptAcks = (user: string) => {
   removeStorageItemSafe(getSafeLocalStorage(), keyOf(user));
 };
 
-export const sendScopedReceipt = async (mx: MatrixClient, event: MatrixEvent, type: ReceiptType, scope: string) => {
+export const sendScopedReceipt = async (
+  mx: MatrixClient,
+  event: MatrixEvent,
+  type: ReceiptType,
+  scope: string
+) => {
   const user = mx.getUserId();
   if (!user || mx.isGuest?.() || isClientDeactivated(mx)) return;
   const account = accountOf(user);
-  const ack = [event.getRoomId(), scope, event.getId(), event.getTs()];
+  const ts = confirmedReceiptTarget(event)?.origin_server_ts;
+  const ack = [event.getRoomId(), scope, event.getId(), ts];
   const posted = mx.sendReceipt(event, type, { thread_id: scope });
   if (!posted || !valid(ack)) return posted;
   await posted;
   if (isClientDeactivated(mx) || accounts.get(user) !== account) return;
   const storage = getSafeLocalStorage();
   const key = keyOf(user);
-  account.byScope = index([ack, ...parse(getStorageItemSafe(storage, key)), ...[...account.byScope.values()].flat()]);
+  account.byScope = index([
+    ack,
+    ...parse(getStorageItemSafe(storage, key)),
+    ...[...account.byScope.values()].flat(),
+  ]);
   setStorageItemSafe(storage, key, JSON.stringify([...account.byScope.values()].flat()));
 };

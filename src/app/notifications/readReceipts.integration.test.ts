@@ -129,7 +129,14 @@ describe('thread receipt unread state with SDK models', () => {
 
     // Use a fresh SDK room so the first send's optimistic echo cannot hide the retry.
     vi.spyOn(mx, 'getRoom').mockReturnValue(replay);
+    const older = message('$older', 2500, '$root');
+    const delayed = deferred<Record<string, never>>();
+    requests.mockReturnValueOnce(delayed.promise);
+    const olderRead = markThreadAsRead(mx, ROOM_ID, '$root', false, undefined, [older]);
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
     await dispatch();
+    delayed.resolve({});
+    await olderRead;
     expect(requests).toHaveBeenLastCalledWith(
       'POST',
       expect.stringMatching(/m\.read\.private\/%24finish$/),

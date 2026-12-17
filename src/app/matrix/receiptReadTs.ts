@@ -382,7 +382,9 @@ export const exactThreadReceiptState = (
   }
   const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
-  if (roomId) for (const [, , id, ts] of scopedReceiptAcks(userId, roomId, threadId)) advance(id, ts);
+  if (roomId) {
+    for (const [, , id, ts] of scopedReceiptAcks(userId, roomId, threadId)) advance(id, ts);
+  }
   for (const id of threadedReceiptEventIds(room, userId, threadId, thread, acknowledgedOnly)) {
     if (readPositions.has(id)) continue;
     const raw = find(id);

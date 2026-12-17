@@ -493,15 +493,23 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
     const read = receipts(backlog.rootId);
     let failReceipt = true;
     await page.route(/\/receipt\//, async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
       const { thread_id: scope } = route.request().postDataJSON() as { thread_id?: string };
       if (scope === backlog.rootId && failReceipt) {
-        await route.fulfill({ status: 403, json: { errcode: 'M_FORBIDDEN' } });
+        await route.fulfill({
+          status: 403,
+          headers: { 'access-control-allow-origin': '*' },
+          json: { errcode: 'M_FORBIDDEN' },
+        });
       } else await route.continue();
     });
     try {
+      await page.bringToFront();
       await open(backlog);
       await expect.poll(() => incremental).toBeGreaterThan(0);
       await checkStart('held-sync');
+      expect(await page.evaluate(() => document.hasFocus())).toBe(true);
+      await expect.poll(() => read.dispatched).toEqual([backlog.newestId]);
       await expect.poll(() => read.responses).toEqual([[backlog.newestId, 403]]);
       failReceipt = false;
 

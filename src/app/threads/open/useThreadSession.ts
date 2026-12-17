@@ -73,6 +73,7 @@ const initialState = {
 
 type ThreadSessionState = typeof initialState & {
   cacheCoverage?: ThreadCacheCoverage;
+  /** The live segment proven during this bootstrap, or null for a window without an SDK model. */
   openingWindow?: EventTimeline | null;
   detachedTarget?: { route: ThreadRoute; event: MatrixEvent };
   /** Complete cache is independent of first-page initialization, but not a room sync gap or newer SDK state. */
@@ -897,7 +898,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         sdkReady,
         settled: initialCacheHydrated && !openInFlight && (sdkReady || loadError),
         windowReady:
-          tailLoaded && !firstPaintHeld && !live?.getPaginationToken(Direction.Forward) &&
+          tailLoaded &&
+          !firstPaintHeld &&
+          !live?.getPaginationToken(Direction.Forward) &&
           (state.openingWindow === (live ?? null) || completeCacheValid),
         firstPaintHeld,
         editResetEpoch,
