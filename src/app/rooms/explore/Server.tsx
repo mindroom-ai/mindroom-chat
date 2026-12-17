@@ -4,7 +4,6 @@ import { useAtomValue } from 'jotai';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { JoinRule, type IPublicRoomsChunkRoom } from 'matrix-js-sdk';
 import { Page, PageContent, PageContentCenter, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { RoomCard, RoomCardGrid } from '../RoomCard';
@@ -16,13 +15,11 @@ import { EXPLORE_PATH } from '../../routes/paths';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { useRouteParam } from '../../navigation/useRoomRouteParams';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import { mxcUrlToHttp } from '../../matrix/mediaUrl';
+import { isDirectorySpace, readDirectoryRoomListing } from '../publicRoomDirectory';
 import { renderTopicText } from './exploreRoomCard';
 import * as css from './style.css';
 
 const PAGE_LIMIT = 24;
-
-type PublicRoom = IPublicRoomsChunkRoom & { join_rule?: string; room_type?: string };
 
 /** The public room directory of a server, with search. */
 export function PublicRooms() {
@@ -54,7 +51,7 @@ export function PublicRooms() {
     setSearchParams(value ? { term: value } : {});
   };
 
-  const rooms = (data?.chunk ?? []) as PublicRoom[];
+  const rooms = data?.chunk ?? [];
 
   return (
     <Page>
@@ -116,30 +113,18 @@ export function PublicRooms() {
               )}
               {rooms.length > 0 && (
                 <RoomCardGrid>
-                  {rooms.map((room) => {
-                    const space = room.room_type === 'm.space';
-                    const avatarUrl = room.avatar_url
-                      ? (mxcUrlToHttp(client, room.avatar_url, useAuthentication, 96, 96, 'crop') ??
-                        undefined)
-                      : undefined;
-                    return (
-                      <RoomCard
-                        key={room.room_id}
-                        roomIdOrAlias={room.canonical_alias ?? room.room_id}
-                        roomId={room.room_id}
-                        name={room.name}
-                        avatarUrl={avatarUrl}
-                        allRooms={joinedRoomIds}
-                        topic={room.topic}
-                        memberCount={room.num_joined_members}
-                        roomType={room.room_type}
-                        joinRule={room.join_rule ?? JoinRule.Public}
-                        viaServers={server ? [server] : undefined}
-                        onView={space ? navigateSpace : navigateRoom}
-                        renderTopicViewer={renderTopicText}
-                      />
-                    );
-                  })}
+                  {rooms.map((room) => (
+                    <RoomCard
+                      key={room.room_id}
+                      {...readDirectoryRoomListing(client, useAuthentication, room)}
+                      roomIdOrAlias={room.canonical_alias ?? room.room_id}
+                      allRooms={joinedRoomIds}
+                      roomType={room.room_type}
+                      viaServers={server ? [server] : undefined}
+                      onView={isDirectorySpace(room) ? navigateSpace : navigateRoom}
+                      renderTopicViewer={renderTopicText}
+                    />
+                  ))}
                 </RoomCardGrid>
               )}
             </Box>
