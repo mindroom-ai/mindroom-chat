@@ -10,6 +10,7 @@ import {
   RelationType,
   Room,
   RoomEvent,
+  type IEvent,
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
@@ -114,12 +115,13 @@ const question = (id: string, ts: number) =>
     },
   });
 
-const committedAnswer = new MatrixEvent({
+const committedAnswer = {
   event_id: '$winner',
   room_id: ROOM_ID,
   sender: AGENT,
   type: 'io.mindroom.interactive_answer',
   origin_server_ts: 2500,
+  unsigned: {},
   content: {
     version: 1,
     'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
@@ -128,7 +130,7 @@ const committedAnswer = new MatrixEvent({
     answerer_user_id: BOB,
     'io.mindroom.suppress_push': true,
   },
-}).event;
+} satisfies IEvent;
 
 const triggerHealth = (ts: number, sender = AGENT, status = 'failed') =>
   event({
@@ -660,9 +662,8 @@ describe('readThreadSignals', () => {
     });
     const { mx, room, thread } = await setup(root, []);
     vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
-    const fetch = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
-      chunk: [committedAnswer, prompt.event],
-    });
+    const fetch = vi.spyOn(mx, 'fetchRelations');
+    vi.mocked(mx.http.authedRequest).mockResolvedValue({ chunk: [committedAnswer, prompt.event] });
     await thread.initialize();
     expect(fetch).toHaveBeenCalledWith(
       ROOM_ID,
