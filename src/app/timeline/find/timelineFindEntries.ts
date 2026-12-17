@@ -53,9 +53,11 @@ export function timelineFindEntries({
   readUptoAbsoluteIndex,
 }: Options): TimelineFindEntry[] {
   // Neither silent fold is searchable; both end the preceding group, but only audits own a date.
-  const isSilentFold = (event: MatrixEvent) =>
-    !!isFoldBreak?.(event) &&
-    (isSilentScheduledEvent(event, roomFor(event)) || isQuietLiveReply(event, roomFor(event)));
+  const isSilent = (event: MatrixEvent) => {
+    const room = roomFor(event);
+    return isSilentScheduledEvent(event, room) || isQuietLiveReply(event, room);
+  };
+  const isSilentFold = (event: MatrixEvent) => !!isFoldBreak?.(event) && isSilent(event);
   const isDatedFold = (index: number) => {
     const event = events[index];
     return !!event && isSilentFold(event) && !!readSilentRun(event);
@@ -91,8 +93,7 @@ export function timelineFindEntries({
       !id ||
       !context ||
       event.isRedacted() ||
-      isSilentScheduledEvent(event, roomFor(event)) ||
-      isQuietLiveReply(event, roomFor(event)) ||
+      isSilent(event) ||
       isRowlessTimelineEvent(event) ||
       isQuietMarker?.(event)
     )

@@ -10,6 +10,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { IEvent } from 'matrix-js-sdk';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { isRecord } from '../../lib/isRecord';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import {
@@ -19,6 +20,7 @@ import {
 import {
   isSilentScheduledEvent,
   isSilentScheduledRawEvent,
+  isTrustedQuietRawEvent,
 } from '../../matrix/protocol/silentScheduleRun';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { buildVisibleThreadParticipantMap, isVisibleThreadReplyEventType } from './threadUtils';
@@ -84,7 +86,7 @@ export const collectThreadWriterIds = (
   events: readonly MatrixEvent[],
   rootId: string,
   room?: Room
-): string[] => buildVisibleThreadParticipantMap([...events], Infinity, room).get(rootId) ?? [];
+): string[] => buildVisibleThreadParticipantMap(events, Infinity, room).get(rootId) ?? [];
 
 /**
  * Counts `rootId`'s replies by wire type. When SDK events are available, use their redaction
@@ -109,7 +111,7 @@ export const readRawThreadReplies = (
       );
     })
     .sort((a, b) => (b.origin_server_ts ?? 0) - (a.origin_server_ts ?? 0));
-  // Count title notices and silent wakes toward completeness, but not as writers.
+  // Title notices and quiet activity count toward completeness, but not as writers.
   const writerIds = new Set<string>();
   for (const reply of replies) {
     if (!reply.sender) continue;
@@ -121,9 +123,10 @@ export const readRawThreadReplies = (
       if (isRecord(replacement)) content = replacement;
     }
     const silent = resolved
-      ? isSilentScheduledEvent(resolved, room)
+      ? isSilentScheduledEvent(resolved, room) || isQuietBeforeDelivery(resolved, room)
       : isSilentScheduledRawEvent(reply, room) ||
-        isSilentScheduledRawEvent({ ...reply, content }, room);
+        isSilentScheduledRawEvent({ ...reply, content }, room) ||
+        isTrustedQuietRawEvent(reply, content, room);
     if (!silent && !isThreadSummaryContent(content ?? {})) writerIds.add(reply.sender);
   }
   return {

@@ -172,7 +172,7 @@ const roomList = (initial: {
     const { estimateSize, getItemKey } = roomTimelineRowSizing({
       compactLayout: !!initial.compact,
       showThreadRepliesInRoom: false,
-      hasRoomLeadingTile: leadingOffset > 0,
+      roomLeadingKey: leadingOffset > 0 ? '__room_intro__' : undefined,
       roomWindowRows: windowRows,
       windowStart: range.start,
       roomRowsRef,

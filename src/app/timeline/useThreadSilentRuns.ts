@@ -356,7 +356,6 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
   return snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
 }
 
-/** Keep the fork prefix and root in place; merge the audits into the thread's own rows only. */
 /** Fork prefixes can show quiet notices owned by another room. */
 export const quietThreadNoticeRoom = (event: MatrixEvent, room: Room): Room | undefined => {
   const id = event.getRoomId();
@@ -364,6 +363,7 @@ export const quietThreadNoticeRoom = (event: MatrixEvent, room: Room): Room | un
   return isQuietLiveReply(event, owner) ? owner : undefined;
 };
 
+/** Keep the fork prefix and root in place; merge the audits into the thread's own rows only. */
 export const projectThreadSilentRuns = (
   rows: MatrixEvent[],
   runs: MatrixEvent[],

@@ -11,7 +11,7 @@ import { getActiveAnnotationsByKey } from '../../matrix/protocol/reactionAnnotat
 import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent';
 import { getEditedEvent, getEventReactions } from '../../matrix/room';
 import { DEFAULT_THREAD_TAIL_EVENT_COUNT, getThreadTailEvents } from '../../matrix/thread';
-import { getCurrentReplyPhase } from '../../matrix/client/syncedEdits';
+import { getCurrentReplyPhase, isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 
 const getPreferredEdit = (
   mEvent: MatrixEvent,
@@ -53,6 +53,7 @@ export const isEventStreaming = (
   relations: Relations | undefined,
   timelineSet: ReturnType<Room['getUnfilteredTimelineSet']>
 ): boolean => {
+  if (isQuietBeforeDelivery(mEvent, timelineSet.room ?? undefined)) return false;
   const phase = getCurrentReplyPhase(mEvent, getPreferredEdit(mEvent, timelineSet));
   return (
     phase === 'live' ||

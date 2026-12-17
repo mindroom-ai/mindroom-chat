@@ -21,7 +21,6 @@ import {
   foldFormedOverRows,
   loadedRangeOfRows,
   liveSilentRunFold,
-  roomQuietNotices,
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
@@ -43,9 +42,9 @@ type UseMembershipFoldsOptions = {
   isSkipped: (event: MatrixEvent) => boolean;
   /** Event IDs that must remain visible (route or jump targets). */
   pinnedIds: ReadonlySet<string>;
-  /** Ordered Threads use loaded room events for a disclosure outside the virtual rows. */
   room?: Room;
-  overviewEvents?: readonly MatrixEvent[];
+  /** Ordered Threads place Working outside the ordinary room rows. */
+  foldLiveRuns?: boolean;
   rowRevision?: readonly unknown[];
   /** Persistent expanded-fold anchors shared across surface switches (e.g. RoomSurface ↔ Compact). */
   openState?: [ReadonlySet<string>, Dispatch<SetStateAction<ReadonlySet<string>>>];
@@ -64,13 +63,12 @@ export const useMembershipFolds = ({
   isSkipped,
   pinnedIds,
   room,
-  overviewEvents,
+  foldLiveRuns = true,
   rowRevision,
   openState,
 }: UseMembershipFoldsOptions): {
   view: MembershipFoldView;
   rows: RoomRowProjection;
-  overviewLiveRuns: readonly MatrixEvent[];
   toggle: (fold: MembershipFold) => void;
 } => {
   // An event that decrypts in place brings no new rows. One that then draws nothing (a call
@@ -97,13 +95,12 @@ export const useMembershipFolds = ({
   const rowLive = useMemo(() => {
     void rowRevision;
     void decryptions;
-    return room && !overviewEvents
+    return room && foldLiveRuns
       ? events
           .filter((event) => isQuietLiveReply(event, room))
           .map((event) => liveSilentRunFold(event, room))
       : [];
-  }, [decryptions, events, overviewEvents, room, rowRevision]);
-  const overviewLiveRuns = room && overviewEvents ? roomQuietNotices(room, overviewEvents) : [];
+  }, [decryptions, events, foldLiveRuns, room, rowRevision]);
   const breakIds = useMemo(() => new Set(rowLive.map(({ key }) => key)), [rowLive]);
   const folds = useMemo(() => {
     void decryptions;
@@ -145,7 +142,7 @@ export const useMembershipFolds = ({
     [setOpenAnchorIds]
   );
 
-  return { view, rows, toggle, overviewLiveRuns };
+  return { view, rows, toggle };
 };
 
 const sameRange = (a: TimelineRange, b: TimelineRange): boolean =>

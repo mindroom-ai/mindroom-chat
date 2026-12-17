@@ -102,6 +102,7 @@ import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines
 import { relatedAttachmentIdentity } from '../event-store/timeline/completeAttachmentSends';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
+import { quietThreadNoticeRoom } from './useThreadSilentRuns';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
@@ -462,7 +463,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         eventBelongsToThread(event, threadId) &&
         isSilentScheduledWakeCandidate(event);
       const wake = wakeCandidate && isSilentScheduledWake(event, room);
-      if (grouping && wake) rebuildRows = true;
+      if ((grouping && wake) || (indexed && quietThreadNoticeRoom(event, room))) rebuildRows = true;
       if (wakeCandidate) {
         // A detached supplemental event can decrypt after it first enters the projection.
         const wakes = supplementalSilentWakesRef.current;
@@ -482,8 +483,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       queueMicrotask(() => {
         queued = false;
         if (!current) return;
-        // A known wake can leave the row projection after decryption, not just change content.
-        if (rebuildRows && groupRenderersEnabledRef.current) notifyEventsChanged();
+        // A late key can change fold membership, not just the message's content.
+        if (rebuildRows) notifyEventsChanged();
         else forceDataRender();
         rebuildRows = false;
       });
@@ -947,11 +948,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const groupedTailIds = pluginGroups?.hiddenEventIds;
   const isHiddenBeforeTurnFolds = useCallback(
     (event: MatrixEvent) =>
-      !!silentRuns?.breaks.has(event.getId() ?? '') ||
+      isSilentFoldBreak(event.getId() ?? '') ||
       threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
       workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
       isHiddenBeforeFolding(event),
-    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
+    [isHiddenBeforeFolding, isSilentFoldBreak, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
   );
   const isTurnRowSkipped = useMemo(
     () =>
@@ -1354,7 +1355,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     return timelineFindEntries({
       events: threadEvents,
       isSkipped: isReplyAboveRowHidden,
-      isFoldBreak: (event) => silentRuns?.breaks.has(event.getId() ?? '') === true,
+      isFoldBreak: (event) => isSilentFoldBreak(event.getId() ?? ''),
       isQuietMarker: isTurnQuietMarker,
       roomFor: (event) =>
         rowEventRoom(
@@ -1380,7 +1381,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     mx,
     room,
     rowDataRevision,
-    silentRuns,
+    isSilentFoldBreak,
     threadEventIndexMap,
     threadEvents,
     settings.messageLayout,

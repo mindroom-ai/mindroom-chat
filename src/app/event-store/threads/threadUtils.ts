@@ -9,6 +9,7 @@ import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { getThreadMessagePreviewText } from './threadMessagePreview';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
+import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
@@ -295,7 +296,7 @@ export const buildVisibleThreadReplyCountMap = (
 };
 
 export const buildVisibleThreadParticipantMap = (
-  events: VisibleThreadEventLike[],
+  events: readonly MatrixEvent[],
   maxParticipants = 3,
   room?: Room
 ): Map<string, string[]> => {
@@ -311,7 +312,7 @@ export const buildVisibleThreadParticipantMap = (
     }
     seenEventIds.add(eventId);
 
-    if (!isVisibleThreadReplyEvent(event, room)) return;
+    if (!isVisibleThreadReplyEvent(event, room) || isQuietBeforeDelivery(event, room)) return;
 
     const senderId = getThreadParticipantSenderId(event);
     if (!senderId) return;

@@ -257,8 +257,8 @@ export type RoomRowSizingOptions = SharedRowSizingOptions & {
   isHiddenForDate?: (event: MatrixEvent) => boolean;
   isPinBatch?: (event: MatrixEvent) => boolean;
   showThreadRepliesInRoom?: boolean;
-  /** Whether index 0 of the room virtualizer holds the intro or leading pins. */
-  hasRoomLeadingTile?: boolean;
+  /** The key of the intro, leading pins or Working tile at index zero. */
+  roomLeadingKey?: string;
   roomWindowRows?: readonly MatrixEvent[];
   windowStart?: number;
   roomRowsRef: MutableRefObject<MatrixEvent[]>;
@@ -339,7 +339,7 @@ const rowContentSizing = (
 };
 
 export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizing => {
-  const leadingOffset = o.hasRoomLeadingTile ? 1 : 0;
+  const leadingOffset = o.roomLeadingKey ? 1 : 0;
   const disclosurePx = disclosureHeight(o.coarsePointer);
   const estimateOpts = {
     ...sharedEstimateOptions(o),
@@ -405,7 +405,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     );
   };
   const getItemKey = (index: number): string | number => {
-    if (leadingOffset && index === 0) return ROOM_INTRO_KEY;
+    if (o.roomLeadingKey && index === 0) return o.roomLeadingKey;
     const rowIndex = index - leadingOffset;
     return o.roomWindowRows?.[rowIndex]?.getId() ?? (o.windowStart ?? 0) + rowIndex;
   };
@@ -444,7 +444,8 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         return (
           !!o.hiddenIds?.has(candidateId) ||
           o.turnFolds?.breaks.get(candidateId)?.open === false ||
-          (!!silentFold && isRowlessTimelineEvent(candidate))
+          (!!silentFold &&
+            !rowOwnsDate(candidate, isUndatedBreak(o.silentRuns?.breaks.get(candidateId))))
         );
       }
     );

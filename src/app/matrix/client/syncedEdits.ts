@@ -340,6 +340,8 @@ export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean =>
   isQuietReply(event, room) && !room?.client?.isUserIgnored?.(event.getSender() ?? '');
 
 /** Wire hints help accounting until clear content is available; they cannot create Working. */
-export const isQuietBeforeDelivery = (event: MatrixEvent, room?: Room): boolean =>
-  isQuietReply(event, room) ||
-  (hasPendingQuietDecryption(event, room) && !quietReplacementContent(event, room));
+export const isQuietBeforeDelivery = (event: MatrixEvent, room?: Room): boolean => {
+  if (!hasPendingQuietDecryption(event, room)) return isQuietReply(event, room);
+  const replacement = quietReplacementContent(event, room);
+  return !replacement || hasQuietProgress(replacement);
+};

@@ -168,7 +168,7 @@ export const hasQuietProgress = (content: Record<string, unknown>): boolean =>
 export const isTrustedQuietProgress = (
   event: MatrixEvent,
   room: Room | undefined,
-  content = event.getContent()
+  content: Record<string, unknown>
 ): boolean =>
   hasQuietProgress(content) &&
   matchesEnum(event.getType(), EventType.RoomMessage) &&
@@ -183,6 +183,17 @@ export const hasPendingQuietDecryption = (event: MatrixEvent, room?: Room): bool
   !event.isRedacted() &&
   hasQuietLiveStatus(event.getWireContent()) &&
   isScheduleSender(event.getSender(), event.getRoomId(), room);
+
+/** A pending wire hint loses to a clear public revision, not to another quiet checkpoint. */
+export const isQuietPreview = (
+  event: MatrixEvent,
+  room: Room | undefined,
+  content: Record<string, unknown> | undefined,
+  hasReplacement: boolean
+): boolean =>
+  (!!content && isTrustedQuietProgress(event, room, content)) ||
+  ((!hasReplacement || (!!content && hasQuietProgress(content))) &&
+    hasPendingQuietDecryption(event, room));
 
 /** Delivery accounting for serialized search results and bundled replies. */
 export const isTrustedQuietRawEvent = (

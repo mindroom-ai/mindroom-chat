@@ -48,6 +48,7 @@ import {
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { isQuietBeforeDelivery } from '../matrix/client/syncedEdits';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import {
   markMainTimelineAsRead,
@@ -448,7 +449,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     const followsLiveEnd = atLiveEnd && followsLatest(area);
     if (followsLiveEnd && atBottomRef.current && readerSees()) {
       if (o.readsMainTimeline !== false) void markMainTimelineAsRead(mx, room.roomId, hideActivity);
-    } else if (isRoomRow) {
+    } else if (isRoomRow && !isQuietBeforeDelivery(event, room)) {
       const marker = getRoomUnreadInfo(room);
       if (marker && marker.readUptoEventId !== o.unreadInfo?.readUptoEventId) {
         o.setUnreadInfo?.(marker);

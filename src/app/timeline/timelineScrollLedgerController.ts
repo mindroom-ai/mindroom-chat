@@ -990,7 +990,7 @@ export const useTimelineScrollLedgerController = ({
     const clampedPx =
       beforeShrinkTop !== undefined &&
       Math.ceil(top) >= scrollElement.scrollHeight - scrollElement.clientHeight
-        ? Math.max(0, beforeShrinkTop - top)
+        ? Math.min(-roomAnchorDeltaPx, Math.max(0, beforeShrinkTop - top))
         : 0;
     const delta = roomAnchorDeltaPx + clampedPx;
     if (clampedPx) v.scrollOffset = top + readVirtualizerHoldOffset(v);

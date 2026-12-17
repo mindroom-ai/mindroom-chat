@@ -30,7 +30,7 @@ import {
 import { findCompactCard, isVisibleCompactCard } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
-import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
+import { CompactRoomVerticalBody, type CompactListBodyProps } from './CompactRoomVerticalBody';
 import * as css from './CompactRoomView.css';
 import { holdCompactRowOrder, sectionRowKey, step } from './compactShownOrder';
 import {
@@ -414,6 +414,26 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         viewModel,
       }),
   };
+  const body: CompactListBodyProps = {
+    variant,
+    scopeKey,
+    cards,
+    getRowId: props.getRowId,
+    memory: props.memory,
+    focusRequest: props.focusRequest,
+    pinError: props.pinError,
+    leadingContent: props.leadingContent,
+    notice,
+    folded,
+    sectionCounts,
+    countPending: props.countPending,
+    emptyNeedsYouLabel,
+    bucketMotion,
+    onViewport: props.onViewport,
+    quietStaleAction,
+    fixedDone: doneForcedOpen,
+    onToggleFold: props.onToggleFold,
+  };
   return (
     <Box
       ref={resolvedHostRef}
@@ -422,66 +442,32 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     >
       {columnsShown && heldSections ? (
         <CompactRoomColumnsBody
-          variant={variant}
-          scopeKey={scopeKey}
-          cards={cards}
-          getRowId={props.getRowId}
+          {...body}
           getRecord={props.getRecord}
-          memory={props.memory}
-          focusRequest={props.focusRequest}
-          pinError={props.pinError}
-          leadingContent={props.leadingContent}
-          notice={notice}
           sections={heldSections}
           sectionOrder={sectionOrder}
-          folded={folded}
-          sectionCounts={sectionCounts}
-          countPending={props.countPending}
-          emptyNeedsYouLabel={emptyNeedsYouLabel}
-          bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
           boardProps={sharedInteractionProps}
           menuProtectedId={menuKey}
-          onViewport={props.onViewport}
-          quietStaleAction={quietStaleAction}
-          fixedDone={doneForcedOpen}
-          onToggleFold={props.onToggleFold}
           onReorder={props.onReorder}
         />
       ) : (
         <CompactRoomVerticalBody
-          variant={variant}
-          scopeKey={scopeKey}
-          cards={cards}
-          getRowId={props.getRowId}
+          {...body}
           records={props.records}
-          memory={props.memory}
-          focusRequest={props.focusRequest}
           focusScope={props.focusScope}
-          pinError={props.pinError}
           passive={passive}
           indexPending={loading}
           deferRestore={deferArrivals === true}
-          onViewport={props.onViewport}
           groupDescriptors={groupDescriptors}
-          folded={folded}
-          sectionCounts={sectionCounts}
-          countPending={props.countPending}
-          emptyNeedsYouLabel={emptyNeedsYouLabel}
-          bucketMotion={bucketMotion}
           shownRows={shownRows}
           pinnedIds={tiers?.find(({ id }) => id === 'pinned')?.rootIds ?? pinnedIds}
           filterBarShown={props.filterBarShown}
           menuProtectedId={menuKey}
           emptyContent={props.emptyContent}
-          leadingContent={props.leadingContent}
           centerEmptyContent={props.centerEmptyContent}
-          notice={notice}
           listProps={sharedInteractionProps}
           scrollbarClassName={props.scrollbarClassName}
-          quietStaleAction={quietStaleAction}
-          fixedDone={doneForcedOpen}
-          onToggleFold={props.onToggleFold}
         />
       )}
       <ThreadCardDetails

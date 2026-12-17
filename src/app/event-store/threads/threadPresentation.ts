@@ -24,10 +24,8 @@ import {
   type ThreadSource,
 } from './threadRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
-import {
-  hasPendingQuietDecryption,
-  isTrustedQuietProgress,
-} from '../../matrix/protocol/silentScheduleRun';
+import { isQuietPreview } from '../../matrix/protocol/silentScheduleRun';
+import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
   getRetainedThreadSummaryReply,
@@ -143,12 +141,7 @@ const resolveRootSource = ({
         page
       ));
   const event = revision?.event ?? rootEvent;
-  if (
-    event &&
-    ((!revision?.shown && hasPendingQuietDecryption(event, room)) ||
-      (revision?.content && isTrustedQuietProgress(event, room, revision.content)))
-  )
-    return undefined;
+  if (event && isQuietPreview(event, room, revision?.content, !!revision?.shown)) return undefined;
   return revision ? threadPreviewSource(revision) : failedSource(room, rootEvent, page);
 };
 
@@ -243,13 +236,14 @@ export const resolveThreadPresentationSources = ({
     ? [summaryReply]
     : [thread?.replyToEvent, getRetainedThreadSummaryReply(thread)];
   // A root fetched earlier keeps the server's previews of that moment. Once this device knows a
-  // newer thread event, or a newer revision of the bundle's latest one, its reply is out of date.
+  // newer public event, or a newer revision of the bundle's latest one, its reply is out of date.
   const bundleLatest = bundle.latest;
   const outgrown =
     !!bundleLatest &&
     [...replyEvents, ...known].some(
       (event) =>
         !!event &&
+        !isQuietBeforeDelivery(event, room) &&
         (event.getId() === bundleLatest.id
           ? getThreadPreviewRevisionTs(event) > bundleLatest.ts
           : getThreadReplyActivityTs(event, finishOf(event)) > bundleLatest.ts)
@@ -321,8 +315,7 @@ export const resolveThreadPresentationSources = ({
     if (
       event &&
       (!isVisibleThreadReplyEvent(event, room) ||
-        (!revision?.shown && hasPendingQuietDecryption(event, room)) ||
-        (revision?.content && isTrustedQuietProgress(event, room, revision.content)) ||
+        isQuietPreview(event, room, revision?.content, !!revision?.shown) ||
         isFoldedSecretRequestEvent(event, viewerUserId, room, revision?.content) ||
         isThreadSummaryContent(revision?.content ?? {}))
     )

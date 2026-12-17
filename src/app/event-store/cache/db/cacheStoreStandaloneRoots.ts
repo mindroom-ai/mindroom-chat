@@ -3,7 +3,7 @@ import { isPollStartEventType } from '../../polls/pollProtocol';
 import { isRecord } from '../../../lib/isRecord';
 import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import { CALL_ROW_KEY } from '../../../matrix/protocol/callRow';
-import { isSilentScheduledRawEvent } from '../../../matrix/protocol/silentScheduleRun';
+import { isSilentScheduledRawEvent, isTrustedQuietRawEvent } from '../../../matrix/protocol/silentScheduleRun';
 import { openCacheStore } from './cacheStoreDb';
 import { runScopedCursor } from './cacheStoreEvents';
 import { yieldMacrotask } from './cacheStorePages';
@@ -51,6 +51,7 @@ export const isRawStandaloneRootCandidate = (
       raw.type === 'm.room.encrypted' ||
       isPollStartEventType(raw.type)) &&
     !isSilentScheduledRawEvent(raw, room) &&
+    !isTrustedQuietRawEvent(raw, content, room) &&
     !raw.unsigned?.redacted_because &&
     !hasBundledThreadReplies(raw.unsigned) &&
     relation !== 'm.thread' &&

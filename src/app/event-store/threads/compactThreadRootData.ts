@@ -6,7 +6,7 @@ import {
   isEventOrderedAfter,
 } from '../../matrix/room';
 import { isRecord } from '../../lib/isRecord';
-import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { getSyncedEdit, isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { getLinkedTimelines } from '../timeline/linkedTimelines';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import {
@@ -73,7 +73,7 @@ export const isZeroReplyStandaloneThreadRootCandidate = (
   const eventId = event?.getId();
   if (!event || !eventId) return false;
   if (!isVisibleThreadTextMessageEventType(event.getType())) return false;
-  if (isSilentScheduledEvent(event, room)) return false;
+  if (isSilentScheduledEvent(event, room) || isQuietBeforeDelivery(event, room)) return false;
   if (isUnmarkedNotice(event)) return false;
   if (typeof event.isRedacted === 'function' && event.isRedacted()) return false;
   if (event.threadRootId && event.threadRootId !== eventId) return false;

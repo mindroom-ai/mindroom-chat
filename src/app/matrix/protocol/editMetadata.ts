@@ -1,3 +1,4 @@
+import { isRecord } from '../../lib/isRecord';
 import { INLINE_MEDIA_CONTENT_KEY, QUIET_PROGRESS_KEY, isMessageMetadataKey } from './metadata';
 
 // Says that this event's own file holds the message, so it is never inherited from another edit.
@@ -10,9 +11,6 @@ const LONG_TEXT_KEY = 'io.mindroom.long_text';
 export const STREAM_STATUS_TS_KEY = 'io.mindroom.stream_status_ts';
 /** Client-only: the shown edit borrowed its run metadata from another revision. */
 export const BORROWED_AI_RUN_KEY = 'io.mindroom.borrowed_ai_run';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 export const copyResolvedEditMetadata = (
   resolvedContent: Record<string, unknown>,

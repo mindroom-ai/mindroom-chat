@@ -74,7 +74,7 @@ import {
   useRoomTimelineUnread,
   useShownInScrollArea,
 } from './roomTimelineUnread';
-import { loadedRangeOfRows, rowIndexOfLoaded, type RenderedRoomRows } from './membershipFolds';
+import { loadedRangeOfRows, roomQuietNotices, rowIndexOfLoaded, type RenderedRoomRows } from './membershipFolds';
 import {
   NO_RENDERED_ROOM_ROWS,
   forgetFormedFoldHeights,
@@ -84,7 +84,7 @@ import {
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { useBodySanitizeOptions } from '../messages/content/useBodySanitizeOptions';
-import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './roomTimelineRows';
+import { isTimelineRowHidden, pasteFileOwnsRow, ROOM_INTRO_KEY, roomTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
@@ -481,9 +481,13 @@ export function RoomRowsTimeline({
     pinnedIds: membershipPinnedIds,
     room,
     rowRevision: rowDataRevision,
-    overviewEvents: threadIndex.roomOverviewOrderActive ? renderableEvents : undefined,
+    foldLiveRuns: !threadIndex.roomOverviewOrderActive,
     openState: state.membershipOpenState,
   });
+  const isClosedFold = useCallback(
+    (id: string) => membershipFolds.view.breaks.get(id)?.open === false,
+    [membershipFolds.view.breaks]
+  );
   const shelfRows = useMemo(() => {
     void rowDataRevision;
     const { start } = stateRange;
@@ -494,7 +498,7 @@ export function RoomRowsTimeline({
       viewerId,
       timelineSetFor: timelineSetForRow,
       isHidden: isHiddenBeforeFolding,
-      isFoldBreak: (id: string) => membershipFolds.view.breaks.get(id)?.open === false,
+      isFoldBreak: isClosedFold,
       isGroupingBoundary: readHistoricalActivity
         ? (event: MatrixEvent) => readHistoricalActivity(event) !== undefined
         : undefined,
@@ -519,7 +523,7 @@ export function RoomRowsTimeline({
     viewerId,
     timelineSetForRow,
     isHiddenBeforeFolding,
-    membershipFolds.view.breaks,
+    isClosedFold,
     readHistoricalActivity,
     membershipPinnedIds,
     findResultId,
@@ -677,11 +681,12 @@ export function RoomRowsTimeline({
   const showRoomIntro =
     state.liveTimelineLinked && activeTimelineRange.start === 0 && !hasOlderRoomHistory;
   const leadingPinRows = activeTimelineRange.start === 0 ? renderAfterRoomRow() : undefined;
-  const overviewLiveRuns = membershipFolds.overviewLiveRuns;
+  const overviewLiveRuns = threadIndex.roomOverviewOrderActive ? roomQuietNotices(room, renderableEvents) : [];
   // Keep the measured tile mounted when runs change so a surviving disclosure keeps focus.
-  const workingTileKey = latestAtTop && overviewLiveRuns.length ? '__room_working__' : undefined;
-  const hasRoomLeadingTile = latestAtTop ? !!workingTileKey : showRoomIntro || !!leadingPinRows;
-  const roomLeadingOffset = hasRoomLeadingTile ? 1 : 0;
+  const roomLeadingKey = latestAtTop
+    ? overviewLiveRuns.length ? '__room_working__' : undefined
+    : showRoomIntro || leadingPinRows ? ROOM_INTRO_KEY : undefined;
+  const roomLeadingOffset = roomLeadingKey ? 1 : 0;
   const roomLeadingOffsetRef = useLatestRef(roomLeadingOffset);
   const itemCount = roomWindowRows.length + roomLeadingOffset;
   const showRoomBackSentinel = activeTimelineRange.start > 0 || hasOlderRoomHistory;
@@ -705,7 +710,7 @@ export function RoomRowsTimeline({
       compactLayout: env.compactLayout,
       chronologicalRoom,
       showThreadRepliesInRoom,
-      hasRoomLeadingTile,
+      roomLeadingKey,
       roomWindowRows,
       windowStart: activeTimelineRange.start,
       roomRowsRef,
@@ -731,8 +736,7 @@ export function RoomRowsTimeline({
       matchMessageLink: feature.matchMessageLink,
     });
     return {
-      getItemKey: (index: number) =>
-        index === 0 && workingTileKey ? workingTileKey : sizing.getItemKey(index),
+      getItemKey: sizing.getItemKey,
       estimateSize: (index?: number) => {
         const event = index === undefined ? undefined : roomWindowRows[index - roomLeadingOffset];
         return (
@@ -752,7 +756,7 @@ export function RoomRowsTimeline({
     feature.manualExpansionState,
     feature.matchMessageLink,
     feature.showUrlPreview,
-    hasRoomLeadingTile,
+    roomLeadingKey,
     isHiddenBeforeFolding,
     isPinBatch,
     membershipFolds.view,
@@ -774,7 +778,6 @@ export function RoomRowsTimeline({
     threadIndex.threadRecordMap,
     threadRecordMapRef,
     workflowRunShelves,
-    workingTileKey,
     wrapChars,
   ]);
   const anchorBelowLatestEnd = useCallback(() => {
@@ -1077,7 +1080,7 @@ export function RoomRowsTimeline({
       hasContentAfter: hasContentAfterRoomRow,
       readHistoricalActivity,
       isSkipped: isHiddenBeforeFolding,
-      isFoldBreak: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
+      isFoldBreak: (event) => isClosedFold(event.getId() ?? ''),
       roomFor: () => room,
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
@@ -1094,7 +1097,7 @@ export function RoomRowsTimeline({
     isHiddenBeforeFolding,
     hasContentAfterRoomRow,
     latestAtTop,
-    membershipFolds.view,
+    isClosedFold,
     room,
     roomProjection.entries,
     roomRows,
@@ -1176,7 +1179,7 @@ export function RoomRowsTimeline({
       atBottom={state.atBottom}
       onJumpToLatest={handleJumpToLatestTap}
       tiles={{
-        roomIntroNode: hasRoomLeadingTile ? (
+        roomIntroNode: roomLeadingKey ? (
           latestAtTop ? (
             orderedRoomRuns
           ) : (

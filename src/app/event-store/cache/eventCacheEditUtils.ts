@@ -101,9 +101,14 @@ export const collectRedactedRelationTargetsFromLookup = (
   }, []);
 };
 
-/** Whether `redaction` still names `target`: one the room rejected names none (Room.rejectRedaction, SDK patch). */
-const mayRedact = (room: Room, redaction: MatrixEvent, target: MatrixEvent): boolean =>
-  (room.findEventById(redaction.getId() ?? '') ?? redaction).getAssociatedId() === target.getId();
+/** The cached copy cannot restore a target the SDK rejected. */
+const cachedRedactionTarget = (room: Room, redaction: MatrixEvent): string | undefined => {
+  const targetOf = (event: MatrixEvent) =>
+    room.getRedactionTarget?.(event) ?? event.getAssociatedId();
+  const target = targetOf(redaction);
+  const known = room.findEventById(redaction.getId() ?? '');
+  return !known || targetOf(known) === target ? target : undefined;
+};
 
 export const applyCachedRedactions = (
   room: Room,
@@ -120,7 +125,7 @@ export const applyCachedRedactions = (
     }
 
     if (!mEvent.isRedaction()) return;
-    const targetEventId = mEvent.getAssociatedId();
+    const targetEventId = cachedRedactionTarget(room, mEvent);
     if (!targetEventId) return;
 
     const currentRedactions = redactionEventsByTarget.get(targetEventId) ?? [];
@@ -149,9 +154,7 @@ export const applyCachedRedactions = (
     // hydration time can be more faithful.
     if (targetEvent.isRedacted()) return;
 
-    const latestRedaction = getLatestEvent(
-      redactionEvents.filter((redaction) => mayRedact(room, redaction, targetEvent))
-    );
+    const latestRedaction = getLatestEvent(redactionEvents);
     if (!latestRedaction) return;
 
     const relationTarget = getRedactedRelationTarget(targetEvent);
@@ -357,12 +360,10 @@ export const hydrateCachedEvents = ({
   seenRelationEventIds?: Set<string>;
 }): RedactedRelationTarget[] => {
   const redactedRelationTargets = applyCachedRedactions(room, events);
-  const rawEvents = events.map((event) => event.event);
-  // `applyCachedRedactions` has already applied every in-batch redaction, so
-  // `collectKnownRedactedEventIds` now sees the same `unsigned.redacted_because`
-  // that a manual `events.forEach(event.isRedacted())` pass would surface, plus
-  // the raw `m.room.redaction` records (including v11 `content.redacts`) and
-  // the live-room lookups for embedded relation targets.
+  // Apply the same target and authority rule to redactions of embedded relation bundles.
+  const rawEvents = events
+    .filter((event) => !event.isRedaction() || !!cachedRedactionTarget(room, event))
+    .map((event) => event.event);
   const redactedEventIds = collectKnownRedactedEventIds(room, rawEvents);
 
   events.forEach((event) => {
