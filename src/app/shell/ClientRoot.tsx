@@ -51,6 +51,7 @@ import {
   removeSessionAndReload,
 } from '../account/lifecycle/sessionLifecycle';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { registerMatrixMemoryGauges } from '../matrix/client/memoryGauges';
 import { getLoginPath, getOriginBaseUrl } from '../routes/pathUtils';
 import { withAddAccountSearchIf } from '../navigation/addAccount';
@@ -596,7 +597,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
   useEffect(() => {
     if (!mx) return undefined;
     let abandoned = false;
-    startClient(mx, isNavigationMotionActive, isInteractionActive).then(
+    startClient(mx, isNavigationMotionActive, isInteractionActive, getBundledThreadPreviews).then(
       () => {
         if (abandoned) return;
         clientStartupMarks.get(mx)?.('sync.started');

@@ -271,13 +271,13 @@ redaction, and cannot expose a draft or count as news.
 Quiet progress is not searchable chat, new activity, unread or a notification. Neither its notice
 nor its checkpoints wake an ignored thread. Quiet progress does not count as participation or
 expose draft tools in thread details. An unopened thread keeps its last known public summary reply
-in the existing edit watcher's single slot, even when the SDK summary advances to quiet progress.
-If the device never saw a public reply, it does not invent one or fetch history to fill the slot.
+in the edit watcher's single `Thread` slot, even when the SDK summary advances to quiet progress.
+The watcher selects and retires that evidence; the SDK can validate and apply redactions to it, but
+does not index it as a timeline event. The client does not fetch history to fill the slot.
 When a key arrives, the existing thread projection folds the notice without waiting for another
 event. The first public finding, error or approval pause is a new ordinary message in the same
-room or thread. It counts
-like any other reply even if the notice was already read, and later edits use the public message's
-ID. The writer retires the notice by ordinary redaction. Cached history uses the SDK's room-version
+room or thread. It counts like any other reply even if the notice was already read, and later edits
+use the public message's ID. The writer retires the notice by ordinary redaction. Cached history uses the SDK's room-version
 rule for the target and respects redactions the SDK rejected. When suppressing a run the writer
 records the immutable silent audit separately. `silent_scheduled` and `m.reference` still serve wakes/audits,
 not live progress. Upgrade Chat before the writer.

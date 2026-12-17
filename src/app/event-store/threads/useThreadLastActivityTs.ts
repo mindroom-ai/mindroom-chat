@@ -6,6 +6,7 @@ import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent
 import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
 import {
@@ -75,16 +76,24 @@ export const getBundledThreadLatestEventTs = (
     return undefined;
   }
 
+  const id = latestEvent.event_id;
+  const redacted =
+    (isRecord(latestEvent.unsigned) && !!latestEvent.unsigned.redacted_because) ||
+    (typeof id === 'string' && isKnownRedactedEventId(room, id));
   const latestEventTs = getPositiveTs(latestEvent.origin_server_ts);
   const latestEdit = getSameSenderBundledEdit(latestEvent);
   if (
+    redacted ||
     isTrustedQuietRawEvent(
       latestEvent,
       latestEdit?.content?.['m.new_content'] ?? latestEvent.content,
       room
     )
-  )
-    return getThreadEventActivityTs(publicReply?.(), room);
+  ) {
+    const reply = publicReply?.();
+    if (redacted && reply?.getId() === id) return undefined;
+    return getThreadEventActivityTs(reply, room);
+  }
   // As for an edit put on a loaded reply: one that still streams moves no
   // card. The stream status stays outside an encrypted edit's payload.
   const latestEditTs =

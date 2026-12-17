@@ -14,6 +14,7 @@ import {
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
+import { getRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isHiddenReferenceEvent, reactionOrEditEvent } from '../../matrix/room';
@@ -80,10 +81,12 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
             isQuietBeforeDelivery(reply, room)
           : !hasLoadedFirstThreadPage(thread)
       ) {
-        // Use the SDK bundle, not a watcher-only copy the SDK cannot redact.
-        const bundled = getBundledThreadPreviews(room, thread.rootEvent, {
-          bundle: thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name),
-        }).reply;
+        const retained = getRetainedThreadSummaryReply(thread);
+        const bundled = isActivityMessageEvent(retained, room)
+          ? retained
+          : getBundledThreadPreviews(room, thread.rootEvent, {
+              bundle: thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name),
+            }).reply;
         const redactedId = reply?.isRedacted?.() ? reply.getId() : undefined;
         if (bundled && bundled.getId() !== redactedId && isActivityMessageEvent(bundled, room)) {
           maxTs = Math.max(maxTs, validTs(bundled.getTs()));

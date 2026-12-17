@@ -26,8 +26,14 @@ import {
   getLatestVisibleReply,
   getThreadReadState,
 } from '../../event-store/threads/roomThreadList';
-import { getRootThreadBundle } from '../../event-store/threads/threadBundledPreviews';
-import { getBundledThreadLatestEventTs, getThreadLastActivityTs } from '../../event-store/threads/useThreadLastActivityTs';
+import {
+  getBundledThreadPreviews,
+  getRootThreadBundle,
+} from '../../event-store/threads/threadBundledPreviews';
+import {
+  getBundledThreadLatestEventTs,
+  getThreadLastActivityTs,
+} from '../../event-store/threads/useThreadLastActivityTs';
 import { getRoomActivityTimestamp } from '../../sidebar/room-nav/roomActivity';
 import { getThreadStreamingReplies } from '../../event-store/threads/useThreadStreamingState';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
@@ -232,7 +238,7 @@ const fixture = (serverThread: () => IEvent[]) => {
     await settle();
   };
   const start = async (keep = true) => {
-    if (keep) keepUnopenedThreadEditsShown(mx);
+    if (keep) keepUnopenedThreadEditsShown(mx, getBundledThreadPreviews);
     void mx.startClient({ threadSupport: true, lazyLoadMembers: true });
     await vi.waitFor(() => expect(waitingSyncs.length > 0 || pendingSyncs.length > 0).toBe(true));
     await settle();
@@ -465,6 +471,7 @@ describe('edits of unopened threads', () => {
       latest_event: { event_id: '$quiet' },
     });
     expect(f.thread().serverThreadSummary?.latest_event.event_id).toBe('$quiet');
+    expect(f.room().findEventById('$public')).toBeUndefined();
     expect(f.thread().replyToEvent?.getClearContent()).toBeFalsy();
     expectPublicCard();
     expect.soft(getThreadSummaryReplyThrough(f.thread(), 150)?.getId()).toBe('$public');
@@ -512,7 +519,7 @@ describe('edits of unopened threads', () => {
 
     await f.deliver([redaction('$fresh', 270)]);
     expect(f.room().findEventById('$fresh')?.isRedacted()).toBe(true);
-    expect.soft(
+    expect(
       getBundledThreadLatestEventTs({ latest_event: encrypt(fresh) }, f.room())
     ).toBeUndefined();
     expect(f.thread().initialEventsFetched).toBe(false);

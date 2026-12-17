@@ -11,7 +11,7 @@ import { keepNewerEditsOnMappedCopies } from './mappedCopyEdits';
 import { keepRedactionsInSavedSync } from './savedSyncRedactions';
 import { keepThreadReplyCounts } from './threadReplyCounts';
 import { relistThreadsAfterGaps } from './threadListGaps';
-import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
+import { keepUnopenedThreadEditsShown, type ReadThreadBundle } from './unopenedThreadEdits';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepSyncedEdits } from './syncedEdits';
 import { emptySupersededJobsState } from './supersededJobsState';
@@ -94,7 +94,8 @@ const countedClients = new WeakSet<MatrixClient>();
 export const startClient = async (
   mx: MatrixClient,
   isNavigationMotionActive?: () => boolean,
-  isInteractionActive?: () => boolean
+  isInteractionActive?: () => boolean,
+  readThreadBundle?: ReadThreadBundle
 ): Promise<void> => {
   await seedCachedServerVersions(mx);
   if (isClientClosed(mx)) return;
@@ -107,7 +108,7 @@ export const startClient = async (
     keepBundledEditsInTheirRoom(mx);
     keepNewerEditsOnMappedCopies(mx);
     keepThreadReplyCounts(mx);
-    keepUnopenedThreadEditsShown(mx);
+    keepUnopenedThreadEditsShown(mx, readThreadBundle);
     onClientClose(mx, relistThreadsAfterGaps(mx));
     // These saves listen to the page as well (it may be hidden while one waits), which would keep
     // a closed client in memory and save its store once more.

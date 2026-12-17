@@ -29,15 +29,15 @@ import { isQuietBeforeDelivery } from './syncedEdits';
 // still waiting for it, and the card, would lose it. The watcher keeps the reply each unopened
 // thread last summarized for as long as the thread stays unopened.
 
-/** The reply each unopened thread last summarized; the watcher drops it once the thread opens. */
-const summarizedReplies = new WeakMap<object, MatrixEvent>();
-
 type SummarizedThread = {
   id?: string;
   replyToEvent?: MatrixEvent | null;
   room?: Room;
   replayEvents?: MatrixEvent[] | null;
+  retainedSummaryReply?: MatrixEvent;
 };
+
+export type ReadThreadBundle = (room: Room, root?: MatrixEvent) => { reply?: MatrixEvent };
 
 const isKnownRedacted = (room: Room | undefined, id: string | undefined): boolean =>
   !!room && !!id && isKnownRedactedEventId(room, id);
@@ -64,7 +64,7 @@ const isSummarizedReply = (
 
 /** Read the retained reply for a cache stamp without reconciling its pending edits. */
 export const peekRetainedThreadSummaryReply = (thread: SummarizedThread | null | undefined) =>
-  thread ? summarizedReplies.get(thread) : undefined;
+  thread?.retainedSummaryReply;
 
 /** The reply retained by the unopened-thread watcher, even if it has since folded. */
 export const getRetainedThreadSummaryReply = (
@@ -72,9 +72,7 @@ export const getRetainedThreadSummaryReply = (
 ): MatrixEvent | undefined => {
   const retained = peekRetainedThreadSummaryReply(thread);
   if (!retained || !thread || !isSummaryEvidence(thread, retained)) return undefined;
-  // The SDK takes a redacted bundled edit off the copies it holds, from their bundle too; it does
-  // not hold this one. The app hides an edit it cannot decrypt yet from replacingEvent(), not
-  // from replacingEventId().
+  // An edit can be redacted in its own timeline while a detached copy still bundles it.
   const editId = retained.replacingEventId();
   if (editId && isKnownRedacted(thread.room, editId)) {
     const { unsigned } = stripRedactedRelationsFromRawEvent(retained.event, new Set([editId]));
@@ -125,7 +123,7 @@ export const findReply = (thread: Thread, eventId: string): MatrixEvent | undefi
   const fromTimeline = thread.findEventById(eventId);
   if (fromTimeline) return fromTimeline;
   if (thread.replyToEvent?.getId() === eventId) return thread.replyToEvent;
-  const retained = summarizedReplies.get(thread);
+  const retained = thread.retainedSummaryReply;
   return retained?.getId() === eventId ? retained : undefined;
 };
 
@@ -162,7 +160,7 @@ type EditWatcher = {
   stop: () => void;
 };
 
-const createEditWatcher = (): EditWatcher => {
+const createEditWatcher = (readBundle?: ReadThreadBundle): EditWatcher => {
   // Edits waiting for a successful decryption, and the edits shown on a reply, each listened to
   // once; `listening` holds the removal of every listener still on an edit.
   const decrypting = new WeakSet<MatrixEvent>();
@@ -220,19 +218,30 @@ const createEditWatcher = (): EditWatcher => {
 
   const showThreadEdits = (thread: Thread): boolean => {
     if (thread.initialEventsFetched) {
-      summarizedReplies.delete(thread);
+      delete thread.retainedSummaryReply;
       return false;
     }
     const summary = thread.replyToEvent;
-    if (isThreadReply(thread, summary) && isSummaryEvidence(thread, summary)) {
-      // An approval can advance the SDK summary but must not evict a detached reply.
-      const previous =
-        summary.getType() === MINDROOM_TOOL_APPROVAL_EVENT
-          ? summarizedReplies.get(thread)
-          : undefined;
-      if (!previous || previous.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
-        summarizedReplies.set(thread, summary);
-    }
+    const native = isThreadReply(thread, summary) && isSummaryEvidence(thread, summary);
+    const next = native ? summary : readBundle?.(thread.room, thread.rootEvent).reply;
+    const previous = thread.retainedSummaryReply;
+    if (
+      next &&
+      !next.status &&
+      next.getRoomId() === thread.roomId &&
+      next.threadRootId === thread.id &&
+      (native || isSummaryEvidence(thread, next)) &&
+      (!previous ||
+        !isSummaryEvidence(thread, previous) ||
+        // An approval can advance the SDK summary but must not evict a detached reply.
+        (native
+          ? next.getType() !== MINDROOM_TOOL_APPROVAL_EVENT ||
+            previous.getType() === MINDROOM_TOOL_APPROVAL_EVENT
+          : next.getTs() > previous.getTs() ||
+            (next.getId() === previous.getId() &&
+              (next.replacingEvent()?.getTs() ?? 0) > (previous.replacingEvent()?.getTs() ?? 0))))
+    )
+      thread.retainedSummaryReply = next;
     let changed = false;
     const targets = new Set<MatrixEvent>();
     (thread.replayEvents ?? []).forEach((edit) => {
@@ -266,8 +275,11 @@ const createEditWatcher = (): EditWatcher => {
  * Keeps the replies of unopened threads on their newest edit for the client's whole life; call it
  * before the client starts. Returns a function that stops it.
  */
-export const keepUnopenedThreadEditsShown = (mx: MatrixClient): (() => void) => {
-  const watcher = createEditWatcher();
+export const keepUnopenedThreadEditsShown = (
+  mx: MatrixClient,
+  readBundle?: ReadThreadBundle
+): (() => void) => {
+  const watcher = createEditWatcher(readBundle);
   // The SDK updates a thread after each batch it adds, also one that only brings edits. The
   // listeners that rebuild the thread cards come later in the same update, so they see the edit.
   const stopRooms = watchRoomThreads(mx, {
