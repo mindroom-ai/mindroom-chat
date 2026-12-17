@@ -14,10 +14,6 @@ import { bindHomeserverReachability, createHomeserverReachability } from './home
 import { bindSyncStallWatch, createSyncStallWatch } from './syncStall';
 import { getCloudflareAccessToken } from '../../native/cloudflareAccess';
 
-type CreateClientOpts = ICreateClientOpts & {
-  threadSupport?: boolean;
-};
-
 type RuntimeLocation = {
   origin: string;
 };
@@ -171,7 +167,7 @@ class MessageSendScheduler extends MatrixScheduler {
   }
 }
 
-export const createMatrixClient = (options: CreateClientOpts) => {
+export const createMatrixClient = (options: ICreateClientOpts) => {
   const syncStall = createSyncStallWatch(createMatrixFetchFn(options.fetchFn ?? globalThis.fetch));
   const reachability = createHomeserverReachability(syncStall.fetchFn, options.baseUrl);
   const mx = createClient({
