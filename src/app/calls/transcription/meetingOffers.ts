@@ -1,4 +1,6 @@
+import { recordDeepTraceEvent } from '../../diagnostics/deepTrace';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { randomUuid } from '../../lib/randomUuid';
 import { isRecord } from '../../lib/isRecord';
 import type {
@@ -7,7 +9,7 @@ import type {
   MeetingCaptureStatus,
   MeetingWatcherConfig,
 } from '../../lib/meetingCaptureTypes';
-import type { MeetingDispatch } from './meetingCaptureRoute';
+import { MEETING_VERIFICATION_TIMEOUT_MS, type MeetingDispatch } from './meetingCaptureRoute';
 import type { CaptureView, Destination, MeetingWatcherOptions } from './meetingCaptureState';
 
 export type VerifiedChoice = {
@@ -47,6 +49,10 @@ type Scope = {
   update: (patch: Partial<CaptureView>) => void;
 };
 
+type ManualCheck = {
+  stage: { phase: 'route' | 'request' | 'configure_or_prompt'; outerDeadline?: AbortSignal };
+};
+
 /** One account's verified offers. Discovery supplies hints, not routing or audience authority. */
 export function createMeetingOffers(
   { host, resolveDispatch, eligible, roomName }: MeetingOfferInputs,
@@ -82,13 +88,19 @@ export function createMeetingOffers(
     id: string,
     caller: AbortSignal,
     dispatch?: MeetingDispatch,
-    explicit = false
+    manual?: ManualCheck
   ): Promise<VerifiedChoice> => {
     if (!roomIdValid(id) || !eligible(id)) throw new Error('Ineligible conversation');
-    const requestSignal = AbortSignal.any([signal, caller, AbortSignal.timeout(12_000)]);
-    const route = dispatch ?? (await resolveDispatch(id, requestSignal, explicit));
-    requestSignal.throwIfAborted();
+    const initialDeadline = AbortSignal.timeout(MEETING_VERIFICATION_TIMEOUT_MS);
+    const bounded = AbortSignal.any([signal, caller, initialDeadline]);
+    if (manual) manual.stage = { phase: 'route', outerDeadline: initialDeadline };
+    const route = dispatch ?? (await resolveDispatch(id, bounded, manual !== undefined));
+    bounded.throwIfAborted();
     if (!route?.authorize()) throw new Error('No trusted destination route');
+    // Matrix discovery and the read are already bounded by the transport, even after consent.
+    const outerDeadline = route.usesMatrixVerification ? undefined : initialDeadline;
+    if (manual) manual.stage = { phase: 'request', outerDeadline };
+    const requestSignal = outerDeadline ? bounded : AbortSignal.any([signal, caller]);
     const result = await route.http.request(
       `/api/call-transcripts/v1/destination?${new URLSearchParams({ roomId: id })}`,
       { method: 'GET', signal: requestSignal, cache: 'no-store', redirect: 'error' }
@@ -233,11 +245,13 @@ export function createMeetingOffers(
     start: async (roomId?: string) => {
       if (busy() || get().status?.supported === false) return;
       const current = hints;
+      const manual: ManualCheck = { stage: { phase: 'route' } };
+      const startedAt = performance.now();
       update({ roomId, pending: true, issue: undefined, result: undefined, gap: false });
       try {
         const rooms =
           roomId !== undefined
-            ? [await check(roomId, signal, undefined, true)]
+            ? [await check(roomId, signal, undefined, manual)]
             : await choices(current);
         if (
           signal.aborted ||
@@ -245,6 +259,7 @@ export function createMeetingOffers(
           (roomId === undefined && !sameManualIntent(current, hints))
         )
           return;
+        manual.stage = { phase: 'configure_or_prompt' };
         if (!(await configure(rooms, false, roomId ?? current?.preferred ?? null)))
           throw new Error('No verified destinations');
         if (signal.aborted) return;
@@ -252,7 +267,16 @@ export function createMeetingOffers(
           throw new Error('Destination changed before the prompt');
         update({ prompting: true });
         await host.requestManualPrompt();
-      } catch {
+      } catch (error) {
+        if (roomId !== undefined && !signal.aborted) {
+          const status = error instanceof MindroomServerError ? error.status : 0;
+          recordDeepTraceEvent('calls.meeting.manual_verification_failed', {
+            elapsed_ms: Math.round(performance.now() - startedAt),
+            [manual.stage.phase]: true,
+            outer_deadline_expired: manual.stage.outerDeadline?.aborted ?? null,
+            ...(status > 0 && { http_status: status }),
+          });
+        }
         update({ issue: 'destinationsUnavailable', prompting: false });
         dirty = true;
       } finally {

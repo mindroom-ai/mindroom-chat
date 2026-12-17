@@ -14,7 +14,13 @@ import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { createSessionId, getActiveSession } from '../../matrix/session/sessions';
 import type { ExternalCallHttp } from './externalCall';
 
-export type MeetingDispatch = { http: ExternalCallHttp; authorize: () => boolean };
+export const MEETING_VERIFICATION_TIMEOUT_MS = 12_000;
+
+export type MeetingDispatch = {
+  http: ExternalCallHttp;
+  authorize: () => boolean;
+  usesMatrixVerification?: boolean;
+};
 type Deployment = { origin: string; authorize: () => boolean };
 
 export const meetingRoomEligible = (room: Room | null): room is Room =>
@@ -99,6 +105,7 @@ export async function resolveMeetingDispatch(
     : await resolveRoomMindroomTransport(client, room, signal);
   if (!route) return undefined;
   const { transport, authorizeTarget } = route;
+  const hybrid = transport.hasMatrix && transport.hasDirect;
   let targetKey: string | undefined;
   const authorize = () => {
     const key = targetKey ?? transport.directOrigin;
@@ -117,6 +124,9 @@ export async function resolveMeetingDispatch(
   };
   return {
     authorize,
+    get usesMatrixVerification() {
+      return targetKey ? targetKey !== transport.directOrigin : transport.hasMatrix;
+    },
     http: {
       request: <T>(path: string, init?: RequestInit) =>
         guarded(async () => {
@@ -130,9 +140,15 @@ export async function resolveMeetingDispatch(
             return transport.request<T>(path, { ...init, targetKey }, authorize);
           }
           if (init?.method !== 'GET') throw denied();
-          return transport.withResponse(
+          const { key, value } = await transport.withResponse(
             path,
-            init,
+            hybrid
+              ? {
+                  ...init,
+                  probeTimeoutMs: MEETING_VERIFICATION_TIMEOUT_MS,
+                  directTimeoutMs: MEETING_VERIFICATION_TIMEOUT_MS,
+                }
+              : init,
             async (response) => {
               if (!response.ok)
                 throw new MindroomServerError(
@@ -141,12 +157,13 @@ export async function resolveMeetingDispatch(
                 );
               const key = responseTargetKeys.get(response);
               if (!key || !authorizeTarget(key)) throw denied();
-              const value = (await readMindroomJson(response)) as T;
-              targetKey = key;
-              return value;
+              return { key, value: (await readMindroomJson(response)) as T };
             },
             authorize
           );
+          // A timed-out direct body must not establish the pin while Matrix takes over.
+          targetKey = key;
+          return value;
         }),
       send: (path, init) =>
         guarded(() => {
