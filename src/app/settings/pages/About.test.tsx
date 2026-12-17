@@ -1224,6 +1224,8 @@ describe('About app updates', () => {
       act(() => renderer?.unmount());
       stop();
       appUpdate.setAppUpdate();
+      // Settle any shared install left pending by a failed assertion.
+      await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
       visibility.mockRestore();
       vi.unstubAllGlobals();
       vi.useRealTimers();
