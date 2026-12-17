@@ -2,16 +2,17 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObjec
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
-import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { getLinkedQuestionSource } from '../../event-store/timeline/linkedQuestionSource';
 import { usePauseAnimationWhenHidden } from '../../lib/hooks/usePauseWhenHidden';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getEventReactions, getMemberDisplayName } from '../../matrix/room';
+import { getEditedEvent, getEventReactions, getMemberDisplayName } from '../../matrix/room';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import {
-  readQuestionAnswer,
+  getQuestionAnswerRelations,
+  readRoomQuestionAnswer,
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
 import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
@@ -29,6 +30,8 @@ type QuestionCardProps = {
   roomId: string | undefined;
   threadId: string | undefined;
   askedAt?: number;
+  /** The original or exact replacement that supplied the content on screen. */
+  contentRevision?: MatrixEvent;
   /** Shown in another thread's view (a fork's prefix): it answers nothing there. */
   readOnly?: boolean;
   recommendationShortcut?: boolean;
@@ -38,33 +41,27 @@ type QuestionCardProps = {
   showText: boolean;
 };
 
-/** The reactions on `mEvent`, read again whenever one is added, removed or redacted. */
-const useReactions = (mEvent: MatrixEvent, roomId: string | undefined): MatrixEvent[] => {
-  const mx = useMatrixClient();
+/** Read again when the SDK creates or changes either answer collection. */
+const useQuestionAnswerUpdates = (mEvent: MatrixEvent, room: Room | null) => {
   const [, refresh] = useReducer((count: number) => count + 1, 0);
-  const room = roomId ? mx.getRoom(roomId) : null;
   const eventId = mEvent.getId();
-  const relations =
-    room && eventId ? getEventReactions(room.getUnfilteredTimelineSet(), eventId) : undefined;
+  const timeline = room?.getUnfilteredTimelineSet();
+  const reactions = timeline && eventId ? getEventReactions(timeline, eventId) : undefined;
+  const answers = timeline && eventId ? getQuestionAnswerRelations(timeline, eventId) : undefined;
   useEffect(() => {
-    // The first reaction creates the relations this card reads.
-    mEvent.on(MatrixEventEvent.RelationsCreated, refresh);
-    return () => {
-      mEvent.removeListener(MatrixEventEvent.RelationsCreated, refresh);
-    };
-  }, [mEvent]);
+    const events = new Set([mEvent, eventId ? room?.findEventById?.(eventId) : undefined]);
+    events.forEach((event) => event?.on(MatrixEventEvent.RelationsCreated, refresh));
+    return () => events.forEach((event) => event?.off(MatrixEventEvent.RelationsCreated, refresh));
+  }, [mEvent, room, eventId]);
   useEffect(() => {
-    if (!relations) return undefined;
-    relations.on(RelationsEvent.Add, refresh);
-    relations.on(RelationsEvent.Remove, refresh);
-    relations.on(RelationsEvent.Redaction, refresh);
-    return () => {
-      relations.removeListener(RelationsEvent.Add, refresh);
-      relations.removeListener(RelationsEvent.Remove, refresh);
-      relations.removeListener(RelationsEvent.Redaction, refresh);
-    };
-  }, [relations]);
-  return relations?.getRelations() ?? [];
+    const relations = [reactions, answers];
+    const changes = [RelationsEvent.Add, RelationsEvent.Remove, RelationsEvent.Redaction] as const;
+    relations.forEach((relation) => changes.forEach((change) => relation?.on(change, refresh)));
+    return () =>
+      relations.forEach((relation) =>
+        changes.forEach((change) => relation?.removeListener(change, refresh))
+      );
+  }, [reactions, answers]);
 };
 
 const FOLDED = Object.entries({
@@ -185,6 +182,7 @@ export function QuestionCard({
   roomId,
   threadId,
   askedAt = mEvent.replacingEvent()?.getTs() ?? mEvent.getTs(),
+  contentRevision,
   readOnly = false,
   recommendationShortcut = false,
   passive = false,
@@ -196,7 +194,16 @@ export function QuestionCard({
   const room = roomId ? mx.getRoom(roomId) : null;
   const eventId = mEvent.getId();
   const answerThreadId = threadId ?? mEvent.threadRootId;
-  const answer = readQuestionAnswer(useReactions(mEvent, roomId), question, viewerId);
+  useQuestionAnswerUpdates(mEvent, room);
+  const edit = contentRevision
+    ? contentRevision === mEvent
+      ? undefined
+      : contentRevision
+    : getEditedEvent(eventId ?? '', mEvent, room?.getThread(answerThreadId ?? '')?.timelineSet);
+  const answer = readRoomQuestionAnswer(room ?? undefined, eventId ?? '', question, viewerId, {
+    event: mEvent,
+    edit,
+  });
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [peek, setPeek] = useState(false);
@@ -240,7 +247,7 @@ export function QuestionCard({
     if (!room || !eventId) return;
     setPending(true);
     setFailed(false);
-    answerQuestion(mx, room, answerThreadId, { ...question, eventId }, key)
+    answerQuestion(mx, room, answerThreadId, { ...question, eventId, event: mEvent }, key)
       .catch(() => setFailed(true))
       .finally(() => setPending(false));
   };

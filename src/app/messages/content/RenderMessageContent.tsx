@@ -98,6 +98,7 @@ type RenderMessageContentProps = BodyOptions & {
   ts: number;
   edited?: boolean;
   contentRevisionTs?: number;
+  contentRevision?: MatrixEvent;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */
@@ -157,6 +158,7 @@ function CoreMessageContent({
   ts,
   edited,
   contentRevisionTs,
+  contentRevision,
   content,
   mediaAutoLoad,
   autoPreview,
@@ -269,6 +271,7 @@ function CoreMessageContent({
     ts,
     edited: showEdited,
     contentRevisionTs,
+    contentRevision,
     content,
     pluginFormattedBody,
     pendingSend,

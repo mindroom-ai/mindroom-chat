@@ -1,8 +1,9 @@
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import {
   readRoomQuestionAnswer,
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
+import { getEditedEvent } from '../../matrix/room';
 import { toggleReaction } from './reactionToggle';
 
 /**
@@ -14,10 +15,18 @@ export const answerQuestion = async (
   mx: MatrixClient,
   room: Room,
   threadId: string | undefined,
-  question: InteractiveQuestion & { eventId: string },
+  question: InteractiveQuestion & { eventId: string; event?: MatrixEvent },
   key: string
 ): Promise<void> => {
-  if (readRoomQuestionAnswer(room, question.eventId, question, mx.getUserId() ?? undefined)) return;
+  const { eventId } = question;
+  const thread = threadId ? room.getThread?.(threadId) : undefined;
+  const event =
+    room.findEventById?.(eventId) ??
+    question.event ??
+    (thread?.replyToEvent?.getId() === eventId ? thread.replyToEvent : undefined);
+  const timeline = thread?.timelineSet ?? room.getUnfilteredTimelineSet();
+  const shown = event && { event, edit: getEditedEvent(eventId, event, timeline) };
+  if (readRoomQuestionAnswer(room, eventId, question, mx.getUserId() ?? undefined, shown)) return;
   // Without an answer the user has no option reaction there to take back: this adds one.
   await toggleReaction(mx, { room, threadId, targetEventId: question.eventId, key });
 };

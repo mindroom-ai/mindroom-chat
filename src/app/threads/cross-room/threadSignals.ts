@@ -490,7 +490,7 @@ export const readThreadSignals = (
       ({ event }) => event !== newestAgentReply.event && event.getTs() > askedAt
     ) &&
     // One answer per question: anyone's answer closes it, as the question card shows.
-    !readRoomQuestionAnswer(room, question.eventId, question, userId)
+    !readRoomQuestionAnswer(room, question.eventId, question, userId, newestAgentReply)
       ? question
       : undefined;
   let pendingQuestion = resolvedTs === undefined ? unansweredQuestion : undefined;

@@ -1,13 +1,17 @@
-import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { RelationType, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isTrustedMindroomAgent } from './agentTrustStore';
-import { getReadableContent } from '../room';
+import { getEventReactions, getReadableContent } from '../room';
+import { isEventId, isStrictMatrixUserId } from '../../lib/matrixIds';
+import { isUnreadableYet } from '../decryptionWaits';
+import { isKnownRedactedEventId } from '../eventRevision';
 
 import { INTERACTIVE_QUESTION_KEY } from './metadata';
 /** The line MindRoom writes under a question's options in the reply's text. */
 export const INTERACTIVE_INSTRUCTION_TEXT = 'React with an emoji or type the number to respond.';
 
 /** One answer an agent offers: the reaction `key` that picks it (an emoji) and its label. */
-export type QuestionOption = { key: string; label: string };
+export type QuestionOption = { key: string; label: string; selectionKey?: string };
+export const INTERACTIVE_ANSWER_EVENT = 'io.mindroom.interactive_answer';
 export type InteractiveQuestion = {
   text: string;
   options: QuestionOption[];
@@ -41,20 +45,25 @@ export const readInteractiveQuestion = (
   const numbers = Object.keys(values)
     .filter((key) => NUMBER_KEY.test(key))
     .sort((a, b) => Number(a) - Number(b));
-  const ordered: string[] = [];
+  const aliases = new Map<string, string>();
   numbers.forEach((number) => {
     const key = emojiKeys.find(
       (candidate) =>
-        !ordered.includes(candidate) &&
+        !aliases.has(candidate) &&
         values[candidate] === values[number] &&
         labels[candidate] === labels[number]
     );
-    if (key) ordered.push(key);
+    if (key) aliases.set(key, number);
   });
-  const keys = [...ordered, ...emojiKeys.filter((key) => !ordered.includes(key))];
+  const keys = [...aliases.keys(), ...emojiKeys.filter((key) => !aliases.has(key))];
   const options = keys.map((key) => {
     const label = labels[key];
-    return { key, label: typeof label === 'string' && label ? label : String(values[key]) };
+    const selectionKey = aliases.get(key);
+    return {
+      key,
+      label: typeof label === 'string' && label ? label : String(values[key]),
+      ...(selectionKey !== undefined && { selectionKey }),
+    };
   });
   if (options.length === 0 || !text) return undefined;
   // An edit can keep the original question visible without keeping its suggested action.
@@ -104,22 +113,87 @@ export const readQuestionAnswer = (
   return key && senderId ? { key, senderId } : undefined;
 };
 
-/** `readQuestionAnswer` over the reactions the room holds on the question `eventId`. */
+export const getQuestionAnswerRelations = (
+  timelineSet: Pick<EventTimelineSet, 'relations'>,
+  eventId: string
+) =>
+  timelineSet.relations?.getChildEventsForEvent(
+    eventId,
+    RelationType.Reference,
+    INTERACTIVE_ANSWER_EVENT
+  );
+
+type ShownQuestion = { event: MatrixEvent; edit?: MatrixEvent };
+
+/** An agent's confirmed choice for the revision actually shown outranks any option reaction. */
 export const readRoomQuestionAnswer = (
-  room: Room,
+  room: Room | undefined,
   eventId: string,
   question: InteractiveQuestion,
-  viewerId: string | undefined
-): QuestionAnswer | undefined =>
-  readQuestionAnswer(
-    room
-      .getUnfilteredTimelineSet()
-      .relations.getChildEventsForEvent(eventId, RelationType.Annotation, EventType.Reaction)
-      ?.getRelations() ?? [],
+  viewerId: string | undefined,
+  shown?: ShownQuestion,
+  timelineSet = room?.getUnfilteredTimelineSet()
+): QuestionAnswer | undefined => {
+  const sender = shown?.event.getSender();
+  const revision = shown && (shown.edit ?? shown.event);
+  const revisionId = revision?.getId();
+  if (
+    timelineSet &&
+    shown &&
+    sender &&
+    isEventId(eventId) &&
+    shown.event.getId() === eventId &&
+    isEventId(revisionId) &&
+    !revision?.status &&
+    !revision?.isRedacted() &&
+    !shown.event.isRedacted() &&
+    !isUnreadableYet(shown.event) &&
+    (!room || !isKnownRedactedEventId(room, revisionId)) &&
+    isTrustedMindroomAgent(sender, viewerId, room ?? shown.event.getRoomId())
+  ) {
+    for (const candidate of getQuestionAnswerRelations(timelineSet, eventId)?.getRelations() ??
+      []) {
+      const id = candidate.getId();
+      const relation = candidate.getRelation();
+      if (
+        candidate.getType() !== INTERACTIVE_ANSWER_EVENT ||
+        !isEventId(id) ||
+        candidate.status ||
+        candidate.isState() ||
+        candidate.isRedacted() ||
+        isUnreadableYet(candidate) ||
+        candidate.getRoomId() !== shown.event.getRoomId() ||
+        candidate.getSender() !== sender ||
+        relation?.rel_type !== RelationType.Reference ||
+        relation.event_id !== eventId ||
+        (room && isKnownRedactedEventId(room, id))
+      )
+        continue;
+      const content = candidate.getOriginalContent();
+      const answerer: unknown = content.answerer_user_id;
+      const selection: unknown = content.selection_key;
+      if (
+        content.version !== 1 ||
+        content.revision_event_id !== revisionId ||
+        content['io.mindroom.suppress_push'] !== true ||
+        typeof selection !== 'string' ||
+        !NUMBER_KEY.test(selection) ||
+        typeof answerer !== 'string' ||
+        !isStrictMatrixUserId(answerer) ||
+        isTrustedMindroomAgent(answerer, viewerId, room ?? shown.event.getRoomId())
+      )
+        continue;
+      const option = question.options.find(({ selectionKey }) => selectionKey === selection);
+      if (option) return { key: option.key, senderId: answerer };
+    }
+  }
+  return readQuestionAnswer(
+    (timelineSet && getEventReactions(timelineSet, eventId)?.getRelations()) ?? [],
     question,
     viewerId,
     room
   );
+};
 
 /**
  * The reaction keys of the options of a MindRoom agent's question, read as the core renderer

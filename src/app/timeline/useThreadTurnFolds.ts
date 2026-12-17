@@ -3,7 +3,7 @@ import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
-import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
+import { getEditedEvent, getEventReactions, reactionOrEditEvent } from '../matrix/room';
 import {
   isTrustedMindroomAgent,
   roomTrustContextFor,
@@ -51,7 +51,7 @@ type TurnRowContext = {
 /**
  * Whether a thread row keeps its turn unfolded (`ThreadTurnRules.holdsTurn`): it cannot tell who
  * wrote it, it is an approval or a secret request that waits for the reader, an agent's reply
- * that says it streams, or an agent's question no reaction answered.
+ * that says it streams, or an agent's unanswered question.
  */
 export const turnRowWaits = (
   event: MatrixEvent,
@@ -69,10 +69,14 @@ export const turnRowWaits = (
   // A reply that says it streams has not finished: its turn folds once it says it ended.
   // One whose writer died mid-stream keeps holding: its turn shows whole, as without folds.
   if (isEventStreaming(event, getEventReactions(timelineSet, eventId), timelineSet)) return true;
-  // A question waits until a reaction answers it, as its card reads it (QuestionCard), whatever
+  // A question waits until its card would show an answer, whatever
   // the person wrote since.
   const question = readInteractiveQuestion(getContent(event), event.getOriginalContent());
-  return !!question && !readRoomQuestionAnswer(room, eventId, question, viewerId);
+  const edit = question && getEditedEvent(eventId, event, timelineSet);
+  return (
+    !!question &&
+    !readRoomQuestionAnswer(timelineSet.room ?? room, eventId, question, viewerId, { event, edit })
+  );
 };
 
 /**

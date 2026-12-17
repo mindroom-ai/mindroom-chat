@@ -20,6 +20,7 @@ import { buildActivityRows, unreadCount } from '../../activity/activityRows';
 import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
+import { aggregateSyncedQuestionAnswers } from '../../matrix/client/clientSyncPolicy';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
@@ -470,8 +471,8 @@ describe('readThreadSignals', () => {
       senderId: AGENT,
       text: 'Which deck should I polish?',
       options: [
-        { key: '✅', label: 'v3 final' },
-        { key: '📄', label: 'v4 draft' },
+        { key: '✅', label: 'v3 final', selectionKey: '1' },
+        { key: '📄', label: 'v4 draft', selectionKey: '2' },
       ],
     });
   });
@@ -633,6 +634,7 @@ describe('readThreadSignals', () => {
         'io.mindroom.suppress_push': true,
       },
     });
+    onTestFinished(aggregateSyncedQuestionAnswers(mx));
     await room.addLiveEvents([receipt], { addToState: false });
     mx.emit(ClientEvent.Event, receipt);
     const after = readThreadSignals(room, ROOT, ME, NOW);

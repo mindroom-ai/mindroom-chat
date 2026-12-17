@@ -22,7 +22,7 @@ import { htmlBlockStarts } from '../matrix/protocol/toolPositions';
 import {
   INTERACTIVE_INSTRUCTION_TEXT,
   readInteractiveQuestion,
-  readQuestionAnswer,
+  readRoomQuestionAnswer,
   type InteractiveQuestion,
 } from '../matrix/protocol/interactiveQuestion';
 import {
@@ -35,12 +35,7 @@ import {
   isTrustedAgentSender,
   sanitizeContentForSender,
 } from '../matrix/protocol/untrustedContent';
-import {
-  getEditedEvent,
-  getEventReactions,
-  getLatestMessageContent,
-  trimReplyFromBody,
-} from '../matrix/room';
+import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../matrix/room';
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
 import { countWrappedLines } from '../lib/textWrap';
@@ -613,10 +608,15 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     urlPreviewCacheOwner && urls.length
       ? urls.map((url) => peekUrlPreview(urlPreviewCacheOwner, url, event.getTs()))
       : NO_PREVIEWS;
-  const isAnswered = (iq: InteractiveQuestion) => {
-    const list = id && timelineSet ? getEventReactions(timelineSet, id)?.getRelations() : undefined;
-    return !!list?.length && !!readQuestionAnswer(list, iq, sender);
-  };
+  const isAnswered = (iq: InteractiveQuestion, edit: MatrixEvent | undefined) =>
+    !!readRoomQuestionAnswer(
+      timelineSet?.room,
+      id ?? '',
+      iq,
+      timelineSet?.room?.myUserId ?? sender,
+      { event, edit },
+      timelineSet
+    );
 
   const isAgent = isTrustedAgentSender(sender, event.getRoomId?.());
   const known = rowEstimates.get(event);
@@ -632,7 +632,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     (!known.longTextSource || cachedSidecar(known.longTextSource) === known.hydratedContent) &&
     (known.previewUrls.length === 0 ||
       sameItems(known.previewRaws, cachedPreviews(known.previewUrls))) &&
-    (!known.question || isAnswered(known.question) === known.questionAnswered)
+    (!known.question || isAnswered(known.question, known.resolvedEdit) === known.questionAnswered)
   ) {
     if (!known.isPoll || !known.poll) return known;
     pollState = readPollState(timelineSet, event, known.poll);
@@ -659,7 +659,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     : base;
 
   const q = isAgent ? readInteractiveQuestion(content, event.getOriginalContent?.()) : undefined;
-  const answered = !!q && isAnswered(q);
+  const answered = !!q && isAnswered(q, resolvedEdit);
   const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
   const isSummaryMarker = !!getThreadSummaryInfo(content)?.summaryText;
   const isCanvasReceipt =

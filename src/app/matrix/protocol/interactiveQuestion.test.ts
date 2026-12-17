@@ -36,8 +36,8 @@ describe('readInteractiveQuestion', () => {
     expect(readInteractiveQuestion(content)).toEqual({
       text: 'Which color?',
       options: [
-        { key: '🔴', label: 'Red' },
-        { key: '🟢', label: 'Green' },
+        { key: '🔴', label: 'Red', selectionKey: '1' },
+        { key: '🟢', label: 'Green', selectionKey: '2' },
       ],
     });
   });
