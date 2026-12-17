@@ -268,14 +268,17 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   const hide = threadHistory.withholdEvents(new Set([finish]));
   await page.route(threadHistory.withheldEventPaths, hide);
   const held = threadHistory.deferred<void>();
+  let backfillReady = false;
   await page.route(/\/(event|relations)\//, async (route) => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);
     if (path.endsWith(`/event/${finish}`)) return route.fulfill({ status: 404, json: {} });
     if (!path.includes(`/relations/${reply}/m.replace`) || url.searchParams.get('limit') !== '100')
       return hide(route);
+    const response = await route.fetch();
+    backfillReady = (await response.text()).includes(finish);
     await held.promise;
-    await route.continue();
+    await route.fulfill({ response });
   });
   const { dispatched, acknowledged } = threadHistory.trackReads(page)(root);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
@@ -283,16 +286,22 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   await page.goto(threadHistory.threadPath(room, root));
   const box = threadHistory.scrollBox(page);
   const placeholder = box.locator(`[data-message-id="${reply}"]`);
+  await expect.poll(() => backfillReady).toBe(true);
   await expect(placeholder).toContainText('Thinking…');
   await expect(placeholder).toBeVisible();
   held.resolve();
   await expect(box.getByText(lastParagraph)).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Jump to Latest', exact: true })).toBeVisible();
   await threadHistory.settlePaint(page);
   await expect(box.getByText(firstParagraph)).toBeInViewport();
   await expect(box.getByText(lastParagraph)).not.toBeInViewport();
   expect(dispatched).not.toContain(finish);
   await threadHistory.pointAtScroller(page);
+  await page.mouse.wheel(0, 450);
+  await expect(box.getByText(firstParagraph)).not.toBeInViewport();
+  expect(dispatched).not.toContain(finish);
   await page.mouse.wheel(0, 10_000);
+  await expect.poll(() => threadHistory.gapBelow(page)).toBeLessThanOrEqual(2);
   await expect(box.getByText(lastParagraph)).toBeInViewport();
   await expect.poll(() => acknowledged).toContain(finish);
 });
