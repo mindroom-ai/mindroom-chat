@@ -14,7 +14,6 @@ import {
   clearComposer,
   composer,
   composerText,
-  nextThread,
   openOrchard,
   openThread,
   settle,
@@ -187,7 +186,6 @@ test('beside its thread, the keys reach the cards and open the next thread', asy
     .getByRole('menuitem', { name: 'Show the thread beside the messages', exact: true })
     .click();
   await expect(cards(page)).toHaveCount(TOPICS.length);
-  await expect(nextThread(page)).toHaveCount(0);
 
   // From the thread's own composer, the keys resolve the open thread.
   await page.getByTestId('thread-column').getByRole('textbox').last().click();
@@ -202,6 +200,7 @@ test('beside its thread, the keys reach the cards and open the next thread', asy
   const threadComposer = page.getByTestId('thread-column').getByRole('textbox').last();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect(card(page, third)).toBeFocused();
+  expect(openThread(page)).toBe(second);
   await page.keyboard.press('ArrowUp');
   await expect(card(page, second)).toBeFocused();
   await page.keyboard.press('Alt+ArrowRight');
@@ -363,8 +362,11 @@ test('a thread left far down a long list hands the focus to its card', async ({ 
   address.searchParams.set('threadId', deep);
   await page.goto(address.toString());
   await expect(banner(page)).toBeVisible({ timeout: 30_000 });
-  await expect(nextThread(page)).toHaveCount(0);
   await composer(page).click();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await settle(page);
+  expect(openThread(page)).toBe(deep);
+  await expect(composer(page)).toBeFocused();
 
   await page.keyboard.press('Alt+ArrowLeft');
   await expect(banner(page)).toHaveCount(0);

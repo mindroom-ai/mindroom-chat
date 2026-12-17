@@ -521,7 +521,7 @@ export function RoomView(props: RoomViewProps) {
   const isForkDraft = !!crossRoomFork || (!!openThreadId && isEventId(forkAt));
   const panePaused = usePanePaused();
   // A step may replace the kept view, not just the addressed thread.
-  const threadSteps =
+  const threadStep =
     columnFills &&
     !hasKeptThread &&
     !peekingOnly &&
@@ -530,7 +530,7 @@ export function RoomView(props: RoomViewProps) {
     !covered &&
     !phoneLayerOpen &&
     !panePaused
-      ? threadState.threadSteps
+      ? threadState.threadStep
       : undefined;
   // Before the effect below that sends the focus of a closed thread column to the composer: the
   // card of a thread the keys left takes it first.
@@ -637,7 +637,7 @@ export function RoomView(props: RoomViewProps) {
             threadId={renderedThreadId}
             summaryInfo={summaryInfo}
             onExitThread={peekingForwardOnly ? NOOP : exitThreadColumn}
-            threadSteps={threadSteps}
+            threadStep={threadStep}
             onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
             onShowFull={peekingForwardOnly ? undefined : onShowFull}
             onKeepOnSide={canKeep ? keepThread : undefined}
@@ -661,7 +661,7 @@ export function RoomView(props: RoomViewProps) {
       onSwapThreads,
       renderedThreadId,
       summaryInfo,
-      threadSteps,
+      threadStep,
       peekingForwardOnly,
     ]
   );
