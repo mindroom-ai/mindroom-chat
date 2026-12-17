@@ -151,7 +151,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     return { scrollElement, createNodeMock, renderThread };
   };
 
-  it('keeps the first wheel movement when opening history completes', async () => {
+  it.each([false, true])('keeps the first wheel movement (awaiting sync: %s)', async (pending) => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
     const threadId = '$opening-input-ownership';
@@ -182,6 +182,9 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     );
     const { scrollElement, createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
     const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
+    const recording = vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(true);
+    const log = vi.spyOn(timelineDebug, 'logTimelineDebug');
+    if (pending) matrixClientMock.getSyncState.mockReturnValue('RECONNECTING');
     let renderer: ReturnType<typeof create> | undefined;
 
     try {
@@ -191,19 +194,39 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       });
 
       // The verified live receipt is enough to place the warm preview before refresh completes.
-      expect(scrollToBottomMock).toHaveBeenCalled();
+      if (pending) expect(scrollToBottomMock).not.toHaveBeenCalled();
+      else expect(scrollToBottomMock).toHaveBeenCalled();
       scrollToBottomMock.mockClear();
-      scrollElement.scrollTop = 3400;
-      scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: -80 }));
-      scrollElement.scrollTop = 3320;
+      scrollElement.scrollTop = pending ? 0 : 3400;
+      scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: pending ? 80 : -80 }));
+      const readerTop = pending ? 80 : 3320;
+      scrollElement.scrollTop = readerTop;
+      if (pending)
+        expect(log).toHaveBeenCalledWith(
+          expect.any(String),
+          'thread-viewport-loss',
+          expect.objectContaining({ scrollTop: 0, scrollRelease: false }),
+          { deepTraceOnly: true }
+        );
 
       await act(async () => {
+        if (pending) {
+          matrixClientMock.getSyncState.mockReturnValue('SYNCING');
+          emitClientSync();
+        }
         releaseOpen();
         await flushAsyncWork(10);
       });
 
-      expect(scrollElement.scrollTop).toBe(3320);
+      expect(scrollElement.scrollTop).toBe(readerTop);
       expect(scrollToBottomMock.mock.calls).toEqual([]);
+      if (pending)
+        expect(log).toHaveBeenCalledWith(
+          expect.any(String),
+          'thread-viewport-reveal',
+          expect.objectContaining({ scrollTop: readerTop, openingActive: false, timedOut: false }),
+          { deepTraceOnly: true }
+        );
 
       // A late hydration-shaped band must remain reader-owned after the
       // session open has completed and after later animation frames.
@@ -215,7 +238,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         renderer!.update(renderThread(threadId));
         await flushAsyncWork(5);
       });
-      expect(scrollElement.scrollTop).toBe(3320);
+      expect(scrollElement.scrollTop).toBe(readerTop);
       expect(scrollToBottomMock.mock.calls).toEqual([]);
     } finally {
       releaseOpen();
@@ -223,6 +246,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       act(() => {
         renderer?.unmount();
       });
+      recording.mockRestore();
+      log.mockRestore();
     }
   });
 

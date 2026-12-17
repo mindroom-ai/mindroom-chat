@@ -362,9 +362,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (forkAt || !threadDebugTraceId || !isDeepTraceRecording()) return undefined;
     if (openingDestination !== 'latest' && openingDestination !== 'pending') return undefined;
     const trace = createThreadViewportTrace(threadDebugTraceId);
-    // A pending visit can choose Latest during layout, before the next render.
+    // Read the owner at sample time: layout can choose Latest and takeover can clear a pending choice.
     return (...sample) => {
-      if (bottomFollow.threadDestination(visit) === 'latest') trace(...sample);
+      const destination = bottomFollow.threadDestination(visit);
+      if (destination === 'latest' || destination === 'pending' || destination === 'none')
+        trace(...sample);
     };
   });
   useLayoutEffect(() => {
