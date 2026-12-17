@@ -215,26 +215,36 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
   await expect(attachment).toHaveCount(0);
 });
 
-test('full-screen stepping leaves the kept thread recovery control alone', async ({ page }) => {
+test('full-screen stepping is only available without a kept thread', async ({ page }) => {
   test.setTimeout(180_000);
-  const [first, neighbor] = (await openOrchard(page, 'recovery', 1600)) as [string, string];
+  const [first, neighbor] = (await openOrchard(page, 'kept', 1600)) as [string, string];
+  const side = page.getByTestId('second-thread-panel');
   await card(page, neighbor).click({ modifiers: ['ControlOrMeta'] });
-  await expect(page.getByTestId('second-thread-panel')).toBeVisible();
+  await expect(side).toBeVisible();
   await card(page, first).click();
+  const back = page.getByTestId('thread-column').getByRole('button', { name: 'Back', exact: true });
+  const expectNoStep = async () => {
+    await expect(previousThread(page)).toHaveCount(0);
+    await expect(nextThread(page)).toHaveCount(0);
+    await back.focus();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await settle(page);
+    expect(openThread(page)).toBe(first);
+  };
+  await expect(back).toBeVisible();
+  await expectNoStep();
+  await expect(side).toBeVisible();
+
   await page.setViewportSize({ width: 790, height: 780 });
-  await expect(nextThread(page)).toBeEnabled();
   const recovery = page.getByTestId('second-thread-recovery');
-  const restore = recovery.getByRole('button', { name: /^Open side thread:/ });
-  const close = recovery.getByRole('button', { name: 'Close thread', exact: true });
-  await expect(restore).toBeVisible();
-  const keptLabel = (await restore.getAttribute('aria-label'))!;
-  const address = page.url();
-  await close.focus();
+  await expect(recovery).toBeVisible();
+  await expectNoStep();
+  await recovery.getByRole('button', { name: 'Close thread', exact: true }).click();
+  await expect(recovery).toHaveCount(0);
+  await expect(nextThread(page)).toBeEnabled();
+  await back.focus();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await settle(page);
-  await expect(page).toHaveURL(address);
-  await expect(close).toBeFocused();
-  await expect(restore).toHaveAttribute('aria-label', keptLabel);
+  await expect.poll(() => openThread(page)).toBe(neighbor);
 });
 
 test('full-screen stepping leaves an inline media edit in place', async ({ page }) => {
