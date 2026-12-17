@@ -316,8 +316,10 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
-  it('reveals partial history without letting delayed replies take over the opening', async () => {
+  it.each([false, true])('protects partial history through delayed replies (jump: %s)', async (jump) => {
     const { RoomTimeline } = await import('../RoomTimeline');
+    const view = await import('../TimelineViewport');
+    const nav = vi.spyOn(view, 'useTimelineNavReceipts');
     const { JumpToLatestAction } = await import('../RoomTimelineOverlays');
     const threadId = '$opening-partial-tail';
     const { initialEvents, model } = buildThread(threadId, '$partial-');
@@ -340,7 +342,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     const room = makeRoom({ liveEvents: available.slice(0, 1) });
     room.getThread = (id: string) => (id === threadId ? model : null);
     setThreadEvents(available);
-    const { createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
+    const { createNodeMock, renderThread, scrollElement } = makePinHarness(RoomTimeline, room);
     const scrollToEnd = roomTimelineVirtualizerState.scrollToEndMock;
     let renderer: ReturnType<typeof create> | undefined;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -356,6 +358,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         showLatest: true,
         incompleteUnread: 'top',
       });
+      if (jump) await act(() => renderer!.root.findByType(view.TimelineViewport).props.onJumpToLatest());
       scrollToEnd.mockClear();
       await act(async () => {
         available.push(...initialEvents.slice(2));
@@ -366,19 +369,34 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         renderer!.update(renderThread(threadId));
         await flushAsyncWork(15);
       });
-      expect(renderer!.root.findByType(JumpToLatestAction).props).toMatchObject({
-        showLatest: true,
-        incompleteUnread: undefined,
-      });
-      expect(scrollToEnd).not.toHaveBeenCalled();
+      if (!jump) {
+        expect(renderer!.root.findByType(JumpToLatestAction).props).toMatchObject({
+          showLatest: true,
+          incompleteUnread: undefined,
+        });
+        expect(scrollToEnd).not.toHaveBeenCalled();
+        return;
+      }
+      const canRead = nav.mock.lastCall![4].canReadThreadEnd!;
+      for (const index of [1, 2]) {
+        const row = {
+          getAttribute: () => initialEvents[index]!.getId(),
+          getBoundingClientRect: () => ({ top: 10, bottom: 100 }),
+        };
+        scrollElement.querySelectorAll.mockImplementation((selector) =>
+          selector === '[data-long-text-preview]' ? [{ closest: () => row }] : []
+        );
+        expect(canRead()).toBe(index === 1); // Only the historical preview is already read.
+      }
     } finally {
+      nav.mockRestore();
       releasePage();
       act(() => renderer?.unmount());
       vi.useRealTimers();
     }
   });
 
-  it.each(['own', 'peer', 'offline unread', 'changed unread'] as const)(
+  it.each(['own', 'peer', 'pending peer', 'offline unread', 'changed unread', 'gap unread'] as const)(
     'keeps cached placement separate from follow until server catch-up (%s)',
     async (arrival) => {
       const { RoomTimeline } = await import('../RoomTimeline');
@@ -478,6 +496,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           expect(viewport().atBottom).toBe(false);
           scrollToEnd.mockClear();
           await act(async () => {
+            if (arrival === 'gap unread') synthetic = '$unknown';
             if (arrival === 'changed unread') {
               available.push(initialEvents[3]!);
               setThreadEvents([...available]);
@@ -489,8 +508,9 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           });
           reading?.capture?.();
           expect(reading?.place?.readProtection).toBe(
-            arrival === 'changed unread' ? 'unreached' : 'end'
+            arrival === 'gap unread' ? 'gap' : arrival === 'changed unread' ? 'unreached' : 'end'
           );
+          if (arrival === 'gap unread') expect(viewport().incompleteUnread).toBe('top');
           expect(owner.isFollowing(scrollElement)).toBe(arrival === 'offline unread');
           expect(scrollToEnd).not.toHaveBeenCalled();
           expect(scrollElement.scrollTop).toBe(3400);
@@ -499,7 +519,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
 
         scrollToEnd.mockClear();
         await act(async () => {
-          if (arrival === 'peer') available.push(initialEvents[3]!);
+          if (arrival.endsWith('peer')) available.push(initialEvents[3]!);
           const own = makeEvent('$saved-own', {
             threadRootId: threadId,
             ts: 999,
@@ -511,13 +531,16 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           available.push(own);
           synthetic = own.getId();
           setThreadEvents([...available]);
+          // The render projection can lag the receipt window on the sync commit.
+          if (arrival === 'pending peer')
+            threadRenderStateMock.threadEventIndexMapRef.current.delete(initialEvents[3]!.getId());
           scrollElement.scrollHeight += 1000;
           matrixClientMock.getSyncState.mockReturnValue('SYNCING');
           emitClientSync();
           renderer!.update(renderThread(threadId));
           await flushAsyncWork(15);
         });
-        if (arrival === 'peer') {
+        if (arrival.endsWith('peer')) {
           expect(viewport()).toMatchObject({ hideRows: false, atBottom: false });
           expect(scrollToEnd).not.toHaveBeenCalled();
         } else {

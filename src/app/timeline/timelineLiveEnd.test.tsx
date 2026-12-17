@@ -228,6 +228,26 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     }
   );
 
+  it('consumes a protected send pin without following the next peer commit', () => {
+    const { scroller } = createTrackedScroller();
+    const { bottomFollow, scrollToBottomRef } = trackedRoom(scroller);
+    bottomFollow.commitThreadVisit('gap', false, () => false);
+    const view = mountLiveEndHarness(scroller, {
+      surface: 'thread',
+      itemCount: 2,
+      bottomFollow,
+      scrollToBottomRef,
+    });
+    bottomFollow.arm('own-send');
+    requestBottomPin(scrollToBottomRef, true);
+    scroller.scrollHeight += 40;
+    view.commit();
+    expect(scroller.scrollTop).toBe(640);
+    scroller.scrollHeight += 210;
+    view.commit({ itemCount: 3 });
+    expect(scroller.scrollTop).toBe(640);
+  });
+
   it('does not treat a one-shot footer correction as a live-end pin', () => {
     const { scroller } = createTrackedScroller();
     const scrollToBottomRef = {

@@ -134,10 +134,10 @@ describe('ordinary thread opening evidence', () => {
   });
 
   it('does not match a measured preview when another peer reply intervened before the same tail', () => {
-    const options = { checkPreviewWindow: true };
+    const options = { checkPreviewWindow: true, visibleRow: () => '$anchor' };
     const saved = open([root, first, later], options);
     expect(saved).toMatchObject({
-      eventId: '$first',
+      eventId: '$anchor',
       incomplete: false,
       previewWindow: expect.any(String),
     });
@@ -146,7 +146,7 @@ describe('ordinary thread opening evidence', () => {
       ...options,
       previewTail: later,
     });
-    expect(intervening).toMatchObject(unread('$first'));
+    expect(intervening).toMatchObject(unread('$anchor'));
     expect(intervening).not.toEqual(saved);
   });
 
@@ -184,6 +184,7 @@ describe('ordinary thread opening evidence', () => {
   });
 
   it('excludes hidden and redacted rows, but uses the row that actually shows grouped content', () => {
+    expect(open([root, first], { previewTail: root, visibleRow: () => undefined })).toBe('latest');
     const redacted = message('$redacted', 15);
     redacted.event.unsigned = {
       redacted_because: {

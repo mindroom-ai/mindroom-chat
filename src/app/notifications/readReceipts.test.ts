@@ -23,6 +23,7 @@ import {
   markRoomAndThreadsAsRead,
   markThreadAsRead,
   markThreadFinishAsRead,
+  onThreadMarkedRead,
 } from './readReceipts';
 
 const ROOM_ID = '!room:example.org';
@@ -196,6 +197,37 @@ describe('markThreadFinishAsRead', () => {
 });
 
 describe('markThreadAsRead', () => {
+  it('retries an explicit read past a synthetic own tail and only confirms success', async () => {
+    const own = makeThreadReplyEvent('$own', 3);
+    own.event.sender = USER_ID;
+    const room = makeRoom([]);
+    const events = [makeThreadReplyEvent('$peer', 2), own];
+    const thread = {
+      room,
+      id: THREAD_ID,
+      events,
+      getReadReceiptForUserId: (_user: string, real: boolean) =>
+        real ? null : { eventId: '$own', data: { thread_id: THREAD_ID } },
+    };
+    room.getThread.mockReturnValue(thread as never);
+    const mx = makeClient(room);
+    const confirmed = vi.fn();
+    onTestFinished(onThreadMarkedRead(confirmed));
+    const read = (shown?: MatrixEvent[]) =>
+      markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false, undefined, shown);
+    await read(events);
+    expect(mx.sendReceipt).not.toHaveBeenCalled();
+    mx.sendReceipt.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({});
+    await read();
+    expect(mx.sendReceipt).toHaveBeenCalledExactlyOnceWith(own, ReceiptType.Read, {
+      thread_id: THREAD_ID,
+    });
+    expect(confirmed).not.toHaveBeenCalled();
+    await read();
+    expect(mx.sendReceipt).toHaveBeenCalledTimes(2);
+    expect(confirmed).toHaveBeenCalledExactlyOnceWith(room, THREAD_ID);
+  });
+
   it('sends a receipt on a loaded reply despite a later unresolved room receipt time', async () => {
     const reply = makeThreadReplyEvent('$reply', 2000);
     const room = makeRoom([]);
