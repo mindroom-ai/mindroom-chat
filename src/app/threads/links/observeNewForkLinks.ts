@@ -5,10 +5,11 @@ import {
   type MatrixClient,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
-import { parseThreadForkRef } from '../../event-store/threads/threadFork';
 import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
+// Startup needs only the wire parser; keep fork history and linked timelines out of first paint.
+import { parseThreadForkRef } from '../../matrix/protocol/threadFork';
 
 /** An outbound fork's local ID is replaced on acknowledgment, never when reading history. */
 export function observeNewForkLinks(mx: MatrixClient) {
