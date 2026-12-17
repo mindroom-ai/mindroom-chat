@@ -43,6 +43,39 @@ describe('readXlsx', () => {
     await expect(workbook.readSheet(1, signal())).resolves.toMatchObject({ rows: [['Expenses']] });
   });
 
+  it.each([true, false])(
+    'reads strings and date styles outside xl/ (explicit targets: %s)',
+    async (targeted) => {
+      const directory = 'data/reports/';
+      const strings = targeted ? 'assets/Strings.XML' : `${directory}sharedStrings.xml`;
+      const styles = targeted ? `${directory}formats/CellStyles.xml` : `${directory}styles.xml`;
+      const targets = targeted
+        ? `<Relationship Type="example/sharedStrings" Target="/${strings}"/>
+         <Relationship Type="example/styles" Target="formats/CellStyles.xml"/>`
+        : '';
+      const workbook = await read({
+        '_rels/.rels': `<Relationships><Relationship Type="example/officeDocument" Target="${directory}quarter.xml"/></Relationships>`,
+        [`${directory}quarter.xml`]: workbookParts['xl/workbook.xml'],
+        [`${directory}_rels/quarter.xml.rels`]: `<Relationships>
+        <Relationship Id="x" Type="example/worksheet" Target="sheet.xml"/>
+        ${targets}
+        <Relationship Type="example/sharedStrings" TargetMode="External" Target="ignore.xml"/>
+        <Relationship Type="example/styles" TargetMode="External" Target="ignore.xml"/>
+      </Relationships>`,
+        [`${directory}ignore.xml`]: '<ignored/>',
+        [`${directory}sheet.xml`]: worksheet(
+          '<row><c t="s"><v>0</v></c><c s="1"><v>61</v></c></row>'
+        ),
+        [strings]: '<sst><si><t>Revenue</t></si></sst>',
+        [styles]:
+          '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>',
+      });
+      await expect(workbook.readSheet(0, signal())).resolves.toMatchObject({
+        rows: [['Revenue', '1900-03-01']],
+      });
+    }
+  );
+
   it('handles rich shared strings, ignores phonetics and formulas, and reads typed cached cells', async () => {
     const workbook = await read({
       ...workbookParts,

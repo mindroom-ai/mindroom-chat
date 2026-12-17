@@ -2,13 +2,9 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TextAttachmentViewer, type TextAttachmentSourceProps } from './TextAttachmentViewer';
 import { JsonTreeFilter, JsonTreeToolbar } from './JsonTreeControls';
-import { INITIAL_TREE_VIEW, JsonTreeView, treeToggles } from './JsonTreeView';
-import {
-  analyzeTreeStructure,
-  computeTreeFilter,
-  exceedsTreeNodeLimit,
-  sanitizeJsonValue,
-} from './jsonSourceTree';
+import { INITIAL_TREE_VIEW, JsonTreeView, createTreeContext } from './JsonTreeView';
+import { analyzeTreeStructure, computeTreeFilter, exceedsTreeNodeLimit } from './jsonSourceTree';
+import { sanitizeJsonValue } from './eventSourceDocuments';
 import { useCopyFeedback } from './useViewerCopyFeedback';
 
 const MAX_JSON_CHARS = 2_000_000;
@@ -49,15 +45,12 @@ function RenderedJson({ value, ...props }: TextAttachmentSourceProps & { value: 
       renderedBody={
         <JsonTreeView
           value={value}
-          context={{
-            ...view,
-            collapsed: view.collapsed ?? structure.defaultCollapsed,
+          context={createTreeContext(view, structure, setView, {
             copiedId,
             copy,
             filter,
             language: i18n.language,
-            ...treeToggles(setView, structure),
-          }}
+          })}
         />
       }
     />
@@ -73,11 +66,10 @@ export default function JsonViewer(props: TextAttachmentSourceProps) {
     <TextAttachmentViewer
       {...props}
       langName="json"
-      fallbackMessage={t(
-        result === 'invalid'
-          ? 'sharedUi.attachmentViewer.invalidJson'
-          : 'sharedUi.attachmentViewer.tooLargeToRender'
-      )}
+      tooLargeToRender={result === 'tooLarge'}
+      fallbackMessage={
+        result === 'invalid' ? t('sharedUi.attachmentViewer.invalidJson') : undefined
+      }
       renderedBody={<></>}
     />
   );

@@ -1,8 +1,9 @@
-import React, { useContext, useRef } from 'react';
+import React, { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Icon, Icons } from 'folds';
 import '../../theme/codeTokenStyles.css';
+import { CopyMiniIcon } from './CopyMiniIcon';
 import { IsolatedText, revealDirectionControls } from '../../ui/directional';
 import {
   LONG_STRING_THRESHOLD,
@@ -20,20 +21,6 @@ import {
 import * as css from './JsonTreeView.css';
 
 const MAX_INDENT_DEPTH = 6;
-
-const CopyMiniIcon = ({ className }: { className: string }) => (
-  <svg
-    className={className}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={2}
-    aria-hidden="true"
-  >
-    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-  </svg>
-);
 
 const renderHighlights = (segments: HighlightSegment[] | undefined) =>
   segments?.map((seg, i) =>
@@ -77,7 +64,7 @@ const TreeRow = ({ gutter, copy, children }: TreeRowProps) => {
   );
 };
 
-export type TreeCtx = {
+type TreeCtx = {
   copiedId: string | null;
   collapsed: ReadonlySet<string>;
   foldStrings: boolean;
@@ -90,25 +77,23 @@ export type TreeCtx = {
   copy: (id: string, text: string, el: Element) => void;
 };
 
-const JsonTreeContext = React.createContext<TreeCtx | null>(null);
-
 function JsonTreeNode({
   value,
   path,
   keyName,
   depth,
   hasTrailingComma,
+  ctx,
 }: {
   value: unknown;
   path: string;
   keyName?: string;
   depth: number;
   hasTrailingComma: boolean;
+  ctx: TreeCtx;
 }) {
   const { t } = useTranslation();
-  const ctx = useContext(JsonTreeContext);
   const foldBtnRef = useRef<HTMLButtonElement>(null);
-  if (!ctx || (ctx.filter && !ctx.filter.visiblePaths.has(path))) return null;
 
   const shownKey = keyName !== undefined ? revealDirectionControls(keyName) : undefined;
   const comma = hasTrailingComma ? <span className="token punctuation">,</span> : null;
@@ -196,9 +181,8 @@ function JsonTreeNode({
         </div>
       );
     }
-    const visible = ctx.filter
-      ? entries.filter((e) => ctx.filter!.visiblePaths.has(e.path))
-      : entries;
+    const { filter } = ctx;
+    const visible = filter ? entries.filter((e) => filter.visiblePaths.has(e.path)) : entries;
     return (
       <div>
         <TreeRow
@@ -212,6 +196,7 @@ function JsonTreeNode({
           {visible.map((e, i) => (
             <JsonTreeNode
               key={e.segment}
+              ctx={ctx}
               value={e.value}
               path={e.path}
               keyName={e.key}
@@ -326,7 +311,12 @@ export const INITIAL_TREE_VIEW: TreeViewState = {
 };
 export type UpdateTreeView = (updater: (state: TreeViewState) => TreeViewState) => void;
 
-export function treeToggles(updateView: UpdateTreeView, structure: TreeStructureMeta) {
+export function createTreeContext(
+  view: TreeViewState,
+  structure: TreeStructureMeta,
+  updateView: UpdateTreeView,
+  rest: Omit<TreeCtx, keyof TreeViewState | 'toggleContainer' | 'toggleString'>
+): TreeCtx {
   const toggleContainer = (path: string) =>
     updateView((s) => {
       const next = new Set(s.collapsed ?? structure.defaultCollapsed);
@@ -343,7 +333,14 @@ export function treeToggles(updateView: UpdateTreeView, structure: TreeStructure
       },
     }));
 
-  return { toggleContainer, toggleString };
+  return {
+    ...rest,
+    collapsed: view.collapsed ?? structure.defaultCollapsed,
+    foldStrings: view.foldStrings,
+    overrides: view.overrides,
+    toggleContainer,
+    toggleString,
+  };
 }
 
 export function JsonTreeView({ value, context }: { value: unknown; context: TreeCtx }) {
@@ -357,9 +354,7 @@ export function JsonTreeView({ value, context }: { value: unknown; context: Tree
     );
   return (
     <div className={css.TreeRoot}>
-      <JsonTreeContext value={context}>
-        <JsonTreeNode value={value} path="" depth={0} hasTrailingComma={false} />
-      </JsonTreeContext>
+      <JsonTreeNode ctx={context} value={value} path="" depth={0} hasTrailingComma={false} />
     </div>
   );
 }

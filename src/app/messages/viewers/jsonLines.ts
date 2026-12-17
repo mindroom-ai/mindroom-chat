@@ -17,7 +17,9 @@ function formatCell(value: unknown): string {
   if (value !== null && typeof value === 'object') {
     if (exceedsTreeNodeLimit(value)) return Array.isArray(value) ? '[…]' : '{…}';
     const json = JSON.stringify(value);
-    return json.length > MAX_NESTED_CHARS ? `${json.slice(0, MAX_NESTED_CHARS)}…` : json;
+    return json.length > MAX_NESTED_CHARS
+      ? `${json.slice(0, MAX_NESTED_CHARS).replace(/[\uD800-\uDBFF]$/u, '')}…`
+      : json;
   }
   return String(value);
 }
@@ -27,10 +29,8 @@ export function parseJsonLines(text: string, valueLabel = 'value'): ParseResult 
   if (text.length > MAX_TABLE_TEXT_CHARS) return { status: 'tooLarge' };
   const keys = new Map<string, number>();
   const rows: string[][] = [];
-  const scalarRows = new Map<number, string>();
+  const scalarRows: [row: string[], value: string][] = [];
   let invalidLines = 0;
-  let objectRows = 0;
-  let records = 0;
   let lineNumber = 0;
   let start = text.startsWith('\ufeff') ? 1 : 0;
   while (start < text.length) {
@@ -40,7 +40,7 @@ export function parseJsonLines(text: string, valueLabel = 'value'): ParseResult 
     start = end + 1;
     lineNumber += 1;
     if (!line) continue;
-    if (++records > MAX_TABLE_ROWS) return { status: 'tooLarge' };
+    if (rows.length + invalidLines >= MAX_TABLE_ROWS) return { status: 'tooLarge' };
     let value: unknown;
     try {
       value = JSON.parse(line);
@@ -50,7 +50,6 @@ export function parseJsonLines(text: string, valueLabel = 'value'): ParseResult 
     }
     const row = [String(lineNumber)];
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      objectRows += 1;
       for (const [key, cell] of Object.entries(value)) {
         let column = keys.get(key);
         if (column === undefined) {
@@ -61,23 +60,20 @@ export function parseJsonLines(text: string, valueLabel = 'value'): ParseResult 
         row[column] = formatCell(cell);
       }
     } else {
-      scalarRows.set(rows.length, formatCell(value));
+      scalarRows.push([row, formatCell(value)]);
     }
     rows.push(row);
-    if (rows.length * (keys.size + 1 + Number(scalarRows.size > 0)) > MAX_TABLE_CELLS)
+    if (rows.length * (keys.size + 1 + Number(scalarRows.length > 0)) > MAX_TABLE_CELLS)
       return { status: 'tooLarge' };
   }
-  if (!objectRows) return { status: 'noObjects' };
+  if (rows.length === scalarRows.length) return { status: 'noObjects' };
   const headers = ['#', ...keys.keys()];
-  if (scalarRows.size) {
+  if (scalarRows.length) {
     const scalarColumn = headers.length;
     let label = valueLabel;
     while (keys.has(label)) label = `(${label})`;
     headers.push(label);
-    for (const [index, value] of scalarRows) {
-      const row = rows[index];
-      if (row) row[scalarColumn] = value;
-    }
+    for (const [row, value] of scalarRows) row[scalarColumn] = value;
   }
   return { status: 'ok', invalidLines, data: { headers, rows } };
 }

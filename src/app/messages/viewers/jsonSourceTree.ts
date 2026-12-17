@@ -2,16 +2,19 @@ import { dateTimeFormat } from '../../lib/time';
 import { revealDirectionControls } from '../../ui/directional';
 import { isValidTimestampMs, safeStringifyJson } from './eventSourceDocuments';
 
-export { sanitizeJsonValue } from './eventSourceDocuments';
-
 export const LONG_STRING_THRESHOLD = 120;
-export const LONG_STRING_SNIPPET_LENGTH = 48;
+const LONG_STRING_SNIPPET_LENGTH = 48;
 export const MAX_TREE_NODES = 5_000;
-export const MAX_TREE_DEPTH = 64;
+const MAX_TREE_DEPTH = 64;
 export const MAX_RAW_HIGHLIGHT_LENGTH = 200_000;
 
 const MAX_TREE_HIGHLIGHTS = 500;
-const DEFAULT_COLLAPSED_KEYS = new Set(['m.mentions', 'm.relates_to', 'io.mindroom.tool_trace']);
+const DEFAULT_COLLAPSED_PATHS = new Set([
+  '/unsigned',
+  '/content/m.mentions',
+  '/content/m.relates_to',
+  '/content/io.mindroom.tool_trace',
+]);
 
 export type JsonContainer = Record<string, unknown> | unknown[];
 export type JsonEntry = { key: string | undefined; segment: string; path: string; value: unknown };
@@ -79,33 +82,22 @@ export const analyzeTreeStructure = (
   const allCollapsibleAtDepthGte1: string[] = [];
   const defaultCollapsed = new Set<string>();
 
-  const visit = (
-    node: unknown,
-    path: string,
-    key: string | undefined,
-    parentKey: string | undefined,
-    depth: number
-  ): void => {
+  const visit = (node: unknown, path: string, depth: number): void => {
     if (node === null || typeof node !== 'object') return;
     const entries = getContainerEntries(node as JsonContainer, path);
     if (entries.length === 0) return;
 
     if (depth >= 1) allCollapsibleAtDepthGte1.push(path);
     if (
-      (eventDefaults && depth === 1 && key === 'unsigned') ||
-      (eventDefaults &&
-        depth === 2 &&
-        parentKey === 'content' &&
-        key !== undefined &&
-        DEFAULT_COLLAPSED_KEYS.has(key)) ||
+      (eventDefaults && DEFAULT_COLLAPSED_PATHS.has(path)) ||
       (Array.isArray(node) && depth >= 2 && entries.length > 5)
     ) {
       defaultCollapsed.add(path);
     }
-    for (const entry of entries) visit(entry.value, entry.path, entry.key, key, depth + 1);
+    for (const entry of entries) visit(entry.value, entry.path, depth + 1);
   };
 
-  visit(root, '', undefined, undefined, 0);
+  visit(root, '', 0);
   return { allCollapsibleAtDepthGte1, defaultCollapsed };
 };
 

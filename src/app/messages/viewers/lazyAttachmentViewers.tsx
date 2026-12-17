@@ -1,22 +1,11 @@
 import { Suspense } from 'react';
 import { lazyPart, type PartLoadRetry } from '../../lib/lazyPart';
-import type { AttachmentSource } from '../content/attachmentDownload';
 import type { StructuredTextKind } from '../content/fileTextPreview';
 import type { TextAttachmentSourceProps } from './TextAttachmentViewer';
 import { AttachmentLoadStatus } from './AttachmentLoadStatus';
 
-export type WorkbookViewerProps = Omit<
-  TextAttachmentSourceProps,
-  'text' | 'mode' | 'onModeChange'
-> & { blob: Blob };
-
-type ViewerSource = {
-  name: string;
-  source: AttachmentSource;
-  embedded?: boolean;
-  headerActions?: TextAttachmentSourceProps['headerActions'];
-  requestClose: () => void;
-};
+type ViewerSource = Omit<TextAttachmentSourceProps, 'text' | 'mode' | 'onModeChange'>;
+export type WorkbookViewerProps = ViewerSource & { blob: Blob };
 
 function Unavailable(props: ViewerSource & PartLoadRetry) {
   const { retryLoad, name, source, ...status } = props;

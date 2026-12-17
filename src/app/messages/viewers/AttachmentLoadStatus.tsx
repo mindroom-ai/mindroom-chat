@@ -12,7 +12,7 @@ type Props = {
   headerActions?: ReactNode;
   requestClose: () => void;
   retry?: () => void;
-  message?: string;
+  byteLimit?: boolean;
   download?: { name: string; source: AttachmentSource };
 };
 
@@ -21,7 +21,7 @@ export function AttachmentLoadStatus({
   headerActions,
   requestClose,
   retry,
-  message,
+  byteLimit,
   download,
 }: Props) {
   const { t } = useTranslation();
@@ -32,10 +32,16 @@ export function AttachmentLoadStatus({
       alignItems="Center"
       justifyContent="Center"
       gap="300"
-      aria-busy={!message && !retry}
+      aria-busy={!byteLimit && !retry}
     >
-      {message || retry ? (
-        <Text role="alert">{message ?? t('sharedUi.fileContent.loadFailed')}</Text>
+      {byteLimit || retry ? (
+        <Text role="alert">
+          {t(
+            byteLimit
+              ? 'sharedUi.attachmentViewer.previewByteLimit'
+              : 'sharedUi.fileContent.loadFailed'
+          )}
+        </Text>
       ) : (
         <Spinner size="200" variant="Secondary" />
       )}

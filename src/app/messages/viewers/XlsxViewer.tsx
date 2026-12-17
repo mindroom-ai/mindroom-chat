@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Spinner, Text } from 'folds';
 import { DialogCloseButton } from '../../ui/DialogChrome';
-import { documentIsRightToLeft, revealDirectionControls } from '../../ui/directional';
+import { revealDirectionControls } from '../../ui/directional';
 import { Header } from '../../ui/glass/GlassPrimitives';
 import { AttachmentDownloadChip } from './AttachmentDownloadChip';
 import { DataTable } from './DataTable';
@@ -11,20 +11,36 @@ import type { WorkbookViewerProps } from './lazyAttachmentViewers';
 import type { TableData } from './tableData';
 import { readXlsx, type XlsxWorkbook } from './xlsxParser';
 import { ZipError, type ZipErrorCode } from './zipReader';
+import { EmbeddedViewer } from './AttachmentViewer.css';
+import { rovingHorizontalIndex } from './rovingNav';
 import { Tab } from './TextAttachmentViewer.css';
 import { TextViewer, TextViewerHeader } from './TextViewer.css';
 import * as css from './XlsxViewer.css';
 
 type Result<T> = { data: T } | { error: ZipErrorCode };
-const asFailure = (error: unknown): Result<never> => ({
-  error: error instanceof ZipError ? error.code : 'invalid',
-});
 const errorLabels = {
   tooLarge: 'sharedUi.attachmentViewer.previewByteLimit',
   unsupported: 'sharedUi.attachmentViewer.xlsxUnsupported',
   encrypted: 'sharedUi.attachmentViewer.xlsxEncrypted',
   invalid: 'sharedUi.attachmentViewer.xlsxInvalid',
 } as const satisfies Record<ZipErrorCode, string>;
+
+function loadResult<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  save: (result: Result<T>) => void
+): () => void {
+  const controller = new AbortController();
+  const { signal } = controller;
+  void read(signal).then(
+    (data) => {
+      if (!signal.aborted) save({ data });
+    },
+    (error: unknown) => {
+      if (!signal.aborted) save({ error: error instanceof ZipError ? error.code : 'invalid' });
+    }
+  );
+  return () => controller.abort();
+}
 
 function WorkbookStatus({ error }: { error?: ZipErrorCode }) {
   const { t } = useTranslation();
@@ -48,29 +64,15 @@ function WorkbookSheets({ workbook }: { workbook: XlsxWorkbook }) {
   const result = parsed.get(active);
   useEffect(() => {
     if (result) return undefined;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const save = (next: Result<TableData>) => {
-      if (!signal.aborted) setParsed((prev) => new Map(prev).set(active, next));
-    };
-    void workbook.readSheet(active, signal).then(
-      (data) => save({ data }),
-      (error: unknown) => save(asFailure(error))
+    return loadResult(
+      (signal) => workbook.readSheet(active, signal),
+      (next) => setParsed((prev) => new Map(prev).set(active, next))
     );
-    return () => controller.abort();
   }, [active, result, workbook]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    const [forward, back] = documentIsRightToLeft()
-      ? ['ArrowLeft', 'ArrowRight']
-      : ['ArrowRight', 'ArrowLeft'];
-    const count = workbook.sheets.length;
-    let next: number;
-    if (event.key === forward) next = (index + 1) % count;
-    else if (event.key === back) next = (index + count - 1) % count;
-    else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = count - 1;
-    else return;
+    const next = rovingHorizontalIndex(event, index, workbook.sheets.length);
+    if (next === undefined) return;
     event.preventDefault();
     setActive(next);
     tabs.current[next]?.focus();
@@ -135,22 +137,25 @@ export default function XlsxViewer({
   requestClose,
 }: WorkbookViewerProps) {
   const { t } = useTranslation();
-  const [workbook, setWorkbook] = useState<Result<XlsxWorkbook>>();
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const save = (result: Result<XlsxWorkbook>) => {
-      if (!signal.aborted) setWorkbook(result);
-    };
-    void readXlsx(blob, signal).then(
-      (data) => save({ data }),
-      (error: unknown) => save(asFailure(error))
-    );
-    return () => controller.abort();
-  }, [blob]);
+  const [load, setLoad] = useState<{ blob: Blob; id: number; result?: Result<XlsxWorkbook> }>({
+    blob,
+    id: 0,
+  });
+  // Discard the previous load before rendering a replacement, even when switching back to an old blob.
+  const current = load.blob === blob ? load : { blob, id: load.id + 1 };
+  if (current !== load) setLoad(current);
+  const { id, result } = current;
+  useEffect(
+    () =>
+      loadResult(
+        (signal) => readXlsx(blob, signal),
+        (next) => setLoad((prev) => (prev.id === id ? { ...prev, result: next } : prev))
+      ),
+    [blob, id]
+  );
   const shown = revealDirectionControls(name);
   return (
-    <div className={TextViewer}>
+    <div className={classNames(TextViewer, embedded && EmbeddedViewer)}>
       <Header size="400" appearance="inherit" className={TextViewerHeader}>
         {!embedded && (
           <div className={css.Title}>
@@ -165,10 +170,10 @@ export default function XlsxViewer({
           <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
         )}
       </Header>
-      {workbook && 'data' in workbook ? (
-        <WorkbookSheets workbook={workbook.data} />
+      {result && 'data' in result ? (
+        <WorkbookSheets key={id} workbook={result.data} />
       ) : (
-        <WorkbookStatus error={workbook?.error} />
+        <WorkbookStatus error={result?.error} />
       )}
     </div>
   );

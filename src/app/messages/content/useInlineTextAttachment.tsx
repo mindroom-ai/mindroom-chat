@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent, useState, type ReactNode, type RefObject } from 'react';
 import { Spinner } from 'folds';
-import { useTranslation } from 'react-i18next';
 import { AttachmentLoadStatus } from '../viewers/AttachmentLoadStatus';
 import { TextViewer } from '../viewers/TextViewer';
 import { DockAttachmentButton, ViewerOverlay, type RenderTextViewerProps } from './FileContent';
@@ -58,7 +57,6 @@ export function useInlineTextAttachment({
   autoPreview: boolean;
   structured?: boolean;
 }) {
-  const { t } = useTranslation();
   const [requested, setRequested] = useState<ManualRequest | null>();
   const [failed, setFailed] = useState<ManualRequest>();
   const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
@@ -151,7 +149,7 @@ export function useInlineTextAttachment({
         {viewerText === BYTE_LIMIT ? (
           <AttachmentLoadStatus
             requestClose={closeViewer}
-            message={t('sharedUi.attachmentViewer.previewByteLimit')}
+            byteLimit
             download={{ name, source: { owner, url, mimeType, encInfo } }}
           />
         ) : (

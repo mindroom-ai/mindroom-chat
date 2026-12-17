@@ -22,8 +22,8 @@ export type XlsxWorkbook = {
   readSheet: (index: number, signal: AbortSignal) => Promise<TableData>;
 };
 
-function* elements(parent: Element, name: string): Generator<Element> {
-  for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
+function* elements(parent: Element | undefined, name: string): Generator<Element> {
+  for (let el = parent?.firstElementChild; el; el = el.nextElementSibling) {
     if (el.localName === name) yield el;
   }
 }
@@ -35,17 +35,15 @@ function child(parent: Element, name: string): Element | undefined {
 const childText = (parent: Element, name: string): string | undefined =>
   child(parent, name)?.textContent ?? undefined;
 
-async function xml(
+async function optionalXml(
   zip: ZipReader,
   path: string,
   rootName: string,
-  signal: AbortSignal,
-  optional = false
+  signal: AbortSignal
 ): Promise<Element | undefined> {
   const bytes = await zip.read(path, signal);
   signal.throwIfAborted();
-  if (!bytes && optional) return undefined;
-  if (!bytes) throw INVALID();
+  if (!bytes) return undefined;
   let source: string;
   try {
     source = XML_DECODER.decode(bytes);
@@ -60,6 +58,17 @@ async function xml(
   )
     throw INVALID();
   return doc.documentElement;
+}
+
+async function xml(
+  zip: ZipReader,
+  path: string,
+  rootName: string,
+  signal: AbortSignal
+): Promise<Element> {
+  const root = await optionalXml(zip, path, rootName, signal);
+  if (!root) throw INVALID();
+  return root;
 }
 
 function richText(parent: Element): string {
@@ -83,18 +92,16 @@ function relatedPartPath(target: string, directory: string): string | undefined 
 }
 
 async function workbookPath(zip: ZipReader, signal: AbortSignal): Promise<string> {
-  const root = await xml(zip, '_rels/.rels', 'Relationships', signal, true);
-  if (root) {
-    for (const rel of elements(root, 'Relationship')) {
-      if (
-        !rel.getAttribute('Type')?.endsWith('/officeDocument') ||
-        rel.getAttribute('TargetMode')?.toLowerCase() === 'external'
-      )
-        continue;
-      const target = rel.getAttribute('Target');
-      const path = target && relatedPartPath(target, '');
-      if (path) return path;
-    }
+  const root = await optionalXml(zip, '_rels/.rels', 'Relationships', signal);
+  for (const rel of elements(root, 'Relationship')) {
+    if (
+      !rel.getAttribute('Type')?.endsWith('/officeDocument') ||
+      rel.getAttribute('TargetMode')?.toLowerCase() === 'external'
+    )
+      continue;
+    const target = rel.getAttribute('Target');
+    const path = target && relatedPartPath(target, '');
+    if (path) return path;
   }
   return 'xl/workbook.xml';
 }
@@ -128,25 +135,21 @@ function readDateStyles(root: Element | undefined): boolean[] {
   if (!root) return [];
   const formats = new Map<number, boolean>();
   const numFmts = child(root, 'numFmts');
-  if (numFmts) {
-    let count = 0;
-    for (const fmt of elements(numFmts, 'numFmt')) {
-      if (++count > MAX_CUSTOM_FORMATS) throw new ZipError('tooLarge');
-      const id = Number(fmt.getAttribute('numFmtId')?.trim() || NaN);
-      if (!Number.isFinite(id)) continue;
-      const format = fmt.getAttribute('formatCode') ?? '';
-      if (format.length > MAX_FORMAT_CHARS) throw new ZipError('tooLarge');
-      formats.set(id, isCustomDateFormat(format));
-    }
+  let count = 0;
+  for (const fmt of elements(numFmts, 'numFmt')) {
+    if (++count > MAX_CUSTOM_FORMATS) throw new ZipError('tooLarge');
+    const id = Number(fmt.getAttribute('numFmtId')?.trim() || NaN);
+    if (!Number.isFinite(id)) continue;
+    const format = fmt.getAttribute('formatCode') ?? '';
+    if (format.length > MAX_FORMAT_CHARS) throw new ZipError('tooLarge');
+    formats.set(id, isCustomDateFormat(format));
   }
   const cellXfs = child(root, 'cellXfs');
   const dates: boolean[] = [];
-  if (cellXfs) {
-    for (const xf of elements(cellXfs, 'xf')) {
-      if (dates.length >= MAX_CELL_STYLES) throw new ZipError('tooLarge');
-      const id = Number(xf.getAttribute('numFmtId'));
-      dates.push(isBuiltInDateFormat(id) || formats.get(id) === true);
-    }
+  for (const xf of elements(cellXfs, 'xf')) {
+    if (dates.length >= MAX_CELL_STYLES) throw new ZipError('tooLarge');
+    const id = Number(xf.getAttribute('numFmtId'));
+    dates.push(isBuiltInDateFormat(id) || formats.get(id) === true);
   }
   return dates;
 }
@@ -209,47 +212,45 @@ function parseSheet(
   let width = 0;
   let textChars = 0;
   let truncated = false;
-  if (sheetData) {
-    rows: for (const row of elements(sheetData, 'row')) {
-      rowNumber = Number(row.getAttribute('r') ?? rowNumber + 1);
-      if (!Number.isSafeInteger(rowNumber) || rowNumber < 1) throw INVALID();
-      if (rowNumber > MAX_TABLE_ROWS) {
+  rows: for (const row of elements(sheetData, 'row')) {
+    rowNumber = Number(row.getAttribute('r') ?? rowNumber + 1);
+    if (!Number.isSafeInteger(rowNumber) || rowNumber < 1) throw INVALID();
+    if (rowNumber > MAX_TABLE_ROWS) {
+      truncated = true;
+      break;
+    }
+    let column = -1;
+    for (const cell of elements(row, 'c')) {
+      const ref = cell.getAttribute('r');
+      let y = rowNumber;
+      if (ref !== null) {
+        const coordinate = /^([A-Z]+)([1-9][0-9]*)$/.exec(ref);
+        if (!coordinate?.[1] || !coordinate[2]) throw INVALID();
+        column = columnIndex(coordinate[1]);
+        y = Number(coordinate[2]);
+      } else column += 1;
+      const value = readCell(cell, strings, dates, date1904);
+      if (!value) continue;
+      if (column >= MAX_TABLE_COLUMNS) {
         truncated = true;
-        break;
+        continue;
       }
-      let column = -1;
-      for (const cell of elements(row, 'c')) {
-        const ref = cell.getAttribute('r');
-        let y = rowNumber;
-        if (ref !== null) {
-          const coordinate = /^([A-Z]+)([1-9][0-9]*)$/.exec(ref);
-          if (!coordinate?.[1] || !coordinate[2]) throw INVALID();
-          column = columnIndex(coordinate[1]);
-          y = Number(coordinate[2]);
-        } else column += 1;
-        const value = readCell(cell, strings, dates, date1904);
-        if (!value) continue;
-        if (column >= MAX_TABLE_COLUMNS) {
-          truncated = true;
-          continue;
-        }
-        const nextWidth = Math.max(width, column + 1);
-        const nextHeight = Math.max(height, y);
-        // A shared string costs its full length each time it appears in the table.
-        if (
-          y > MAX_TABLE_ROWS ||
-          cells.length >= MAX_TABLE_CELLS ||
-          nextWidth * nextHeight > MAX_TABLE_CELLS ||
-          textChars + value.length > MAX_TABLE_TEXT_CHARS
-        ) {
-          truncated = true;
-          break rows;
-        }
-        width = nextWidth;
-        height = nextHeight;
-        textChars += value.length;
-        cells.push([y - 1, column, value]);
+      const nextWidth = Math.max(width, column + 1);
+      const nextHeight = Math.max(height, y);
+      // A shared string costs its full length each time it appears in the table.
+      if (
+        y > MAX_TABLE_ROWS ||
+        cells.length >= MAX_TABLE_CELLS ||
+        nextWidth * nextHeight > MAX_TABLE_CELLS ||
+        textChars + value.length > MAX_TABLE_TEXT_CHARS
+      ) {
+        truncated = true;
+        break rows;
       }
+      width = nextWidth;
+      height = nextHeight;
+      textChars += value.length;
+      cells.push([y - 1, column, value]);
     }
   }
   const rows = Array.from({ length: height }, () => Array<string>(width).fill(''));
@@ -272,22 +273,28 @@ export async function readXlsx(blob: Blob, signal: AbortSignal): Promise<XlsxWor
   const workbook = await xml(zip, workbookFile, 'workbook', signal);
   const relsFile = `${directory}_rels/${workbookFile.slice(dirEnd)}.rels`;
   const rels = await xml(zip, relsFile, 'Relationships', signal);
-  const sheetRoot = workbook && child(workbook, 'sheets');
-  if (!workbook || !sheetRoot || !rels) throw INVALID();
+  const sheetRoot = child(workbook, 'sheets');
+  if (!sheetRoot) throw INVALID();
   const epoch = child(workbook, 'workbookPr')?.getAttribute('date1904');
   const date1904 = epoch === '1' || epoch === 'true';
   const paths = new Map<string, string>();
+  let stringsPath = `${directory}sharedStrings.xml`;
+  let stylesPath = `${directory}styles.xml`;
   for (const rel of elements(rels, 'Relationship')) {
-    if (
-      !rel.getAttribute('Type')?.endsWith('/worksheet') ||
-      rel.getAttribute('TargetMode')?.toLowerCase() === 'external'
-    )
-      continue;
-    const id = rel.getAttribute('Id');
+    if (rel.getAttribute('TargetMode')?.toLowerCase() === 'external') continue;
+    const type = rel.getAttribute('Type');
+    const part = type?.slice(type.lastIndexOf('/'));
+    if (part !== '/worksheet' && part !== '/sharedStrings' && part !== '/styles') continue;
     const target = rel.getAttribute('Target');
     const path = target && relatedPartPath(target, directory);
-    if (!id || !path || paths.has(id)) throw INVALID();
-    paths.set(id, path);
+    if (part === '/worksheet') {
+      const id = rel.getAttribute('Id');
+      if (!id || !path || paths.has(id)) throw INVALID();
+      paths.set(id, path);
+    } else if (path) {
+      if (part === '/sharedStrings') stringsPath = path;
+      else stylesPath = path;
+    }
   }
   const sheets: { name: string; path: string }[] = [];
   let count = 0;
@@ -298,22 +305,19 @@ export async function readXlsx(blob: Blob, signal: AbortSignal): Promise<XlsxWor
     if (path) sheets.push({ name: sheet.getAttribute('name') ?? '', path });
   }
   if (!sheets.length) throw INVALID();
-  const shared = await xml(zip, 'xl/sharedStrings.xml', 'sst', signal, true);
+  const shared = await optionalXml(zip, stringsPath, 'sst', signal);
   const strings: string[] = [];
-  if (shared) {
-    for (const str of elements(shared, 'si')) {
-      if (strings.length >= MAX_SHARED_STRINGS) throw new ZipError('tooLarge');
-      strings.push(richText(str));
-    }
+  for (const str of elements(shared, 'si')) {
+    if (strings.length >= MAX_SHARED_STRINGS) throw new ZipError('tooLarge');
+    strings.push(richText(str));
   }
-  const dates = readDateStyles(await xml(zip, 'xl/styles.xml', 'styleSheet', signal, true));
+  const dates = readDateStyles(await optionalXml(zip, stylesPath, 'styleSheet', signal));
   return {
     sheets,
     async readSheet(index, sheetSignal) {
       const sheet = sheets[index];
       if (!sheet) throw INVALID();
       const root = await xml(zip, sheet.path, 'worksheet', sheetSignal);
-      if (!root) throw INVALID();
       return parseSheet(root, strings, dates, date1904);
     },
   };

@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css';
-import { DefaultReset, color, config, toRem } from 'folds';
+import { color, config, toRem } from 'folds';
 import {
   TRANSPARENT_BORDER,
   FOCUS_RING,
@@ -12,28 +12,11 @@ import {
   copiedStyle,
   MONO_FONT,
 } from './jsonTreeStyles';
+export { ToolbarButton } from './JsonTreeView.css';
 export {
-  ToolbarButton,
-  FilterGroup,
-  FilterField,
-  FilterCount,
-  TreeRoot,
-  TreeLine,
-  TreeGutter,
-  FoldButton,
-  TreeText,
-  TreeChildren,
-  FoldPill,
-  StringPreviewBtn,
-  StringLenPill,
-  StringPillWrap,
-  TimestampHint,
-  MatchMark,
-  RowCopyBtn,
-  RowCopyBtnCopied,
-  RowCopyIcon,
-  EmptyFilter,
-} from './JsonTreeView.css';
+  TextViewer as EventSourceViewer,
+  TextViewerHeader as ViewerHeader,
+} from './TextViewer.css';
 
 const badge = (tone: typeof color.Warning | typeof color.Primary) =>
   style({
@@ -49,20 +32,6 @@ const badge = (tone: typeof color.Warning | typeof color.Primary) =>
     backgroundColor: tone.Container,
     color: tone.OnContainer,
   });
-export const EventSourceViewer = style([
-  DefaultReset,
-  { display: 'flex', flexDirection: 'column', blockSize: '100%' },
-]);
-export const ViewerHeader = style({
-  paddingInline: config.space.S200,
-  paddingInlineStart: config.space.S400,
-  gap: config.space.S200,
-  flexShrink: 0,
-  '@media': {
-    // Keep Copy All clear of DialogCloseButton's 15px coarse-pointer reach at reduced root font sizes.
-    '(pointer: coarse)': { gap: 'max(16px, 0.5rem)' },
-  },
-});
 export const StripBar = style({
   display: 'flex',
   flexWrap: 'wrap',

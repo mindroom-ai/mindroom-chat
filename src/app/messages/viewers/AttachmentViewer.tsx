@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
 import {
   AttachmentByteLimitError,
   downloadCachedAttachment,
@@ -7,7 +6,6 @@ import {
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   cachedAttachmentSource,
-  sourceKey,
   toPdfObjectUrl,
   useAttachmentObjectUrl,
 } from '../content/attachmentDownload';
@@ -48,22 +46,15 @@ function PdfAttachment({ descriptor, embedded, headerActions, requestClose }: Pr
 }
 
 function usePreviewLoad<T>(
-  source: AttachmentDescriptor['source'],
+  { key, source }: AttachmentDescriptor,
   read: (blob: Blob) => Promise<T>,
   maxBytes?: number
 ) {
   const client = useMatrixClient();
-  const key = sourceKey(source);
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const [loaded, setLoaded] = useState<{ data: T } | 'error' | 'tooLarge'>();
-  const [previousKey, setPreviousKey] = useState(key);
   const [attempt, setAttempt] = useState(0);
-  // Reset before rendering the new source, not after committing its preview.
-  if (previousKey !== key) {
-    setPreviousKey(key);
-    setLoaded(undefined);
-  }
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -105,9 +96,8 @@ const readText = async (blob: Blob): Promise<string> => {
 const keepBlob = (blob: Blob) => Promise.resolve(blob);
 
 function XlsxAttachment({ descriptor, ...props }: Props) {
-  const { t } = useTranslation();
   const { name, source } = descriptor;
-  const { loaded, retry } = usePreviewLoad(source, keepBlob, MAX_XLSX_PREVIEW_BYTES);
+  const { loaded, retry } = usePreviewLoad(descriptor, keepBlob, MAX_XLSX_PREVIEW_BYTES);
   if (typeof loaded === 'object')
     return <LazyXlsxViewer {...props} name={name} source={source} blob={loaded.data} />;
   return (
@@ -115,17 +105,16 @@ function XlsxAttachment({ descriptor, ...props }: Props) {
       {...props}
       retry={retry}
       download={{ name, source }}
-      message={loaded === 'tooLarge' ? t('sharedUi.attachmentViewer.previewByteLimit') : undefined}
+      byteLimit={loaded === 'tooLarge'}
     />
   );
 }
 
 function TextAttachment({ descriptor, ...props }: Props) {
-  const { t } = useTranslation();
   const { name, kind, source, langName } = descriptor;
   const structured = kind === 'csv' || kind === 'tsv' || kind === 'json' || kind === 'jsonl';
   const { loaded, retry } = usePreviewLoad(
-    source,
+    descriptor,
     readText,
     structured ? MAX_STRUCTURED_TEXT_BYTES : undefined
   );
@@ -135,9 +124,7 @@ function TextAttachment({ descriptor, ...props }: Props) {
         {...props}
         retry={retry}
         download={structured && loaded ? { name, source } : undefined}
-        message={
-          loaded === 'tooLarge' ? t('sharedUi.attachmentViewer.previewByteLimit') : undefined
-        }
+        byteLimit={loaded === 'tooLarge'}
       />
     );
   }

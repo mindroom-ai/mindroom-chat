@@ -78,7 +78,7 @@ vi.mock('../FileHeader', () => ({
 vi.mock('../FileContent', () => ({
   FileContent: () => null,
   ReadPdfFile: () => null,
-  isTextPreviewableFile: () => false,
+  ReadXlsxFile: () => null,
 }));
 vi.mock('../InlineFilePreview', () => ({ InlineFilePreview: () => null }));
 vi.mock('../PasteAttachmentContent', () => ({ PasteAttachmentContent: () => null }));

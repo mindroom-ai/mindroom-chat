@@ -36,6 +36,13 @@ describe('parseDelimitedText', () => {
     });
   });
 
+  it('treats an Excel separator directive as a literal TSV header', () => {
+    expect(parseDelimitedText('\ufeffsep=,\r\nfirst row', 'tsv')).toEqual({
+      status: 'ok',
+      data: { headers: ['sep=,'], rows: [['first row']], truncated: false },
+    });
+  });
+
   it('retains trailing empty columns without making up a final record', () => {
     expect(csv('a,b\n1,2,\n\n')).toMatchObject({
       data: {

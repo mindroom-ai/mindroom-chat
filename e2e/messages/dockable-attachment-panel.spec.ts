@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fixtureZip, workbookParts } from '../../src/app/messages/viewers/zipFixture.test.shared';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -9,6 +9,7 @@ import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
+  type DisposableUser,
 } from '../helpers/disposableAccounts';
 import { seedRoomOverviewState, sendRoomMessage } from '../helpers/matrix';
 import { textPdf } from '../helpers/pdf';
@@ -21,6 +22,35 @@ const HTML_SOURCE = '<h1>Example Web Page</h1><button>Preview control</button>';
 const MD_SOURCE = '# Example Markdown\n\nA sample document.';
 const TEXT_SOURCE = 'Example plain text';
 const OTHER_ROOM = 'Example second room';
+
+async function uploadFiles(
+  accessToken: string,
+  roomId: string,
+  files: readonly (readonly [name: string, mime: string, body: Buffer<ArrayBuffer>])[]
+) {
+  for (const [name, mime, body] of files) {
+    const media = await fetch(`${HOMESERVER}/_matrix/media/v3/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': mime },
+      body,
+    });
+    expect(media.ok).toBe(true);
+    const { content_uri: url } = (await media.json()) as { content_uri: string };
+    await sendRoomMessage(HOMESERVER, accessToken, roomId, {
+      msgtype: 'm.file',
+      body: name,
+      url,
+      info: { mimetype: mime, size: body.length },
+    });
+  }
+}
+
+async function openAttachmentRoom(page: Page, roomId: string, reader: DisposableUser) {
+  await seedSettings(page, { mediaAutoLoad: false, pageZoom: 150 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+}
 
 test.use({ viewport: { width: 1500, height: 900 } });
 
@@ -40,31 +70,13 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
       body: `Timeline item ${i + 1}\nA sample first line.\nA sample second line.`,
     });
   }
-  for (const [name, mime, body] of [
+  await uploadFiles(reader.accessToken, roomId, [
     [HTML, 'text/html', Buffer.from(HTML_SOURCE)],
     [MD, 'text/markdown', Buffer.from(MD_SOURCE)],
     [TXT, 'text/plain', Buffer.from(TEXT_SOURCE)],
     [PDF, 'application/pdf', textPdf([['Example PDF']])],
-  ] as const) {
-    const media = await fetch(`${HOMESERVER}/_matrix/media/v3/upload`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${reader.accessToken}`, 'Content-Type': mime },
-      body,
-    });
-    expect(media.ok).toBe(true);
-    const { content_uri: url } = (await media.json()) as { content_uri: string };
-    await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
-      msgtype: 'm.file',
-      body: name,
-      url,
-      info: { mimetype: mime, size: body.length },
-    });
-  }
-
-  await seedSettings(page, { mediaAutoLoad: false, pageZoom: 150 });
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  ]);
+  await openAttachmentRoom(page, roomId, reader);
 
   const panel = page.getByTestId('resizable-attachments-panel');
   const open = (name: string) =>
@@ -241,30 +253,13 @@ test('previews structured files and keeps the data table usable when docked, zoo
     const observation = i === 0 ? '"steady\r\n\r\nclear"' : 'steady';
     return `reading-${i + 1},${i},100,20,80,${observation},Operator`;
   });
-  for (const [name, mime, body] of [
+  await uploadFiles(reader.accessToken, roomId, [
     [csv, 'text/csv', Buffer.from(`\ufeff${[headers, ...rows].join('\r\n')}`)],
     [json, 'application/json', Buffer.from('{"details":{"condition":"Nominal"}}')],
     [jsonl, 'application/x-ndjson', Buffer.from('{"sample":1}\nbroken\n{"sample":2}')],
     [xlsx, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', book],
-  ] as const) {
-    const response = await fetch(`${HOMESERVER}/_matrix/media/v3/upload`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${reader.accessToken}`, 'Content-Type': mime },
-      body,
-    });
-    expect(response.ok).toBe(true);
-    const { content_uri: url } = (await response.json()) as { content_uri: string };
-    await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
-      msgtype: 'm.file',
-      body: name,
-      url,
-      info: { mimetype: mime, size: body.length },
-    });
-  }
-  await seedSettings(page, { mediaAutoLoad: false, pageZoom: 150 });
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  ]);
+  await openAttachmentRoom(page, roomId, reader);
 
   const panel = page.getByTestId('resizable-attachments-panel');
   const open = async (name: string) => {

@@ -27,8 +27,8 @@ import { hasAttachmentLink } from '../MessageCopyLinkItem';
 import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { AttachmentViewer } from '../viewers/AttachmentViewer';
-import { isXlsxFile } from './fileTextPreview';
-import { FileContent, ReadPdfFile, ReadXlsxFile, isTextPreviewableFile } from './FileContent';
+import { isTextPreviewableFile, isXlsxFile } from './fileTextPreview';
+import { FileContent, ReadPdfFile, ReadXlsxFile } from './FileContent';
 import { InlineFilePreview } from './InlineFilePreview';
 import { ImageContent } from './ImageContent';
 import { ThumbnailContent } from './ThumbnailContent';
@@ -336,10 +336,8 @@ function CoreMessageContent({
       withinFileGroup={compact && withinFileGroup}
       renderFileContent={({ size, ...file }, renderRow) => {
         const actions = <AttachmentActions {...file} filename={file.body} owner={owner} />;
-        if (
-          !isXlsxFile(file.body, file.mimeType) &&
-          isTextPreviewableFile(file.body, file.mimeType)
-        ) {
+        const isXlsx = isXlsxFile(file.body, file.mimeType);
+        if (!isXlsx && isTextPreviewableFile(file.body, file.mimeType)) {
           return (
             <InlineFilePreview
               {...file}
@@ -353,32 +351,14 @@ function CoreMessageContent({
             </InlineFilePreview>
           );
         }
+        const viewerKey = () =>
+          JSON.stringify([file.url, file.encInfo?.iv, file.encInfo?.hashes?.sha256, file.mimeType]);
         return renderRow(
           <FileContent
             mimeType={file.mimeType}
-            fileName={file.body}
-            renderAsXlsxFile={() => (
-              <ReadXlsxFile
-                key={JSON.stringify([
-                  file.url,
-                  file.encInfo?.iv,
-                  file.encInfo?.hashes?.sha256,
-                  file.mimeType,
-                ])}
-                owner={owner}
-                {...file}
-                iconOnly
-                renderViewer={(props) => <AttachmentViewer {...props} />}
-              />
-            )}
             renderAsPdfFile={() => (
               <ReadPdfFile
-                key={JSON.stringify([
-                  file.url,
-                  file.encInfo?.iv,
-                  file.encInfo?.hashes?.sha256,
-                  file.mimeType,
-                ])}
+                key={viewerKey()}
                 owner={owner}
                 {...file}
                 iconOnly
@@ -386,6 +366,15 @@ function CoreMessageContent({
               />
             )}
           >
+            {isXlsx && (
+              <ReadXlsxFile
+                key={viewerKey()}
+                owner={owner}
+                {...file}
+                iconOnly
+                renderViewer={(props) => <AttachmentViewer {...props} />}
+              />
+            )}
             {actions}
           </FileContent>
         );

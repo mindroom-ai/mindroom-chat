@@ -7,7 +7,7 @@ import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Chip, Header } from '../../ui/glass/GlassPrimitives';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
-import { documentIsRightToLeft, revealDirectionControls } from '../../ui/directional';
+import { revealDirectionControls } from '../../ui/directional';
 import { PrismCode } from '../../rich-text/code/ReactPrism';
 import {
   buildEventSourceBundle,
@@ -16,7 +16,6 @@ import {
 } from './eventSourceDocuments';
 import {
   MAX_RAW_HIGHLIGHT_LENGTH,
-  MAX_TREE_NODES,
   analyzeTreeStructure,
   computeTreeFilter,
   exceedsTreeNodeLimit,
@@ -26,12 +25,12 @@ import {
 import {
   INITIAL_TREE_VIEW,
   JsonTreeView,
-  treeToggles,
-  type TreeCtx,
+  createTreeContext,
   type TreeViewState,
 } from './JsonTreeView';
 import { JsonTreeFilter, JsonTreeToolbar } from './JsonTreeControls';
 import * as css from './EventSourceViewer.css';
+import { rovingHorizontalIndex } from './rovingNav';
 import { useCopyFeedback } from './useViewerCopyFeedback';
 
 const COPIED_ALL_MS = 2000;
@@ -97,7 +96,7 @@ const useEventSourceBundle = (mEvent: MatrixEvent) => {
   }, [mEvent, version]);
 };
 
-type TabViewState = TreeViewState & { raw?: { rawJson: string; value: boolean } };
+type TabViewState = TreeViewState & { rawFor?: string };
 const INITIAL_TAB_VIEW: TabViewState = INITIAL_TREE_VIEW;
 
 type EventSourceViewerProps = { name: string; mEvent: MatrixEvent; requestClose: () => void };
@@ -133,14 +132,10 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
       }));
 
     const summary = extractEventSummary(activeDoc.data);
-    const treeExceedsLimit = useMemo(
-      () => exceedsTreeNodeLimit(activeDoc.data, MAX_TREE_NODES),
-      [activeDoc.data]
-    );
-    const isRaw = treeExceedsLimit || (view.raw?.rawJson === activeDoc.rawJson && view.raw.value);
+    const treeExceedsLimit = useMemo(() => exceedsTreeNodeLimit(activeDoc.data), [activeDoc.data]);
+    const isRaw = treeExceedsLimit || view.rawFor === activeDoc.rawJson;
     const structure = useMemo(
-      () =>
-        isRaw ? EMPTY_STRUCTURE : analyzeTreeStructure(activeDoc.data, { eventDefaults: true }),
+      () => (isRaw ? EMPTY_STRUCTURE : analyzeTreeStructure(activeDoc.data)),
       [activeDoc.data, isRaw]
     );
     const filter = useMemo(
@@ -156,20 +151,7 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
       updateView((current) => ({ ...current, ...updater(current) }));
 
     const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-      const [nextKey, prevKey] = documentIsRightToLeft()
-        ? ['ArrowLeft', 'ArrowRight']
-        : ['ArrowRight', 'ArrowLeft'];
-      const len = bundle.docs.length;
-      const nextIndex =
-        event.key === nextKey
-          ? (index + 1) % len
-          : event.key === prevKey
-            ? (index - 1 + len) % len
-            : event.key === 'Home'
-              ? 0
-              : event.key === 'End'
-                ? len - 1
-                : undefined;
+      const nextIndex = rovingHorizontalIndex(event, index, bundle.docs.length);
       const nextDoc = nextIndex !== undefined ? bundle.docs[nextIndex] : undefined;
       if (!nextDoc) return;
       event.preventDefault();
@@ -191,17 +173,13 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
         ] as const),
     ].filter((c): c is Exclude<typeof c, false | '' | undefined> => Boolean(c));
 
-    const treeCtx: TreeCtx = {
+    const treeCtx = createTreeContext(view, structure, updateTreeView, {
       copiedId,
-      collapsed: view.collapsed ?? structure.defaultCollapsed,
-      foldStrings: view.foldStrings,
-      overrides: view.overrides,
+      copy,
       filter,
       language: i18n.language,
       eventDefaults: true,
-      ...treeToggles(updateTreeView, structure),
-      copy,
-    };
+    });
 
     const hasTabs = bundle.docs.length > 1;
     const panelId = `${idBase}-panel`;
@@ -325,7 +303,7 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
             aria-pressed={isRaw}
             disabled={treeExceedsLimit}
             onClick={() =>
-              updateView((s) => ({ ...s, raw: { rawJson: activeDoc.rawJson, value: !isRaw } }))
+              updateView((s) => ({ ...s, rawFor: isRaw ? undefined : activeDoc.rawJson }))
             }
           >
             {t('sharedUi.eventSourceViewer.rawJson')}

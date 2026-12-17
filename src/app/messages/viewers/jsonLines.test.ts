@@ -29,6 +29,14 @@ describe('parseJsonLines', () => {
     expect(result.data.rows[0]?.[2]).toBe('[…]');
   });
 
+  it('does not split a surrogate pair in a truncated nested value', () => {
+    const prefix = 'x'.repeat(997);
+    expect(parseJsonLines(JSON.stringify({ nested: [`${prefix}🌱suffix`] }))).toMatchObject({
+      status: 'ok',
+      data: { rows: [['1', `["${prefix}…`]] },
+    });
+  });
+
   it('uses Raw for non-objects and for char, row or column caps', () => {
     expect(parseJsonLines('true\n[]\nnot-json\n42')).toEqual({ status: 'noObjects' });
     expect(parseJsonLines(' '.repeat(5_000_001))).toEqual({ status: 'tooLarge' });

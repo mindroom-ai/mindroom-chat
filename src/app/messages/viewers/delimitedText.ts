@@ -50,10 +50,7 @@ function sniffDelimiters(text: string): { preferred: Delimiter; consistent: Deli
     (_, i) => (header[i] ?? 0) > 0 && records.every((record) => record[i] === header[i])
   );
   // Keep ragged comma CSVs when every record uses commas; incidental commas may still fail parsing.
-  const preferred =
-    consistent.includes(',') || records.every((record) => (record[0] ?? 0) > 0)
-      ? ','
-      : (consistent[0] ?? ',');
+  const preferred = records.every((record) => (record[0] ?? 0) > 0) ? ',' : (consistent[0] ?? ',');
   return { preferred, consistent };
 }
 
@@ -61,10 +58,10 @@ function sniffDelimiters(text: string): { preferred: Delimiter; consistent: Deli
 export function parseDelimitedText(source: string, kind: 'csv' | 'tsv'): ParseResult {
   if (source.length > MAX_TABLE_TEXT_CHARS) return { status: 'tooLarge' };
   let text = source.startsWith('\ufeff') ? source.slice(1) : source;
+  if (kind === 'tsv') return parseRecords(text, '\t');
   const directive = /^sep=([,;\t])(?:\r\n?|\n|$)/i.exec(text);
   const declared = directive?.[1];
   if (directive) text = text.slice(directive[0].length);
-  if (kind === 'tsv') return parseRecords(text, '\t');
   if (declared) return parseRecords(text, declared);
   const { preferred, consistent } = sniffDelimiters(text);
   const parsed = parseRecords(text, preferred);

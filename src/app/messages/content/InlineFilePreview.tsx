@@ -16,6 +16,7 @@ import {
   getStructuredTextKind,
   isHtmlFile,
   isMarkdownFile,
+  type StructuredTextKind,
 } from './fileTextPreview';
 import * as css from './FileRow.css';
 import {
@@ -41,9 +42,10 @@ type InlineFilePreviewProps = {
 
 /** A new attachment starts closed or auto-loading, never with the old attachment's text. */
 export function InlineFilePreview(props: InlineFilePreviewProps) {
-  const { client, url, mimeType, encInfo } = props;
-  const key = inlineTextAttachmentKey(client, url, mimeType, encInfo);
-  return <TextFilePreview key={key} {...props} />;
+  const { client, body, url, mimeType, encInfo } = props;
+  const structuredKind = getStructuredTextKind(body, mimeType);
+  const key = `${inlineTextAttachmentKey(client, url, mimeType, encInfo)}\0${structuredKind ? '1' : '0'}`;
+  return <TextFilePreview key={key} {...props} structuredKind={structuredKind} />;
 }
 
 function TextFilePreview({
@@ -57,12 +59,12 @@ function TextFilePreview({
   autoPreview,
   renderRow,
   children,
-}: InlineFilePreviewProps) {
+  structuredKind,
+}: InlineFilePreviewProps & { structuredKind: StructuredTextKind | undefined }) {
   const { t } = useTranslation();
   const drawerId = useId();
   const previewButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
-  const structuredKind = getStructuredTextKind(body, mimeType);
   const html = !structuredKind && isHtmlFile(body, mimeType);
   const media = useInlineTextAttachment({
     client,
@@ -83,6 +85,7 @@ function TextFilePreview({
   const language = getFileLanguageName(body, mimeType);
   const kind =
     structuredKind ?? (html ? 'html' : isMarkdownFile(body, mimeType) ? 'markdown' : 'text');
+  const source = { owner, url, mimeType, encInfo };
   const Viewer = kind === 'html' ? HtmlViewer : kind === 'markdown' ? MarkdownViewer : undefined;
   return (
     <>
@@ -149,23 +152,9 @@ function TextFilePreview({
         language,
         kind,
         structuredKind
-          ? (props) => (
-              <StructuredTextViewer
-                {...props}
-                kind={structuredKind}
-                source={{ owner, url, mimeType, encInfo }}
-              />
-            )
+          ? (props) => <StructuredTextViewer {...props} kind={structuredKind} source={source} />
           : Viewer
-            ? ({ name, text, requestClose, headerActions }) => (
-                <Viewer
-                  name={name}
-                  text={text}
-                  source={{ owner, url, mimeType, encInfo }}
-                  requestClose={requestClose}
-                  headerActions={headerActions}
-                />
-              )
+            ? (props) => <Viewer {...props} source={source} />
             : undefined
       )}
     </>

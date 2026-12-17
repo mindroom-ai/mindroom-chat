@@ -12,17 +12,17 @@ const source = {
   url: 'mxc://example.org/xlsx',
   mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
-const open = (blob: NodeBlob) =>
-  render(
-    <MatrixClientProvider value={client}>
-      <XlsxViewer
-        blob={blob as unknown as Blob}
-        name="report.xlsx"
-        source={source}
-        requestClose={vi.fn()}
-      />
-    </MatrixClientProvider>
-  );
+const viewer = (blob: NodeBlob) => (
+  <MatrixClientProvider value={client}>
+    <XlsxViewer
+      blob={blob as unknown as Blob}
+      name="report.xlsx"
+      source={source}
+      requestClose={vi.fn()}
+    />
+  </MatrixClientProvider>
+);
+const open = (blob: NodeBlob) => render(viewer(blob));
 afterEach(() => {
   cleanup();
   document.documentElement.dir = '';
@@ -48,6 +48,25 @@ it('tabs through local worksheets in RTL, reveals names, and retains the origina
   await screen.findByRole('table', { name: 'Quarter <U+202E>2' });
   expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
   expect(screen.queryByRole('tab', { name: 'Raw' })).toBeNull();
+});
+
+it('drops the active tab and cached worksheets when the blob changes', async () => {
+  const { rerender } = open(new NodeBlob([fixtureZip(workbookParts)]));
+  await screen.findByRole('table', { name: 'Quarter 1' });
+  fireEvent.click(screen.getByRole('tab', { name: 'Quarter <U+202E>2' }));
+  await screen.findByRole('table', { name: 'Quarter <U+202E>2' });
+
+  const replacement = fixtureZip({
+    ...workbookParts,
+    'xl/worksheets/sheet1.xml':
+      '<worksheet><sheetData><row><c r="C1"><v>7</v></c></row></sheetData></worksheet>',
+  });
+  rerender(viewer(new NodeBlob([replacement])));
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByRole('tablist')).toBeNull();
+  const table = await screen.findByRole('table', { name: 'Quarter 1' });
+  expect(within(table).getByRole('columnheader', { name: 'C' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Quarter 1', selected: true })).toBeTruthy();
 });
 
 it('offers download when only an encrypted or legacy workbook is available', async () => {

@@ -10,9 +10,11 @@ import { useTranslation } from 'react-i18next';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { Icon, Icons } from 'folds';
 import { isComposingKey } from '../../lib/keyboard';
-import { documentIsRightToLeft, revealDirectionControls } from '../../ui/directional';
+import { revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { TextField } from '../../ui/kit/TextField';
+import { CopyMiniIcon } from './CopyMiniIcon';
+import { lateralStep, rovingHorizontalIndex } from './rovingNav';
 import { useCopyFeedback } from './useViewerCopyFeedback';
 import { columnLetter, type TableData } from './tableData';
 import * as css from './DataTable.css';
@@ -80,6 +82,7 @@ export function DataTable({
   showRowNumbers?: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const filterInputRef = useRef<HTMLInputElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLDivElement>(null);
   const [rowSize, setRowSize] = useState(32);
@@ -159,11 +162,12 @@ export function DataTable({
     node.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   });
 
-  const lateralStep = (key: string) => {
-    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return 0;
-    return (key === 'ArrowRight' ? 1 : -1) * (documentIsRightToLeft() ? -1 : 1);
-  };
-  const cellKeys = (event: KeyboardEvent<HTMLDivElement>, cell: Cell, value: string) => {
+  const cellKeys = (
+    event: KeyboardEvent<HTMLDivElement>,
+    cell: Cell,
+    copyId: string,
+    value: string
+  ) => {
     if (
       event.target !== event.currentTarget ||
       event.altKey ||
@@ -175,7 +179,7 @@ export function DataTable({
       return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      copy(cellId(cell), value, event.currentTarget);
+      copy(copyId, value, event.currentTarget);
       return;
     }
     const dx = lateralStep(event.key);
@@ -199,8 +203,18 @@ export function DataTable({
   return (
     <div className={css.DataTable}>
       <div className={css.Toolbar}>
-        <div className={css.Search}>
+        <div
+          className={css.Search}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !query || isComposingKey(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setQuery('');
+            filterInputRef.current?.focus();
+          }}
+        >
           <TextField
+            ref={filterInputRef}
             type="search"
             className={css.FilterField}
             ariaLabel={filterLabel}
@@ -212,12 +226,6 @@ export function DataTable({
                 : undefined
             }
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape' || !query || isComposingKey(event)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              setQuery('');
-            }}
           />
         </div>
         <span role="status" className={css.Count}>
@@ -272,15 +280,9 @@ export function DataTable({
                       )
                     }
                     onKeyDown={(event) => {
-                      const step = lateralStep(event.key);
-                      if (!step && event.key !== 'Home' && event.key !== 'End') return;
+                      const next = rovingHorizontalIndex(event, column, data.headers.length);
+                      if (next === undefined) return;
                       event.preventDefault();
-                      const next =
-                        event.key === 'Home'
-                          ? 0
-                          : event.key === 'End'
-                            ? data.headers.length - 1
-                            : (column + step + data.headers.length) % data.headers.length;
                       header.current
                         ?.querySelector<HTMLButtonElement>(`[data-sort-column="${next}"]`)
                         ?.focus();
@@ -307,7 +309,8 @@ export function DataTable({
           >
             {virtualRows.map(({ index, start }) => {
               const sourceIndex = order[index];
-              const row = sourceIndex === undefined ? undefined : data.rows[sourceIndex];
+              if (sourceIndex === undefined) return null;
+              const row = data.rows[sourceIndex];
               if (!row) return null;
               return (
                 <div
@@ -322,12 +325,13 @@ export function DataTable({
                 >
                   {showRowNumbers && (
                     <div role="rowheader" className={css.Cell}>
-                      {(sourceIndex ?? 0) + 1}
+                      {sourceIndex + 1}
                     </div>
                   )}
                   {data.headers.map((_, column) => {
                     const cell = { row: index, column };
                     const id = cellId(cell);
+                    const copyId = `${sourceIndex}:${column}`;
                     const value = row[column] ?? '';
                     return (
                       // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- The roving cell handles keyboard navigation and copy.
@@ -338,7 +342,7 @@ export function DataTable({
                         className={css.Cell}
                         tabIndex={tabCell.row === index && tabCell.column === column ? 0 : -1}
                         onFocus={() => setActive(cell)}
-                        onKeyDown={(event) => cellKeys(event, cell, value)}
+                        onKeyDown={(event) => cellKeys(event, cell, copyId, value)}
                         onPointerEnter={() => setHovered(id)}
                         onPointerLeave={() => setHovered(undefined)}
                         aria-keyshortcuts="Enter Space"
@@ -356,23 +360,12 @@ export function DataTable({
                             aria-label={copyLabel}
                             title={copyLabel}
                             onPointerDown={(event) => event.preventDefault()}
-                            onClick={(event) => copy(id, value, event.currentTarget)}
+                            onClick={(event) => copy(copyId, value, event.currentTarget)}
                           >
-                            {copiedId === id ? (
+                            {copiedId === copyId ? (
                               <Icon size="50" src={Icons.Check} />
                             ) : (
-                              <svg
-                                width="0.75rem"
-                                height="0.75rem"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth={2}
-                                aria-hidden="true"
-                              >
-                                <rect width="14" height="14" x="8" y="8" rx="2" />
-                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                              </svg>
+                              <CopyMiniIcon width="0.75rem" height="0.75rem" />
                             )}
                           </IconButton>
                         )}

@@ -38,7 +38,7 @@ import {
   useAttachmentObjectUrl,
   useAttachmentSave,
 } from './attachmentDownload';
-import { getFileLanguageName, isXlsxFile } from './fileTextPreview';
+import { getFileLanguageName } from './fileTextPreview';
 
 import {
   AttachmentDockContext,
@@ -46,8 +46,6 @@ import {
   type AttachmentDescriptor,
   describeAttachment,
 } from '../viewers/attachmentDock';
-
-export { getFileLanguageName, isTextPreviewableFile } from './fileTextPreview';
 
 const isPdfFileMimeType = (mimeType: unknown): boolean =>
   typeof mimeType === 'string' && getMimeTypeBase(mimeType) === 'application/pdf';
@@ -467,26 +465,17 @@ export function DownloadFile({
 
 type FileActionsProps = {
   mimeType: string;
-  fileName?: string;
   renderAsPdfFile?: () => ReactNode;
-  renderAsXlsxFile?: () => ReactNode;
   children?: ReactNode;
 };
 
 /** The hover toolbar keeps clear of the attachment's row actions. */
-export function FileContent({
-  mimeType,
-  fileName,
-  renderAsPdfFile,
-  renderAsXlsxFile,
-  children,
-}: FileActionsProps) {
+export function FileContent({ mimeType, renderAsPdfFile, children }: FileActionsProps) {
   const opensAsPdf =
     isPdfFileMimeType(mimeType) && (browserShowsPdfInline() || isNativeFileOpenAvailable());
   return (
     <Box alignItems="Center" gap="100" shrink="No" data-file-actions="">
       {opensAsPdf && renderAsPdfFile?.()}
-      {isXlsxFile(fileName, mimeType) && renderAsXlsxFile?.()}
       {children}
     </Box>
   );

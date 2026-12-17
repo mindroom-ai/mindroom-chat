@@ -242,6 +242,7 @@ describe('structured attachment kinds', () => {
     ['table', 'text/x-csv', 'csv'],
     ['table.csv', 'application/vnd.ms-excel', 'csv'],
     ['table.csv', OCTET_STREAM, 'csv'],
+    ['table.csv', 'text/plain', 'csv'],
     ['table.xls', 'application/vnd.ms-excel', undefined],
     ['table.csv', 'text/tab-separated-values', 'tsv'],
     ['table.TSV', 'text/plain', 'tsv'],
