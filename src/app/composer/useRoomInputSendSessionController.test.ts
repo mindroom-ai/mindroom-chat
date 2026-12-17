@@ -370,9 +370,16 @@ const renderHarness = (
     /** The controller as the composer rendered it last. */
     current: () => api,
     /** Unmounts the composer, as closing a thread's column or leaving the room does. */
-    unmount: () => {
+    unmount: ({ syncCommit = false } = {}) => {
       api.mountedRef.current = false;
-      act(() => renderer.unmount());
+      if (syncCommit) {
+        const syncRenderer = renderer as typeof renderer & {
+          unstable_flushSync: (callback: () => void) => void;
+        };
+        syncRenderer.unstable_flushSync(() => renderer.unmount());
+      } else {
+        act(() => renderer.unmount());
+      }
     },
     /** Mounts the composer of a thread's own view (the thread column) for `threadId`. */
     mountThreadView: (threadId: string) => {
@@ -519,6 +526,51 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     expect(childContent).toMatchObject({
       'm.relates_to': { rel_type: 'm.thread', event_id: '$event-0' },
     });
+  });
+
+  it('hands a stalled send to its already mounted thread when the room composer unmounts', async () => {
+    const store = getDefaultStore();
+    const { api, mx, unmount, mountThreadView } = renderHarness({ onRoomMessageSent: () => true });
+    const root = createFile('root.txt');
+    const child = createFile('child.txt');
+    api.selectedFilesRef.current = [createUploadItem(root), createUploadItem(child)];
+    api.uploadsRef.current = [successUpload(root), successUpload(child)];
+    mx.sendMessage
+      .mockResolvedValueOnce({ event_id: '$root' })
+      .mockRejectedValueOnce(new Error('follow-up send failed'));
+    await act(async () => {
+      await api.startSendSession();
+    });
+    expect(sentBodies(mx)).toEqual(['root.txt', 'child.txt']);
+    expect(api.hasActiveSendSession()).toBe(true);
+
+    const thread = mountThreadView('$root');
+    thread.api.uploadsRef.current = [successUpload(child)];
+    store.set(threadViewVoiceComposersAtom, [
+      { key: JSON.stringify(['!room:example.org', '$root']), view: 'column' },
+    ]);
+    // Show in full commits the unmount without draining ordinary updates as act would.
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
+    try {
+      unmount({ syncCommit: true });
+      await Promise.resolve();
+      expect(thread.api.hasActiveSendSession()).toBe(true);
+      await vi.waitFor(() => expect(thread.current().joinedSendPending).toBe(true));
+    } finally {
+      vi.unstubAllGlobals();
+      store.set(threadViewVoiceComposersAtom, []);
+    }
+
+    expect(thread.api.selectedFilesRef.current.map((item) => item.file.name)).toEqual([
+      'child.txt',
+    ]);
+    await act(async () => {
+      await thread.current().startSendSession();
+    });
+    expect(sentBodies(mx)).toEqual(['root.txt', 'child.txt', 'child.txt']);
+    expect(relationOf(mx, 2)).toEqual(threadFallback('$root'));
+    expect(thread.current().joinedSendPending).toBe(false);
+    thread.unmount();
   });
 
   it("gives a send the thread's view took over back to the room's composer as the view goes", async () => {

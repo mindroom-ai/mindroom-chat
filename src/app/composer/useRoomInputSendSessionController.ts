@@ -1,4 +1,12 @@
-import { MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  MutableRefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useStore } from 'jotai';
 import { IContent, MatrixClient, RelationType, Room } from 'matrix-js-sdk';
 import { Descendant, Editor } from 'slate';
@@ -15,7 +23,6 @@ import {
 import type { PendingUploadSend } from './pendingUploadSend';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { useInConversationView } from '../navigation/conversationView';
-import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import {
@@ -551,7 +558,6 @@ export const useRoomInputSendSessionController = ({
 } => {
   const store = useStore();
   const sends = sendsOf(mx);
-  const [changed, refreshSends] = useForceUpdate();
   const threadView = useInConversationView();
   const [slot, setSlot] = useState(createSendSlot);
   const slotRef = useRef(slot);
@@ -1237,20 +1243,29 @@ export const useRoomInputSendSessionController = ({
 
   slot.start = startSendSession;
 
-  // One notification wakes views on an offer, or just the presenting view on completion.
-  useEffect(() => {
-    const onChange = (finished?: SendSlot) => {
-      if (!finished || finished === slotRef.current) refreshSends();
-    };
-    sends.listeners.add(onChange);
-    return () => {
-      sends.listeners.delete(onChange);
-      // Even an idle slot may be used by a captured starter after the composer goes.
-      parkSlot(slotRef.current, false);
-    };
-  }, [sends, parkSlot, refreshSends]);
+  // Observe offers synchronously so a replacement can take over before the outgoing composer's
+  // cleanup microtask retires a stalled send. The snapshot comes entirely from the live slots.
+  const handoff = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => {
+        const onChange = (finished?: SendSlot) => {
+          if (!finished || finished === slotRef.current) listener();
+        };
+        sends.listeners.add(onChange);
+        return () => sends.listeners.delete(onChange);
+      },
+      [sends]
+    ),
+    () => {
+      if (slot.adopted) return 'adopted';
+      if (slot.session || slot.queued.length > 0) return 'busy';
+      return offeredSlot(sends, composerKey);
+    }
+  );
 
-  const ownBusy = !!slot.session || slot.queued.length > 0;
+  // Even an idle slot may be used by a captured starter after the composer goes.
+  useEffect(() => () => parkSlot(slotRef.current, false), [parkSlot]);
+
   useEffect(() => {
     const own = slotRef.current;
     if (own.session || own.queued.length > 0) return;
@@ -1284,13 +1299,13 @@ export const useRoomInputSendSessionController = ({
     parked.start = own.start;
     slotRef.current = parked;
     setSlot(parked);
-  }, [attachments, composerKey, sends, changed, ownBusy, reportSent, restoreText, showsContext]);
+  }, [attachments, composerKey, sends, handoff, reportSent, restoreText, showsContext]);
 
   const hasActiveSendSession = useCallback(() => slotRef.current.session !== undefined, []);
 
   return {
     hasActiveSendSession,
-    joinedSendPending: slot.adopted ?? false,
+    joinedSendPending: handoff === 'adopted',
     processSendSession,
     startSendSession,
     restoreText,
