@@ -16,6 +16,7 @@ import { FailedSendActions } from '../../messages/FailedSendActions';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { memberTimelineSet } from '../../event-store/timeline/attachmentSendPresentation';
 import { CollapsibleMessage } from '../CollapsibleMessage';
+import { visibleSendAttachments } from '../timelineAttachmentCount';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 import {
   getCollapsibleMessageMeasurementKey,
@@ -57,18 +58,12 @@ export const renderAttachmentSendContent = ({
   const captionId = group.caption?.getId() ?? '';
   const pastes = pasteAttachments?.byCaption.get(captionId);
   pastes?.forEach(({ event }) => renderedEvents?.push(event));
-  const slots = group.members.map((event) => {
-    const id = event.getId()!;
-    return {
-      event,
-      id,
-      shownInCaption: !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id),
-    };
-  });
   const collapseFiles =
-    slots.filter(({ event, shownInCaption }) => event !== group.caption && !shownInCaption).length >
+    visibleSendAttachments(group, pasteAttachments, { includeCaptionPastes: !!editDraft }).length >
     1;
-  const members = slots.map(({ event, id, shownInCaption }) => {
+  const members = group.members.map((event) => {
+    const id = event.getId()!;
+    const shownInCaption = !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
     const root = event.threadRootId;
     const memberSet = memberTimelineSet(room, event, timelineSet);
     const edit = getEditedEvent(id, event, memberSet);

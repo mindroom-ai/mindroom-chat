@@ -11,19 +11,26 @@ const ATTACHMENT_TYPES: ReadonlySet<unknown> = new Set([
   MsgType.Audio,
 ]);
 
+export function visibleSendAttachments(
+  send: CompleteAttachmentSend,
+  pastes: PasteAttachmentPlan | undefined,
+  { includeCaptionPastes = false }: { includeCaptionPastes?: boolean } = {}
+): MatrixEvent[] {
+  const captionId = send.caption?.getId() ?? '';
+  return send.members.filter(
+    (member) =>
+      member !== send.caption &&
+      (includeCaptionPastes || !captionShowsHiddenPaste(pastes, captionId, member.getId() ?? ''))
+  );
+}
+
 export function countTimelineAttachments(
   event: MatrixEvent,
   timelineSet: EventTimelineSet,
   send: CompleteAttachmentSend | undefined,
   pastes: PasteAttachmentPlan | undefined
 ): number {
-  if (send) {
-    const captionId = send.caption?.getId() ?? '';
-    return send.members.filter(
-      (member) =>
-        member !== send.caption && !captionShowsHiddenPaste(pastes, captionId, member.getId() ?? '')
-    ).length;
-  }
+  if (send) return visibleSendAttachments(send, pastes).length;
   if (event.getType() !== 'm.room.message') return 0;
   // The SDK's applied edit can still be encrypted. Count the version the reader sees.
   const content = getLatestMessageContent(

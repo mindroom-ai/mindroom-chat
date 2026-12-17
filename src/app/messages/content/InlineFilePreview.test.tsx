@@ -12,6 +12,7 @@ import { copyToClipboard } from '../../lib/dom';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { DOWNLOAD_MIME_TYPE } from './attachmentDownload';
 import { InlineFilePreview } from './InlineFilePreview';
 
@@ -41,7 +42,7 @@ const shownName = 'aurora<U+202E>.patch';
 const open = `Open ${shownName}`;
 const downloadName = `Download ${shownName}`;
 const url = 'mxc://example.org/aurora';
-const fullView = 'Full view';
+const fullView = (name: string) => `Full view: ${name}`;
 const manualLimit = 1_048_576;
 const oversizeSource = 'x'.repeat(manualLimit + 1);
 const diff = '--- a/orbit.txt\n+++ b/orbit.txt\n@@ -1,3 +1,3 @@\n-old\n+new\u202e\n context\n';
@@ -98,7 +99,7 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   expect(embedded(container)?.querySelector('code')?.textContent).toContain('+new<U+202E>');
   const diffLabel = screen.getByText('diff', { exact: true });
   expect(diffLabel.closest('[data-code-block-embedded]')).toBe(embedded(container));
-  expect(screen.queryByRole('button', { name: fullView })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Full view/ })).toBeNull();
   expect(screen.getByRole('region', { name: 'Code' }).style.maxHeight).toBe('7.5em');
   click('Copy code');
   await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(diff));
@@ -159,7 +160,7 @@ const encryption: EncryptedAttachmentInfo = {
 };
 const markdownUrl = 'mxc://example.org/notes';
 const owner = { roomId: '!room:example.org', eventId: '$notes', revisionTs: 123 };
-const markdownCard = (encInfo?: EncryptedAttachmentInfo) => (
+const markdownCard = (encInfo?: EncryptedAttachmentInfo, size?: number) => (
   <MatrixClientProvider value={client}>
     <InlineFilePreview
       client={client}
@@ -168,6 +169,7 @@ const markdownCard = (encInfo?: EncryptedAttachmentInfo) => (
       url={markdownUrl}
       encInfo={encInfo}
       owner={owner}
+      size={size}
       autoPreview={false}
       renderRow={(actions) => <div>{actions}</div>}
     >
@@ -204,7 +206,7 @@ it.each([
     expect(drawer.queryByRole('link', { name: 'Guide' })).toBeNull();
     expect(drawer.queryByRole('tablist')).toBeNull();
     expect(embedded(container)).toBeNull();
-    click(fullView);
+    click(fullView('release-notes.md'));
     const opened = within(await screen.findByRole('dialog', { name: 'release-notes.md' }));
     expect(opened.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
     expect(opened.getByRole('link', { name: 'Guide' })).toBeTruthy();
@@ -242,6 +244,32 @@ it.each([
     expect([...new Uint8Array(await saved.arrayBuffer())]).toEqual([...bytes]);
   }
 );
+
+it('closes a manual peek when its size edit exceeds the preview limit, including on remount', async () => {
+  const manualExpansion = new Map<string, boolean>();
+  const sizedCard = (size: number) => (
+    <ManualExpansionStateContext value={manualExpansion}>
+      {markdownCard(undefined, size)}
+    </ManualExpansionStateContext>
+  );
+  const text = '# Release notes';
+  provideFile(text);
+  const { rerender, unmount } = render(sizedCard(text.length));
+  click('Preview');
+  expect(await screen.findByRole('heading', { name: 'Release notes' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
+
+  const oversized = sizedCard(manualLimit + 1);
+  rerender(oversized);
+  expect(screen.queryByRole('button', { name: /preview/i })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
+
+  unmount();
+  render(oversized);
+  expect(screen.queryByRole('button', { name: /preview/i })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
+  expect(download).toHaveBeenCalledOnce();
+});
 
 it('discards the oversized Markdown viewer payload on close instead of reusing it', async () => {
   provideFile(oversizeSource);
@@ -409,9 +437,12 @@ const peekCard = (name = 'report.csv', mimeType = 'text/csv', autoPreview = fals
 
 it('renders five bidi-safe CSV rows and opens the complete viewer from the footer without fetching again', async () => {
   provideFile('name,amount\r\npear\u202e,10\r\nplum,2\r\nplum,3\r\nplum,4\r\nplum,5\r\nlast,6');
-  const { container } = render(peekCard());
+  const name = 'report<U+202E>.csv';
+  const { container } = render(peekCard('report\u202e.csv'));
   click('Preview');
-  const table = within(await screen.findByRole('table', { name: 'report.csv' }));
+  const peek = within(await screen.findByRole('region', { name }));
+  const table = within(peek.getByRole('table'));
+  expect(peek.queryByRole('table', { name })).toBeNull();
   expect(table.getAllByRole('row')).toHaveLength(6);
   expect(table.getByRole('columnheader', { name: 'amount' })).toBeTruthy();
   expect(table.getByRole('cell', { name: 'pear<U+202E>' }).querySelector('bdi')).toBeTruthy();
@@ -419,8 +450,8 @@ it('renders five bidi-safe CSV rows and opens the complete viewer from the foote
   expect(screen.getByText('Showing 5 of 6 rows')).toBeTruthy();
   expect(screen.queryByRole('searchbox')).toBeNull();
   expect(embedded(container)).toBeNull();
-  click(fullView);
-  const viewer = within(await screen.findByRole('dialog', { name: 'report.csv' }));
+  click(fullView(name));
+  const viewer = within(await screen.findByRole('dialog', { name }));
   expect(await viewer.findByRole('searchbox')).toBeTruthy();
   expect(download).toHaveBeenCalledOnce();
 });
@@ -432,7 +463,7 @@ it.each([
   provideFile(text);
   render(peekCard(name, mime));
   click('Preview');
-  const table = within(await screen.findByRole('table', { name }));
+  const table = within(within(await screen.findByRole('region', { name })).getByRole('table'));
   expect(table.getByRole('columnheader', { name: 'sample' })).toBeTruthy();
   expect(table.getByRole('cell', { name: value })).toBeTruthy();
   expect(screen.getByText('Rows: 1')).toBeTruthy();
@@ -440,14 +471,16 @@ it.each([
 
 it('renders a shallow JSON peek without hidden controls and keeps the full tree in the viewer', async () => {
   const name = 'config.json';
-  provideFile('{"mode":"demo","nested":{"detail":"deeper"}}');
+  const description = 'Long description '.repeat(10);
+  provideFile(JSON.stringify({ mode: 'demo', nested: { detail: 'deeper' }, description }));
   render(peekCard(name, 'application/json'));
   click('Preview');
   expect(await screen.findByText('"mode"')).toBeTruthy();
   expect(screen.getByText('1 key')).toBeTruthy();
   expect(screen.queryByText('"detail"')).toBeNull();
+  expect(screen.getByText(/^"Long description .*…/).closest('button')).toBeNull();
   expect(screen.queryByRole('button', { name: /expand|copy/i })).toBeNull();
-  click(fullView);
+  click(fullView(name));
   const viewer = within(await screen.findByRole('dialog', { name }));
   expect(await viewer.findByText('"detail"')).toBeTruthy();
 });
@@ -466,7 +499,7 @@ it.each([
     click('Preview');
     await waitFor(() => expect(embedded(container)?.querySelector('code')?.textContent).toBe(text));
     expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.queryByRole('button', { name: fullView })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Full view/ })).toBeNull();
   }
 );
 
@@ -495,7 +528,7 @@ it.each(['table', 'full view', 'card', 'dialog'] as const)(
     const { rerender } = render(peekCard(name, 'text/csv', true));
     const table = await screen.findByRole('region', { name });
     const fromDrawer = target === 'table' || target === 'full view';
-    const fullViewButton = screen.getByRole('button', { name: fullView });
+    const fullViewButton = screen.getByRole('button', { name: fullView(name) });
     if (target === 'dialog') fireEvent.click(fullViewButton);
     const focused = {
       table,

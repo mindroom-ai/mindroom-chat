@@ -3,12 +3,10 @@ import { Spinner } from 'folds';
 import { AttachmentLoadStatus } from '../viewers/AttachmentLoadStatus';
 import { TextViewer } from '../viewers/TextViewer';
 import { DockAttachmentButton, ViewerOverlay, type RenderTextViewerProps } from './FileContent';
-import { cachedAttachmentSource } from './attachmentDownload';
+import { cachedAttachmentSource, type AttachmentSource } from './attachmentDownload';
 import { describeAttachment, type DockedAttachmentKind } from '../viewers/attachmentDock';
 import * as css from './FileRow.css';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
-import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { usePersistedDisclosure } from '../../ui/manualExpansionState';
 import { decodeInlinePreviewText, MAX_STRUCTURED_TEXT_BYTES } from './fileTextPreview';
@@ -26,7 +24,7 @@ export const inlineTextAttachmentKey = (
   client: MatrixClient,
   url: string,
   mimeType: string,
-  encInfo: EncryptedAttachmentInfo | undefined
+  encInfo: AttachmentSource['encInfo']
 ): string =>
   JSON.stringify([
     client.getHomeserverUrl(),
@@ -50,47 +48,44 @@ export function useInlineTextAttachment({
   structured = false,
   fallbackFocusTo,
   previewKey,
-}: {
+}: AttachmentSource & {
   client: MatrixClient;
-  url: string;
-  mimeType: string;
-  encInfo?: EncryptedAttachmentInfo;
-  owner?: EventAttachmentOwner;
   size?: number;
   autoPreview: boolean;
   structured?: boolean;
   fallbackFocusTo?: AttachmentOpener;
   previewKey?: string;
 }) {
+  const source: AttachmentSource = { owner, url, mimeType, encInfo };
+  const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
   const [manualPreview, setManualPreview] = usePersistedDisclosure(previewKey);
   const [requested, setRequested] = useState<ManualRequest | null | undefined>(() =>
-    manualPreview ? 'preview' : undefined
+    manualPreview && !tooLarge ? 'preview' : undefined
   );
   const [failed, setFailed] = useState<ManualRequest>();
   const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
   const [autoOpened, setAutoOpened] = useState(false);
   const [viewerText, setViewerText] = useState<string | typeof BYTE_LIMIT>();
   const [returnFocusTo, setReturnFocusTo] = useState<AttachmentOpener>();
-  const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
   const eligible =
     autoPreview && size !== undefined && size > 0 && size <= MAX_TEXT_HIGHLIGHT_LENGTH;
   // Undefined has not attempted a preview yet; null is idle after a click or a settled request.
   const request = requested === undefined && eligible ? 'auto' : requested;
 
   const load = useEffectEvent(async (intent: ManualRequest | 'auto', signal: AbortSignal) => {
-    const source = cachedAttachmentSource({ owner, url, mimeType, encInfo });
+    const cachedSource = cachedAttachmentSource(source);
     const maxBytes = intent === 'auto' ? MAX_TEXT_HIGHLIGHT_LENGTH : MAX_FILE_PREVIEW_BYTES;
     const fullOptions = structured ? { signal, maxBytes: MAX_STRUCTURED_TEXT_BYTES } : { signal };
     const options = intent === 'full' ? fullOptions : { signal, maxBytes };
     try {
-      const blob = await downloadCachedAttachment(client, source, options).catch(
+      const blob = await downloadCachedAttachment(client, cachedSource, options).catch(
         (error: unknown) => {
           if (
             intent === 'preview' &&
             !signal.aborted &&
             error instanceof AttachmentByteLimitError
           ) {
-            return downloadCachedAttachment(client, source, fullOptions);
+            return downloadCachedAttachment(client, cachedSource, fullOptions);
           }
           throw error;
         }
@@ -134,9 +129,10 @@ export function useInlineTextAttachment({
   const canPreview = !tooLarge && typeof loaded !== 'string';
   // Revoking auto-preview hides only an automatic opening, not the already loaded source.
   const drawerOpen =
-    (text !== undefined && (manualPreview || (autoOpened && eligible))) ||
-    request === 'auto' ||
-    (request === 'preview' && canPreview);
+    canPreview &&
+    ((text !== undefined && (manualPreview || (autoOpened && eligible))) ||
+      request === 'auto' ||
+      request === 'preview');
   const open = (intent: ManualRequest, opener: AttachmentOpener) => {
     setReturnFocusTo(opener);
     if (intent === 'full' && text !== undefined) setViewerText(text);
@@ -170,11 +166,7 @@ export function useInlineTextAttachment({
         fallbackFocusTo={fallbackFocusTo}
       >
         {viewerText === BYTE_LIMIT ? (
-          <AttachmentLoadStatus
-            requestClose={closeViewer}
-            byteLimit
-            download={{ name, source: { owner, url, mimeType, encInfo } }}
-          />
+          <AttachmentLoadStatus requestClose={closeViewer} byteLimit download={{ name, source }} />
         ) : (
           renderContent({
             name,
@@ -182,14 +174,7 @@ export function useInlineTextAttachment({
             langName,
             requestClose: closeViewer,
             headerActions: (
-              <DockAttachmentButton
-                descriptor={describeAttachment(
-                  { owner, url, mimeType, encInfo },
-                  kind,
-                  name,
-                  langName
-                )}
-              />
+              <DockAttachmentButton descriptor={describeAttachment(source, kind, name, langName)} />
             ),
           })
         )}

@@ -13,7 +13,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
-import { countTimelineAttachments } from './timelineAttachmentCount';
+import { countTimelineAttachments, visibleSendAttachments } from './timelineAttachmentCount';
 import { historicalActivityText } from '../plugins/historicalActivity';
 import {
   InlineSecretRequestsContext,
@@ -312,11 +312,7 @@ const rowContentSizing = (
     const setFor = (event: MatrixEvent) =>
       timelineSet?.room ? memberTimelineSet(timelineSet.room, event, timelineSet) : timelineSet;
     // Keep a single media allowance, but not for a file already drawn inline in the caption.
-    const file = send.members.find(
-      (member) =>
-        member !== caption &&
-        !captionShowsHiddenPaste(o.pasteAttachments, captionId, member.getId() ?? '')
-    );
+    const file = visibleSendAttachments(send, o.pasteAttachments)[0];
     attachmentCaption = {
       event: caption,
       timelineSet: setFor(caption),

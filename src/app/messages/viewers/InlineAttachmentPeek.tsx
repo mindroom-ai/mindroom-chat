@@ -6,15 +6,13 @@ import type { StructuredTextKind } from '../content/fileTextPreview';
 import { parseDelimitedText } from './delimitedText';
 import { parseJsonLines } from './jsonLines';
 import { readJson } from './readJson';
-import { INITIAL_TREE_VIEW, JsonTreeView, createTreeContext } from './JsonTreeView';
-import { analyzeTreeStructure } from './jsonSourceTree';
+import { COMPACT_TREE_CONTEXT, JsonTreeView } from './JsonTreeView';
 import { MarkdownPage } from './MarkdownViewer';
 import { columnLetter, type TableData } from './tableData';
 import { displayCellText } from './tableCellText';
 import * as css from './InlineAttachmentPeek.css';
 
 const PEEK_ROWS = 5;
-const noop = () => {};
 
 export type InlineAttachmentPeekProps = {
   kind: StructuredTextKind | 'markdown';
@@ -51,7 +49,7 @@ function TablePeek({ name, data }: { name: string; data: TableData }) {
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Focus lets keyboard users scroll wide tables.
     <div className={css.TableViewport} tabIndex={0} role="region" aria-label={name}>
-      <table className={css.Table} aria-label={name}>
+      <table className={css.Table}>
         <thead>
           <tr>
             {data.headers.map((header, column) => (
@@ -74,27 +72,6 @@ function TablePeek({ name, data }: { name: string; data: TableData }) {
         </tbody>
       </table>
     </div>
-  );
-}
-
-function JsonPeek({ value }: { value: unknown }) {
-  const { i18n } = useTranslation();
-  const structure = useMemo(() => analyzeTreeStructure(value, { eventDefaults: false }), [value]);
-  const view = useMemo(
-    () => ({ ...INITIAL_TREE_VIEW, collapsed: new Set(structure.allCollapsibleAtDepthGte1) }),
-    [structure]
-  );
-  return (
-    <JsonTreeView
-      value={value}
-      context={createTreeContext(view, structure, noop, {
-        compact: true,
-        copiedId: null,
-        copy: noop,
-        filter: null,
-        language: i18n.language,
-      })}
-    />
   );
 }
 
@@ -126,16 +103,18 @@ export default function InlineAttachmentPeek({
   }, [kind, text, valueLabel]);
   if (typeof parsed === 'string') return fallback;
 
+  const shownName = revealDirectionControls(name);
+  const fullViewLabel = t('sharedUi.fileContent.fullView');
   const table = parsed && 'headers' in parsed ? parsed : undefined;
   const rows = table?.rows.length ?? 0;
   return (
     <div className={css.Peek}>
       {table ? (
-        <TablePeek name={revealDirectionControls(name)} data={table} />
+        <TablePeek name={shownName} data={table} />
       ) : (
         <BoundedPage>
           {parsed && 'value' in parsed ? (
-            <JsonPeek value={parsed.value} />
+            <JsonTreeView value={parsed.value} context={COMPACT_TREE_CONTEXT} />
           ) : (
             <MarkdownPage text={text} compact />
           )}
@@ -157,10 +136,11 @@ export default function InlineAttachmentPeek({
           fill="None"
           variant="Secondary"
           className={css.FullView}
+          aria-label={shownName ? `${fullViewLabel}: ${shownName}` : fullViewLabel}
           data-message-disclosure-toggle=""
           onClick={() => onOpenFull(opener)}
         >
-          {t('sharedUi.fileContent.fullView')}
+          {fullViewLabel}
         </Button>
       </div>
     </div>

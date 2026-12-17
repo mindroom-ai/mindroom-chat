@@ -379,7 +379,7 @@ test('shows flat actions and a compact inline peek, then folds it on a live mult
     actions(name).getByRole('button', { name: /^(Hide preview|Preview)$/ });
   const icon = (button: Locator) => button.locator('svg').innerHTML();
   const peek = page.getByRole('region', { name: csv, exact: true });
-  const table = peek.getByRole('table', { name: csv, exact: true });
+  const table = peek.getByRole('table');
   await expect(table.getByRole('row')).toHaveCount(6);
   await expect(page.getByText('Showing 5 of 8 rows')).toBeVisible();
   await expect(page.getByRole('searchbox')).toHaveCount(0);
@@ -390,7 +390,7 @@ test('shows flat actions and a compact inline peek, then folds it on a live mult
   await expect(open(csv)).toHaveCSS('border-top-width', '0px');
   const up = await icon(preview(csv));
 
-  const footer = page.getByRole('button', { name: 'Full view', exact: true });
+  const footer = page.getByRole('button', { name: `Full view: ${csv}`, exact: true });
   const dialog = page.getByRole('dialog', { name: csv, exact: true });
   const filter = dialog.getByRole('searchbox', { name: 'Filter rows…' });
   await footer.press('Enter');

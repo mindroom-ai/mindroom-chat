@@ -64,7 +64,8 @@ const TreeRow = ({ gutter, copy, children }: TreeRowProps) => {
   );
 };
 
-type TreeCtx = {
+type InteractiveTreeCtx = {
+  compact?: false;
   copiedId: string | null;
   collapsed: ReadonlySet<string>;
   foldStrings: boolean;
@@ -72,11 +73,15 @@ type TreeCtx = {
   filter: TreeFilterResult | null;
   language: string;
   eventDefaults?: boolean;
-  compact?: boolean;
   toggleContainer: (path: string) => void;
   toggleString: (path: string) => void;
   copy: (id: string, text: string, el: Element) => void;
 };
+
+type CompactTreeCtx = { compact: true };
+type TreeCtx = InteractiveTreeCtx | CompactTreeCtx;
+
+export const COMPACT_TREE_CONTEXT: TreeCtx = { compact: true };
 
 function JsonTreeNode({
   value,
@@ -96,13 +101,14 @@ function JsonTreeNode({
   const { t } = useTranslation();
   const foldBtnRef = useRef<HTMLButtonElement>(null);
 
+  const filter = ctx.compact ? null : ctx.filter;
   const shownKey = keyName !== undefined ? revealDirectionControls(keyName) : undefined;
   const comma = hasTrailingComma ? <span className="token punctuation">,</span> : null;
   const keyPrefix = keyName !== undefined && (
     <>
       <span className="token property">
         &quot;
-        {renderHighlights(ctx.filter?.keyHighlights.get(path)) ?? formatJsonStringInner(keyName)}
+        {renderHighlights(filter?.keyHighlights.get(path)) ?? formatJsonStringInner(keyName)}
         &quot;
       </span>
       <span className="token punctuation">: </span>
@@ -154,9 +160,12 @@ function JsonTreeNode({
         </TreeRow>
       );
     }
-    const forceOpen = ctx.filter?.autoExpandPaths.has(path) ?? false;
-    const isCollapsed = !forceOpen && ctx.collapsed.has(path);
+    const forceOpen = filter?.autoExpandPaths.has(path) ?? false;
+    const isCollapsed = ctx.compact ? depth > 0 : !forceOpen && ctx.collapsed.has(path);
     const label = shownKey ?? `${open}${close}`;
+    const gutter = ctx.compact
+      ? undefined
+      : foldBtn(isCollapsed, forceOpen, label, () => ctx.toggleContainer(path));
     if (isCollapsed) {
       const summary = t(
         isArray ? 'sharedUi.eventSourceViewer.itemCount' : 'sharedUi.eventSourceViewer.keyCount',
@@ -164,12 +173,7 @@ function JsonTreeNode({
       );
       return (
         <div>
-          <TreeRow
-            gutter={
-              ctx.compact ? undefined : foldBtn(true, false, label, () => ctx.toggleContainer(path))
-            }
-            copy={rowCopy}
-          >
+          <TreeRow gutter={gutter} copy={rowCopy}>
             {keyPrefix}
             <span className="token punctuation">{open}</span>
             {ctx.compact ? (
@@ -190,20 +194,12 @@ function JsonTreeNode({
         </div>
       );
     }
-    const { filter } = ctx;
     const visible = filter ? entries.filter((e) => filter.visiblePaths.has(e.path)) : entries;
     // The modal owns the full interactive tree. A peek doesn't mount thousands of clipped nodes.
     const shown = ctx.compact ? visible.slice(0, 12) : visible;
     return (
       <div>
-        <TreeRow
-          gutter={
-            ctx.compact
-              ? undefined
-              : foldBtn(false, forceOpen, label, () => ctx.toggleContainer(path))
-          }
-          copy={rowCopy}
-        >
+        <TreeRow gutter={gutter} copy={rowCopy}>
           {keyPrefix}
           <span className="token punctuation">{open}</span>
         </TreeRow>
@@ -230,11 +226,6 @@ function JsonTreeNode({
   }
 
   const isLong = typeof value === 'string' && value.length > LONG_STRING_THRESHOLD;
-  const matched = ctx.filter?.matchedValuePaths.has(path) ?? false;
-  const folded =
-    isLong &&
-    !matched &&
-    (Object.hasOwn(ctx.overrides, path) ? Boolean(ctx.overrides[path]) : ctx.foldStrings);
   const tokenClass =
     typeof value === 'number'
       ? 'token number'
@@ -244,18 +235,28 @@ function JsonTreeNode({
           ? 'token tag'
           : 'token string';
   const quoted = tokenClass === 'token string';
-  if (ctx.compact && folded && typeof value === 'string') {
+  const renderToken = () => (
+    <span className={tokenClass}>
+      {quoted && '"'}
+      {renderHighlights(filter?.valueHighlights.get(path)) ??
+        (quoted ? formatJsonStringInner(String(value)) : String(value))}
+      {quoted && '"'}
+    </span>
+  );
+  if (ctx.compact) {
     return (
       <TreeRow>
         {keyPrefix}
-        <span className="token string">{makeStringSnippet(value)}</span>
+        {isLong ? <span className="token string">{makeStringSnippet(value)}</span> : renderToken()}
         {comma}
       </TreeRow>
     );
   }
-  const leafText =
-    renderHighlights(ctx.filter?.valueHighlights.get(path)) ??
-    (quoted ? formatJsonStringInner(String(value)) : String(value));
+  const matched = filter?.matchedValuePaths.has(path) ?? false;
+  const folded =
+    isLong &&
+    !matched &&
+    (Object.hasOwn(ctx.overrides, path) ? Boolean(ctx.overrides[path]) : ctx.foldStrings);
   const hint =
     ctx.eventDefaults && typeof value === 'number' && isTimestampField(keyName, value)
       ? formatTimestampHint(value, ctx.language)
@@ -281,11 +282,7 @@ function JsonTreeNode({
           <span className="token string">{makeStringSnippet(value)}</span>
         </button>
       ) : (
-        <span className={tokenClass}>
-          {quoted && '"'}
-          {leafText}
-          {quoted && '"'}
-        </span>
+        renderToken()
       )}
       {isLong && typeof value === 'string' ? (
         <span className={css.StringPillWrap}>
@@ -340,8 +337,11 @@ export function createTreeContext(
   view: TreeViewState,
   structure: TreeStructureMeta,
   updateView: UpdateTreeView,
-  rest: Omit<TreeCtx, keyof TreeViewState | 'toggleContainer' | 'toggleString'>
-): TreeCtx {
+  rest: Omit<
+    InteractiveTreeCtx,
+    keyof TreeViewState | 'compact' | 'toggleContainer' | 'toggleString'
+  >
+): InteractiveTreeCtx {
   const toggleContainer = (path: string) =>
     updateView((s) => {
       const next = new Set(s.collapsed ?? structure.defaultCollapsed);
@@ -368,9 +368,9 @@ export function createTreeContext(
   };
 }
 
-export function JsonTreeView({ value, context }: { value: unknown; context: TreeCtx }) {
+export function JsonTreeView({ value, context: ctx }: { value: unknown; context: TreeCtx }) {
   const { t } = useTranslation();
-  const { filter } = context;
+  const filter = ctx.compact ? null : ctx.filter;
   if (filter?.matchCount === 0)
     return (
       <div className={css.EmptyFilter}>
@@ -379,7 +379,7 @@ export function JsonTreeView({ value, context }: { value: unknown; context: Tree
     );
   return (
     <div className={css.TreeRoot}>
-      <JsonTreeNode ctx={context} value={value} path="" depth={0} hasTrailingComma={false} />
+      <JsonTreeNode ctx={ctx} value={value} path="" depth={0} hasTrailingComma={false} />
     </div>
   );
 }

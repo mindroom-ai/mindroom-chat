@@ -438,10 +438,11 @@ export const foldTimelineRowContexts = ({
       contexts.set(index, context);
       if (hasRow) {
         const count = countAttachments(event);
-        if (count > 0) {
-          if (count > 1 || hasAttachmentNeighbor(row, -1) || hasAttachmentNeighbor(row, 1)) {
-            context.multiAttachmentGroup = true;
-          }
+        if (
+          count > 0 &&
+          (count > 1 || hasAttachmentNeighbor(row, -1) || hasAttachmentNeighbor(row, 1))
+        ) {
+          context.multiAttachmentGroup = true;
         }
         dateAbove = event;
         const marker = isRunMarker(event);

@@ -1,15 +1,14 @@
 import { useCallback, useId, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { Icon, IconButton, Icons, Spinner } from 'folds';
-import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { revealDirectionControls } from '../../ui/directional';
 import { HtmlViewer } from '../viewers/HtmlViewer';
 import { MarkdownViewer } from '../viewers/MarkdownViewer';
 import { LazyInlineAttachmentPeek, StructuredTextViewer } from '../viewers/lazyAttachmentViewers';
 import { FileContent } from './FileContent';
+import type { AttachmentSource } from './attachmentDownload';
 import {
   getFileLanguageName,
   getStructuredTextKind,
@@ -26,13 +25,9 @@ import {
 
 const COLLAPSED_LINES = 5;
 
-type InlineFilePreviewProps = {
+type InlineFilePreviewProps = AttachmentSource & {
   client: MatrixClient;
   body: string;
-  mimeType: string;
-  url: string;
-  encInfo?: EncryptedAttachmentInfo;
-  owner?: EventAttachmentOwner;
   size?: number;
   autoPreview: boolean;
   renderRow: (actions: ReactNode) => ReactNode;
@@ -102,12 +97,10 @@ function TextFilePreview({
           !!structuredKind,
         ])}`
       : undefined;
+  const source: AttachmentSource = { owner, url, mimeType, encInfo };
   const media = useInlineTextAttachment({
     client,
-    url,
-    mimeType,
-    encInfo,
-    owner,
+    ...source,
     size,
     autoPreview: autoPreview && !html,
     structured: structuredKind !== undefined,
@@ -124,7 +117,6 @@ function TextFilePreview({
   const language = getFileLanguageName(body, mimeType);
   const kind =
     structuredKind ?? (html ? 'html' : isMarkdownFile(body, mimeType) ? 'markdown' : 'text');
-  const source = { owner, url, mimeType, encInfo };
   const Viewer = kind === 'html' ? HtmlViewer : kind === 'markdown' ? MarkdownViewer : undefined;
   const peekKind = kind === 'markdown' ? kind : structuredKind;
   const sourcePreview =
