@@ -521,10 +521,7 @@ export function MFile(props: MFileProps) {
       ref={cardRef}
       className={classNames(
         fileCss.FileCard,
-        compact &&
-          !outlined &&
-          !isTextPreviewableFile(fileName, mimeType) &&
-          fileCss.CompactFileCard,
+        compact && !outlined && fileCss.CompactFileCard,
         outlined && fileCss.FileRowOutlined
       )}
     >
