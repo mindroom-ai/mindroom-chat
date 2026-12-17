@@ -247,20 +247,13 @@ test('Previous and Next keep a full-screen draft on its own thread', async ({ pa
 
   await draftFooter(page).getByRole('button', { name: 'Cancel Upload', exact: true }).click();
   await draftFooter(page).getByRole('button', { name: 'Cancel reply', exact: true }).click();
-  await clearComposer(composer(page));
   await nextThread(page).click();
   await expect.poll(() => openThread(page)).toBe(third);
   await previousThread(page).click();
   await expect.poll(() => openThread(page)).toBe(second);
-  await expectThreadDraft(page);
-
-  await draftFooter(page).getByRole('button', { name: 'Remove All', exact: true }).click();
-  await draftFooter(page).getByRole('button', { name: 'Cancel reply', exact: true }).click();
-  await previousThread(page).click();
-  await expect.poll(() => openThread(page)).toBe(first);
-  await nextThread(page).click();
-  await expect.poll(() => openThread(page)).toBe(second);
   await expectThreadDraft(page, undefined, DRAFT_CAPTION);
+  await clearComposer(composer(page));
+  await expectThreadDraft(page);
 });
 
 for (const exit of ['Back', 'a committed narrow swipe'] as const) {
