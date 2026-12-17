@@ -24,10 +24,25 @@ import type {
 type CheckedRoom = { destination: Destination; dispatch: MeetingDispatch };
 // No source means explicit manual capture, not an automatic choice.
 export type VerifiedChoice = CheckedRoom & { source?: 'local' | 'plugin' };
+type SdkCandidate = string | VerifiedChoice;
 type Verification = 'reuse' | 'verify' | 'rearm';
 
 const OFF = { enabled: false, destinations: [], defaultDestinationId: null } as const;
+const MAX_DESTINATIONS = 20;
 const WATCHER_RETRY_MS = 60_000;
+
+const sdkCandidates = (
+  ids: readonly string[],
+  pins: readonly VerifiedChoice[],
+  coveredByLocal?: string
+) => {
+  const full = pins.length + Number(coveredByLocal !== undefined) >= MAX_DESTINATIONS;
+  return ids.flatMap((id): SdkCandidate[] => {
+    if (id === coveredByLocal) return [];
+    const pin = pins.find(({ destination }) => destination.id === id);
+    return pin ? [pin] : full ? [] : [id];
+  });
+};
 
 // Changing observation neither changes a pending manual choice nor grants consent.
 const sameManualIntent = (before?: MeetingWatcherOptions, after?: MeetingWatcherOptions) =>
@@ -89,25 +104,25 @@ export function createMeetingOffers(
   };
   const localRoomId = () => (localPref.enabled ? localPref.roomId : null);
   const anyEnabled = () => Boolean(localRoomId() || hints?.enabled);
-  const localChoice = () =>
-    installed?.config.enabled
-      ? installed.choices.find(
-          (choice) => choice.source === 'local' && choice.destination.id === localRoomId()
-        )
-      : undefined;
-  const missingLocal = () => localRoomId() !== null && !localChoice();
+  const localChoice = (choices = installed?.config.enabled ? installed.choices : []) =>
+    choices.find((choice) => choice.source === 'local' && choice.destination.id === localRoomId());
   const busy = () => get().pending || occupied() || get().prompting || signal.aborted;
+  const canVerify = () => !busy() && get().status?.supported === true;
   const cancelRetry = () => {
     clearTimeout(retry);
     retry = undefined;
   };
   const syncRetry = () => {
     const snapshot = get().status;
+    if (signal.aborted || !snapshot?.supported || !anyEnabled()) {
+      cancelRetry();
+      return;
+    }
+    const { local, sdk } = automaticPlan(true);
     if (
-      signal.aborted ||
-      !snapshot?.supported ||
-      !anyEnabled() ||
-      (snapshot.watcherEnabled && !missingLocal() && !missingSdk())
+      snapshot.watcherEnabled &&
+      (!localRoomId() || local) &&
+      sdk.every((candidate) => typeof candidate !== 'string')
     ) {
       cancelRetry();
     } else if (!retry && !occupied()) {
@@ -135,7 +150,7 @@ export function createMeetingOffers(
       !busy() &&
       !automaticPass &&
       !retry &&
-      ((!watcherEnabled && !installed?.config.enabled) || missingLocal())
+      ((!watcherEnabled && !installed?.config.enabled) || (localRoomId() && !localChoice()))
     )
       markDirty('reuse');
     syncRetry();
@@ -184,16 +199,19 @@ export function createMeetingOffers(
     };
   };
   const candidateIds = (source?: MeetingWatcherOptions) =>
-    [...new Set(source?.roomIds)].slice(0, 20);
+    [...new Set(source?.roomIds)].slice(0, MAX_DESTINATIONS);
   const pluginChoices = async (
-    source?: MeetingWatcherOptions,
+    candidates: readonly SdkCandidate[],
     caller = signal
   ): Promise<VerifiedChoice[]> => {
-    if (!source) return [];
-    const checks = await Promise.allSettled(candidateIds(source).map((id) => check(id, caller)));
-    return checks.flatMap((result) =>
-      result.status === 'fulfilled' ? [{ ...result.value, source: 'plugin' }] : []
+    const checks = await Promise.allSettled(
+      candidates.map(async (candidate) =>
+        typeof candidate === 'string'
+          ? { ...(await check(candidate, caller)), source: 'plugin' as const }
+          : candidate
+      )
     );
+    return checks.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   };
   const reset = () => {
     installed = undefined;
@@ -293,45 +311,39 @@ export function createMeetingOffers(
     void apply(disabled).catch(() => undefined);
     return true;
   };
-  const discardStaleLocal = () => {
-    if (!installed?.config.enabled || get().prompting) return;
+  const retireStaleLocal = () => {
+    if (!installed?.config.enabled) return undefined;
     const local = installed.choices.find(({ source }) => source === 'local');
-    if (!local) return;
-    const { id } = local.destination;
-    if (id === localRoomId() && eligible(id) && local.dispatch.authorize()) return;
+    if (!local || (local.destination.id === localRoomId() && usable(local))) return undefined;
     // Fence consent for the old room before awaiting a new verification.
-    if (dirty === 'rearm') dirty = 'verify'; // The stale offer is being replaced anyway.
     const remaining =
       hints?.enabled && installed.hints === hints
         ? installed.choices.filter(({ source }) => source === 'plugin')
         : [];
-    void configure(remaining, true, hints?.preferred ?? null).catch(() => undefined);
+    return configure(remaining, true, hints?.preferred ?? null);
   };
-  const armed = () =>
-    installed?.applied && installed.config.enabled && get().status?.watcherEnabled
-      ? installed
-      : undefined;
-  // Carry forward only the currently armed SDK pins, never explicit local ones.
-  const armedSdkChoices = () => {
-    const offer = armed();
-    if (!offer || offer.hints !== hints) return undefined;
-    const choices = offer.choices.filter(({ source }) => source === 'plugin');
-    return choices.length && choices.every(usable) ? choices : undefined;
-  };
-  const missingSdk = () => {
-    const local = localChoice()?.destination.id;
-    // A local pin covers its own room while armed, but cannot stand in for distinct SDK rooms.
-    return hints?.enabled && candidateIds(hints).some((id) => id !== local) && !armedSdkChoices();
+  const automaticPlan = (reuse: boolean) => {
+    const pins =
+      reuse && installed?.applied && installed.config.enabled && get().status?.watcherEnabled
+        ? installed.choices.filter(usable)
+        : [];
+    const local = localChoice(pins);
+    // A local pin covers only its own room, and must never be reused as an SDK pin.
+    const sdk = hints?.enabled
+      ? sdkCandidates(
+          candidateIds(hints).filter((id) => isMeetingRoomId(id) && eligible(id)),
+          installed?.hints === hints ? pins.filter(({ source }) => source === 'plugin') : [],
+          local?.destination.id
+        )
+      : [];
+    return { local, sdk };
   };
   const refresh = async (afterSession = false) => {
     if (signal.aborted) return;
     if (afterSession && installed?.config.enabled) markDirty('rearm');
-    if (!occupied()) {
-      // A last-source opt-out disarms the offer without dropping the saved transcript action.
-      if (stopObserving()) return;
-      discardStaleLocal();
-    }
-    if (!dirty || automaticPass || busy() || get().status?.supported !== true) return;
+    // A last-source opt-out disarms the offer without dropping the saved transcript action.
+    if (!occupied() && stopObserving()) return;
+    if (!dirty || automaticPass || !canVerify()) return;
     const reason = dirty;
     dirty = undefined;
     if (!anyEnabled()) return;
@@ -339,36 +351,35 @@ export function createMeetingOffers(
     const caller = automaticPass.signal;
     update({});
     try {
+      const retiring = retireStaleLocal();
+      if (retiring) {
+        // The SDK-only handoff must be applied before deriving reuse or replacing the offer again.
+        await retiring;
+        if (caller.aborted || !canVerify()) {
+          markDirty(reason);
+          return;
+        }
+      }
       const current = hints;
       const id = localRoomId();
-      const preservedLocal = reason === 'reuse' && armed() ? localChoice() : undefined;
-      const preservedSdk = reason === 'reuse' ? armedSdkChoices() : undefined;
+      const { local: pin, sdk } = automaticPlan(reason === 'reuse');
       const [local, plugins] = await Promise.all([
-        preservedLocal && usable(preservedLocal)
-          ? preservedLocal
-          : id
-            ? check(id, caller, undefined, undefined, true).catch(() => undefined)
-            : undefined,
-        current?.enabled ? (preservedSdk ?? pluginChoices(current, caller)) : [],
+        pin ??
+          (id ? check(id, caller, undefined, undefined, true).catch(() => undefined) : undefined),
+        pluginChoices(sdk, caller),
       ]);
       if (signal.aborted) return;
-      if (
-        caller.aborted ||
-        current !== hints ||
-        id !== localRoomId() ||
-        busy() ||
-        get().status?.supported !== true
-      ) {
+      if (caller.aborted || current !== hints || id !== localRoomId() || !canVerify()) {
         markDirty(reason);
         return;
       }
       const rooms = local ? plugins.filter((choice) => choice.destination.id !== id) : plugins;
       if (local) rooms.unshift({ ...local, source: 'local' });
       await configure(
-        rooms.slice(0, 20),
+        rooms.slice(0, MAX_DESTINATIONS),
         true,
         local?.destination.personal ? id : (current?.preferred ?? null),
-        reason === 'rearm'
+        reason === 'rearm' && !retiring
       );
     } catch {
       // Failed native configuration leaves the offer unavailable, just like a failed check.
@@ -428,11 +439,9 @@ export function createMeetingOffers(
     setLocalWatcher: (pref: MeetingDetectionPreference) => {
       if (signal.aborted || arePlainValuesEqual(pref, localPref)) return;
       const previousId = localRoomId();
-      // An installed local choice may have displaced an overlapping SDK route.
-      const reason = localChoice() ? 'verify' : 'reuse';
       localPref = pref;
       if (previousId !== localRoomId()) automaticPass?.abort();
-      wake(reason);
+      wake('reuse');
       update({});
     },
     getLocalWatcherStatus: (): LocalWatcherStatus => {
@@ -456,7 +465,7 @@ export function createMeetingOffers(
         const rooms =
           roomId !== undefined
             ? [await check(roomId, signal, undefined, manual)]
-            : await pluginChoices(current);
+            : await pluginChoices(candidateIds(current));
         if (
           signal.aborted ||
           occupied() ||

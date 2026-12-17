@@ -305,6 +305,64 @@ it('keeps observing and retries a settled SDK failure after an overlapping local
 });
 
 it.each([false, true])(
+  'preserves both SDK pins through a failed armed local replacement (overlap: %s)',
+  async (overlap) => {
+    vi.useFakeTimers();
+    try {
+      const x = rig();
+      const other = { ...shared, id: '!team:example.org', label: 'Team' };
+      const replacement = { ...shared, id: '!replacement:example.org', label: 'Replacement' };
+      const destinations = new Map([shared, other, personal].map((room) => [room.id, room]));
+      const request = x.request.getMockImplementation()!;
+      x.request.mockImplementation(async (path, init) => {
+        if (!path.includes('/destination?')) return request(path, init);
+        const id = new URL(path, 'https://example.org').searchParams.get('roomId');
+        return id ? destinations.get(id) : undefined;
+      });
+      const sdkIds = [shared.id, other.id];
+      x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+      x.controller.setWatcher({
+        ...suggestedRooms,
+        roomIds: overlap ? [...sdkIds, personal.id] : sdkIds,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      const offeredIds = () =>
+        x.host.setWatcherConfig.mock.lastCall?.[0].destinations.map(({ id }) => id);
+      expect(offeredIds()).toEqual([personal.id, ...sdkIds]);
+
+      // One healthy SDK pin would fail an unnecessary read. If the former local room is
+      // also an SDK candidate, it must earn its own SDK pin and may fail that check too.
+      destinations.delete(shared.id);
+      destinations.delete(personal.id);
+      x.resolveDispatch.mockClear();
+      x.controller.setLocalWatcher({ enabled: true, roomId: replacement.id });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(x.controller.getLocalWatcherStatus().phase).toBe('unavailable');
+      expect(offeredIds()).toEqual(sdkIds);
+      const holding = x.host.setWatcherConfig.mock.lastCall?.[0];
+      expect(holding?.enabled).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toBe(holding);
+      destinations.set(replacement.id, replacement);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(offeredIds()).toEqual([replacement.id, ...sdkIds]);
+      expect(x.controller.getLocalWatcherStatus().phase).toBe('ready');
+
+      destinations.set(personal.id, personal);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(offeredIds()).toEqual([replacement.id, ...sdkIds, ...(overlap ? [personal.id] : [])]);
+      const sdkChecks = x.resolveDispatch.mock.calls.filter(([, , explicit]) => !explicit);
+      expect(sdkChecks.map(([id]) => id)).toEqual(
+        overlap ? Array<string>(4).fill(personal.id) : []
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
+
+it.each([false, true])(
   'recovers a distinct unavailable SDK room while the local room is armed (overlap: %s)',
   async (overlap) => {
     vi.useFakeTimers();
@@ -342,6 +400,39 @@ it.each([false, true])(
     }
   }
 );
+
+it('only retries an SDK room beyond the wire limit once the local slot is freed', async () => {
+  vi.useFakeTimers();
+  try {
+    const x = rig();
+    const roomIds = Array.from({ length: 20 }, (_, index) => `!sdk-${index}:example.org`);
+    const request = x.request.getMockImplementation()!;
+    x.request.mockImplementation(async (path, init) => {
+      const query = new URL(path, 'https://example.org');
+      const id = query.searchParams.get('roomId');
+      return id && roomIds.includes(id) ? { ...shared, id } : request(path, init);
+    });
+    x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+    x.controller.setWatcher({ ...suggestedRooms, roomIds });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(x.resolveDispatch).toHaveBeenCalledTimes(21);
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].destinations).toHaveLength(20);
+
+    x.resolveDispatch.mockClear();
+    x.controller.setLocalWatcher({ enabled: false, roomId: personal.id });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(x.resolveDispatch).toHaveBeenCalledExactlyOnceWith(
+      roomIds.at(-1),
+      expect.any(AbortSignal),
+      false
+    );
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].destinations.map(({ id }) => id)).toEqual(
+      roomIds
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it('retries an unavailable local choice without replacing healthy SDK consent', async () => {
   vi.useFakeTimers();
