@@ -39,7 +39,7 @@ private func objects(_ selector: AudioObjectPropertySelector, object: AudioObjec
 }
 
 // Poll on the drain cadence: a wired jack can switch data sources without changing the device ID.
-private func meetingLoudspeaker(for scope: [AudioObjectID]) -> AudioObjectID? {
+func meetingLoudspeaker(for scope: [AudioObjectID]) -> AudioObjectID? {
     let outputScope = kAudioObjectPropertyScopeOutput
     guard let output = property(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), output != 0,
           let transport = property(output, kAudioDevicePropertyTransportType, UInt32(0)),

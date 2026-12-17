@@ -205,7 +205,7 @@ final class MeetingBleedGate {
             var stats = Moments()
             for i in period..<Self.bins { stats.add(lowMic[i], lowMic[i - period]) }
             stats.demean(Self.bins - period)
-            if stats.mm <= 0 || stats.rr <= 0 || stats.correlation >= 0.96 { return true }
+            if stats.mm > 0 && stats.rr > 0 && stats.correlation >= 0.96 { return true }
         }
         return false
     }

@@ -8,7 +8,7 @@ scratch=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/mindroom-meeting-build.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 native=electron/native
 common=("$native/meeting_audio.swift" "$native/meeting_bleed.swift" "$native/meeting_wire.swift" "$native/meeting_presence.swift" "$native/meeting_stretcher.swift" "$native/meeting_session.swift")
-flags=(-parse-as-library -warnings-as-errors -framework AppKit -framework AVFoundation -framework CoreAudio)
+flags=(-parse-as-library -framework AppKit -framework AVFoundation -framework CoreAudio)
 # A runtime #available check alone still requires the property in the SDK headers.
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
 if [[ "$sdk" =~ ^([0-9]+)(\.|$) && "${BASH_REMATCH[1]}" -ge 26 ]]; then
@@ -19,8 +19,9 @@ if [[ $# -eq 1 && "$1" == --test ]]; then
     "$native/meeting_wire.swift" "$native/meeting_presence.swift" "$native/meeting_episodes_test.swift" -o "$scratch/episodes-test"
   "$scratch/episodes-test"
   # Measure the drain loop at the same optimization level as the shipped helper.
-  /usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" -O \
-    -target "$(uname -m)-apple-macosx14.2" "${common[@]}" "$native/meeting_helper_test.swift" -o "$scratch/test"
+  /usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" -warnings-as-errors -O \
+    -target "$(uname -m)-apple-macosx14.2" "${common[@]}" \
+    "$native/meeting_helper_test.swift" "$native/meeting_bleed_test.swift" -o "$scratch/test"
   "$scratch/test"
   exit
 fi
