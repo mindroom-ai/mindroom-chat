@@ -284,34 +284,33 @@ describe('readMessageNotice', () => {
       });
 
     it.each(['completed', 'error'])(
-      'notifies on a quiet promotion (%s) even after its parent was read',
+      'notifies on a new %s message after quiet progress was read',
       (status) => {
         const reply = streamed();
-        Object.assign(reply.getOriginalContent(), {
-          'io.mindroom.quiet_progress': true,
-          [SUPPRESS_PUSH_KEY]: true,
-        });
+        const flags = { 'io.mindroom.quiet_progress': true, [SUPPRESS_PUSH_KEY]: true };
+        Object.assign(reply.getOriginalContent(), flags);
         const checkpoint = finish(
           reply,
           'streaming',
           'm.notice',
-          {
-            'io.mindroom.stream_status': 'streaming',
-            'io.mindroom.quiet_progress': true,
-            [SUPPRESS_PUSH_KEY]: true,
-          },
-          { 'io.mindroom.quiet_progress': true, [SUPPRESS_PUSH_KEY]: true }
+          { ...flags, msgtype: 'm.notice', 'io.mindroom.stream_status': 'streaming' },
+          flags
         );
-        const edit = finish(reply, status, 'm.text', { 'io.mindroom.stream_status': status });
-        const { client, room } = setup(loud, [reply, checkpoint, edit], [reply.getId()!]);
+        const answer = makeEvent({
+          msgtype: 'm.text',
+          body: 'Public result',
+          'io.mindroom.stream_status': status,
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        });
+        const { client, room } = setup(loud, [reply, checkpoint, answer], [reply.getId()!]);
         expect(readMessageNotice(client, room, reply, NOW)).toBeUndefined();
         expect(readMessageNotice(client, room, checkpoint, NOW)).toBeUndefined();
-        expect(readMessageNotice(client, room, edit, NOW)).toMatchObject({
-          eventId: reply.getId(),
+        expect(readMessageNotice(client, room, answer, NOW)).toMatchObject({
+          eventId: answer.getId(),
           threadId: '$root',
-          content: { msgtype: 'm.text', 'io.mindroom.stream_status': status },
+          content: { body: 'Public result', 'io.mindroom.stream_status': status },
         });
-        expect(getCompletedAgentReply(room, finish(streamed(), 'error'))).toBeUndefined();
+        expect(getCompletedAgentReply(room, finish(reply, 'error'))).toBeUndefined();
       }
     );
 

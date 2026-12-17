@@ -117,42 +117,24 @@ describe('main timeline read state', () => {
     expect(roomHaveUnread(client, room)).toBe(true);
   });
 
-  it.each(['completed', 'error'])(
-    'counts a quiet promotion to %s after the notice was read',
-    (status) => {
-      const event = message('$quiet', 2000, '@mindroom_fixture:example.org');
-      Object.assign(event.getOriginalContent(), {
-        msgtype: 'm.notice',
-        'io.mindroom.stream_status': 'pending',
-        'io.mindroom.quiet_progress': true,
-        'io.mindroom.suppress_push': true,
-      });
-      const content = {
-        msgtype: 'm.text',
-        body: 'Public result',
-        'io.mindroom.stream_status': status,
-      };
-      const edit = new MatrixEvent({
-        ...event.event,
-        event_id: '$finish',
-        origin_server_ts: 3000,
-        content: {
-          ...content,
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$quiet' },
-          'm.new_content': content,
-        },
-      });
-      const main = [event, edit];
-      const room = makeRoom({ main, receipt: { eventId: '$quiet', ts: 2000 } });
-      expect(roomHaveUnread(client, room)).toBe(false);
-      event.makeReplaced(edit);
-      expect(isMainTimelineMessageUnread(room, event, ME)).toBe(true);
-      expect(roomHaveUnread(client, room)).toBe(true);
-      expect(
-        roomHaveUnread(client, makeRoom({ main, receipt: { eventId: '$finish', ts: 3000 } }))
-      ).toBe(false);
-    }
-  );
+  it('stops at a receipt on quiet progress and counts a fresh answer after it', () => {
+    const sender = '@mindroom_fixture:example.org';
+    const older = message('$older', 1000, AGENT);
+    const olderType = vi.spyOn(older, 'getType');
+    const quiet = message('$quiet', 2000, sender);
+    Object.assign(quiet.getOriginalContent(), {
+      msgtype: 'm.notice',
+      'io.mindroom.stream_status': 'pending',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+    });
+    const receipt = { eventId: '$quiet', ts: 2000 };
+    expect(roomHaveUnread(client, makeRoom({ main: [older, quiet], receipt }))).toBe(false);
+    expect(olderType).not.toHaveBeenCalled();
+
+    const answer = message('$answer', 3000, sender);
+    expect(roomHaveUnread(client, makeRoom({ main: [older, quiet, answer], receipt }))).toBe(true);
+  });
 
   it('counts an unthreaded receipt on a thread reply as reading the roots before it', () => {
     // Mark as Read and Escape send one unthreaded receipt on the newest event, often a reply.
