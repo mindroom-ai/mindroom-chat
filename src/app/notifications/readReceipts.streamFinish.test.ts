@@ -1,7 +1,12 @@
 import { MatrixEvent, ReceiptType, RelationType } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
-import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
+import {
+  markMainTimelineAsRead,
+  markRoomAndThreadsAsRead,
+  markThreadAsRead,
+  threadOpeningReceiptTarget,
+} from './readReceipts';
 
 // A streamed reply ends with an edit the server counts as new, so the thread receipt has to reach
 // that edit. The SDK's thread model holds the edits of its replies, marked with the thread's ID.
@@ -131,6 +136,26 @@ describe('markThreadAsRead, streamed replies', () => {
     expect(mx.sendReceipt).toHaveBeenCalledWith(answer, ReceiptType.Read, {
       thread_id: THREAD_ID,
     });
+  });
+});
+
+it('acknowledges the opening finish on an older reply, not a replacement that arrives during the read', async () => {
+  const answer = reply('$answer', 2);
+  const tail = reply('$tail', 3);
+  const finish = editIn('$opening-finish', 4, '$answer', 'completed');
+  answer.makeReplaced(finish);
+  const shown = [answer, tail];
+  const mx = setup(shown);
+  const target = threadOpeningReceiptTarget(mx.getRoom() as never, THREAD_ID, shown);
+  const read = markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, true, undefined, shown, {
+    target,
+    stillShown: () => true,
+  });
+  tail.makeReplaced(editIn('$later-finish', 5, '$tail', 'completed'));
+  await read;
+  expect(mx.fetchRelations).not.toHaveBeenCalled();
+  expect(mx.sendReceipt).toHaveBeenCalledExactlyOnceWith(finish, ReceiptType.ReadPrivate, {
+    thread_id: THREAD_ID,
   });
 });
 

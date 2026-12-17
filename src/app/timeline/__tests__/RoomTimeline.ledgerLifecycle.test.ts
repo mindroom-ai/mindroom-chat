@@ -158,8 +158,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         await flushAsyncWork(5);
       });
 
-      // History is still parked. The committed navigation already placed the warm preview.
-      expect(scrollToBottomMock).toHaveBeenCalled();
+      // History is still parked, so the opening has not chosen a landing yet.
+      expect(scrollToBottomMock).not.toHaveBeenCalled();
       scrollToBottomMock.mockClear();
       scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: -80 }));
       scrollElement.setNativeScrollTop(3320);
@@ -195,6 +195,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
 
   it('opens a warm A at latest, targets a reply in B, and grants a fresh visit on returning to A', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
+    const { THREAD_REVEAL_AFTER_MS } = await import('../useThreadOpeningReveal');
     const threadA = '$latch-key-a';
     const threadB = '$latch-key-b';
     const a = buildThread(threadA, '$ka-', 0);
@@ -207,6 +208,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
     const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
     let renderer: ReturnType<typeof create> | undefined;
+    vi.useFakeTimers();
     try {
       scrollToBottomMock.mockClear();
       await act(async () => {
@@ -223,7 +225,10 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         );
         await flushAsyncWork(10);
       });
-      expect(scrollToBottomMock.mock.calls.length).toBeGreaterThan(0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+      });
+      expect(scrollToBottomMock).toHaveBeenCalled();
 
       scrollToBottomMock.mockClear();
       await act(async () => {
@@ -260,11 +265,15 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         renderer!.update(React.createElement(ControlledRoomTimeline, { room, threadId: threadA }));
         await flushAsyncWork(5);
       });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+      });
       expect(scrollToBottomMock).toHaveBeenCalled();
     } finally {
       act(() => {
         renderer?.unmount();
       });
+      vi.useRealTimers();
     }
   });
 

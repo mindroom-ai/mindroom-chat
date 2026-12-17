@@ -35,7 +35,7 @@ export const useThreadEditBackfillController = ({
   threadTailLoaded,
 }: {
   eventId?: string;
-  onEditsApplied: () => void;
+  onEditsApplied: (events: readonly MatrixEvent[]) => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
@@ -141,8 +141,7 @@ export const useThreadEditBackfillController = ({
 
     const loadMissingThreadEdits = async () => {
       const persistThreadEventCache = beginThreadCacheWrite();
-      let didUpdate = false;
-      let updatedCount = 0;
+      const repaired: MatrixEvent[] = [];
       const concurrency = MAX_CONCURRENT_THREAD_EDIT_REPAIRS - inFlight.size;
       let cursor = 0;
 
@@ -242,8 +241,7 @@ export const useThreadEditBackfillController = ({
             }
 
             mEvent.makeReplaced(latestEdit);
-            didUpdate = true;
-            updatedCount += 1;
+            repaired.push(mEvent);
             logEditDebug('threadBackfill:applied', {
               threadId,
               eventId: targetEventId,
@@ -271,7 +269,7 @@ export const useThreadEditBackfillController = ({
 
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-      if (didUpdate && !isStale()) {
+      if (repaired.length && !isStale()) {
         const currentThread = room.getThread(threadId);
         const currentThreadTimelineSet = currentThread?.getUnfilteredTimelineSet();
         const firstThreadTimeline = currentThreadTimelineSet
@@ -280,7 +278,7 @@ export const useThreadEditBackfillController = ({
 
         logEditDebug('threadBackfill:updated', {
           threadId,
-          updatedCount,
+          updatedCount: repaired.length,
         });
         persistThreadEventCache(
           threadId,
@@ -289,7 +287,7 @@ export const useThreadEditBackfillController = ({
           firstThreadTimeline?.getBackwardPaginationTokenForCache(),
           threadTailLoaded
         );
-        onEditsApplied();
+        onEditsApplied(repaired);
         notifyThreadEventsChanged();
       } else {
         logEditDebug('threadBackfill:noUpdate', {

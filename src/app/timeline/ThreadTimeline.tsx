@@ -96,7 +96,7 @@ import {
   getEventElementById,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
-import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
+import { isLocalEchoEventId, resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import {
   eventBelongsToThread,
   getKnownThreadReplyCount,
@@ -321,9 +321,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const visitKey = (target?: string) => JSON.stringify([viewKey, target, forkAt]);
   const visit = visitKey(eventId);
   const carryLatest = useRef<string>(undefined);
-  const [bareOpening] = useViewScopedState(visit, () =>
-    visitOpensAtLatest && !forkAt && !handoff && carryLatest.current !== visit
-  );
+  const previousThread = useRef<{ room: Room; id: string }>(undefined);
+  const [bareOpening] = useViewScopedState(visit, () => {
+    const previous = previousThread.current;
+    const confirmedLocalRoot = previous?.room === room && isLocalEchoEventId(previous.id) &&
+      resolveCanonicalThreadRootId(room, previous.id) === threadId;
+    return visitOpensAtLatest && !forkAt && !handoff && carryLatest.current !== visit && !confirmedLocalRoot;
+  });
   const [opening, setOpening] = useViewScopedState<{
     eventId: string | undefined;
     target: MatrixEvent | undefined;
@@ -341,8 +345,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);
-    carryLatest.current = undefined;
-  }, [bottomFollow, visit, visitOpensAtLatest]);
+    if (carryLatest.current === visit) carryLatest.current = undefined;
+    previousThread.current = { room, id: threadId };
+  }, [bottomFollow, room, threadId, visit, visitOpensAtLatest]);
   const renderPort = useMemo<ThreadRenderPort>(
     () => ({
       reset: (id) => {
@@ -1335,7 +1340,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useThreadReadingPlace(threadReadingMemory, scrollElement, restoring || hideOpeningThreadRows, atLiveEndRef);
   const readerSees = useReaderSees();
   const opened = useViewScopedFlag(visit);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (hideOpeningThreadRows || !opening || opened.current.value) return;
     const visible = () => opened.current.viewKey === visit && !!scrollRef.current?.clientHeight && readerSees();
     opened.current.value = true;
@@ -1570,10 +1575,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { paginateBack: paginateThreadBack } = threadPagination;
   const handleLoadOlderThread = useCallback(() => void paginateThreadBack(), [paginateThreadBack]);
 
-  const onEditsApplied = useCallback(() => {
-    if (!opening) followRepairedEdits();
+  const openingEvents = useLatestRef(opening?.events);
+  const onEditsApplied = useCallback((repaired: readonly MatrixEvent[]) => {
+    // A backfill may have started before the opening was visible.
+    const snapshot = openingEvents.current;
+    if (!snapshot || repaired.some((event) => !snapshot.some((row) => row.getId() === event.getId()))) {
+      followRepairedEdits();
+    }
     forceDataRender();
-  }, [followRepairedEdits, opening]);
+  }, [followRepairedEdits, openingEvents]);
   useThreadEditBackfillController({
     eventId,
     onEditsApplied,

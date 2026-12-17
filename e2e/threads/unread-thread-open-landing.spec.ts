@@ -288,6 +288,8 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   await expect.poll(() => backfillReady).toBe(true);
   await expect(placeholder).toContainText('Thinking…');
   await expect(placeholder).toBeVisible();
+  // The relations response stays held beyond the opening budget.
+  await expect.poll(() => page.evaluate(() => performance.now()), { timeout: 5000 }).toBeGreaterThan(1500);
   held.resolve();
   await expect(box.getByText(lastParagraph)).toBeAttached();
   await expect(page.getByRole('button', { name: 'Jump to Latest', exact: true })).toBeVisible();
@@ -383,6 +385,11 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     }
   );
   await page.addInitScript(recordFrames, TARGETS_KEY);
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('e2e-unfocused-opening')) return;
+    const realHasFocus = document.hasFocus.bind(document);
+    document.hasFocus = () => !localStorage.getItem('e2e-unfocused-opening') && realHasFocus();
+  });
   await page.addInitScript((themeId) => {
     localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
   }, THEME);
@@ -429,6 +436,19 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     }
     return data;
   };
+  if (browserName === 'chromium') {
+    await test.step('focus regained halfway through an opening does not acknowledge it', async () => {
+      await page.evaluate(() => localStorage.setItem('e2e-unfocused-opening', 'true'));
+      await open(backlog);
+      await checkStart('unfocused');
+      await page.evaluate(() => {
+        localStorage.removeItem('e2e-unfocused-opening');
+        window.dispatchEvent(new FocusEvent('focus'));
+      });
+      await threadHistory.settlePaint(page);
+      expect(receipts(backlog.rootId).dispatched).toEqual([]);
+    });
+  }
   await test.step('a backlog lands on first unread and acknowledges only the opening snapshot', async () => {
     await open(backlog);
     await checkStart('backlog');
@@ -461,6 +481,26 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     }
     expect(reads.dispatched).toEqual([backlog.newestId, newestId]);
   });
+  if (browserName === 'chromium') {
+    await test.step('a permalink does not acknowledge the tail, and Jump replaces it with Latest', async () => {
+      const newestId = await send(people[0], {
+        body: 'A later update for the release checklist.',
+        ...threadRelation(backlog.rootId),
+      });
+      const scope = receipts(backlog.rootId);
+      const previous = scope.dispatched.slice();
+      await page.goto(threadHistory.threadPath(roomId, backlog.rootId, backlog.firstId));
+      const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
+      await expect(row(backlog.firstId)).toBeInViewport();
+      expect(scope.dispatched).toEqual(previous);
+      await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
+      await expect(page).toHaveURL((url) => !decodeURIComponent(url.pathname).includes(backlog.firstId));
+      await expect(row(newestId)).toBeInViewport();
+      await expect.poll(() => scope.acknowledged).toContain(newestId);
+      await expect(page.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+      expect(scope.dispatched).toEqual([...previous, newestId]);
+    });
+  }
   await test.step('a finished long answer opens at its start, even if the sidecar loads later', async () => {
     try {
       await open(tall);
