@@ -1267,7 +1267,14 @@ export const useRoomInputSendSessionController = ({
   );
 
   // Even an idle slot may be used by a captured starter after the composer goes.
-  useEffect(() => () => parkSlot(slotRef.current, false), [parkSlot]);
+  useEffect(
+    () => () => {
+      // Fast Refresh reconnects RoomInput's layout effect before passive cleanup. A departing
+      // composer stays disconnected.
+      if (!mountedRef || !showsContext()) parkSlot(slotRef.current, false);
+    },
+    [mountedRef, parkSlot, showsContext]
+  );
 
   useEffect(() => {
     const own = slotRef.current;
