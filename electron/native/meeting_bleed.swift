@@ -19,19 +19,22 @@ final class MeetingBleedGate {
     private static let lobe = 16
     private static let lockFrames = 4
     private static let refEnergy = MeetingStretcher.voiceRMS * MeetingStretcher.voiceRMS
+    private static let quietEnergy = 64 * 64
+    private static let maxQuietSec = 0.5
     private var ring = [Int16](repeating: 0, count: capacity)
     private var remoteEnd: Double?
     private var written = 0
     private var micEnd: Double?
-    private var route: AudioObjectID?
+    private var route: (output: AudioObjectID, activatedAt: Double)?
     private var lag = 0, gain = 0.0, hits = 0, retry = 0
+    private var lastMatch = 0.0
     private var lowMic = [Double](repeating: 0, count: bins)
     private var lowRef = [Double](repeating: 0, count: bins + maxLag / step)
     private var scores = [Double](repeating: 0, count: 1 + maxLag / step)
 
-    func setRoute(_ next: AudioObjectID?) {
-        guard route != next else { return }
-        route = next
+    func setRoute(_ next: AudioObjectID?, confirmedAt hostTime: Double) {
+        guard route?.output != next else { return }
+        route = next.map { ($0, hostTime) }
         resetReference()
     }
 
@@ -44,10 +47,13 @@ final class MeetingBleedGate {
     }
 
     func reference(_ pcm: [Int16], at hostTime: Double?) {
-        guard route != nil else { return }
+        guard let route else { return }
         guard let hostTime, hostTime.isFinite, hostTime > 0 else { resetReference(); return }
         if let remoteEnd, abs(remoteEnd - hostTime) >= 0.5 / Self.rate { resetReference() }
-        for value in pcm {
+        // The inbox may span a route change. Admit only reference samples captured since confirmation.
+        let skip = Int(min(Double(pcm.count), max(0, ((route.activatedAt - hostTime) * Self.rate).rounded(.up))))
+        guard skip < pcm.count else { return }
+        for value in pcm.dropFirst(skip) {
             ring[written % Self.capacity] = value
             written += 1
         }
@@ -101,7 +107,8 @@ final class MeetingBleedGate {
         return shallowest + (last - best) * Self.step
     }
 
-    private func match(_ mic: [Int16], at index: Int, near center: Int, lags: ClosedRange<Int>) -> (Int, Double)? {
+    private func match(_ mic: [Int16], at index: Int, near center: Int, lags: ClosedRange<Int>)
+        -> (delay: Int, gain: Double, elevatedResidual: Bool)? {
         var best = Moments(), delay = center
         for candidate in max(lags.lowerBound, center - Self.step)...min(lags.upperBound, center + Self.step) {
             var stats = Moments()
@@ -109,44 +116,59 @@ final class MeetingBleedGate {
             stats.demean(Self.size)
             if stats.correlation > best.correlation { best = stats; delay = candidate }
         }
-        guard best.correlation >= 0.90, best.rr >= Double(Self.size * Self.refEnergy) else { return nil }
+        let correlation = best.correlation
+        // A residual is evidence of double-talk only if there is still a recognizable echo component.
+        guard correlation >= 0.5, best.rr >= Double(Self.size * Self.refEnergy) else { return nil }
         let gain = best.mr / best.rr
-        guard (0.015...2).contains(gain), best.mm - gain * best.mr <= 0.05 * best.mm else { return nil }
+        guard (0.015...2).contains(gain) else { return nil }
         // Absolute veto below the speech floor, also over short windows to catch a quiet onset.
-        var error = 0.0
+        var error = 0.0, elevatedResidual = false
         for i in 0..<Self.size {
             let ref = sample(index - delay + i)
+            guard abs(ref) < 32_000 else { return nil }
             let residual = Double(mic[i]) - gain * ref
-            guard abs(ref) < 32_000, abs(residual) < 192 else { return nil }
+            if abs(residual) >= 192 { elevatedResidual = true }
             error += residual * residual
             if i % 80 == 79 {
-                guard error <= 80 * 64 * 64 else { return nil }
+                if error > Double(80 * Self.quietEnergy) { elevatedResidual = true }
                 error = 0
             }
         }
-        return (delay, gain)
+        guard elevatedResidual || (correlation >= 0.90 && best.mm - gain * best.mr <= 0.05 * best.mm) else { return nil }
+        return (delay, gain, elevatedResidual)
     }
 
-    func suppress(_ mic: [Int16], at hostTime: Double?) -> Bool {
-        guard route != nil else { return false }
-        guard let hostTime, hostTime.isFinite, hostTime > 0 else {
+    private func jointlyQuiet(_ mic: [Int16], at index: Int) -> Bool {
+        var micEnergy = 0.0, refEnergy = 0.0
+        for i in 0..<Self.size {
+            let m = Double(mic[i]), r = sample(index - lag + i)
+            micEnergy += m * m; refEnergy += r * r
+        }
+        let limit = Double(Self.size * Self.quietEnergy)
+        return micEnergy < limit && refEnergy < limit
+    }
+
+    func classify(_ mic: [Int16], at hostTime: Double?) -> MeetingStretcher.FrameDisposition {
+        guard let route else { return .pass }
+        guard let hostTime, hostTime.isFinite, hostTime > 0, hostTime >= route.activatedAt else {
             micEnd = nil; hits = 0; retry = 0
-            return false
+            return .pass
         }
         if let micEnd, abs(micEnd - hostTime) >= 0.5 / Self.rate { hits = 0; retry = 0 }
         micEnd = hostTime + Double(Self.size) / Self.rate
-        guard let remoteEnd else { return false }
+        guard let remoteEnd else { return .pass }
         let offset = ((hostTime - remoteEnd) * Self.rate).rounded()
-        guard offset >= -Double(Self.capacity), offset <= Double(Self.maxLag - Self.size) else { hits = 0; return false }
+        guard offset >= -Double(Self.capacity), offset <= Double(Self.maxLag - Self.size) else { hits = 0; return .pass }
         let index = written + Int(offset)
         // Only windows that are already in the ring are eligible. In particular, do not
         // wait for the zero-delay reference if the *delayed* window is already complete.
         let first = max(0, index + Self.size - written)
         let last = min(Self.maxLag, index - max(0, written - Self.capacity))
-        guard first <= last, hits < Self.lockFrames || (first...last).contains(lag) else { hits = 0; return false }
+        let locked = hits >= Self.lockFrames
+        guard first <= last, !locked || (first...last).contains(lag) else { hits = 0; return .pass }
         let lags = first...last
-        if retry > 0 { retry -= 1; return false }
-        guard mic.count == Self.size, !mic.contains(where: { abs(Int($0)) >= 32_000 }) else { hits = 0; return false }
+        if retry > 0 { retry -= 1; return .pass }
+        guard mic.count == Self.size, !mic.contains(where: { abs(Int($0)) >= 32_000 }) else { hits = 0; return .pass }
         var energy = 0.0
         for i in 0..<Self.bins {
             let j = i * Self.step
@@ -154,19 +176,30 @@ final class MeetingBleedGate {
             lowMic[i] = level
             energy += level * level
         }
-        guard energy >= Double(Self.bins * 64 * 64) else { hits = 0; return false }
-        if let center = hits >= Self.lockFrames ? lag : coarsePeak(at: index, lags: lags),
-           let (delay, coupling) = match(mic, at: index, near: center, lags: lags),
-           (hits == 0 || (abs(delay - lag) <= Self.step && abs(coupling - gain) <= 0.15 * gain)),
+        guard energy >= Double(Self.bins * Self.quietEnergy) else {
+            // Preserve the lag through a brief, verified pause, not through missing or mismatched audio.
+            if !locked || hostTime - lastMatch > Self.maxQuietSec || !jointlyQuiet(mic, at: index) { hits = 0 }
+            return .pass
+        }
+        var result: MeetingStretcher.FrameDisposition = .pass
+        if let center = locked ? lag : coarsePeak(at: index, lags: lags),
+           let match = match(mic, at: index, near: center, lags: lags),
+           (hits == 0 || (abs(match.delay - lag) <= Self.step && abs(match.gain - gain) <= 0.15 * gain)),
+           (!match.elevatedResidual || locked),
            !periodic(),
-           (hits < Self.lockFrames || coarsePeak(at: index, lags: lags, tracking: delay) != nil) {
-            if hits == 0 { gain = coupling; lag = delay }
-            if hits < Self.lockFrames { hits += 1 } else { lag = delay }
-            return hits >= Self.lockFrames
+           (!locked || coarsePeak(at: index, lags: lags, tracking: match.delay) != nil) {
+            if !match.elevatedResidual {
+                if hits == 0 { gain = match.gain; lag = match.delay }
+                if locked { lag = match.delay } else { hits += 1 }
+                lastMatch = hostTime
+                return hits >= Self.lockFrames ? .suppress : .pass
+            }
+            // The established echo path is still present, but it cannot explain all of the mic PCM.
+            result = .protectSpeech
         }
         hits = 0
         retry = 3 // No hangover; pass this frame and avoid a wide search on every miss.
-        return false
+        return result
     }
 
     // A tone can start after lock. Veto repetition inside the current window without searching all delays again.

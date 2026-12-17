@@ -484,20 +484,29 @@ final class MeetingAudio {
     var remoteHasSignal: Bool { remote?.hasSignal ?? false }
     private let bleed: MeetingBleedGate?
     private var speakerOutput: () -> AudioObjectID?
+    private let monotonicNow: () -> Double
 
     init(mic: MeetingSource? = nil, remote: MeetingSource? = nil, bleedEnabled: Bool = true,
-         speakerOutput: @escaping () -> AudioObjectID? = { nil }) {
+         speakerOutput: @escaping () -> AudioObjectID? = { nil },
+         monotonicNow: @escaping () -> Double = { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }) {
         self.mic = mic
         self.remote = remote
         self.bleed = bleedEnabled ? MeetingBleedGate() : nil
         self.speakerOutput = speakerOutput
+        self.monotonicNow = monotonicNow
         wireBleedGate()
     }
 
     private func wireBleedGate() {
         guard let bleed else { return }
         remote?.observePCM = { bleed.reference($0, at: $1) }
-        mic?.preprocess = { ($0, bleed.suppress($0, at: $1)) }
+        mic?.preprocess = { ($0, bleed.classify($0, at: $1)) }
+    }
+
+    private func pollBleedRoute() {
+        guard let bleed else { return }
+        let output = speakerOutput()
+        bleed.setRoute(output, confirmedAt: monotonicNow())
     }
 
     func start(scope: [AudioObjectID], input selected: MeetingInput, approval: MeetingInputPin? = nil,
@@ -564,6 +573,7 @@ final class MeetingAudio {
         let now = ProcessInfo.processInfo.systemUptime
         micSource.beginMeter(now: now)
         remoteSource.beginMeter(now: now)
+        pollBleedRoute()
         micSource.inbox.activate()
         remoteSource.inbox.activate()
         started = true
@@ -591,7 +601,7 @@ final class MeetingAudio {
     }
 
     func drain(_ emit: (String, MeetingStretch) -> Void) throws {
-        bleed?.setRoute(speakerOutput())
+        pollBleedRoute()
         try remote?.drain { emit("remote", $0) }
         try mic?.drain { emit("self", $0) }
     }
@@ -601,6 +611,7 @@ final class MeetingAudio {
         remote?.inbox.seal(discard: final == nil)
         // A discarding close reports only already-qualified speech. It never drains PCM or emits a stretch.
         let discardedSpeech = final == nil && (mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true)
+        if final != nil { pollBleedRoute() }
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
         if installedMic, let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0); installedMic = false }
         engine = nil
@@ -612,11 +623,10 @@ final class MeetingAudio {
         if aggregate != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregate); aggregate = kAudioObjectUnknown }
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap); tap = kAudioObjectUnknown }
         if let final {
-            bleed?.setRoute(speakerOutput())
             remote?.finish { final("remote", $0) }
             mic?.finish { final("self", $0) }
         }
-        bleed?.setRoute(nil)
+        bleed?.setRoute(nil, confirmedAt: monotonicNow())
         mic = nil
         remote = nil
         unit = nil
