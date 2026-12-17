@@ -2822,6 +2822,50 @@ describe('RoomInput', () => {
     }
   );
 
+  it('leaves a retained failed paste and live dictation untouched on Finish & Send', async () => {
+    const store = createStore();
+    const props = { encryptedRoom: true, appDraftView: 'app-orchard', threadId: '$thread' };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
+    const { file, item, stageCaption } = createPasteFixture();
+    const failed = {
+      ...item,
+      prepError: toMatrixUploadError(new Error('Encryption failed'), 'create'),
+    };
+    store.set(board, { type: 'PUT', item: failed });
+    dictationState.canSend = true;
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({
+      session: {
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        finish: async () => ({ status: 'failed', failedSegments: 1, completedSegments: 0 }),
+      },
+      savedSelection: null,
+    });
+    const { renderer } = await renderRoomInput(store, props);
+    stageCaption();
+    const editorChanged = () =>
+      act(async () => {
+        editorOutputState.emptyEditor = getEditorText() === '';
+        customEditorState.props!.onChange?.();
+      });
+    await editorChanged();
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    const before = store.get(draft);
+    expect(getRoomInputPasteMarkerFileNames(before)).toEqual(new Set([file.name]));
+
+    await submitComposer();
+    // Slate reports the reset as an edit, but Finish & Send isn't a request to delete the chip.
+    await editorChanged();
+    expect(store.get(board)).toEqual([failed]);
+    expect(store.get(draft)).toEqual(before);
+    expect(dictationState.detachForSend).not.toHaveBeenCalled();
+    const failedCard = renderer.root.findByType(UploadCardRenderer);
+    expect(failedCard.props.onPrepareRetry).toBeTypeOf('function');
+    act(() => renderer.unmount());
+  });
+
   it('keeps a failed Finish & Send attachment for its retry after Back, reopen and a new Send', async () => {
     const store = createStore();
     const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };

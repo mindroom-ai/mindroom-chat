@@ -119,6 +119,7 @@ import { useReportComposerWork } from './useReportComposerWork';
 import { useKeptComposerState } from './useKeptComposerState';
 import { useOptionalClientConfig } from '../config/useClientConfig';
 import {
+  hasFailedPasteMarkerInText,
   skipsRootModel,
   useRoomInputSendSessionController,
 } from './useRoomInputSendSessionController';
@@ -916,6 +917,8 @@ export function RoomInput({
         const { composerKey: _composerKey, ...live } = dictationHandoffRef.current;
         if (store.get(pendingUploadSendsAtom).has(live.draftKey)) return;
         if (isLocalEchoEventId(live.threadId) || (live.ask && !live.ask.canSend())) return;
+        const preExistingContent = buildTextContent(mode);
+        if (hasFailedPasteMarkerInText(preExistingContent, getDraftAttachments())) return;
         const detached = dictation.detachForSend();
         if (!detached) return;
         clearModelSendWait();
@@ -939,7 +942,7 @@ export function RoomInput({
               return true;
             },
           },
-          preExistingContent: buildTextContent(mode),
+          preExistingContent,
           midTurnMode: mode,
           explicitMidTurnMode: explicitMode !== undefined,
           ownUserId: mx.getUserId() ?? undefined,
