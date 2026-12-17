@@ -449,13 +449,22 @@ const assertSmallGrowth = async (page: Page, pageErrors: string[]) => {
   expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
 
   // Case 3 (Path B after reader gesture): unfolds in place without yanking scrollTop.
-  const tapBox = await page
-    .getByText(`Harbor log entry ${REPLY_COUNT - 2}`, { exact: false })
-    .first()
-    .boundingBox();
-  expect(tapBox).not.toBeNull();
-  await page.touchscreen.tap(tapBox!.x + tapBox!.width / 2, tapBox!.y + tapBox!.height / 2);
-  await waitFrames(page, 4);
+  const scroller = page.locator('[data-thread-count]').locator('xpath=../..');
+  await scroller.focus();
+  const beforeScroll = await scroller.evaluate((el) => el.scrollTop);
+  await page.keyboard.press('ArrowUp');
+  let previousTop = Number.NaN;
+  await expect
+    .poll(
+      async () => {
+        const top = await scroller.evaluate((el) => el.scrollTop);
+        const settledAwayFromLatest = top < beforeScroll - 2 && top === previousTop;
+        previousTop = top;
+        return settledAwayFromLatest;
+      },
+      { intervals: [200] }
+    )
+    .toBe(true);
 
   const postGesture = await mutateAndSampleGrowth(page, {
     kind: 'in-view',

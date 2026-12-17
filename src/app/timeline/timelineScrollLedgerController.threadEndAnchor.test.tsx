@@ -292,7 +292,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         footerProbeRef,
         followLatestRows,
         widthReflowRef,
-        bottomFollow
+        bottomFollow,
+        false,
+        null,
+        true
       );
       const readerScrolledRef = useViewScopedFlag(visit);
       const [trace] = useViewScopedState(visit, () =>
@@ -1704,16 +1707,19 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       true,
       'empty'
     );
-    const rows = ['$root', ...PAGE_ONE, '$latest'];
+    const rows = ['$root', ...PAGE_ONE.slice(0, 10), '$latest'];
     render(rows);
     const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    expect(bottom).toBeGreaterThan(VIEWPORT_HEIGHT);
     expect(scrollElement.scrollTop).toBe(bottom);
     scrollTo.mockClear();
 
+    const virtualizer = getVirtualizer();
     const index = rows.length - 1;
+    expect(virtualizer.getVirtualItems().some((row) => row.index === index)).toBe(true);
     for (const shrink of [35, 60]) {
       mountShrunkNewestTile(scrollElement, rows.length * ROW_HEIGHT, index, ROW_HEIGHT - shrink);
-      getVirtualizer().resizeItem(index, ROW_HEIGHT - shrink);
+      virtualizer.resizeItem(index, ROW_HEIGHT - shrink);
     }
     // jsdom does not clamp the old offset when the shorter sizer commits.
     render(rows, () => {
