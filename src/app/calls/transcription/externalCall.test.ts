@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { MatrixHttpDiscoveryError, MindroomServerError } from '../../lib/mindroomRequestError';
+import { createMeetingSpool } from './meetingSpool';
 import { startExternalCall, type ExternalCall, type ExternalCallHttp } from './externalCall';
+
+vi.mock('./encodeSpeechOgg', () => ({
+  encodeSpeechOgg: async () => ({
+    blob: new Blob(['Ogg'], { type: 'audio/ogg' }),
+    playableSamples: 24_000,
+  }),
+}));
 
 const session = {
   offerId: 'synthetic-offer',
@@ -67,14 +75,26 @@ const deferred = <T>() => {
 };
 
 let calls: ExternalCall[];
+let browser: EventTarget;
+let network: { onLine: boolean };
+const online = (value: boolean) => {
+  network.onLine = value;
+  browser.dispatchEvent(new Event(value ? 'online' : 'offline'));
+};
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(session.startedAtMs);
   calls = [];
+  browser = new EventTarget();
+  network = { onLine: true };
+  vi.stubGlobal('navigator', network);
+  vi.stubGlobal('addEventListener', browser.addEventListener.bind(browser));
+  vi.stubGlobal('removeEventListener', browser.removeEventListener.bind(browser));
 });
 afterEach(() => {
   calls.forEach((call) => call.dispose());
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 function start({
@@ -86,24 +106,36 @@ function start({
     }
     return Promise.resolve(path === join ? snapshot() : {});
   },
+  renew = () => Promise.resolve(Response.json(snapshot())),
   upload = (): Promise<Response> => Promise.resolve(Response.json({ line: null })),
 }: {
   personalOnly?: boolean;
   control?: (path: string, init?: RequestInit) => Promise<unknown>;
   upload?: ExternalCallHttp['send'];
+  renew?: ExternalCallHttp['send'];
 } = {}) {
   const request = vi.fn(control);
   const send = vi.fn(upload);
+  const heartbeat = vi.fn(renew);
   const onFailure = vi.fn();
   const onGap = vi.fn();
   const onReady = vi.fn();
   const http: ExternalCallHttp = {
     request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T,
-    send,
+    send: (path, init) => (path === join ? heartbeat(path, init) : send(path, init)),
   };
-  const call = startExternalCall({ session, http, personalOnly, onFailure, onGap, onReady });
+  const call = startExternalCall({
+    session,
+    http,
+    personalOnly,
+    onFailure,
+    onGap,
+    onReady,
+    spool: createMeetingSpool(session, onGap),
+    authorize: () => true,
+  });
   calls.push(call);
-  return { call, request, send, onFailure, onGap, onReady };
+  return { call, request, send, heartbeat, onFailure, onGap, onReady };
 }
 
 function ids(send: ReturnType<typeof start>['send']) {
@@ -147,7 +179,7 @@ describe('external call transport', () => {
     call.push(stretch(13, 'remote'));
     await flush();
     expect(ids(send)).toEqual(['self:0', 'remote:11']);
-    expect(onGap).toHaveBeenCalledTimes(2);
+    expect(onGap).not.toHaveBeenCalled();
     expect(request).toHaveBeenCalledTimes(1);
     const [path, init] = send.mock.calls[1]!;
     expect(path).toBe(`${callPath}/speech`);
@@ -160,7 +192,7 @@ describe('external call transport', () => {
     expect(ids(send)).toEqual([
       'self:0',
       'remote:11',
-      ...[3, 4, 5, 6, 7, 8, 9, 10].map((id) => `self:${id}`),
+      ...Array.from({ length: 10 }, (_, i) => `self:${i + 1}`),
     ]);
     expect(request.mock.calls.at(-1)).toEqual([
       `${callPath}/leave`,
@@ -216,6 +248,41 @@ describe('external call transport', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it.each(['resumed', 'still paused'] as const)(
+    'applies only the current pause state when admission succeeds (%s)',
+    async (state) => {
+      const admission = deferred<unknown>();
+      const pausePath = `${callPath}/pause`;
+      const { call, request, send, onGap } = start({
+        control: (path, init) =>
+          path === join
+            ? admission.promise
+            : Promise.resolve(
+                snapshot({
+                  pausedBy: init?.body === '{"paused":true}' ? '@recorder:example.org' : null,
+                })
+              ),
+      });
+      await flush();
+      call.pause(true);
+      await flush(100);
+      if (state === 'resumed') call.pause(false);
+      await flush(500);
+      call.push(pcmStretch(100, 'self'));
+      await flush(100);
+      expect(request.mock.calls.map(([path]) => path)).toEqual([join]);
+      expect(send).not.toHaveBeenCalled();
+
+      admission.resolve(snapshot());
+      await flush();
+      expect(request.mock.calls.map(([path]) => path)).toEqual(
+        state === 'resumed' ? [join] : [join, pausePath]
+      );
+      expect(ids(send)).toEqual(state === 'resumed' ? ['self:100'] : []);
+      expect(onGap).not.toHaveBeenCalled();
+    }
+  );
+
   it('keeps only the post-acknowledgment PCM tail when a stretch straddles resume', async () => {
     const resume = deferred<unknown>();
     const { call, send, onGap } = start({
@@ -265,28 +332,211 @@ describe('external call transport', () => {
     }
   });
 
-  it('retries only a definite pre-admission refusal, not an unknown outcome or pause', async () => {
-    const outcomes = [
-      refusal(429, 'too-many-requests'),
-      refusal(429, 'too-many-requests'),
-      refusal(409, 'paused'),
-      new TypeError('disconnected'),
-      Response.json({ line: { kind: 'gap' } }),
+  it('holds a lane through safe retries, honors hint floors even on wake, and advances past quarantine', async () => {
+    const drops = [
+      () =>
+        new Response(JSON.stringify({ code: 'too-many-requests', retry_after_ms: 2100 }), {
+          status: 429,
+          headers: { 'Retry-After': '1' },
+        }),
+      () => refusal(503, 'unavailable'),
+      () => refusal(409, 'paused'),
+      () => Response.json({ line: { kind: 'gap' } }),
     ];
-    const { call, send, onGap, onFailure } = start({
-      upload: () => {
-        const result = outcomes.shift();
-        return result instanceof Response ? Promise.resolve(result) : Promise.reject(result);
+    const { call, send, onGap } = start({
+      upload: async (_path, init) =>
+        (init?.body as FormData).get('source') === 'remote'
+          ? Response.json({ line: null })
+          : drops.shift()!(),
+    });
+    call.push(stretch(0));
+    call.push(stretch(1));
+    call.push(stretch(2, 'remote'));
+    await flush();
+    await flush(100);
+    online(true);
+    await flush(1999);
+    expect(ids(send)).toEqual(['self:0', 'remote:2']);
+    await flush(1);
+    expect(ids(send)).toEqual(['self:0', 'remote:2', 'self:0']);
+    const finished = call.finish();
+    await flush(2000);
+    await expect(finished).resolves.toEqual({ callId: 'call-1', rowEventId: null });
+    expect(ids(send)).toEqual(['self:0', 'remote:2', 'self:0', 'self:0', 'self:1']);
+    expect(onGap).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0]?.[1]?.body).not.toBe(send.mock.calls[2]?.[1]?.body);
+  });
+
+  it.each([
+    new MatrixHttpDiscoveryError(),
+    new MindroomServerError(
+      'stale peer',
+      409,
+      { code: 'epoch_mismatch' },
+      { outcomeUnknown: false }
+    ),
+    new MindroomServerError(
+      'download failed',
+      502,
+      { code: 'mxc_download_failed' },
+      { outcomeUnknown: false }
+    ),
+  ])(
+    'retries only proven carrier refusal (%s) and drops the provisional count',
+    async (failure) => {
+      const upload = vi
+        .fn<ExternalCallHttp['send']>()
+        .mockRejectedValueOnce(failure)
+        .mockResolvedValueOnce(Response.json({ line: null }));
+      const { call, send, onGap } = start({ upload });
+      call.push(stretch(0));
+      const finished = call.finish();
+      await flush(600);
+      await expect(finished).resolves.toBe('empty');
+      expect(ids(send)).toEqual(['self:0', 'self:0']);
+      expect(onGap).not.toHaveBeenCalled();
+    }
+  );
+
+  it('quarantines a local carrier size refusal without checking in or retaining a line', async () => {
+    const upload = vi
+      .fn<ExternalCallHttp['send']>()
+      .mockRejectedValueOnce(new MindroomServerError('Body is too large', 413))
+      .mockResolvedValueOnce(Response.json({ line: null }));
+    const { call, send, heartbeat, onGap } = start({ upload });
+    call.push(stretch(0));
+    call.push(stretch(1));
+    await flush(1);
+    expect(heartbeat).not.toHaveBeenCalled();
+    expect(ids(send)).toEqual(['self:0', 'self:1']);
+    expect(onGap).toHaveBeenCalledOnce();
+    await expect(call.finish()).resolves.toBe('empty');
+  });
+
+  it.each([
+    () => Promise.resolve(new Response(null, { status: 503 })),
+    () => Promise.resolve(Response.json({ line: { kind: 'other' } })),
+    () =>
+      Promise.reject(
+        new MindroomServerError('limit', 413, { code: 'body_too_large' }, { outcomeUnknown: true })
+      ),
+    () =>
+      Promise.reject(
+        new MindroomServerError('limit', 429, { code: 'rate_limited' }, { outcomeUnknown: true })
+      ),
+    () => Promise.reject(new TypeError('connection lost')),
+    () => Promise.resolve(new Response(new ReadableStream({ start: () => undefined }))),
+  ])(
+    'keeps an uncertain write on the receipt, checks in, and never resends it (%#)',
+    async (outcome) => {
+      const renew = deferred<Response>();
+      const upload = vi
+        .fn<ExternalCallHttp['send']>()
+        .mockImplementationOnce(outcome)
+        .mockResolvedValueOnce(Response.json({ line: null }));
+      const { call, send, heartbeat, onGap } = start({ upload, renew: () => renew.promise });
+      call.push(stretch(0));
+      await flush(1);
+      // A hung body shares the already in-flight normal renewal at the speech deadline.
+      if (!heartbeat.mock.calls.length) await flush(30_000);
+      expect(heartbeat).toHaveBeenCalledOnce();
+      call.push(stretch(1));
+      expect(ids(send)).toEqual(['self:0']);
+      renew.resolve(Response.json(snapshot({ rowEventId: '$row' })));
+      await flush();
+      await expect(call.finish()).resolves.toEqual({ callId: 'call-1', rowEventId: '$row' });
+      expect(ids(send)).toEqual(['self:0', 'self:1']);
+      expect(onGap).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('requires fresh presence when a suspended renderer wakes with its renewal timer overdue', async () => {
+    const renewal = deferred<Response>();
+    const { call, send, heartbeat } = start({ renew: () => renewal.promise });
+    await flush();
+    vi.setSystemTime(session.startedAtMs + 61_000); // No scheduled callback has run yet.
+    call.push(stretch(0));
+    await flush(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(heartbeat).toHaveBeenCalledOnce();
+    renewal.resolve(Response.json(snapshot()));
+    await expect(call.finish()).resolves.toBe('empty');
+    expect(ids(send)).toEqual(['self:0']);
+  });
+
+  it('downgrades only the refused Ogg head, latches both lanes across renewal, and preserves fresh WAV retries', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    const formats = () =>
+      send.mock.calls.map(([, init]) => ((init?.body as FormData).get('audio') as File).type);
+    let tries = 0;
+    const capability = { ...snapshot(), acceptedAudioTypes: ['audio/wav', 'audio/ogg'] };
+    const { call, send, onGap, heartbeat } = start({
+      control: async (path) => (path === join ? snapshot() : {}),
+      renew: async () => Response.json(capability),
+      upload: async () => {
+        tries += 1;
+        if (tries === 1) return first.promise;
+        if (tries === 2) return second.promise;
+        if (tries === 3) return refusal(503, 'unavailable');
+        return Response.json({ line: null });
       },
     });
-    for (let i = 0; i < 4; i += 1) call.push(stretch(i));
-    await flush(1_999);
-    expect(ids(send)).toEqual(['self:0']);
+    await flush(20_000);
+    call.push(pcmStretch(0, 'self'));
+    call.push(pcmStretch(0, 'remote'));
+    await flush();
+    await vi.dynamicImportSettled();
+    await flush();
+    expect(formats()).toEqual(['audio/ogg', 'audio/ogg']);
+    first.resolve(Response.json({ code: 'unsupported-audio' }, { status: 415 }));
+    await flush();
+    expect(formats()).toEqual(['audio/ogg', 'audio/ogg', 'audio/wav']);
+    second.resolve(Response.json({ line: { kind: 'speech' } }));
+    await flush(20_000);
+    call.push(pcmStretch(1, 'remote'));
+    await expect(call.finish()).resolves.toMatchObject({ callId: 'call-1' });
+    expect(heartbeat).toHaveBeenCalledTimes(2);
+    expect(formats()).toEqual(['audio/ogg', 'audio/ogg', 'audio/wav', 'audio/wav', 'audio/wav']);
+    expect(ids(send)[2]).toEqual(ids(send)[0]);
+    expect(ids(send)[3]).toEqual(ids(send)[0]);
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
+  it('waits for same-call proof after reconnect without aborting a dispatched upload', async () => {
+    const sent = deferred<Response>();
+    const renew = deferred<Response>();
+    const upload = vi
+      .fn<ExternalCallHttp['send']>()
+      .mockReturnValueOnce(sent.promise)
+      .mockResolvedValueOnce(Response.json({ line: null }));
+    const { call, send, heartbeat, onGap } = start({
+      upload,
+      renew: async () => (await renew.promise).clone(),
+    });
+    online(false);
+    call.push(stretch(0, 'remote'));
+    await flush(61_000);
+    expect(send).not.toHaveBeenCalled();
+    online(true);
+    await flush();
+    expect(heartbeat).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    renew.resolve(Response.json(snapshot()));
+    await flush();
+    expect(ids(send)).toEqual(['remote:0']);
+    online(false);
+    expect(send.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+    call.push(stretch(1));
+    sent.resolve(Response.json({ line: { kind: 'speech' } }));
+    await flush();
+    online(true);
+    const finished = call.finish();
     await flush(1);
-    await call.finish();
-    expect(ids(send)).toEqual(['self:0', 'self:0', 'self:1', 'self:2', 'self:3']);
-    expect(onGap).toHaveBeenCalledTimes(4);
-    expect(onFailure).not.toHaveBeenCalled();
+    await expect(finished).resolves.toMatchObject({ callId: 'call-1' });
+    expect(heartbeat).toHaveBeenCalledTimes(2);
+    expect(ids(send)).toEqual(['remote:0', 'self:1']);
+    expect(onGap).not.toHaveBeenCalled();
   });
 
   it('cancels a waiting retry across pause and resume', async () => {
@@ -318,23 +568,30 @@ describe('external call transport', () => {
   });
 
   it('pins personal consent at admission only and stops without targeting a replacement ID', async () => {
-    const heartbeat = deferred<unknown>();
-    let joins = 0;
-    const { call, request, send, onFailure } = start({
+    const renewal = deferred<Response>();
+    const { call, request, send, heartbeat, onFailure } = start({
       personalOnly: true,
-      control: () => (++joins === 1 ? Promise.resolve(snapshot()) : heartbeat.promise),
+      renew: () => renewal.promise,
     });
-    await flush(30_000);
+    await flush(19_999);
+    expect(heartbeat).not.toHaveBeenCalled();
+    await flush(1);
     expect(request.mock.calls.map(([path, init]) => [path, init?.body])).toEqual([
       [join, JSON.stringify({ source: 'external', appName: session.appName, personalOnly: true })],
-      [join, JSON.stringify({ source: 'external', callId: 'call-1' })],
+    ]);
+    expect(heartbeat.mock.lastCall).toEqual([
+      join,
+      expect.objectContaining({
+        body: '{"source":"external","callId":"call-1"}',
+        redirect: 'error',
+      }),
     ]);
     call.push(stretch(0));
-    heartbeat.resolve(snapshot({ id: 'replacement' }));
+    renewal.resolve(Response.json(snapshot({ id: 'replacement' })));
     await flush(60_000);
     expect(onFailure).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalled();
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(heartbeat).toHaveBeenCalledOnce();
     await expect(call.finish()).resolves.toBeNull();
   });
 
@@ -483,7 +740,7 @@ describe('external call transport', () => {
       await flush(60_000);
       expect(request).toHaveBeenCalledOnce();
       expect(send).not.toHaveBeenCalled();
-      expect(onGap).not.toHaveBeenCalled();
+      expect(onGap).toHaveBeenCalledTimes(end === 'dispose' ? 1 : 0);
       expect(onReady).not.toHaveBeenCalled();
       expect(onFailure).not.toHaveBeenCalled();
     }
@@ -529,37 +786,82 @@ describe('external call transport', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each([403, 404, 503])(
-    'stops on heartbeat refusal %s without retrying or making a new start',
+  it.each([401, 403, 404, 409, 410])(
+    'purges queued audio on authoritative renewal refusal %s',
     async (status) => {
-      const { call, request, send, onFailure, onReady } = start({
-        personalOnly: true,
-        control: (_path, init) => {
-          const body = JSON.parse(String(init?.body)) as { callId?: string };
-          return body.callId === undefined
-            ? Promise.resolve(snapshot())
-            : Promise.reject(
-                status === 503
-                  ? unavailable()
-                  : new MindroomServerError('Call no longer available', status)
-              );
-        },
+      const { call, request, heartbeat, send, onFailure, onGap } = start({
+        renew: async () => Response.json({}, { status }),
       });
-      await flush(90_000);
+      online(false);
       call.push(stretch(0));
+      await flush(75_000);
+      online(true);
+      await flush(90_000);
       await expect(call.finish()).resolves.toBeNull();
-      expect(request.mock.calls.map(([path, init]) => [path, init?.body])).toEqual([
-        [
-          join,
-          JSON.stringify({ source: 'external', appName: session.appName, personalOnly: true }),
-        ],
-        [join, JSON.stringify({ source: 'external', callId: 'call-1' })],
-      ]);
+      expect(request).toHaveBeenCalledOnce();
+      expect(heartbeat).toHaveBeenCalledOnce();
       expect(onFailure).toHaveBeenCalledExactlyOnceWith('callFailed');
-      expect(onReady).toHaveBeenCalledOnce();
+      expect(onGap).toHaveBeenCalledOnce();
       expect(send).not.toHaveBeenCalled();
     }
   );
+
+  it('recovers with capped renewal backoff, honors server floors and does not reopen on a wake alone', async () => {
+    const at: number[] = [];
+    const { call, send, heartbeat, onReady } = start({
+      renew: async () => {
+        at.push(Date.now() - session.startedAtMs);
+        if (at.length === 1)
+          return Response.json(
+            { retry_after_ms: 3000 },
+            { status: 503, headers: { 'Retry-After': '5' } }
+          );
+        if (at.length < 7)
+          throw new MindroomServerError('network', 0, undefined, { outcomeUnknown: true });
+        return Response.json(snapshot());
+      },
+    });
+    await flush(20_001);
+    call.push(stretch(1));
+    online(true);
+    await flush(4998);
+    expect(at).toEqual([20_000]);
+    expect(send).not.toHaveBeenCalled();
+    await flush(1);
+    await flush(4_000 + 8_000 + 15_000 + 30_000 + 30_000 - 1);
+    expect(heartbeat).toHaveBeenCalledTimes(6);
+    expect(send).not.toHaveBeenCalled();
+    await flush(1);
+    expect(at).toEqual([20_000, 25_000, 29_000, 37_000, 52_000, 82_000, 112_000]);
+    expect(ids(send)).toEqual(['self:1']);
+    expect(onReady).toHaveBeenCalledOnce();
+    await expect(call.finish()).resolves.toBe('empty');
+  });
+
+  it('renews again when a 2xx check-in body disconnects, without trusting it to flush audio', async () => {
+    const failedBody = new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.error(new TypeError('Connection closed while reading'));
+        },
+      })
+    );
+    const renew = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(failedBody)
+      .mockResolvedValue(Response.json(snapshot()));
+    const { call, send, onFailure } = start({ renew });
+    await flush(20_001);
+    call.push(stretch(1));
+    await flush(1998);
+    expect(renew).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    await flush(1);
+    expect(renew).toHaveBeenCalledTimes(2);
+    expect(ids(send)).toEqual(['self:1']);
+    expect(onFailure).not.toHaveBeenCalled();
+    await expect(call.finish()).resolves.toBe('empty');
+  });
 
   it('ignores a late admission after teardown and sends no queued controls, uploads or leave', async () => {
     const admission = deferred<unknown>();
@@ -579,7 +881,7 @@ describe('external call transport', () => {
     expect(send).not.toHaveBeenCalled();
     expect(onReady).not.toHaveBeenCalled();
     expect(onFailure).not.toHaveBeenCalled();
-    expect(onGap).not.toHaveBeenCalled();
+    expect(onGap).toHaveBeenCalledOnce();
   });
 
   it('aborts an unsettled leave on teardown', async () => {
@@ -598,128 +900,94 @@ describe('external call transport', () => {
     expect(onFailure).not.toHaveBeenCalled();
   });
 
-  it.each(['capture', 'stop'])(
-    'preserves a slow upload and the next stretch during %s',
+  it('extends the shared stop window after silence without shortening a later attempt on the other lane', async () => {
+    const { call, send, onGap, request, heartbeat } = start({
+      upload: async (_path, init) => {
+        const remote = (init?.body as FormData).get('source') === 'remote';
+        const late = (init?.body as FormData).get('startedAt') === new Date(1001).toISOString();
+        return new Promise<Response>((resolve) =>
+          setTimeout(
+            () => resolve(Response.json({ line: null })),
+            remote ? (late ? 18_000 : 19_000) : 22_000
+          )
+        );
+      },
+    });
+    call.push(stretch(0));
+    call.push(stretch(0, 'remote'));
+    call.push(stretch(1, 'remote'));
+    const finished = call.finish();
+    await flush(30_000);
+    expect(request).toHaveBeenCalledOnce();
+    expect(ids(send)).toEqual(['self:0', 'remote:0', 'remote:1']);
+    expect(send.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+    await flush(7_000);
+    await expect(finished).resolves.toBe('empty');
+    expect(heartbeat).toHaveBeenCalledOnce();
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
+  it.each(['renewed', 'refused', 'hung leave'] as const)(
+    'cuts off idle drain at 30 s and shares a separate leave budget with an active renewal (%s)',
     async (mode) => {
-      // Native AbortSignal timeouts do not advance with the test's fake clock.
-      const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-        const deadline = new AbortController();
-        setTimeout(() => deadline.abort(), ms);
-        return deadline.signal;
-      });
-      try {
-        let first = true;
-        const second = deferred<Response>();
-        const { call, request, send, onGap } = start({
-          upload: (_path, init) => {
-            if (!first) return second.promise;
-            first = false;
-            const success = new Promise<Response>((resolve) => {
-              setTimeout(() => resolve(Response.json({ line: { kind: 'speech' } })), 20_000);
-            });
-            return Promise.race([success, untilAbort(init?.signal)]);
-          },
-        });
-        call.push(stretch(0));
-        call.push(stretch(1));
-        await flush(5_000);
-        const stopped = mode === 'stop' ? call.finish() : undefined;
-        await flush(14_999);
-        expect(ids(send)).toEqual(['self:0']);
-        expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
-        await flush(1);
-        expect(ids(send)).toEqual(['self:0', 'self:1']);
-        expect(request.mock.calls.map(([path]) => path)).toEqual([join]);
-        expect(onGap).not.toHaveBeenCalled();
-        second.resolve(Response.json({ line: null }));
-        await expect(stopped ?? call.finish()).resolves.toMatchObject({ callId: 'call-1' });
-        expect(request.mock.calls.map(([path]) => path)).toEqual([join, `${callPath}/leave`]);
-      } finally {
-        timeout.mockRestore();
-      }
-    }
-  );
-
-  it.each(['renewed', 'refused', 'disposed'] as const)(
-    'cuts off speech at the Stop deadline while a heartbeat is in flight (%s)',
-    async (outcome) => {
+      const renewal = deferred<Response>();
       const leave = `${callPath}/leave`;
-      const { call, request, send, onGap, onFailure } = start({
-        control: (path, init) =>
-          path === join && init?.body === JSON.stringify({ source: 'external', callId: 'call-1' })
-            ? Promise.race([
-                new Promise((resolve, reject) => {
-                  setTimeout(() => {
-                    if (outcome === 'refused') reject(new MindroomServerError('Forbidden', 403));
-                    else resolve(snapshot({ rowEventId: '$renewed' }));
-                  }, 4_000);
-                }),
-                untilAbort(init?.signal),
-              ])
-            : Promise.resolve(snapshot()),
-        upload: (_path, init) =>
-          Promise.race([
-            new Promise<Response>((resolve) => {
-              setTimeout(() => resolve(Response.json({ line: { kind: 'speech' } })), 20_000);
-            }),
-            untilAbort(init?.signal),
-          ]),
-      });
-      call.push(stretch(0));
-      call.push(stretch(1));
-      await flush(3_000);
-      const finished = call.finish();
-      await flush(30_000);
-      expect(ids(send)).toEqual(['self:0', 'self:1']);
-      expect(send.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
-      expect(onGap).toHaveBeenCalledOnce();
-      expect(request.mock.calls.map(([path]) => path)).toEqual([join, join]);
-      expect(request.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
-      if (outcome === 'disposed') call.dispose();
-      await flush(1_000);
-      await expect(finished).resolves.toEqual(
-        outcome === 'renewed' ? { callId: 'call-1', rowEventId: '$renewed' } : null
-      );
-      expect(onFailure).toHaveBeenCalledTimes(outcome === 'refused' ? 1 : 0);
-      await flush(60_000);
-      expect(request.mock.calls.map(([path]) => path)).toEqual(
-        outcome === 'renewed' ? [join, join, leave] : [join, join]
-      );
-    }
-  );
-
-  it.each(['finish', 'dispose'])(
-    'bounds a stalled upload on %s and never restarts it',
-    async (end) => {
-      const { call, request, send, onGap, onFailure } = start({
+      const { call, request, send, heartbeat, onGap, onFailure } = start({
+        renew: () => renewal.promise,
+        control: async (path) =>
+          path === join ? snapshot() : mode === 'hung leave' ? new Promise(() => {}) : {},
         upload: (_path, init) => untilAbort(init?.signal),
       });
       call.push(stretch(0));
       call.push(stretch(1));
-      await flush(5_000);
-      const signal = send.mock.calls[0]?.[1]?.signal;
-      if (end === 'dispose') call.dispose();
       const finished = call.finish();
-      if (end === 'finish') {
-        await flush(29_999);
-        expect(signal?.aborted).toBe(false);
-        expect(request.mock.calls.map(([path]) => path)).toEqual([join, join]);
-        expect(request.mock.calls[1]?.[1]?.body).toBe(
-          JSON.stringify({ source: 'external', callId: 'call-1' })
-        );
+      await flush(29_999);
+      expect(send.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+      await flush(1);
+      expect(send.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+      expect(heartbeat.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+      expect(onGap).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledOnce();
+      await flush(3_000);
+      renewal.resolve(
+        mode === 'refused'
+          ? Response.json({}, { status: 410 })
+          : Response.json(snapshot({ rowEventId: '$renewed' }))
+      );
+      await flush();
+      expect(request.mock.calls.map(([path]) => path)).toEqual(
+        mode === 'refused' ? [join] : [join, leave]
+      );
+      if (mode === 'hung leave') {
+        await flush(11_999);
+        expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
         await flush(1);
+        expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
       }
-      expect(signal?.aborted).toBe(true); // Dispose does not wait on a timer or send leave.
-      expect(onGap).toHaveBeenCalledTimes(end === 'finish' ? 1 : 0);
-      expect(onFailure).not.toHaveBeenCalled();
       await expect(finished).resolves.toEqual(
-        end === 'finish' ? { callId: 'call-1', rowEventId: null } : null
+        mode === 'renewed' ? { callId: 'call-1', rowEventId: '$renewed' } : null
       );
       await flush(60_000);
+      expect(heartbeat).toHaveBeenCalledOnce();
       expect(send).toHaveBeenCalledOnce();
-      expect(request.mock.calls.map(([path]) => path)).toEqual(
-        end === 'finish' ? [join, join, `${callPath}/leave`] : [join]
-      );
+      expect(onFailure).toHaveBeenCalledTimes(mode === 'renewed' ? 0 : 1);
     }
   );
+
+  it('hits the 120 s hard ceiling even with valid progress all the way to the cutoff', async () => {
+    const { call, send, onGap, request } = start({
+      upload: async () =>
+        new Promise((resolve) => setTimeout(() => resolve(Response.json({ line: null })), 23_000)),
+    });
+    for (let id = 0; id < 10; id++) call.push(stretch(id));
+    const finished = call.finish();
+    await flush(119_999);
+    expect(send).toHaveBeenCalledTimes(6);
+    expect(send.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+    expect(request).toHaveBeenCalledOnce();
+    await flush(1);
+    expect(send.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+    await expect(finished).resolves.toMatchObject({ callId: 'call-1' });
+    expect(onGap).toHaveBeenCalledOnce();
+  });
 });
