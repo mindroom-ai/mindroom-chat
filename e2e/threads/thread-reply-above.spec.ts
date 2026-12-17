@@ -2,6 +2,7 @@ import { expect, test, type Page, type Request } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { DISPOSABLE_HOMESERVER as HS, registerDisposableUser } from '../helpers/disposableAccounts';
+import { trackReads } from '../helpers/threadHistory';
 import {
   createDefaultThreadFilterState,
   joinRoom,
@@ -18,7 +19,7 @@ const MID_TURN = 'The staging manifest is attached to the review checklist.';
 const VIEW = 'Scout finished · View';
 const DISMISS = 'Dismiss reply notice';
 
-const setup = async (page: Page) => {
+const setup = async (page: Page, unreadLanding = false) => {
   const reader = await registerDisposableUser(
     `release_${Date.now()}_${test.info().testId.slice(-6)}`,
     'release-example-test-password'
@@ -62,13 +63,15 @@ const setup = async (page: Page) => {
       inThread
     );
   }
-  await send(
+  const read = await send(
     reader.accessToken,
     'The test report and the QA checklist are in the package.',
     inThread
   );
+  if (unreadLanding) await send(agent.accessToken, 'The artifact list is confirmed.', inThread);
   const last = await send(reader.accessToken, MID_TURN, inThread);
-  await postReadReceipt(HS, reader.accessToken, roomId, last, rootId);
+  await postReadReceipt(HS, reader.accessToken, roomId, unreadLanding ? read : last, rootId);
+  const receipts = trackReads(page)(rootId);
   const finish = () =>
     send(agent.accessToken, `* ${FINISHED}`, {
       'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
@@ -101,6 +104,10 @@ const setup = async (page: Page) => {
   const preview = card.locator('[data-compact-card-preview]');
   const midTurn = rows.getByText(MID_TURN, { exact: true });
   await expect(midTurn).toBeInViewport();
+  if (unreadLanding) {
+    await expect(page.getByRole('separator', { name: 'New Messages' })).toBeInViewport();
+    await expect.poll(() => receipts.acknowledged).toContain(last);
+  }
   await expect(reply).toHaveCount(0); // Exercise the measurement of an unmounted row.
   await expect(preview).toHaveText(`Riley: ${MID_TURN}`);
   return {
@@ -136,7 +143,7 @@ test.use({ viewport: { width: 1280, height: 800 } });
 test('finds the finished reply above the latest thread row and updates the card', async ({
   page,
 }) => {
-  const { reply, midTurn, scroll, preview, finish, followUp, rootId } = await setup(page);
+  const { reply, midTurn, scroll, preview, finish, followUp, rootId } = await setup(page, true);
   const active = page.getByRole('button', { name: 'Scout is replying above' });
   const view = page.getByRole('button', { name: VIEW });
   await expect(active).toBeVisible();

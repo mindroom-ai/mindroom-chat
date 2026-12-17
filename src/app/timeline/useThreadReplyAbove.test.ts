@@ -512,6 +512,25 @@ describe('a reply above newer rows', () => {
     }
   );
 
+  it('does not read a long finish until its end comes into view', () => {
+    const viewport = offscreenViewport();
+    document.body.append(viewport.scroller);
+    const reply = stream();
+    edit(reply, '$finish', 120, 'completed');
+    const row = mountRow(viewport, '$reply', 40);
+    row.getBoundingClientRect = () => new DOMRect(0, 40, 200, 800);
+    const { onVisibleFinish, unmount } = renderViewport(viewport, [reply]);
+    try {
+      expect(onVisibleFinish).not.toHaveBeenCalled();
+      row.getBoundingClientRect = () => new DOMRect(0, -540, 200, 800);
+      act(() => viewport.scroller.dispatchEvent(new Event('scroll')));
+      expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
+    } finally {
+      unmount();
+      viewport.scroller.remove();
+    }
+  });
+
   it('reads a visible finish only after its reply belongs to history', () => {
     const reply = stream();
     edit(reply, '$finish', 120, 'completed');

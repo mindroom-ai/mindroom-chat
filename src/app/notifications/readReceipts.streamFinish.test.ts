@@ -139,6 +139,19 @@ describe('markThreadAsRead, streamed replies', () => {
   });
 });
 
+it('keeps the later opening reply when an older finish ties it', () => {
+  const answer = reply('$answer', 2);
+  const tail = reply('$tail', 3);
+  answer.makeReplaced(editIn('$older-finish', 3, '$answer', 'completed'));
+  tail.makeReplaced(editIn('$tail-finish', 3, '$tail', 'completed'));
+  const shown = [answer, tail];
+  const mx = setup(shown);
+  const target = () => threadOpeningReceiptTarget(mx.getRoom() as never, THREAD_ID, shown);
+  expect(target()).toBe(tail.replacingEvent());
+  tail.makeReplaced(undefined);
+  expect(target()).toBe(tail);
+});
+
 it('acknowledges the opening finish on an older reply, not a replacement that arrives during the read', async () => {
   const answer = reply('$answer', 2);
   const tail = reply('$tail', 3);

@@ -139,6 +139,7 @@ type Opening = {
 type Frame = {
   threadCount: number;
   gap: number;
+  firstMounted: boolean;
   firstShown: boolean;
   newestShown: boolean;
   dividerTop: number | null;
@@ -178,6 +179,7 @@ const recordFrames = (key: string) => {
     return {
       threadCount: Number(inner.getAttribute('data-thread-count')),
       gap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+      firstMounted: !!first,
       firstShown: !!first && first.top >= top - 2 && first.top < bottom,
       newestShown: !!newest && newest.bottom <= bottom + 2 && newest.bottom > top,
       dividerTop: divider ? Math.round(divider.top - top) : null,
@@ -304,9 +306,16 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   await page.mouse.wheel(0, 450);
   await expect(box.getByText(firstParagraph)).not.toBeInViewport();
   expect(dispatched).not.toContain(finish);
-  await page.mouse.wheel(0, 10_000);
-  await expect.poll(() => threadHistory.gapBelow(page)).toBeLessThanOrEqual(2);
-  await expect(box.getByText(lastParagraph)).toBeInViewport();
+  await page.getByTestId('thread-column').getByRole('button', { name: 'Thread options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
+  const side = page.getByTestId('second-thread-panel');
+  const sideBox = side.locator('[data-thread-header-scroller]');
+  await expect(sideBox.getByText(lastParagraph)).toBeAttached();
+  await expect(sideBox.getByText(lastParagraph)).not.toBeInViewport();
+  await threadHistory.settlePaint(page);
+  expect(dispatched).not.toContain(finish);
+  await side.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
+  await expect(sideBox.getByText(lastParagraph)).toBeInViewport();
   await expect.poll(() => acknowledged).toContain(finish);
 });
 
@@ -516,6 +525,10 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       await open(tall);
       await expect.poll(() => sidecarRequested).toBe(true);
       await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
+      await expect.poll(async () => (await readFrames(page)).some((frame) => frame.firstMounted)).toBe(true);
+      expect((await readFrames(page)).find((frame) => frame.firstMounted)).toMatchObject({
+        firstShown: true, wholeAnswerLoaded: false, dividerTop: expect.any(Number),
+      });
       await expect.poll(() => receipts(tall.rootId).responses).toEqual([[finishId, 200]]);
     } finally {
       releaseSidecar();
@@ -524,6 +537,10 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
     await expect(page.getByText(lastParagraph, { exact: true })).not.toBeInViewport();
     await expect(page.getByRole('separator', { name: 'New Messages' })).toBeInViewport();
+    const answerFrames = await frames('held-sidecar');
+    expect(answerFrames.find((frame) => frame.wholeAnswerLoaded)).toMatchObject({
+      firstShown: true, newestShown: false, dividerTop: expect.any(Number),
+    });
     expect(receipts(tall.rootId).dispatched).toEqual([finishId]);
   });
   await test.step('a short unread fits with the divider, and a caught-up reload shows Latest', async () => {
