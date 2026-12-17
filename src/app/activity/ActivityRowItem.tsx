@@ -100,11 +100,15 @@ function RowActions({
   const mx = useMatrixClient();
   const [state, setState] = useState<ActionState>({ status: 'idle' });
 
-  const run = (action: () => Promise<void>, doneLabel: string) => (event: MouseEvent) => {
+  const run = (action: () => Promise<void | boolean>, doneLabel: string) => (event: MouseEvent) => {
     event.stopPropagation();
     setState({ status: 'sending' });
     action().then(
-      () => setState({ status: 'done', label: doneLabel }),
+      (sent) =>
+        setState({
+          status: 'done',
+          label: sent === false ? t('mindroomUi.messages.questionCard.answered') : doneLabel,
+        }),
       () => setState({ status: 'error' })
     );
   };

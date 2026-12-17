@@ -10,7 +10,7 @@ import { toggleReaction } from './reactionToggle';
 /**
  * Answers an agent's question with one of its options, by reacting with the option's key as
  * MindRoom asks. A question takes one answer: once anyone gave one, nothing is sent, so a second
- * click never takes it back or adds another.
+ * click never takes it back or adds another. Returns whether an answer reaction was added.
  */
 export const answerQuestion = async (
   mx: MatrixClient,
@@ -18,7 +18,7 @@ export const answerQuestion = async (
   threadId: string | undefined,
   question: InteractiveQuestion & { eventId: string; event?: MatrixEvent },
   key: string
-): Promise<void> => {
+): Promise<boolean> => {
   const { eventId } = question;
   const thread = threadId ? room.getThread?.(threadId) : undefined;
   const bundled = thread?.rootEvent && getBundledThreadPreviews(room, thread.rootEvent).reply;
@@ -31,7 +31,8 @@ export const answerQuestion = async (
     timeline
   );
   const shown = revision?.event && { event: revision.event, edit: revision.shown };
-  if (readRoomQuestionAnswer(room, eventId, question, mx.getUserId() ?? undefined, shown)) return;
+  if (readRoomQuestionAnswer(room, eventId, question, mx.getUserId() ?? undefined, shown))
+    return false;
   // Without an answer the user has no option reaction there to take back: this adds one.
-  await toggleReaction(mx, { room, threadId, targetEventId: question.eventId, key });
+  return (await toggleReaction(mx, { room, threadId, targetEventId: eventId, key })) === 'added';
 };
