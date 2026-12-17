@@ -52,6 +52,7 @@ import {
   requestBottomPin,
   type ScrollToBottomState,
 } from './bottomFollowOwner';
+import { createThreadOpeningVisit } from './threadOpeningVisit';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { createThreadViewportTrace } from './threadViewportTrace';
 import {
@@ -309,11 +310,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       );
       const [, forceRender] = useReducer((v: number) => v + 1, 0);
       const divider = useRef<HTMLDivElement>(null);
+      const [opening] = useViewScopedState(visit, () =>
+        createThreadOpeningVisit(bottomFollow, visit, unread ? 'pending' : 'latest')
+      );
       useLayoutEffect(() => {
-        bottomFollow.commitThreadVisit(visit, unread ? 'pending' : 'latest');
-        if (unread)
-          bottomFollow.resolveThreadOpening(visit, { eventId: '$m-2', incomplete: false });
-      }, [visit]);
+        opening.commit();
+        if (unread) opening.resolve({ eventId: '$m-2', incomplete: false });
+      }, [opening]);
 
       const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
       const itemCount = keys.length + Number(showLoadingSpinner);
@@ -409,6 +412,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         surface: 'thread',
         threadOpening: {
           visit,
+          placement: () => opening.placement(false),
           trace,
           hasRows: keys.length > 0,
           scrollThreadToEnd,
@@ -416,6 +420,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           unread: unread
             ? {
                 divider,
+                measured: opening.measured,
                 // The divider fixture supplies synthetic coordinates to isolate ledger anchoring.
                 revealed: () => false,
                 hasPreview: () => false,

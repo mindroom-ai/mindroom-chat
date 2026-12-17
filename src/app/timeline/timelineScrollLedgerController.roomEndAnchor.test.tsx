@@ -217,13 +217,14 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       const visit = threadVisitAtLatest ? 'latest' : 'target';
       useLayoutEffect(() => {
         if (threadSurface)
-          bottomFollow.commitThreadVisit(visit, threadVisitAtLatest ? 'latest' : 'target');
+          bottomFollow.commitThreadVisit(visit, threadVisitAtLatest);
       }, [visit]);
       useTimelineLiveEnd({
         bottomFollow,
         surface: threadSurface ? 'thread' : 'room',
         threadOpening: threadSurface
           ? {
+              placement: () => 'latest',
               visit,
               hasRows: keys.length > 0,
               scrollThreadToEnd: () =>

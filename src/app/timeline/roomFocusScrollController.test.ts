@@ -68,7 +68,7 @@ function Harness({ onOwner, scrollEl, rows = 0, ...overrides }: HarnessProps) {
   const bottomFollow = overrides.bottomFollow ?? localOwner;
   const visit = '!room:test|$thread';
   useLayoutEffect(() => {
-    bottomFollow.commitThreadVisit(visit, 'latest');
+    bottomFollow.commitThreadVisit(visit, true);
   }, [bottomFollow]);
   onOwner(bottomFollow);
   const readerScrolledRef = useViewScopedFlag(visit);
@@ -105,6 +105,7 @@ function Harness({ onOwner, scrollEl, rows = 0, ...overrides }: HarnessProps) {
     surface: 'thread',
     itemCount: rows,
     threadOpening: {
+      placement: () => 'latest',
       visit,
       hasRows: rows > 0,
       setAtBottom: () => undefined,

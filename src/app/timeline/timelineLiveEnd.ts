@@ -270,10 +270,11 @@ export interface TimelineLiveEndOptions {
     visit: string;
     trace?: ThreadViewportTrace;
     hasRows: boolean;
-    previewRevealed?: () => boolean;
+    placement: () => 'latest' | 'fallback' | 'divider' | undefined;
     unread?: {
       divider: RefObject<HTMLElement | null>;
       revealed: () => boolean;
+      measured: (landed: boolean, atEdge: boolean) => boolean;
       hasPreview: (scroller: HTMLElement) => boolean;
       windowMeasured: (scroller: HTMLElement, divider: HTMLElement) => boolean;
       scrollToOffset: (top: number) => void;
@@ -417,7 +418,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const cur = latestRef.current;
       const opening = cur.threadOpening;
       if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
-      if (opening.previewRevealed?.() && bottomFollow.threadPreviewTail(opening.visit)) return;
+      const destination = opening.placement();
+      if (!destination) return;
       if (isDisclosureRevealActive(element)) {
         opening.trace?.('loss', element);
         bottomFollow.disarm();
@@ -428,8 +430,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         opening.trace?.('blocked', element);
         return;
       }
-      const destination = bottomFollow.threadDestination(opening.visit);
-      if (destination === 'pending') return;
       const prev = openingPositionRef.current;
       const revision = bottomFollow.readRevision();
       const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
@@ -454,15 +454,13 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       if (!placement) return false;
       const cur = latestRef.current;
       const { opening, revision, correction, destination } = placement;
-      if (typeof destination === 'object') {
+      if (destination === 'divider') {
         const { unread } = opening;
         const divider = unread?.divider.current;
         if (!unread || !divider || !element.contains(divider)) return false;
         const top = threadUnreadOpeningTop(element, divider);
         const fits = top >= element.scrollHeight - element.clientHeight - 1;
-        const pendingPreview = bottomFollow.threadPreviewTail(opening.visit);
-        const rechecking = destination.previewWindow !== undefined && !pendingPreview;
-        const revealed = unread.revealed() || rechecking;
+        const revealed = unread.revealed();
         if (!revealed && Math.abs(element.scrollTop - top) > 1) {
           if (fits) opening.scrollThreadToEnd();
           else unread.scrollToOffset(top);
@@ -476,11 +474,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
           return true;
         const preview = fits && landed && unread.hasPreview(element);
         if (landed && (!fits || preview)) unread.anchorMeasurements(divider);
-        if (preview || pendingPreview) return true;
+        if (preview) return true;
         const atEdge = distanceBelowView(element) <= 1;
-        if (landed && (!rechecking || atEdge)) bottomFollow.completeUnreadPlacement(opening.visit);
-        else bottomFollow.disarm();
-        opening.setAtBottom(atEdge);
+        if (unread.measured(landed, atEdge)) opening.setAtBottom(atEdge);
         return true;
       }
       const previousTop = element.scrollTop;
@@ -496,7 +492,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       if (firstPlacement || element.scrollTop !== previousTop) opening.setAtBottom(true);
       return true;
     },
-    [bottomFollow, latestRef, readOpening]
+    [latestRef, readOpening]
   );
 
   const resolveActivePin = useCallback(
@@ -823,7 +819,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
             } else if (
               grew &&
               atLiveEndRef.current &&
-              (!isThread || bottomFollow.mayFollowThreadEdge()) &&
+              bottomFollow.canFollowEdge() &&
               !held &&
               (!isThread || threadWriteSafe(scrollElement))
             ) {
@@ -1104,7 +1100,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       opening?.hasRows &&
       cur.scrollToBottomRef &&
       cur.atLiveEndRef?.current &&
-      !bottomFollow.isOpeningThread(opening.visit, 'latest') &&
+      !bottomFollow.isOpeningThread(opening.visit, true) &&
       bottomFollow.isFollowing(area) &&
       threadWriteSafe(area) &&
       !cur.hasThreadReaderChoice?.()

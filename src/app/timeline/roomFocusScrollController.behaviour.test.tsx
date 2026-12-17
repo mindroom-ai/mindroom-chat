@@ -1056,7 +1056,7 @@ describe('bottom-pin requests', () => {
     });
     area.scrollTo = scrollTo;
     const options = { scrollElement: area, bottomFollow: createBottomFollowOwner() };
-    options.bottomFollow.commitThreadVisit('$thread', 'latest');
+    options.bottomFollow.commitThreadVisit('$thread', true);
     const renderer = render(<OpeningHarness options={options} />);
     return { area, options, renderer, scrollTo };
   };
@@ -1073,6 +1073,7 @@ describe('bottom-pin requests', () => {
       surface: 'thread',
       itemCount: 20,
       threadOpening: {
+        placement: () => 'latest',
         visit: '$thread',
         hasRows: true,
         setAtBottom: () => undefined,

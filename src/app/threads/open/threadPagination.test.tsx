@@ -93,7 +93,7 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
     const visit = JSON.stringify([roomId, threadId, eventId, undefined]);
     useLayoutEffect(() => {
       committedVisit = visit;
-      bottomFollow.commitThreadVisit(visit, eventId ? 'target' : 'latest');
+      bottomFollow.commitThreadVisit(visit, !eventId);
     }, [visit, eventId]);
     useThreadOpenLifecycleController({ route, commands: session.commands, runtime: openRuntime });
     const scrollRef = useRef(scrollRoot);

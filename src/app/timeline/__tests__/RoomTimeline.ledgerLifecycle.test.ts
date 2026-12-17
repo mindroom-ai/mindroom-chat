@@ -381,7 +381,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       matrixClientMock.getSyncState.mockReturnValue('RECONNECTING');
       setThreadEvents(available);
       const reading: ThreadReadingMemory | undefined =
-        arrival === 'offline unread' ? {} : undefined;
+        startsUnread ? {} : undefined;
       const { createNodeMock, renderThread, scrollElement } = makePinHarness(
         RoomTimeline,
         room,
@@ -432,17 +432,15 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         if (startsUnread) {
           expect(viewport().tiles.readUptoAbsoluteIndex).toBe(1);
           const owner = viewport().scroll.bottomFollow;
-          const reach = vi.spyOn(owner, 'reachThreadEdge');
+
           await act(async () => {
             scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: 3400 }));
             scrollElement.scrollTop = 3400;
             scrollElement.dispatch(new Event('scroll'));
             await flushAsyncWork();
           });
-          expect(reach).toHaveReturnedWith(true);
-          const visit = reach.mock.calls[0]![0];
-          expect(owner.threadReadProtection(visit)).toBe('pending-at-edge');
-          expect(owner.isOpeningThread(visit)).toBe(false);
+          reading?.capture?.();
+          expect(reading?.place?.readProtection).toBe('pending-at-edge');
           expect(viewport().atBottom).toBe(false);
           scrollToEnd.mockClear();
           await act(async () => {
@@ -455,10 +453,11 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
             renderer!.update(renderThread(threadId));
             await flushAsyncWork(15);
           });
-          expect(owner.threadReadProtection(visit)).toBe(
+          reading?.capture?.();
+          expect(reading?.place?.readProtection).toBe(
             arrival === 'changed unread' ? 'unreached' : 'end'
           );
-          expect(owner.isOpeningThread(visit)).toBe(false);
+          expect(owner.isFollowing(scrollElement)).toBe(arrival === 'offline unread');
           expect(scrollToEnd).not.toHaveBeenCalled();
           expect(scrollElement.scrollTop).toBe(3400);
           return;

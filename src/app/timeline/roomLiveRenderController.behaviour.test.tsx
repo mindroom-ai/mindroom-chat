@@ -22,6 +22,7 @@ import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { MINDROOM_THREAD_LINK, linkRecordContent } from '../matrix/protocol/threadLinks';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { createBottomFollowOwner, type BottomFollowOwner } from './bottomFollowOwner';
+import { createThreadOpeningVisit } from './threadOpeningVisit';
 
 vi.mock('../notifications/readReceipts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../notifications/readReceipts')>()),
@@ -672,7 +673,7 @@ describe('useRoomLiveRenderController, room view', () => {
 describe('useRoomLiveRenderController, thread open', () => {
   it('paints live arrivals at the edge without following until the row layer closes', () => {
     const owner = createBottomFollowOwner();
-    owner.commitThreadVisit(THREAD_ID, 'latest');
+    owner.commitThreadVisit(THREAD_ID, true);
     const release = owner.beginRowInteraction(THREAD_ID);
     const view = renderController({ bottomFollow: owner, threadId: THREAD_ID });
     view.arriveOn(threadReply('$while-menu-open'), 'thread');
@@ -848,16 +849,17 @@ describe('useRoomLiveRenderController, thread open', () => {
 
   it('pins a pending reply without reading the fallback or losing its warning on failure', () => {
     const owner = createBottomFollowOwner();
-    owner.commitThreadVisit(THREAD_ID, 'pending');
-    owner.resolveThreadOpening(THREAD_ID, 'gap');
+    const opening = createThreadOpeningVisit(owner, THREAD_ID, 'pending');
+    opening.commit();
+    opening.resolve('gap');
     const view = renderController({ bottomFollow: owner, threadId: THREAD_ID, fromBottom: 10 });
     const reply = pending(threadReply('~txn-reply'));
     view.echoAdded(reply);
     expect(view.pin()).toEqual({ count: 1, smooth: true });
-    expect(owner.mayFollowThreadEdge()).toBe(false);
+    expect(opening.canRead()).toBe(false);
     reply.setStatus(EventStatus.NOT_SENT);
     view.echoStatusChanged(reply);
-    expect(owner.threadReadProtection(THREAD_ID)).toBe('gap');
+    expect(opening.incomplete()).toBe(true);
   });
 
   it('adds a pending reply before the server confirms it, but not a pending edit', () => {

@@ -136,7 +136,7 @@ function OpenThread({
   const readerScrolledRef = useViewScopedFlag(visit);
   const [, rerender] = useReducer((value: number) => value + 1, 0);
   useLayoutEffect(() => {
-    bottomFollow.commitThreadVisit(visit, 'latest');
+    bottomFollow.commitThreadVisit(visit, true);
   }, [bottomFollow, visit]);
   const onReaderGesture = useReaderGestureNotification({
     readerScrolledRef,
@@ -160,6 +160,7 @@ function OpenThread({
   useTimelineLiveEnd({
     surface: 'thread',
     threadOpening: {
+      placement: () => 'latest',
       visit,
       hasRows: rows > 0,
       setAtBottom: () => undefined,

@@ -5,6 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
+import { createThreadOpeningVisit } from './threadOpeningVisit';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { LONG_TEXT_PREVIEW_ATTRIBUTE } from '../messages/content/renderableLongText';
@@ -1430,15 +1431,15 @@ describe('thread opening placement', () => {
       const end = kind === 'archive' ? 1200 : 0;
       const sizes = { scrollHeight: end + 600, clientHeight: 600 };
       const bottomFollow = createBottomFollowOwner();
-      bottomFollow.commitThreadVisit(visit, 'pending');
+      const opening = createThreadOpeningVisit(bottomFollow, visit, 'pending');
+      opening.commit();
       const saved = kind.startsWith('saved');
       const choice = {
         eventId: '$unread',
         incomplete: false,
         ...(saved && { previewWindow: '$unread' }),
       };
-      bottomFollow.resolveThreadOpening(
-        visit,
+      opening.resolve(
         choice,
         saved ? new MatrixEvent({ event_id: '$unread', origin_server_ts: 100 }) : undefined
       );
@@ -1480,7 +1481,8 @@ describe('thread opening placement', () => {
           scroller.scrollTop = top;
         },
         anchorMeasurements: vi.fn(),
-        revealed: () => revealed,
+        revealed: () => revealed || opening.rechecking(),
+        measured: opening.measured,
         windowMeasured: (area: HTMLElement, marker: HTMLElement) =>
           hasMeasuredThreadOpeningWindow(area, marker, {
             elementsCache,
@@ -1499,10 +1501,10 @@ describe('thread opening placement', () => {
           bottomFollow,
           surface: 'thread',
           threadOpening: {
+            placement: () => opening.placement(revealed),
             visit,
             hasRows: true,
             unread,
-            previewRevealed: unread.revealed,
             setAtBottom: () => undefined,
             scrollThreadToEnd,
           },
@@ -1514,12 +1516,12 @@ describe('thread opening placement', () => {
         renderer = create(<Harness />);
       });
       expect(scroller.scrollTop).toBe(end);
-      expect(bottomFollow.threadReadProtection(visit)).toBe(initialProtection);
+      expect(opening.protection()).toBe(initialProtection);
       expect(unread.anchorMeasurements).not.toHaveBeenCalled();
 
       mount(rows[0]!);
       act(() => renderer?.update(<Harness />));
-      expect(bottomFollow.threadReadProtection(visit)).toBe(initialProtection);
+      expect(opening.protection()).toBe(initialProtection);
 
       // A slow preview in a short pane can become visible before the body arrives.
       // Settling it takes no scrolling and must not depend on a reader scroll event.
@@ -1534,14 +1536,14 @@ describe('thread opening placement', () => {
       expect(scroller.scrollTop).toBe(revealed ? 0 : end + 80);
       expect(scrollThreadToEnd).toHaveBeenCalledTimes(revealed ? 0 : 1);
       if (saved) {
-        expect(bottomFollow.threadReadProtection(visit)).toBe('pending');
+        expect(opening.protection()).toBe('pending');
         if (kind === 'saved after move') bottomFollow.disarm();
         if (kind === 'saved above edge') sizes.scrollHeight += 500;
-        bottomFollow.resolveThreadOpening(visit, choice);
+        opening.resolve(choice);
         act(() => renderer?.update(<Harness />));
         expect(scrollThreadToEnd).not.toHaveBeenCalled();
       }
-      expect(bottomFollow.threadReadProtection(visit)).toBe(
+      expect(opening.protection()).toBe(
         kind === 'saved after move' || kind === 'saved above edge' ? 'unreached' : 'end'
       );
       act(() => renderer?.unmount());
@@ -1569,7 +1571,7 @@ describe('thread opening placement', () => {
       removeEventListener: () => undefined,
     });
     const bottomFollow = createBottomFollowOwner();
-    bottomFollow.commitThreadVisit('$thread-1', 'latest');
+    bottomFollow.commitThreadVisit('$thread-1', true);
     let correction = 0;
     let listHeightHeld = false;
     let pendingShrink = 0;
@@ -1583,6 +1585,7 @@ describe('thread opening placement', () => {
         bottomFollow,
         itemCount: 10,
         threadOpening: {
+          placement: () => 'latest',
           visit: '$thread-1',
           hasRows: true,
           setAtBottom: () => undefined,
