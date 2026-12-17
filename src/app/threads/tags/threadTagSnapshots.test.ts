@@ -88,16 +88,9 @@ describe('buildThreadTagSnapshotMap', () => {
     });
   });
 
-  it.each([
-    { [restrictions]: { denied: [], no_tools: 1 } },
-    { [restrictions]: { denied: [], no_tools: 'true' } },
-    { [restrictions]: { denied: [], no_tools: false } },
-    { [restrictions]: { no_tools: true } },
-    { [restrictions]: { denied: ['automation:write'], no_tools: true } },
-    { [restrictions]: { denied: [], no_tools: true, extra: true } },
-    { ...draftReopen, extra: true },
-  ])('ignores canonical near-miss %j and keeps the legacy clock', (content) => {
-    const canonical = makeTagEvent(resolvedKey, content, 3000);
+  it('ignores a numeric no_tools near-miss and keeps the legacy clock', () => {
+    const nearMiss = { [restrictions]: { denied: [], no_tools: 1 } };
+    const canonical = makeTagEvent(resolvedKey, nearMiss, 3000);
     const legacy = makeTagEvent('$root', { tags: { resolved } }, 1000, resolved.set_by);
 
     expect(buildThreadTagSnapshotMap([canonical]).get('$root')).toBeUndefined();

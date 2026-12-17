@@ -8,40 +8,70 @@ import {
 import { MINDROOM_THREAD_TAGS_EVENT } from '../event-store/threads/threadTags';
 
 describe('migrate-thread-tags script helpers', () => {
-  it.each([true, 1])(
-    'protects draft-reopen provenance only when no_tools is boolean true (%j)',
-    (noTools) => {
-      const sender = '@alice:example.org';
-      const stateKey = '["$root","resolved"]';
-      const resolved = { set_by: sender, set_at: '2026-04-07T00:00:01.000Z' };
-      const state = (state_key: string, content: unknown) => ({
-        type: MINDROOM_THREAD_TAGS_EVENT,
-        state_key,
-        sender,
-        content,
-      });
-      const collected = collectRoomState(
+  describe('restriction-bearing state', () => {
+    const sender = '@alice:example.org';
+    const stateKey = '["$root","resolved"]';
+    const resolved = { set_by: sender, set_at: '2026-04-07T00:00:01.000Z' };
+    const state = (state_key: string, content: unknown) => ({
+      type: MINDROOM_THREAD_TAGS_EVENT,
+      state_key,
+      sender,
+      content,
+    });
+    const collect = (restrictions: { denied: string[]; no_tools: boolean | number }) =>
+      collectRoomState(
         [
           state('$root', { tags: { resolved } }),
-          state(stateKey, { 'com.mindroom.turn_restrictions': { denied: [], no_tools: noTools } }),
+          state(stateKey, { 'com.mindroom.turn_restrictions': restrictions }),
         ],
         sender
       );
+
+    it('honors a draft-reopen tombstone without overwriting it', () => {
+      const collected = collect({ denied: [], no_tools: true });
       const migration = buildMigrationPlans(collected);
+
+      expect(collected.perTagTombstones.has(stateKey)).toBe(true);
+      expect(collected.perTagProtected.has(stateKey)).toBe(false);
+      expect(collected.merged.get('$root')).toBeUndefined();
+      expect(migration.plans).toEqual([
+        {
+          threadRootId: '$root',
+          writes: [],
+          tombstoneLegacy: true,
+          skipped: [{ tagName: 'resolved', reason: 'canonical tombstone exists' }],
+        },
+      ]);
       expect(changedThreads(collected, migration)).toEqual([]);
-      if (noTools === true) {
-        expect(collected.perTagTombstones.has(stateKey)).toBe(true);
-        expect(collected.merged.get('$root')).toBeUndefined();
-        expect(migration.totalWrites).toBe(0);
-        expect(migration.plans[0]?.skipped).toEqual([
-          { tagName: 'resolved', reason: 'canonical tombstone exists' },
-        ]);
-      } else {
+    });
+
+    it.each([
+      { denied: [], no_tools: 1 },
+      { denied: ['automation:write'], no_tools: true },
+    ])(
+      'keeps the canonical restrictions %j and the surviving legacy resolution',
+      (restrictions) => {
+        const collected = collect(restrictions);
+        const migration = buildMigrationPlans(collected);
+
         expect(collected.perTagTombstones.has(stateKey)).toBe(false);
+        expect(collected.perTagProtected.has(stateKey)).toBe(true);
+        expect(collected.warnings).toEqual([
+          `Preserving restriction-bearing canonical state "${stateKey}" instead of overwriting it.`,
+        ]);
         expect(collected.merged.get('$root')?.tags.resolved).toEqual(resolved);
+        expect(migration.plans).toEqual([
+          {
+            threadRootId: '$root',
+            writes: [],
+            tombstoneLegacy: false,
+            skipped: [{ tagName: 'resolved', reason: 'canonical turn restrictions exist' }],
+          },
+        ]);
+        expect(changedThreads(collected, migration)).toEqual([]);
       }
-    }
-  );
+    );
+  });
 
   it('tombstones malformed legacy state keys even when no valid tags survive parsing', () => {
     const collectedState = collectRoomState(

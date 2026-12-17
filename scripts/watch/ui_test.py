@@ -26,7 +26,7 @@ import urllib.parse
 from collections import defaultdict
 from pathlib import Path
 
-from e2e import BUNDLE, Homeserver
+from e2e import BUNDLE, Homeserver, has_tag_metadata
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "MindRoomWatch"
@@ -375,7 +375,8 @@ class Audit:
         check("done_redirect", any(row["phase"] == "done_retry" and row["status"] == 307 for row in done),
               "expected a same-origin redirect on retry before the authenticated write")
         check("done_persisted", any(row["phase"] == "done_retry" and row["status"] == 200 for row in done)
-              and any(e.get("type") == TAGS and e.get("state_key") == tag(self.fixture.long) and e.get("content")
+              and any(e.get("type") == TAGS and e.get("state_key") == tag(self.fixture.long)
+                      and has_tag_metadata(e.get("content"))
                       for e in self.fixture.state(self.fixture.general)), "expected successful retry and Matrix state")
         check("switch_general_state_read", any(row["phase"] == "switch_general" and row["general_state"] and row["status"] == 200
                                               for row in records), "switching back refreshes General state")

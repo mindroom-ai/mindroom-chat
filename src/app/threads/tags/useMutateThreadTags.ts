@@ -4,11 +4,13 @@ import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import i18n from '../../i18n/i18n';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { getStateEvent } from '../../matrix/room';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
   aggregateThreadTagEvents,
   buildPerTagEventContent,
   buildPerTagStateKey,
+  isDraftReopenTombstone,
   isThreadResolved,
   MINDROOM_THREAD_TAGS_EVENT,
   normalizeTagName,
@@ -95,10 +97,21 @@ export async function writeThreadTag(
   if (present && stateKey === buildPerTagStateKey(validThreadRootId, SNOOZED_TAG) && pinned()) {
     throw new Error('Pinned threads cannot be snoozed.');
   }
+  const normalizedTag = normalizeTagName(tagName);
+  // A redundant removal must not erase backend provenance, but can still cancel a pending add.
+  if (
+    !present &&
+    isDraftReopenTombstone(
+      getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey)?.getContent()
+    ) &&
+    !getEffectiveThreadTags(room, validThreadRootId).tags[normalizedTag]
+  ) {
+    return;
+  }
   const content = present
     ? buildPerTagEventContent(userId, extra.note, extra.data, extra.set_at)
     : undefined;
-  const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
+  const pending: [rootId: string, tag: string] = [validThreadRootId, normalizedTag];
   const receipt = { stateKey };
   setPendingThreadTag(room, ...pending, content ?? null, receipt);
   let response: Awaited<ReturnType<MatrixClient['sendStateEvent']>>;

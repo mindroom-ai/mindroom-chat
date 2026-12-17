@@ -377,19 +377,11 @@ describe('aggregateThreadTagEvents', () => {
       }),
     ];
 
-    expect(aggregateThreadTagEvents(events)).toEqual(
-      new Map([
-        [
-          '$root',
-          {
-            tags: {
-              resolved: { set_by: '@alice:example.com', set_at: '1970-01-01T00:00:01.000Z' },
-              urgent: { set_by: '@alice:example.com', set_at: ISO_2 },
-            },
-          },
-        ],
-      ])
-    );
+    const tags = {
+      resolved: { set_by: '@alice:example.com', set_at: '1970-01-01T00:00:01.000Z' },
+      urgent: { set_by: '@alice:example.com', set_at: ISO_2 },
+    };
+    expect(aggregateThreadTagEvents(events)).toEqual(new Map([['$root', { tags }]]));
   });
 
   it('merges per-tag room state, tombstones, mixed overrides, and ignores malformed input', () => {

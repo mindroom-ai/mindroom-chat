@@ -51,6 +51,12 @@ BUNDLE = "chat.mindroom.app.watchkitapp"
 DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
 
 
+def has_tag_metadata(content: object) -> bool:
+    return isinstance(content, dict) and all(
+        isinstance(value := content.get(key), str) and value.strip() for key in ("set_by", "set_at")
+    )
+
+
 class Homeserver:
     def __init__(self, url: str, user: str, password: str):
         self.url = url.rstrip("/")
@@ -288,7 +294,7 @@ def main() -> int:
         if not resolved:
             return "the watch resolved nothing"
         keys = {e.get("state_key") for e in server.state(args.room) if e.get("type") == "com.mindroom.thread.tags"
-                and e.get("content")}
+                and has_tag_metadata(e.get("content"))}
         return None if json.dumps([resolved[-1], "resolved"], separators=(",", ":")) in keys else "no resolved tag"
 
     scenario("voice", {"MINDROOM_WATCH_E2E_SEND_TONE": "2", "MINDROOM_WATCH_E2E_OPEN": "newest"}, 60, voice)

@@ -271,6 +271,66 @@ describe('useMutateThreadTags', () => {
       return undoThreadResolve(mx, entry);
     };
 
+    const draftReopen = makePerTagEvent('$root', 'resolved', {
+      'com.mindroom.turn_restrictions': { denied: [], no_tools: true },
+    });
+
+    it('prunes Undo on a redundant reopen without rewriting the synced tombstone', async () => {
+      const room = makeRoom([draftReopen]);
+      const store = createStore();
+      store.set(threadResolveUndoStackAtom, [{ roomId: room.roomId, threadRootId: '$root' }]);
+
+      await setThreadResolved(makeClient(room), room, '$root', false, store);
+
+      expect(sendStateEvent).not.toHaveBeenCalled();
+      expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
+    });
+
+    it('restores a snooze on Undo without rewriting the synced tombstone', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(ISO_1));
+      const snooze = { set_by: '@alice:example.org', set_at: ISO_1, data: { until: ISO_2 } };
+      const room = makeRoom([draftReopen]);
+      const store = createStore();
+      store.set(threadResolveUndoStackAtom, [
+        {
+          roomId: room.roomId,
+          threadRootId: '$root',
+          snooze: { metadata: snooze, clearing: Promise.resolve() },
+        },
+      ]);
+
+      await pop(makeClient(room), store);
+
+      expect(sendStateEvent).toHaveBeenCalledExactlyOnceWith(
+        room.roomId,
+        MINDROOM_THREAD_TAGS_EVENT,
+        snooze,
+        '["$root","snoozed"]'
+      );
+      expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
+    });
+
+    it.each(['live', 'pending'])(
+      'still writes an empty removal for a %s resolution',
+      async (source) => {
+        const resolved = { set_by: '@alice:example.org', set_at: ISO_1 };
+        const room = makeRoom([
+          source === 'live' ? makePerTagEvent('$root', 'resolved', resolved) : draftReopen,
+        ]);
+        if (source === 'pending') setPendingThreadTag(room, '$root', 'resolved', resolved);
+
+        await setThreadResolved(makeClient(room), room, '$root', false);
+
+        expect(sendStateEvent).toHaveBeenCalledExactlyOnceWith(
+          room.roomId,
+          MINDROOM_THREAD_TAGS_EVENT,
+          {},
+          '["$root","resolved"]'
+        );
+      }
+    );
+
     it('preserves Undo order on duplicate resolves and removes manual reopens', async () => {
       const first = makeRoom();
       const second = makeRoom([], {}, '!other:example.org');

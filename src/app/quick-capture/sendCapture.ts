@@ -1,11 +1,13 @@
-import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
+import { EventTimeline, type IContent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { createEditor } from 'slate';
 import { composeTextMessage } from '../composer/composeTextMessage';
 import { createParagraphElement, withInlineElements } from '../editor/utils';
 import {
+  aggregateThreadTagEvents,
   buildPerTagEventContent,
   buildPerTagStateKey,
+  isDraftReopenTombstone,
   MINDROOM_THREAD_TAGS_EVENT,
   RESOLVED_TAG,
 } from '../event-store/threads/threadTags';
@@ -227,11 +229,20 @@ export const setCaptureResolved = async (
   resolved: boolean
 ): Promise<void> => {
   try {
+    const stateKey = buildPerTagStateKey(threadId, RESOLVED_TAG);
+    if (!resolved) {
+      const state = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
+      const canonical = state?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT, stateKey);
+      if (isDraftReopenTombstone(canonical?.getContent())) {
+        const events = state?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
+        if (!aggregateThreadTagEvents(events).get(threadId)?.tags[RESOLVED_TAG]) return;
+      }
+    }
     await mx.sendStateEvent(
       room.roomId,
       MINDROOM_THREAD_TAGS_EVENT as never,
       (resolved ? buildPerTagEventContent(mx.getSafeUserId()) : {}) as never,
-      buildPerTagStateKey(threadId, RESOLVED_TAG)
+      stateKey
     );
   } catch (error) {
     throw new CaptureError(isForbidden(error) ? 'forbidden' : 'send-failed', error);

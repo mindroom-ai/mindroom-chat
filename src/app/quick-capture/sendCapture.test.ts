@@ -1,4 +1,11 @@
-import { EventStatus, MatrixError, type IContent } from 'matrix-js-sdk';
+import {
+  EventStatus,
+  MatrixClient,
+  MatrixError,
+  MatrixEvent,
+  Room,
+  type IContent,
+} from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../matrix/matrix', async (importOriginal) => ({
@@ -534,11 +541,29 @@ describe('sendCaptureReply', () => {
 });
 
 describe('setCaptureResolved', () => {
+  const makeRoom = (content?: IContent) => {
+    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: USER_ID });
+    const room = new Room(ROOM_ID, mx, USER_ID, { timelineSupport: true });
+    if (content) {
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          content,
+          event_id: '$resolution',
+          room_id: ROOM_ID,
+          sender: USER_ID,
+          state_key: buildPerTagStateKey('$root', 'resolved'),
+          type: 'com.mindroom.thread.tags',
+        }),
+      ]);
+    }
+    return room;
+  };
+
   it('sets the resolved tag on the thread', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-13T10:00:00.000Z'));
     const mx = client();
-    await setCaptureResolved(mx as never, plainRoom as never, '$root', true);
+    await setCaptureResolved(mx as never, makeRoom(), '$root', true);
 
     expect(mx.sendStateEvent).toHaveBeenCalledWith(
       ROOM_ID,
@@ -550,7 +575,12 @@ describe('setCaptureResolved', () => {
 
   it('clears the resolved tag with empty content under the same key', async () => {
     const mx = client();
-    await setCaptureResolved(mx as never, plainRoom as never, '$root', false);
+    await setCaptureResolved(
+      mx as never,
+      makeRoom(buildPerTagEventContent(USER_ID)),
+      '$root',
+      false
+    );
 
     expect(mx.sendStateEvent).toHaveBeenCalledWith(
       ROOM_ID,
@@ -560,17 +590,26 @@ describe('setCaptureResolved', () => {
     );
   });
 
+  it('does not overwrite a live draft-reopen tombstone', async () => {
+    const mx = client();
+    const reopened = makeRoom({ 'com.mindroom.turn_restrictions': { denied: [], no_tools: true } });
+
+    await setCaptureResolved(mx as never, reopened, '$root', false);
+
+    expect(mx.sendStateEvent).not.toHaveBeenCalled();
+  });
+
   it('fails as forbidden without the permission, and as send-failed otherwise', async () => {
     const mx = client();
     mx.sendStateEvent.mockRejectedValueOnce(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
     await expectCaptureError(
-      setCaptureResolved(mx as never, plainRoom as never, '$root', true),
+      setCaptureResolved(mx as never, makeRoom(), '$root', true),
       'forbidden'
     );
 
     mx.sendStateEvent.mockRejectedValueOnce(new MatrixError({ errcode: 'M_UNKNOWN' }, 500));
     await expectCaptureError(
-      setCaptureResolved(mx as never, plainRoom as never, '$root', false),
+      setCaptureResolved(mx as never, makeRoom(), '$root', false),
       'send-failed'
     );
   });

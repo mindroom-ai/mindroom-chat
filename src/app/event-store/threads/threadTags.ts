@@ -49,11 +49,10 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
   return prototype === Object.prototype || prototype === null;
 };
 
-/** An empty removal, or a backend draft-only reopen that retains only its provenance. */
-export const isThreadTagTombstone = (content: unknown): boolean => {
+/** A backend draft-only reopen that retains only its provenance. */
+export const isDraftReopenTombstone = (content: unknown): boolean => {
   if (!isPlainRecord(content)) return false;
   const keys = Object.keys(content);
-  if (keys.length === 0) return true;
   if (keys.length !== 1 || keys[0] !== 'com.mindroom.turn_restrictions') return false;
 
   const restrictions = content['com.mindroom.turn_restrictions'];
@@ -68,6 +67,10 @@ export const isThreadTagTombstone = (content: unknown): boolean => {
     restrictions.no_tools === true
   );
 };
+
+/** A canonical tag removal, with or without draft-reopen provenance. */
+export const isThreadTagTombstone = (content: unknown): boolean =>
+  (isPlainRecord(content) && Object.keys(content).length === 0) || isDraftReopenTombstone(content);
 
 const normalizeNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
