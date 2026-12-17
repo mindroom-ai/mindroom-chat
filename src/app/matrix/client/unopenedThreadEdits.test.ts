@@ -1,6 +1,8 @@
 import {
   ClientEvent,
   createClient,
+  MatrixEvent,
+  ReceiptType,
   ThreadEvent,
   type IEvent,
   type MatrixClient,
@@ -20,8 +22,11 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadSource } from '../../event-store/threads/threadRevision';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import { getLatestVisibleReply, getThreadReadState } from '../../event-store/threads/roomThreadList';
+import { getRootThreadBundle } from '../../event-store/threads/threadBundledPreviews';
 import { getThreadStreamingReplies } from '../../event-store/threads/useThreadStreamingState';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import { readThreadSignals } from '../../threads/cross-room/threadSignals';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../protocol/toolApproval';
 import { ORIGINAL_SENDER_KEY } from '../protocol/originalSender';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../protocol/secretRequest';
@@ -34,6 +39,7 @@ import { getReleasableEdits } from '../room';
 import {
   getRetainedThreadSummaryReply,
   getThreadSummaryReply,
+  getThreadSummaryReplyThrough,
   keepUnopenedThreadEditsShown,
 } from './unopenedThreadEdits';
 import { defined } from '../../../test/utils/defined';
@@ -130,6 +136,16 @@ const membership = (userId: string): IEvent =>
     origin_server_ts: 0,
     content: { membership: 'join' },
   }) as IEvent;
+
+const quiet = () =>
+  message('$quiet', 200, {
+    msgtype: 'm.notice',
+    body: 'Private draft',
+    'io.mindroom.stream_status': 'streaming',
+    'io.mindroom.quiet_progress': true,
+    'io.mindroom.suppress_push': true,
+    'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+  }, '@mindroom_runner:example.org');
 
 const settle = async () => {
   for (let i = 0; i < 20; i += 1) {
@@ -378,6 +394,97 @@ describe('edits of unopened threads', () => {
     expect(f.thread().replyToEvent?.getId()).toBe('$title-160');
     expect(f.loadedThread()).toBe(false);
     expect(indexForViewer(f)).toMatchObject({ isInvolved: false, isForUser: true });
+  });
+
+  it('keeps the detached public reply through live quiet progress and an encrypted quiet-only refresh', async () => {
+    const f = fixture(() => []);
+    const fetchEvent = vi.spyOn(f.mx, 'fetchRoomEvent');
+    const finding = message('$public', 100, {
+      body: 'Earlier public finding',
+      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+    });
+    const encrypt = (raw: IEvent): IEvent => {
+      const { body: _body, msgtype: _msgtype, ...visible } = raw.content;
+      return { ...raw, type: 'm.room.encrypted', content: { ciphertext: 'opaque', ...visible } };
+    };
+    const decrypt = async (held: MatrixEvent, raw: IEvent) => {
+      await held.attemptDecryption({
+        decryptEvent: () => Promise.resolve({ clearEvent: { type: raw.type, content: raw.content } }),
+      } as never);
+    };
+    const listed = (latest: IEvent) => ({ ...withSummary(latest), sender: otherId });
+    await f.start();
+    await f.deliver([
+      { ...message('$encryption', 1, { algorithm: 'm.megolm.v1.aes-sha2' }), type: 'm.room.encryption', state_key: '' },
+      listed(encrypt(finding)),
+    ]);
+    expect(f.room().hasEncryptionStateEvent()).toBe(true);
+    expect(f.thread().findEventById('$public')).toBeUndefined();
+    await decrypt(defined(f.thread().replyToEvent, 'detached public summary'), finding);
+    const card = () => buildThreadRecord({ room: f.room(), threadRootId: rootId, currentUserId: otherId });
+    const expectPublicCard = () => {
+      expect.soft(card()).toMatchObject({
+        presentation: { latestReplyPreviewText: 'Earlier public finding', peopleIds: [otherId, agentId] },
+        status: { isUnread: true, lastActivityTs: 100 },
+      });
+      expect.soft(getLatestVisibleReply(f.thread())?.getId()).toBe('$public');
+      expect.soft(readThreadSignals(f.room(), rootId, otherId).lastReply?.eventId).toBe('$public');
+    };
+    expectPublicCard();
+
+    const draft = quiet();
+    const wire = encrypt(draft);
+    await f.deliver([wire]);
+    expect(f.thread().replyToEvent?.getId()).toBe('$quiet');
+    expectPublicCard();
+
+    const refreshed = listed(wire);
+    f.room().processListedThreadRoots([new MatrixEvent(refreshed)], true, [refreshed]);
+    await settle();
+    expect(getRootThreadBundle(f.thread().rootEvent)).toMatchObject({ latest_event: { event_id: '$quiet' } });
+    expect(f.thread().replyToEvent?.getClearContent()).toBeFalsy();
+    expectPublicCard();
+    expect.soft(getThreadSummaryReplyThrough(f.thread(), 150)?.getId()).toBe('$public');
+    expect(getThreadSummaryReplyThrough(f.thread(), 99)).toBeUndefined();
+
+    await decrypt(defined(f.thread().replyToEvent, 'quiet summary'), draft);
+    expectPublicCard();
+    const read = (id: string) => f.room().addReceipt(new MatrixEvent({
+      type: 'm.receipt', room_id: roomId,
+      content: { [id]: { [ReceiptType.Read]: { [otherId]: { ts: 1_000, thread_id: rootId } } } },
+    }));
+    read('$public');
+    expect.soft(getThreadReadState(f.thread(), otherId)?.readUpToTs).toBe(100);
+    expect(card().status.isUnread).toBe(false);
+
+    read('$quiet');
+    const fresh = { ...finding, event_id: '$fresh', origin_server_ts: 250, content: { ...finding.content, body: 'New public finding' } };
+    await f.deliver([encrypt(fresh)]);
+    await decrypt(defined(f.thread().replyToEvent, 'fresh public reply'), fresh);
+    expect(card()).toMatchObject({
+      presentation: { latestReplyPreviewText: 'New public finding' },
+      status: { isUnread: true, lastActivityTs: 250 },
+    });
+    expect(getRetainedThreadSummaryReply(f.thread())?.getId()).toBe('$fresh');
+    expect(f.thread().initialEventsFetched).toBe(false);
+    expect(f.loadedThread()).toBe(false);
+    expect(fetchEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not keep a withdrawn summary or use the only remaining quiet notice as public evidence', async () => {
+    const f = fixture(() => []);
+    await f.start();
+    await f.deliver([withSummary(reply())]);
+    expect(getThreadSummaryReply(f.thread())?.getId()).toBe('$reply');
+
+    await f.deliver([quiet()]);
+    // The SDK can prove this redaction from the original root bundle, even after live Q arrived.
+    await f.deliver([redaction('$reply', 230)]);
+    expect(f.room().redactedBundledEdits.has('$reply')).toBe(true);
+    expect.soft(getRetainedThreadSummaryReply(f.thread())).toBeUndefined();
+    expect.soft(getThreadSummaryReply(f.thread())).toBeUndefined();
+    expect(f.card().preview).toBeUndefined();
+    expect(f.loadedThread()).toBe(false);
   });
 
   it('never counts a detached mention, even if a stale bundle outlives its removal', async () => {

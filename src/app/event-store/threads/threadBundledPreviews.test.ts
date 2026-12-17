@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord } from './threadRecord';
+import { getLatestVisibleReply } from './roomThreadList';
 import { matchesThreadPeopleFilter } from './threadPeopleFilter';
 import { resolveThreadPresentationSnapshot } from './threadPresentation';
 import type { ThreadSource } from './threadRevision';
@@ -363,15 +364,18 @@ describe('fresh-device bundled thread presentation', () => {
       const thread = room.getThread(rootId)!;
       expect(thread.replyToEvent?.getId()).toBe('$quiet');
       expect(thread.findEventById('$earlier')).toBeUndefined();
+      const record = () => buildThreadRecord({ room, threadRootId: rootId, currentUserId: userId });
       const card = () =>
         buildCompactThreadCardViewModelFromRecord({
-          record: buildThreadRecord({ room, threadRootId: rootId, currentUserId: userId }),
+          record: record(),
           room,
           mx,
           useAuthentication: false,
         });
       expect(card().previewText).toContain('Public finding');
       expect(card().isUnread).toBe(true);
+      expect.soft(record().status.lastActivityTs).toBe(2000);
+      expect.soft(getLatestVisibleReply(thread)?.getId()).toBe('$earlier');
       room.addReceipt(
         new MatrixEvent({
           type: 'm.receipt',

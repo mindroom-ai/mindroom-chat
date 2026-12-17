@@ -270,6 +270,49 @@ it('looks up only a missing mention edit target and wakes its ignored thread', a
   expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, content({}));
 });
 
+it('keeps Ignore through quiet progress and does not fetch an isolated quiet checkpoint', async () => {
+  const client = login();
+  client.room.currentState.setStateEvents([new MatrixEvent({
+    room_id: roomId, type: 'm.room.member', state_key: userId, sender: userId,
+    content: { membership: 'join', displayname: 'Gardener' },
+  })]);
+  client.receive(content(ignoredGarden));
+  const view = client.open();
+  const flags = {
+    msgtype: 'm.notice',
+    'io.mindroom.stream_status': 'streaming',
+    'io.mindroom.quiet_progress': true,
+    [SUPPRESS_PUSH_KEY]: true,
+  };
+  const agent = '@mindroom_runner:example.org';
+  const targetId = '$draft';
+  const checkpoint = new MatrixEvent({
+    ...reply('$checkpoint', agent).event,
+    content: {
+      ...flags,
+      body: '* Checking with Gardener',
+      'm.new_content': { ...flags, body: 'Checking with Gardener' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: targetId },
+    },
+  });
+  client.emit(ClientEvent.Event, checkpoint);
+  expect.soft(client.fetchRoomEvent).not.toHaveBeenCalled();
+
+  const mention = reply(targetId, agent, { user_ids: [userId] });
+  const draft = new MatrixEvent({ ...mention.event, content: { ...mention.getContent(), ...flags } });
+  client.emit(RoomEvent.Timeline, draft, client.room, false, false);
+  await debounce();
+  expect.soft(view.ignored()).toEqual(entry);
+  expect.soft(client.write).not.toHaveBeenCalled();
+
+  // An ordinary mention still persists the wake, as does an untrusted claim to be quiet.
+  const untrusted = new MatrixEvent({ ...draft.event, event_id: '$public', sender: author });
+  client.emit(RoomEvent.Timeline, untrusted, client.room, false, false);
+  await debounce();
+  expect(view.ignored()).toBeUndefined();
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, content({}));
+});
+
 const gardenRoot = (latest: MatrixEvent) =>
   new MatrixEvent({
     event_id: rootId,
