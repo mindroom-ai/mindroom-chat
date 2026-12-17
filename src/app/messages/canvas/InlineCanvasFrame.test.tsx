@@ -27,7 +27,7 @@ import {
   type CanvasSaved,
 } from './canvasDocument';
 import { CANVAS_RESPONSE_KEY } from './canvasMessages';
-import { CanvasWorkContext, createCanvasWork } from './canvasWork';
+import { UnsavedAnswersContext, createUnsavedAnswers } from '../../navigation/unsavedMessageAnswers';
 import {
   CANVAS_GESTURE_COOLDOWN_MS,
   CANVAS_SEND_ARM_DELAY_MS,
@@ -853,7 +853,7 @@ describe('InlineCanvasFrame as a host', () => {
     onTestFinished(() => {
       vi.unstubAllGlobals();
     });
-    const work = createCanvasWork();
+    const work = createUnsavedAnswers();
     const inlineRequest = event();
     const panelRequest = makeUiEvent({ action: 'show_canvas', canvas }, { event_id: '$panel' });
     const previous = vi.fn(() => true);
@@ -861,7 +861,7 @@ describe('InlineCanvasFrame as a host', () => {
     const draw = (layout: PanelFrame['layout']) =>
       render(inlineRequest, true, false, {
         wrap: (inline) => (
-          <CanvasWorkContext value={work}>
+          <UnsavedAnswersContext value={work}>
             <ThreadBannerStepButtons editingTitle={false} previous={previous} next={next} />
             {inline}
             <PanelFrameProvider value={{ label: 'Canvas', layout, setLayout: vi.fn() }}>
@@ -874,7 +874,7 @@ describe('InlineCanvasFrame as a host', () => {
                 onClose={vi.fn()}
               />
             </PanelFrameProvider>
-          </CanvasWorkContext>
+          </UnsavedAnswersContext>
         ),
       });
     const step = (direction: 'previous' | 'next') =>

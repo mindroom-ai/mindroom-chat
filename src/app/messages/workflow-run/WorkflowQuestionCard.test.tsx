@@ -15,6 +15,8 @@ import {
   WORKFLOW_ANSWER_REJECTED_EVENT_TYPE,
   type WorkflowRunQuestion,
 } from '../../matrix/protocol/workflowRunContent';
+import { UnsavedAnswersContext, createUnsavedAnswers } from '../../navigation/unsavedMessageAnswers';
+import { ThreadBannerStepButtons } from '../../threads/ThreadBannerChrome';
 import frames from '../live/__fixtures__/workflow-frames-v1.json';
 import { OptionFace, OptionSlot } from '../question/QuestionCard.css';
 import { WorkflowQuestionCard } from './WorkflowQuestionCard';
@@ -157,6 +159,42 @@ describe('WorkflowQuestionCard', () => {
       },
       'txn-q-1'
     );
+  });
+
+  it('blocks Full thread stepping until an open answer is cleared or the question closes', () => {
+    const { mx, sendEvent } = makeClient();
+    const work = createUnsavedAnswers();
+    const next = vi.fn(() => true);
+    const card = (status: WorkflowRunQuestion['status']) => (
+      <UnsavedAnswersContext value={work}>
+        <ThreadBannerStepButtons editingTitle={false} next={next} />
+        <MatrixClientProvider value={mx}>
+          <WorkflowQuestionCard
+            question={makeQuestion({ options: [], freeText: true, status })}
+            roomId={ROOM_ID}
+            threadId={THREAD_ID}
+            eventId={CARD_EVENT_ID}
+          />
+        </MatrixClientProvider>
+      </UnsavedAnswersContext>
+    );
+    const { rerender } = render(card('open'));
+    const step = screen.getByRole<HTMLButtonElement>('button', { name: 'Focus the next thread' });
+    const input = screen.getByPlaceholderText('Type your answer');
+    expect(step.disabled).toBe(false);
+    fireEvent.change(input, { target: { value: 'after lunch' } });
+    expect(step.disabled).toBe(true);
+    fireEvent.click(step);
+    expect(next).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '' } });
+    expect(step.disabled).toBe(false);
+    fireEvent.change(input, { target: { value: 'next week' } });
+    expect(step.disabled).toBe(true);
+    rerender(card('cancelled'));
+    expect(step.disabled).toBe(false);
+    fireEvent.click(step);
+    expect(next).toHaveBeenCalledOnce();
+    expect(sendEvent).not.toHaveBeenCalled();
   });
 
   it('shows an answered or cancelled question without controls', () => {

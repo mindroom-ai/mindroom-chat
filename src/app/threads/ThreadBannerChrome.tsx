@@ -5,9 +5,9 @@ import type { TFunction } from 'i18next';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import { useAtomValue, useStore } from 'jotai';
 import { hasOpenOverlay } from '../lib/openOverlay';
-import { useCanvasWork } from '../messages/canvas/canvasWork';
 import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';
 import { useComposerWork } from '../navigation/conversationView';
+import { useUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { fieldStateOf, SHORTCUTS, type ShortcutId } from '../shortcuts/shortcuts';
 import { useShortcut } from '../shortcuts/useShortcut';
@@ -75,12 +75,12 @@ export function ThreadBannerStepButtons({
   const editInProgress = editingTitle || timelineEditInProgress;
   const composerWork = useComposerWork();
   const composerBlocksStep = useAtomValue(composerWork);
-  const canvasWork = useCanvasWork();
-  const canvasBlocksStep = useAtomValue(canvasWork).length > 0;
+  const unsavedAnswers = useUnsavedAnswers();
+  const answersBlockStep = useAtomValue(unsavedAnswers).length > 0;
   const runStep = (run?: () => boolean) =>
     !editInProgress &&
     !store.get(composerWork) &&
-    !store.get(canvasWork).length &&
+    !store.get(unsavedAnswers).length &&
     (run?.() ?? false);
   const step = (event: KeyboardEvent, run?: () => boolean) => {
     const { target } = event;
@@ -110,7 +110,7 @@ export function ThreadBannerStepButtons({
             fill="None"
             aria-label={label}
             {...shortcutAttributes(shortcut)}
-            disabled={composerBlocksStep || canvasBlocksStep || editInProgress || !run}
+            disabled={composerBlocksStep || answersBlockStep || editInProgress || !run}
             onClick={() => runStep(run)}
           >
             <Icon src={icon} size="100" />

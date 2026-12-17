@@ -30,11 +30,11 @@ import {
   type CanvasSubmission,
 } from './canvasMessages';
 import type { CanvasTheme } from './canvasTheme';
-import { useReportCanvasWork } from './canvasWork';
 import { useLocalEchoStatus } from '../useLocalEchoStatus';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isDesktopApp } from '../../lib/nativeShell';
 import { uploadLongTextSidecar } from '../../matrix/send/longTextSidecarUpload';
+import { useReportUnsavedAnswer } from '../../navigation/unsavedMessageAnswers';
 
 /** A new snapshot cannot be sent by a click that was already on its way. */
 export const CANVAS_SEND_ARM_DELAY_MS = 500;
@@ -173,17 +173,17 @@ export function useCanvasHost({
   // The answer being uploaded; Discard clears it, which cancels sending it.
   const uploadingSubmission = useRef<CanvasSubmission>(undefined);
   const stagedNow = useRef<Staged>(undefined);
-  const reportCanvasWork = useReportCanvasWork(stagedNow);
+  const reportUnsavedAnswer = useReportUnsavedAnswer(stagedNow);
   const updateStaged = useCallback(
     (next: Staged | undefined | ((current: Staged | undefined) => Staged | undefined)) => {
       const current = stagedNow.current;
       const resolved = typeof next === 'function' ? next(current) : next;
       if (resolved === current) return;
       stagedNow.current = resolved;
-      if (!!resolved !== !!current) reportCanvasWork(!!resolved);
+      if (!!resolved !== !!current) reportUnsavedAnswer(!!resolved);
       setStaged(resolved);
     },
-    [reportCanvasWork]
+    [reportUnsavedAnswer]
   );
   const pauseCountdown = useCallback(
     (only?: CanvasSubmission, resubmitted?: true) => {
