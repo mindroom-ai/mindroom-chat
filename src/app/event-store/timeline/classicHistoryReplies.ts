@@ -1,11 +1,11 @@
 import {
-  EventType,
-  RelationType,
   THREAD_RELATION_TYPE,
   type EventTimeline,
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
+import { getQuestionAnswerRelations } from '../../matrix/protocol/interactiveQuestion';
+import { getEventReactions } from '../../matrix/room';
 import { getLinkedTimelines } from './linkedTimelines';
 import { isRenderableEvent } from './roomTimelineEvents';
 
@@ -64,14 +64,14 @@ export const keepHistoryReplies = (
 };
 
 /**
- * The thread events (replies, their edits and reactions) of the server pages each timeline took,
+ * The thread events (replies and their relations) of the server pages each timeline took,
  * until the cache saves them: the room's own save takes only what its timelines hold.
  */
 const unsavedByTimeline = new WeakMap<EventTimeline, MatrixEvent[]>();
 
 /**
- * Holds for the cache the thread events of a server page `timeline` took, and the reactions to its
- * new replies `kept` that came with a newer page, before their reply: they are in its thread now.
+ * Holds a server page's thread events for the cache, including reactions and answers to `kept`
+ * replies that arrived on a newer page before their thread was known.
  */
 export const holdPageThreadEvents = (
   room: Room,
@@ -79,23 +79,24 @@ export const holdPageThreadEvents = (
   threadedEvents: MatrixEvent[],
   kept: MatrixEvent[]
 ): void => {
-  const lateReactions = kept.flatMap((reply) => {
+  const timelineSet = room.getUnfilteredTimelineSet();
+  const lateRelations = kept.flatMap((reply) => {
     const replyId = reply.getId();
     const rootId = reply.threadRootId;
     if (!replyId || !rootId) return [];
-    const reactions = room.relations
-      .getChildEventsForEvent(replyId, RelationType.Annotation, EventType.Reaction)
-      ?.getRelations();
-    return (reactions ?? []).filter((reaction) => {
-      if (reaction.threadRootId) return false;
-      reaction.setThreadId(rootId);
+    return [
+      ...(getEventReactions(timelineSet, replyId)?.getRelations() ?? []),
+      ...(getQuestionAnswerRelations(timelineSet, replyId)?.getRelations() ?? []),
+    ].filter((child) => {
+      if (child.threadRootId) return false;
+      child.setThreadId(rootId);
       return true;
     });
   });
   // A thread's root is a room event as well, saved with the room's own.
   const events = [
     ...threadedEvents.filter((event) => event.threadRootId !== event.getId()),
-    ...lateReactions,
+    ...lateRelations,
   ];
   if (events.length === 0) return;
   unsavedByTimeline.set(timeline, [...(unsavedByTimeline.get(timeline) ?? []), ...events]);

@@ -8,12 +8,12 @@ import {
   readRoomQuestionAnswer,
 } from '../../matrix/protocol/interactiveQuestion';
 import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
+import { getEditedEvent } from '../../matrix/room';
 import { createSessionId } from '../../matrix/session/sessions';
 import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
 import { resetCacheStoreForTesting } from '../cache/db';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
 import { createEnginePersistFacade } from '../engine/enginePersistFacade';
-import { getEditedEvent } from '../../matrix/room';
 import {
   getHistoryReplies,
   getShownHistoryReplies,
@@ -237,7 +237,6 @@ describe('takePageThreadEvents', () => {
     expect(takePageThreadEvents(edge)).toEqual([]);
   });
 
-
   it('restores the winning answer when Classic caches a question from an older page', async () => {
     onTestFinished(resetCacheStoreForTesting);
     const agent = '@mindroom_code:example.org';
@@ -291,8 +290,9 @@ describe('takePageThreadEvents', () => {
     await paginateRoomHistory(mx, room, edge, true, 50, true);
 
     const selected = (currentRoom: Room, timeline: typeof edge) => {
-      const [reply] = getHistoryReplies([timeline]);
-      expect(reply?.getId()).toBe('$question');
+      const replies = getShownHistoryReplies(currentRoom, [timeline], FILTERS);
+      expect(replies.map((reply) => reply.getId())).toEqual(['$question']);
+      const [reply] = replies;
       const prompt = readInteractiveQuestion(reply!.getContent());
       expect(prompt).toBeDefined();
       return readRoomQuestionAnswer(currentRoom, '$question', prompt!, viewer, { event: reply! });
@@ -304,14 +304,15 @@ describe('takePageThreadEvents', () => {
       expect(await loadCachedThreadEvent(sessionId, ROOM_ID, '$root', '$reaction')).toBeDefined()
     );
 
-    const restored = setup([]);
+    const { mx: coldMx, room: coldRoom, edge: coldEdge } = setup([]);
     await keepCachedHistoryReplies({
-      ...restored,
-      timeline: restored.edge,
+      mx: coldMx,
+      room: coldRoom,
+      timeline: coldEdge,
       sessionId,
       from: { eventId: '$root', ts: 1 },
     });
-    expect(selected(restored.room, restored.edge)).toEqual(expected);
+    expect(selected(coldRoom, coldEdge)).toEqual(expected);
   });
 });
 
