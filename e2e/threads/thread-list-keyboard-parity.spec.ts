@@ -35,7 +35,7 @@ test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 async function openThreadList(
   page: Page,
   scope: (typeof SCOPES)[number],
-  scenario: 'keyboard' | 'geometry' | 'entry'
+  scenario: 'keyboard' | 'geometry' | 'entry' | 'clipped-entry'
 ) {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
   const { accessToken, userId, username, password } = await registerDisposableUser(
@@ -195,6 +195,44 @@ for (const scope of ['all', 'space'] as const) {
     await expect(cards.first(), 'the overview can still enter with recovery present').toBeFocused();
   });
 }
+
+test('space: entering a partly scrolled column reveals the card title', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 540 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const { list } = await openThreadList(page, 'space', 'clipped-entry');
+  await selectThreadLayout(threadOverview(page), 'columns');
+  const first = list.locator('[data-compact-column-body] [data-thread-root-id]').first();
+  const title = first.locator('[title^="Review item "]');
+  await expect(title).toBeInViewport({ ratio: 0.98 });
+  await title.evaluate((element) => {
+    const column = element.closest<HTMLElement>('[data-compact-column-body]')!;
+    column.scrollTop +=
+      element.getBoundingClientRect().bottom - column.getBoundingClientRect().top + 2;
+  });
+  await expect(first).toBeInViewport();
+  await expect(title, 'the column clips the title but not the whole card').not.toBeInViewport();
+
+  const start = page.getByRole('link', { name: 'All threads in Thread parity space' });
+  await start.focus();
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect(first).toBeFocused();
+  await expect(title, 'keyboard entry makes the focused title readable').toBeInViewport({
+    ratio: 0.98,
+    timeout: 3_000,
+  });
+
+  const scrollPosition = () =>
+    first.evaluate((card) => ({
+      top: card.closest('[data-compact-column-body]')!.scrollTop,
+      left: card.closest('[data-compact-columns-board]')!.scrollLeft,
+      outerTop: card.closest('[data-space-threads-list]')!.scrollTop,
+    }));
+  const before = await scrollPosition();
+  await start.focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect(first).toBeFocused();
+  expect(await scrollPosition(), 're-entering a visible card does not scroll').toEqual(before);
+});
 
 for (const scope of SCOPES) {
   test(`${scope}: keyboard return, step, resolve and reopen a focused thread card`, async ({

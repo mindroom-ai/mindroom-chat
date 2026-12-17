@@ -184,11 +184,12 @@ const firstCardInView = (cards: readonly HTMLElement[]): HTMLElement | undefined
   return cards.find((card) => card.getBoundingClientRect().top >= top - 1) ?? cards[0];
 };
 
-/** Enters the visible list without scrolling cards out from behind its chrome. */
+/** Enters the visible list, revealing the focused card if it is clipped. */
 export const focusFirstVisibleCompactCard = (view: HTMLElement): boolean =>
-  focusCompactCard(
+  focusCompactCardAt(
     firstCardInView(compactCardsIn(view).filter((card) => isVisibleCompactCard(card, view))),
-    { preventScroll: true }
+    undefined,
+    true
   );
 
 /** Focuses a logical neighbour, including one outside the mounted window. */
