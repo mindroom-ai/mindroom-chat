@@ -3,7 +3,8 @@ import { MatrixEvent } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as deepTrace from '../diagnostics/deepTrace';
-import type { ThreadViewportTrace } from './threadViewportTrace';
+import * as timelineDebug from '../diagnostics/timelineDebug';
+import { createThreadViewportTrace, type ThreadViewportTrace } from './threadViewportTrace';
 import { THREAD_REVEAL_AFTER_MS, useThreadOpeningReveal } from './useThreadOpeningReveal';
 
 type Geometry = {
@@ -156,15 +157,18 @@ describe('useThreadOpeningReveal', () => {
     expect(shown.hidden).toBe(false);
   });
 
-  it('shows the rows when the reader takes over, or after a while', () => {
-    const trace = vi.fn<ThreadViewportTrace>();
-    const recording = vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(false);
+  it('reveals without logging when deep trace recording is disabled', () => {
+    vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(false);
+    const log = vi.spyOn(timelineDebug, 'logTimelineDebug');
+    const trace = createThreadViewportTrace('thread-open#1#synthetic');
     render({ geometry: AT_TOP, trace });
     render({ geometry: AT_TOP, tookOver: true, trace });
     expect(shown.hidden).toBe(false);
-    expect(trace).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
 
-    recording.mockReturnValue(true);
+  it('shows the rows when the reader takes over, or after a while', () => {
+    const trace = vi.fn<ThreadViewportTrace>();
     const nextView = { viewKey: '!room|$other', trace };
     render({ ...nextView, geometry: AT_TOP });
     expect(shown.hidden).toBe(true);

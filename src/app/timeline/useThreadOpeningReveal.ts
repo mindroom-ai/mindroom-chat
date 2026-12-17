@@ -1,6 +1,5 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { isDeepTraceRecording } from '../diagnostics/deepTrace';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadViewportTrace } from './threadViewportTrace';
 import { reactionOrEditEvent } from '../matrix/room';
@@ -57,7 +56,7 @@ export const useThreadOpeningReveal = ({
   // The existing deadline samples the rows and DOM that are present when it fires.
   const reportReveal = useLatestRef(
     (expectedView: string, timedOut: boolean, readyAtEnd?: boolean) => {
-      if (!trace || expectedView !== viewKey || !isDeepTraceRecording()) return;
+      if (!trace || expectedView !== viewKey) return;
       trace('reveal', scrollRef.current, {
         rowCount: rows.length,
         openingActive: !readerTookOver(),
