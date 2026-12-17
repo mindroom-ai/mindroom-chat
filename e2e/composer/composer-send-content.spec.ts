@@ -1,10 +1,9 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import {
   expect,
   test,
   type Browser,
   type BrowserContextOptions,
-  type FileChooser,
   type Locator,
   type Page,
 } from '@playwright/test';
@@ -150,13 +149,6 @@ type Form = 'desktop' | 'phone';
 const sendComposer = async (page: Page, form: Form) => {
   if (form === 'phone') await page.getByRole('button', { name: 'Send message' }).click();
   else await page.keyboard.press('Enter');
-};
-
-/** Attaches `files` through the composer's action menu. */
-const attachFiles = async (page: Page, files: Parameters<FileChooser['setFiles']>[0]) => {
-  const chooser = page.waitForEvent('filechooser');
-  await openAttachFiles(page);
-  await (await chooser).setFiles(files);
 };
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -367,7 +359,7 @@ const draftAfterReload: Check = async (page, world, { form, tag, where }) => {
   const cancelReply = page.getByRole('button', { name: 'Cancel reply' });
   await expect(cancelReply).toBeVisible();
 
-  await attachFiles(page, [
+  await setComposerFiles(page, [
     {
       name: 'notes01.txt',
       mimeType: 'text/plain',
@@ -411,7 +403,7 @@ const draftAfterReload: Check = async (page, world, { form, tag, where }) => {
 const attachmentSubmission: Check = async (page, world, { form, tag, where }) => {
   const marker = `S${tag}`;
   const files = [`${marker}-notes.txt`, `${marker}-sample.png`];
-  await attachFiles(page, [
+  await setComposerFiles(page, [
     { name: files[0]!, mimeType: 'text/plain', buffer: Buffer.from('Release notes.') },
     { name: files[1]!, mimeType: 'image/png', buffer: PNG },
   ]);

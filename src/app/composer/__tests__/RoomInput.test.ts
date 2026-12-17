@@ -500,17 +500,14 @@ vi.mock('../useTypingStatusUpdater', () => ({
 
 vi.mock('../ComposerActionsMenu', () => ({
   ComposerActionsMenu: ({
-    onAttach,
     voiceAction,
   }: {
-    onAttach: () => void;
     voiceAction?: import('../ComposerActionsMenu').ComposerExtraVoiceAction;
   }) =>
     React.createElement(
       React.Fragment,
       null,
       React.createElement('button', { 'aria-label': 'More actions' }),
-      React.createElement('button', { 'aria-label': 'Attach files', onClick: onAttach }),
       voiceAction &&
         React.createElement('button', {
           'aria-label': voiceAction.label,
@@ -1431,7 +1428,7 @@ describe('RoomInput', () => {
       .findAll((node) => node.type === 'button')
       .map((button) => button.props['aria-label']);
 
-    expect(labels).toEqual(expect.arrayContaining(['Attach files', 'Emoji', 'Send message']));
+    expect(labels).toEqual(expect.arrayContaining(['More actions', 'Emoji', 'Send message']));
     expect(labels.some((label) => String(label).startsWith('Record voice message'))).toBe(true);
 
     renderer.unmount();

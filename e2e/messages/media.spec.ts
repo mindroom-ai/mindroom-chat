@@ -1,4 +1,4 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { buildLoginPath } from '../env';
@@ -120,9 +120,7 @@ const drawPicture = async (page: Page, width: number, height: number): Promise<B
 type StagedFile = { name: string; mimeType: string; buffer: Buffer };
 
 const stageFiles = async (page: Page, files: StagedFile[]) => {
-  const chooser = page.waitForEvent('filechooser');
-  await openAttachFiles(page);
-  await (await chooser).setFiles(files);
+  await setComposerFiles(page, files);
   for (const file of files) {
     await expect(page.getByText(file.name, { exact: true }).first()).toBeVisible();
   }

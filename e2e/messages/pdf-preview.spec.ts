@@ -1,4 +1,4 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Browser, type Frame, type Locator, type Page } from '@playwright/test';
 import playwrightConfig from '../../playwright.config';
 import { loginWithPassword } from '../helpers/auth';
@@ -80,11 +80,9 @@ const sendPdf = async (
   await expect(viewSwitch).toBeVisible({ timeout: 30_000 });
   if ((await viewSwitch.getAttribute('aria-pressed')) === 'true') await viewSwitch.click();
 
-  const chooser = page.waitForEvent('filechooser');
-  await openAttachFiles(page);
-  await (
-    await chooser
-  ).setFiles([{ name: FILE_NAME, mimeType: 'application/pdf', buffer: fieldNotes() }]);
+  await setComposerFiles(page, [
+    { name: FILE_NAME, mimeType: 'application/pdf', buffer: fieldNotes() },
+  ]);
   await expect(page.getByText(FILE_NAME, { exact: true }).first()).toBeVisible();
   await page.locator('[data-editable-name="RoomInput"]').click();
   await page.keyboard.press('Enter');

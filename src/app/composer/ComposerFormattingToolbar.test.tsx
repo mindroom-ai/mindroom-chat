@@ -48,7 +48,14 @@ describe('computeVisibleFormattingCount', () => {
 const button = (name: string) => screen.getByRole('button', { name });
 const toolbar = () => screen.getByRole('toolbar', { name: 'Formatting' });
 const menu = () => screen.getByRole('menu', { name: 'More formatting' });
-const names = (entries: HTMLElement[]) => entries.map((entry) => entry.getAttribute('aria-label'));
+const visibleFormatNames = () =>
+  within(toolbar())
+    .getAllByRole('button', { pressed: false })
+    .map((entry) => entry.getAttribute('aria-label'));
+const overflowFormatNames = () =>
+  within(menu())
+    .getAllByRole('menuitemcheckbox')
+    .map((entry) => entry.textContent);
 
 function FormattingHarness() {
   const [expanded, setExpanded] = useState(false);
@@ -74,8 +81,9 @@ function renderFormatting(initialWidth = 500) {
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
     const style = document.createElement('div').style;
     if (element.hasAttribute('data-inline-formatting')) style.width = `${width}px`;
-    else if (element.getAttribute('aria-label') === 'Hide formatting') style.width = '32px';
-    else if (element.getAttribute('role') === 'toolbar') style.columnGap = '4px';
+    else if (element.getAttribute('aria-label') === 'Hide formatting')
+      style.width = `${metrics.button}px`;
+    else if (element.getAttribute('role') === 'toolbar') style.columnGap = `${metrics.gap}px`;
     else return computed(element, pseudo);
     return style;
   });
@@ -100,33 +108,21 @@ function renderFormatting(initialWidth = 500) {
 it('moves formats into and out of an open overflow menu with no duplicates', () => {
   const { resize } = renderFormatting();
   fireEvent.click(button('Formatting'));
-  const all = names(within(toolbar()).getAllByRole('button', { pressed: false }));
+  const all = visibleFormatNames();
   expect(all).toHaveLength(11);
 
   resize(284);
-  expect(names(within(toolbar()).getAllByRole('button', { pressed: false }))).toEqual(
-    all.slice(0, 6)
-  );
+  expect(visibleFormatNames()).toEqual(all.slice(0, 6));
   fireEvent.click(button('More formatting'));
-  expect(
-    within(menu())
-      .getAllByRole('menuitemcheckbox')
-      .map((entry) => entry.textContent)
-  ).toEqual(all.slice(6));
+  expect(overflowFormatNames()).toEqual(all.slice(6));
   resize(104);
-  expect(names(within(toolbar()).getAllByRole('button', { pressed: false }))).toEqual(
-    all.slice(0, 1)
-  );
-  expect(
-    within(menu())
-      .getAllByRole('menuitemcheckbox')
-      .map((entry) => entry.textContent)
-  ).toEqual(all.slice(1));
+  expect(visibleFormatNames()).toEqual(all.slice(0, 1));
+  expect(overflowFormatNames()).toEqual(all.slice(1));
   expect(within(menu()).getByRole('separator')).toBeTruthy();
 
   resize(500);
   expect(screen.queryByRole('menu')).toBeNull();
-  expect(names(within(toolbar()).getAllByRole('button', { pressed: false }))).toEqual(all);
+  expect(visibleFormatNames()).toEqual(all);
 });
 
 it.each([false, true])(

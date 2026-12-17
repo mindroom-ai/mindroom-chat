@@ -1,4 +1,4 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -168,15 +168,15 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   expect(clicked['io.mindroom.mid_turn']).toBe('auto');
 
   // A staged file alone also opens the Send menu while an agent replies and carries the picked mode.
-  const chooser = page.waitForEvent('filechooser');
-  await openAttachFiles(page, page.locator('[data-room-footer]').last());
-  await (
-    await chooser
-  ).setFiles({
-    name: 'harbour-checklist.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Check north pier lantern\n'),
-  });
+  await setComposerFiles(
+    page,
+    {
+      name: 'harbour-checklist.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Check north pier lantern\n'),
+    },
+    page.locator('[data-room-footer]').last()
+  );
   await expect(page.getByText('harbour-checklist.txt').last()).toBeVisible({ timeout: 20_000 });
   await holdSend(page);
   await expect(menu).toBeVisible();

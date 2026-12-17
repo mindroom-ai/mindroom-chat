@@ -1,4 +1,4 @@
-import { openAttachFiles, openComposerMenu } from '../helpers/attachFiles';
+import { openComposerMenu, setComposerFiles } from '../helpers/attachFiles';
 import type { Locator, Page } from '@playwright/test';
 import {
   bodyOf,
@@ -162,11 +162,11 @@ test("a plugin's panel shows a thread with its approvals and composer, as the ro
 
   // A file staged in the panel stays out of the page's send, and goes with the panel's.
   const fileName = `${word}-panel.txt`;
-  const chooser = page.waitForEvent('filechooser');
-  await openAttachFiles(page, panel);
-  await (
-    await chooser
-  ).setFiles([{ name: fileName, mimeType: 'text/plain', buffer: Buffer.from('From the panel.') }]);
+  await setComposerFiles(
+    page,
+    [{ name: fileName, mimeType: 'text/plain', buffer: Buffer.from('From the panel.') }],
+    panel
+  );
   await expect(panel.getByText(fileName, { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(fileName, { exact: true })).toHaveCount(1);
   const pageText = `${word} on the page`;

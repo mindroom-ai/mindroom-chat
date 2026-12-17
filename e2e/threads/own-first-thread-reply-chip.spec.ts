@@ -1,4 +1,4 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
@@ -140,10 +140,7 @@ for (const encrypted of [false, true]) {
       }
     );
 
-    const chooser = page.waitForEvent('filechooser');
-    await openAttachFiles(page);
-    const fileChooser = await chooser;
-    await fileChooser.setFiles({
+    await setComposerFiles(page, {
       name: IMAGE,
       mimeType: 'image/png',
       buffer: png(320, 160, 105),

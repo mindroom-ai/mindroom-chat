@@ -1,6 +1,6 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createThreadFixture, joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import {
@@ -166,22 +166,21 @@ test('a canvas while canvases are off asks for a text version in its thread, nev
   await page.emulateMedia({ colorScheme: 'light' });
 
   // A file staged in the room's composer is the room's work, not the thread's.
-  const attach = async () => {
-    const chooser = page.waitForEvent('filechooser');
-    await openAttachFiles(page, page.locator('[data-room-footer][data-footer-of="room"]'));
-    await (
-      await chooser
-    ).setFiles({
-      name: 'notes.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Placeholder notes'),
-    });
-  };
+  const attach = (scope: Locator) =>
+    setComposerFiles(
+      page,
+      {
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Placeholder notes'),
+      },
+      scope
+    );
   await roomComposer.click();
   await page.keyboard.press('End');
   for (const _ of 'Room note') await page.keyboard.press('Backspace');
   await expect(roomComposer).not.toContainText('Room');
-  await attach();
+  await attach(page.locator('[data-room-footer][data-footer-of="room"]'));
   await expect(page.getByText('notes.txt')).toBeVisible();
   await expect(button(roomCanvasId, 'Copy request')).toBeVisible();
   await expect(ask).toBeVisible();
@@ -228,15 +227,7 @@ test('a canvas while canvases are off asks for a text version in its thread, nev
 
   // A file staged in the thread's composer is the thread's work: it stays, and the request is
   // offered to copy.
-  const chooser = page.waitForEvent('filechooser');
-  await openAttachFiles(page, page.getByTestId('thread-column'));
-  await (
-    await chooser
-  ).setFiles({
-    name: 'notes.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Placeholder notes'),
-  });
+  await attach(page.getByTestId('thread-column'));
   await expect(copy).toBeVisible();
   await expect(status('Your draft was kept')).toBeVisible();
   await copy.click();

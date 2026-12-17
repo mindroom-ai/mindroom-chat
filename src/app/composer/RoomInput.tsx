@@ -1458,7 +1458,7 @@ export function RoomInput({
     !hasVoice &&
     !dictationCanSend;
   const showPhoneEmptyVoice =
-    phone && !ask && dictation.available && !forkFrom && !dictation.active && composerEmpty;
+    phone && voiceActive && dictation.available && !dictation.active && composerEmpty;
 
   const autocomplete =
     autocompleteQuery &&
@@ -1686,58 +1686,43 @@ export function RoomInput({
         before={
           ask ? (
             ask.pickers
-          ) : phone ? (
-            // Attach, Formatting and Emoji share a menu to leave room for text, voice and Send.
-            <>
-              {modelPicker}
-              <ComposerActionsMenu
-                formattingOpen={formattingOpen}
-                onAttach={attachments.pickFiles}
-                onAttachAppLogs={attachments.attachAppLogs}
-                onToggleFormatting={toggleFormatting}
-                onEmoji={(anchor) => openBoard('Emoji', anchor)}
-                onCreatePoll={pollAllowed ? () => openPollEditor() : undefined}
-                voiceAction={
-                  dictation.available && !forkFrom && !showPhoneEmptyVoice
-                    ? {
-                        label: voice.microphoneLabel,
-                        icon: VoiceMessageIcon,
-                        disabled: voice.microphoneDisabled,
-                        onSelect: () => {
-                          voice.startRecording();
-                        },
-                      }
-                    : undefined
-                }
-              />
-              {!dictation.available && !forkFrom && voice.microphone}
-            </>
           ) : (
             <>
               {modelPicker}
               <ComposerActionsMenu
+                formattingOpen={phone ? formattingOpen : undefined}
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}
+                onToggleFormatting={phone ? toggleFormatting : undefined}
+                onEmoji={phone ? (anchor) => openBoard('Emoji', anchor) : undefined}
                 onCreatePoll={pollAllowed ? () => openPollEditor() : undefined}
                 voiceAction={
-                  voiceActive
+                  voiceActive && (!phone || (dictation.available && !showPhoneEmptyVoice))
                     ? {
                         label: voice.microphoneLabel,
                         icon: VoiceMessageIcon,
                         disabled: voice.microphoneDisabled,
-                        shortcut: voice.voiceShortcut,
+                        shortcut: phone ? undefined : voice.voiceShortcut,
                         onSelect: voice.startRecording,
                       }
                     : undefined
                 }
               />
-              <ComposerIconButton
-                label={emojiLabel}
-                icon={Icons.Smile}
-                pressed={boardOpen && boardTab === 'Emoji'}
-                onPress={(event) => openBoard('Emoji', event.currentTarget.getBoundingClientRect())}
-              />
-              <AiEditSparkle ai={aiEdit} />
+              {phone ? (
+                !dictation.available && voiceActive && voice.microphone
+              ) : (
+                <>
+                  <ComposerIconButton
+                    label={emojiLabel}
+                    icon={Icons.Smile}
+                    pressed={boardOpen && boardTab === 'Emoji'}
+                    onPress={(event) =>
+                      openBoard('Emoji', event.currentTarget.getBoundingClientRect())
+                    }
+                  />
+                  <AiEditSparkle ai={aiEdit} />
+                </>
+              )}
             </>
           )
         }
@@ -1753,7 +1738,7 @@ export function RoomInput({
             <PopOut
               anchor={emojiAnchor}
               position="Top"
-              align={phone ? 'Start' : 'End'}
+              align="Start"
               offset={16}
               content={
                 <EmojiBoard

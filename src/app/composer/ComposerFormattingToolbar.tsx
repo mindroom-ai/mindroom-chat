@@ -99,15 +99,31 @@ function FormatButton({
   );
 }
 
-const formatDivider = (inline: boolean) => (
-  <Line
-    direction="Vertical"
-    size="300"
-    variant="SurfaceVariant"
-    style={inline ? undefined : { height: '1.25rem' }}
-    className={inline ? css.Divider : undefined}
-  />
-);
+const renderFormatButtons = (
+  actions: ReturnType<typeof formatActions>,
+  t: ReturnType<typeof useTranslation>['t'],
+  inline: boolean
+) =>
+  actions.map(({ format, icon, labelKey, pressed, onPress }, index) => (
+    <Fragment key={format}>
+      {index === markCount && (
+        <Line
+          direction="Vertical"
+          size="300"
+          variant="SurfaceVariant"
+          style={inline ? undefined : { height: '1.25rem' }}
+          className={inline ? css.Divider : undefined}
+        />
+      )}
+      <FormatButton
+        label={t(labelKey)}
+        icon={icon}
+        pressed={pressed}
+        onPress={onPress}
+        inline={inline}
+      />
+    </Fragment>
+  ));
 
 /** The phone composer's formatting row: text marks, then line formats. */
 export function ComposerFormattingToolbar() {
@@ -121,12 +137,7 @@ export function ComposerFormattingToolbar() {
       alignItems="Center"
       style={{ flexWrap: 'inherit' }}
     >
-      {actions.map(({ format, icon, labelKey, pressed, onPress }, index) => (
-        <Fragment key={format}>
-          {index === markCount && formatDivider(false)}
-          <FormatButton label={t(labelKey)} icon={icon} pressed={pressed} onPress={onPress} />
-        </Fragment>
-      ))}
+      {renderFormatButtons(actions, t, false)}
     </Box>
   );
 }
@@ -273,18 +284,7 @@ export function ComposerInlineFormatting({
             }
           }}
         >
-          {actions.slice(0, count).map(({ format, icon, labelKey, pressed, onPress }, index) => (
-            <Fragment key={format}>
-              {index === markCount && formatDivider(true)}
-              <FormatButton
-                label={t(labelKey)}
-                icon={icon}
-                pressed={pressed}
-                onPress={onPress}
-                inline
-              />
-            </Fragment>
-          ))}
+          {renderFormatButtons(actions.slice(0, count), t, true)}
           <ComposerMenuButton
             icon={Icons.HorizontalDots}
             label={t('composer.moreFormatting')}

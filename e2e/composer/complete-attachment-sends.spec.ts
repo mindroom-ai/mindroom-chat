@@ -1,4 +1,4 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { seedSettings } from '../helpers/designChoices';
@@ -172,9 +172,7 @@ const sendThreadReply = (
 
 const stageFiles = async (page: Page, footer: Locator, files: ReturnType<typeof textFile>[]) => {
   await expect(editorOf(footer)).toBeVisible({ timeout: 60_000 });
-  const chooser = page.waitForEvent('filechooser');
-  await openAttachFiles(page, footer);
-  await (await chooser).setFiles(files);
+  await setComposerFiles(page, files, footer);
   await expect(footer.getByText(files[0]!.name, { exact: true })).toBeVisible();
 };
 

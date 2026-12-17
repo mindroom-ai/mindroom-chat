@@ -74,6 +74,7 @@ describe('the composer actions menu', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getAllByRole('menuitem')).toHaveLength(2);
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toBeTruthy();
     expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
     const voice = screen.getByRole('menuitem', { name: 'Record voice message' });
     expect(voice.getAttribute('aria-keyshortcuts')).toContain('Shift');

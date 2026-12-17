@@ -1,4 +1,4 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import {
   expect,
   test,
@@ -479,10 +479,7 @@ test.describe('an encrypted message edited while the reader was away', () => {
       await openClassic(writerPage, writerId);
       const composer = writerPage.locator('[data-editable-name="RoomInput"]');
       await expect(composer).toBeVisible();
-      const chooser = writerPage.waitForEvent('filechooser');
-      await openAttachFiles(writerPage);
-      const fileChooser = await chooser;
-      await fileChooser.setFiles({
+      await setComposerFiles(writerPage, {
         name: file,
         mimeType: 'text/plain',
         buffer: Buffer.from('Tasks'),

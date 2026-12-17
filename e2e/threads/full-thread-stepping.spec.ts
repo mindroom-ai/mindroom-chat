@@ -1,4 +1,4 @@
-import { openAttachFiles } from '../helpers/attachFiles';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -181,15 +181,15 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
   const column = page.getByTestId('thread-column');
   const attachment = column.getByText('orchard-notes.txt', { exact: true });
   const cancelReply = column.getByRole('button', { name: 'Cancel reply' });
-  const chooser = page.waitForEvent('filechooser');
-  await openAttachFiles(page, column);
-  await (
-    await chooser
-  ).setFiles({
-    name: 'orchard-notes.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Orchard notes'),
-  });
+  await setComposerFiles(
+    page,
+    {
+      name: 'orchard-notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Orchard notes'),
+    },
+    column
+  );
   await expect(attachment).toBeVisible();
   await composer(page).click();
   expect(await composerText(page)).toBe('');
@@ -261,13 +261,8 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await card(page, first).click();
   await expect(banner(page)).toBeVisible();
   const column = page.getByTestId('thread-column');
-  const choose = async (action: string, name: string) => {
-    const picker = page.waitForEvent('filechooser');
-    if (action === 'Attach files') await openAttachFiles(page, column);
-    else await column.getByRole('button', { name: action, exact: true }).click();
-    await (await picker).setFiles({ name, mimeType: 'image/png', buffer: TINY_PNG });
-  };
-  await choose('Attach files', 'orchard-original.png');
+  const image = (name: string) => ({ name, mimeType: 'image/png', buffer: TINY_PNG });
+  await setComposerFiles(page, image('orchard-original.png'), column);
   await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
   await column.getByRole('button', { name: 'Send message', exact: true }).click();
   const original = column.locator('[data-message-id^="$"]').filter({
@@ -281,7 +276,9 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   const caption = row.locator('[data-editable-name="MediaMessageEditor"]');
   await expect(caption).toBeFocused();
   await page.keyboard.insertText('Keep this orchard caption');
-  await choose('Replace image', 'orchard-replacement.png');
+  const picker = page.waitForEvent('filechooser');
+  await column.getByRole('button', { name: 'Replace image', exact: true }).click();
+  await (await picker).setFiles(image('orchard-replacement.png'));
   const replacement = row.getByText('orchard-replacement.png', { exact: true });
   await expect(replacement).toBeVisible();
 
@@ -386,15 +383,15 @@ test('cross-room stepping waits for attachment preparation', async ({ page }) =>
   const column = page.getByTestId('thread-column');
   const attachment = column.getByText(/^orchard-photo\.(png|webp|jpg)$/);
   try {
-    const chooser = page.waitForEvent('filechooser');
-    await openAttachFiles(page, column);
-    await (
-      await chooser
-    ).setFiles({
-      name: 'orchard-photo.png',
-      mimeType: 'image/png',
-      buffer: Buffer.concat([TINY_PNG, Buffer.alloc(64 * 1024)]),
-    });
+    await setComposerFiles(
+      page,
+      {
+        name: 'orchard-photo.png',
+        mimeType: 'image/png',
+        buffer: Buffer.concat([TINY_PNG, Buffer.alloc(64 * 1024)]),
+      },
+      column
+    );
     await expect(page.locator('html')).toHaveAttribute('data-orchard-photo-preparing', 'true');
     await expect(attachment).toHaveCount(0);
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
