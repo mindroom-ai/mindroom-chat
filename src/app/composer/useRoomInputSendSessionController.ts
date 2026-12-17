@@ -450,7 +450,7 @@ const consumeSessionText = (
 };
 
 /** Updates the captured draft, not the outgoing caption that references the accepted file. */
-const forgetDeliveredPaste = (nodes: Descendant[] = [], fileName: string): void => {
+export const forgetDeliveredPaste = (nodes: Descendant[] = [], fileName: string): void => {
   nodes.forEach((node, index) => {
     if (!('children' in node)) return;
     if (node.type === BlockType.PasteMarker && node.fileName === fileName)
@@ -842,7 +842,7 @@ export const useRoomInputSendSessionController = ({
 
       session.sentFiles.add(file);
       const paste = fileItem.metadata.mindroomPasteAttachment;
-      if (pending && paste) forgetDeliveredPaste(session.composerFallback, paste.fileName);
+      if (paste) forgetDeliveredPaste(session.composerFallback, paste.fileName);
       session.failedFiles.delete(file);
       if (isRoot) {
         // A root that joined a fork another message started keeps that thread for the rest.

@@ -43,6 +43,7 @@ import {
 import { readActingCommand, readUnknownCommand } from '../slashCommandQuery';
 import type { AgentCommandItem } from '../commands/agentCommands';
 import {
+  forgetDeliveredPaste,
   LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR,
   LIFECYCLE_COMPLETE_UNFINISHED_ERROR,
   skipsRootModel,
@@ -837,6 +838,11 @@ export const startDetachedDictationSend = (
         completeWithinCall:
           isDeferredSend && Boolean(input.prepareAttachmentsForSend && sendStaged.length),
         composerFallback: mergedFallback,
+        onUploadSent: (file) => {
+          const paste = sendStaged.find((item) => item.file === file)?.metadata
+            .mindroomPasteAttachment;
+          if (paste) forgetDeliveredPaste(input.docSnapshot, paste.fileName);
+        },
         onTextConsumed,
       });
     } catch (error) {
@@ -950,9 +956,7 @@ export const startDetachedDictationSend = (
       const commitVoice = () => {
         if (voiceCommitted) return;
         voiceCommitted = true;
-        // Don't restore on account switch when the in-flight caption may already be sent.
-        if (holdPinForCaption) sendSessionOwnsDraft = true;
-        else removeEntry();
+        if (!holdPinForCaption) removeEntry();
         clearMatchingError();
         if (textContent) input.dismissLostNotices?.();
         settleJournal(session.completeVoiceFallback().journalId ?? journalId, isDeferredSend);
@@ -984,6 +988,8 @@ export const startDetachedDictationSend = (
       let restoredCaption = false;
       try {
         if (isDeferredSend) {
+          // Let the handoff settle in-flight deliveries before restoring the typed draft on exit.
+          sendSessionOwnsDraft = true;
           sendCommitted = true;
           setEntryStatus('sending');
         }
@@ -993,6 +999,14 @@ export const startDetachedDictationSend = (
           batch: { fileItems: [...(sendStaged ?? []), readyVoiceItem] },
           completeWithinCall: isDeferredSend,
           composerFallback: isDeferredSend ? [] : mergedFallback,
+          onTextConsumed: isDeferredSend
+            ? (unsent, stop) => {
+                // On exit the empty fallback still distinguishes an unsent caption from a sent one.
+                if (stop !== 'dispose' || unsent === undefined) return;
+                sendSessionOwnsDraft = false;
+                restoreDocOnAccountSwitch();
+              }
+            : undefined,
           onUploadSent: isDeferredSend
             ? (sentFile: TUploadContent, rootEventId?: string) => {
                 if (rootEventId && !sendContext.threadId && !createdThreadId) {
@@ -1004,6 +1018,11 @@ export const startDetachedDictationSend = (
                   sentCompanionFiles.add(sentFile);
                   const match = currentStaged.find((item) => item.file === sentFile);
                   if (match) sentCompanionFiles.add(match.originalFile);
+                  const paste = match?.metadata.mindroomPasteAttachment;
+                  if (paste) {
+                    forgetDeliveredPaste(input.docSnapshot, paste.fileName);
+                    forgetDeliveredPaste(mergedFallback, paste.fileName);
+                  }
                 }
               }
             : undefined,
@@ -1015,6 +1034,7 @@ export const startDetachedDictationSend = (
         // eslint-disable-next-line no-console
         console.warn('[dictation-send] could not send dictation as voice message', error);
         if (isDeferredSend && !voiceCommitted) {
+          sendSessionOwnsDraft = false;
           if (isLive()) {
             keepFailedOnError = true;
             sendCommitted = false;

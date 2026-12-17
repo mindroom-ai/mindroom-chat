@@ -17,6 +17,10 @@ import { threadModelContent } from '../../matrix/protocol/threadModel';
 import * as uploadPreparation from '../../matrix/send/roomInputUploadPreparation';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import {
+  createRoomInputPasteMarkerElement,
+  getRoomInputPasteMarkerFileNames,
+} from '../RoomInputExtensions';
+import {
   ConversationDraftViewContext,
   ConversationViewContext,
   createComposerWorkSignal,
@@ -1349,6 +1353,92 @@ describe('dictationSendHandoff', () => {
     expect(mocks.releaseCapture).toHaveBeenCalledWith('journal-switch');
     expect(mocks.deleteCapture).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['text', true, 'paste'],
+    ['text', false, 'none'],
+    ['voice', true, 'paste'],
+    ['voice', false, 'none'],
+    ['voice', true, 'voice'],
+    ['voice', true, 'caption'],
+  ] as const)(
+    'only restores the unsent typed draft after a dictation %s send exits (paste accepted: %s, last delivery: %s)',
+    async (mode, accepted, lastDelivery) => {
+      const store = createStore();
+      const room = makeRoom(`!paste-${mode}-${lastDelivery}:example.org`);
+      const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
+      const draft = roomIdToMsgDraftAtomFamily(key);
+      const paste = { id: 'paste-a3f19c', chars: 100, fileName: 'mindroom-paste-a3f19c.txt' };
+      const file = new File(['x'.repeat(paste.chars)], paste.fileName, { type: 'text/plain' });
+      const item: TUploadItem = {
+        file,
+        originalFile: file,
+        encInfo: undefined,
+        metadata: { markedAsSpoiler: false, mindroomPasteAttachment: paste },
+      };
+      const transcript = 'dictated words';
+      const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
+        missingAudioPartialText: transcript,
+      });
+      const send = makeMockSession('recording', 'paste-switch', voiceAudio);
+      const put = deferred<void>();
+      const handoff = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
+        await put.promise;
+        if (accepted) options?.onUploadSent?.(file);
+        if (lastDelivery === 'voice' || lastDelivery === 'caption') {
+          options?.onUploadSent?.(voiceItem.file);
+        }
+        if (lastDelivery === 'caption') {
+          options?.onTextConsumed?.();
+          return;
+        }
+        options?.onTextConsumed?.(options.composerFallback, 'dispose');
+        if (mode === 'voice') throw new Error('Account left before the send was complete');
+      });
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          session: send.session,
+          ownerKey: key,
+          docSnapshot: [
+            {
+              type: 'paragraph',
+              children: [
+                { text: 'Typed note ' },
+                createRoomInputPasteMarkerElement({ ...paste, raw: createPasteMarker(paste) }),
+                { text: '' },
+              ],
+            },
+          ],
+          stagedSnapshot: [item],
+          attachments: makeAttachmentAccess([item]).access,
+          ask: HOME_ASK,
+          sessions: { startSendSession: handoff, restoreText: vi.fn() },
+          createVoiceUploadItems,
+          uploadItem: async () => 'mxc://example.org/voice',
+        })
+      );
+      if (mode === 'voice') {
+        await failFinish(send);
+        getDetached(store, key)!.sendAsVoice();
+      } else {
+        await act(async () => send.resolveFinish({ status: 'completed', text: transcript }));
+      }
+      await vi.waitFor(() => expect(handoff).toHaveBeenCalledOnce());
+      expect(handoff.mock.calls[0]![0]?.batch?.fileItems).toContain(item);
+      forgetComposerStateOfSession(store);
+      expect(store.get(draft)).toEqual([]);
+      await act(async () => put.resolve());
+      const restored = store.get(draft);
+      expect(restored.map(Node.string).join('')).toBe(
+        lastDelivery === 'caption' ? '' : 'Typed note '
+      );
+      expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
+        new Set(accepted ? [] : [paste.fileName])
+      );
+    }
+  );
 
   it('handles no-speech, existing text, acting/unknown commands, Home ask, and non-collapsed selection', async () => {
     const store = createStore();

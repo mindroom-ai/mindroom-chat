@@ -21,7 +21,10 @@ import * as editorOutput from '../../editor/output';
 import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
-import { createRoomInputPasteMarkerElement } from '../RoomInputExtensions';
+import {
+  createRoomInputPasteMarkerElement,
+  getRoomInputPasteMarkerFileNames,
+} from '../RoomInputExtensions';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { PendingSubmissionPane, usePendingThread } from '../PendingSubmissionPane';
 import { claimPendingUpload, pendingUploadSendsAtom } from '../pendingUploadSend';
@@ -2958,7 +2961,14 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['companion rejects', 'companion accepts', 'voice accepts', 'logout'] as const)(
+  it.each([
+    'companion rejects',
+    'companion accepts',
+    'voice accepts',
+    'logout',
+    'paste companion accepts',
+    'paste companion rejects',
+  ] as const)(
     'settles a voice bundle by Matrix delivery after leaving its account (%s)',
     async (outcome) => {
       const store = createStore();
@@ -2974,11 +2984,12 @@ describe('RoomInput', () => {
       const remove = vi.spyOn(captureJournal, 'deleteCapture').mockResolvedValue(undefined);
       const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       try {
-        const companion = new File(['attachment'], 'companion.txt');
+        const paste = outcome.startsWith('paste ') ? createPasteFixture() : undefined;
+        const companion = paste?.file ?? new File(['attachment'], 'companion.txt');
         act(() => {
           store.set(composerUploadItemsAtom(ROOM_ID, view), {
             type: 'PUT',
-            item: createUploadItem(companion),
+            item: paste?.item ?? createUploadItem(companion),
           });
           store.set(roomUploadAtomFamily(companion), { mxc: 'mxc://mindroom/companion' });
         });
@@ -2986,8 +2997,11 @@ describe('RoomInput', () => {
         const gate = createDeferred<{ event_id: string }>();
         if (voiceAccepted) mxState.sendMessage.mockResolvedValueOnce({ event_id: '$companion' });
         mxState.sendMessage.mockReturnValueOnce(gate.promise);
-        stageComposerText('caption for Alice');
-        resetEditorOnNextSend();
+        if (paste) paste.stageCaption();
+        else {
+          stageComposerText('caption for Alice');
+          resetEditorOnNextSend();
+        }
         await openVoiceRecorder(renderer);
         const capture = createVoiceSendDraftController({
           read: () => store.get(pendingVoiceSendDraftAtom),
@@ -3017,7 +3031,7 @@ describe('RoomInput', () => {
         });
         const sentBodies = () =>
           mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body);
-        const issued = voiceAccepted ? ['companion.txt', 'voice.m4a'] : ['companion.txt'];
+        const issued = voiceAccepted ? [companion.name, 'voice.m4a'] : [companion.name];
         await vi.waitFor(() => expect(sentBodies()).toEqual(issued));
         expect(mxState.uploadContent).toHaveBeenCalledOnce();
         await act(async () => {
@@ -3030,8 +3044,7 @@ describe('RoomInput', () => {
         expect(release).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
         await act(async () => {
-          if (outcome === 'companion rejects')
-            gate.reject(new Error('companion rejected by Matrix'));
+          if (outcome.endsWith('rejects')) gate.reject(new Error('companion rejected by Matrix'));
           else gate.resolve({ event_id: '$accepted' });
           await sending;
         });
@@ -3043,6 +3056,14 @@ describe('RoomInput', () => {
         const draft = (userId: string) =>
           store.get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(userId, ROOM_ID, threadId)));
         expect(draft(bob.userId)).toEqual([]);
+        if (paste) {
+          const restored = draft(alice.userId);
+          expect(JSON.stringify(restored)).toContain('"text":"Paste: "');
+          expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
+            new Set(outcome === 'paste companion rejects' ? [paste.file.name] : [])
+          );
+          return;
+        }
         expect(draft(alice.userId)).toEqual(
           outcome === 'logout'
             ? []
