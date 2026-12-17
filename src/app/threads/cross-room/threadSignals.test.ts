@@ -652,6 +652,79 @@ describe('readThreadSignals', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('applies a real redaction to an answer seen in saved sync before its parent', async () => {
+    const { mx, room, thread } = await setup(ME, []);
+    onTestFinished(aggregateSyncedQuestionAnswers(mx));
+    const winner = new MatrixEvent(structuredClone(committedAnswer));
+    await room.addLiveEvents([winner], { addToState: false, fromCache: true });
+    expect(room.findEventById('$winner')).toBeUndefined();
+    expect(thread.replayEvents?.some((event) => event.getId() === '$winner')).not.toBe(true);
+    expect(room.relations.getAllChildEventsForEvent('$q')).toContain(winner);
+    thread.addEvents([question('$q', 2000)], false);
+    await vi.waitFor(() => expect(room.findEventById('$q')).toBeDefined());
+    const read = () => readThreadSignals(room, ROOT, ME, NOW).pendingQuestion;
+    expect(read()).toBeUndefined();
+    const redact = (id: string, sender: string) =>
+      room.addLiveEvents(
+        [
+          new MatrixEvent({
+            event_id: id,
+            room_id: ROOM_ID,
+            sender,
+            type: 'm.room.redaction',
+            redacts: '$winner',
+            origin_server_ts: 3000,
+            content: {},
+          }),
+        ],
+        { addToState: false, fromCache: true }
+      );
+    await redact('$wrong-server', '@outsider:elsewhere.org');
+    expect(read()).toBeUndefined();
+    await redact('$right-server', AGENT);
+    expect(read()?.eventId).toBe('$q');
+    expect(winner.isRedacted()).toBe(true);
+    await room.addLiveEvents([new MatrixEvent(structuredClone(committedAnswer))], {
+      addToState: false,
+      fromCache: true,
+    });
+    expect(read()?.eventId).toBe('$q');
+  });
+
+  it('does not send a losing reaction for an io.mindroom.latest_reply question', async () => {
+    const root = event({ id: ROOT, ts: 1000, sender: ME });
+    const title = event({
+      id: '$title',
+      ts: 4000,
+      sender: AGENT,
+      content: {
+        msgtype: 'm.notice',
+        body: 'Trip planning',
+        'io.mindroom.thread_summary': { version: 1, summary: 'Trip planning' },
+      },
+    });
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': {
+          count: 2,
+          latest_event: title.event,
+          'io.mindroom.latest_reply': question('$q', 2000).event,
+        },
+      },
+    });
+    const { mx, room, thread } = await setup(root, []);
+    await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
+    expect(room.findEventById('$q')).toBeUndefined();
+    const pending = readThreadSignals(room, ROOT, ME, NOW).pendingQuestion!;
+    expect(pending.eventId).toBe('$q');
+    const winner = new MatrixEvent(structuredClone(committedAnswer));
+    await room.addLiveEvents([winner], { addToState: false, fromCache: true });
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$loser' });
+    await answerQuestion(mx, room, ROOT, pending, '✅');
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('recovers a committed answer from a cold recursive thread page', async () => {
     const prompt = question('$q', 2000);
     const root = event({ id: ROOT, ts: 1000, sender: ME });

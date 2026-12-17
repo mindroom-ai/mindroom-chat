@@ -3,12 +3,14 @@ import { act } from 'react';
 import { EventEmitter } from 'node:events';
 import { createRoot, type Root } from 'react-dom/client';
 import {
+  createClient,
+  MatrixEvent,
   EventType,
   MsgType,
   RelationType,
   type IEventWithRoomId,
   type MatrixClient,
-  type Room,
+  Room,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
@@ -54,13 +56,18 @@ describe('SearchResultBody', () => {
     sendMessage: vi.fn(),
   }) as unknown as MatrixClient;
 
-  const renderHit = (event: IEventWithRoomId, highlights: string[] = []) => {
+  const renderHit = (
+    event: IEventWithRoomId,
+    highlights: string[] = [],
+    actualRoom = room,
+    client = mx
+  ) => {
     act(() => {
       root.render(
         <ClientConfigProvider value={{}}>
-          <MatrixClientProvider value={mx}>
+          <MatrixClientProvider value={client}>
             <SearchResultBody
-              room={room}
+              room={actualRoom}
               item={{
                 event,
                 context: { events_before: [], events_after: [], profile_info: {} },
@@ -87,6 +94,72 @@ describe('SearchResultBody', () => {
     act(() => root.unmount());
     container.remove();
   });
+
+  it.each(['io.mindroom.interactive_answer', 'm.reaction'])(
+    'standalone search edit resolves a %s on the original',
+    async (type) => {
+      const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+      const actualRoom = new Room(ROOM_ID, client, VIEWER);
+      client.store.storeRoom(actualRoom);
+      const prompt = {
+        body: 'Should I merge?',
+        msgtype: MsgType.Text,
+        'io.mindroom.interactive': {
+          question_text: 'Should I merge?',
+          options: { '✅': 'yes', '❌': 'no', '1': 'yes', '2': 'no' },
+          option_labels: { '✅': 'Yes', '❌': 'No', '1': 'Yes', '2': 'No' },
+        },
+      };
+      const original: IEventWithRoomId = {
+        event_id: '$q',
+        room_id: ROOM_ID,
+        type: EventType.RoomMessage,
+        sender: AGENT,
+        origin_server_ts: 1,
+        unsigned: {},
+        content: prompt,
+      };
+      const revision: IEventWithRoomId = {
+        ...original,
+        event_id: '$q-edit',
+        origin_server_ts: 2,
+        content: {
+          body: '* Should I merge?',
+          msgtype: MsgType.Text,
+          'm.new_content': prompt,
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$q' },
+        },
+      };
+      const reaction = type === 'm.reaction';
+      await actualRoom.addLiveEvents(
+        [
+          new MatrixEvent(original),
+          new MatrixEvent({
+            ...original,
+            event_id: '$answered',
+            sender: reaction ? VIEWER : AGENT,
+            type,
+            origin_server_ts: 3,
+            content: reaction
+              ? { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$q', key: '✅' } }
+              : {
+                  version: 1,
+                  'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+                  revision_event_id: '$q-edit',
+                  selection_key: '1',
+                  answerer_user_id: VIEWER,
+                  'io.mindroom.suppress_push': true,
+                },
+          }),
+        ],
+        { addToState: false }
+      );
+      renderHit(revision, [], actualRoom, client);
+      expect(
+        container.querySelector<HTMLElement>('[data-question-card]')?.dataset.questionCard
+      ).toBe('answered');
+    }
+  );
 
   it('refreshes an already displayed transcript when discovery grants and revokes trust', () => {
     const sender = '@scribe:example.org';

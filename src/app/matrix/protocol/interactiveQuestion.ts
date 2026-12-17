@@ -1,6 +1,7 @@
 import { RelationType, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import { getEventReactions, getReadableContent } from '../room';
+import { isRecord } from '../../lib/isRecord';
 import { isEventId, isStrictMatrixUserId } from '../../lib/matrixIds';
 import { isUnreadableYet } from '../decryptionWaits';
 import { isSameSenderEditEvent } from '../editEvent';
@@ -18,9 +19,6 @@ export type InteractiveQuestion = {
   options: QuestionOption[];
   recommendedKey?: string;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 const NUMBER_KEY = /^\d+$/;
 export const NO_KEYS: ReadonlySet<string> = new Set();

@@ -173,6 +173,10 @@ export function SearchResultBody({
   }
 
   const edited = isSearchResultEdited(event);
+  const original =
+    target.mainEventId === event.event_id ? undefined : room.findEventById?.(target.mainEventId);
+  const sameSender =
+    original && original.getSender() === matrixEvent.getSender() && !original.isRedacted();
   let body: React.ReactNode;
   // A call's transcript shows as its card, open at the match, whatever the length of its body.
   if (shouldUseLightweightSearchResultBody(content) && !readCallTranscript(content)) {
@@ -196,7 +200,8 @@ export function SearchResultBody({
     const sender = event.sender;
     body = (
       <RenderMessageContent
-        mEvent={matrixEvent}
+        mEvent={sameSender ? original : matrixEvent}
+        contentRevision={sameSender ? matrixEvent : undefined}
         eventId={target.mainEventId}
         roomId={room.roomId}
         eventType={event.type}

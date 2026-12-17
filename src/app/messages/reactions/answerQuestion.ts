@@ -3,7 +3,8 @@ import {
   readRoomQuestionAnswer,
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
-import { getEditedEvent } from '../../matrix/room';
+import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import { resolveThreadRevision } from '../../event-store/threads/threadRevision';
 import { toggleReaction } from './reactionToggle';
 
 /**
@@ -20,12 +21,16 @@ export const answerQuestion = async (
 ): Promise<void> => {
   const { eventId } = question;
   const thread = threadId ? room.getThread?.(threadId) : undefined;
-  const event =
-    room.findEventById?.(eventId) ??
-    question.event ??
-    (thread?.replyToEvent?.getId() === eventId ? thread.replyToEvent : undefined);
+  const bundled = thread?.rootEvent && getBundledThreadPreviews(room, thread.rootEvent).reply;
   const timeline = thread?.timelineSet ?? room.getUnfilteredTimelineSet();
-  const shown = event && { event, edit: getEditedEvent(eventId, event, timeline) };
+  const revision = resolveThreadRevision(
+    room,
+    eventId,
+    [room.findEventById?.(eventId), question.event, thread?.replyToEvent, bundled],
+    undefined,
+    timeline
+  );
+  const shown = revision?.event && { event: revision.event, edit: revision.shown };
   if (readRoomQuestionAnswer(room, eventId, question, mx.getUserId() ?? undefined, shown)) return;
   // Without an answer the user has no option reaction there to take back: this adds one.
   await toggleReaction(mx, { room, threadId, targetEventId: question.eventId, key });
