@@ -158,7 +158,7 @@ export function createMeetingSpool(
   })();
   const stop = new AbortController();
   const deletes = new Set<number>();
-  const reading = new Set<Source>();
+  const reading = new Map<Source, AbortController>();
   let db: DiskAccess | undefined;
   let key: CryptoKey | undefined;
   let epoch = 0;
@@ -296,17 +296,27 @@ export function createMeetingSpool(
     async read(entry: Entry): Promise<Stretch | undefined> {
       if (!owns(entry) || entry.quarantined) return undefined;
       const parent = lifetime.signal;
+      // A timed-out read can still be settling. Wait without spending this head's I/O budget;
+      // reset and close abort the wait even if the previous operation never returns.
+      while (!entry.wav) {
+        const pending = reading.get(entry.source);
+        if (!pending) break;
+        const wait = AbortSignal.any([parent, pending.signal]);
+        await new Promise<void>((resolve) =>
+          wait.addEventListener('abort', () => resolve(), { once: true })
+        );
+        if (!owns(entry) || entry.quarantined) return undefined;
+      }
       const storedKey = key;
       let { wav } = entry;
       try {
         if (!wav) {
           const disk = db;
-          if (!disk || !storedKey || reading.has(entry.source))
-            throw new Error('Missing spool audio');
-          reading.add(entry.source);
+          if (!disk || !storedKey) throw new Error('Missing spool audio');
+          const settled = new AbortController();
+          reading.set(entry.source, settled);
           wav = new Uint8Array(
             await bounded((signal) => {
-              // Do not start another disk read for this lane while a canceled operation settles.
               const read = async () => {
                 const value = await disk.transact('readonly', signal, (store) =>
                   store.get(row(entry))
@@ -321,6 +331,7 @@ export function createMeetingSpool(
               };
               return read().finally(() => {
                 reading.delete(entry.source);
+                settled.abort();
               });
             }, parent)
           );

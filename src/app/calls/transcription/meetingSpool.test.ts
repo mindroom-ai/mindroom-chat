@@ -154,6 +154,60 @@ it('binds ciphertext to its owner, sequence and capture metadata; corruption qua
   }
 });
 
+it.each(['settle', 'close'] as const)(
+  'keeps the next committed head pending after a decrypt times out (%s)',
+  async (end) => {
+    const db = await openSpool();
+    const gap = vi.fn();
+    const spool = make(gap);
+    const next = stretch(12_844, 'self', 2000);
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      spool.append(stretch());
+      spool.append(next);
+      await vi.waitFor(async () => expect(await db.count('stretches')).toBe(2));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+      const read = vi.spyOn(crypto.subtle, 'decrypt').mockImplementationOnce(async (...args) => {
+        await stalled;
+        return decrypt(...args);
+      });
+
+      const first = spool.read(spool.peek('self')!);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(first).resolves.toBeUndefined();
+
+      const head = spool.peek('self')!;
+      const second = spool.read(head);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(spool.peek('self')).toBe(head);
+      expect(spool.hasPending()).toBe(true);
+      expect(gap).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalledOnce();
+
+      if (end === 'close') {
+        spool.close();
+        await expect(second).resolves.toBeUndefined();
+        expect(read).toHaveBeenCalledOnce();
+      } else {
+        release();
+        await expect(second).resolves.toEqual(next);
+        expect(read).toHaveBeenCalledTimes(2);
+      }
+      expect(gap).toHaveBeenCalledOnce();
+    } finally {
+      release();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      db.close();
+    }
+  }
+);
+
 it.each(['quota', 'aborted commit'] as const)(
   'keeps committed rows readable and uncommitted bytes in RAM after %s',
   async (kind) => {
