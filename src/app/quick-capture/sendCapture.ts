@@ -24,7 +24,10 @@ import {
   getImageCompressionSpec,
   type MediaCompressionPreset,
 } from '../preferences/mediaCompression';
-import { shouldSkipDraftReopenRemoval } from '../threads/tags/threadTagPending';
+import {
+  reconcilePendingThreadTagWrite,
+  shouldSkipDraftReopenRemoval,
+} from '../threads/tags/threadTagPending';
 import type { CaptureErrorCode, CapturePosted } from './captureProtocol';
 
 export type CaptureSendOptions = {
@@ -229,7 +232,10 @@ export const setCaptureResolved = async (
 ): Promise<void> => {
   try {
     const stateKey = buildPerTagStateKey(threadId, RESOLVED_TAG);
-    if (!resolved && shouldSkipDraftReopenRemoval(room, threadId, RESOLVED_TAG, stateKey)) return;
+    if (!resolved) {
+      reconcilePendingThreadTagWrite(room, threadId, RESOLVED_TAG);
+      if (shouldSkipDraftReopenRemoval(room, threadId, RESOLVED_TAG, stateKey)) return;
+    }
     await mx.sendStateEvent(
       room.roomId,
       MINDROOM_THREAD_TAGS_EVENT as never,

@@ -189,7 +189,7 @@ export const collectRoomState = (events, viewer) => {
   const servers = new Set([serverOf(viewer)]);
   events.forEach((event) => {
     if (event?.type === THREAD_TAGS_EVENT && typeof event.state_key === 'string') {
-      stateByKey.set(event.state_key, { sender: event.sender, content: event.content });
+      stateByKey.set(event.state_key, { sender: event.sender, content: event.content ?? {} });
     } else if (
       event?.type === 'm.room.member' &&
       typeof event.state_key === 'string' &&

@@ -275,6 +275,12 @@ describe('useMutateThreadTags', () => {
     const draftReopen = makePerTagEvent('$root', 'resolved', {
       'com.mindroom.turn_restrictions': { denied: [], no_tools: true },
     });
+    const draftReopenFor = (threadRootId: string, eventId: string) =>
+      new MatrixEvent({
+        ...draftReopen.event,
+        event_id: eventId,
+        state_key: buildPerTagStateKey(threadRootId, 'resolved'),
+      });
 
     it('prunes Undo on a redundant reopen without rewriting the synced tombstone', async () => {
       const room = makeRoom([draftReopen]);
@@ -371,6 +377,47 @@ describe('useMutateThreadTags', () => {
         '["$root","resolved"]'
       );
     });
+
+    it.each(['slow PUT', 'stalled sync', 'a later draft reopen'])(
+      'Undo distinguishes old and new tombstones after the optimistic Resolve expires with %s',
+      async (scenario) => {
+        vi.useFakeTimers();
+        const events = [draftReopenFor('$root', '$tomb-old')];
+        const room = makeRoom(events);
+        const store = createStore();
+        const mx = makeClient(room);
+        const put = deferred<{ event_id: string }>();
+        sendStateEvent.mockReturnValueOnce(put.promise);
+        const resolving = setThreadResolved(mx, room, '$root', true, store);
+        const finish = () => {
+          put.resolve({ event_id: '$resolve' });
+          return resolving;
+        };
+
+        if (scenario !== 'slow PUT') await finish();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(false);
+        if (scenario === 'slow PUT') await finish();
+        expect(store.get(threadResolveUndoStackAtom).at(-1)?.priorDraftTombstoneId).toBe(
+          '$tomb-old'
+        );
+        if (scenario === 'a later draft reopen') events[0] = draftReopenFor('$root', '$tomb-new');
+        sendStateEvent.mockClear();
+
+        await pop(mx, store);
+
+        if (scenario === 'a later draft reopen') {
+          expect(sendStateEvent).not.toHaveBeenCalled();
+        } else {
+          expect(sendStateEvent).toHaveBeenCalledExactlyOnceWith(
+            room.roomId,
+            MINDROOM_THREAD_TAGS_EVENT,
+            {},
+            '["$root","resolved"]'
+          );
+        }
+      }
+    );
 
     it('preserves Undo order on duplicate resolves and removes manual reopens', async () => {
       const first = makeRoom();
@@ -500,6 +547,31 @@ describe('useMutateThreadTags', () => {
       const room = makeRoom(events, roots);
       return { room, mx: makeClient(room), store: createStore() };
     };
+
+    it('checks each thread against its own pre-Resolve tombstone on batch Undo', async () => {
+      vi.useFakeTimers();
+      const ids = ['$root', '$other'];
+      const events = ids.map((id) => draftReopenFor(id, `${id}-old`));
+      const { mx, room, store } = setupBatch(ids, events);
+
+      await resolveThreadsBatch(mx, room, ids, store);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(store.get(threadResolveUndoStackAtom).at(-1)?.batch).toMatchObject([
+        { threadRootId: '$root', priorDraftTombstoneId: '$root-old' },
+        { threadRootId: '$other', priorDraftTombstoneId: '$other-old' },
+      ]);
+      events[1] = draftReopenFor('$other', '$other-new');
+      sendStateEvent.mockClear();
+
+      await pop(mx, store);
+
+      expect(sendStateEvent).toHaveBeenCalledExactlyOnceWith(
+        room.roomId,
+        MINDROOM_THREAD_TAGS_EVENT,
+        {},
+        '["$root","resolved"]'
+      );
+    });
 
     it('pushes a titled single Undo when only one distinct thread needs resolving', async () => {
       const ids = ['$root', '$root', '$done'];

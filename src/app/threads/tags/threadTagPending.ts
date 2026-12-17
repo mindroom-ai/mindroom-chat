@@ -139,12 +139,13 @@ const timelineConfirmsWrite = (room: Room, eventId: string) => {
 const pendingReceipt = (room: Room, threadRootId: string, tagName: string) =>
   pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName)?.receipt;
 
-const settleConfirmedWrite = (
+/** Reconcile confirmed writes even when no index subscriber observed the sync. */
+export const reconcilePendingThreadTagWrite = (
   room: Room,
   threadRootId: string,
-  tagName: string,
-  receipt: TagWriteReceipt | undefined
+  tagName: string
 ) => {
+  const receipt = pendingReceipt(room, threadRootId, tagName);
   if (!receipt?.eventId) return;
   if (
     stateConfirmsWrite(room, receipt.stateKey, receipt.eventId) ||
@@ -164,7 +165,7 @@ export const acknowledgePendingThreadTagWrite = (
 ) => {
   if (!eventId || pendingReceipt(room, threadRootId, tagName) !== receipt) return;
   receipt.eventId = eventId;
-  settleConfirmedWrite(room, threadRootId, tagName, receipt);
+  reconcilePendingThreadTagWrite(room, threadRootId, tagName);
 };
 
 /** Settle on the acknowledged live echo, or when current state proves the write landed. */
@@ -223,11 +224,14 @@ export const shouldSkipDraftReopenRemoval = (
   room: Room,
   threadRootId: string,
   tagName: string,
-  stateKey: string
+  stateKey: string,
+  priorDraftTombstoneId?: string
 ): boolean => {
-  // Reconcile confirmed writes even when no index subscriber observed the sync.
-  settleConfirmedWrite(room, threadRootId, tagName, pendingReceipt(room, threadRootId, tagName));
   const canonical = getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey);
+  // The tombstone Undo's Resolve started from does not prove that Resolve was superseded.
+  if (priorDraftTombstoneId !== undefined && canonical?.getId() === priorDraftTombstoneId) {
+    return false;
+  }
   return (
     isDraftReopenTombstone(canonical?.getContent()) &&
     !getEffectiveThreadTags(room, threadRootId).tags[tagName]

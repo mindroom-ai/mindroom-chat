@@ -8,7 +8,7 @@ import {
 import { MINDROOM_THREAD_TAGS_EVENT } from '../event-store/threads/threadTags';
 
 describe('migrate-thread-tags script helpers', () => {
-  describe('restriction-bearing state', () => {
+  describe('canonical state with a legacy resolution', () => {
     const sender = '@alice:example.org';
     const stateKey = '["$root","resolved"]';
     const resolved = { set_by: sender, set_at: '2026-04-07T00:00:01.000Z' };
@@ -44,6 +44,19 @@ describe('migrate-thread-tags script helpers', () => {
       ]);
       expect(changedThreads(collected, migration)).toEqual([]);
     });
+
+    it.each([undefined, null])(
+      'treats nullish canonical content (%j) as an empty removal',
+      (content) => {
+        const collected = collectRoomState(
+          [state('$root', { tags: { resolved } }), state(stateKey, content)],
+          sender
+        );
+        expect(collected.perTagTombstones.has(stateKey)).toBe(true);
+        expect(collected.merged.get('$root')).toBeUndefined();
+        expect(buildMigrationPlans(collected).totalWrites).toBe(0);
+      }
+    );
 
     it.each([
       { denied: [], no_tools: 1 },
