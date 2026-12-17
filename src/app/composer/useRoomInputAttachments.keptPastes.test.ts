@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import React, { createRef } from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createEditor, type Descendant } from 'slate';
+import { createEditor, type Descendant, type Editor } from 'slate';
 import { isEmptyEditor, withInlineElements } from '../editor/utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixError, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -265,8 +265,10 @@ describe('large pastes in a draft restored after a reload', () => {
       release = resolve;
     });
     let feature!: ReturnType<typeof useRoomInputAttachments>;
+    let activeEditor!: Editor;
     const Harness = () => {
       const [editor] = React.useState(() => withInlineElements(withHistory(createEditor())));
+      activeEditor = editor;
       useRoomInputDraft(editor, draftKey);
       feature = useRoomInputAttachments({
         mx,
@@ -338,6 +340,19 @@ describe('large pastes in a draft restored after a reload', () => {
     try {
       const card = renderers.at(-1)!.root.findByType(UploadCardRenderer);
       const { onPrepareRetry } = card.props as React.ComponentProps<typeof UploadCardRenderer>;
+      const withChip = activeEditor.children;
+      retry.mockImplementationOnce(async () => {
+        activeEditor.children = [{ type: 'paragraph', children: [{ text: 'Redacted' }] }];
+        return [recovered];
+      });
+      await act(async () => onPrepareRetry!());
+      expect(feature.access.snapshot().staged).toEqual([item]);
+      // An action rendered before the chip was deleted must not retry it either.
+      await act(async () => onPrepareRetry!());
+      expect(retry).toHaveBeenCalledTimes(1);
+
+      activeEditor.children = withChip;
+      retry.mockClear();
       await act(async () => onPrepareRetry!());
       expect(retry).toHaveBeenCalledExactlyOnceWith(
         [item?.originalFile],

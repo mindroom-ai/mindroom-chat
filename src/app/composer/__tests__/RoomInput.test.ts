@@ -1680,7 +1680,13 @@ describe('RoomInput', () => {
   });
 
   it('keeps failed paste preparation from inserting a dangling marker', async () => {
-    const { store, renderer } = await renderRoomInput(createStore(), { encryptedRoom: true });
+    const appDraftView = 'retained-paste';
+    const { store, renderer } = await renderRoomInput(createStore(), {
+      encryptedRoom: true,
+      appDraftView,
+      threadId: '$thread',
+    });
+    const staged = composerUploadItemsAtom(ROOM_ID, appDraftView);
     const pastedText = 'large paste\n'.repeat(6000);
     const pasteEvent = createTextPasteEvent(pastedText);
 
@@ -1693,11 +1699,12 @@ describe('RoomInput', () => {
       await customEditorState.props!.onPaste?.(pasteEvent);
     });
 
-    const [fileItem] = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID));
+    const [fileItem] = store.get(staged);
 
     expect(pasteEvent.preventDefault).toHaveBeenCalledTimes(1);
     expect(fileItem?.file.name).toMatch(/^mindroom-paste-[a-f0-9]{6}\.txt$/);
     expect(getMatrixUploadErrorStage(fileItem?.prepError)).toBe('create');
+    expect(fileItem?.metadata.mindroomPasteAttachment).toBeDefined();
     expect(editorMocks.insertNode).not.toHaveBeenCalled();
     expect(editorMocks.insertText).toHaveBeenCalledWith(pastedText);
     expect(
@@ -1710,11 +1717,12 @@ describe('RoomInput', () => {
       customEditorState.props!.onChange?.();
     });
 
-    const [retainedFileItem] = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID));
+    const [retainedFileItem] = store.get(staged);
     expect(retainedFileItem).toBe(fileItem);
     expect(getMatrixUploadErrorMessage(retainedFileItem?.prepError)).toBe(
       "Couldn't prepare file for upload."
     );
+    expect(renderer.root.findByType(UploadCardRenderer).props.onPrepareRetry).toBeUndefined();
 
     renderer.unmount();
   });

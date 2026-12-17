@@ -1087,6 +1087,22 @@ export const useRoomInputAttachments = ({
   const visibleItems = useStableList(roomItems.filter(ownedByCurrent));
   const claimed = useAtomValue(claimedUploadFilesAtom);
   const boardItems = useStableList(visibleItems.filter((item) => !claimed.has(item.file)));
+  // A foreground prep error leaves inline text, not a chip. Read the existing draft for the
+  // Retry button, including on reopen before Slate hydrates; check the live editor on Retry.
+  const failedPasteChips = useAtomValue(
+    useMemo(
+      () =>
+        atom((get) =>
+          !deferUpload &&
+          durable &&
+          draftKey &&
+          boardItems.some((item) => item.prepError && isPasteItem(item))
+            ? getRoomInputPasteMarkerFileNames(get(roomIdToMsgDraftAtomFamily(draftKey)))
+            : undefined
+        ),
+      [boardItems, deferUpload, draftKey, durable]
+    )
+  );
   const visibleFiles = useMemo(() => boardItems.map((item) => item.file), [boardItems]);
   const observerAtom = useMemo(
     () => createUploadFamilyObserverAtom(roomUploadAtomFamily, visibleFiles),
@@ -1188,12 +1204,20 @@ export const useRoomInputAttachments = ({
                 onCompressToZip={(fileItem) => void compressToZip(fileItem)}
                 canUseOriginal={!isClaimed(item)}
                 onPrepareRetry={
-                  (deferUpload && uploadItem) || (durable && item.prepError && isPasteItem(item))
+                  (
+                    deferUpload
+                      ? !!uploadItem
+                      : !!item.prepError && failedPasteChips?.has(pasteFileNameOf(item) ?? '')
+                  )
                     ? () => {
                         const isAborted = () =>
                           !isLiveView() ||
                           current.current.room !== room ||
-                          current.current.draftKey !== draftKey;
+                          current.current.draftKey !== draftKey ||
+                          (!deferUpload &&
+                            !getRoomInputPasteMarkerFileNames(current.current.editor.children).has(
+                              pasteFileNameOf(item) ?? ''
+                            ));
                         void prepareForSend(room, [item], { isAborted, retry: true })
                           .then(([prepared]) =>
                             deferUpload && prepared && !isAborted()
