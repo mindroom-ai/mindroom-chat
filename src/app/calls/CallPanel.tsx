@@ -44,6 +44,7 @@ import {
 } from './callSupport';
 import { isNativeScreenShareAvailable } from './nativeScreenShare';
 import { allowMembersToCall, readCallAccess, type CallAccess } from './callAccess';
+import { liveCallRequest, type LiveShare } from '../lib/liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
 import { CallControl, DeviceControl, ScreenShareControl } from './CallControls';
 import { CallMemberAvatar } from './CallTile';
@@ -366,11 +367,11 @@ function JoinedCall({
     );
   }
 
-  const liveShareId =
-    agentCall && state.copilotShare?.agentUserId === agentUserId
-      ? state.copilotShare?.shareId
-      : undefined;
-  const live = state.liveDesktop?.shareId === liveShareId ? state.liveDesktop?.state : undefined;
+  const liveShare =
+    agentCall && state.copilotShare?.agentUserId === agentUserId ? state.copilotShare : undefined;
+  const live =
+    state.liveDesktop?.shareId === liveShare?.shareId ? state.liveDesktop?.state : undefined;
+  const liveEnded = live === 'stopped' || live === 'unconfirmed';
   const liveLabel = t(
     live === 'connecting'
       ? 'featureUi.calls.panel.liveDesktopCancel'
@@ -387,21 +388,29 @@ function JoinedCall({
       }
     };
   }, []);
-  const [eligibleShare, setEligibleShare] = useState<string>();
+  const [eligibleShare, setEligibleShare] = useState<LiveShare>();
   useEffect(() => {
-    const bridge = desktopBridge()?.liveDesktop;
-    if (!bridge || !liveShareId) return undefined;
-    let current = true;
-    void bridge
-      .request({ kind: 'eligible', shareId: liveShareId })
-      .then((result) => {
-        if (current && result.ok) setEligibleShare(liveShareId);
-      })
-      .catch(() => undefined);
-    return () => {
-      current = false;
+    const shell = desktopBridge();
+    const bridge = shell?.liveDesktop;
+    if (!shell || !bridge || !liveShare || live) return undefined;
+    const query = liveCallRequest('eligible', call.mx, call.room.roomId, liveShare);
+    if (!query) return undefined;
+    let version = 0;
+    const refresh = async () => {
+      const id = ++version;
+      const result = await bridge.request(query).catch(() => undefined);
+      if (id === version) setEligibleShare(result?.ok ? liveShare : undefined);
     };
-  }, [liveShareId]);
+    const unsubscribe = shell.onShellEvent(({ type }) => {
+      if (type === 'desktop-access-status') void refresh();
+    });
+    void refresh();
+    return () => {
+      version += 1;
+      unsubscribe();
+      setEligibleShare(undefined);
+    };
+  }, [call, liveShare, live]);
   const dismissLabel = t('featureUi.calls.panel.dismiss');
   const controls = finished ? (
     <div className={css.ControlBar}>
@@ -432,7 +441,7 @@ function JoinedCall({
           onClick={() => void call.setCamera(!state.camera)}
         />
         {agentCall ? <Box ref={shareControl}>{screenShareControl}</Box> : screenShareControl}
-        {liveShareId && (live || eligibleShare === liveShareId) && live !== 'stopped' && (
+        {liveShare && (live || eligibleShare === liveShare) && !liveEnded && (
           <Button
             ref={liveControl}
             className={css.LiveButton}
@@ -569,8 +578,14 @@ function JoinedCall({
           )}`}
         </Notice>
       )}
-      {liveShareId && live === 'stopped' && (
-        <Notice>{t('featureUi.calls.panel.liveDesktopStopped')}</Notice>
+      {liveEnded && (
+        <Notice>
+          {t(
+            live === 'stopped'
+              ? 'featureUi.calls.panel.liveDesktopStopped'
+              : 'featureUi.calls.panel.liveDesktopUnconfirmed'
+          )}
+        </Notice>
       )}
       {startingShare && (
         <Notice info>

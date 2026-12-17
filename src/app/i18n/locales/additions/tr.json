@@ -915,6 +915,7 @@
         "liveDesktopCancel": "Canlı masaüstü isteğini iptal et",
         "liveDesktopStop": "Canlı masaüstü işlemlerini durdur",
         "liveDesktopStopped": "Canlı işlemler kapalı. Yeniden denemek için bilgisayar erişimini kontrol edip yeni bir paylaşım başlatın.",
+        "liveDesktopUnconfirmed": "Sohbet artık canlı işlemleri iletmiyor. Bilgisayar Erişimi ayarlarını kontrol edin ve gerekirse denetim iznini kaldırın.",
         "audioBlocked": "Tarayıcınız aramanın sesini duraklattı.",
         "playSound": "Sesi çal",
         "resize": "Arama panelini yeniden boyutlandır",

@@ -37,6 +37,7 @@ export type StartNativeHud = (callbacks: {
   show(state: HudViewState): void;
   hide(): void;
   dispose(): void;
+  closed: Promise<void>;
   pid(): number | undefined;
 };
 
@@ -78,6 +79,7 @@ export const startNativeControlHud = (
     show: (state) => send({ type: 'show', ...state }),
     hide: () => send({ type: 'hide' }),
     dispose: transport.dispose,
+    closed: transport.closed,
     pid: transport.pid,
   };
 };

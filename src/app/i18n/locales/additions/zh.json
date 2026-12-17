@@ -898,6 +898,7 @@
         "liveDesktopCancel": "取消实时桌面请求",
         "liveDesktopStop": "停止实时桌面操作",
         "liveDesktopStopped": "实时操作已关闭。如需重试，请检查电脑访问权限并重新开始共享。",
+        "liveDesktopUnconfirmed": "聊天已停止转发实时操作。请检查“Mac 电脑访问”设置，必要时撤销控制权限。",
         "audioBlocked": "浏览器暂停了通话的声音。",
         "playSound": "播放声音",
         "resize": "调整通话面板大小",

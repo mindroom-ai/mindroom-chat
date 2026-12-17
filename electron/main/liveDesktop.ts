@@ -1,16 +1,22 @@
 import { isDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type { DesktopAccessDeviceStatus, DesktopResult } from '../../src/app/lib/desktopBridge';
 import {
+  LIVE_NOT_STARTED,
   LIVE_OPEN_TIMEOUT_MS,
   isLivePacket,
+  type LiveCall,
   type LiveEvent,
-  type LiveOpen,
   type LiveRequest,
 } from '../../src/app/lib/liveDesktop';
 import { isShellApprovalUrl } from './bundleProtocol';
 import type { CopilotSource } from './copilotCapture';
 import { bindingFromStatus } from './desktopAccessConsent';
-import { activeControllerScope, hasControllerConfig, isRecord } from './desktopBridgeStatus';
+import {
+  activeControllerScope,
+  hasControllerConfig,
+  isRecord,
+  otherSlotsStopped,
+} from './desktopBridgeStatus';
 import { handle, isAuthorized, onMainFrameNavigation } from './ipc';
 
 export type LiveCaptureProvider = {
@@ -23,15 +29,18 @@ export type LiveCaptureProvider = {
 type Options = {
   getMainWindow: () => Electron.BrowserWindow | undefined;
   consumeGesture: () => boolean;
+  overlayReady: (account: string) => boolean;
   capture: LiveCaptureProvider;
   bridge: {
     supportsLiveDesktop?(): boolean;
+    hasPendingStart?(): boolean;
     lastStatus(): DesktopAccessDeviceStatus | null;
     request(action: string, params: Record<string, unknown>, timeout: number): Promise<unknown>;
   };
 };
 
 const denied = { ok: false, code: 'LIVE_UNAVAILABLE' } as const;
+const notStarted = { ok: false, code: LIVE_NOT_STARTED } as const;
 const ok = { ok: true, value: undefined } as const;
 const isId = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 512 && /^[!-~]+$/.test(value);
@@ -54,12 +63,11 @@ function parse(args: unknown[]): LiveRequest | undefined {
   if (typeof shareId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(shareId))
     return undefined;
   const count = Object.keys(msg).length;
-  if (count === 2 && (kind === 'stop' || kind === 'ack' || kind === 'eligible'))
-    return { kind, shareId };
+  if (count === 2 && (kind === 'stop' || kind === 'ack')) return { kind, shareId };
   if (count === 3 && kind === 'packet' && isLivePacket(packet)) return { kind, shareId, packet };
   if (
     count === 9 &&
-    kind === 'open' &&
+    (kind === 'open' || kind === 'eligible') &&
     isDesktopAccountKey(accountKey) &&
     isId(roomId) &&
     roomId.startsWith('!') &&
@@ -101,7 +109,7 @@ function selectedWindow(
 }
 
 // Never use a renderer snapshot, infer a grant from saved consent, or launch a stopped helper.
-function binding(options: Options, owner: Electron.WebContents, call: LiveOpen) {
+function binding(options: Options, owner: Electron.WebContents, call: LiveCall) {
   const source = selectedWindow(options, owner, call.shareId);
   const status = options.bridge.lastStatus();
   const slot = status?.accounts[call.accountKey];
@@ -109,6 +117,8 @@ function binding(options: Options, owner: Electron.WebContents, call: LiveOpen) 
     !source ||
     !status?.device.permissions.gui_permissions_ready ||
     !slot ||
+    !otherSlotsStopped(status, call.accountKey) ||
+    !options.overlayReady(call.accountKey) ||
     !hasControllerConfig(slot) ||
     !slot.config.enabled ||
     slot.bridge.state !== 'control' ||
@@ -150,30 +160,32 @@ function binding(options: Options, owner: Electron.WebContents, call: LiveOpen) 
 /** A single, one-shot route for the primary app. Capture, helper and call stop independently. */
 export function registerLiveDesktopCapture(options: Options) {
   const { getMainWindow, consumeGesture, bridge, capture } = options;
-  let spent: string | undefined;
+  let spent: { shareId: string; closing?: Promise<DesktopResult<void>> } | undefined;
   let active:
     | {
         accountKey: string;
         close: () => void;
         check: () => boolean;
         host: (event: Record<string, unknown>) => void;
-        request: (msg: Exclude<LiveRequest, LiveOpen>) => Promise<DesktopResult<void>>;
+        request: (msg: Exclude<LiveRequest, LiveCall>) => Promise<DesktopResult<void>>;
       }
     | undefined;
 
-  async function open(call: LiveOpen, owner: Electron.WebContents) {
+  async function open(call: LiveCall, owner: Electron.WebContents) {
     const { shareId } = call;
-    const win = getMainWindow();
-    if (active || spent === shareId || !win?.isFocused() || !consumeGesture()) return denied;
-    const pin = binding(options, owner, call);
-    if (!pin) return denied;
+    if (active || spent?.shareId === shareId) return denied;
+    if (call.kind === 'open' && (!getMainWindow()?.isFocused() || !consumeGesture()))
+      return notStarted;
+    // A starting account counts as active in the helper even while its status says stopped.
+    const pin = !bridge.hasPendingStart?.() && binding(options, owner, call);
+    if (call.kind === 'eligible') return pin ? ok : denied;
+    if (!pin) return notStarted;
     const frame = owner.mainFrame;
     const keys = { account_key: call.accountKey, share_id: shareId };
     const authorized = () =>
       getMainWindow()?.webContents === owner &&
       isAuthorized({ sender: owner, senderFrame: frame }, owner) &&
       !isShellApprovalUrl(frame.url);
-    let helperClosed = false;
     let offered = false;
     let pending = 0;
     const queue: { packet: string; expires: number }[] = [];
@@ -187,11 +199,17 @@ export function registerLiveDesktopCapture(options: Options) {
         return false;
       }
     };
-    const close = () => {
-      if (active?.close !== close) return;
+    const closeHelper = async () => {
+      try {
+        await bridge.request('live_desktop_close', keys, 2000);
+        return ok;
+      } catch {
+        return denied;
+      }
+    };
+    const stop = (helperClosed = false) => {
+      if (active?.close !== close) return denied;
       active = undefined;
-      if (!helperClosed)
-        void bridge.request('live_desktop_close', keys, 2000).catch(() => undefined);
       clearTimeout(ackTimer);
       clearTimeout(deadline);
       clearTimeout(leaseTimer);
@@ -200,7 +218,14 @@ export function registerLiveDesktopCapture(options: Options) {
       unwatchNavigation();
       owner.off('render-process-gone', close);
       owner.off('unresponsive', close);
-      notify({ shareId });
+      if (spent?.shareId !== shareId) return notStarted;
+      // Computer Access can detach first. Let Chat join this same bounded close RPC.
+      spent.closing = helperClosed ? Promise.resolve(ok) : closeHelper();
+      notify(helperClosed ? { shareId, closed: true } : { shareId });
+      return spent.closing;
+    };
+    const close = () => {
+      void stop();
     };
     const check = () => {
       if (active?.close !== close) return false;
@@ -235,8 +260,7 @@ export function registerLiveDesktopCapture(options: Options) {
         if (event.account_key !== keys.account_key || event.share_id !== shareId || !check())
           return;
         if (event.type === 'live_desktop_closed') {
-          helperClosed = true;
-          close();
+          void stop(true);
         } else if (
           event.type !== 'live_desktop_packet' ||
           !isLivePacket(event.packet) ||
@@ -253,10 +277,7 @@ export function registerLiveDesktopCapture(options: Options) {
       },
       async request(msg) {
         if (msg.shareId !== shareId) return denied;
-        if (msg.kind === 'stop') {
-          close();
-          return ok;
-        }
+        if (msg.kind === 'stop') return stop();
         if (!offered || !check()) return denied;
         if (msg.kind === 'ack' && ackTimer) {
           clearTimeout(ackTimer);
@@ -283,10 +304,10 @@ export function registerLiveDesktopCapture(options: Options) {
       },
     };
     try {
-      if (!check()) return denied;
+      if (!check()) return notStarted;
       // The gesture only requests a prompt. The helper holds the device-wide interlock,
       // requires a physical decision before offering, and replies only after READY.
-      spent = shareId;
+      spent = { shareId };
       await bridge.request(
         'live_desktop_open',
         {
@@ -320,8 +341,10 @@ export function registerLiveDesktopCapture(options: Options) {
     },
     parse,
     async (msg, owner) => {
-      if (msg.kind === 'eligible') return selectedWindow(options, owner, msg.shareId) ? ok : denied;
-      return msg.kind === 'open' ? open(msg, owner) : (active?.request(msg) ?? denied);
+      if ('accountKey' in msg) return open(msg, owner);
+      if (msg.kind === 'stop' && spent?.shareId === msg.shareId && spent.closing)
+        return spent.closing;
+      return active?.request(msg) ?? denied;
     }
   );
   return {

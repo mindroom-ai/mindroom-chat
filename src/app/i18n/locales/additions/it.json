@@ -932,6 +932,7 @@
         "liveDesktopCancel": "Annulla la richiesta di azioni in tempo reale",
         "liveDesktopStop": "Interrompi le azioni in tempo reale sul desktop",
         "liveDesktopStopped": "Le azioni in tempo reale sono disattivate. Per riprovare, verifica l’accesso al computer e avvia una nuova condivisione.",
+        "liveDesktopUnconfirmed": "La chat non inoltra più le azioni in tempo reale. Verifica l’accesso al Mac e revoca il permesso di controllo se necessario.",
         "audioBlocked": "Il browser ha messo in pausa l’audio della chiamata.",
         "playSound": "Riproduci audio",
         "resize": "Ridimensiona il pannello della chiamata",

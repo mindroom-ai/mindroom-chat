@@ -932,6 +932,7 @@
         "liveDesktopCancel": "Annuler la demande d’actions en direct",
         "liveDesktopStop": "Arrêter les actions en direct sur le bureau",
         "liveDesktopStopped": "Les actions en direct sont désactivées. Pour réessayer, vérifiez l’accès à l’ordinateur et lancez un nouveau partage.",
+        "liveDesktopUnconfirmed": "Le chat ne transmet plus les actions en direct. Vérifiez l’accès au Mac et révoquez le droit de contrôle si nécessaire.",
         "audioBlocked": "Votre navigateur a mis en pause le son de l’appel.",
         "playSound": "Lire le son",
         "resize": "Redimensionner le panneau d’appel",

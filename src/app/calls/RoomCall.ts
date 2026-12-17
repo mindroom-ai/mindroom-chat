@@ -1421,8 +1421,8 @@ export class RoomCall {
     const { copilotShare: share, liveDesktop } = this.state;
     if (!this.media || !share || liveDesktop?.shareId === share.shareId) return;
     this.liveDesktop = startLiveDesktop(this, this.media, share, (state) => {
-      if (state === 'stopped') this.liveDesktop = undefined;
-      this.update({ liveDesktop: { state, shareId: share.shareId } });
+      if (state !== 'connecting' && state !== 'on') this.liveDesktop = undefined;
+      this.update({ liveDesktop: state && { state, shareId: share.shareId } });
     });
   }
 

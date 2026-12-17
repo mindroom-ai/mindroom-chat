@@ -932,6 +932,7 @@
         "liveDesktopCancel": "Cancelar solicitação de ações ao vivo",
         "liveDesktopStop": "Interromper ações ao vivo na área de trabalho",
         "liveDesktopStopped": "As ações ao vivo estão desativadas. Para tentar de novo, verifique o acesso ao computador e inicie um novo compartilhamento.",
+        "liveDesktopUnconfirmed": "O chat parou de encaminhar ações ao vivo. Verifique o acesso ao computador e revogue a permissão de controle se necessário.",
         "audioBlocked": "O seu navegador colocou o som da chamada em pausa.",
         "playSound": "Reproduzir som",
         "resize": "Redimensionar o painel da chamada",

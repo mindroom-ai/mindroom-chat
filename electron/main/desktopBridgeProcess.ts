@@ -158,6 +158,10 @@ export class DesktopBridgeProcess {
     return this.protocolVersion === 2 && this.liveDesktop;
   }
 
+  hasPendingStart(): boolean {
+    return [...this.pending.values()].some(({ action }) => action === 'start');
+  }
+
   supportsBrowserExtensionInstall(): boolean {
     // The RPCs arrived with protocol v2. A v1 helper may reject unknown actions without a request ID.
     return this.protocolVersion === 2;

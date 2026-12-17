@@ -27,6 +27,7 @@ const open = {
   agentUserId: '@mindroom_helper:matrix.test:8448',
   agentDeviceId: 'AGENT',
 };
+const eligible = { ...open, kind: 'eligible' };
 const keys = { account_key: accountKey, share_id: shareId };
 const packet = 'YWJj';
 const send = { kind: 'packet', shareId, packet };
@@ -69,6 +70,7 @@ function setup() {
     authority: { ...grant, controllers: { controller: grant } },
     pairing: { homeserver, session_state: 'ready', user_id: userId, device_id: 'HELPER' },
   };
+  const accounts: Record<string, unknown> = { [accountKey]: slot };
   const bridge = {
     supportsLiveDesktop: vi.fn(() => true),
     request: vi.fn(
@@ -77,7 +79,7 @@ function setup() {
     lastStatus: () =>
       normalizeHelperStatus({
         device: { permissions: { gui_permissions_ready: true } },
-        accounts: { [accountKey]: slot },
+        accounts,
       }),
   };
   const consumeGesture = vi.fn(() => true);
@@ -97,6 +99,7 @@ function setup() {
     bridge,
     capture,
     consumeGesture,
+    overlayReady: () => true,
     getMainWindow: () => win,
   });
   const invoke = mocks.ipcMain.handle.mock.lastCall?.[1] as (
@@ -120,6 +123,7 @@ function setup() {
     controller,
     grant,
     slot,
+    accounts,
     bridge,
     request,
     consumeGesture,
@@ -178,6 +182,8 @@ describe('live desktop IPC', () => {
     expect((await request(open, { ...frame })).ok).toBe(false);
     for (const bad of [
       send,
+      { kind: 'eligible', shareId },
+      { ...eligible, agentDeviceId: 'OTHER' },
       { ...open, source },
       { ...open, kind: 'grant_control' },
       { ...open, deviceId: 'HELPER' },
@@ -255,6 +261,7 @@ describe('live desktop IPC', () => {
     const settled = vi.fn();
     const opening = request(open).then(settled);
     expect(bridge.request).toHaveBeenCalledWith('live_desktop_open', expect.any(Object), 25000);
+    expect((await request({ kind: 'ack', shareId })).ok).toBe(false);
     expect((await request(send)).ok).toBe(false);
     expect(frame.send).not.toHaveBeenCalled();
     relay.host(event);
@@ -267,7 +274,7 @@ describe('live desktop IPC', () => {
     await request({ kind: 'stop', shareId });
   });
 
-  it('refuses a premature acknowledgement without a helper ping', async () => {
+  it('refuses an open completed without a helper ping', async () => {
     const { bridge, request } = setup();
     bridge.request.mockResolvedValueOnce({});
     expect((await request(open)).ok).toBe(false);
@@ -316,16 +323,76 @@ describe('live desktop IPC', () => {
     expect(bridge.request).toHaveBeenLastCalledWith('live_desktop_close', keys, expect.any(Number));
   });
 
+  it('requires every other slot to be explicitly stopped before consent', async () => {
+    const { accounts, request, bridge, relay } = setup();
+    const other = 'b'.repeat(64);
+    for (const state of ['observe_only', 'control', 'stopping', 'faulted', 'unknown']) {
+      accounts[other] = { account_key: other, bridge: { state } };
+      expect((await request(eligible)).ok).toBe(false);
+      expect(await request(open)).toEqual({ ok: false, code: 'LIVE_NOT_STARTED' });
+    }
+    expect(bridge.request).not.toHaveBeenCalled();
+    accounts[other] = { account_key: other, bridge: { state: 'stopped' } };
+    expect((await request(eligible)).ok).toBe(true);
+    expect((await request(open)).ok).toBe(true);
+    accounts[other] = { account_key: other, bridge: { state: 'observe_only' } };
+    relay.check();
+    expect((await request(send)).ok).toBe(false);
+    expect(bridge.request).toHaveBeenLastCalledWith('live_desktop_close', keys, 2000);
+  });
+
+  it('rechecks the grant without spending a gesture or the share before a prompt', async () => {
+    const { request, grant, consumeGesture, bridge } = setup();
+    expect((await request(eligible)).ok).toBe(true);
+    grant.control_available = false;
+    expect((await request(eligible)).ok).toBe(false);
+    expect(consumeGesture).not.toHaveBeenCalled();
+    expect(await request(open)).toEqual({ ok: false, code: 'LIVE_NOT_STARTED' });
+    expect(bridge.request).not.toHaveBeenCalled();
+    grant.control_available = true;
+    expect((await request(eligible)).ok).toBe(true);
+    expect((await request(open)).ok).toBe(true);
+    await request({ kind: 'stop', shareId });
+    expect((await request(eligible)).ok).toBe(false);
+  });
+
+  it.each([
+    { main: true, closed: true },
+    { main: true, closed: false },
+    { main: false, closed: true },
+    { main: false, closed: false },
+  ])('detaches immediately and waits for close: %o', async ({ main, closed }) => {
+    const { request, bridge, relay } = setup();
+    expect((await request(open)).ok).toBe(true);
+    let release!: () => void;
+    bridge.request.mockReturnValueOnce(
+      new Promise<void>((resolve, reject) => {
+        release = () => (closed ? resolve() : reject(new Error('timeout')));
+      })
+    );
+    // Main can detach first (Computer Access Stop). Chat must observe the same close result.
+    if (main) relay.close(accountKey);
+    const settled = vi.fn();
+    const stopping = request({ kind: 'stop', shareId }).then(settled);
+    expect((await request(send)).ok).toBe(false);
+    expect((await request(open)).ok).toBe(false);
+    expect(settled).not.toHaveBeenCalled();
+    release();
+    await stopping;
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ ok: closed }));
+    expect(bridge.request).toHaveBeenCalledTimes(2);
+    expect((await request(eligible)).ok).toBe(false);
+  });
+
   it('only offers a pinned window, even with computer scope or a later source switch', async () => {
     const { capture, request, grant, bridge, change, consumeGesture } = setup();
     const display = { kind: 'display' as const, displayId: '2' };
-    const eligibility = { kind: 'eligible', shareId };
-    expect((await request(eligibility)).ok).toBe(true);
+    expect((await request(eligible)).ok).toBe(true);
     expect(consumeGesture).not.toHaveBeenCalled();
     expect(bridge.request).not.toHaveBeenCalled();
     grant.control_scope = 'computer';
     capture.getCopilotCapture.mockReturnValueOnce({ shareId, source: display });
-    expect((await request(eligibility)).ok).toBe(false);
+    expect((await request(eligible)).ok).toBe(false);
     capture.getCopilotCapture.mockReturnValueOnce({ shareId, source: display });
     expect((await request(open)).ok).toBe(false);
     expect((await request(open)).ok).toBe(true);
@@ -343,7 +410,7 @@ describe('live desktop IPC', () => {
     relay.host({ ...keys, v: 2, type: 'live_desktop_closed' });
     relay.host(event);
     expect(frame.send).toHaveBeenCalledTimes(2);
-    expect(frame.send).toHaveBeenLastCalledWith('desktop:live-event', { shareId });
+    expect(frame.send).toHaveBeenLastCalledWith('desktop:live-event', { shareId, closed: true });
     expect((await request({ kind: 'ack', shareId })).ok).toBe(false);
     expect(bridge.request).toHaveBeenCalledTimes(1);
   });
@@ -358,6 +425,7 @@ describe('live desktop IPC', () => {
       if (why === 'ambiguous') slot.config.controllers.push(controller);
       if (why === 'requester') controller.allowed_requester_ids = [];
       if (why === 'scope') slot.config.allowed_app_ids = [];
+      expect((await request(eligible)).ok).toBe(false);
       expect((await request(open)).ok).toBe(false);
       expect(bridge.request).not.toHaveBeenCalled();
     }

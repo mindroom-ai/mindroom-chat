@@ -84,7 +84,7 @@ import {
 } from './desktopAccessConsent';
 import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAccessIpc';
 import { DesktopHelperError, normalizeHelperStatus } from './desktopBridgeProcess';
-import { confirmsNoControllerGrants, normalizeSlotStatus } from './desktopBridgeStatus';
+import { confirmsNoControllerGrants, isRecord, normalizeSlotStatus } from './desktopBridgeStatus';
 import { createDesktopControlHud, HUD_DEFAULT_LINGER_MS } from './desktopControlHud';
 import * as hudTransport from './nativeControlHud';
 import type { StartNativeHud } from './nativeControlHud';
@@ -5546,7 +5546,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 
 describe('desktop control HUD integration', () => {
-  it('clears idle marks and fences a pending confirmation on lock without sleep', async () => {
+  const overlayHarness = () => {
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
     });
@@ -5595,6 +5595,37 @@ describe('desktop control HUD integration', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
+    return { access, commands, fake, host, launch, windows, yieldStatus };
+  };
+
+  it.each(['revoke_control', 'stop'])('restores a surviving grant after %s fails', async (rpc) => {
+    const { access, commands, fake, host, launch } = overlayHarness();
+    try {
+      host.onOverlayReady();
+      await fake.client.start();
+      const failure = new Error('refused');
+      vi.mocked(fake.client.request).mockImplementation(async (action) => {
+        if (action === rpc) throw failure;
+        return {};
+      });
+      access.noteGesture();
+      const refused = { ok: false, message: failure.message };
+      const result =
+        rpc === 'revoke_control'
+          ? expect(access.stopActiveControl()).rejects.toBe(failure)
+          : expect(access.revokeAccount(testAccountKey)).resolves.toMatchObject(refused);
+      expect(commands.at(-1)).toEqual({ type: 'clear' });
+      await result;
+      await setImmediate();
+      expect(launch).toHaveBeenCalledTimes(2);
+    } finally {
+      await access.stop();
+      launch.mockRestore();
+    }
+  });
+
+  it('clears idle marks and fences a pending confirmation on lock without sleep', async () => {
+    const { access, commands, fake, host, launch, windows, yieldStatus } = overlayHarness();
     try {
       const account_key = testAccountKey;
       const command = (value: Record<string, unknown>) =>
@@ -5643,11 +5674,12 @@ describe('desktop control HUD integration', () => {
       ]);
       send?.({ type: 'confirm_result', requestId, decision: 'approve' });
       await setImmediate();
-      expect(fake.client.request).toHaveBeenCalledWith(
-        'overlay_event',
-        { account_key, event: { type: 'confirm_result', requestId, decision: 'cancel' } },
-        2000
-      );
+      const results = vi.mocked(fake.client.request).mock.calls.filter(([, params]) => {
+        const event = params?.event;
+        return isRecord(event) && event.type === 'confirm_result' && event.requestId === requestId;
+      });
+      const cancelled = { type: 'confirm_result', requestId, decision: 'cancel' };
+      expect(results).toEqual([['overlay_event', { account_key, event: cancelled }, 2000]]);
       expect(fake.client.request).toHaveBeenLastCalledWith(
         'set_excluded_windows',
         { window_ids: [30], interactive_window_ids: [30], overlay_available: false },
@@ -5706,7 +5738,13 @@ describe('desktop control HUD integration', () => {
     });
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => 321 };
+    const native = {
+      show: vi.fn(),
+      hide: vi.fn(),
+      dispose: vi.fn(),
+      pid: () => 321,
+      closed: deferred().promise,
+    };
     const startNativeHud = vi.fn<StartNativeHud>().mockReturnValue(native);
     let stopShortcutHandler: (() => void) | undefined;
     const registerStopShortcut = vi.fn((cb: () => void) => {

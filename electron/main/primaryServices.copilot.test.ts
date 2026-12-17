@@ -9,7 +9,8 @@ function child(pid: number) {
   const stdout = new PassThrough();
   const stdin = new PassThrough();
   const send = (frame: unknown) => stdout.write(`${JSON.stringify(frame)}\n`);
-  const sent: { action?: string; parameters?: unknown }[] = [];
+  const sent: { request_id?: string; action?: string; parameters?: unknown }[] = [];
+  const accounts: Record<string, unknown> = {};
   const proc = Object.assign(new EventEmitter(), {
     pid,
     stdin,
@@ -17,6 +18,7 @@ function child(pid: number) {
     stderr: new PassThrough(),
     send,
     sent,
+    accounts,
     kill: vi.fn(),
   });
   stdin.on('finish', () => proc.emit('exit', 0, null));
@@ -24,8 +26,8 @@ function child(pid: number) {
     if (line.toString() === 'frame\n') return;
     const request = JSON.parse(line.toString()) as { request_id?: string; action?: string };
     sent.push(request);
-    if (!request.request_id) return;
-    const result = request.action === 'status' ? { status: { device: {}, accounts: {} } } : {};
+    if (!request.request_id || request.action === 'start') return;
+    const result = request.action === 'status' ? { status: { device: {}, accounts } } : {};
     queueMicrotask(() =>
       send({ type: 'response', request_id: request.request_id, ok: true, result })
     );
@@ -153,6 +155,15 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
       const { copilotCapture: screen, liveDesktop: live } = bridge;
       if (!screen || !live) throw new Error('Missing preload surface');
       vi.useFakeTimers();
+      if (loss === 'button') {
+        // A second saved account still reports stopped while its start RPC is in flight.
+        const other = 'b'.repeat(64);
+        host.accounts[other] = {
+          account_key: other,
+          config: { enabled: true, controllers: [{}], allowed_app_ids: ['app'] },
+          bridge: { state: 'stopped' },
+        };
+      }
       const starting = access.start();
       expect(host.stdout.listenerCount('data')).toBe(1);
       host.send({
@@ -161,7 +172,8 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
         capabilities: ['overlay_v1', 'live_desktop_v1'],
       });
       expect(host.sent.at(-1)).toMatchObject({ action: 'set_excluded_windows' });
-      await starting;
+      if (loss === 'button') await vi.advanceTimersByTimeAsync(0);
+      else await starting;
       const userId = '@self:test',
         agentUserId = '@agent:test',
         agentDeviceId = 'BOT';
@@ -200,10 +212,11 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
         type: 'status',
         status: {
           device: { permissions: { gui_permissions_ready: true } },
-          accounts: { [accountKey]: slot },
+          accounts: { ...host.accounts, [accountKey]: slot },
         },
       });
-      overlay.send({ type: 'overlay_windows', windowIds: [31, 34, 32, 33] });
+      const windows = { type: 'overlay_windows', windowIds: [31, 34, 32, 33] };
+      if (loss !== 'lease') overlay.send(windows);
       control.send({ type: 'hud_windows', windowIds: [7] });
       const frame = { v: 2, account_key: accountKey };
       host.send({ ...frame, type: 'foreground_yield', yielding: true });
@@ -225,6 +238,33 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
       const exclusions = () => host.sent.filter((m) => m.action === 'set_excluded_windows').at(-1);
       capture.send({ type: 'selected', source, windowIds: [9] });
       expect((await screen.ready(shareId)).ok).toBe(true);
+      access.noteGesture();
+      expect((await live.request(open)).ok).toBe(false);
+      const first = screen.frame(shareId);
+      capture.send({ type: 'frame', jpeg: '/9j/2Q==' });
+      expect((await first).ok).toBe(true);
+      const eligible = { ...open, kind: 'eligible' } as const;
+      if (loss === 'lease' || loss === 'button') {
+        // Neither delayed HUD readiness nor a concurrent start may spend this share.
+        expect((await live.request(eligible)).ok).toBe(false);
+        access.noteGesture();
+        expect(await live.request(open)).toEqual({ ok: false, code: 'LIVE_NOT_STARTED' });
+        expect(host.sent.some((m) => m.action === 'live_desktop_open')).toBe(false);
+        const refresh = vi.fn();
+        const unsubscribe = bridge.onShellEvent(({ type }) => {
+          if (type === 'desktop-access-status') refresh();
+        });
+        if (loss === 'lease') overlay.send(windows);
+        else {
+          const start = host.sent.find((m) => m.action === 'start');
+          expect(start?.request_id).toBeTruthy();
+          host.send({ type: 'response', request_id: start?.request_id, ok: false });
+          await starting;
+        }
+        await vi.advanceTimersByTimeAsync(0);
+        expect(refresh).toHaveBeenCalled();
+        unsubscribe();
+      }
       expect(exclusions()).toMatchObject({
         v: 2,
         parameters: {
@@ -233,11 +273,7 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
           overlay_available: true,
         },
       });
-      access.noteGesture();
-      expect((await live.request(open)).ok).toBe(false);
-      const first = screen.frame(shareId);
-      capture.send({ type: 'frame', jpeg: '/9j/2Q==' });
-      expect((await first).ok).toBe(true);
+      expect((await live.request(eligible)).ok).toBe(true);
       expect((await live.request(open)).ok).toBe(false);
       const event = vi.fn();
       const off = live.listen(event);
@@ -337,7 +373,7 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
     } finally {
       services.close();
       const stopping = access.stop();
-      await vi.advanceTimersByTimeAsync(0);
+      if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
       await stopping;
     }
   }

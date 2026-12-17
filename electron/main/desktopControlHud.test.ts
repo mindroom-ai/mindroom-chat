@@ -382,23 +382,25 @@ describe('deriveDesktopControlHudState', () => {
   });
 });
 
-const makeNative = (pid = 321) => ({
-  show: vi.fn(),
-  hide: vi.fn(),
-  dispose: vi.fn(),
-  pid: () => pid,
-});
+const makeNative = (pid = 321) => {
+  let exit!: () => void;
+  const closed = new Promise<void>((resolve) => {
+    exit = resolve;
+  });
+  return { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => pid, closed, exit };
+};
 const makeHud = () => {
   const native = makeNative();
   const startNativeHud = vi.fn<StartNativeHud>().mockReturnValue(native);
   const onStop = vi.fn();
-  const hud = createDesktopControlHud({ platform: 'darwin', startNativeHud, onStop });
+  const onWindows = vi.fn();
+  const hud = createDesktopControlHud({ platform: 'darwin', startNativeHud, onStop, onWindows });
   const callbacks = (index = 0) => {
     const value = startNativeHud.mock.calls[index]?.[0];
     if (!value) throw new Error('expected native HUD to start');
     return value;
   };
-  return { hud, native, startNativeHud, onStop, callbacks };
+  return { hud, native, startNativeHud, onStop, onWindows, callbacks };
 };
 
 describe('createDesktopControlHud', () => {
@@ -522,6 +524,28 @@ describe('createDesktopControlHud', () => {
     hud.dispose();
   });
 
+  it('keeps each Stop window excluded until its own process exits', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { hud, native, startNativeHud, onWindows, callbacks } = makeHud();
+    hud.update(makeActiveSnapshot());
+    callbacks().onWindows?.([35]);
+    callbacks().onFailure(new Error('EPIPE'));
+    expect(onWindows).toHaveBeenLastCalledWith([35]);
+    const next = makeNative(654);
+    startNativeHud.mockReturnValueOnce(next);
+    hud.update(makeSnapshot({ helperRunning: false }));
+    hud.update(makeActiveSnapshot());
+    callbacks(1).onWindows?.([36]);
+    expect(onWindows).toHaveBeenLastCalledWith([35, 36]);
+    native.exit();
+    await native.closed;
+    hud.dispose();
+    expect(onWindows).toHaveBeenLastCalledWith([36]);
+    next.exit();
+    await next.closed;
+    expect(onWindows).toHaveBeenLastCalledWith([]);
+  });
+
   it('ends an expired drag linger if the helper exits before emitting drag-end', () => {
     const { hud, native, callbacks } = makeHud();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -596,7 +620,7 @@ describe('createDesktopControlHud', () => {
 });
 
 it('pauses only the matching slot, keeps Stop, and restores the current target including on a slot switch', () => {
-  const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => 123 };
+  const native = makeNative(123);
   const onWindows = vi.fn();
   const onStop = vi.fn();
   const startNativeHud = vi.fn<StartNativeHud>().mockReturnValue(native);
@@ -629,12 +653,12 @@ it('pauses only the matching slot, keeps Stop, and restores the current target i
   expect(native.show.mock.lastCall?.[0]).toMatchObject({ label: 'Controlling Notes' });
   hud.dispose();
   callbacks?.onWindows?.([36]);
-  expect(onWindows).toHaveBeenLastCalledWith([]);
+  expect(onWindows).toHaveBeenLastCalledWith([35]);
 });
 
 it('clears Paused between status polls without dropping Stop during linger', () => {
   vi.useFakeTimers();
-  const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => 123 };
+  const native = makeNative(123);
   const onStop = vi.fn();
   const startNativeHud = vi.fn<StartNativeHud>().mockReturnValue(native);
   const hud = createDesktopControlHud({ platform: 'darwin', startNativeHud, onStop });

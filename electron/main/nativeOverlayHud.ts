@@ -31,7 +31,8 @@ export class NativeOverlayHud {
   private hud?: ReturnType<typeof startHudProcess>;
   private startup?: Timer;
   private retiring?: Promise<void>;
-  private restart = false;
+  private startsLeft = 0;
+  private available = false;
   private windows: number[] = [];
   private grants = new Set<string>();
   private readonly drawings = new Map<string, Drawing>();
@@ -44,10 +45,21 @@ export class NativeOverlayHud {
   constructor(
     private readonly request: Request,
     private readonly binaryPath?: string,
-    private control: number[] = []
+    private control: number[] = [],
+    private readonly readinessChanged?: () => void
   ) {
     listeners.add(this.publish);
     this.publish();
+  }
+
+  liveReady(account: string) {
+    return !!this.hud && this.available && this.grants.has(account);
+  }
+
+  private setAvailable(available: boolean) {
+    if (this.available === available) return;
+    this.available = available;
+    if (!this.disposed) this.readinessChanged?.();
   }
 
   setControlWindows(ids: number[]) {
@@ -81,12 +93,16 @@ export class NativeOverlayHud {
   private async drain() {
     while (this.queued && !this.disposed) {
       const update = this.queued;
+      const hud = this.hud;
       this.queued = undefined;
       try {
         await this.request('set_excluded_windows', update, 2000);
       } catch {
         if (this.hud) this.disconnect();
+        continue;
       }
+      // The helper cannot open a consent prompt until it accepts this HUD's exclusions.
+      if (hud && hud === this.hud && update.overlay_available === true) this.setAvailable(true);
     }
     this.published = undefined;
   }
@@ -108,12 +124,15 @@ export class NativeOverlayHud {
     if (this.confirmation && !grants.has(this.confirmation.account)) this.cancel(this.confirmation);
     if (!grants.size && this.hud && !this.confirmation) this.disconnect();
     if (!first || !grants.size) return;
-    if (this.retiring) this.restart = true;
-    else this.start();
+    // One launch and one replacement per uninterrupted grant session, never per status poll.
+    this.startsLeft = this.hud ? 1 : 2;
+    this.start();
   }
 
   private start() {
     if (this.disposed || this.hud || !this.binaryPath || !this.grants.size) return;
+    if (this.retiring || !this.startsLeft) return;
+    this.startsLeft -= 1;
     try {
       const hud = startHudProcess(
         this.binaryPath,
@@ -298,9 +317,9 @@ export class NativeOverlayHud {
       this.publish();
       await this.published;
       this.retiring = undefined;
-      if (this.restart) this.start();
-      this.restart = false;
+      this.start();
     });
+    this.setAvailable(false);
   }
 
   waitForExit() {

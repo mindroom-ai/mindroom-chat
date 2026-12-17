@@ -898,6 +898,7 @@
         "liveDesktopCancel": "取消即時桌面要求",
         "liveDesktopStop": "停止即時桌面操作",
         "liveDesktopStopped": "即時操作已關閉。若要再試一次，請檢查電腦存取權限並重新開始分享。",
+        "liveDesktopUnconfirmed": "聊天已停止轉送即時操作。請檢查「Mac 電腦存取」設定，必要時撤銷控制權限。",
         "audioBlocked": "瀏覽器暫停了通話的聲音。",
         "playSound": "播放聲音",
         "resize": "調整通話面板大小",

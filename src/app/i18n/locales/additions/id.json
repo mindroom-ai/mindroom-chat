@@ -898,6 +898,7 @@
         "liveDesktopCancel": "Batalkan permintaan tindakan langsung",
         "liveDesktopStop": "Hentikan tindakan desktop langsung",
         "liveDesktopStopped": "Tindakan langsung dinonaktifkan. Untuk mencoba lagi, periksa Akses Komputer dan mulai berbagi lagi.",
+        "liveDesktopUnconfirmed": "Chat berhenti meneruskan tindakan langsung. Periksa Akses Komputer dan cabut izin kontrol jika perlu.",
         "audioBlocked": "Browser Anda menjeda suara panggilan.",
         "playSound": "Putar suara",
         "resize": "Ubah ukuran panel panggilan",

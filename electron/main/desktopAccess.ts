@@ -435,6 +435,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   let live: ReturnType<typeof registerLiveDesktopCapture> | undefined;
+  const liveReadinessChanged = () => {
+    live?.check();
+    if (!stopped && !stopPromise) options.onStatusChange(buildSnapshot());
+  };
   const retireHelper = (unexpected: boolean) => {
     live?.close();
     overlay?.dispose();
@@ -471,7 +475,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       overlay = new NativeOverlayHud(
         (...args) => bridge.request(...args),
         options.nativeOverlayPath,
-        controlWindows
+        controlWindows,
+        liveReadinessChanged
       );
     },
     onHudFrame: (frame: DesktopHudFrame) => {
@@ -612,6 +617,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       bridge,
       capture: options.liveCapture,
       getMainWindow: options.getMainWindow,
+      overlayReady: (account) => overlay?.liveReady(account) === true,
       consumeGesture: () =>
         !stopped && !stopPromise && stopsInProgress === 0 && !isRevoking() && consumeGesture(),
     });
@@ -767,11 +773,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     timeoutMs?: number
   ): Promise<T & { status?: DesktopAccessDeviceStatus }> => {
     const previous = latestStatus;
-    const result = await client.request<T & { status?: DesktopAccessDeviceStatus }>(
+    let pending = client.request<T & { status?: DesktopAccessDeviceStatus }>(
       action,
       parameters,
       timeoutMs
     );
+    if (action === 'start' && live) {
+      liveReadinessChanged();
+      pending = pending.finally(liveReadinessChanged);
+    }
+    const result = await pending;
     // Real helper replies publish status before resolving. Never overwrite a newer notification.
     if (result.status && latestStatus === previous) {
       // Re-pairing clears and revokes this controller explicitly, including for a reply-only client.
@@ -1084,6 +1095,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       return await revokeActiveControl();
     } finally {
       stopsInProgress -= 1;
+      syncOverlay();
     }
   };
 
@@ -1196,6 +1208,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       return toError(error);
     } finally {
       revocation.active = false;
+      syncOverlay();
     }
   };
 

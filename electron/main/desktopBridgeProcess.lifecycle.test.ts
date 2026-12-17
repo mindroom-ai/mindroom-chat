@@ -126,12 +126,16 @@ it('negotiates live packets per v2 child and never interprets them as RPC replie
     '{"type":"hello","protocol_version":2,"capabilities":["live_desktop_v1","overlay_v1"]}\n'
   );
   await start;
+  const starting = bridge.request('start');
+  expect(bridge.hasPendingStart()).toBe(true);
   expect(bridge.supportsLiveDesktop()).toBe(true);
   const frame = { v: 2, type: 'live_desktop_closed', account_key: 'account', share_id: 'share' };
   first.stdout.write(`${JSON.stringify(frame)}\n`);
   first.stdout.write(`${JSON.stringify({ ...frame, request_id: 'bad' })}\n`);
   expect(onLiveDesktop).toHaveBeenCalledExactlyOnceWith(frame);
   first.emit('exit', 1, null);
+  await expect(starting).rejects.toMatchObject({ code: 'helper_exited' });
+  expect(bridge.hasPendingStart()).toBe(false);
   expect(bridge.supportsLiveDesktop()).toBe(false);
   const restart = bridge.start();
   next.stdout.write('{"type":"hello","protocol_version":2,"capabilities":["live_desktop_v1"]}\n');

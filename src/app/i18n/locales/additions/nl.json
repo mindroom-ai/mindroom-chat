@@ -915,6 +915,7 @@
         "liveDesktopCancel": "Verzoek om live acties annuleren",
         "liveDesktopStop": "Live acties op het bureaublad stoppen",
         "liveDesktopStopped": "Live acties staan uit. Controleer de computertoegang en deel opnieuw om het nog eens te proberen.",
+        "liveDesktopUnconfirmed": "De chat stuurt geen live acties meer door. Controleer de computertoegang en trek zo nodig de toestemming voor bediening in.",
         "audioBlocked": "Je browser heeft het geluid van de oproep gepauzeerd.",
         "playSound": "Geluid afspelen",
         "resize": "Grootte van het oproepvenster wijzigen",

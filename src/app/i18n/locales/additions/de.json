@@ -915,6 +915,7 @@
         "liveDesktopCancel": "Anfrage für Live-Aktionen abbrechen",
         "liveDesktopStop": "Live-Aktionen auf dem Desktop beenden",
         "liveDesktopStopped": "Live-Aktionen sind aus. Prüfe den Computerzugriff und starte eine neue Freigabe, um es erneut zu versuchen.",
+        "liveDesktopUnconfirmed": "Chat leitet keine Live-Aktionen mehr weiter. Prüfe den Computerzugriff und entziehe bei Bedarf die Steuerungsberechtigung.",
         "audioBlocked": "Dein Browser hat den Ton des Anrufs angehalten.",
         "playSound": "Ton abspielen",
         "resize": "Größe der Anrufansicht ändern",

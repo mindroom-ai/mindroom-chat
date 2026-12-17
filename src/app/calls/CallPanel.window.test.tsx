@@ -6,6 +6,7 @@ import type { Room } from 'matrix-js-sdk';
 import { IconButton } from 'folds';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { desktopAccountKey } from '../lib/desktopAccountKey';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { PanelFrameProvider, type PanelFrame } from '../ui/panels/panelFrameContext';
 import { useInert } from '../lib/hooks/useInert';
@@ -185,6 +186,11 @@ const agentCall = (origin: { roomId: string; threadId?: string }) => {
   calls.active = {
     call: {
       room: callRoom,
+      mx: {
+        getUserId: () => USER,
+        getDeviceId: () => 'DEVICE',
+        getHomeserverUrl: () => 'https://panel.test',
+      },
       ...callMethods,
       getState: () => calls.state,
     } as unknown as ActiveCall['call'],
@@ -689,9 +695,15 @@ describe('the control bar', () => {
     fireEvent.click(cancel);
     expect(callMethods.setLiveDesktop).toHaveBeenCalledWith(false);
     expect(setScreenShare).not.toHaveBeenCalled();
-    calls.state = { ...calls.state, liveDesktop: { state: 'stopped', shareId: share.shareId } };
+    calls.state = { ...calls.state, liveDesktop: { state: 'unconfirmed', shareId: share.shareId } };
     rerender(panel());
     expect(document.activeElement).toBe(button('Stop Screenshare'));
+    expect(screen.getByText(/Chat stopped forwarding live actions.*Computer Access/)).toBeTruthy();
+    expect(screen.queryByText(/Live actions are off/)).toBeNull();
+    expect(button('Allow live desktop actions')).toBeNull();
+    calls.state = { ...calls.state, liveDesktop: { state: 'stopped', shareId: share.shareId } };
+    rerender(panel());
+    expect(screen.getByText(/Live actions are off/)).toBeTruthy();
   });
 
   it.each([true, false])('restores lost live focus only when held: %s', (focused) => {
@@ -715,14 +727,41 @@ describe('the control bar', () => {
   it('offers live actions separately on the current protected agent share only', async () => {
     agentCall({ roomId: room.roomId });
     const request = vi.fn(async () => ({ ok: true }));
-    vi.stubGlobal('mindroomDesktop', { liveDesktop: { request } });
+    let refresh!: () => void;
+    const off = vi.fn();
+    const onShellEvent = (listener: (event: { type: string }) => void) => {
+      refresh = () => listener({ type: 'desktop-access-status' });
+      return off;
+    };
+    vi.stubGlobal('mindroomDesktop', { liveDesktop: { request }, onShellEvent });
     try {
       const { rerender } = renderPanel();
       expect(button('Allow live desktop actions')).toBeNull();
       calls.state = { ...calls.state!, screenShare: true, copilotShare: share };
       rerender(panel());
-      const control = await screen.findByRole('button', { name: 'Allow live desktop actions' });
-      expect(request).toHaveBeenCalledWith({ kind: 'eligible', shareId: 'one' });
+      expect(request).toHaveBeenCalledWith({
+        kind: 'eligible',
+        ...share,
+        userId: USER,
+        deviceId: 'DEVICE',
+        roomId: callRoom.roomId,
+        accountKey: desktopAccountKey('https://panel.test', USER),
+      });
+      const name = 'Allow live desktop actions';
+      await screen.findByRole('button', { name });
+      let stale!: () => void;
+      request.mockReturnValueOnce(
+        new Promise((resolve) => {
+          stale = () => resolve({ ok: true });
+        })
+      );
+      refresh();
+      request.mockResolvedValueOnce({ ok: false });
+      await act(async () => refresh());
+      await act(async () => stale());
+      expect(button(name)).toBeNull();
+      await act(async () => refresh());
+      const control = screen.getByRole('button', { name });
       control.focus();
       press('Allow live desktop actions');
       expect(callMethods.setLiveDesktop).toHaveBeenCalledWith(true);
@@ -732,6 +771,7 @@ describe('the control bar', () => {
       };
       rerender(panel());
       expect(document.activeElement).toBe(button('Cancel live desktop request'));
+      expect(off).toHaveBeenCalledOnce();
       calls.state = { ...calls.state, liveDesktop: { state: 'on', shareId: share.shareId } };
       rerender(panel());
       expect(document.activeElement).toBe(control);

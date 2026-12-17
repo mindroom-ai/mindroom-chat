@@ -49,6 +49,9 @@ export const createDesktopControlHud = ({
   unregisterStopShortcut = () => globalShortcut.unregister(HUD_STOP_ACCELERATOR),
 }: DesktopControlHudOptions): DesktopControlHudHandle => {
   let connection: Connection | undefined;
+  // A retiring panel can still be visible when the next session starts.
+  const windows = new Map<Connection, number[]>();
+  const publishWindows = () => onWindows?.([...new Set(Array.from(windows.values()).flat())]);
   // The session (including linger) owns the Stop shortcut even if no panel is available.
   let active = false;
   let shortcutRegistered = false;
@@ -100,7 +103,6 @@ export const createDesktopControlHud = ({
   const failNative = (attempt: Connection, error: unknown) => {
     if (connection !== attempt) return;
     connection = undefined;
-    onWindows?.([]);
     nativeDragging = false;
     console.warn('[desktop control HUD] Native HUD unavailable:', error);
     if (lingerExpired) hideAndRelease();
@@ -120,7 +122,9 @@ export const createDesktopControlHud = ({
     try {
       const hud = startNativeHud({
         onWindows: (ids) => {
-          if (connection === attempt) onWindows?.(ids);
+          if (connection !== attempt) return;
+          windows.set(attempt, ids);
+          publishWindows();
         },
         onFailure: (error) => failNative(attempt, error),
         onEvent: (event) => {
@@ -136,6 +140,9 @@ export const createDesktopControlHud = ({
             if (lingerExpired) hideAndRelease();
           }
         },
+      });
+      void hud.closed.then(() => {
+        if (windows.delete(attempt)) publishWindows();
       });
       if (connection === attempt) attempt.hud = hud;
       else hud.dispose();
@@ -194,7 +201,6 @@ export const createDesktopControlHud = ({
     releaseStopShortcut();
     const hud = connection?.hud;
     connection = undefined;
-    onWindows?.([]);
     hud?.dispose();
   };
 

@@ -51,7 +51,17 @@ const calls = (name: string) =>
   request.mock.calls.filter(([action]) => action === name).map(([, params]) => params);
 const events = () => calls('overlay_event');
 const exclusions = () => calls('set_excluded_windows');
+const holdRequest = () => {
+  let finish!: () => void;
+  request.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  return finish;
+};
 const tick = () => vi.advanceTimersByTimeAsync(0);
+const readinessChanged = vi.fn();
 let hud: NativeOverlayHud;
 let proc: ReturnType<typeof child>;
 
@@ -60,7 +70,8 @@ beforeEach(() => {
   vi.mocked(spawn).mockReset();
   request.mockReset().mockResolvedValue({});
   proc = child();
-  hud = new NativeOverlayHud(request, process.execPath);
+  readinessChanged.mockClear();
+  hud = new NativeOverlayHud(request, process.execPath, [], readinessChanged);
 });
 afterEach(() => {
   hud.dispose();
@@ -88,12 +99,7 @@ describe('trusted native overlay bridge', () => {
       expect.anything()
     );
     await tick();
-    let finish!: () => void;
-    request.mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      })
-    );
+    const finish = holdRequest();
     proc.stdout.write('{"type":"overlay_win');
     proc.stdout.write('dows","windowIds":[5,6,7]}\n');
     hud.command(a, draw);
@@ -106,8 +112,13 @@ describe('trusted native overlay bridge', () => {
     });
     expect(events()).toEqual([]);
     expect(proc.commands).toEqual([]);
+    expect(hud.liveReady(a)).toBe(false);
+    expect(readinessChanged).not.toHaveBeenCalled();
     finish();
     await tick();
+    expect(hud.liveReady(a)).toBe(true);
+    expect(hud.liveReady(b)).toBe(false);
+    expect(readinessChanged).toHaveBeenCalledOnce();
     expect(proc.commands).toEqual([draw]);
     expect(events()).toEqual([]);
     proc.send({ ...shown, id: 'wrong' });
@@ -171,6 +182,8 @@ describe('trusted native overlay bridge', () => {
     const ids = Array.from({ length: 32 }, (_, i) => 100 + i);
     hud.setControlWindows(ids);
     setCaptureHudWindows(share, [200]);
+    expect(proc.stdin.writableEnded).toBe(true);
+    hud.update(new Set());
     proc.emit('exit', 0);
     await tick();
     expect(exclusions().at(-1)).toEqual({
@@ -180,15 +193,20 @@ describe('trusted native overlay bridge', () => {
     });
   });
 
-  it.each([[0], [-1], [1.2], [2 ** 32], [1, 1], Array.from({ length: 33 }, (_, i) => i + 1)])(
-    'refuses invalid window IDs including %j',
-    async (...ids) => {
-      hud.update(new Set([a]));
-      proc.send({ ...windows, windowIds: ids });
-      await tick();
-      expect(exclusions().every((update) => update.overlay_available === false)).toBe(true);
-    }
-  );
+  it.each([
+    [1, 2],
+    [0, 2, 3],
+    [-1, 2, 3],
+    [1.2, 2, 3],
+    [2 ** 32, 2, 3],
+    [1, 1, 3],
+    Array.from({ length: 33 }, (_, i) => i + 1),
+  ])('refuses invalid window IDs including %j', async (...ids) => {
+    hud.update(new Set([a]));
+    proc.send({ ...windows, windowIds: ids });
+    await tick();
+    expect(exclusions().every((update) => update.overlay_available === false)).toBe(true);
+  });
 
   it('rejects external all-clears, cross-account collisions, and unsolicited commands', async () => {
     await start();
@@ -241,8 +259,15 @@ describe('trusted native overlay bridge', () => {
 
   it('does not extend confirmation across exclusion waits or permit a late approval', async () => {
     await start();
+    const finish = holdRequest();
+    hud.setControlWindows([18]);
     hud.command(a, confirm);
-    await vi.advanceTimersByTimeAsync(confirm.timeoutMs + 1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(proc.commands).not.toContainEqual(confirm);
+    finish();
+    await tick();
+    expect(proc.commands.at(-1)).toEqual({ ...confirm, timeoutMs: confirm.timeoutMs - 500 });
+    await vi.advanceTimersByTimeAsync(confirm.timeoutMs - 500 + 1);
     proc.send(approval);
     await tick();
     expect(events().at(-1)).toEqual({
@@ -341,25 +366,32 @@ describe('trusted native overlay bridge', () => {
     }
   );
 
-  it('bounds partial frames, stalled startup and stdin backpressure', async () => {
+  it('retries stalled startup only once until a new grant session', async () => {
     hud.update(new Set([a]));
-    await vi.advanceTimersByTimeAsync(3100);
-    expect(proc.commands.at(-1)).toEqual({ type: 'quit' });
-    proc.emit('exit', 0);
-    await tick();
+    for (const stalled of [proc, child()]) {
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(stalled.commands.at(-1)).toEqual({ type: 'quit' });
+      stalled.emit('exit', 0);
+      await tick();
+      hud.update(new Set([a]));
+    }
+    expect(spawn).toHaveBeenCalledTimes(2);
     hud.update(new Set());
     proc = child();
     await start();
-    proc.stdout.write('a'.repeat(32769));
-    proc.emit('exit', 1);
-    await tick();
-    expect(exclusions().at(-1)?.overlay_available).toBe(false);
-    hud.update(new Set());
-    proc = child();
+    expect(exclusions().at(-1)?.overlay_available).toBe(true);
+  });
+
+  it.each(['oversized frame', 'stdin backpressure'])('tears down on %s', async (failure) => {
     await start();
-    vi.spyOn(proc.stdin, 'write').mockReturnValue(false);
-    hud.command(a, confirm);
-    await vi.advanceTimersByTimeAsync(1500);
+    if (failure === 'oversized frame') proc.stdout.write('a'.repeat(32769));
+    else {
+      vi.spyOn(proc.stdin, 'write').mockReturnValue(false);
+      hud.command(a, confirm);
+      await vi.advanceTimersByTimeAsync(1500);
+    }
+    expect(proc.stdin.writableEnded).toBe(true);
+    hud.update(new Set());
     proc.emit('exit', 1);
     await tick();
     expect(exclusions().at(-1)?.overlay_available).toBe(false);
@@ -368,12 +400,7 @@ describe('trusted native overlay bridge', () => {
   it('keeps an old helper response from undoing a newer window union or reviving work', async () => {
     hud.update(new Set([a]));
     await tick();
-    let finish!: () => void;
-    request.mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      })
-    );
+    const finish = holdRequest();
     proc.send(windows);
     hud.command(a, confirm);
     hud.setControlWindows([33]);
@@ -409,12 +436,18 @@ describe('trusted native overlay bridge', () => {
     expect(events()).not.toContainEqual({ account_key: b, event: approval });
   });
 
-  it('fails closed on broken pipes, ignores late output and only retries on a new grant', async () => {
+  it('fails closed on broken pipes and restores surviving grants only after exit', async () => {
     await start();
     hud.command(a, draw);
     hud.command(a, confirm);
     await tick();
+    const replacement = child();
     proc.stdin.emit('error', new Error('EPIPE'));
+    expect(hud.liveReady(a)).toBe(false);
+    expect(readinessChanged).toHaveBeenCalledTimes(2);
+    hud.update(new Set([a]));
+    await tick();
+    expect(spawn).toHaveBeenCalledOnce();
     proc.emit('exit', 1);
     proc.emit('close', 1);
     proc.stdin.emit('error', new Error('late EPIPE'));
@@ -426,13 +459,15 @@ describe('trusted native overlay bridge', () => {
     });
     expect(events()).toContainEqual({ account_key: a, event: failed });
     expect(events()).toContainEqual({ account_key: a, event: { ...approval, decision: 'cancel' } });
-    hud.update(new Set([a]));
-    expect(spawn).toHaveBeenCalledTimes(1);
-    hud.update(new Set());
-    const replacement = child();
-    hud.update(new Set([a]));
+    expect(spawn).toHaveBeenCalledTimes(2);
+    const ready = holdRequest();
     replacement.send(windows);
     await tick();
+    expect(hud.liveReady(a)).toBe(false);
+    ready();
+    await tick();
+    expect(hud.liveReady(a)).toBe(true);
+    expect(readinessChanged).toHaveBeenCalledTimes(3);
     proc.send(approval);
     hud.command(a, confirm);
     await tick();
@@ -452,18 +487,19 @@ describe('trusted native overlay bridge', () => {
     hud.command(a, draw);
     await tick();
     expect(proc.commands).not.toContainEqual(draw);
+    const frozen = child();
     proc.emit('exit', 1);
     await tick();
     expect(events()).toContainEqual({ account_key: a, event: failed });
     expect(exclusions().at(-1)?.overlay_available).toBe(false);
-    hud.update(new Set());
-    const frozen = child();
-    hud.update(new Set([a]));
     frozen.send(windows);
     await tick();
     hud.command(a, draw);
     await vi.advanceTimersByTimeAsync(5000);
     expect(events().at(-1)).toEqual({ account_key: a, event: failed });
     expect(events()).toHaveLength(2);
+    frozen.emit('exit', 1);
+    await tick();
+    expect(spawn).toHaveBeenCalledTimes(2);
   });
 });

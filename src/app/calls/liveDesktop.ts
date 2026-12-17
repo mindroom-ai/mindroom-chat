@@ -7,10 +7,11 @@ import {
   type Room,
   type RoomEventCallbacks,
 } from 'livekit-client';
-import { tryDesktopAccountKey } from '../lib/desktopAccountKey';
 import {
+  LIVE_NOT_STARTED,
   LIVE_OPEN_TIMEOUT_MS,
   isLivePacket,
+  liveCallRequest,
   type LiveRequest,
   type LiveShare,
 } from '../lib/liveDesktop';
@@ -41,22 +42,21 @@ const decode = (data: Uint8Array, shareId: string) => {
   return undefined;
 };
 
-export type LiveState = 'connecting' | 'on' | 'stopped';
+export type LiveState = 'connecting' | 'on' | 'unconfirmed' | 'stopped';
 
 /** A single protected publication. No second room, generic share or alternate transport. */
 export function startLiveDesktop(
   call: RoomCall,
   media: Room,
   share: LiveShare,
-  update: (state: LiveState) => void
+  update: (state: LiveState | undefined) => void
 ) {
   const ipc = desktopBridge()?.liveDesktop;
   const { mx, session } = call;
   const { shareId, agentUserId, agentDeviceId, trackSid } = share;
-  const { roomId } = call.room;
-  const userId = mx.getSafeUserId();
-  const deviceId = mx.getDeviceId();
-  const accountKey = tryDesktopAccountKey(mx.getHomeserverUrl(), userId);
+  const open = liveCallRequest('open', mx, call.room.roomId, share);
+  if (!ipc || !open) return undefined;
+  const { userId, deviceId, roomId } = open;
   const identity = membershipIdentity({ userId: agentUserId, deviceId: agentDeviceId });
   const peer = media.remoteParticipants.get(identity);
   const local = media.localParticipant;
@@ -100,22 +100,28 @@ export function startLiveDesktop(
       track.track?.mediaStreamTrack.readyState === 'live'
     );
   };
-  if (!ipc || !accountKey || !deviceId || !current()) {
-    update('stopped');
-    return undefined;
-  }
+  if (!current()) return undefined;
 
   let closed = false;
   let pending = 0;
-  const stop = (notify = true) => {
+  const finish = (state?: 'stopped' | 'unconfirmed') => {
     if (closed) return;
     closed = true;
     clearTimeout(startup);
-    if (notify) void ipc.request({ kind: 'stop', shareId }).catch(() => undefined);
     unsubscribe();
     unlisten();
     media.off(RoomEvent.DataReceived, receive);
-    update('stopped');
+    update(state);
+  };
+  const stop = () => {
+    if (closed) return;
+    finish('unconfirmed');
+    void ipc
+      .request({ kind: 'stop', shareId })
+      .then((result) => {
+        if (result.ok && current()) update('stopped');
+      })
+      .catch(() => undefined);
   };
   const check = () => {
     if (!closed && !current()) stop();
@@ -129,8 +135,10 @@ export function startLiveDesktop(
     }
     try {
       const result = await ipc.request(msg);
-      if (!result.ok) stop();
-      else if (check() && msg.kind === 'open') {
+      if (!result.ok) {
+        if (msg.kind === 'open' && result.code === LIVE_NOT_STARTED) finish();
+        else stop();
+      } else if (check() && msg.kind === 'open') {
         clearTimeout(startup);
         update('on');
       }
@@ -168,7 +176,8 @@ export function startLiveDesktop(
     if (event.shareId !== shareId || !check()) return;
     const { packet } = event;
     if (!isLivePacket(packet)) {
-      stop(false);
+      if (event.closed === true) finish('stopped');
+      else stop();
       return;
     }
     const data = new TextEncoder().encode(JSON.stringify({ v: 1, share_id: shareId, packet }));
@@ -179,16 +188,6 @@ export function startLiveDesktop(
   });
   media.on(RoomEvent.DataReceived, receive);
   update('connecting');
-  void request({
-    kind: 'open',
-    accountKey,
-    userId,
-    deviceId,
-    roomId,
-    shareId,
-    trackSid,
-    agentUserId,
-    agentDeviceId,
-  });
+  void request(open);
   return { stop, check };
 }
