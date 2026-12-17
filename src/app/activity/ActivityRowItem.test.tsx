@@ -11,7 +11,10 @@ import {
 import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
-import { insertCachedRoomTimeline, restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
+import {
+  insertCachedRoomTimeline,
+  restoreCachedRoomThreads,
+} from '../event-store/sdk/roomTimelineSdk';
 import { aggregateSyncedQuestionAnswers } from '../matrix/client/clientSyncPolicy';
 import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -113,22 +116,18 @@ it.each([
     const decrypting = change === 'cold with decrypting winner';
     const finishDecryptions = new Map<string, () => void>();
     if (decrypting) {
-      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((candidate) => {
-        if (!candidate.isEncrypted()) return Promise.resolve();
-        return (
-          candidate.getDecryptionPromise() ??
-          candidate.attemptDecryption({
-            decryptEvent: () =>
-              new Promise((resolve) => {
-                finishDecryptions.set(candidate.getId()!, () =>
-                  resolve({
-                    clearEvent: { type: receipt().getType(), content: receipt().getContent() },
-                  })
-                );
-              }),
-          })
-        );
-      });
+      type CryptoBackend = Parameters<MatrixEvent['attemptDecryption']>[0];
+      const decryptEvent: CryptoBackend['decryptEvent'] = (candidate) =>
+        new Promise((resolve) => {
+          finishDecryptions.set(candidate.getId()!, () =>
+            resolve({ clearEvent: { type: receipt().getType(), content: receipt().getContent() } })
+          );
+        });
+      const crypto = { decryptEvent } as CryptoBackend;
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((candidate) =>
+        candidate.getDecryptionPromise() ??
+        (candidate.shouldAttemptDecryption() ? candidate.attemptDecryption(crypto) : Promise.resolve())
+      );
     }
     const cachedReply = change === 'cold cached reply with winner';
     if (cold) {
