@@ -3,7 +3,7 @@ import {
   EventType,
   RelationType,
   type MatrixClient,
-  type MatrixEvent,
+  MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,7 @@ const ROUTER_HELPER = '@mindroom_router_helper:example.org';
 const TITLE = { msgtype: 'm.notice', 'io.mindroom.thread_summary': { summary: 'A title' } };
 
 type MessageSpec =
+  | MatrixEvent
   | [string, number]
   | {
       sender: string;
@@ -78,9 +79,10 @@ const room = (roomId: string, spec: RoomSpec = {}) => {
     suppliedMembers
   );
   const toEvents = (entries: MessageSpec[]) =>
-    entries.map((e) =>
-      Array.isArray(e) ? event(e[0], e[1]) : event(e.sender, e.ts, e.title ? TITLE : {}, e)
-    );
+    entries.map((e) => {
+      if (e instanceof MatrixEvent) return e;
+      return Array.isArray(e) ? event(e[0], e[1]) : event(e.sender, e.ts, e.title ? TITLE : {}, e);
+    });
   const sdkThread = (rootId: string) => {
     const known = threads[rootId] ?? [];
     const loaded = toEvents(Array.isArray(known) ? known : known.loaded);
@@ -166,6 +168,33 @@ describe('readHomeAgents', () => {
     } finally {
       setKnownMindroomAgents(ME, new Set());
     }
+  });
+
+  it('keeps the default Ask destination until a new public reply arrives', () => {
+    const original = room('!original:example.org', { agents: [HELPER], messages: [[HELPER, 100]] });
+    const draft = new MatrixEvent({
+      event_id: '$draft',
+      room_id: '!new:example.org',
+      type: 'm.room.message',
+      sender: HELPER,
+      origin_server_ts: 200,
+      content: {
+        msgtype: 'm.notice',
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.quiet_progress': true,
+        'io.mindroom.suppress_push': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
+    const replies: MessageSpec[] = [draft];
+    const next = room('!new:example.org', { agents: [HELPER], threads: { $root: replies } });
+    const rooms = [original, next];
+    const destination = () => readHomeAgents(client(rooms), ids(rooms), [])[0]?.defaultRoomId;
+    expect.soft(destination()).toBe(original.roomId);
+    draft.setUnsigned({ redacted_because: { ...draft.event, type: 'm.room.redaction' } });
+    expect(destination()).toBe(original.roomId);
+    replies.push([HELPER, 300]);
+    expect(destination()).toBe(next.roomId);
   });
 
   it('ranks agents and rooms by own answers, excluding router and non-answer events', () => {
