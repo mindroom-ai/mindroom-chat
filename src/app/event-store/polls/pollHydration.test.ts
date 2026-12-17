@@ -130,8 +130,9 @@ it('aborts paging and detaches all listeners before stopping the client', async 
     RelationType.Reference,
     local.getType()
   );
+  if (!collection) throw new Error('Expected the SDK poll vote collection');
   const changes = [RelationsEvent.Add, RelationsEvent.Remove, RelationsEvent.Redaction];
-  const relationListeners = () => changes.map((event) => collection?.listenerCount(event));
+  const relationListeners = () => changes.map((event) => collection.listenerCount(event));
   const sdkRelationListeners = relationListeners();
   const request = vi.spyOn(mx, 'fetchRelations');
   const sdkTimelineListeners = room.listenerCount(RoomEvent.Timeline);
@@ -147,7 +148,7 @@ it('aborts paging and detaches all listeners before stopping the client', async 
   const observer = findPollObserver(room, pollId);
   const signal = request.mock.calls[0]?.[4]?.abortSignal;
   expect(signal?.aborted).toBe(false);
-  expect(relationListeners()).toEqual(sdkRelationListeners.map((count) => count! + 1));
+  expect(relationListeners()).toEqual(sdkRelationListeners.map((count) => count + 1));
   expect(local.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(2);
   const stop = vi.spyOn(mx, 'stopClient').mockImplementation(() => {
     expect(signal?.aborted).toBe(true);

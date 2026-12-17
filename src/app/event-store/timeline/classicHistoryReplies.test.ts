@@ -1,4 +1,4 @@
-import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import { Direction, MatrixClient, MatrixEvent, Room, type IRoomEvent } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -239,7 +239,11 @@ describe('takePageHistoryEvents', () => {
   });
 
   it.each(['thread', 'room', 'encrypted room'])('restores the winning answer when Classic caches a %s question from an older page', async (scope) => {
-    onTestFinished(resetCacheStoreForTesting);
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    onTestFinished(() => {
+      resetCacheStoreForTesting();
+      vi.unstubAllGlobals();
+    });
     const agent = '@mindroom_code:example.org';
     const winner = '@bob:example.org';
     const loser = '@charlie:example.org';
@@ -320,6 +324,7 @@ describe('takePageHistoryEvents', () => {
       expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$root')).toBeDefined()
     );
 
+    if (encrypted) resetCacheStoreForTesting();
     const { mx: coldMx, room: coldRoom, edge: coldEdge } = setup([]);
     if (scope === 'thread') {
       await vi.waitFor(async () =>
@@ -338,7 +343,7 @@ describe('takePageHistoryEvents', () => {
         expect(events.find((event) => event.event_id === '$winner')).toMatchObject(sealed);
         vi.spyOn(coldMx, 'decryptEventIfNeeded').mockImplementation((event) =>
           event.isEncrypted()
-            ? event.attemptDecryption({ decryptEvent: async () => ({ clearEvent: clear }) } as never)
+            ? event.attemptDecryption({ decryptEvent: async () => ({ clearEvent: clear }) })
             : Promise.resolve()
         );
       }

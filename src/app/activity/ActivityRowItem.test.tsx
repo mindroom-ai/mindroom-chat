@@ -111,50 +111,46 @@ it.each([
     const fetch = vi.spyOn(mx, 'fetchRelations');
     vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
     const decrypting = change === 'cold with decrypting winner';
-    let decryptWinner: (() => void) | undefined;
+    const finishDecryptions = new Map<string, () => void>();
     if (decrypting) {
-      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((candidate) =>
-        candidate.isEncrypted()
-          ? candidate.attemptDecryption({
-              decryptEvent: () => new Promise((resolve) => {
-                decryptWinner = () => resolve({
-                  clearEvent: { type: receipt().getType(), content: receipt().getContent() },
-                });
-              }),
-            } as never)
-          : Promise.resolve()
-      );
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((candidate) => {
+        if (!candidate.isEncrypted()) return Promise.resolve();
+        return candidate.getDecryptionPromise() ?? candidate.attemptDecryption({
+          decryptEvent: () => new Promise((resolve) => {
+            finishDecryptions.set(candidate.getId()!, () => resolve({
+              clearEvent: { type: receipt().getType(), content: receipt().getContent() },
+            }));
+          }),
+        });
+      });
     }
     const cachedReply = change === 'cold cached reply with winner';
     if (cold) {
       if (cachedReply) restoreCachedRoomThreads(room, [{ rootEvent: root, latestReply: question }]);
       else {
         root.setUnsigned({
-        'm.relations': {
-          'm.thread': { count: 1, latest_event: question.event, current_user_participated: true },
-        },
-      });
+          'm.relations': {
+            'm.thread': { count: 1, latest_event: question.event, current_user_participated: true },
+          },
+        });
         await insertCachedRoomTimeline({ mx, room, events: [root] });
       }
       expect(room.getThread('$root')?.initialEventsFetched).toBe(false);
       expect(!!room.findEventById('$q')).toBe(cachedReply);
-      const history =
-        decrypting
-          ? event('$accepted', -1000, {
-              type: 'm.room.encrypted',
-              content: { 'm.relates_to': receipt().getRelation(), ciphertext: 'opaque' },
-            })
-          : change === 'cold with winner' || cachedReply
-            ? receipt()
-            : change === 'cold with edit'
-              ? replacement(options)
-              : undefined;
+      const encrypted = {
+        type: 'm.room.encrypted',
+        content: { 'm.relates_to': receipt().getRelation(), ciphertext: 'opaque' },
+      };
+      const history = decrypting
+        ? [event('$accepted', -1000, encrypted), event('$other', -900, { ...encrypted, sender: viewer })]
+        : change === 'cold with winner' || cachedReply
+          ? [receipt()]
+          : change === 'cold with edit'
+            ? [replacement(options)]
+            : [];
       if (change === 'cold fetch failed' || change === 'cold winner already synced')
         request.mockRejectedValueOnce(new Error('offline'));
-      else
-        request.mockResolvedValue({
-          chunk: history ? [history.event, question.event] : [question.event],
-        });
+      else request.mockResolvedValue({ chunk: [...history.map((candidate) => candidate.event), question.event] });
     } else {
       room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
       await room.createThread('$root', root, [], false).initialize();
@@ -205,10 +201,16 @@ it.each([
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Bad' })));
     if (decrypting) {
       try {
-        expect(decryptWinner).toBeDefined();
+        const loaded = room.getThread('$root')?.events ?? [];
+        for (const id of ['$accepted', '$other']) {
+          expect(loaded.find((candidate) => candidate.getId() === id)?.getDecryptionPromise())
+            .toBeInstanceOf(Promise);
+        }
         expect(send).not.toHaveBeenCalled();
+        await act(async () => finishDecryptions.get('$accepted')?.());
+        expect(screen.getByText('Answered')).toBeTruthy();
       } finally {
-        await act(async () => decryptWinner?.());
+        await act(async () => finishDecryptions.forEach((finish) => finish()));
       }
     }
     expect(send).toHaveBeenCalledTimes(sends ? 1 : 0);
