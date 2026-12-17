@@ -20,6 +20,8 @@ import * as idb from 'idb';
 import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
+import { createRoomInputPasteMarkerElement } from '../RoomInputExtensions';
+import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { PendingSubmissionPane, usePendingThread } from '../PendingSubmissionPane';
 import { claimPendingUpload, pendingUploadSendsAtom } from '../pendingUploadSend';
 import { ComposerAiEdit } from '../aiEdit/ComposerAiEdit';
@@ -2539,6 +2541,60 @@ describe('RoomInput', () => {
     expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toEqual([]);
 
     renderer.unmount();
+  });
+
+  it('delivers a claimed voice paste once when the thread is reopened and edited mid-send', async () => {
+    const store = createStore();
+    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
+    const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
+    const raw = createPasteMarker(marker);
+    const item = createUploadItem(file, {
+      metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
+    });
+    const pasteUpload = createDeferred<{ content_uri: string }>();
+    const voiceUpload = createDeferred<{ content_uri: string }>();
+    store.set(roomUploadAtomFamily(file), { promise: pasteUpload.promise });
+    store.set(board, { type: 'PUT', item });
+    mxState.uploadContent.mockReturnValueOnce(voiceUpload.promise);
+    const { renderer } = await renderRoomInput(store, props);
+    stageComposerText(`Paste: ${raw}`);
+    setEditorText('Paste: ');
+    customEditorState.editor!.children[0]!.children.push(
+      createRoomInputPasteMarkerElement({ ...marker, raw })
+    );
+    resetEditorOnNextSend();
+    await openVoiceRecorder(renderer);
+    queuePrimaryVoiceSend(new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }), 1000);
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    expect(store.get(voiceAutoSendPendingAtom)).toBe(true);
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    await act(async () => renderer.unmount());
+
+    const reopened = await renderRoomInput(store, props);
+    await act(async () => {
+      stageComposerText('Next message');
+      editorOutputState.emptyEditor = false;
+      customEditorState.props!.onChange?.();
+    });
+    const filesAfterEdit = store.get(board);
+    await act(async () => {
+      pasteUpload.resolve({ content_uri: 'mxc://mindroom/pasted' });
+      voiceUpload.resolve({ content_uri: 'mxc://mindroom/voice' });
+      await sending;
+    });
+    expect(filesAfterEdit).toEqual([item]);
+    expect(mxState.cancelUpload).not.toHaveBeenCalled();
+    expect(
+      mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+    ).toEqual([file.name, 'voice.m4a', `Paste: ${raw}`]);
+    expect(store.get(board)).toEqual([]);
+    expect(getEditorText()).toBe('Next message');
+    act(() => reopened.renderer.unmount());
   });
 
   it('keeps the combined send pending and completes it after the composer unmounts', async () => {

@@ -148,9 +148,12 @@ type RoomInputAttachments = {
   settlePastes: () => true | Promise<boolean>;
 };
 
-// The files each composer's sends claim, of mounted composers and of ones whose sends still go
-// out: a file removed in any composer leaves every send that holds it.
+// Active enrollments outlive their views. A file removed in any composer leaves every send that
+// holds it.
 const claims = new Set<{ ref: { current: TUploadItem[] }; sync: () => void }>();
+// A voice bundle can hold a paste before enrollment. Key its lease by the original File so
+// another view of the same board sees it, even if preparation replaced the upload payload.
+const pasteLeases = new WeakMap<TUploadContent, number>();
 
 const isPasteItem = (item: TUploadItem): boolean => !!item.metadata.mindroomPasteAttachment;
 
@@ -235,12 +238,17 @@ export const useRoomInputAttachments = ({
   const owners = useRef(new WeakMap<TUploadContent, string | undefined>());
   const enrolled = useRef<TUploadItem[]>([]);
   const [enrolledFiles, setEnrolledFiles] = useState<ReadonlySet<TUploadContent>>(() => new Set());
-  const leases = useRef(new Map<TUploadContent, number>());
   const listeners = useRef(new Set<() => void>());
   const notifyQueued = useRef(false);
   const mounted = useRef(true);
 
+  const claimEntry = useRef<{ ref: typeof enrolled; sync: () => void }>({
+    ref: enrolled,
+    sync: () => undefined,
+  });
   const syncEnrolled = useCallback(() => {
+    if (enrolled.current.length > 0) claims.add(claimEntry.current);
+    else claims.delete(claimEntry.current);
     if (!mounted.current) return;
     setEnrolledFiles((prev) => {
       const next = enrolled.current;
@@ -248,25 +256,14 @@ export const useRoomInputAttachments = ({
       return new Set(next.map((entry) => entry.file));
     });
   }, []);
-
-  const claimEntry = useRef<{ ref: { current: TUploadItem[] }; sync: () => void }>({
-    ref: enrolled,
-    sync: syncEnrolled,
-  });
   claimEntry.current.sync = syncEnrolled;
 
-  const releaseClaims = useCallback(() => {
-    if (!mounted.current && enrolled.current.length === 0) claims.delete(claimEntry.current);
-  }, []);
   useEffect(() => {
     mounted.current = true;
-    const entry = claimEntry.current;
-    claims.add(entry);
     return () => {
       mounted.current = false;
-      releaseClaims();
     };
-  }, [releaseClaims]);
+  }, []);
 
   const notify = useCallback(() => {
     if (notifyQueued.current) return;
@@ -387,7 +384,6 @@ export const useRoomInputAttachments = ({
           claim.sync();
         }
       });
-      releaseClaims();
       syncUploadWatches();
       notify();
     };
@@ -406,7 +402,6 @@ export const useRoomInputAttachments = ({
       files.forEach((file) => owners.current.delete(file));
       enrolled.current = enrolled.current.filter((item) => !released.has(item.file));
       syncEnrolled();
-      releaseClaims();
       if (mounted.current) syncUploadWatches();
       notify();
     };
@@ -452,21 +447,20 @@ export const useRoomInputAttachments = ({
       clearEnrollment: (files) => {
         enrolled.current = enrolled.current.filter((item) => !files.includes(item.file));
         syncEnrolled();
-        releaseClaims();
         syncUploadWatches();
         notify();
       },
       protectPasteItems: (items) => {
-        const files = items.map((item) => item.originalFile);
-        files.forEach((file) => leases.current.set(file, (leases.current.get(file) ?? 0) + 1));
+        const files = items.filter(isPasteItem).map((item) => item.originalFile);
+        files.forEach((file) => pasteLeases.set(file, (pasteLeases.get(file) ?? 0) + 1));
         let released = false;
         return () => {
           if (released) return;
           released = true;
           files.forEach((file) => {
-            const count = (leases.current.get(file) ?? 1) - 1;
-            if (count > 0) leases.current.set(file, count);
-            else leases.current.delete(file);
+            const count = (pasteLeases.get(file) ?? 1) - 1;
+            if (count > 0) pasteLeases.set(file, count);
+            else pasteLeases.delete(file);
           });
         };
       },
@@ -485,7 +479,6 @@ export const useRoomInputAttachments = ({
     mx,
     notify,
     ownedByCurrent,
-    releaseClaims,
     store,
     syncEnrolled,
     syncUploadWatches,
@@ -505,10 +498,10 @@ export const useRoomInputAttachments = ({
       (item) =>
         isPasteItem(item) &&
         !item.prepError &&
-        !leases.current.has(item.originalFile) &&
-        // A file a send session claimed stays until the session sends or drops it.
-        !enrolled.current.some((entry) => entry.file === item.file) &&
-        !present.has(item.metadata.mindroomPasteAttachment!.fileName)
+        !present.has(item.metadata.mindroomPasteAttachment!.fileName) &&
+        !pasteLeases.has(item.originalFile) &&
+        // An earlier mount may still be sending this board's file.
+        ![...claims].some(({ ref }) => ref.current.some((entry) => entry.file === item.file))
     );
     access.remove(
       activeRoomId,

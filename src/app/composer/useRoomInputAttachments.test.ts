@@ -1260,6 +1260,27 @@ describe('attachment staging ownership', () => {
     });
   });
 
+  it('leaves an enrolled paste on the shared board when a reopened composer edits text', async () => {
+    const harness = renderHarness(undefined, { view: 'stable-draft', durable: true });
+    const { access } = harness.feature;
+    const item = createPasteItem();
+    act(() => {
+      access.append(ROOM_ID, [item]);
+      access.enroll([item]);
+    });
+    act(() => harness.renderer.update(React.createElement(React.Fragment)));
+    harness.changeThread('$thread');
+
+    await act(async () => {
+      Transforms.insertText(harness.editor, 'Draft for the next message');
+      harness.onEditorChange();
+    });
+    expect(harness.feature.access.snapshot().staged).toEqual([item]);
+    act(() => access.clearEnrollment([item.file]));
+    act(harness.onEditorChange);
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
+  });
+
   it('cleans orphan paste items after protection is released', () => {
     const harness = renderHarness();
     const { access } = harness.feature;
