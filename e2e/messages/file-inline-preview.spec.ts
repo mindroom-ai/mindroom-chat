@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  SUBMISSION_CONTENT_KEY,
+  type SubmissionPart,
+} from '../../src/app/matrix/protocol/submission';
 import { loginWithPassword } from '../helpers/auth';
 import {
   attachBrowserDiagnostics,
@@ -62,7 +66,8 @@ type FileFixture = { name: string; mimeType: string; source: string };
 const sendFile = async (
   writer: MatrixSession,
   roomId: string,
-  { name, mimeType, source }: FileFixture
+  { name, mimeType, source }: FileFixture,
+  submission?: SubmissionPart
 ) => {
   const response = await fetch(`${HOMESERVER}/_matrix/media/v3/upload`, {
     method: 'POST',
@@ -76,6 +81,7 @@ const sendFile = async (
     body: name,
     url,
     info: { mimetype: mimeType, size: Buffer.byteLength(source) },
+    ...(submission && { [SUBMISSION_CONTENT_KEY]: submission }),
   });
   return { eventId, mediaId: url.slice(url.lastIndexOf('/') + 1) };
 };
@@ -284,4 +290,215 @@ test('small file previews open inline and a large log waits for Preview', async 
   expect([countDownloads(diff), countDownloads(python), countDownloads(log)]).toEqual([1, 1, 1]);
   expect(diagnostics.pageErrors).toEqual([]);
   await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'inline file previews');
+});
+
+const cardFor = (scope: Locator, name: string) =>
+  button(scope, `Download ${name}`).locator('xpath=ancestor::*[@data-file-actions]/../..');
+
+const expectFileActionsClickable = (card: Locator) =>
+  expect
+    .poll(() =>
+      card.locator('[data-file-actions] > button:enabled').evaluateAll((nodes) =>
+        nodes
+          .filter((node) => {
+            const { x, y, width, height } = node.getBoundingClientRect();
+            return !node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+          })
+          .map((node) => node.getAttribute('aria-label'))
+      )
+    )
+    .toEqual([]);
+
+test('mixed sent files align until a drawer opens, including short previews in Bubble', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  test.setTimeout(120_000);
+  const sender = await registerDisposableUser(`file_width_${randomUUID()}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, sender.accessToken, { name: 'Mixed attachments' });
+  const csv = { name: 'telemetry.csv', mimeType: 'text/csv', source: 'id\n1\n' };
+  const xlsx = {
+    name: 'inventory.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    source: 'Placeholder sheet',
+  };
+  const json = { name: 'config.json', mimeType: 'application/json', source: '{}' };
+  const jsonl = { name: 'events.jsonl', mimeType: 'application/jsonl', source: '{}\n{}\n' };
+  const telemetry = await sendFile(sender, roomId, csv);
+  const sheet = await sendFile(sender, roomId, xlsx);
+  const config = await sendFile(sender, roomId, json);
+  const part = (index: number): SubmissionPart => ({
+    id: 'sample-batch',
+    version: 2,
+    index,
+    total: 3,
+    role: 'attachment',
+    more: index < 2,
+  });
+  const pdf = await sendFile(
+    sender,
+    roomId,
+    { name: 'summary.pdf', mimeType: 'application/pdf', source: '%PDF-1.7\n' },
+    part(0)
+  );
+  await sendFile(sender, roomId, { ...xlsx, name: 'archive.xlsx' }, part(1));
+  await sendFile(sender, roomId, jsonl, part(2));
+
+  await seedSettings(page, { mediaAutoLoad: false, isPeopleDrawer: false });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...sender });
+  await seedRoomOverviewState({ page, roomId, userId: sender.userId, viewMode: 'classic' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+
+  const target = row(page, telemetry.eventId);
+  const card = cardFor(target, csv.name);
+  const groupedRow = row(page, pdf.eventId);
+  const group = groupedRow.locator('[data-attachment-file-group]');
+  const siblings = cardFor(row(page, sheet.eventId), xlsx.name)
+    .or(cardFor(row(page, config.eventId), json.name))
+    .or(cardFor(groupedRow, jsonl.name))
+    .or(group);
+  const preview = button(target, 'Preview');
+  const hide = button(target, 'Hide preview');
+
+  for (const [layout, label] of [
+    [0, 'Classic'],
+    [1, 'Compact'],
+    [2, 'Bubble'],
+    [0, 'narrow Classic'],
+  ] as const) {
+    await test.step(label, async () => {
+      const narrow = label === 'narrow Classic';
+      if (narrow) {
+        for (let index = 0; index < 24; index += 1) {
+          await sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
+            msgtype: 'm.text',
+            body: `Later note ${index}`,
+          });
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+      }
+      await page.evaluate((messageLayout) => {
+        const settings = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
+        localStorage.setItem('settings', JSON.stringify({ ...settings, messageLayout }));
+      }, layout);
+      await page.reload();
+      await expect(preview).toBeVisible({ timeout: 30_000 });
+      await expect(siblings).toHaveCount(4);
+      await expect(button(group, 'Download archive.xlsx')).toBeVisible();
+      const rem = await page.evaluate(() =>
+        parseFloat(getComputedStyle(document.documentElement).fontSize)
+      );
+      const expectedWidth = narrow
+        ? await card.evaluate((el) => el.parentElement!.getBoundingClientRect().width)
+        : 29 * rem;
+      const expectWidths = (cards: Locator, count: number) =>
+        expect
+          .poll(() => cards.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width)))
+          .toEqual(Array<number>(count).fill(expectedWidth));
+      await expectWidths(card.or(siblings), 5);
+      const downloads = card.or(siblings).getByRole('button', { name: /^Download / });
+      const copies = card.or(siblings).getByRole('button', { name: /^Copy Link:/ });
+      for (const actions of [downloads, copies]) {
+        expect(
+          await actions.evaluateAll((els) =>
+            els.map(
+              (el) => el.getBoundingClientRect().right - els[0]!.getBoundingClientRect().right
+            )
+          )
+        ).toEqual(Array<number>(6).fill(0));
+      }
+
+      if (narrow) {
+        await expect
+          .poll(() =>
+            target.evaluate((el) => {
+              let scroll = el.parentElement;
+              while (scroll && !/auto|scroll/.test(getComputedStyle(scroll).overflowY))
+                scroll = scroll.parentElement;
+              if (!scroll) throw new Error('No timeline scroller');
+              const headerBottom =
+                scroll.getBoundingClientRect().top +
+                parseFloat(getComputedStyle(scroll).scrollPaddingTop);
+              scroll.scrollBy({
+                top: el.getBoundingClientRect().top - headerBottom + 16,
+                behavior: 'instant',
+              });
+              return Math.round(headerBottom - el.getBoundingClientRect().top);
+            })
+          )
+          .toBe(16);
+      }
+      await preview.hover();
+      const toolbar = target.locator('[data-message-toolbar]');
+      await expect(toolbar).toHaveCount(1);
+      await expectFileActionsClickable(card);
+      const toggle = (await preview.boundingBox())!;
+      const x = toggle.x + toggle.width / 2;
+      const y = toggle.y + toggle.height / 2;
+      const expectOpenWidth = () =>
+        expect
+          .poll(() =>
+            card.evaluate((el, bubble) => {
+              const fold = el.closest('[data-message-fold]')!;
+              const available = fold.getBoundingClientRect().width;
+              if (bubble) {
+                const box = fold.parentElement!;
+                const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+                const cap = Math.min(40 * rem, box.parentElement!.getBoundingClientRect().width);
+                if (Math.abs(box.getBoundingClientRect().width - cap) > 0.05) return false;
+              }
+              const rect = el.getBoundingClientRect();
+              return (
+                rect.width === available &&
+                rect.left >= 0 &&
+                rect.right <= innerWidth &&
+                document.documentElement.scrollWidth === innerWidth
+              );
+            }, layout === 2)
+          )
+          .toBe(true);
+
+      // Hold the real media response so the short Bubble drawer must also fill its width while busy.
+      let release: (() => void) | undefined;
+      if (layout === 2) {
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route(
+          `**/download/**/${telemetry.mediaId}`,
+          async (route) => {
+            await held;
+            await route.continue();
+          },
+          { times: 1 }
+        );
+      }
+      await page.mouse.click(x, y);
+      try {
+        if (layout === 2) {
+          await expect(card.locator('[aria-busy="true"]')).toBeVisible();
+          await expectOpenWidth();
+        }
+      } finally {
+        release?.();
+      }
+      await expect(code(target)).toHaveText(csv.source);
+      await expectOpenWidth();
+      expect((await card.boundingBox())!.width).toBeGreaterThanOrEqual(
+        expectedWidth + (narrow ? 0 : 1)
+      );
+      await expectWidths(siblings, 4);
+      await expect(toolbar).toHaveCount(1);
+      await expectFileActionsClickable(card);
+      if (narrow)
+        await page.mouse.click(x, y); // Same pointer position, under the sticky header.
+      else await hide.click();
+      await expect(preview).toHaveAttribute('aria-expanded', 'false');
+      await expect(code(target)).toHaveCount(0);
+      await expectWidths(card.or(siblings), 5);
+      await expect(toolbar).toHaveCount(1);
+      await expectFileActionsClickable(card);
+      if (narrow) await expectFileActionsClickable(groupedRow);
+    });
+  }
 });
