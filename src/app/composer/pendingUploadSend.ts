@@ -14,7 +14,8 @@ export type PendingUploadSend = {
   cancel: () => void;
   finish: (stop?: PendingUploadStop) => void;
   replace: (old: TUploadItem, next: TUploadItem) => void;
-  abortSession?: (stop: PendingUploadStop) => void;
+  /** True when an issued request still owns settlement after the pending row leaves. */
+  abortSession?: (stop: PendingUploadStop) => true | void;
   promote?: (id: string) => boolean;
 };
 
@@ -29,7 +30,7 @@ export const claimPendingUpload = (
   key: string,
   mx: MatrixClient,
   details: Pick<PendingUploadSend, 'room' | 'caption' | 'items'>,
-  onFinish: (stop?: PendingUploadStop) => void
+  onFinish: (stop?: PendingUploadStop, awaitingDelivery?: true) => void
 ): PendingUploadSend | undefined => {
   if (store.get(pendingUploadSendsAtom).has(key) || isClientClosed(mx)) return undefined;
   const publish = (value?: PendingUploadSend) => {
@@ -56,8 +57,8 @@ export const claimPendingUpload = (
       if (!pending.active()) return;
       publish();
       unhook();
-      if (stop) pending.abortSession?.(stop);
-      onFinish(stop);
+      if (stop && pending.abortSession?.(stop)) onFinish(stop, true);
+      else onFinish(stop);
     },
     replace: (old, next) => {
       if (!pending.active()) return;

@@ -2380,11 +2380,19 @@ describe('dictationSendHandoff', () => {
     view.unmount();
   });
 
-  it.each(['deactivate', 'forget', 'logout', 'caption already sent', 'encrypted'] as const)(
+  it.each([
+    'deactivate',
+    'forget',
+    'logout',
+    'caption already sent',
+    'caption in flight',
+    'encrypted',
+  ] as const)(
     'settles a Full thread dictation and preserves only unsent typed work on exit (%s)',
     async (exit) => {
       const store = createStore();
-      const captionSent = exit === 'caption already sent';
+      const captionSending = exit === 'caption in flight';
+      const captionSent = captionSending || exit === 'caption already sent';
       const room = Object.assign(makeRoom('!full:example.org', 'Full', exit === 'encrypted'), {
         getEventForTxnId: () => undefined,
       });
@@ -2396,6 +2404,8 @@ describe('dictationSendHandoff', () => {
       const typed = makeDoc('Typed context');
       store.set(oldDraft, typed);
       const sendMessage = vi.fn(async () => ({ event_id: '$sent' }));
+      const captionDelivery = deferred<{ event_id: string }>();
+      if (captionSending) sendMessage.mockReturnValueOnce(captionDelivery.promise);
       const cancelUpload = vi.fn();
       const mx = {
         getUserId: () => userId,
@@ -2530,6 +2540,12 @@ describe('dictationSendHandoff', () => {
       const deactivate = () => markClientDeactivated(mx);
       await act(async () => (exit === 'forget' ? forget() : deactivate()));
       if (!captionSent) expect(cancelUpload).toHaveBeenCalledExactlyOnceWith(delivery.promise);
+      if (captionSending) {
+        expect(sessions.hasActiveSendSession()).toBe(true);
+        expect(mocks.releaseCapture).not.toHaveBeenCalled();
+        expect(mocks.deleteCapture).not.toHaveBeenCalled();
+        await act(async () => captionDelivery.resolve({ event_id: '$sent' }));
+      }
       expect(sessions.hasActiveSendSession()).toBe(false);
       expect(access.snapshot(roomId).enrolled).toEqual([]);
       expect(unwatch).toHaveBeenCalledOnce();

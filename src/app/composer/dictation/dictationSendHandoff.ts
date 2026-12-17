@@ -320,11 +320,12 @@ export const startDetachedDictationSend = (
   const journalId = session.getJournalId();
   let currentEntry!: DetachedDictationSend;
   const isLive = () => !aborted && !discarded && sameAccount();
-  const settleJournal = (targetJournalId = journalId) => {
+  const settleJournal = (targetJournalId = journalId, delivered = false) => {
     if (!targetJournalId) return;
-    if (isLive()) {
-      void trackCaptureDiscard(store, () => deleteCapture(targetJournalId).catch(() => undefined));
-    } else releaseCapture(targetJournalId);
+    const remove = () => deleteCapture(targetJournalId).catch(() => undefined);
+    if (isLive()) void trackCaptureDiscard(store, remove);
+    else if (delivered) void remove();
+    else releaseCapture(targetJournalId);
   };
   const isUnsentCompanion = (item: TUploadItem): boolean =>
     !sentCompanionFiles.has(item.file) && !sentCompanionFiles.has(item.originalFile);
@@ -809,7 +810,7 @@ export const startDetachedDictationSend = (
         removeEntry();
         if (textOutcome === 'consumed') releaseEmptyDraftDestination();
       }
-      settleJournal();
+      settleJournal(journalId, Boolean(textContent) && textOutcome === 'consumed');
       if (restoredDraft && refusedForModel && isLive()) reportUnconfirmedModelChange();
     };
     // After handoff the send controller, not account-switch cleanup, owns draft restoration.
@@ -843,7 +844,7 @@ export const startDetachedDictationSend = (
       console.warn('[dictation-send] could not send dictated message', error);
       const fallback = !textOutcome && isLive() ? mergedFallback : undefined;
       if (fallback) restoreDraftAndCleanup(fallback);
-      onTextConsumed(fallback);
+      onTextConsumed(fallback, isLive() ? undefined : 'dispose');
     } finally {
       if (textOutcome !== 'restored') releaseEmptyDraftDestination();
       if (sameAccount()) ask?.onSendingChange?.(false);
@@ -954,7 +955,7 @@ export const startDetachedDictationSend = (
         else removeEntry();
         clearMatchingError();
         if (textContent) input.dismissLostNotices?.();
-        settleJournal(session.completeVoiceFallback().journalId ?? journalId);
+        settleJournal(session.completeVoiceFallback().journalId ?? journalId, isDeferredSend);
       };
 
       if (!isDeferredSend) {

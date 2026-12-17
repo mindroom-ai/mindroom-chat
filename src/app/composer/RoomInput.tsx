@@ -1053,8 +1053,8 @@ export function RoomInput({
           textKey,
           mx,
           { room, caption: textContent?.body, items },
-          (stop) => {
-            if (stop) restorePendingFallback(stop === 'dispose');
+          (stop, awaitingDelivery) => {
+            if (stop && !awaitingDelivery) restorePendingFallback(stop === 'dispose');
             if (sameAccount()) {
               if (pendingRootModel && stop !== 'dispose')
                 getModelController(mx).restoreRootModelDraft(room, pendingRootModel);

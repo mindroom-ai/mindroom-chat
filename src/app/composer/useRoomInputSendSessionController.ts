@@ -23,6 +23,9 @@ import {
   voiceComposerKey,
 } from './roomInputDrafts';
 import type { PendingUploadSend } from './pendingUploadSend';
+import { captureAccountGuard } from './capture/liveCapture';
+import { isClientDeactivated } from '../matrix/client/closeClient';
+import { getActiveSession, listSessions } from '../matrix/session/sessions';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { useAppThreadDraftView, useInConversationView } from '../navigation/conversationView';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -106,6 +109,7 @@ type SendSession = RoomInputSendSessionState & {
 type ComposerContext = Pick<RoomInputSendContext, 'roomId' | 'threadId'>;
 
 type SessionComposer = {
+  accountActive: () => boolean;
   attachments: RoomInputAttachmentAccess;
   buildUploadMessageContent: UseRoomInputSendSessionControllerOptions['buildUploadMessageContent'];
   clearReplyDraft: UseRoomInputSendSessionControllerOptions['clearReplyDraft'];
@@ -128,7 +132,7 @@ type SessionComposer = {
  */
 type SendSlot = {
   session?: SendSession;
-  processing: boolean;
+  processing: false | 'working' | 'sending';
   queued: ((stop?: 'dispose') => void)[];
   textsBeside: Promise<void>;
   /** Ends the session's watch of its uploads. */
@@ -467,6 +471,20 @@ const restoreComposerFallback = (session: SendSession) => {
   consumeSessionText(session, fragment);
 };
 
+const disposeSessionText = (session: SendSession) => {
+  if (session.textPending && (session.pending || !session.onTextConsumed))
+    restoreComposerFallback(session);
+  else
+    consumeSessionText(
+      session,
+      session.textPending ? session.composerFallback : undefined,
+      'dispose'
+    );
+};
+
+const canSendSession = (session: SendSession) =>
+  session.composer.accountActive() && session.pending?.active() !== false;
+
 const getSessionUploads = (session: SendSession): [Upload[], TUploadContent[]] => {
   const snapshot = session.composer.attachments.snapshot(session.roomId);
   return [session.uploads ?? snapshot.uploads, [...trackedAttachments(snapshot).keys()]];
@@ -558,19 +576,28 @@ const clearSendSession = (mx: MatrixClient, sendSlot: SendSlot, stop?: 'dispose'
   sendSlot.adopted = false;
   if (stop || sendSlot.queued.length === 0) sendSlot.unpark?.();
   session?.composer.attachments.clearEnrollment(session.orderedFiles);
-  if (session && (stop || !session.textPending)) consumeSessionText(session, undefined, stop);
+  if (session) {
+    if (stop) disposeSessionText(session);
+    else if (!session.textPending) consumeSessionText(session);
+  }
   if (stop) sendSlot.queued.splice(0).forEach((settle) => settle(stop));
   session?.pending?.finish();
   notifySlot(sendSlot);
 };
 
-/** Ends the sends waiting on files this draft is about to destroy. Pending sends own their teardown. */
+/** Ends only idle waits on files the draft is about to destroy. The other sends settle themselves. */
 export const disposeDraftUploadSends = (mx: MatrixClient, items: TUploadItem[]): void => {
   if (!items.length) return;
   const files = new Set(items.map(({ file }) => file));
   busySlots.get(mx)?.forEach((slot) => {
     const { session } = slot;
-    if (session && !session.pending && session.orderedFiles.some((file) => files.has(file))) {
+    if (
+      session &&
+      !session.pending &&
+      !session.failFast &&
+      !slot.processing &&
+      session.orderedFiles.some((file) => files.has(file) && !session.sentFiles.has(file))
+    ) {
       clearSendSession(mx, slot, 'dispose');
     }
   });
@@ -626,21 +653,43 @@ export const useRoomInputSendSessionController = ({
   const composerContextRef = useRef({ roomId, threadId: composerThreadId });
   composerContextRef.current = { roomId, threadId: composerThreadId };
   const onRoomMessageSentRef = useLatestRef(onRoomMessageSent);
+  const accountActive = useMemo(() => {
+    const sameAccount = captureAccountGuard(store);
+    return () => sameAccount() && !isClientDeactivated(mx);
+  }, [mx, store]);
+  const ownerSessionId = getActiveSession()?.sessionId;
 
   const showsContext = useCallback(
     (context?: ComposerContext) =>
+      accountActive() &&
       (mountedRef?.current ?? true) &&
       clientRef.current === mx &&
       draftViewRef.current === slotRef.view &&
       (!context || sameComposerContext(composerContextRef.current, context)),
-    [clientRef, draftViewRef, mountedRef, mx, slotRef]
+    [accountActive, clientRef, draftViewRef, mountedRef, mx, slotRef]
   );
   const restoreText = useCallback(
     (context: ComposerContext, fragment: Descendant[]) => {
-      if (showsContext(context)) restoreEditorContent(editor, fragment);
+      if (!accountActive()) {
+        if (ownerSessionId && listSessions().some((s) => s.sessionId === ownerSessionId)) {
+          const key =
+            stagedDraftKey ??
+            getRoomInputDraftKey(mx.getUserId() ?? '', context.roomId, context.threadId);
+          restoreTextToDraft(store, key, fragment);
+        }
+      } else if (showsContext(context)) restoreEditorContent(editor, fragment);
       else restoreComposerFallbackForRoom?.(context.roomId, fragment, context.threadId);
     },
-    [editor, restoreComposerFallbackForRoom, showsContext]
+    [
+      accountActive,
+      editor,
+      mx,
+      ownerSessionId,
+      restoreComposerFallbackForRoom,
+      showsContext,
+      stagedDraftKey,
+      store,
+    ]
   );
   // A composer that went, or shows another room or thread, does not open the sent thread.
   const reportSent = useCallback(
@@ -659,6 +708,7 @@ export const useRoomInputSendSessionController = ({
       // A failed upload throws before anything is sent, so the text returns to the composer.
       let eventContent: IContent;
       try {
+        if (!canSendSession(session)) throw new BeforeSendRefusedError();
         eventContent =
           contentBytes(markedContent) <= MAX_EVENT_CONTENT_BYTES
             ? markedContent
@@ -668,7 +718,10 @@ export const useRoomInputSendSessionController = ({
                 markedContent,
                 buildLongTextPreview(markedContent)
               );
-        if (session.beforeSend?.(session.room, getReplyThreadRootId(relation)) === false)
+        if (
+          !canSendSession(session) ||
+          session.beforeSend?.(session.room, getReplyThreadRootId(relation)) === false
+        )
           throw new BeforeSendRefusedError();
       } catch (error) {
         settleFork?.();
@@ -676,8 +729,8 @@ export const useRoomInputSendSessionController = ({
       }
       if (!relation) session.rootModel = undefined;
       const txnId = mx.makeTxnId();
-      if ((sendSlot && sendSlot.session !== session) || session.pending?.active() === false)
-        return settleFork?.();
+      if (sendSlot && sendSlot.session !== session) return settleFork?.();
+      if (sendSlot) sendSlot.processing = 'sending';
       const sendPromise = mx.sendMessage(session.roomId, eventContent as never, txnId);
       const localEvent = session.room.getEventForTxnId(txnId);
       const localEventId = localEvent?.getId();
@@ -718,8 +771,9 @@ export const useRoomInputSendSessionController = ({
       } else {
         await sent;
       }
+      if (sendSlot) sendSlot.processing = 'working';
 
-      if ((sendSlot && sendSlot.session !== session) || session.pending?.active() === false) return;
+      if (sendSlot && sendSlot.session !== session) return;
       session.textPending = false;
       consumeSessionText(session);
       clearReplyDraftForSession(session);
@@ -754,6 +808,7 @@ export const useRoomInputSendSessionController = ({
         return;
       }
       if (
+        !canSendSession(session) ||
         needsUploadEncryption(session.room, fileItem) ||
         session.beforeSend?.(session.room, getReplyThreadRootId(relation)) === false
       ) {
@@ -770,6 +825,7 @@ export const useRoomInputSendSessionController = ({
         settleFork?.();
         return;
       }
+      sendSlot.processing = 'sending';
       const response = await mx
         .sendMessage(session.roomId, eventContent as never, txnId)
         .catch((error: unknown) => {
@@ -778,9 +834,10 @@ export const useRoomInputSendSessionController = ({
           discardFailedLocalEcho(mx, session.room.getEventForTxnId(txnId));
           throw error;
         });
+      sendSlot.processing = 'working';
       if (!relation) session.rootModel = undefined;
       settleFork?.(response.event_id);
-      if (sendSlot.session !== session || pending?.active() === false) return;
+      if (sendSlot.session !== session) return;
       const sentEventIdToNotify = sentRoomEventId(session, response.event_id, relation);
 
       session.sentFiles.add(file);
@@ -795,6 +852,7 @@ export const useRoomInputSendSessionController = ({
             : response.event_id;
       }
       session.onUploadSent?.(file, session.rootEventId);
+      if (!canSendSession(session)) return;
       clearReplyDraftForSession(session);
       // The composer that took the send over meanwhile holds the file now.
       session.composer.attachments.remove(session.roomId, [file]);
@@ -817,10 +875,22 @@ export const useRoomInputSendSessionController = ({
     async (sendSlot: SendSlot = slotRef.current) => {
       if (sendSlot.processing) return;
 
-      sendSlot.processing = true;
+      sendSlot.processing = 'working';
       try {
         while (sendSlot.session) {
           const session = sendSlot.session;
+          // Already-issued requests update delivery above. Never admit another event after exit.
+          if (!canSendSession(session)) {
+            if (
+              session.failFast &&
+              !session.pending &&
+              (session.textPending ||
+                session.orderedFiles.some((file) => !session.sentFiles.has(file)))
+            )
+              throw new BeforeSendRefusedError();
+            clearSendSession(mx, sendSlot, 'dispose');
+            return;
+          }
           if (session.pending?.cancellable) {
             const admission = pendingBatchStatus(session);
             if (admission === 'wait') return;
@@ -851,6 +921,10 @@ export const useRoomInputSendSessionController = ({
               await sendSessionText(session, sendSlot);
             } catch (error) {
               if (sendSlot.session !== session) return;
+              if (!canSendSession(session)) {
+                if (session.failFast && !session.pending) throw error;
+                continue;
+              }
               if (session.failFast && session.pending) throw error;
               // Only a text that never got a row of its own fails here.
               restoreComposerFallback(session);
@@ -865,6 +939,10 @@ export const useRoomInputSendSessionController = ({
             await sendSessionUpload(sendSlot, session, step.file, step.mxc, step.isRoot);
           } catch (error) {
             if (sendSlot.session !== session) return;
+            if (!canSendSession(session)) {
+              if (session.failFast && !session.pending) throw error;
+              continue;
+            }
             const { pending } = session;
             if (pending) {
               if (!(error instanceof BeforeSendRefusedError))
@@ -900,7 +978,7 @@ export const useRoomInputSendSessionController = ({
         }
       } finally {
         sendSlot.processing = false;
-        releaseQueuedSends(sendSlot);
+        if (!sendSlot.session || canSendSession(sendSlot.session)) releaseQueuedSends(sendSlot);
       }
     },
     [mx, sendSessionText, sendSessionUpload, slotRef]
@@ -963,6 +1041,7 @@ export const useRoomInputSendSessionController = ({
       if (pending && !pending.active()) return;
       // The session takes what it needs of this composer now: it may outlive it.
       const composer: SessionComposer = {
+        accountActive,
         attachments,
         buildUploadMessageContent,
         clearReplyDraft,
@@ -1087,7 +1166,10 @@ export const useRoomInputSendSessionController = ({
             composer,
           });
           const sending = activeSlot.textsBeside.then(() =>
-            sendSessionText(session).catch(() => restoreComposerFallback(session))
+            sendSessionText(session).catch(() => {
+              if (canSendSession(session)) restoreComposerFallback(session);
+              else disposeSessionText(session);
+            })
           );
           activeSlot.textsBeside = sending;
           await sending;
@@ -1190,8 +1272,14 @@ export const useRoomInputSendSessionController = ({
         stagedDraftKey ?? voiceComposerKey({ ...targetComposerContext, threadView });
       activeSlot.session = session;
       if (pending)
-        pending.abortSession = (stop) => {
-          if (stop === 'dispose') return clearSendSession(mx, activeSlot);
+        pending.abortSession = (stop): true | void => {
+          if (stop === 'dispose') {
+            // Only a Matrix request owns an unresolved delivery. If we're just preparing,
+            // the pending row can return the caption now, just as it does before processing.
+            if (activeSlot.processing === 'sending') return true;
+            clearSendSession(mx, activeSlot);
+            return;
+          }
           const { composer: owner, composerContext: origin, roomId: target } = session;
           const root = session.rootEventId;
           if (
@@ -1222,7 +1310,7 @@ export const useRoomInputSendSessionController = ({
           }
           if (root) consumeSessionText(session);
           else restoreComposerFallback(session);
-          clearSendSession(mx, activeSlot);
+          return clearSendSession(mx, activeSlot);
         };
       busySlotsOf(mx).add(activeSlot);
       // The session wakes on its own uploads, with or without its composer.
@@ -1252,9 +1340,12 @@ export const useRoomInputSendSessionController = ({
       } catch (error) {
         if (completeWithinCall) {
           if (pending) return pending.finish('restore');
-          const failedSession = activeSlot.session;
-          if (failedSession?.textPending) restoreComposerFallback(failedSession);
-          clearSendSession(mx, activeSlot);
+          if (activeSlot.session && !canSendSession(activeSlot.session)) {
+            clearSendSession(mx, activeSlot, 'dispose');
+          } else {
+            if (activeSlot.session?.textPending) restoreComposerFallback(activeSlot.session);
+            clearSendSession(mx, activeSlot);
+          }
         }
         throw error;
       }
@@ -1265,6 +1356,7 @@ export const useRoomInputSendSessionController = ({
       }
     },
     [
+      accountActive,
       threadView,
       roomId,
       threadId,
