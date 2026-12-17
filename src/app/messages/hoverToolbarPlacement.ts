@@ -84,7 +84,7 @@ const TRAVEL_GAP_PX = 6;
 // The lowest a toolbar moved into its row goes: this far above the row's bottom.
 const ROW_END_GAP_PX = 4;
 
-/** Reading toolbars and thread roots can use the transparent gap below the sticky banner. */
+/** The toolbar can use the transparent gap below the sticky banner. */
 const coveredUntilY = (scroller: HTMLElement, usePaintedEdge: boolean): number => {
   const inset = usePaintedEdge ? readVisibleTopInset(scroller) : readTopInset(scroller);
   return scroller.getBoundingClientRect().top + inset + TRAVEL_GAP_PX;
@@ -336,7 +336,10 @@ export const useToolbarClearance = (
         );
         const sender = row.querySelector(SENDER_LINE);
         const [senderLine] = sender ? controlSpan(sender) : [];
-        const covered = coveredUntilY(scroller, !!readingBody || isThreadRoot) - rowRect.top;
+        // Keep the full inset for a wide root sender line so a small scroll doesn't flip the
+        // toolbar from above the line to below it.
+        const usePaintedEdge = !!readingBody || (isThreadRoot && !senderLine);
+        const covered = coveredUntilY(scroller, usePaintedEdge) - rowRect.top;
         const top =
           toolbarOffset(
             resting,

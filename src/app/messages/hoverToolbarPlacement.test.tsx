@@ -334,7 +334,7 @@ describe('useToolbarClearance', () => {
 
   it('travels from the painted banner edge for a thread root, but not a reply', () => {
     const place = (rowTop: number, isThreadRoot: boolean, toolTop?: number) =>
-      renderRow(rowTop, undefined, toolTop, STICKY_ACTIVITY_HEADER_ATTRIBUTE, {
+      renderRow(rowTop, 800, toolTop, STICKY_ACTIVITY_HEADER_ATTRIBUTE, {
         rowHeight: 120,
         toolbar: [-10, 32],
         isThreadRoot,
@@ -347,6 +347,18 @@ describe('useToolbarClearance', () => {
     expect(place(60, false)).toBe(46);
     // It still moves 8 px past a sticky tool header in its path.
     expect(place(60, true, 48)).toBe(80);
+  });
+
+  it('keeps the toolbar below a wide thread root sender line across a small scroll', () => {
+    const place = (rowTop: number) =>
+      renderRow(rowTop, 1000, undefined, undefined, {
+        rowHeight: 60,
+        toolbar: [-10, 32],
+        isThreadRoot: true,
+        threadHeaderBottomGap: 32,
+      });
+    expect(place(108)).toBe(34);
+    expect(place(105)).toBe(34);
   });
 
   const card = { top: 158, bottom: 388, left: 650, right: 980 };
