@@ -71,8 +71,8 @@ function rig() {
       },
     };
   });
-  const send = vi.fn(async (_path: string, _init?: RequestInit) =>
-    Response.json({ line: speechLine })
+  const send = vi.fn(async (path: string, init?: RequestInit) =>
+    Response.json(path.endsWith('/call') ? await request(path, init) : { line: speechLine })
   );
   let report!: (id?: string) => void;
   const confirmDelivery = vi.fn(
@@ -227,6 +227,7 @@ it('has one recorder for two observers and keeps the same room through upload dr
   expect(meetingCapturePending()).toBe(true);
   expect(x.controller.get().finishing).toBe(true);
   expect(x.posts()).toHaveLength(1);
+  await vi.waitFor(() => expect(uploaded).toBeTypeOf('function'));
   uploaded(Response.json({ line: speechLine }));
   await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
   expect(
@@ -1198,3 +1199,47 @@ it('keeps pending serialized and projects pause even during verification and adm
     expect(x.controller.get().recording).toMatchObject({ phase: 'paused', paused: true })
   );
 });
+
+it.each(['upload', 'leave'] as const)(
+  'revokes the room pin during drain (%s) and ignores the late response',
+  async (stage) => {
+    const x = rig();
+    await x.controller.start(shared.id);
+    x.consent();
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    let signal: AbortSignal | null | undefined;
+    let settle!: () => void;
+    if (stage === 'upload') {
+      x.send.mockImplementationOnce(
+        (_path, init) =>
+          new Promise((resolve) => {
+            signal = init?.signal;
+            settle = () => resolve(Response.json({ line: speechLine }));
+          })
+      );
+    } else {
+      x.request.mockImplementationOnce(
+        (_path, init) =>
+          new Promise((resolve) => {
+            signal = init?.signal;
+            settle = () => resolve(undefined);
+          })
+      );
+    }
+    x.speech('self');
+    x.controller.control('stop');
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    expect(meetingCapturePending()).toBe(true);
+    x.revoke();
+    x.controller.recheckRoom(shared.id);
+    expect(signal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(x.controller.get().finishing).toBe(false));
+    expect(meetingCapturePending()).toBe(false);
+    settle();
+    expect(x.posts()).toHaveLength(stage === 'upload' ? 1 : 2);
+    expect(x.host.stop).toHaveBeenCalledOnce();
+    expect(x.controller.get().issue).toBe('destinationChanged');
+    expect(x.confirmDelivery).not.toHaveBeenCalled();
+    expect(x.host.notifySaved).not.toHaveBeenCalled();
+  }
+);

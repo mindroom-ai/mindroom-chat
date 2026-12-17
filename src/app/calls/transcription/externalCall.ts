@@ -1,7 +1,10 @@
+import { abortDeadline } from '../../lib/combineAbortSignals';
 import type { ActiveMeetingSession, MeetingCaptureEvent } from '../../lib/meetingCaptureTypes';
-import { readRetryAfterMs } from '../../lib/mindroomHttp';
-import { MindroomServerError, untilAborted } from '../../lib/mindroomRequestError';
+import { isMindroomAbort, MindroomServerError, untilAborted } from '../../lib/mindroomRequestError';
+import type { ExternalJoinAnswer } from './api';
 import { sleep } from './liveCallPoll';
+import { codeOf, createSpeechUploader, retryFloor } from './meetingSpeech';
+import type { MeetingSpool } from './meetingSpool';
 
 export type ExternalCallHttp = {
   request<T>(path: string, init?: RequestInit): Promise<T>;
@@ -15,102 +18,47 @@ type Failure = 'backendOff' | 'roomBusy' | 'callFailed';
 
 export type ExternalCall = {
   push(event: Stretch): void;
-  pause(paused: boolean): void;
-  finish(): Promise<FinishResult>;
+  pause(paused: boolean, discardedSpeech?: boolean): void;
+  finish(stoppedAt?: number): Promise<FinishResult>;
   dispose(): void;
 };
 
 const API = '/api/call-transcripts/v1';
-const HEARTBEAT_MS = 30_000;
+const HEARTBEAT_MS = 20_000;
+const PRESENCE_MS = 60_000;
 const CONTROL_MS = 15_000;
 const UPLOAD_MS = 30_000;
-const START_RETRY_MS = 1_000;
-export const AUDIO_QUEUE_LIMIT = 8;
-const MAX_RETRY_MS = 10_000;
 const NO_REDIRECT = { method: 'POST', redirect: 'error' } as const;
+const post = (body: object, signal: AbortSignal) => ({
+  ...NO_REDIRECT,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+  signal,
+});
+const attemptIn = (when: number) => Math.max(0, Math.min(2_147_483_647, when - Date.now()));
+const offline = () => globalThis.navigator?.onLine === false;
+const renewBackoff = [2_000, 4_000, 8_000, 15_000, 30_000] as const;
+const transientRenewal = (status: number) => status === 0 || status === 429 || status >= 500;
 
-const deadline = (signal: AbortSignal, ms = CONTROL_MS) =>
-  AbortSignal.any([signal, AbortSignal.timeout(ms)]);
-const json = (response: Response) =>
-  response.json() as Promise<{
-    code?: string;
-    line?: { kind?: string } | null;
-  } | null>;
-const accessLost = (status: number) => status === 401 || status === 403 || status === 404;
-const hasCode = (body: unknown, code: string) =>
-  !!body && typeof body === 'object' && 'code' in body && body.code === code;
-const beforeAdmissionUnavailable = (error: unknown) =>
-  error instanceof MindroomServerError &&
-  error.status === 503 &&
-  !error.outcomeUnknown &&
-  hasCode(error.body, 'unavailable');
-const admissionIssue = (error: unknown): Failure => {
-  if (error instanceof MindroomServerError) {
-    const { status, body } = error;
-    if (status === 404) return 'backendOff';
-    if (status === 409 && hasCode(body, 'call-in-progress')) return 'roomBusy';
-  }
-  return 'callFailed';
+type Lane = {
+  busy: boolean;
+  failures: number;
+  clipped: boolean;
+  at: number;
+  floor: number;
+  timer?: ReturnType<typeof setTimeout>;
 };
-type CallAnswer = {
-  call?: {
-    id?: string;
-    roomId?: string;
-    source?: string;
-    endedAt?: string | null;
-    rowEventId?: string | null;
-    pausedBy?: string | null;
-  };
-} | null;
-type Lane = { queue: Stretch[]; pending?: Promise<void> };
-
-/** Native stretches use a 44-byte WAV header and 16 int16 samples per millisecond. */
-const trimBefore = (event: Stretch, cutoff: number): Stretch | undefined => {
-  const elapsed = cutoff - event.startedAtMs;
-  if (elapsed <= 0) return event;
-  const { wav } = event;
-  const start = 44;
-  const bytes = wav.byteLength - start;
-  const skip = elapsed * 32;
-  if (
-    !Number.isSafeInteger(elapsed) ||
-    skip >= bytes ||
-    bytes % 2 ||
-    Math.floor(bytes / 32) !== event.durationMs
-  )
-    return undefined;
-  const header = new DataView(wav.buffer, wav.byteOffset, start);
-  const tag = (from: number, to: number) => String.fromCharCode(...wav.subarray(from, to));
-  if (
-    tag(0, 4) !== 'RIFF' ||
-    tag(8, 16) !== 'WAVEfmt ' ||
-    tag(36, 40) !== 'data' ||
-    header.getUint32(4, true) !== bytes + 36 ||
-    header.getUint32(40, true) !== bytes ||
-    header.getUint32(16, true) !== 16 ||
-    header.getUint16(20, true) !== 1 ||
-    header.getUint16(22, true) !== 1 ||
-    header.getUint32(24, true) !== 16_000 ||
-    header.getUint32(28, true) !== 32_000 ||
-    header.getUint16(32, true) !== 2 ||
-    header.getUint16(34, true) !== 16
-  )
-    return undefined;
-  const retained = bytes - skip;
-  const tail = new Uint8Array(start + retained);
-  tail.set(wav.subarray(0, start));
-  tail.set(wav.subarray(start + skip), start);
-  const sizes = new DataView(tail.buffer);
-  sizes.setUint32(4, retained + 36, true);
-  sizes.setUint32(40, retained, true);
-  return { ...event, startedAtMs: cutoff, durationMs: Math.floor(retained / 32), wav: tail };
-};
+const newLane = (): Lane => ({ busy: false, failures: 0, clipped: false, at: 0, floor: 0 });
+const sources = ['self', 'remote'] as const;
 
 /** One recorder on the controller's already verified destination and transport. */
 export function startExternalCall({
   http,
   session,
   personalOnly,
+  spool,
+  authorize,
+  resumeAfter: initialCutoff,
   onFailure,
   onGap,
   onReady,
@@ -118,68 +66,105 @@ export function startExternalCall({
   http: ExternalCallHttp;
   session: ActiveMeetingSession;
   personalOnly: boolean;
+  spool: MeetingSpool;
+  authorize: () => boolean;
+  resumeAfter?: number;
   onFailure: (issue?: Failure) => void;
   onGap: () => void;
   onReady?: (id: string) => void;
 }): ExternalCall {
-  const { destinationId, sessionId, appName, startedAtMs } = session;
+  const { destinationId, appName, startedAtMs } = session;
   const joinPath = `${API}/rooms/${encodeURIComponent(destinationId)}/call`;
-  const lanes: Record<Stretch['source'], Lane> = { self: { queue: [] }, remote: { queue: [] } };
+  const path = (id: string, action: string) => `${API}/calls/${encodeURIComponent(id)}/${action}`;
+  const lanes = { self: newLane(), remote: newLane() };
+  const lifetime = new AbortController();
   const work = new AbortController();
   const stopStartRetry = new AbortController();
-  const leaving = new AbortController();
+  const speech = createSpeechUploader();
   let audio = new AbortController();
   let result: ExternalCallReceipt | undefined;
   let control: Promise<void> | undefined;
   let ending: Promise<FinishResult> | undefined;
-  // Keep speech, stored gaps and unknown outcomes eligible for delivery confirmation.
+  let stopAt: number | undefined;
+  let lastAckAt = 0;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  let wakeDrain: (() => void) | undefined;
   let possibleLines = 0;
-  let checkingIn = false;
   let paused = false;
-  let resumeAfter = startedAtMs;
+  let resumeAfter = initialCutoff ?? startedAtMs;
+  let resumed = initialCutoff !== undefined;
+  let disconnected = offline();
+  let gate = false;
+  let proofAt = 0;
+  let renewing = false;
+  let renewFailures = 0;
+  let renewAt = 0;
+  let renewFloor = 0;
+  let renewTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const path = (callId: string, action: string) =>
-    `${API}/calls/${encodeURIComponent(callId)}/${action}`;
   const notify = (callback: () => void) => {
     try {
       callback();
     } catch {
-      /* An observer cannot strand the work or reject finish(). */
+      /* Observers cannot strand posting or cleanup. */
     }
   };
-  const discard = () => {
-    for (const lane of Object.values(lanes)) lane.queue.length = 0;
+  const drainDue = () =>
+    stopAt === undefined ? Infinity : Math.min(stopAt + 120_000, lastAckAt + UPLOAD_MS);
+  const resetLane = (lane: Lane) => {
+    clearTimeout(lane.timer);
+    lane.at = lane.floor = lane.failures = 0;
+    lane.clipped = false;
+  };
+  const stopWork = () => {
+    if (work.signal.aborted) return;
+    const dropped = spool.hasPending();
+    work.abort();
     audio.abort();
+    spool.close();
+    clearTimeout(watchdog);
+    clearTimeout(renewTimer);
+    Object.values(lanes).forEach(resetLane);
+    globalThis.removeEventListener?.('online', wake);
+    globalThis.removeEventListener?.('offline', lostConnection);
+    globalThis.document?.removeEventListener('visibilitychange', visible);
+    wakeDrain?.();
+    if (dropped) notify(onGap);
   };
   const dispose = () => {
-    clearInterval(timer);
-    leaving.abort();
-    work.abort();
-    discard();
+    lifetime.abort();
+    stopWork();
   };
   const fail = (issue: Failure = 'callFailed') => {
-    if (leaving.signal.aborted) return;
+    if (lifetime.signal.aborted) return;
     dispose();
     notify(() => onFailure(issue));
   };
-  const command = async (
-    url: string,
-    body: object,
-    previous?: ExternalCallReceipt,
-    signal = deadline(leaving.signal)
-  ) => {
-    signal.throwIfAborted();
-    const answer = await http.request<CallAnswer>(url, {
-      ...NO_REDIRECT,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal,
-    });
-    signal.throwIfAborted();
+  const allowed = () => {
+    if (!authorize()) {
+      fail();
+      return false;
+    }
+    return !lifetime.signal.aborted;
+  };
+  const working = () => {
+    if (work.signal.aborted || !allowed()) return false;
+    if (Date.now() >= drainDue()) {
+      stopWork();
+      return false;
+    }
+    return true;
+  };
+  const armDrain = () => {
+    clearTimeout(watchdog);
+    if (stopAt !== undefined && working()) watchdog = setTimeout(armDrain, attemptIn(drainDue()));
+  };
+
+  const validate = (answer: ExternalJoinAnswer, previous?: ExternalCallReceipt) => {
     const call = answer?.call;
     if (
-      !call?.id ||
-      typeof call.id !== 'string' ||
+      typeof call?.id !== 'string' ||
+      !/^\S+$/.test(call.id) ||
       call.id === '.' ||
       call.id === '..' ||
       call.roomId !== destinationId ||
@@ -188,223 +173,381 @@ export function startExternalCall({
       (previous && previous.callId !== call.id)
     )
       throw new Error('External call no longer matches capture.');
-    result = {
-      callId: call.id,
-      rowEventId:
-        typeof call.rowEventId === 'string' ? call.rowEventId : (previous?.rowEventId ?? null),
+    return {
+      call,
+      receipt: {
+        callId: call.id,
+        rowEventId:
+          typeof call.rowEventId === 'string' ? call.rowEventId : (previous?.rowEventId ?? null),
+      },
     };
-    return call;
   };
-
-  const upload = async (callId: string, queued: Stretch, signal: AbortSignal) => {
-    try {
-      const event = trimBefore(queued, resumeAfter);
-      if (event !== queued) notify(onGap);
-      if (!event) return;
-      const form = new FormData();
-      form.append(
-        'audio',
-        new Blob([Uint8Array.from(event.wav)], { type: 'audio/wav' }),
-        'speech.wav'
-      );
-      form.append('startedAt', new Date(event.startedAtMs).toISOString());
-      form.append('source', event.source);
-      // Keep the lane occupied through server transcription and its one possible retry.
-      const init = { ...NO_REDIRECT, body: form, signal: deadline(signal, UPLOAD_MS) };
-      for (let attempt = 0; ; attempt += 1) {
-        init.signal.throwIfAborted();
-        possibleLines += 1;
-        const response = await http.send(path(callId, 'speech'), init);
-        if (signal.aborted) return;
-        if (accessLost(response.status)) {
-          fail();
-          return;
-        }
-        if (response.ok) {
-          const line = (await json(response))?.line;
-          if (line === null) possibleLines -= 1;
-          if (line === null || line?.kind === 'speech') return;
-        } else if (
-          response.status === 429 &&
-          (await json(response))?.code === 'too-many-requests'
-        ) {
-          // The core refuses this before admission. A timeout/5xx could already have written a line.
-          possibleLines -= 1;
-          const wait = readRetryAfterMs(response.headers.get('Retry-After')) ?? 1_000;
-          if (attempt === 0 && wait <= MAX_RETRY_MS && (await sleep(wait, init.signal))) {
-            while (control && !init.signal.aborted) await control;
-            continue;
-          }
-        }
-        break;
-      }
-    } catch (error) {
-      if (!signal.aborted && error instanceof MindroomServerError && accessLost(error.status)) {
-        fail();
-        return;
-      }
-    }
-    if (!signal.aborted) notify(onGap);
+  const command = async (url: string, body: object, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    if (!allowed()) throw new Error('Meeting destination revoked.');
+    const answer = await untilAborted(
+      http.request<ExternalJoinAnswer>(url, post(body, signal)),
+      signal
+    );
+    if (!allowed()) throw new Error('Meeting destination revoked.');
+    return answer;
   };
-
-  const pump = () => {
-    if (!result || control || paused || work.signal.aborted) return;
-    for (const lane of Object.values(lanes)) {
-      if (lane.pending) continue;
-      const next = lane.queue.shift();
-      if (!next) continue;
-      const signal = AbortSignal.any([work.signal, audio.signal]);
-      lane.pending = upload(result.callId, next, signal).finally(() => {
-        lane.pending = undefined;
-        pump();
-      });
-    }
-  };
-  // Mutations stay ordered; both lanes wait for admission, pause/resume and heartbeat answers.
-  const step = (run: () => Promise<unknown>) => {
+  // Keep commands ordered, but never occupy this chain with a retry wait.
+  const step = (run: () => Promise<void>) => {
     const pending = (control ?? Promise.resolve())
       .then(async () => {
-        if (!work.signal.aborted) await run();
+        if (working()) await run();
       })
       .catch(() => fail())
       .finally(() => {
-        if (control === pending) {
-          control = undefined;
-          pump();
-        }
+        if (control === pending) control = undefined;
+        changed();
       });
     control = pending;
   };
-  const admit = async (body: object) => {
-    const budget = new AbortController();
-    const timeout = setTimeout(() => budget.abort(), CONTROL_MS);
-    const signal = AbortSignal.any([work.signal, budget.signal]);
-    const retry = AbortSignal.any([signal, stopStartRetry.signal]);
+  const proof = (answer: ExternalJoinAnswer, receipt: ExternalCallReceipt, started: number) => {
+    result = receipt;
+    proofAt = Date.now();
+    renewFailures = 0;
+    renewAt = started + HEARTBEAT_MS;
+    renewFloor = 0;
+    gate = !disconnected && !offline();
+    speech.advertise(answer?.acceptedAudioTypes);
+  };
+  const admit = async () => {
+    const budget = abortDeadline(CONTROL_MS, work.signal);
+    const retry = AbortSignal.any([budget.signal, stopStartRetry.signal]);
+    const body = { source: 'external', appName, ...(personalOnly && { personalOnly: true }) };
     try {
       for (;;) {
         try {
-          await command(joinPath, body, undefined, signal);
+          const started = Date.now();
+          const answer = await command(joinPath, body, budget.signal);
+          if (!working()) return;
+          proof(answer, validate(answer).receipt, started);
+          if (stopAt === undefined && onReady) notify(() => onReady(result!.callId));
           return;
         } catch (error) {
-          // Core emits this refusal before admission when it cannot yet read the room.
-          if (!beforeAdmissionUnavailable(error)) throw error;
-          if ((await sleep(START_RETRY_MS, retry)) && !retry.aborted) continue;
-          if (!stopStartRetry.signal.aborted) throw error;
-          dispose(); // Normal stop during backoff: nothing was admitted, so there is no call to leave.
+          if (work.signal.aborted) return;
+          if (error instanceof MindroomServerError && !error.outcomeUnknown) {
+            const code = codeOf(error.body);
+            if (error.status === 503 && code === 'unavailable') {
+              if (await sleep(1_000, retry)) continue;
+              if (stopStartRetry.signal.aborted) {
+                dispose();
+                return;
+              }
+            }
+            if (error.status === 404) {
+              fail('backendOff');
+              return;
+            }
+            if (error.status === 409 && code === 'call-in-progress') {
+              fail('roomBusy');
+              return;
+            }
+          }
+          fail();
           return;
         }
       }
     } finally {
-      clearTimeout(timeout);
+      budget.stop();
     }
   };
-  const heartbeat = () => {
-    if (checkingIn || work.signal.aborted) return;
-    checkingIn = true;
-    step(async () => {
-      const previous = result;
+
+  const renew = async () => {
+    const previous = result!;
+    const started = Date.now();
+    const budget = abortDeadline(CONTROL_MS, lifetime.signal);
+    const interrupted = (error: unknown) =>
+      budget.expired() || error instanceof TypeError || isMindroomAbort(error);
+    let floor = 0;
+    try {
+      let response: Response | undefined;
       try {
-        if (previous)
-          await command(joinPath, { source: 'external', callId: previous.callId }, previous);
-        else
-          await admit({ source: 'external', appName, ...(personalOnly && { personalOnly: true }) });
-        const id = result?.callId;
-        if (!previous && id && !work.signal.aborted && onReady) notify(() => onReady(id));
+        response = await untilAborted(
+          http.send(joinPath, post({ source: 'external', callId: previous.callId }, budget.signal)),
+          budget.signal
+        );
       } catch (error) {
-        fail(previous ? 'callFailed' : admissionIssue(error));
-      } finally {
-        checkingIn = false;
+        if (error instanceof MindroomServerError) {
+          if (
+            !transientRenewal(error.status) &&
+            !(error.status === 409 && codeOf(error.body) === 'epoch_mismatch')
+          )
+            throw error;
+          floor = retryFloor(error.body);
+        } else if (!interrupted(error)) throw error;
       }
-    });
+      if (!allowed()) return;
+      if (response?.ok) {
+        try {
+          const answer = await untilAborted(
+            response.json() as Promise<ExternalJoinAnswer>,
+            budget.signal
+          );
+          const { receipt } = validate(answer, previous);
+          if (working()) proof(answer, receipt, started);
+          return;
+        } catch (error) {
+          if (!interrupted(error)) throw error;
+          floor = retryFloor(undefined, response);
+        }
+      } else if (response) {
+        if (!transientRenewal(response.status)) throw new Error('Meeting renewal refused.');
+        floor = retryFloor(undefined, response);
+        const body: unknown = await untilAborted(response.json(), budget.signal).catch(
+          () => undefined
+        );
+        floor = Math.max(floor, retryFloor(body));
+      }
+      if (!working()) return;
+      gate = false;
+      renewFloor = floor;
+      renewAt = Date.now() + (renewBackoff[renewFailures++] ?? 30_000);
+    } finally {
+      budget.stop();
+    }
   };
-  const pause = (next: boolean) => {
-    if (ending || work.signal.aborted || next === paused) return;
+  const scheduleRenewal = () => {
+    clearTimeout(renewTimer);
+    if (
+      !result ||
+      renewing ||
+      work.signal.aborted ||
+      disconnected ||
+      offline() ||
+      (stopAt !== undefined && !spool.hasPending())
+    )
+      return;
+    const due = Math.max(renewAt, renewFloor);
+    renewTimer = setTimeout(() => {
+      if (!working()) return;
+      if (Date.now() < renewFloor) {
+        scheduleRenewal();
+        return;
+      }
+      renewing = true;
+      step(async () => {
+        try {
+          if (!disconnected && !offline() && (stopAt === undefined || spool.hasPending()))
+            await renew();
+        } finally {
+          renewing = false;
+        }
+      });
+    }, attemptIn(due));
+  };
+  const recover = () => {
+    if (gate || !renewFailures) renewAt = Date.now();
+    gate = false;
+    scheduleRenewal();
+  };
+  const canSend = (signal?: AbortSignal) => {
+    if (signal?.aborted || !working() || !result || control || paused) return false;
+    if (offline()) {
+      lostConnection();
+      return false;
+    }
+    if (!gate || disconnected) return false;
+    if (Date.now() - proofAt >= PRESENCE_MS || Date.now() >= renewAt) {
+      recover();
+      return false;
+    }
+    return true;
+  };
+
+  const runHead = async (source: Stretch['source'], lane: Lane, signal: AbortSignal) => {
+    const head = spool.peek(source);
+    if (!head) return;
+    const event = await spool.read(head);
+    if (!event || !canSend(signal)) return;
+    const prepared = await speech.prepare(event, resumeAfter, resumed, signal);
+    if (!canSend(signal)) return;
+    if (!prepared || (prepared.clipped && !lane.clipped)) {
+      lane.clipped = true;
+      if (!prepared) {
+        spool.quarantine(head);
+        resetLane(lane);
+      }
+      notify(onGap);
+      if (!prepared) return;
+    }
+    for (;;) {
+      if (!canSend(signal)) return;
+      const budget = abortDeadline(UPLOAD_MS, signal);
+      let outcome;
+      try {
+        outcome = await speech.attempt(prepared, budget.signal, (init) => {
+          if (!canSend(budget.signal)) return undefined;
+          possibleLines += 1;
+          return http.send(path(result!.callId, 'speech'), init);
+        });
+      } finally {
+        budget.stop();
+      }
+      // Once dispatched, offline/control changes do not undo the attempt. Epoch changes do.
+      if (signal.aborted || !working() || !outcome) return;
+      if (outcome.kind !== 'unknown' && (outcome.kind !== 'ack' || outcome.line === null))
+        possibleLines -= 1;
+      if (outcome.kind === 'downgrade') continue;
+      if (outcome.kind === 'retry') {
+        const local = Math.min(10_000, 500 * 2 ** lane.failures++ * (1 + Math.random() * 0.2));
+        lane.at = Date.now() + local;
+        lane.floor = outcome.floor;
+      } else if (outcome.kind === 'ack') {
+        spool.ack(head);
+        resetLane(lane);
+        lastAckAt = Date.now();
+        armDrain();
+        if (outcome.line === 'gap') notify(onGap);
+      } else if (outcome.kind === 'fatal') fail();
+      else {
+        spool.quarantine(head);
+        resetLane(lane);
+        if (outcome.kind === 'unknown') recover();
+        notify(onGap);
+      }
+      return;
+    }
+  };
+  const pump = () => {
+    if (!canSend()) return;
+    for (const source of sources) {
+      const lane = lanes[source];
+      if (lane.busy || !spool.peek(source)) continue;
+      const due = Math.max(lane.at, lane.floor);
+      clearTimeout(lane.timer);
+      if (due > Date.now()) {
+        lane.timer = setTimeout(changed, attemptIn(due));
+        continue;
+      }
+      lane.busy = true;
+      const signal = AbortSignal.any([work.signal, audio.signal]);
+      void runHead(source, lane, signal)
+        .catch(() => {
+          if (!signal.aborted) fail();
+        })
+        .finally(() => {
+          lane.busy = false;
+          changed();
+        });
+    }
+  };
+  function changed() {
+    pump();
+    scheduleRenewal();
+    wakeDrain?.();
+  }
+  function lostConnection() {
+    disconnected = true;
+    gate = false;
+    clearTimeout(renewTimer);
+  }
+  function wake() {
+    if (!working() || offline()) return;
+    disconnected = false;
+    const now = Date.now();
+    Object.values(lanes).forEach((lane) => {
+      lane.at = Math.min(lane.at, now);
+    });
+    if (!gate || now - proofAt >= HEARTBEAT_MS) {
+      gate = false;
+      renewAt = now;
+    }
+    changed();
+  }
+  function visible() {
+    if (globalThis.document.visibilityState === 'visible') wake();
+  }
+
+  const pause = (next: boolean, discardedSpeech?: boolean) => {
+    if (stopAt !== undefined || !working() || next === paused) return;
     paused = next;
-    const dropped =
-      next && Object.values(lanes).some(({ queue, pending }) => queue.length > 0 || !!pending);
+    let dropped = false;
     if (next) {
-      discard();
+      audio.abort();
       audio = new AbortController();
+      dropped = spool.reset();
+      Object.values(lanes).forEach(resetLane);
     }
     step(async () => {
       if (!result) return;
-      const call = await command(path(result.callId, 'pause'), { paused: next }, result);
-      if (Boolean(call.pausedBy) !== next)
-        throw new Error('External call pause did not take effect.');
-      // Retain only samples at or after the server resume acknowledgment.
-      if (!next) resumeAfter = Date.now();
+      const budget = abortDeadline(CONTROL_MS, lifetime.signal);
+      try {
+        const { call, receipt } = validate(
+          await command(path(result.callId, 'pause'), { paused: next }, budget.signal),
+          result
+        );
+        if (next ? typeof call.pausedBy !== 'string' || !call.pausedBy : call.pausedBy !== null)
+          throw new Error('External call pause did not take effect.');
+        if (!working()) return;
+        result = receipt;
+        if (!next) {
+          resumeAfter = Date.now();
+          resumed = true;
+        }
+      } finally {
+        budget.stop();
+      }
     });
-    if (dropped) notify(onGap);
+    if (dropped || discardedSpeech) notify(onGap);
   };
-  const drain = async () => {
-    while (!work.signal.aborted) {
-      const pending = [control, lanes.self.pending, lanes.remote.pending].filter(Boolean);
-      if (!pending.length) return true;
-      await Promise.all(pending);
-    }
-    return false;
-  };
+
   const finish = async (): Promise<FinishResult> => {
-    // A silent Stop can skip admission backoff; queued speech keeps the remaining admission budget.
-    if (!lanes.self.queue.length && !lanes.remote.queue.length) stopStartRetry.abort();
-    const timeout = new AbortController();
-    // Keep renewing the admitted call while its already captured audio has one upload budget to drain.
-    const drained = await Promise.race([
-      drain(),
-      sleep(UPLOAD_MS, AbortSignal.any([work.signal, timeout.signal])).then(() => false),
-    ]);
-    clearInterval(timer);
-    timeout.abort();
-    if (work.signal.aborted) return null;
+    while (working() && (spool.hasPending() || control)) {
+      await new Promise<void>((resolve) => {
+        wakeDrain = resolve;
+      });
+      wakeDrain = undefined;
+    }
+    stopWork();
+    if (lifetime.signal.aborted) return null;
     if (!result) {
       fail();
       return null;
     }
-    const dropped =
-      !drained && Object.values(lanes).some(({ queue, pending }) => queue.length > 0 || !!pending);
-    work.abort();
-    discard();
-    if (dropped) notify(onGap);
-    // Queued controls now skip. Only the active command can share the remaining leave budget.
-    const signal = deadline(leaving.signal);
+    const budget = abortDeadline(CONTROL_MS, lifetime.signal);
     try {
-      if (control) await untilAborted(control, signal);
-      signal.throwIfAborted();
-      await http.request(path(result.callId, 'leave'), {
-        ...NO_REDIRECT,
-        signal,
-      });
-      signal.throwIfAborted();
-      return possibleLines ? result : 'empty';
+      if (control) await untilAborted(control, budget.signal);
+      budget.signal.throwIfAborted();
+      if (!allowed()) return null;
+      await untilAborted(
+        http.request(path(result.callId, 'leave'), { ...NO_REDIRECT, signal: budget.signal }),
+        budget.signal
+      );
+      return allowed() ? (possibleLines ? result : 'empty') : null;
     } catch {
       fail();
       return null;
+    } finally {
+      budget.stop();
     }
   };
 
-  heartbeat();
-  const timer = setInterval(heartbeat, HEARTBEAT_MS);
+  globalThis.addEventListener?.('online', wake);
+  globalThis.addEventListener?.('offline', lostConnection);
+  globalThis.document?.addEventListener('visibilitychange', visible);
+  step(admit);
   if (session.paused) pause(true);
   return {
     push(event) {
-      if (
-        ending ||
-        paused ||
-        work.signal.aborted ||
-        event.sessionId !== sessionId ||
-        event.startedAtMs < startedAtMs
-      )
-        return;
-      const { queue } = lanes[event.source];
-      queue.push(event);
-      if (queue.length > AUDIO_QUEUE_LIMIT) {
-        queue.shift();
-        notify(onGap);
-      }
-      pump();
+      if (stopAt !== undefined || !working() || paused) return;
+      spool.append(event);
+      changed();
     },
     pause,
-    finish: () => (ending ??= finish()),
+    finish(stoppedAt = Date.now()) {
+      if (!ending) {
+        stopAt = lastAckAt = stoppedAt;
+        if (!spool.hasPending()) stopStartRetry.abort();
+        armDrain();
+        ending = Promise.resolve().then(finish);
+        changed();
+      }
+      return ending;
+    },
     dispose,
   };
 }

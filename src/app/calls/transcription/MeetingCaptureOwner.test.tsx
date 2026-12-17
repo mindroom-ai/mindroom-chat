@@ -283,11 +283,13 @@ it.each(['no publication', 'unbound', 'bound but unchecked'] as const)(
     });
     navigation.room = '!other:example.org';
     t.app.rerender(t.tree(config));
-    const interval = vi.spyOn(globalThis, 'setInterval');
+    const timeout = vi.spyOn(globalThis, 'setTimeout');
     try {
       act(t.consent);
       await waitFor(() => expect(t.requests).toHaveLength(3));
-      const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+      const heartbeat = timeout.mock.calls.find(
+        ([, delay]) => delay && delay > 15_000 && delay <= 20_000
+      )?.[0];
       if (typeof heartbeat !== 'function') throw new Error('Expected the external heartbeat');
       act(() => {
         heartbeat();
@@ -298,7 +300,7 @@ it.each(['no publication', 'unbound', 'bound but unchecked'] as const)(
       act(t.stop);
       await waitFor(() => expect(t.requests).toHaveLength(6));
     } finally {
-      interval.mockRestore();
+      timeout.mockRestore();
     }
     expect(t.requests.slice(1).map(({ method, path }) => [method, path])).toEqual([
       ['GET', `${API}/destination`],
