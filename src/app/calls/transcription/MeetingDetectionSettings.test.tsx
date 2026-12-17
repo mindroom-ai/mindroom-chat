@@ -20,6 +20,7 @@ const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
 const work = '!work:example.org';
 const recent = '!recent:example.org';
 const notes = '!notes:example.org';
+const ordinary = '!ordinary:example.org';
 const agentId = '@mindroom_helper:example.org';
 const saved = '!saved:example.org';
 const capture = vi.hoisted(() => ({
@@ -45,11 +46,12 @@ function rig(initial?: { enabled: boolean; roomId: string | null }, savedName?: 
   const store = createStore();
   const pref = getMeetingDetectionAtom(sessionId);
   if (initial) store.set(pref, initial);
-  const ids = [work, recent, notes, '!ordinary:example.org', '!encrypted:example.org'];
+  const ids = [work, recent, notes, ordinary, '!encrypted:example.org'];
   const names: Record<string, string> = {
     [work]: 'Work project',
     [recent]: 'Work project',
     [notes]: 'Meeting notes',
+    [ordinary]: 'Ordinary room',
   };
   if (savedName) {
     ids.push(saved);
@@ -61,8 +63,8 @@ function rig(initial?: { enabled: boolean; roomId: string | null }, savedName?: 
     agent.membership = 'join';
     return Object.assign(room, {
       name: names[id] ?? id,
-      getLastActiveTimestamp: () => (id === recent ? 2 : 1),
-      getMyMembership: () => 'join',
+      getLastActiveTimestamp: () => (id === ordinary ? 3 : id === recent ? 2 : 1),
+      getMyMembership: () => (id === saved ? 'leave' : 'join'),
       hasEncryptionStateEvent: () => id.startsWith('!encrypted:'),
       getJoinedMembers: () =>
         id === work || id === notes || id.startsWith('!encrypted:') ? [agent] : [],
@@ -107,6 +109,7 @@ it('does not select a conversation for you; it lists only eligible candidates wi
     expect.stringContaining(recent),
     'Meeting notes',
     expect.stringContaining(work),
+    'Ordinary room',
   ]);
   const search = screen.getByRole('searchbox');
   fireEvent.change(search, { target: { value: recent } });

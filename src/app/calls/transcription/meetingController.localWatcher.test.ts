@@ -269,6 +269,8 @@ it('keeps observing and retries a settled SDK failure after an overlapping local
     await vi.advanceTimersByTimeAsync(0);
     const armed = x.host.setWatcherConfig.mock.lastCall![0];
     expect(armed.destinations).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(x.resolveDispatch).toHaveBeenCalledTimes(2);
     x.request.mockResolvedValueOnce(undefined);
 
     x.controller.setLocalWatcher({ enabled: false, roomId: shared.id });
@@ -301,6 +303,45 @@ it('keeps observing and retries a settled SDK failure after an overlapping local
     vi.useRealTimers();
   }
 });
+
+it.each([false, true])(
+  'recovers a distinct unavailable SDK room while the local room is armed (overlap: %s)',
+  async (overlap) => {
+    vi.useFakeTimers();
+    try {
+      const x = rig();
+      x.setDestination();
+      x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+      x.controller.setWatcher({
+        ...suggestedRooms,
+        roomIds: overlap ? [personal.id, shared.id] : [shared.id],
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(x.controller.getLocalWatcherStatus().phase).toBe('ready');
+      const localOffer = x.host.setWatcherConfig.mock.lastCall?.[0];
+      expect(localOffer).toMatchObject({ enabled: true, destinations: [{ id: personal.id }] });
+
+      const sdkChecks = () => x.resolveDispatch.mock.calls.filter(([id]) => id === shared.id);
+      expect(sdkChecks()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sdkChecks()).toHaveLength(2);
+      expect(x.host.setWatcherConfig.mock.calls).toEqual([[localOffer]]);
+
+      // No Matrix or settings event announces recovery.
+      x.setDestination(shared);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+        enabled: true,
+        destinations: [{ id: personal.id }, { id: shared.id }],
+      });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sdkChecks()).toHaveLength(3);
+      expect(x.resolveDispatch.mock.calls.filter(([, , explicit]) => explicit)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
 
 it('retries an unavailable local choice without replacing healthy SDK consent', async () => {
   vi.useFakeTimers();

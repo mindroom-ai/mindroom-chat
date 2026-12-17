@@ -24,7 +24,7 @@ import type {
 type CheckedRoom = { destination: Destination; dispatch: MeetingDispatch };
 // No source means explicit manual capture, not an automatic choice.
 export type VerifiedChoice = CheckedRoom & { source?: 'local' | 'plugin' };
-type Verification = 'local' | 'verify' | 'rearm';
+type Verification = 'reuse' | 'verify' | 'rearm';
 
 const OFF = { enabled: false, destinations: [], defaultDestinationId: null } as const;
 const WATCHER_RETRY_MS = 60_000;
@@ -85,19 +85,38 @@ export function createMeetingOffers(
   let automaticPass: AbortController | undefined;
 
   const markDirty = (reason: Verification) => {
-    if (!dirty || reason === 'rearm' || (dirty === 'local' && reason === 'verify')) dirty = reason;
+    if (!dirty || reason === 'rearm' || (dirty === 'reuse' && reason === 'verify')) dirty = reason;
   };
   const localRoomId = () => (localPref.enabled ? localPref.roomId : null);
   const anyEnabled = () => Boolean(localRoomId() || hints?.enabled);
   const localChoice = () =>
-    installed?.config.enabled &&
-    installed.choices.find(
-      (choice) => choice.source === 'local' && choice.destination.id === localRoomId()
-    );
+    installed?.config.enabled
+      ? installed.choices.find(
+          (choice) => choice.source === 'local' && choice.destination.id === localRoomId()
+        )
+      : undefined;
+  const missingLocal = () => localRoomId() !== null && !localChoice();
   const busy = () => get().pending || occupied() || get().prompting || signal.aborted;
   const cancelRetry = () => {
     clearTimeout(retry);
     retry = undefined;
+  };
+  const syncRetry = () => {
+    const snapshot = get().status;
+    if (
+      signal.aborted ||
+      !snapshot?.supported ||
+      !anyEnabled() ||
+      (snapshot.watcherEnabled && !missingLocal() && !missingSdk())
+    ) {
+      cancelRetry();
+    } else if (!retry && !occupied()) {
+      retry = setTimeout(() => {
+        retry = undefined;
+        markDirty('reuse');
+        void refresh();
+      }, WATCHER_RETRY_MS);
+    }
   };
   const status = (snapshot: MeetingCaptureStatus) => {
     if (signal.aborted) return;
@@ -110,18 +129,16 @@ export function createMeetingOffers(
       status: { supported, unsupportedReason, watcherEnabled, permissions },
       ...(permissionRestored && { issue: undefined }),
     });
-    const missingLocal = localRoomId() !== null && !localChoice();
-    if (!supported || (watcherEnabled && !missingLocal)) cancelRetry();
-    else if (anyEnabled() && !occupied()) {
-      if (
-        !automaticPass &&
-        !get().pending &&
-        !retry &&
-        (!installed?.config.enabled || missingLocal)
-      )
-        markDirty('local');
-      scheduleRetry();
-    }
+    if (
+      supported &&
+      anyEnabled() &&
+      !busy() &&
+      !automaticPass &&
+      !retry &&
+      ((!watcherEnabled && !installed?.config.enabled) || missingLocal())
+    )
+      markDirty('reuse');
+    syncRetry();
     if (supported && dirty && !occupied()) void refresh();
   };
   const check = async (
@@ -262,14 +279,6 @@ export function createMeetingOffers(
     await apply(config);
     return verified.length > 0;
   };
-  const scheduleRetry = () => {
-    if (retry || signal.aborted || get().status?.supported !== true) return;
-    retry = setTimeout(() => {
-      retry = undefined;
-      markDirty('local');
-      void refresh();
-    }, WATCHER_RETRY_MS);
-  };
   const stopObserving = () => {
     const config = installed?.config;
     if (!installed || !(config?.enabled || config?.observeOnly) || anyEnabled()) return false;
@@ -298,17 +307,21 @@ export function createMeetingOffers(
         : [];
     void configure(remaining, true, hints?.preferred ?? null).catch(() => undefined);
   };
-  // Local retries carry forward only the currently armed SDK pins, never explicit local ones.
+  const armed = () =>
+    installed?.applied && installed.config.enabled && get().status?.watcherEnabled
+      ? installed
+      : undefined;
+  // Carry forward only the currently armed SDK pins, never explicit local ones.
   const armedSdkChoices = () => {
-    if (
-      !installed?.applied ||
-      !installed.config.enabled ||
-      !get().status?.watcherEnabled ||
-      installed.hints !== hints
-    )
-      return undefined;
-    const choices = installed.choices.filter(({ source }) => source === 'plugin');
+    const offer = armed();
+    if (!offer || offer.hints !== hints) return undefined;
+    const choices = offer.choices.filter(({ source }) => source === 'plugin');
     return choices.length && choices.every(usable) ? choices : undefined;
+  };
+  const missingSdk = () => {
+    const local = localChoice()?.destination.id;
+    // A local pin covers its own room while armed, but cannot stand in for distinct SDK rooms.
+    return hints?.enabled && candidateIds(hints).some((id) => id !== local) && !armedSdkChoices();
   };
   const refresh = async (afterSession = false) => {
     if (signal.aborted) return;
@@ -328,10 +341,15 @@ export function createMeetingOffers(
     try {
       const current = hints;
       const id = localRoomId();
-      const preserved = reason === 'local' && !localChoice() ? armedSdkChoices() : undefined;
+      const preservedLocal = reason === 'reuse' && armed() ? localChoice() : undefined;
+      const preservedSdk = reason === 'reuse' ? armedSdkChoices() : undefined;
       const [local, plugins] = await Promise.all([
-        id ? check(id, caller, undefined, undefined, true).catch(() => undefined) : undefined,
-        current?.enabled ? (preserved ?? pluginChoices(current, caller)) : [],
+        preservedLocal && usable(preservedLocal)
+          ? preservedLocal
+          : id
+            ? check(id, caller, undefined, undefined, true).catch(() => undefined)
+            : undefined,
+        current?.enabled ? (preservedSdk ?? pluginChoices(current, caller)) : [],
       ]);
       if (signal.aborted) return;
       if (
@@ -346,16 +364,16 @@ export function createMeetingOffers(
       }
       const rooms = local ? plugins.filter((choice) => choice.destination.id !== id) : plugins;
       if (local) rooms.unshift({ ...local, source: 'local' });
-      const ok = await configure(
+      await configure(
         rooms.slice(0, 20),
         true,
         local?.destination.personal ? id : (current?.preferred ?? null),
         reason === 'rearm'
       );
-      if (!ok || (localRoomId() && !localChoice())) scheduleRetry();
     } catch {
-      if (anyEnabled()) scheduleRetry();
+      // Failed native configuration leaves the offer unavailable, just like a failed check.
     } finally {
+      syncRetry();
       automaticPass = undefined;
       update({});
       void refresh();
@@ -377,7 +395,7 @@ export function createMeetingOffers(
     };
     const id = localRoomId();
     if (hints?.enabled && candidateIds(hints).some((id) => needsRecheck(id))) wake();
-    else if (id && needsRecheck(id, true)) wake('local');
+    else if (id && needsRecheck(id, true)) wake('reuse');
   };
 
   const readLocalStatus = (): LocalWatcherStatus => {
@@ -411,7 +429,7 @@ export function createMeetingOffers(
       if (signal.aborted || arePlainValuesEqual(pref, localPref)) return;
       const previousId = localRoomId();
       // An installed local choice may have displaced an overlapping SDK route.
-      const reason = localChoice() ? 'verify' : 'local';
+      const reason = localChoice() ? 'verify' : 'reuse';
       localPref = pref;
       if (previousId !== localRoomId()) automaticPass?.abort();
       wake(reason);
@@ -423,7 +441,7 @@ export function createMeetingOffers(
       return localStatus;
     },
     recheckLocalWatcher: () => {
-      if (localRoomId()) wake('local');
+      if (localRoomId()) wake('reuse');
     },
     recheckRoom: recheck,
     recheckWatchedRooms: () => recheck(),

@@ -14,10 +14,12 @@ import { createSessionId, putSession, SESSION_STORE_KEY } from '../../matrix/ses
 import { encodeBase64 } from '../../matrix/matrixHttpEncoding';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { agent, roomId, setup } from '../../matrix/matrixHttpTransport.testHarness';
+import { allRoomsAtom } from '../../matrix/state/roomList';
 import {
   clearMeetingDetectionStore,
   getMeetingDetectionAtom,
 } from '../../preferences/meetingDetection';
+import '../../ui/__tests__/kitSetup';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   ClientEvent,
@@ -36,6 +38,7 @@ import { awaitTranscript } from './confirmedTranscript';
 import { useLocalMeetingWatcherStatus } from './meetingCaptureState';
 import MeetingCaptureOwner from './MeetingCaptureOwner';
 import { MeetingCaptureStatus as CaptureStrip } from './MeetingCaptureStatus';
+import { MeetingDetectionSettings } from './MeetingDetectionSettings';
 
 const navigation = vi.hoisted(() => ({ room: '', navigateRoom: vi.fn() }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => navigation.room }));
@@ -404,6 +407,48 @@ const hostnameConfig: ClientConfig = {
 };
 
 const guardedConfig = { ...hostnameConfig, homeserverList: ['https://example.org'] };
+
+it('lets you choose a shared Matrix destination before its agent is loaded', async () => {
+  const t = rig(
+    {},
+    false,
+    <MeetingDetectionSettings permissions={status().permissions} permission={vi.fn()} />
+  );
+  const member = t.members.get(agent)!;
+  t.members.delete(agent);
+  const loadMembers = vi.fn(async () => {
+    t.members.set(agent, member);
+  });
+  Object.assign(t.matrixRoom, {
+    getLastActiveTimestamp: () => 1,
+    membersLoaded: () => t.members.has(agent),
+    loadMembersIfNeeded: loadMembers,
+  });
+  act(() => t.store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Transcript destination' }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Project' }));
+  expect(loadMembers).not.toHaveBeenCalled();
+  expect(t.hellos).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole('switch'));
+  await screen.findByText('Destination ready');
+  expect(loadMembers).toHaveBeenCalledOnce();
+  expect(t.requests).toMatchObject([
+    {
+      method: 'GET',
+      path: `${API}/destination`,
+      query: new URLSearchParams({ roomId }).toString(),
+    },
+  ]);
+  expect(t.host.setWatcherConfig).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      enabled: true,
+      destinations: [{ id: roomId, label: 'Project', personal: false }],
+      defaultDestinationId: null,
+    })
+  );
+});
 
 const publish = (mx: MatrixClient, apiOrigin: string) => {
   const event = new MatrixEvent({

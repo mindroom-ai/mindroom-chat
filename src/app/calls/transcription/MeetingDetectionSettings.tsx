@@ -3,7 +3,6 @@ import { Box, Switch, Text } from 'folds';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { useMindroomDeploymentRoute } from '../../computer/useMindroomDeploymentRoute';
 import { roomMindroomSignals, useRoomRoutingRevision } from '../../computer/useRoomMindroomServer';
 import type { MeetingCaptureStatus } from '../../lib/meetingCaptureTypes';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -26,21 +25,21 @@ const audioKinds = ['microphone', 'systemAudio'] as const;
 
 const useDestinationOptions = (client: MatrixClient, roomId: string | null) => {
   const roomIds = useAtomValue(navigationRoomsAtom);
-  const deployment = useMindroomDeploymentRoute(client);
   const revision = useRoomRoutingRevision(client, true, true);
   return useMemo(() => {
     void revision;
-    const hasSignal = deployment ? undefined : roomMindroomSignals(client);
+    const hasSignal = roomMindroomSignals(client);
     const rooms = roomIds
       .map((id) => client.getRoom(id))
       .filter(meetingRoomEligible)
-      .filter((room) => !hasSignal || hasSignal(room))
       .map((room) => ({
         value: room.roomId,
         label: room.name,
+        // Lazy-loaded rooms may have no cached signals until the selected room is verified.
+        rank: Number(hasSignal(room)),
         ts: room.getLastActiveTimestamp(),
       }))
-      .sort((a, b) => b.ts - a.ts || a.label.localeCompare(b.label));
+      .sort((a, b) => b.rank - a.rank || b.ts - a.ts || a.label.localeCompare(b.label));
     const unlisted = !!roomId && !rooms.some(({ value }) => value === roomId);
     const options = unlisted
       ? [{ value: roomId, label: client.getRoom(roomId)?.name ?? roomId, disabled: true }, ...rooms]
@@ -57,7 +56,7 @@ const useDestinationOptions = (client: MatrixClient, roomId: string | null) => {
             : option.label,
       })),
     };
-  }, [client, deployment, revision, roomIds, roomId]);
+  }, [client, revision, roomIds, roomId]);
 };
 
 type Props = {
