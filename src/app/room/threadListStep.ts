@@ -1,10 +1,5 @@
 import type { MatrixClient } from 'matrix-js-sdk';
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import {
-  getAllThreadsRevision,
-  isAllThreadsEventRemoved,
-  subscribeAllThreadsInvalidation,
-} from '../event-store/cache/eventRepository';
+import { isAllThreadsEventRemoved } from '../event-store/cache/eventRepository';
 import { hasCompactThreadActivity } from '../event-store/threads/compactThreadRootData';
 import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
 import { isJoinedRoom } from '../navigation/routeVisibility';
@@ -14,7 +9,7 @@ import {
   type ThreadListOrder,
 } from '../navigation/threadListOrder';
 import type { useRoomNavigate } from '../navigation/useRoomNavigate';
-import type { ThreadStepActions } from '../threads/ThreadBannerChrome';
+import type { ThreadStep } from '../threads/ThreadBannerChrome';
 import { getCrossRoomThreadIndexKey } from '../threads/cross-room/crossRoomThreadIndexKey';
 
 export const threadListNeighbor = (
@@ -40,7 +35,7 @@ export const threadListNeighbor = (
   return undefined;
 };
 
-export const useThreadListSteps = (
+export const getThreadListStep = (
   mx: MatrixClient,
   sessionId: string,
   locationState: unknown,
@@ -48,38 +43,21 @@ export const useThreadListSteps = (
   threadId: string | undefined,
   navigateRoomThread: ReturnType<typeof useRoomNavigate>['navigateRoomThread'],
   hasPluginPanel: boolean
-): ThreadStepActions | undefined => {
+): ThreadStep | undefined => {
   const order = threadListOrderAt(mx, locationState);
-  const roomIds = useMemo(() => new Set(order?.map((entry) => entry.roomId)), [order]);
-  const subscribe = useCallback(
-    (notify: () => void) =>
-      roomIds.size ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
-    [roomIds, sessionId]
-  );
-  // A removal in another room may turn either step into an edge without a room render.
-  useSyncExternalStore(subscribe, () => order && getAllThreadsRevision(sessionId, roomIds));
-
   if (!order) return undefined;
   const index = order.findIndex((entry) => entry.roomId === roomId && entry.threadId === threadId);
   if (index < 0) return undefined;
 
-  const neighbor = (direction: -1 | 1) => {
+  return (direction) => {
     const next = threadListNeighbor(mx, sessionId, order, index, direction);
     // A room change can unmount its plugin panel, even while folded. Do not skip that step.
-    return next && hasPluginPanel && next.roomId !== roomId ? undefined : next;
+    if (!next || (hasPluginPanel && next.roomId !== roomId)) return false;
+    navigateRoomThread(next.roomId, next.threadId, undefined, {
+      replace: true,
+      listOrder: order,
+      overviewCard: getCrossRoomThreadIndexKey(next.roomId, next.threadId),
+    });
+    return true;
   };
-  const step = (direction: -1 | 1) => {
-    if (!neighbor(direction)) return undefined;
-    return () => {
-      const next = neighbor(direction);
-      if (!next) return false;
-      navigateRoomThread(next.roomId, next.threadId, undefined, {
-        replace: true,
-        listOrder: order,
-        overviewCard: getCrossRoomThreadIndexKey(next.roomId, next.threadId),
-      });
-      return true;
-    };
-  };
-  return { previous: step(-1), next: step(1) };
 };

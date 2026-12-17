@@ -400,6 +400,7 @@ export const useCallActions = (mx: MatrixClient) => {
       );
       if (left) return giveUp('failed');
       const call = new engine.RoomCall({
+        agentUserId: meta.kind === 'agent' ? (meta.agentUserId ?? '') : undefined,
         mx,
         room,
         video,

@@ -44,10 +44,13 @@ fetch_desktop_helper() {
 }
 
 build_swift_helpers() {
+  bash scripts/build-macos-swift-helper.sh build/electron/mindroom-copilot-capture electron/native/copilot_capture.swift \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/copilot-capture-Info.plist
   bash scripts/build-macos-swift-helper.sh build/electron/mindroom-screenshot-helper electron/native/helper.swift
   bash scripts/build-macos-swift-helper.sh build/electron/mindroom-update-hud electron/native/update_hud.swift \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/update-hud-Info.plist
   bash scripts/build-control-hud.sh
+  bash scripts/build-control-hud.sh overlay
 }
 
 verify_universal() {
@@ -59,7 +62,8 @@ verify_universal() {
 }
 
 verify_signed_artifacts() {
-  local dmg="$1" arm64_zip="$2" x64_zip="$3" pair arch zip unpack_dir app helper desktop_helper addon update_hud control_hud meeting_helper
+  local dmg="$1" arm64_zip="$2" x64_zip="$3" pair arch zip unpack_dir app helper desktop_helper addon update_hud control_hud overlay_hud
+  local capture meeting_helper
   require_files "$dmg" "$arm64_zip" "$x64_zip"
 
   verify_codesign_identity "$dmg" 0
@@ -75,20 +79,26 @@ verify_signed_artifacts() {
     ditto -x -k "$zip" "$unpack_dir"
     app="$unpack_dir/MindRoom Chat.app"
     [[ -d "$app" ]] || die "Unpacked $arch ZIP does not contain MindRoom Chat.app: $zip"
+    capture="$app/Contents/Resources/mindroom-copilot-capture"
+    verify_universal "$capture"
+    verify_codesign_identity "$capture" 1 "chat.mindroom.copilot-capture"
     helper="$app/Contents/Resources/mindroom-screenshot-helper"
     [[ -s "$helper" ]] || die "Unpacked $arch app is missing screenshot helper: $helper"
     addon="$app/Contents/Resources/mindroom-trackpad-swipe.node"
     update_hud="$app/Contents/Resources/mindroom-update-hud"
     control_hud="$app/Contents/Resources/mindroom-control-hud"
+    overlay_hud="$app/Contents/Resources/mindroom-overlay-hud"
     verify_universal "$addon"
     verify_universal "$update_hud"
     verify_universal "$control_hud"
+    verify_universal "$overlay_hud"
     meeting_helper="$app/Contents/Resources/mindroom-meeting-helper"
     verify_universal "$meeting_helper"
     verify_codesign_identity "$app" 1
     verify_codesign_identity "$helper" 1
     verify_codesign_identity "$update_hud" 1 "chat.mindroom.update-hud"
     verify_codesign_identity "$control_hud" 1 "chat.mindroom.control-hud"
+    verify_codesign_identity "$overlay_hud" 1 "chat.mindroom.overlay-hud"
     verify_codesign_identity "$meeting_helper" 1 "chat.mindroom.meeting-helper"
     verify_codesign_identity "$addon" 0
     desktop_helper="$app/Contents/Helpers/MindRoom Desktop Helper.app"

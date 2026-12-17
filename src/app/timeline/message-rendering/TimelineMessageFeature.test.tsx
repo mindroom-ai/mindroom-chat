@@ -1153,6 +1153,45 @@ describe('timeline message feature', () => {
     }
   );
 
+  it('uses a block fold for text-anchored related attachments', async () => {
+    const room = new Room(
+      '!room:example.org',
+      createClient({ baseUrl: 'https://example.org' }),
+      '@viewer:example.org'
+    );
+    const key = 'org.example.source_id';
+    const relatedMessage = (id: string, content: Record<string, string>) =>
+      new MatrixEvent({
+        event_id: id,
+        type: MessageEvent.RoomMessage,
+        room_id: room.roomId,
+        sender: '@member:example.org',
+        origin_server_ts: 1000,
+        content: { ...content, [key]: 'send' },
+      });
+    const caption = relatedMessage('$caption', { msgtype: 'm.text', body: 'Notes' });
+    const file = relatedMessage('$file', {
+      msgtype: 'm.file',
+      body: 'notes.txt',
+      url: 'mxc://example.org/file',
+    });
+    const anchorRow = rowFor(caption);
+    const { renderer: grouped } = await mountFeature([anchorRow], undefined, undefined, {
+      room,
+      attachmentSends: attachmentSendRows({
+        room,
+        rows: [caption, file],
+        relatedAttachments: { keys: [key] },
+      }),
+    });
+    expect(grouped.root.findAllByProps({ 'data-message-fold': 'block' })).toHaveLength(1);
+
+    const { renderer: standalone } = await mountFeature([anchorRow], undefined, undefined, {
+      room,
+    });
+    expect(standalone.root.findAllByProps({ 'data-message-fold': 'text' })).toHaveLength(1);
+  });
+
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
     // Keep the room state construction and sender profile update in the same millisecond.
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);

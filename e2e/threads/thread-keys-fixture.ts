@@ -27,8 +27,6 @@ export const cardOrder = (page: Page) =>
     elements.map((element) => element.getAttribute('data-thread-root-id') ?? '')
   );
 export const banner = (page: Page) => page.locator('[data-thread-context-banner]');
-export const nextThread = (page: Page) =>
-  banner(page).getByRole('button', { name: 'Focus the next thread', exact: true });
 export const openThread = (page: Page) => new URL(page.url()).searchParams.get('threadId');
 export const composer = (page: Page) =>
   page.locator('[data-room-footer]').getByRole('textbox').last();
