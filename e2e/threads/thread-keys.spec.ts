@@ -11,6 +11,7 @@ import {
   card,
   cardOrder,
   cards,
+  clearComposer,
   composer,
   composerText,
   nextThread,
@@ -95,15 +96,12 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
     await page.keyboard.press('Alt+ArrowLeft');
     await settle(page);
     expect(openThread(page)).toBe(second);
-    // Under a thread that fills the page no card shows: Mod, Alt and the arrows do nothing.
+    // Full-screen stepping leaves a focused composer with text alone.
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await settle(page);
     expect(openThread(page)).toBe(second);
-    await expect(async () => {
-      await page.keyboard.press('ControlOrMeta+a');
-      await page.keyboard.press('Backspace');
-      expect(await composerText(page)).toBe('');
-    }).toPass({ timeout: 10_000 });
+    expect(await composerText(page)).toBe('draft');
+    await clearComposer(composer(page));
   });
 
   await test.step('Alt and the left arrow leaves the thread for its card, Alt and the right arrow opens it again', async () => {
@@ -217,6 +215,7 @@ test('beside its thread, the keys reach the cards and open the next thread', asy
   await expect.poll(() => openThread(page)).toBe(third);
 });
 
+/** The control that has the focus in the cards: its card and name, and whether it shows. */
 const focusedStop = (page: Page) =>
   page.evaluate(() => {
     const active = document.activeElement as HTMLElement | null;

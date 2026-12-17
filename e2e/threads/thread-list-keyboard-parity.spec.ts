@@ -23,6 +23,7 @@ import {
   showResolvedThreads,
   threadOverview,
 } from '../helpers/threadOverview';
+import { clearComposer } from './thread-keys-fixture';
 
 const COUNT = 36;
 const RUN = Date.now().toString(36);
@@ -129,7 +130,7 @@ for (const scope of ['all', 'space'] as const) {
           await composer.fill('An unsent draft');
           await page.keyboard.press('Alt+ArrowRight');
           await expect(composer, 'Alt+Right still belongs to text editing').toBeFocused();
-          await composer.fill('');
+          await clearComposer(composer);
           await page.keyboard.press('Alt+ArrowRight');
           await expect(first).toBeFocused();
           await page.keyboard.press('Alt+ArrowLeft');

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, walkCompactCards } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
@@ -7,7 +7,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { sendRoomMessage } from '../helpers/matrix';
+import { sendThreadInRoom } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 
 export const PASSWORD = 'thread-keys-spec-password';
@@ -33,14 +33,21 @@ export const openThread = (page: Page) => new URL(page.url()).searchParams.get('
 export const composer = (page: Page) =>
   page.locator('[data-room-footer]').getByRole('textbox').last();
 /** The composer's text, without its placeholder and the fillers of empty lines. */
-export const composerText = (page: Page) =>
-  composer(page).evaluate((element) => {
+const readComposerText = (editor: Locator) =>
+  editor.evaluate((element) => {
     const copy = element.cloneNode(true) as HTMLElement;
     copy
       .querySelectorAll('[data-slate-placeholder]')
       .forEach((placeholder) => placeholder.remove());
     return (copy.textContent ?? '').replace(/[\u200B\uFEFF]/g, '');
   });
+export const composerText = (page: Page) => readComposerText(composer(page));
+export const clearComposer = async (editor: Locator) => {
+  await editor.click();
+  await editor.press('ControlOrMeta+a');
+  await editor.press('Backspace');
+  await expect.poll(() => readComposerText(editor)).toBe('');
+};
 
 /** Nothing happened after a key: give the app a moment to act on it first. */
 export const settle = (page: Page) => page.waitForTimeout(400);
@@ -64,22 +71,11 @@ export const openOrchard = async (
   const roots: string[] = [];
   for (const topic of topics) {
     // eslint-disable-next-line no-await-in-loop
-    const rootId = await sendRoomMessage(HOMESERVER, me.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: topic,
+    const { rootId } = await sendThreadInRoom(HOMESERVER, me.accessToken, roomId, {
+      rootBody: topic,
+      replyBody: `A first note on: ${topic}`,
     });
     roots.push(rootId);
-    // eslint-disable-next-line no-await-in-loop
-    await sendRoomMessage(HOMESERVER, me.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: `A first note on: ${topic}`,
-      'm.relates_to': {
-        rel_type: 'm.thread',
-        event_id: rootId,
-        is_falling_back: true,
-        'm.in_reply_to': { event_id: rootId },
-      },
-    });
   }
 
   await page.setViewportSize({ width, height: 800 });

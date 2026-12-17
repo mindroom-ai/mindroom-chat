@@ -221,19 +221,18 @@ export function AllThreadsList({
     (id: string) => entryByKey.get(id)?.lastActivityTs,
     [entryByKey]
   );
-  const hasCard = (id: string) => {
+  const cardEntry = (id: string) => {
     const entry = entryByKey.get(id);
-    return !!entry && roomsById.has(entry.roomId);
+    return entry && roomsById.has(entry.roomId) ? entry : undefined;
   };
   const listHost = useRef<HTMLDivElement>(null);
-  const listOpen = useLatestRef({ onOpenThread, hasCard, entryByKey });
+  const listOpen = useLatestRef({ onOpenThread, cardEntry });
   const openFromList = useCallback(
     (roomId: string, rootId: string) => {
       const current = listOpen.current;
       const order = navigationIn(listHost.current)?.ids.flatMap((id) => {
-        if (!current.hasCard(id)) return [];
-        const entry = current.entryByKey.get(id)!;
-        return [{ roomId: entry.roomId, threadId: entry.threadRootId }];
+        const entry = current.cardEntry(id);
+        return entry ? [{ roomId: entry.roomId, threadId: entry.threadRootId }] : [];
       });
       current.onOpenThread(roomId, rootId, order);
     },
@@ -271,7 +270,7 @@ export function AllThreadsList({
       records={entryByKey}
       getRecord={getRecord}
       getActivityTs={getActivityTs}
-      hasCard={hasCard}
+      hasCard={(id) => !!cardEntry(id)}
       resolveRoom={resolveRoom}
       getRowId={getSpaceRowId}
       getCardId={getCrossRoomThreadIndexKey}

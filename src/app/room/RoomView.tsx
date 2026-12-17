@@ -47,7 +47,7 @@ import {
 } from '../navigation/conversationCover';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useInert } from '../lib/hooks/useInert';
-import { usePaneCollapsed, usePassivePeek } from '../lib/hooks/usePaneCollapsed';
+import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_MESSAGES_VIEW, useShownConversationView } from '../navigation/conversationView';
 import { focusedRoomViewMode } from '../navigation/roomViewMode';
 import { type ThreadOverviewIdentity } from '../navigation/threadNavigation';
@@ -513,19 +513,16 @@ export function RoomView(props: RoomViewProps) {
       ?.querySelector<HTMLElement>('[data-room-footer="true"] [contenteditable="true"]')
       ?.focus();
   }, []);
-  const isSameRoomForkDraft = !crossRoomFork && Boolean(openThreadId && isEventId(forkAt));
-  const parentCollapsed = usePaneCollapsed();
-  const parentPassive = usePassivePeek();
+  const isForkDraft = !!crossRoomFork || (!!openThreadId && isEventId(forkAt));
+  const panePaused = usePanePaused();
   const threadSteps =
     columnFills &&
     !peekingOnly &&
-    !crossRoomFork &&
-    !isSameRoomForkDraft &&
+    !isForkDraft &&
     !behindPanel &&
     !covered &&
     !phoneLayerOpen &&
-    !parentCollapsed &&
-    !parentPassive
+    !panePaused
       ? threadState.threadSteps
       : undefined;
   // Before the effect below that sends the focus of a closed thread column to the composer: the
@@ -600,21 +597,15 @@ export function RoomView(props: RoomViewProps) {
   }, []);
   // Only one composer publishes at a time. A fork does not take polls, but the room's own
   // composer can still take one if the fork is beside it rather than over it.
-  const useThreadPollOpener = columnOpen && !isSameRoomForkDraft && !crossRoomFork;
+  const useThreadPollOpener = columnOpen && !isForkDraft;
   const canOfferPoll =
-    !(phone && phoneLayerOpen) &&
-    !covered &&
-    !behindPanel &&
-    !parentCollapsed &&
-    !parentPassive &&
-    !peekingForwardOnly;
+    !(phone && phoneLayerOpen) && !covered && !behindPanel && !panePaused && !peekingForwardOnly;
   const offerRoomPoll = canOfferPoll && !useThreadPollOpener && composerShown && !hidden;
   const offerThreadPoll = canOfferPoll && useThreadPollOpener;
   const openPoll = offerRoomPoll || offerThreadPoll ? pollOpener : undefined;
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
   const { threadFilterState } = threadState;
-  const canMoveThread =
-    !phone && !peekingForwardOnly && !parentPassive && !parentCollapsed && !behindPanel;
+  const canMoveThread = !phone && !peekingForwardOnly && !panePaused && !behindPanel;
   // An explicit exit can still lead to an overview that does not support kept threads.
   const canKeep =
     canMoveThread && !!onKeepThread && (!!keepThreadOverview || !threadState.hasOverviewExit());
@@ -623,7 +614,7 @@ export function RoomView(props: RoomViewProps) {
   const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
   const threadBanner = useMemo(
     () =>
-      crossRoomFork || isSameRoomForkDraft ? (
+      isForkDraft ? (
         <CrossRoomForkDraftBanner
           sourceRoom={crossRoomFork ? crossRoomFork.sourceRoom : room}
           targetRoom={room}
@@ -650,7 +641,7 @@ export function RoomView(props: RoomViewProps) {
       ),
     [
       crossRoomFork,
-      isSameRoomForkDraft,
+      isForkDraft,
       room,
       composerShown,
       exitThreadColumn,
@@ -700,7 +691,7 @@ export function RoomView(props: RoomViewProps) {
   // The header and timeline share the one temporary reveal, not a saved Show choice.
   const [revealedScope, setRevealedScope] = useState<string>();
   const scopeKey = `${roomId}:${roomTimelineViewMode}`;
-  const keyboardActive = !hidden && !peekingOnly && !parentCollapsed && !parentPassive;
+  const keyboardActive = !hidden && !peekingOnly && !panePaused;
   const timelineProps: RoomTimelineProps = {
     room,
     onOpenThread: threadState.handleOpenThread,
@@ -871,7 +862,7 @@ export function RoomView(props: RoomViewProps) {
               <ForegroundThreadView
                 room={room}
                 sourceRoom={crossRoomFork?.sourceRoom}
-                appOwned={!peekingForwardOnly && !crossRoomFork && !isSameRoomForkDraft}
+                appOwned={!peekingForwardOnly && !isForkDraft}
                 hasMindroomAgents={crossRoomFork ? undefined : hasMindroomAgents}
                 threadId={crossRoomFork ? crossRoomFork.threadId : renderedThreadId!}
                 eventId={

@@ -1563,7 +1563,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       room={room}
       containerStyle={threadViewStyle}
       justifyContent="Start"
-      editing={!!feature.editingEventId}
       stickyTop={
         props.threadHeader && (
           <ThreadTimelineHeader

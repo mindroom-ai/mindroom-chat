@@ -22,6 +22,7 @@ import {
   TOPICS,
   banner,
   card,
+  clearComposer,
   composer,
   composerText,
   nextThread,
@@ -31,6 +32,10 @@ import {
   skipWithoutHomeserver,
 } from './thread-keys-fixture';
 
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  'base64'
+);
 const previousThread = (page: Page) =>
   banner(page).getByRole('button', { name: 'Focus the previous thread', exact: true });
 
@@ -64,12 +69,7 @@ test('full-screen keys and chevrons move through threads without stacking entrie
     await previousThread(page).click();
     await expect.poll(() => openThread(page)).toBe(second);
     await expect.poll(() => composerText(page)).toBe('draft');
-    await composer(page).click();
-    await expect(async () => {
-      await page.keyboard.press('ControlOrMeta+a');
-      await page.keyboard.press('Backspace');
-      expect(await composerText(page)).toBe('');
-    }).toPass({ timeout: 10_000 });
+    await clearComposer(composer(page));
   });
 
   await test.step('the remappable thread keys and chevrons step without stacking entries', async () => {
@@ -243,14 +243,10 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await card(page, first).click();
   await expect(nextThread(page)).toBeEnabled();
   const column = page.getByTestId('thread-column');
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
-    'base64'
-  );
   const choose = async (action: string, name: string) => {
     const picker = page.waitForEvent('filechooser');
     await column.getByRole('button', { name: action, exact: true }).click();
-    await (await picker).setFiles({ name, mimeType: 'image/png', buffer: png });
+    await (await picker).setFiles({ name, mimeType: 'image/png', buffer: TINY_PNG });
   };
   await choose('Attach files', 'orchard-original.png');
   await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
@@ -353,10 +349,6 @@ test('cross-room stepping waits for attachment preparation', async ({ page }) =>
 
   // Hold the compressor's PNG header read before it can stage a file. Pad a tiny PNG to reach
   // the compression threshold without a large fixture.
-  const image = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
-    'base64'
-  );
   await page.evaluate(() => {
     const slice = File.prototype.slice;
     const hold = new Promise<void>((resolve) => {
@@ -385,7 +377,7 @@ test('cross-room stepping waits for attachment preparation', async ({ page }) =>
     ).setFiles({
       name: 'orchard-photo.png',
       mimeType: 'image/png',
-      buffer: Buffer.concat([image, Buffer.alloc(64 * 1024)]),
+      buffer: Buffer.concat([TINY_PNG, Buffer.alloc(64 * 1024)]),
     });
     await expect(page.locator('html')).toHaveAttribute('data-orchard-photo-preparing', 'true');
     await expect(attachment).toHaveCount(0);
@@ -469,5 +461,3 @@ test('Space Columns steps to the next unfolded column across rooms and focuses t
   await expect(page).toHaveURL(origin);
   await expect(listed(done)).toBeFocused();
 });
-
-/** The control that has the focus in the cards: its card and name, and whether it shows. */

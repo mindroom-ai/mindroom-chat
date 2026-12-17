@@ -555,7 +555,6 @@ export type TimelineViewportProps = {
   find?: ReturnType<typeof useTimelineFind>;
   unreadActions?: ReactNode;
   stickyTop?: ReactNode;
-  editing?: boolean;
   contentTop?: ReactNode;
   contentBottom?: ReactNode;
   topSentinel?: ReactNode;
@@ -569,6 +568,7 @@ export type TimelineViewportProps = {
   feature: Pick<
     ReturnType<typeof useTimelineMessageFeature>,
     | 'renderEvent'
+    | 'editingEventId'
     | 'captureRowEvents'
     | 'isLiveExpansionCandidate'
     | 'isQuietMarkerRow'
@@ -765,7 +765,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
               aria-hidden
               style={{ height: overlay.topInset, flexShrink: 0 }}
             />
-            <TimelineEditInProgress value={!!p.editing || hasPendingSaves}>
+            <TimelineEditInProgress value={!!p.feature.editingEventId || hasPendingSaves}>
               {p.stickyTop}
             </TimelineEditInProgress>
           </>

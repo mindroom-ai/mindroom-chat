@@ -5,6 +5,7 @@ import {
   isAllThreadsEventRemoved,
   subscribeAllThreadsInvalidation,
 } from '../event-store/cache/eventRepository';
+import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import {
   threadListOrderAt,
@@ -29,8 +30,7 @@ export const threadListNeighbor = (
     if (!room || !isJoinedRoom(room) || isAllThreadsEventRemoved(sessionId, roomId, threadId))
       continue;
     // An absent root may just be outside the loaded timelines. Only skip known removals.
-    const root = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
-    if (!root?.isRedacted()) return entry;
+    if (!getThreadRootCandidate(room, threadId)?.isRedacted()) return entry;
   }
   return undefined;
 };
