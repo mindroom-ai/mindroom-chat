@@ -178,7 +178,7 @@ it('stops abandoned progress after the newest durable checkpoint ages out, inclu
 
   // An already-mounted disclosure ages out on the existing shared clock, without a sync update.
   vi.setSystemTime(edit.getTs() + STREAM_IDLE_LIMIT_MS);
-  act(() => vi.advanceTimersByTime(1_000));
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
   expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   expect(screen.queryByText('Latest draft')).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
@@ -220,7 +220,7 @@ it.each([undefined, '$thread'])(
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     await act(async () => room.addLiveEvents([lease(threadId ?? null)], { addToState: true }));
     expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
-    act(() => vi.advanceTimersByTime(30_001));
+    await act(() => vi.advanceTimersByTimeAsync(30_001));
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   }
 );
@@ -244,7 +244,7 @@ it.each(['leave', 'ban'])(
         { addToState: true }
       )
     );
-    act(() => vi.advanceTimersByTime(1_000));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   }
 );
