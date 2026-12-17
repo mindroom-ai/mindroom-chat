@@ -1156,7 +1156,9 @@ describe('About app updates', () => {
     act(() => {
       renderer = create(<About requestClose={vi.fn()} />);
     });
-    act(() => updateButton(renderer).props.onClick());
+    act(() => {
+      updateButton(renderer).props.onClick();
+    });
     act(() => setReady('2026.11.21'));
 
     await act(async () => rejectFirst(new Error('the first version failed')));
@@ -1185,7 +1187,9 @@ describe('About app updates', () => {
     act(() => {
       renderer = create(<About requestClose={vi.fn()} />);
     });
-    act(() => updateButton(renderer).props.onClick());
+    act(() => {
+      updateButton(renderer).props.onClick();
+    });
     act(() => setReady('2026.11.21'));
     act(() => setReady(undefined));
 

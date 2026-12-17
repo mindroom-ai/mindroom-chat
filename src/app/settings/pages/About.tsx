@@ -313,41 +313,63 @@ function TourSetting({ onStart }: { onStart: () => void }) {
   );
 }
 
+type PendingUpdate = { kind: 'checking' | 'restarting' };
+type UpdateOutcome =
+  { kind: 'checked'; outcome: DesktopUpdateCheckOutcome } | { kind: 'restartFailed' };
+type UpdateRowState = {
+  scope: { version: string | undefined };
+  operation?: PendingUpdate | UpdateOutcome;
+};
+
 /** In-app update check and install control for the packaged Electron desktop app. */
 function AppUpdateSetting() {
   const { t } = useTranslation();
   const readyVersion = useSyncExternalStore(subscribeToNewVersion, getReadyVersion);
-  const [trackedVersion, setTrackedVersion] = useState(readyVersion);
-  const [checking, setChecking] = useState(false);
-  const [checkOutcome, setCheckOutcome] = useState<DesktopUpdateCheckOutcome>();
-  const [installState, setInstallState] = useState<'idle' | 'restarting' | 'failed'>('idle');
+  const [{ scope, operation }, setState] = useState<UpdateRowState>(() => ({
+    scope: { version: readyVersion },
+  }));
+  const checking = operation?.kind === 'checking';
+  const restarting = operation?.kind === 'restarting';
 
-  if (trackedVersion !== readyVersion) {
-    setTrackedVersion(readyVersion);
-    setCheckOutcome(undefined);
-    setInstallState('idle');
+  if (scope.version !== readyVersion) {
+    // A running restart still occupies the native installer, even if it no longer owns the row.
+    // Drop any old result and give the new offer its own scope, including when a version returns.
+    setState({
+      scope: { version: readyVersion },
+      operation: checking || restarting ? operation : undefined,
+    });
   }
 
+  const start = (kind: PendingUpdate['kind']) => {
+    const attempt: PendingUpdate = { kind };
+    setState({ scope, operation: attempt });
+    return (result?: UpdateOutcome) =>
+      setState((current) =>
+        current.operation !== attempt
+          ? current
+          : { ...current, operation: current.scope === scope ? result : undefined }
+      );
+  };
+
   const handleCheck = async () => {
-    setChecking(true);
-    setCheckOutcome(undefined);
+    const finish = start('checking');
     try {
-      const result = await checkNativeUpdate();
-      setCheckOutcome(result.version ? undefined : result.outcome);
-    } finally {
-      setChecking(false);
+      const { outcome, version } = await checkNativeUpdate();
+      finish(version ? undefined : { kind: 'checked', outcome });
+    } catch {
+      finish({ kind: 'checked', outcome: 'error' });
     }
   };
 
   const handleRestart = () => {
-    setInstallState('restarting');
-    void reloadForNewVersion().catch(() => setInstallState('failed'));
+    const finish = start('restarting');
+    void reloadForNewVersion().catch(() => finish({ kind: 'restartFailed' }));
   };
 
-  const restarting = installState === 'restarting';
+  const checkOutcome = operation?.kind === 'checked' ? operation.outcome : undefined;
   const description =
     readyVersion !== undefined
-      ? installState === 'failed'
+      ? operation?.kind === 'restartFailed'
         ? t('featureUi.settings.about.updateInstallFailed')
         : t('featureUi.settings.about.updateReady', { version: readyVersion })
       : checking
@@ -396,7 +418,7 @@ function AppUpdateSetting() {
             radii="300"
             outlined
             before={checking ? <Spinner size="100" /> : undefined}
-            disabled={checking}
+            disabled={checking || restarting}
             onClick={() => void handleCheck()}
           >
             <Text size="B300">{t('featureUi.settings.about.checkForUpdates')}</Text>
