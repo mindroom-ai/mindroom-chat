@@ -1,10 +1,13 @@
 import {
+  EventStatus,
   EventType,
   MatrixEvent,
   Method,
   RelationType,
+  RoomEvent,
   type MatrixClient,
   type Room,
+  type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { readThreadLinkRoot } from '../../event-store/thread-links/threadLinkHistory';
 import {
@@ -13,6 +16,7 @@ import {
   type ThreadEndpoint,
 } from '../../event-store/thread-links/threadLinkIndex';
 import { getRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
+import { parseThreadForkRef } from '../../event-store/threads/threadFork';
 import {
   getThreadRootCandidate,
   isVisibleThreadTextMessageEventType,
@@ -79,9 +83,14 @@ export const findMessage = async (
   signal: AbortSignal,
   decrypt = true
 ) => {
-  const known =
+  const candidate =
     getThreadRootCandidate(room, eventId) ??
     getRoomStandaloneRoots(room).find((event) => event.getId() === eventId);
+  // The send response assigns the server ID before /sync clears SENT. Validate the server copy.
+  const known =
+    decrypt && candidate?.status === EventStatus.SENT && !candidate.isRedacted()
+      ? undefined
+      : candidate;
   if (known && (!decrypt || !isUnreadableYet(known))) return known;
   const raw = known
     ? undefined
@@ -224,6 +233,37 @@ export async function addThreadLink(
   );
   if (results.some(({ status }) => status === 'rejected'))
     throw new Error('Incomplete thread link');
+}
+
+/** An outbound fork's local ID is replaced on acknowledgment, never when reading history. */
+export function observeNewForkLinks(mx: MatrixClient) {
+  const lifetime = new AbortController();
+  const onEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (event, { roomId }, oldId) => {
+    if (typeof oldId !== 'string' || !oldId.startsWith(`~${roomId}:`)) return;
+    const threadId = event.getId();
+    if (
+      !isEventId(threadId) ||
+      (event.status && event.status !== EventStatus.SENT) ||
+      event.getSender() !== mx.getUserId() ||
+      !matchesEnum(event.getType(), EventType.RoomMessage) ||
+      event.getRelation() ||
+      isClientDeactivated(mx)
+    )
+      return;
+    const parent = parseThreadForkRef(event.getOriginalContent());
+    if (!parent) return;
+    void addThreadLink(
+      mx,
+      { roomId: parent.roomId ?? roomId, threadId: parent.threadId },
+      { roomId, threadId },
+      lifetime.signal
+    ).catch(() => undefined);
+  };
+  mx.on(RoomEvent.LocalEchoUpdated, onEcho);
+  return () => {
+    mx.removeListener(RoomEvent.LocalEchoUpdated, onEcho);
+    lifetime.abort();
+  };
 }
 
 export async function unlinkThreads(
