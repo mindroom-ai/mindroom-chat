@@ -1,6 +1,18 @@
+import 'fake-indexeddb/auto';
 import { Direction, MatrixClient, MatrixEvent, Room, type IRoomEvent } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  INTERACTIVE_ANSWER_EVENT,
+  readInteractiveQuestion,
+  readRoomQuestionAnswer,
+} from '../../matrix/protocol/interactiveQuestion';
+import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
+import { createSessionId } from '../../matrix/session/sessions';
+import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
+import { resetCacheStoreForTesting } from '../cache/db';
+import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
+import { createEnginePersistFacade } from '../engine/enginePersistFacade';
 import { getEditedEvent } from '../../matrix/room';
 import {
   getHistoryReplies,
@@ -223,6 +235,83 @@ describe('takePageThreadEvents', () => {
       ['$reaction', '$root'],
     ]);
     expect(takePageThreadEvents(edge)).toEqual([]);
+  });
+
+
+  it('restores the winning answer when Classic caches a question from an older page', async () => {
+    onTestFinished(resetCacheStoreForTesting);
+    const agent = '@mindroom_code:example.org';
+    const winner = '@bob:example.org';
+    const loser = '@charlie:example.org';
+    const question = {
+      ...raw('$question', 2, {
+        ...inThread,
+        'io.mindroom.interactive': {
+          question_text: 'Which report?',
+          options: { '✅': 'Good', '1': 'Good', '❌': 'Bad', '2': 'Bad' },
+        },
+      }),
+      sender: agent,
+    };
+    const answer: IRoomEvent = {
+      ...raw('$winner', 5),
+      sender: agent,
+      type: INTERACTIVE_ANSWER_EVENT,
+      content: {
+        version: 1,
+        revision_event_id: '$question',
+        selection_key: '1',
+        answerer_user_id: winner,
+        'io.mindroom.suppress_push': true,
+        'm.relates_to': { rel_type: 'm.reference', event_id: '$question' },
+      },
+    };
+    const reaction: IRoomEvent = {
+      ...reactionTo('$question'),
+      sender: loser,
+      origin_server_ts: 6,
+      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$question', key: '❌' } },
+    };
+    const { mx, room, edge, request } = setup([reaction, answer, raw('$newer', 4)]);
+    const viewer = mx.getSafeUserId();
+    trustAgentsOfViewer(viewer);
+    const sessionId = createSessionId(mx.getHomeserverUrl(), viewer);
+    const { persistRoomEventCache } = createEnginePersistFacade({ sessionId }).forRoom(room);
+    const persist = (ids: string[]) =>
+      persistRoomEventCache([
+        ...edge.getEvents().filter((event) => ids.includes(event.getId() ?? '')),
+        ...takePageThreadEvents(edge),
+      ]);
+    await paginateRoomHistory(mx, room, edge, true, 50, true);
+    persist(['$newer']);
+    await vi.waitFor(async () =>
+      expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$newer')).toBeDefined()
+    );
+    request.mockResolvedValue({ chunk: [question, raw('$root', 1)], start: 'oldest' });
+    await paginateRoomHistory(mx, room, edge, true, 50, true);
+
+    const selected = (currentRoom: Room, timeline: typeof edge) => {
+      const [reply] = getHistoryReplies([timeline]);
+      expect(reply?.getId()).toBe('$question');
+      const prompt = readInteractiveQuestion(reply!.getContent());
+      expect(prompt).toBeDefined();
+      return readRoomQuestionAnswer(currentRoom, '$question', prompt!, viewer, { event: reply! });
+    };
+    const expected = { key: '✅', senderId: winner };
+    expect(selected(room, edge)).toEqual(expected);
+    persist(['$root']);
+    await vi.waitFor(async () =>
+      expect(await loadCachedThreadEvent(sessionId, ROOM_ID, '$root', '$reaction')).toBeDefined()
+    );
+
+    const restored = setup([]);
+    await keepCachedHistoryReplies({
+      ...restored,
+      timeline: restored.edge,
+      sessionId,
+      from: { eventId: '$root', ts: 1 },
+    });
+    expect(selected(restored.room, restored.edge)).toEqual(expected);
   });
 });
 
