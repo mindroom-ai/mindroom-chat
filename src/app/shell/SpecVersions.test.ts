@@ -12,9 +12,6 @@ import { specVersions } from '../matrix/cs-api';
 import { readCachedSpecVersions, writeCachedSpecVersions } from '../matrix/cachedSpecVersions';
 import { useSpecVersions } from '../matrix/hooks/useSpecVersions';
 
-let specVersionsLoaderMode: 'fallback' | 'error' | 'success' = 'success';
-let loadedSpecVersions = { versions: [] as string[] };
-let specVersionsLoaderRenderCount = 0;
 const storageState = new Map<string, string>();
 
 vi.mock('folds', async () => {
@@ -61,32 +58,6 @@ vi.mock('../ui/splash/BrandedSplashScreen', () => ({
     React.createElement('div', { 'data-mindroom-splash': true }, children),
 }));
 
-vi.mock('../matrix/SpecVersionsLoader', () => ({
-  SpecVersionsLoader: ({
-    fallback,
-    error,
-    children,
-  }: {
-    fallback?: () => React.ReactNode;
-    error?: (err: unknown, retry: () => void, ignore: () => void) => React.ReactNode;
-    children: (versions: { versions: string[] }) => React.ReactNode;
-  }) => {
-    specVersionsLoaderRenderCount += 1;
-    const [ignoreError, setIgnoreError] = React.useState(false);
-    if (specVersionsLoaderMode === 'fallback') return fallback?.() ?? null;
-    if (specVersionsLoaderMode === 'error' && !ignoreError) {
-      return (
-        error?.(
-          new Error('request failed'),
-          () => undefined,
-          () => setIgnoreError(true)
-        ) ?? null
-      );
-    }
-    return children(specVersionsLoaderMode === 'error' ? { versions: [] } : loadedSpecVersions);
-  },
-}));
-
 vi.mock('../matrix/cs-api', () => ({
   specVersions: vi.fn(),
 }));
@@ -108,8 +79,7 @@ describe('SpecVersions', () => {
 
   beforeEach(() => {
     storageState.clear();
-    loadedSpecVersions = { versions: [] };
-    specVersionsLoaderRenderCount = 0;
+    vi.mocked(specVersions).mockImplementation(() => new Promise(() => {}));
     vi.mocked(cancelConnectingSession).mockResolvedValue(undefined);
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((key: string) => storageState.get(key) ?? null),
@@ -127,7 +97,6 @@ describe('SpecVersions', () => {
     vi.resetAllMocks();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    specVersionsLoaderMode = 'success';
 
     if (originalWindow === undefined) {
       Reflect.deleteProperty(globalThis, 'window');
@@ -140,7 +109,6 @@ describe('SpecVersions', () => {
   });
 
   it('shows cached content before versions arrive and updates capabilities without losing its draft', async () => {
-    specVersionsLoaderMode = 'fallback';
     vi.mocked(useActiveSession).mockReturnValue({
       sessionId: 'session-a',
       baseUrl: 'https://example.com',
@@ -180,11 +148,15 @@ describe('SpecVersions', () => {
       renderer = create(render(false));
     });
     expect(renderer.root.findAllByType('input')).toHaveLength(0);
+    expect(specVersions).toHaveBeenCalledTimes(1);
+    const signal = vi.mocked(specVersions).mock.calls[0]?.[3];
 
     await act(async () => {
       renderer.update(render(true));
     });
     expect(renderer.root.findByType('input').props['data-versions']).toBe('');
+    expect(specVersions).toHaveBeenCalledTimes(1);
+    expect(signal?.aborted).toBe(false);
     act(() => {
       renderer.root.findByType('input').props.onChange('unsent draft');
     });
@@ -207,7 +179,6 @@ describe('SpecVersions', () => {
   it.each(['empty', 'failed'])(
     'keeps cached content visible after a %s versions refresh',
     async (result) => {
-      specVersionsLoaderMode = 'fallback';
       vi.mocked(useActiveSession).mockReturnValue({
         sessionId: 'session-a',
         baseUrl: 'https://example.com',
@@ -216,13 +187,17 @@ describe('SpecVersions', () => {
         accessToken: 'token',
         lastUsedAt: 1,
       });
-      if (result === 'empty') vi.mocked(specVersions).mockResolvedValue({ versions: [] });
-      else vi.mocked(specVersions).mockRejectedValue(new Error('offline'));
+      if (result === 'empty') {
+        vi.mocked(specVersions).mockResolvedValue({
+          versions: [],
+          unstable_features: { 'com.example.feature': true },
+        });
+      } else vi.mocked(specVersions).mockRejectedValue(new Error('offline'));
       const CachedRoom = () => {
-        const { versions } = useSpecVersions();
+        const { versions, unstable_features } = useSpecVersions();
         return React.createElement(
           'article',
-          { 'data-versions': versions.join(',') },
+          { 'data-versions': versions.join(','), 'data-features': unstable_features },
           'cached messages'
         );
       };
@@ -239,6 +214,7 @@ describe('SpecVersions', () => {
 
       expect(renderer.root.findByType('article').children).toEqual(['cached messages']);
       expect(renderer.root.findByType('article').props['data-versions']).toBe('');
+      expect(renderer.root.findByType('article').props['data-features']).toBeUndefined();
       expect(readCachedSpecVersions('https://example.com', '@alice:example.com')).toBeUndefined();
       act(() => {
         renderer.unmount();
@@ -288,7 +264,6 @@ describe('SpecVersions', () => {
     });
 
     expect(renderer.root.findByType('div').children).toEqual(['v1.10']);
-    expect(specVersionsLoaderRenderCount).toBe(0);
 
     await act(async () => {
       await Promise.resolve();
@@ -368,8 +343,7 @@ describe('SpecVersions', () => {
     expect(readCachedSpecVersions('https://example.com', '@alice:example.com')).toEqual(cached);
   });
 
-  it('falls back to the loader and removes a JSON-valid wrong-shape cache entry', () => {
-    specVersionsLoaderMode = 'fallback';
+  it('shows the connecting splash and removes a wrong-shape cache entry', () => {
     vi.mocked(useActiveSession).mockReturnValue({
       sessionId: 'session-a',
       baseUrl: 'https://example.com',
@@ -398,7 +372,7 @@ describe('SpecVersions', () => {
     expect(storageState.has(key)).toBe(false);
   });
 
-  it('keeps the loader path and writes successful versions on a cache miss', async () => {
+  it('waits for the server and stores successful versions on a cache miss', async () => {
     vi.mocked(useActiveSession).mockReturnValue({
       sessionId: 'session-a',
       baseUrl: 'https://example.com',
@@ -407,7 +381,7 @@ describe('SpecVersions', () => {
       accessToken: 'token',
       lastUsedAt: 1,
     });
-    loadedSpecVersions = { versions: ['v1.11'] };
+    vi.mocked(specVersions).mockResolvedValue({ versions: ['v1.11'] });
 
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
@@ -424,11 +398,10 @@ describe('SpecVersions', () => {
     });
 
     expect(renderer?.root.findByType('div').children).toEqual(['child']);
-    expect(specVersionsLoaderRenderCount).toBe(1);
     expect(readCachedSpecVersions('https://example.com', '@alice:example.com')).toEqual({
       versions: ['v1.11'],
     });
-    expect(specVersions).not.toHaveBeenCalled();
+    expect(specVersions).toHaveBeenCalledTimes(1);
   });
 
   it('keeps loaded versions when cached content becomes available after a fresh login', async () => {
@@ -440,12 +413,7 @@ describe('SpecVersions', () => {
       accessToken: 'token',
       lastUsedAt: 1,
     });
-    loadedSpecVersions = { versions: ['v1.11'] };
-    vi.mocked(specVersions).mockReturnValue(
-      new Promise(() => {
-        // The background refresh stays pending, so only the loaded versions can be provided.
-      })
-    );
+    vi.mocked(specVersions).mockResolvedValue({ versions: ['v1.11'] });
     const Client = () =>
       React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
     const render = (allowCachedContent: boolean) =>
@@ -465,6 +433,7 @@ describe('SpecVersions', () => {
       renderer.update(render(true));
     });
     expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
+    expect(specVersions).toHaveBeenCalledTimes(1);
     act(() => {
       renderer.unmount();
     });
@@ -509,19 +478,9 @@ describe('SpecVersions', () => {
   });
 
   it('aborts a pending foreground versions load on unmount', async () => {
-    const { SpecVersionsLoader } = await vi.importActual<
-      typeof import('../matrix/SpecVersionsLoader')
-    >('../matrix/SpecVersionsLoader');
-    vi.mocked(specVersions).mockReturnValue(new Promise(() => {}));
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(
-        // eslint-disable-next-line react/no-children-prop -- This child is a render function.
-        React.createElement(SpecVersionsLoader, {
-          baseUrl: 'https://example.com',
-          children: () => null,
-        })
-      );
+      renderer = create(React.createElement(SpecVersions, { baseUrl: 'https://example.com' }));
     });
 
     const signal = vi.mocked(specVersions).mock.calls[0]?.[3];
@@ -531,7 +490,7 @@ describe('SpecVersions', () => {
   });
 
   it('does not cache the empty versions fallback used after an ignored loader error', async () => {
-    specVersionsLoaderMode = 'error';
+    vi.mocked(specVersions).mockRejectedValue(new Error('offline'));
     vi.mocked(useActiveSession).mockReturnValue({
       sessionId: 'session-a',
       baseUrl: 'https://example.com',
@@ -542,7 +501,7 @@ describe('SpecVersions', () => {
     });
 
     let renderer!: ReturnType<typeof create>;
-    act(() => {
+    await act(async () => {
       renderer = create(
         React.createElement(
           SpecVersions,
@@ -560,16 +519,176 @@ describe('SpecVersions', () => {
         node.findAllByType('span').some((textNode) => textNode.children.join('') === 'Continue')
       );
 
+    expect(continueButton).toBeDefined();
     await act(async () => {
       continueButton?.props.onClick();
       await Promise.resolve();
     });
 
+    expect(renderer.root.findByType('div').children).toEqual(['child']);
+    expect(specVersions).toHaveBeenCalledTimes(1);
     expect(readCachedSpecVersions('https://example.com', '@alice:example.com')).toBeUndefined();
   });
 
+  it('retries a failed cold start and publishes the successful answer', async () => {
+    const session = seedConnectingSession();
+    vi.mocked(specVersions)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ versions: ['v1.11'] });
+    const Client = () =>
+      React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(
+        React.createElement(SpecVersions, { baseUrl: session.baseUrl }, React.createElement(Client))
+      );
+    });
+
+    const retry = renderer.root
+      .findAllByType('button')
+      .find((button) =>
+        button.findAllByType('span').some((label) => label.children.join('') === 'Retry')
+      );
+    expect(retry).toBeDefined();
+    expect(renderer.root.findAllByType('main')).toHaveLength(0);
+    await act(async () => {
+      retry?.props.onClick();
+    });
+    expect(specVersions).toHaveBeenCalledTimes(2);
+    expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
+    expect(readCachedSpecVersions(session.baseUrl, session.userId)).toEqual({
+      versions: ['v1.11'],
+    });
+    act(() => renderer.unmount());
+  });
+
+  it.each([false, true])(
+    'probes once more when rooms arrive after a failed cold probe (continued: %s)',
+    async (continued) => {
+      const session = seedConnectingSession();
+      vi.mocked(specVersions)
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ versions: ['v1.11'] });
+      const Client = () =>
+        React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
+      const render = (allowCachedContent: boolean) =>
+        React.createElement(
+          SpecVersions,
+          { baseUrl: session.baseUrl, allowCachedContent },
+          React.createElement(Client)
+        );
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(render(false));
+      });
+      const continueButton = renderer.root
+        .findAllByType('button')
+        .find((button) =>
+          button.findAllByType('span').some((label) => label.children.join('') === 'Continue')
+        );
+      expect(continueButton).toBeDefined();
+      if (continued) {
+        await act(async () => {
+          continueButton?.props.onClick();
+        });
+        expect(renderer.root.findByType('main').props['data-versions']).toBe('');
+      }
+      expect(specVersions).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        renderer.update(render(true));
+      });
+      expect(specVersions).toHaveBeenCalledTimes(2);
+      expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
+      expect(readCachedSpecVersions(session.baseUrl, session.userId)).toEqual({
+        versions: ['v1.11'],
+      });
+      act(() => renderer.unmount());
+    }
+  );
+
+  it.each(['with', 'after'] as const)(
+    'recovers when a cold probe fails %s room restoration',
+    async (order) => {
+      const session = seedConnectingSession();
+      let rejectCold!: (reason: Error) => void;
+      vi.mocked(specVersions)
+        .mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectCold = reject;
+            })
+        )
+        .mockResolvedValueOnce({ versions: ['v1.11'] });
+      const Client = () =>
+        React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
+      const render = (allowCachedContent: boolean) =>
+        React.createElement(
+          SpecVersions,
+          { baseUrl: session.baseUrl, allowCachedContent },
+          React.createElement(Client)
+        );
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(render(false));
+      });
+
+      if (order === 'after') {
+        await act(async () => {
+          renderer.update(render(true));
+        });
+        expect(renderer.root.findByType('main').props['data-versions']).toBe('');
+        expect(specVersions).toHaveBeenCalledTimes(1);
+      }
+
+      await act(async () => {
+        rejectCold(new Error('offline'));
+        if (order === 'with') renderer.update(render(true));
+      });
+      expect(specVersions).toHaveBeenCalledTimes(2);
+      expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
+      act(() => renderer.unmount());
+    }
+  );
+
+  it('discards an earlier probe that resolves after the active account changes', async () => {
+    const first = seedConnectingSession();
+    const second = { ...first, sessionId: 'session-b', userId: '@bob:example.com' };
+    let resolveOld!: (versions: { versions: string[] }) => void;
+    vi.mocked(specVersions)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve;
+          })
+      )
+      .mockResolvedValueOnce({ versions: ['v1.11'] });
+    const Client = () =>
+      React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
+    const render = () =>
+      React.createElement(SpecVersions, { baseUrl: first.baseUrl }, React.createElement(Client));
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(render());
+    });
+    const oldSignal = vi.mocked(specVersions).mock.calls[0]?.[3];
+    vi.mocked(useActiveSession).mockReturnValue(second);
+    await act(async () => {
+      renderer.update(render());
+    });
+    expect(oldSignal?.aborted).toBe(true);
+    expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
+
+    await act(async () => {
+      resolveOld({ versions: ['v1.10'] });
+    });
+    expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
+    expect(readCachedSpecVersions(first.baseUrl, first.userId)).toBeUndefined();
+    expect(readCachedSpecVersions(second.baseUrl, second.userId)).toEqual({ versions: ['v1.11'] });
+    act(() => renderer.unmount());
+  });
+
   it('does not serve another account cached versions on the same homeserver', () => {
-    specVersionsLoaderMode = 'fallback';
     vi.mocked(useActiveSession).mockReturnValue({
       sessionId: 'session-b',
       baseUrl: 'https://example.com',
@@ -596,8 +715,7 @@ describe('SpecVersions', () => {
     });
 
     expect(renderer.root.findByProps({ 'data-mindroom-splash': true })).toBeDefined();
-    expect(specVersionsLoaderRenderCount).toBe(1);
-    expect(specVersions).not.toHaveBeenCalled();
+    expect(specVersions).toHaveBeenCalledTimes(1);
   });
 
   const findCancelButton = (renderer: ReturnType<typeof create>) =>
@@ -610,7 +728,6 @@ describe('SpecVersions', () => {
       );
 
   const seedConnectingSession = () => {
-    specVersionsLoaderMode = 'fallback';
     const session = putSession({
       baseUrl: 'https://example.com',
       userId: '@alice:example.com',
@@ -764,14 +881,22 @@ describe('SpecVersions', () => {
   });
 
   it.each([
-    { name: 'versions load', mode: 'success', allowCachedContent: false },
-    { name: 'versions fail', mode: 'error', allowCachedContent: false },
-    { name: 'cached rooms arrive', mode: 'fallback', allowCachedContent: true },
+    { name: 'versions load', outcome: 'success', allowCachedContent: false },
+    { name: 'versions fail', outcome: 'error', allowCachedContent: false },
+    { name: 'cached rooms arrive', outcome: 'pending', allowCachedContent: true },
   ] as const)(
     'keeps the connecting splash mounted while cancel is pending when $name',
-    ({ mode, allowCachedContent }) => {
-      seedConnectingSession();
-      loadedSpecVersions = { versions: ['v1.11'] };
+    async ({ outcome, allowCachedContent }) => {
+      const session = seedConnectingSession();
+      let resolveProbe!: (versions: { versions: string[] }) => void;
+      let rejectProbe!: (reason: Error) => void;
+      vi.mocked(specVersions).mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            resolveProbe = resolve;
+            rejectProbe = reject;
+          })
+      );
       vi.mocked(cancelConnectingSession).mockReturnValueOnce(new Promise<void>(() => undefined));
 
       const render = (cached = false) =>
@@ -790,9 +915,11 @@ describe('SpecVersions', () => {
         findCancelButton(renderer)?.props.onClick();
       });
 
-      specVersionsLoaderMode = mode;
-      act(() => {
+      expect(vi.mocked(specVersions).mock.calls[0]?.[3]?.aborted).toBe(true);
+      await act(async () => {
         renderer.update(render(allowCachedContent));
+        if (outcome === 'success') resolveProbe({ versions: ['v1.11'] });
+        if (outcome === 'error') rejectProbe(new Error('offline'));
       });
 
       expect(renderer.root.findByProps({ 'data-mindroom-splash': true })).toBeDefined();
@@ -807,7 +934,8 @@ describe('SpecVersions', () => {
           .findAllByType('span')
           .some((node) => node.children.join('') === 'Clear Cache and Reload')
       ).toBe(false);
-      expect(specVersions).not.toHaveBeenCalled();
+      expect(specVersions).toHaveBeenCalledTimes(1);
+      expect(readCachedSpecVersions(session.baseUrl, session.userId)).toBeUndefined();
 
       act(() => {
         renderer.unmount();
@@ -816,7 +944,6 @@ describe('SpecVersions', () => {
   );
 
   it('uses the particle background while connecting to the server', () => {
-    specVersionsLoaderMode = 'fallback';
     vi.mocked(useActiveSession).mockReturnValue(undefined);
 
     let renderer!: ReturnType<typeof create>;
@@ -836,11 +963,11 @@ describe('SpecVersions', () => {
   });
 
   it('shows clear-cache recovery on connection error', async () => {
-    specVersionsLoaderMode = 'error';
+    vi.mocked(specVersions).mockRejectedValue(new Error('offline'));
     vi.mocked(useActiveSession).mockReturnValue(undefined);
 
     let renderer!: ReturnType<typeof create>;
-    act(() => {
+    await act(async () => {
       renderer = create(
         React.createElement(
           SpecVersions,
@@ -869,8 +996,8 @@ describe('SpecVersions', () => {
     expect(vi.mocked(clearAllCacheAndReload)).toHaveBeenCalledTimes(1);
   });
 
-  it('disables the clear-cache action and shows progress while clearing', () => {
-    specVersionsLoaderMode = 'error';
+  it('disables the clear-cache action and shows progress while clearing', async () => {
+    vi.mocked(specVersions).mockRejectedValue(new Error('offline'));
     vi.mocked(useActiveSession).mockReturnValue(undefined);
 
     let resolveClear: (() => void) | undefined;
@@ -882,7 +1009,7 @@ describe('SpecVersions', () => {
     );
 
     let renderer!: ReturnType<typeof create>;
-    act(() => {
+    await act(async () => {
       renderer = create(
         React.createElement(
           SpecVersions,
