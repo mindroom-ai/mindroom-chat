@@ -13,6 +13,10 @@ import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/threadPinning';
+import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { motionAllowed } from '../../ui/listMotion';
+import { cueListFold } from '../../ui/listMotionFold';
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
@@ -23,6 +27,7 @@ import {
   listedTimeBandBlockGroups,
   type CompactStaleBoundary,
 } from './compactBlockGroups';
+import { findCompactCard, isVisibleCompactCard } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
@@ -173,6 +178,49 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   useLayoutEffect(() => {
     if (menu && !menuTarget) clearMenu(menu);
   }, [clearMenu, menu, menuTarget]);
+
+  const cardLookup = useLatestRef({ getCardId, resolveRoom, room });
+  useLayoutEffect(() => {
+    const doc = globalThis.document;
+    if (!doc || passive) return undefined;
+    let cue: { id: string; cancel: () => void } | undefined;
+    const stop = subscribePendingThreadTags((changedRoom, rootId, local, change) => {
+      if (!local || change?.tagName !== RESOLVED_TAG) return;
+      const current = cardLookup.current;
+      if ((current.room ?? current.resolveRoom?.(changedRoom.roomId)) !== changedRoom) return;
+      const id = current.getCardId?.(changedRoom.roomId, rootId) ?? rootId;
+      if (!change.added) {
+        if (cue?.id === id) cue.cancel();
+        return;
+      }
+      if (!motionAllowed()) return;
+      const view = resolvedHostRef.current?.querySelector<HTMLElement>(listSelector);
+      if (!view || view.closest('[data-thread-board]')) return;
+      const card = findCompactCard(view, id);
+      if (!isVisibleCompactCard(card, view)) return;
+      const { top, right, bottom, left } = card.getBoundingClientRect();
+      if (top >= window.innerHeight || left >= window.innerWidth || bottom <= 0 || right <= 0)
+        return;
+      const row = card.closest<HTMLElement>('[data-motion-row]');
+      if (!row || card.querySelector('[data-compact-card-resolved-badge]')) return;
+      cue?.cancel();
+      cue = {
+        id,
+        cancel: cueListFold(row, () => {
+          cue = undefined;
+        }),
+      };
+    });
+    const hide = () => {
+      if (doc.visibilityState === 'hidden') cue?.cancel();
+    };
+    doc.addEventListener('visibilitychange', hide);
+    return () => {
+      stop();
+      cue?.cancel();
+      doc.removeEventListener('visibilitychange', hide);
+    };
+  }, [cardLookup, listSelector, passive, resolvedHostRef, scopeKey]);
 
   const { pointerPressed, mouseHovering, ...pointerHandlers } = usePointerPressOverCards();
   const hardHeld = !passive && (pointerPressed || !!menu);

@@ -13,5 +13,9 @@ import { motion } from './Motion.css';
 export const transition = (
   properties: string[],
   duration: string = motion.duration.Fast,
-  easing: string = motion.easing.Standard
-): string => properties.map((property) => `${property} ${duration} ${easing}`).join(', ');
+  easing: string = motion.easing.Standard,
+  delay?: string
+): string =>
+  properties
+    .map((property) => `${property} ${duration} ${easing}${delay ? ` ${delay}` : ''}`)
+    .join(', ');

@@ -6,8 +6,10 @@ import { TimeBandDivider } from './CompactRoomView.css';
 export function CompactTimeBandDivider({ band }: { band: CompactTimeBandId }) {
   const { t } = useTranslation();
   return (
-    <div className={TimeBandDivider} data-time-band={band}>
-      <Text size="T200" priority="300">{t(`threadFilter.timeBand.${band}`)}</Text>
+    <div className={TimeBandDivider} data-time-band={band} data-motion-fold-obstacle="">
+      <Text size="T200" priority="300">
+        {t(`threadFilter.timeBand.${band}`)}
+      </Text>
     </div>
   );
 }
