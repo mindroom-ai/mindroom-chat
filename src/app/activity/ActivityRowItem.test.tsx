@@ -29,6 +29,7 @@ it.each([
   'reordered',
   'deleted',
   'cold with winner',
+  'cold winner already synced',
   'cold with edit',
   'cold fetch failed',
   'cold unchanged',
@@ -122,7 +123,8 @@ it.each([
           : change === 'cold with edit'
             ? replacement(options)
             : undefined;
-      if (change === 'cold fetch failed') request.mockRejectedValueOnce(new Error('offline'));
+      if (change === 'cold fetch failed' || change === 'cold winner already synced')
+        request.mockRejectedValueOnce(new Error('offline'));
       else
         request.mockResolvedValue({
           chunk: history ? [history.event, question.event] : [question.event],
@@ -152,7 +154,8 @@ it.each([
       </MatrixClientProvider>
     );
     const edit = change === 'edited and answered' || change === 'reordered';
-    const won = change === 'answered' || change === 'edited and answered';
+    const syncedWinner = change === 'cold winner already synced';
+    const won = change === 'answered' || change === 'edited and answered' || syncedWinner;
     if (edit) {
       await sync(
         replacement(
@@ -175,7 +178,8 @@ it.each([
     if (cold) expect(fetch).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Bad' })));
     expect(send).toHaveBeenCalledTimes(sends ? 1 : 0);
-    if (cold) {
+    if (syncedWinner) expect(fetch).not.toHaveBeenCalled();
+    else if (cold) {
       expect(fetch).toHaveBeenCalledExactlyOnceWith(
         roomId,
         '$root',
