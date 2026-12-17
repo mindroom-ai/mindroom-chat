@@ -126,7 +126,8 @@ function openPicker(
       if (!selected || !Array.isArray(ids) || ids.length !== 1 || !positiveId(ids[0]))
         return stop();
       hud(child, [ids[0]]);
-      expire(15_000); // Bounded wait for encrypted publication and device consent.
+      // Wait for a publication matching the call's media mode and encrypted device consent.
+      expire(15_000);
       return resolveReady({ ok: true, value: true });
     }
     // A pipe callback can run before an overdue timer after a main-loop stall.

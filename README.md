@@ -143,6 +143,8 @@ If the helper cannot show this prompt or you do not approve within ten seconds, 
 Choose **Stop live desktop actions** to keep talking and sharing without live actions.
 A paused or stopped share, a participant change or a disconnect ends live actions.
 Start a new share to opt in again.
+If another person or device joins, sharing stays unavailable even after they leave.
+In that case, leave and rejoin with just your device and the agent's device before starting a new share.
 This does not change the existing grant.
 Revoke Computer Access separately to remove it.
 

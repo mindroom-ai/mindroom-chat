@@ -242,6 +242,9 @@ It does not require pairing or grant control.
 If asked for Screen Recording, open System Settings, allow MindRoom Chat under Privacy & Security → Screen & System Audio Recording (add the app with **+** if necessary), and relaunch the app before trying again.
 Chat does not retry automatically.
 
+If another participant or device joins the call, sharing stops and stays unavailable even after they leave.
+To share again, leave and rejoin the private call with only your device and the agent's device.
+
 **Sharing uses the call's existing encryption mode.**
 Without end-to-end encryption, the call server can see what you share and hear the call audio.
 You also trust the call server not to change what the agent sees or hears, even though live action commands and replies are encrypted separately.

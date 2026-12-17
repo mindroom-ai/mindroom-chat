@@ -1666,10 +1666,6 @@ const remoteDevice = (media: FakeMediaRoom, identity: string, encrypted = true) 
     trackPublications: new Map<string, { isEncrypted: boolean }>([
       [publication.trackSid, publication],
     ]),
-    get isEncrypted() {
-      const tracks = [...this.trackPublications.values()];
-      return tracks.length > 0 && tracks.every((p) => p.isEncrypted);
-    },
     audioTrackPublications: new Map([[publication.trackSid, publication]]),
     getTrackPublication: () => undefined,
   };
@@ -3045,6 +3041,11 @@ describe('RoomCall native whole-phone screen share and companion folding', () =>
   });
 });
 
+const installShareKey = (session: FakeSession) => {
+  emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
+  return settle();
+};
+
 describe('opt-in live desktop relay', () => {
   const agentUserId = '@mindroom_assistant:calls.test:8448';
   const agentDeviceId = 'BOT';
@@ -3078,8 +3079,7 @@ describe('opt-in live desktop relay', () => {
     media.localParticipant.trackPublications.set('screen_share', publication);
     const { participant: peer } = remoteDevice(media, identity);
     Object.assign(media.localParticipant.getTrackPublication('microphone'), { isEncrypted: true });
-    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-    await settle();
+    await installShareKey(session);
     session.setMemberships([membership(ME, DEVICE), membership(agentUserId, agentDeviceId)]);
     // The publisher exposes this only after the authenticated track becomes healthy.
     const changeShare = (copilotShare?: typeof share) =>
@@ -3422,7 +3422,6 @@ describe('agent-only screen publishing', () => {
       signed,
       track,
       ctx,
-      bitmap,
       publication,
       publishTrack,
       unpublishTrack,
@@ -3554,8 +3553,7 @@ describe('agent-only screen publishing', () => {
     'rejects agent sharing without explicit invite-only rules: %j',
     async (content) => {
       const { call, session, media, capture, rules } = await fixture();
-      emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-      await settle();
+      await installShareKey(session);
       rules.mockReturnValue(content);
       await call.setScreenShare(true);
       expect(capture.start).not.toHaveBeenCalled();
@@ -3567,8 +3565,7 @@ describe('agent-only screen publishing', () => {
 
   it('revokes sharing immediately when the two-person call stops being invite-only', async () => {
     const { call, session, ack, rules, roomEvents, track, media } = await fixture();
-    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-    await settle();
+    await installShareKey(session);
     await call.setScreenShare(true);
     ack();
     await settle();
@@ -3603,8 +3600,7 @@ describe('agent-only screen publishing', () => {
     async (when) => {
       const { call, session, pair, media, ack } = await fixture();
       expect(session.join.mock.calls[0]?.[2]).toMatchObject({ keyRotationGracePeriodMs: 0 });
-      emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-      await settle();
+      await installShareKey(session);
       await call.setScreenShare(true);
       ack();
       await settle();
@@ -3676,8 +3672,7 @@ describe('agent-only screen publishing', () => {
   it('stops while publishing and retires a late SID without requesting a frame or consenting', async () => {
     const { call, session, publication, publishTrack, capture, track, unpublishTrack } =
       await fixture();
-    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-    await settle();
+    await installShareKey(session);
     const late = pending<typeof publication>();
     publishTrack.mockReturnValueOnce(late.promise);
     const sharing = call.setScreenShare(true);
@@ -3702,8 +3697,7 @@ describe('agent-only screen publishing', () => {
 
   it('requires positive peer encryption at admission and on every retry', async () => {
     const { call, session, media, participant, capture } = await fixture();
-    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-    await settle();
+    await installShareKey(session);
     participant.trackPublications.set('extra', { isEncrypted: false });
     await call.setScreenShare(true);
     expect(capture.start).not.toHaveBeenCalled();
@@ -3721,8 +3715,7 @@ describe('agent-only screen publishing', () => {
 
   it('rejects a media-only intruder even when its device has no Matrix membership', async () => {
     const { call, session, capture, media } = await fixture();
-    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-    await settle();
+    await installShareKey(session);
     remoteDevice(media, CAROL_IDENTITY);
     await call.setScreenShare(true);
     expect(capture.start).not.toHaveBeenCalled();
@@ -3743,8 +3736,7 @@ describe('agent-only screen publishing', () => {
       unpublishTrack,
       ack,
     } = await fixture();
-    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-    await settle();
+    await installShareKey(session);
     const wait = pending();
     vi.mocked(sendScreenConsent).mockReturnValueOnce(wait.promise);
     const sharing = call.setScreenShare(true);
@@ -3797,8 +3789,7 @@ describe('agent-only screen publishing', () => {
 
   it('never publishes to an unsigned device', async () => {
     const { call, session, signed, publishTrack, capture } = await fixture();
-    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-    await settle();
+    await installShareKey(session);
     signed.mockResolvedValue({ signedByOwner: false });
     await call.setScreenShare(true);
     expect(call.getState().copilotStatus).toBe('agent');
@@ -3809,8 +3800,7 @@ describe('agent-only screen publishing', () => {
 
   it('only accepts a matching authenticated ACK and closes on terminal refusal', async () => {
     const { call, session, ack, envelope, track, events } = await fixture();
-    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-    await settle();
+    await installShareKey(session);
     await call.setScreenShare(true);
     ack({}, null);
     ack({}, { ...envelope, senderDevice: 'OTHER' });
@@ -3840,8 +3830,7 @@ describe('agent-only screen publishing', () => {
     'bounds identical consent retries until %s',
     async (end) => {
       const { call, session, capture, ack, events, track } = await fixture();
-      emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-      await settle();
+      await installShareKey(session);
       vi.useFakeTimers();
       await call.setScreenShare(true);
       const wait = pending();
@@ -3880,8 +3869,7 @@ describe('agent-only screen publishing', () => {
     'fails closed on %s without ending audio or automatically restarting',
     async (why) => {
       const { call, session, media, track, ctx, capture, publication } = await fixture();
-      emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
-      await settle();
+      await installShareKey(session);
       if (why === 'unencrypted') publication.isEncrypted = false;
       if (why === 'consent')
         vi.mocked(sendScreenConsent).mockRejectedValueOnce(new Error('Olm failed'));
