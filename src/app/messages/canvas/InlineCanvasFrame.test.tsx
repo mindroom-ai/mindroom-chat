@@ -5,11 +5,15 @@ import { getDefaultStore } from 'jotai';
 import { color } from 'folds';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk';
+import { RoomCanvasPanel } from '../../canvas/RoomCanvasPanel';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
+import { runShortcut } from '../../shortcuts/useShortcut';
 import { notifyAppliedTheme } from '../../theme/appliedThemeListeners';
+import { ThreadBannerStepButtons } from '../../threads/ThreadBannerChrome';
+import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameContext';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToolbarPlacement';
@@ -23,6 +27,7 @@ import {
   type CanvasSaved,
 } from './canvasDocument';
 import { CANVAS_RESPONSE_KEY } from './canvasMessages';
+import { CanvasWorkContext, createCanvasWork } from './canvasWork';
 import {
   CANVAS_GESTURE_COOLDOWN_MS,
   CANVAS_SEND_ARM_DELAY_MS,
@@ -95,6 +100,7 @@ const render = (
     read = () => undefined,
     unavailable = () => undefined,
     activate = () => undefined,
+    wrap = (node) => node,
   }: {
     readOnly?: boolean;
     openCanvasId?: string;
@@ -102,6 +108,7 @@ const render = (
     read?: (e: MatrixEvent) => ChatUiAction | undefined;
     unavailable?: (action: ChatUiAction) => string | undefined;
     activate?: (e: MatrixEvent) => void;
+    wrap?: (inline: ReactNode) => ReactNode;
   } = {}
 ) =>
   act(() =>
@@ -116,9 +123,11 @@ const render = (
               openCanvasId,
             }}
           >
-            <MessageInlineCanvasContext value={registerCard}>
-              <InlineCanvasFrame event={request} readOnly={readOnly} fallback={fallback} />
-            </MessageInlineCanvasContext>
+            {wrap(
+              <MessageInlineCanvasContext value={registerCard}>
+                <InlineCanvasFrame event={request} readOnly={readOnly} fallback={fallback} />
+              </MessageInlineCanvasContext>
+            )}
           </ChatUiActionContext>
         </ClientConfigProvider>
       </MatrixClientProvider>
@@ -829,6 +838,70 @@ describe('InlineCanvasFrame as a host', () => {
     expect(sendMessage.mock.calls[1]![1]).toMatchObject({
       [CANVAS_RESPONSE_KEY]: { canvas_event_id: '$request', label: 'Auto plan' },
     });
+  });
+
+  it('blocks Full thread steps while either a timeline or folded panel answer is staged', async () => {
+    const work = createCanvasWork();
+    const inlineRequest = event();
+    const panelRequest = makeUiEvent({ action: 'show_canvas', canvas }, { event_id: '$panel' });
+    const previous = vi.fn(() => true);
+    const next = vi.fn(() => true);
+    const draw = (layout: PanelFrame['layout']) =>
+      render(inlineRequest, true, false, {
+        wrap: (inline) => (
+          <CanvasWorkContext value={work}>
+            <ThreadBannerStepButtons editingTitle={false} previous={previous} next={next} />
+            {inline}
+            <PanelFrameProvider value={{ label: 'Canvas', layout, setLayout: vi.fn() }}>
+              <RoomCanvasPanel
+                mx={fixture.mx}
+                room={fixture.room}
+                event={panelRequest}
+                fullWidth={false}
+                libraries={false}
+                onClose={vi.fn()}
+              />
+            </PanelFrameProvider>
+          </CanvasWorkContext>
+        ),
+      });
+    const step = (direction: 'previous' | 'next') =>
+      container.querySelector<HTMLButtonElement>(
+        `button[aria-label="Focus the ${direction} thread"]`
+      )!;
+
+    draw('beside');
+    expect(step('next').disabled).toBe(false);
+    frame().focus();
+    let tookShortcut = false;
+    act(() => {
+      post(submit(true, 'Inline answer', { inline: true }, true), frame().contentWindow!);
+      // The key can arrive before React renders the pending state.
+      tookShortcut = runShortcut('nextThread', new KeyboardEvent('keydown'));
+    });
+    expect(discardButton()?.textContent).toBe('Undo');
+    expect(step('next').disabled).toBe(true);
+    expect(tookShortcut).toBe(false);
+    const panelFrame = container.querySelector<HTMLIFrameElement>('aside iframe')!;
+    panelFrame.focus();
+    post(submit(true, 'Panel answer', { panel: true }, true), panelFrame.contentWindow!);
+    draw('folded');
+    expect(container.querySelector('[data-folded="true"] iframe')).toBe(panelFrame);
+    act(() => discardButton()!.click());
+    expect(step('previous').disabled).toBe(true);
+    act(() => step('previous').click());
+    expect(previous).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    await later(CANVAS_UNDO_DELAY_MS);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage.mock.calls[0]![1]).toMatchObject({
+      [CANVAS_RESPONSE_KEY]: { label: 'Panel answer' },
+    });
+    expect(step('next').disabled).toBe(false);
+    act(() => step('next').click());
+    expect(next).toHaveBeenCalledOnce();
   });
 
   it.each(['submission', 'link'])(

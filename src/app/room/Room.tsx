@@ -91,6 +91,7 @@ import { useRoomComputerState } from '../computer/useRoomComputerState';
 import { useRoomAgentServers } from '../computer/useAgentServers';
 import { useRoomComputer } from '../computer/useRoomComputer';
 import { RoomCanvasPanel } from '../canvas/RoomCanvasPanel';
+import { CanvasWorkContext, createCanvasWork } from '../messages/canvas/canvasWork';
 import {
   useComputerShown,
   useConversationCanvases,
@@ -268,9 +269,12 @@ const useRoomRoute = () => {
  * carries out the UI requests agents send (`io.mindroom.ui_action`).
  */
 export function Room() {
+  const [canvasWork] = useState(createCanvasWork);
   return (
     <PanelRow>
-      <RoomContent />
+      <CanvasWorkContext value={canvasWork}>
+        <RoomContent />
+      </CanvasWorkContext>
     </PanelRow>
   );
 }
