@@ -1,5 +1,8 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
+import { isDeepTraceRecording } from '../diagnostics/deepTrace';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import type { ThreadViewportTrace } from './threadViewportTrace';
 import { reactionOrEditEvent } from '../matrix/room';
 import { useViewScopedState } from './roomTimelineViewScope';
 
@@ -9,6 +12,7 @@ export const THREAD_REVEAL_AFTER_MS = 1_500;
 type ThreadOpeningRevealOptions = {
   /** The view shown: the room and its open thread. */
   viewKey: string;
+  trace?: ThreadViewportTrace;
   /** Whether the open thread opens at its newest reply (no target event). */
   opensAtLatest: boolean;
   /** The rows of the thread's virtual list. */
@@ -38,6 +42,7 @@ type ThreadOpeningRevealOptions = {
  */
 export const useThreadOpeningReveal = ({
   viewKey,
+  trace,
   opensAtLatest,
   rows,
   indexOffset = 0,
@@ -49,8 +54,20 @@ export const useThreadOpeningReveal = ({
   rangeEnd,
   readerScrolled,
 }: ThreadOpeningRevealOptions): boolean => {
-  const [revealed, setRevealed] = useViewScopedState(viewKey, () => !opensAtLatest);
+  // The existing deadline samples the rows and DOM that are present when it fires.
+  const reportReveal = useLatestRef(
+    (expectedView: string, timedOut: boolean, readyAtEnd?: boolean) => {
+      if (!trace || expectedView !== viewKey || !isDeepTraceRecording()) return;
+      trace('reveal', scrollRef.current, {
+        rowCount: rows.length,
+        openingActive: !readerTookOver(),
+        timedOut,
+        readyAtEnd,
+      });
+    }
+  );
 
+  const [revealed, setRevealed] = useViewScopedState(viewKey, () => !opensAtLatest);
   const lastTileIndex = useMemo(
     () => (revealed ? -1 : rows.findLastIndex((row) => !reactionOrEditEvent(row))),
     [revealed, rows]
@@ -63,7 +80,10 @@ export const useThreadOpeningReveal = ({
       lastTileIndex >= 0 &&
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&
       !!scrollArea.querySelector(`[data-index="${lastTileIndex + indexOffset}"]`);
-    if (atEnd || readerTookOver()) setRevealed(true);
+    if (atEnd || readerTookOver()) {
+      reportReveal.current(viewKey, false, atEnd);
+      setRevealed(true);
+    }
   }, [
     viewKey,
     revealed,
@@ -77,14 +97,18 @@ export const useThreadOpeningReveal = ({
     rangeEnd,
     readerScrolled,
     readerTookOver,
+    reportReveal,
     setRevealed,
   ]);
 
   useEffect(() => {
     if (revealed) return undefined;
-    const timer = setTimeout(() => setRevealed(true), THREAD_REVEAL_AFTER_MS);
+    const timer = setTimeout(() => {
+      reportReveal.current(viewKey, true);
+      setRevealed(true);
+    }, THREAD_REVEAL_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [revealed, setRevealed]);
+  }, [revealed, reportReveal, setRevealed, viewKey]);
 
   return !revealed;
 };

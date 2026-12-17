@@ -15,6 +15,8 @@ import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalDecisionControls } from '../approvals/ApprovalDecisionControls';
+import * as deepTrace from '../diagnostics/deepTrace';
+import * as timelineDebug from '../diagnostics/timelineDebug';
 import * as attachments from '../event-store/cache/attachmentRepository';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -40,10 +42,11 @@ import { RowInteractionScope, useRowInteraction } from '../ui/rowInteraction';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
-import { useViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useReaderGestureNotification } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { createThreadViewportTrace } from './threadViewportTrace';
 import {
   useTimelineNavReceipts,
   useTimelineScrollSetup,
@@ -82,6 +85,11 @@ const DESKTOP_SAFARI_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
 const PAGE_ONE = Array.from({ length: 29 }, (_, i) => `$page-1-${i}`);
+
+const enableViewportTrace = () => {
+  vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(true);
+  return vi.spyOn(timelineDebug, 'logTimelineDebug').mockImplementation(() => undefined);
+};
 
 const dragTouchTo = (el: HTMLElement, top: number) => {
   el.dispatchEvent(new Event('touchstart'));
@@ -262,6 +270,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const alive = useCallback(() => true, []);
       const getScrollElement = useCallback(() => scrollElement, []);
       const readerScrolledRef = useViewScopedFlag(visit);
+      const [trace] = useViewScopedState(visit, () =>
+        createThreadViewportTrace('thread-open#1#synthetic')
+      );
       const [, forceRender] = useReducer((v: number) => v + 1, 0);
       useLayoutEffect(() => {
         bottomFollow.commitThreadVisit(visit, true);
@@ -335,6 +346,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const readerTookOver = () => !bottomFollow.isOpeningThread(visit);
       const hiddenByReveal = useThreadOpeningReveal({
         viewKey: '!room:example.org|$thread-1',
+        trace,
         opensAtLatest: empty,
         rows: keys.map((event_id) => new MatrixEvent({ event_id })),
         scrollRef,
@@ -357,6 +369,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         surface: 'thread',
         threadOpening: {
           visit,
+          trace,
           hasRows: keys.length > 0,
           scrollThreadToEnd,
           setAtBottom: () => undefined,
@@ -1610,8 +1623,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   });
 
   it('respects real scrollTop movement during hydration before its scroll event arrives', async () => {
+    const log = enableViewportTrace();
     const { scrollElement, initialKeys, render, scrollTo, bottomFollow } = await mountThread();
-    const readerTop = REAL_BOTTOM - 120;
+    const readerTop = REAL_BOTTOM - 120.4;
     scrollTo.mockClear();
 
     render([...initialKeys, '$newer-1'], () => {
@@ -1620,6 +1634,57 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
     expect(scrollTo).not.toHaveBeenCalled();
     expect(scrollElement.scrollTop).toBe(readerTop);
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+    expect(log.mock.calls.map(([, phase]) => phase)).toEqual([
+      'thread-viewport-placement',
+      'thread-viewport-loss',
+    ]);
+    expect(log.mock.lastCall?.[2]).toMatchObject({
+      scrollTop: Math.round(readerTop),
+      expectedTop: REAL_BOTTOM,
+    });
+  });
+
+  it('traces a fitting preview, a held placement, and the landing and loss after hydration', async () => {
+    const log = enableViewportTrace();
+    const { scrollElement, render, bottomFollow } = await mountThread(
+      undefined,
+      true,
+      'empty',
+      'link'
+    );
+    render(['$root', '$latest']);
+    expect(log.mock.lastCall?.slice(1, 3)).toEqual([
+      'thread-viewport-reveal',
+      expect.objectContaining({ readyAtEnd: true, scrollTop: 0, rowCount: 2 }),
+    ]);
+
+    const contact = {};
+    bottomFollow.pauseForContact(contact);
+    render(['$root', ...PAGE_ONE, '$latest']);
+    render();
+    expect(scrollElement.scrollTop).toBe(0);
+    bottomFollow.endContact(contact);
+    render();
+    const end = scrollElement.scrollHeight - VIEWPORT_HEIGHT;
+    expect(end).toBeGreaterThan(120);
+    expect(scrollElement.scrollTop).toBe(end);
+    scrollElement.dispatchEvent(new Event('scroll'));
+    scrollElement.scrollTop -= 120;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    render();
+
+    expect(log.mock.calls.slice(1).map(([, phase, payload]) => [phase, payload])).toEqual([
+      ['thread-viewport-blocked', expect.objectContaining({ scrollTop: 0 })],
+      [
+        'thread-viewport-placement',
+        { scrollTop: end, clientHeight: VIEWPORT_HEIGHT, scrollHeight: end + VIEWPORT_HEIGHT },
+      ],
+      [
+        'thread-viewport-loss',
+        expect.objectContaining({ scrollTop: end - 120, scrollRelease: true }),
+      ],
+    ]);
     expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
   });
 

@@ -24,6 +24,7 @@ import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS, waitForScrollQuiescence } from './scrollQuiescence';
+import type { ThreadViewportTrace } from './threadViewportTrace';
 import { listShrinkNotRendered } from './timelineListShrink';
 import type {
   DirectLiveEndPinFollow,
@@ -228,7 +229,8 @@ const directTargetSpacer = (
 
 const followDirectLiveEnd = (
   ctx: Parameters<DirectLiveEndPinFollow>[0],
-  targetSpacer: number | undefined
+  targetSpacer: number | undefined,
+  trace?: ThreadViewportTrace
 ): number | undefined => {
   if (targetSpacer === undefined) return undefined;
   const { scrollElement, virtualInner, measurements, setSpacerHeight, writeScrollTop } = ctx;
@@ -242,7 +244,9 @@ const followDirectLiveEnd = (
   if (pendingShrink >= 1 && Math.abs(scrollElement.scrollTop - bottom) < AT_HELD_LIST_END_PX) {
     return undefined;
   }
-  return writeScrollTop(bottom);
+  const written = writeScrollTop(bottom);
+  if (bottom > 1) trace?.('placement', scrollElement);
+  return written;
 };
 
 export interface TimelineLiveEndOptions {
@@ -263,6 +267,7 @@ export interface TimelineLiveEndOptions {
   surface?: 'room' | 'thread';
   threadOpening?: {
     visit: string;
+    trace?: ThreadViewportTrace;
     hasRows: boolean;
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
@@ -402,10 +407,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const opening = cur.threadOpening;
       if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
       if (isDisclosureRevealActive(element)) {
+        opening.trace?.('loss', element);
         bottomFollow.disarm();
         return;
       }
-      if (!opening.hasRows || !threadWriteSafe(element)) return;
+      if (!opening.hasRows) return;
+      if (!threadWriteSafe(element)) {
+        opening.trace?.('blocked', element);
+        return;
+      }
       const prev = openingPositionRef.current;
       const revision = bottomFollow.readRevision();
       const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
@@ -415,6 +425,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
           readPendingVirtualizerLanding(cur.virtualizer, top) ??
           prev.top + correction - prev.correction;
         if (top < expectedTop - 1 && distanceBelowView(element) > 1) {
+          opening.trace?.('loss', element, { expectedTop: Math.max(0, Math.round(expectedTop)) });
           bottomFollow.disarm();
           return;
         }
@@ -431,13 +442,14 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const { opening, revision, correction } = placement;
       const previousTop = element.scrollTop;
       const firstPlacement = openingPositionRef.current?.revision !== revision;
-      if (
+      const needsPlacement =
         distanceBelowView(element) > 1 &&
-        !isAtHeldListEnd(element, cur.listHeightHeld, cur.pendingListShrinkPx)
-      )
-        opening.scrollThreadToEnd();
+        !isAtHeldListEnd(element, cur.listHeightHeld, cur.pendingListShrinkPx);
+      if (needsPlacement) opening.scrollThreadToEnd();
       cur.widthReflowRef?.current.noteThreadOpeningPin?.();
       openingPositionRef.current = { revision, top: element.scrollTop, correction };
+      // A fitting preview can reveal at scrollTop 0; sample the first actual placement write.
+      if (needsPlacement) opening.trace?.('placement', element);
       if (firstPlacement || element.scrollTop !== previousTop) opening.setAtBottom(true);
       return true;
     },
@@ -501,7 +513,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       };
       const opening = readOpening(ctx.scrollElement);
       if (opening && openingPositionRef.current?.revision === opening.revision) {
-        const written = followDirectLiveEnd(ctx, readTargetSpacer());
+        const written = followDirectLiveEnd(ctx, readTargetSpacer(), opening.opening.trace);
         if (written !== undefined) {
           openingPositionRef.current = {
             revision: opening.revision,
@@ -590,6 +602,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     }
 
     if (surface === 'thread' && scrollElement) {
+      // Catch ownership changes outside this hook (e.g. a jump or a row interaction).
+      if (threadOpening?.trace && !bottomFollow.isOpeningThread(threadOpening.visit))
+        threadOpening.trace('loss', scrollElement);
       if (placeThreadOpening(scrollElement) || !threadWriteSafe(scrollElement)) return;
     }
     const requestAllowed = resolveActivePin(scrollElement, pendingListShrinkPx);
@@ -671,8 +686,13 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     const stopWatchingRowLayers = bottomFollow.onRowLayersClosed(() =>
       resetGrowthFollow(isAtLatestEdge(scrollElement, latestRef.current.latestAtTop))
     );
-    const release = (keepReaderChoice = false) => {
+    const release = (keepReaderChoice = false, scrollRelease = false) => {
       const cur = latestRef.current;
+      if (cur.threadOpening?.trace && isOpening())
+        cur.threadOpening.trace('loss', scrollElement, {
+          scrollRelease,
+          wasAtEdge: atObservedEdge,
+        });
       if (!keepReaderChoice) cur.recordReaderChoice?.(null);
       bottomFollow.disarm();
       roomOpeningRef.current = false;
@@ -711,7 +731,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         opening.top = top;
         opening.correction = latestRef.current.readMeasurementCorrectionPx?.() ?? 0;
       }
-      if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll) release();
+      if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll)
+        release(false, true);
       else if (atEdge || pendingShrink) {
         markPinned(scrollElement);
       }
