@@ -80,9 +80,7 @@ export function ThreadBannerStepButtons({
   const canStep = useAtomValue(canStepAtom);
   const runStep = (run?: () => boolean) => store.get(canStepAtom) && (run?.() ?? false);
   const step = (event: KeyboardEvent, run?: () => boolean) =>
-    !getSecondThreadKeyTarget(event) &&
-    fieldStateOf(event.target) !== 'text' &&
-    runStep(run);
+    !getSecondThreadKeyTarget(event) && fieldStateOf(event.target) !== 'text' && runStep(run);
   useShortcut('previousThread', (event) => step(event, previous));
   useShortcut('nextThread', (event) => step(event, next));
 
