@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { PageNav, PageNavContent } from '../../ui/page/Page';
 import { NavCategory, NavItem, NavLink } from '../../ui/nav/NavItem';
+import { useRoomActionDialog } from '../../room/useRoomActionDialog';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
 import { getJoinedHomeRoomPath } from '../../rooms/join/joinAddress';
 import { mergeSearchRoomSources } from '../../matrix/state/useSpaceSearchRooms';
@@ -68,6 +69,8 @@ function HomeNavigation({ userId }: { userId: string }) {
   const createSelected = useHomeCreateSelected();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const [joinPrompt, setJoinPrompt] = useState<{ returnFocusTo?: HTMLElement | null } | null>(null);
+  // People dialogs belong to Home because a live reply can move their room between tabs.
+  const { dialog, showDialog } = useRoomActionDialog();
   const rooms = useHomeRoomSections(selectedRoomId);
   const { humanDms, agents, agentDmRoomIds } = useHomePeople();
   const isEmptyHome =
@@ -138,6 +141,7 @@ function HomeNavigation({ userId }: { userId: string }) {
       selectedRoomId,
       notificationPreferences,
       filtered: Boolean(query),
+      showDialog,
     };
     return list === 'dms' ? (
       <HomeDirectSection visibleRooms={visibleDms} {...commonProps} />
@@ -224,6 +228,7 @@ function HomeNavigation({ userId }: { userId: string }) {
         </div>
       </PageNavContent>
       <LiveThreadsDock chromeRef={chromeRef} />
+      {dialog}
     </PageNav>
   );
 }

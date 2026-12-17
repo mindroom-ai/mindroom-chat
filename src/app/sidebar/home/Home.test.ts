@@ -358,8 +358,8 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
     [key: string]: unknown;
   }) => React.createElement('button', { 'aria-expanded': !closed, ...props }, children, after),
 }));
-vi.mock('../room-nav/RoomNavItem', () => ({
-  RoomNavItem: ({
+vi.mock('../room-nav/RoomNavItem', () => {
+  const RoomRow = ({
     room,
     linkPath,
     direct,
@@ -387,8 +387,9 @@ vi.mock('../room-nav/RoomNavItem', () => ({
       'data-activity-ts': activityTimestamp,
       'data-subroom': subRoom,
       'data-selected': selected ? 'true' : undefined,
-    }),
-}));
+    });
+  return { RoomNavItem: RoomRow, RoomNavRow: RoomRow };
+});
 vi.mock('../room-nav/roomOrder', () => ({
   HOME_ROOM_LIST: 'home',
   useRoomOrders: () => ({

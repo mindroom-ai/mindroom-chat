@@ -102,7 +102,7 @@ vi.mock('../room-nav/RoomNavCategoryButton', async () => {
 vi.mock('../room-nav/RoomNavItem', async () => {
   const reactModule = await import('react');
   return {
-    RoomNavItem: ({
+    RoomNavRow: ({
       room,
       linkPath,
       nameOverride,
@@ -188,6 +188,7 @@ const renderDirect = (
         selectedRoomId={undefined}
         homeRoomPath={(id) => `/home/${id}`}
         notificationPreferences={new Map()}
+        showDialog={() => undefined}
         {...props}
       />
     </Provider>
@@ -205,6 +206,7 @@ const renderAgents = (
         selectedRoomId={undefined}
         homeRoomPath={(id) => `/home/${id}`}
         notificationPreferences={new Map()}
+        showDialog={() => undefined}
         {...props}
       />
     </Provider>
@@ -383,7 +385,7 @@ describe('HomeAgentsSection', () => {
     ).toHaveLength(0);
   });
 
-  it('still navigates when m.direct sync swaps HomeAgentStartRow for RoomNavItem before startDirectChat resolves', async () => {
+  it('still navigates when m.direct sync replaces the start row before startDirectChat resolves', async () => {
     let resolveChat!: (roomId: string) => void;
     state.startDirectChat.mockReturnValue(
       new Promise<string>((resolve) => {
@@ -407,7 +409,7 @@ describe('HomeAgentsSection', () => {
     });
     expect(state.startDirectChat).toHaveBeenCalledTimes(1);
 
-    // Live m.direct sync arrives before startDirectChat resolves, swapping the start button for RoomNavItem.
+    // Live m.direct sync arrives before startDirectChat resolves, replacing the start row.
     const liveRoom = makeRoom('!dm-synced:example.org');
     renderAgents(
       {

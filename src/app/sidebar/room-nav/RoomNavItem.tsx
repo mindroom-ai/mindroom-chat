@@ -311,7 +311,8 @@ export function RoomNavItem(props: RoomNavItemProps) {
   );
 }
 
-function RoomNavRow({
+/** The room-bound row and menu; the caller owns any dialog their actions open. */
+export function RoomNavRow({
   room,
   selected,
   linkPath,
