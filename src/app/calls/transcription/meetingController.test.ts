@@ -20,7 +20,7 @@ afterEach(async () => {
   await Promise.all(teardown.splice(0).map((dispose) => dispose()));
 });
 
-function rig() {
+function rig(privacy = false) {
   let destination: typeof shared | undefined = shared;
   let sink: ((event: MeetingCaptureEvent) => void) | undefined;
   let watcherEnabled = false;
@@ -41,6 +41,11 @@ function rig() {
     resume: vi.fn(async () => undefined),
     stop: vi.fn(async (sessionId: string) => {
       emit({ type: 'session-ended', sessionId, reason: 'user-stop' });
+    }),
+    ...(privacy && {
+      discardAndEnd: vi.fn(async (sessionId: string) => {
+        emit({ type: 'session-ended', sessionId, reason: 'discarded' });
+      }),
     }),
     requestManualPrompt: vi.fn(async () => undefined),
     openPermissionSettings: vi.fn(async () => undefined),
@@ -111,6 +116,7 @@ function rig() {
     pid: 7,
     startedAtMs: Date.now(),
     paused: false,
+    ...(privacy && { privacyWindowMs: 10_000 as const }),
   };
   const consent = (id = shared.id, sessionId = session.sessionId, offer = offerId()) =>
     emit({
@@ -1243,3 +1249,66 @@ it.each(['upload', 'leave'] as const)(
     expect(x.host.notifySaved).not.toHaveBeenCalled();
   }
 );
+
+it.each([false, true])(
+  'waits for native holding and respects countdown discard=%s',
+  async (discard) => {
+    const x = rig(true);
+    await x.controller.start(shared.id);
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].supportsPrivacyHold).toBe(true);
+    x.consent();
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    x.host.stop.mockResolvedValueOnce(undefined);
+    x.controller.control('stop');
+    if (discard) {
+      x.controller.control('pause'); // A stale Pause click may race native Stop.
+      expect(x.host.pause).toHaveBeenCalledExactlyOnceWith('native-1');
+    }
+    const sessionId = 'native-1';
+    const holding = { type: 'session-holding', sessionId, remainingMs: 10_000 } as const;
+    x.emit({ ...holding, sessionId: 'stale' });
+    x.emit({ ...holding, remainingMs: 10_001 });
+    expect(x.controller.get().recording?.phase).toBe('live');
+    x.emit(holding);
+    x.emit({ type: 'session-paused', sessionId, paused: true, intentional: true });
+    expect(x.controller.get()).toMatchObject({ recording: { phase: 'holding' }, stopping: true });
+    expect(meetingCapturePending()).toBe(true);
+    expect(x.posts()).toHaveLength(1); // No early leave or server pause.
+    expect(x.send).not.toHaveBeenCalled();
+    if (discard) x.controller.control('discardAndEnd');
+    else {
+      x.speech('self');
+      x.speech('remote');
+      x.emit({ type: 'session-ended', sessionId, reason: 'user-stop' });
+      await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+      expect(x.host.notifySaved).not.toHaveBeenCalled();
+      x.report('$row');
+    }
+    await vi.waitFor(() => expect(x.controller.get().finishing).toBe(false));
+    expect(x.send).toHaveBeenCalledTimes(discard ? 0 : 2);
+    expect(x.controller.get()).toMatchObject({ gap: false, discarded: discard });
+    expect(x.host.notifySaved).toHaveBeenCalledTimes(discard ? 0 : 1);
+  }
+);
+
+it('acknowledges intentional pause separately from a protected sleep gap', async () => {
+  const x = rig(true);
+  await x.controller.start(shared.id);
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  x.controller.control('pause');
+  expect(x.controller.get().recording?.offRecord).toBeUndefined();
+  const sessionId = 'native-1';
+  x.emit({ type: 'session-paused', sessionId, paused: true, intentional: true });
+  expect(x.controller.get()).toMatchObject({
+    recording: { phase: 'paused', offRecord: true },
+    discarded: true,
+    gap: false,
+  });
+  x.emit({ type: 'session-gap', sessionId });
+  expect(x.controller.get()).toMatchObject({
+    recording: { phase: 'paused' },
+    discarded: true,
+    gap: true,
+  });
+});

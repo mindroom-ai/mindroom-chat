@@ -171,7 +171,7 @@ describe('meeting capture host', () => {
     helper.emitMessage({ type: 'prompt-dismissed', offerId: old });
     helper.emitMessage({ type: 'capture-error', offerId: old, errorCode: 'CAPTURE_FAILED' });
     helper.emitMessage({ ...session, offerId: old, manual: false });
-    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: session.sessionId });
+    expect(helper.commands.at(-1)).toEqual({ type: 'discardAndEnd', sessionId: session.sessionId });
     expect(events.map(({ type }) => type)).not.toContain('prompt-dismissed');
     expect(manager.status().activeSession).toBeNull();
     helper.emitMessage({ ...session, offerId: current, manual: true });
@@ -213,7 +213,7 @@ describe('meeting capture host', () => {
       destinationId: 'not-selected',
     });
     expect(manager.status().activeSession).toBeNull();
-    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: 'wrong-session' });
+    expect(helper.commands.at(-1)).toEqual({ type: 'discardAndEnd', sessionId: 'wrong-session' });
     helper.emitMessage({ ...session, manual: true });
     helper.emitMessage(stretch);
     helper.emitMessage({ ...stretch, source: 'remote' });
@@ -299,7 +299,7 @@ describe('meeting capture host', () => {
     manager.configure({ ...config, enabled: false });
     helper.emitMessage(session);
     expect(manager.status().activeSession).toBeNull();
-    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: session.sessionId });
+    expect(helper.commands.at(-1)).toEqual({ type: 'discardAndEnd', sessionId: session.sessionId });
   });
 
   it('keeps the consented session and its final audio when only the watcher is disabled', () => {
@@ -449,7 +449,7 @@ describe('meeting capture host', () => {
       expect(manager.status().activeSession).toBeNull();
       expect(events.map(({ type }) => type)).not.toContain('session-started');
       expect(helper.commands.slice(2)).toEqual([
-        { type: 'stop', sessionId: session.sessionId },
+        { type: 'discardAndEnd', sessionId: session.sessionId },
         helper.commands[1],
       ]);
     }
@@ -714,5 +714,79 @@ it.each(['pause', 'stop', 'replace offer', 'release', 'crash'] as const)(
       helper.emitMessage({ ...inventory, revision: 3 });
       expect(manager.inputDevices(sessionId)?.revision).toBe(3);
     }
+  }
+);
+
+it.each([true, false])(
+  'keeps a protected owner through a bounded holding frame (discard=%s)',
+  async (discard) => {
+    const { helper, manager, events } = fixture();
+    const telemetry = vi.fn();
+    manager.setLiveSink({ devices: vi.fn(), telemetry });
+    manager.configure({ ...config, supportsPrivacyHold: true });
+    expect(helper.commands[0]).toMatchObject({ supportsPrivacyHold: true });
+    const protectedStart = { ...session, privacyWindowMs: 10_000 };
+    helper.emitMessage(protectedStart);
+    helper.emitMessage(inventory);
+    helper.emitMessage(meter);
+    await Promise.resolve();
+    expect(telemetry).not.toHaveBeenCalled();
+    const hold = { type: 'session-holding', sessionId, remainingMs: 9_999 };
+    for (const frame of [
+      { ...hold, sessionId: 'stale' },
+      ...[-1, 10001, 1.5, '5', null].map((remainingMs) => ({ ...hold, remainingMs })),
+    ])
+      helper.emitMessage(frame);
+    expect(manager.status().activeSession?.holdingRemainingMs).toBeUndefined();
+    helper.emitMessage(hold);
+    helper.emitMessage(hold);
+    helper.emitMessage({ type: 'session-paused', sessionId, paused: true });
+    expect(manager.status().activeSession).toMatchObject({
+      privacyWindowMs: 10_000,
+      holdingRemainingMs: 9_999,
+      paused: false,
+    });
+    expect(manager.inputDevices(sessionId)).toBeNull();
+    manager.control('stop', sessionId);
+    manager.control('resume', sessionId);
+    manager.control('discardAndEnd', 'stale');
+    if (discard) manager.control('discardAndEnd', sessionId);
+    else helper.emitMessage(stretch);
+    expect(helper.commands.slice(1)).toEqual(discard ? [{ type: 'discardAndEnd', sessionId }] : []);
+    const ended = {
+      type: 'session-ended',
+      sessionId,
+      reason: discard ? 'discarded' : 'app-exited',
+    };
+    helper.emitMessage(ended);
+    helper.emitMessage(stretch);
+    helper.emitMessage(ended);
+    expect(events.slice(2).map(({ type }) => type)).toEqual(
+      discard
+        ? ['session-holding', 'session-ended']
+        : ['session-holding', 'audio-stretch', 'session-ended']
+    );
+    expect(manager.status().activeSession).toBeNull();
+  }
+);
+
+it.each(['unnegotiated', 'bad window', 'replaced', 'released owner', 'crash'])(
+  'never forwards a protected tail after %s',
+  (edge) => {
+    const { helper, manager, events } = fixture();
+    manager.configure({ ...config, supportsPrivacyHold: edge !== 'unnegotiated' });
+    helper.emitMessage({ ...session, privacyWindowMs: edge === 'bad window' ? 5000 : 10_000 });
+    if (edge === 'replaced') {
+      helper.emitMessage({ type: 'session-holding', sessionId, remainingMs: 3_000 });
+      manager.configure({
+        ...config,
+        supportsPrivacyHold: true,
+        destinations: [{ ...destination, label: 'New audience' }],
+      });
+      expect(helper.commands.at(-2)).toEqual({ type: 'discardAndEnd', sessionId });
+    } else if (edge === 'released owner') manager.release();
+    else if (edge === 'crash') helper.emit('close');
+    helper.emitMessage(stretch);
+    expect(events.map(({ type }) => type)).not.toContain('audio-stretch');
   }
 );

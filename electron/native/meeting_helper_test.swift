@@ -16,6 +16,7 @@ struct MeetingHelperTests {
         emptyScopeUsesAutoEndClock()
         separateSpeechAndHardCap()
         try MeetingBleedTests.run()
+        try MeetingPrivacyTests.run()
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
         try stopFlushesConverterTail()

@@ -168,6 +168,7 @@ export function createMeetingOffers(
       offerId: randomUuid(),
       enabled,
       ...(observeOnly && { observeOnly: true }),
+      ...(host.discardAndEnd && { supportsPrivacyHold: true }),
       destinations,
       defaultDestinationId:
         destinations.find(
@@ -247,7 +248,14 @@ export function createMeetingOffers(
       const current = hints;
       const manual: ManualCheck = { stage: { phase: 'route' } };
       const startedAt = performance.now();
-      update({ roomId, pending: true, issue: undefined, result: undefined, gap: false });
+      update({
+        roomId,
+        pending: true,
+        issue: undefined,
+        result: undefined,
+        gap: false,
+        discarded: false,
+      });
       try {
         const rooms =
           roomId !== undefined
@@ -290,6 +298,7 @@ export function createMeetingOffers(
       const { config, choices } = installed;
       if (
         session.offerId !== config.offerId ||
+        (session.privacyWindowMs !== undefined && !config.supportsPrivacyHold) ||
         (!prompting && !(config.enabled && hints?.enabled)) ||
         hints?.ignored.includes(session.bundleId) ||
         config.ignoredBundleIds?.includes(session.bundleId)

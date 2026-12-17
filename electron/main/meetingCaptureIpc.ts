@@ -119,7 +119,7 @@ export const registerMeetingCaptureHandlers = (
     ([value, ...rest]) => (rest.length === 0 ? parseMeetingConfig(value) : undefined),
     (config) => capture.configure(config)
   );
-  for (const method of ['pause', 'resume', 'stop'] as const) {
+  for (const method of ['pause', 'resume', 'stop', 'discardAndEnd'] as const) {
     register(
       method,
       ([id, ...rest]) => (rest.length === 0 && meetingId(id) ? id : undefined),

@@ -884,6 +884,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "Private 10-Sekunden-Pufferung aktiv",
+        "discardPause": "Letztes Audio verwerfen und pausieren",
+        "offRecord": "Vertraulich · Aufnahme pausiert",
+        "holding": "Aufnahme beendet · Versand in {{seconds}} s",
+        "sendingRemaining": "Aufnahme beendet · restliches Audio wird gesendet",
+        "discardRemaining": "Restliches Audio verwerfen",
+        "discarded": "Nicht gesendetes Audio wurde verworfen.",
         "appAudio": "App-Audio",
         "likelyMic": "Vermutliches App-Mikrofon",
         "noMic": "Kein Mikrofonsignal",

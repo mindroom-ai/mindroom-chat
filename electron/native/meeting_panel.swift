@@ -96,7 +96,7 @@ private final class MeetingMeterTrack: NSView {
 @MainActor
 final class MeetingPanel {
     enum CaptureState: String {
-        case recording = "Recording", paused = "Paused", reconnecting = "Reconnecting audio"
+        case recording = "Recording", paused = "Paused", reconnecting = "Reconnecting audio", holding = "Recording stopped"
     }
 
     private let panel = MeetingPanelWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -118,7 +118,7 @@ final class MeetingPanel {
     var promptApp: MeetingApp? { selectedPromptApp?() }
     private weak var promptPicker: MeetingPicker?
     private var selectedPromptApp: (() -> MeetingApp?)?
-    private var updateCapture: ((CaptureState, Int, MeetingMicMenu, MeetingInputPin?, String?, String?, Bool) -> Void)?
+    private var updateCapture: ((CaptureState, Int, MeetingMicMenu, MeetingInputPin?, String?, String?, Bool, Bool, Int?) -> Void)?
     private var meterUpdate: ((MeetingLane, MeetingLane, Bool) -> Void)?
     var showingToast: Bool { timer != nil }
 
@@ -169,7 +169,7 @@ final class MeetingPanel {
     }
 
     func prompt(app: MeetingApp?, choices: [MeetingApp], micUsers: Set<MeetingProcessID>, config: MeetingConfig, manual: Bool,
-                appChanged: @escaping () -> Void, transcribe: @escaping (MeetingApp, String, MeetingInputPin) -> Void, dismiss: @escaping (MeetingApp?) -> Void) {
+                appChanged: @escaping () -> Void, transcribe: @escaping (MeetingApp, String, MeetingInputPin, Bool) -> Void, dismiss: @escaping (MeetingApp?) -> Void) {
         hide()
         let width: CGFloat = 356
         let titleText = app.map { manual ? $0.name : "\($0.name) is using the microphone" } ?? "Choose a meeting app"
@@ -195,10 +195,12 @@ final class MeetingPanel {
         if let index = config.destinations.firstIndex(where: { $0.id == config.defaultID && $0.personal == true }) {
             destination.selectItem(at: index + 1)
         }
-        let start = button("Transcribe") { [weak destination, weak micPicker] in
+        let privacy = NSButton(checkboxWithTitle: "Keep the last 10 seconds private until released", target: nil, action: nil)
+        privacy.state = .off
+        let start = button("Transcribe") { [weak destination, weak micPicker, weak privacy] in
             let index = (destination?.indexOfSelectedItem ?? 0) - 1
             guard config.destinations.indices.contains(index), let target = selectedApp(), let pin = micPicker?.micPin else { return }
-            transcribe(target, config.destinations[index].id, pin)
+            transcribe(target, config.destinations[index].id, pin, config.supportsPrivacyHold && privacy?.state == .on)
         }
         start.bezelColor = .controlAccentColor
         let cancel = button("Dismiss") { dismiss(selectedApp()) }
@@ -245,11 +247,14 @@ final class MeetingPanel {
                  label("Records the microphone you choose and all audio from the selected app, including every browser tab. You can change the mic during recording. If it disconnects, recording pauses instead of switching mics."),
                  micPicker, warning]
         if manual { body.append(label("Use Stop to end recording. Closing a tab may not stop it.")) }
+        if config.supportsPrivacyHold {
+            body += [privacy, label("Live transcription is delayed by at least 10 seconds for both your mic and the app audio. Discard can remove more unsent speech, but cannot recall audio already released.")]
+        }
         body += [label("Transcript & notes", bold: true), destination, audience, row([NSView(), cancel, start])]
         show(body, width: width, remember: true)
     }
 
-    func capture(app: String, personal: Bool, toggle: @escaping () -> Void, stop: @escaping () -> Void,
+    func capture(app: String, personal: Bool, protected: Bool, toggle: @escaping () -> Void, stop: @escaping () -> Void,
                  open: @escaping () -> Void, choose: @escaping (MeetingInputPin) -> Void,
                  confirm: @escaping () -> Void, cancel: @escaping () -> Void, settings: @escaping () -> Void) {
         hide()
@@ -263,7 +268,8 @@ final class MeetingPanel {
         duration.widthAnchor.constraint(equalToConstant: 52).isActive = true
         let stopButton = button("Stop", stop)
         stopButton.bezelColor = .systemRed
-        let toggleButton = button("Pause", toggle)
+        let pauseTitle = protected ? "Discard recent & pause" : "Pause"
+        let toggleButton = button(pauseTitle, toggle)
         let appLabel = NSTextField(labelWithString: "\(personal ? "Private" : "Shared") · \(app)")
         appLabel.font = .systemFont(ofSize: 12)
         appLabel.lineBreakMode = .byTruncatingTail
@@ -289,11 +295,19 @@ final class MeetingPanel {
         settingsButton.isHidden = true
         let hints = row([hint, NSView(), settingsButton])
         [micPicker, note, confirmation, hints].forEach { $0.isHidden = true }
-        updateCapture = { [weak self] status, elapsed, menu, pin, explanation, proposal, sleeping in
-            if state.stringValue != status.rawValue {
-                state.stringValue = status.rawValue
+        let meters = row([label("Mic", size: 11), micTrack, micName, NSView(), label("App", size: 11), appTrack])
+        updateCapture = { [weak self] status, elapsed, menu, pin, explanation, proposal, sleeping, offRecord, remaining in
+            let title = offRecord ? "Off the record · recording paused" : status.rawValue
+            let holding = status == .holding
+            let changed = state.stringValue != title
+            if changed {
+                state.stringValue = title
                 indicator.textColor = status == .recording ? .systemRed : .secondaryLabelColor
-                toggleButton.title = status == .paused ? "Resume" : "Pause"
+                toggleButton.title = status == .paused ? "Resume" : pauseTitle
+                stopButton.title = holding ? "Discard remaining" : "Stop"
+                toggleButton.isHidden = holding
+                meters.isHidden = holding
+                duration.isHidden = holding || offRecord
             }
             let time = String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
             if duration.stringValue != time { duration.stringValue = time }
@@ -308,9 +322,12 @@ final class MeetingPanel {
             toggleButton.isEnabled = !paused || (!sleeping && input != nil)
             micPicker.isEnabled = !sleeping
             if paused { micPicker.updateMics(menu, selected: pin) }
-            let text = [explanation, proposal, (proposal != nil || (paused && pin?.bluetooth == true))
+            let privacyNote = remaining.map { ms in
+                ms > 0 ? "Sending in \((ms + 999) / 1000)s" : "Sending remaining audio"
+            } ?? (protected && !paused ? "10s private hold active" : nil)
+            let text = [privacyNote, explanation, proposal, (proposal != nil || (paused && pin?.bluetooth == true))
                 ? Self.bluetoothWarning : nil].compactMap { $0 }.joined(separator: "\n")
-            let resize = micPicker.isHidden == paused || note.stringValue != text || confirmation.isHidden == (proposal != nil)
+            let resize = changed || micPicker.isHidden == paused || note.stringValue != text || confirmation.isHidden == (proposal != nil)
             micPicker.isHidden = !paused
             note.isHidden = text.isEmpty
             if note.stringValue != text { note.stringValue = text }
@@ -330,13 +347,12 @@ final class MeetingPanel {
         }
         show([row([indicator, state, duration, NSView(), stopButton]),
               row([appLabel, NSView(), toggleButton, button("Open room", open)]),
-              row([label("Mic", size: 11), micTrack, micName, NSView(), label("App", size: 11), appTrack]),
-              micPicker, note, confirmation, hints], width: 332, remember: true)
+              meters, micPicker, note, confirmation, hints], width: protected ? 380 : 332, remember: true)
     }
 
     func tick(state: CaptureState, elapsed: Int, menu: MeetingMicMenu, pin: MeetingInputPin?,
-              note: String?, proposal: String?, sleeping: Bool) {
-        updateCapture?(state, elapsed, menu, pin, note, proposal, sleeping)
+              note: String?, proposal: String?, sleeping: Bool, offRecord: Bool, remainingMs: Int?) {
+        updateCapture?(state, elapsed, menu, pin, note, proposal, sleeping, offRecord, remainingMs)
         if state != .recording { updateMeters(mic: .init(), remote: .init(), checkSystemAudio: false) }
     }
 

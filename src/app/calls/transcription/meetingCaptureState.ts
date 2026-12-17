@@ -21,7 +21,10 @@ export type CaptureView = {
     appName: string;
     paused: boolean;
     destination: Destination;
-    phase: 'checking' | 'starting' | 'live' | 'paused';
+    phase: 'checking' | 'starting' | 'live' | 'paused' | 'holding';
+    privacyWindowMs?: number;
+    holdingUntil?: number;
+    offRecord?: boolean;
   };
   pending: boolean;
   prompting?: boolean;
@@ -30,6 +33,7 @@ export type CaptureView = {
   result?: { destination: Destination; eventId: string };
   finishing: boolean;
   gap: boolean;
+  discarded?: boolean;
 };
 export type MeetingWatcherOptions = {
   enabled: boolean;

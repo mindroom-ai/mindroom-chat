@@ -16,15 +16,17 @@ struct MeetingConfig: Equatable {
     let offerID: String?
     let enabled: Bool
     let observeOnly: Bool
+    let supportsPrivacyHold: Bool
     let ignored: Set<String>
     let destinations: [MeetingDestination]
     let defaultID: String?
 
     init(enabled: Bool = false, ignored: Set<String> = [], destinations: [MeetingDestination] = [],
-         defaultID: String? = nil, observeOnly: Bool = false, offerID: String? = nil) {
+         defaultID: String? = nil, observeOnly: Bool = false, offerID: String? = nil, supportsPrivacyHold: Bool = false) {
         self.offerID = offerID
         self.enabled = enabled
         self.observeOnly = observeOnly
+        self.supportsPrivacyHold = supportsPrivacyHold
         self.ignored = ignored
         var seen = Set<String>()
         self.destinations = destinations.prefix(20).compactMap { destination in
@@ -39,7 +41,8 @@ struct MeetingConfig: Equatable {
     }
 
     func matchesConsent(_ other: Self) -> Bool {
-        offerID == other.offerID && enabled == other.enabled && ignored == other.ignored && destinations == other.destinations && defaultID == other.defaultID
+        offerID == other.offerID && enabled == other.enabled &&
+            supportsPrivacyHold == other.supportsPrivacyHold && ignored == other.ignored && destinations == other.destinations && defaultID == other.defaultID
     }
 
     func destination(_ id: String?) -> MeetingDestination? { destinations.first { $0.id == id } }
@@ -47,7 +50,7 @@ struct MeetingConfig: Equatable {
 
 enum MeetingCommand {
     static let maxBytes = 65_536
-    case configure(MeetingConfig), pause(String), resume(String), stop(String), prompt(Int32?)
+    case configure(MeetingConfig), pause(String), resume(String), stop(String), discardAndEnd(String), prompt(Int32?)
     case setInputDevice(session: String, revision: Int, device: String)
     case saved(session: String, room: String, event: String?), quit
 
@@ -56,6 +59,7 @@ enum MeetingCommand {
         let watcherEnabled: Bool?
         let offerId: String?
         let observeOnly: Bool?
+        let supportsPrivacyHold: Bool?
         let ignoredBundleIds: [String]?
         let destinations: [MeetingDestination]?
         let defaultDestinationId: String?
@@ -75,10 +79,14 @@ enum MeetingCommand {
                   let offerID = message.offerId, UUID(uuidString: offerID) != nil else { return nil }
             return .configure(MeetingConfig(enabled: enabled, ignored: Set(message.ignoredBundleIds ?? []),
                                             destinations: destinations, defaultID: message.defaultDestinationId,
-                                            observeOnly: message.observeOnly ?? false, offerID: offerID))
+                                            observeOnly: message.observeOnly ?? false, offerID: offerID,
+                                            supportsPrivacyHold: message.supportsPrivacyHold ?? false))
         case "pause": return message.sessionId.map(Self.pause)
         case "resume": return message.sessionId.map(Self.resume)
         case "stop": return message.sessionId.map(Self.stop)
+        case "discardAndEnd":
+            guard let id = message.sessionId, UUID(uuidString: id) != nil else { return nil }
+            return .discardAndEnd(id)
         case "prompt-manual":
             guard message.pid.map({ $0 > 0 }) ?? true else { return nil }
             return .prompt(message.pid)

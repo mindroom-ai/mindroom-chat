@@ -884,6 +884,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "10s private hold active",
+        "discardPause": "Discard recent & pause",
+        "offRecord": "Off the record · recording paused",
+        "holding": "Recording stopped · sending in {{seconds}}s",
+        "sendingRemaining": "Recording stopped · sending remaining audio",
+        "discardRemaining": "Discard remaining",
+        "discarded": "Unsent audio discarded.",
         "appAudio": "App audio",
         "likelyMic": "Likely app mic",
         "noMic": "No mic signal",

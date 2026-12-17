@@ -21,6 +21,9 @@ const copy = 'featureUi.calls.meeting';
 const glyph = {
   live: Icons.Mic,
   paused: Icons.Pause,
+  offRecord: Icons.Pause,
+  holding: Icons.Clock,
+  discarded: Icons.Check,
   consent: Icons.Info,
   saved: Icons.Check,
   checking: Icons.Clock,
@@ -176,7 +179,7 @@ function MeetingLiveControls({
       </Text>
     );
   const setInputDevice = host?.setInputDevice;
-  const subscribe = host?.subscribeTelemetry;
+  const subscribe = recording.privacyWindowMs ? undefined : host?.subscribeTelemetry;
   return (
     <div className={css.Live}>
       {setInputDevice && (
@@ -219,31 +222,60 @@ function MeetingLiveControls({
   );
 }
 
+function HoldCountdown({ until }: { until: number }) {
+  const { t } = useTranslation();
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    if (performance.now() >= until) return undefined;
+    const timer = setInterval(() => {
+      const time = performance.now();
+      setNow(time);
+      if (time >= until) clearInterval(timer);
+    }, 250);
+    return () => clearInterval(timer);
+  }, [until]);
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  return seconds ? t(`${copy}.holding`, { seconds }) : t(`${copy}.sendingRemaining`);
+}
+
+function stripMessage({
+  recording,
+  stopping,
+  finishing,
+  result,
+  pending,
+  prompting,
+  issue,
+  gap,
+  discarded,
+}: CaptureView): keyof typeof glyph | undefined {
+  if (result) return 'saved';
+  if (issue === 'deliveryUnconfirmed') return undefined;
+  if (recording?.phase === 'holding') return 'holding';
+  if (stopping) return 'stopping';
+  if (finishing) return 'finishing';
+  if (recording?.offRecord) return 'offRecord';
+  if (recording?.phase === 'live' || recording?.phase === 'paused') return recording.phase;
+  if (prompting) return 'consent';
+  if (pending || recording) return 'checking';
+  return !issue && !gap && discarded ? 'discarded' : undefined;
+}
+
 export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
   const { t } = useTranslation();
   const { state, controller, canRecover } = useRoomMeetingCapture();
   if (!controller || state?.roomId !== roomId) return null;
-  const { recording, stopping, finishing, result, pending, prompting, issue, gap } = state;
-  const unconfirmed = issue === 'deliveryUnconfirmed';
-  const message = result
-    ? 'saved'
-    : unconfirmed
-      ? undefined
-      : stopping
-        ? 'stopping'
-        : finishing
-          ? 'finishing'
-          : recording?.phase === 'live' || recording?.phase === 'paused'
-            ? recording.phase
-            : prompting
-              ? 'consent'
-              : pending || recording
-                ? 'checking'
-                : undefined;
-  if (!message && !issue && !gap) return null;
+  const { recording, stopping, finishing, result, issue, gap, discarded } = state;
+  const holdingUntil = recording?.holdingUntil;
+  const message = stripMessage(state);
+  if (!message && !issue && !gap && !discarded) return null;
 
   const problem = issue && t(`${copy}.issue.${issueKind(issue)}`);
-  const gapNotice = gap && t(`${copy}.gap`);
+  const notices = [
+    gap ? t(`${copy}.gap`) : undefined,
+    discarded ? t(`${copy}.discarded`) : undefined,
+  ];
+  const primary = message ? t(`${copy}.${message}`) : (problem ?? notices[0] ?? notices[1]);
   const destination = recording?.destination ?? result?.destination;
   const permission =
     issue === 'MICROPHONE_DENIED'
@@ -270,7 +302,11 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             <Icon src={message ? glyph[message] : Icons.Warning} size="100" />
           </span>
           <Text as="span" size="B300" role="status">
-            {message ? t(`${copy}.${message}`) : problem || gapNotice}
+            {message === 'holding' && holdingUntil !== undefined ? (
+              <HoldCountdown until={holdingUntil} />
+            ) : (
+              primary
+            )}
           </Text>
         </div>
         {destination && (
@@ -290,10 +326,19 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             {problem}
           </Text>
         )}
-        {gapNotice && (message || problem) && (
-          <Text as="span" size="T200">
-            {gapNotice}
+        {recording?.privacyWindowMs && !recording.paused && message !== 'holding' && (
+          <Text as="span" size="T200" className={css.Delay}>
+            {t(`${copy}.privacyDelay`)}
           </Text>
+        )}
+        {notices.map(
+          (notice) =>
+            notice &&
+            notice !== primary && (
+              <Text key={notice} as="span" size="T200">
+                {notice}
+              </Text>
+            )
         )}
       </div>
       {recording?.phase === 'live' && !recording.paused && !stopping && !finishing && !result && (
@@ -306,27 +351,44 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
       )}
       {(recording || next) && (
         <div className={css.Actions}>
-          {recording && (
-            <>
-              <KitButton
-                className={css.Action}
-                size="sm"
-                fill="None"
-                disabled={stopping}
-                onClick={() => controller.control(recording.paused ? 'resume' : 'pause')}
-              >
-                {t(recording.paused ? `${copy}.resume` : `${copy}.pause`)}
-              </KitButton>
-              <KitButton
-                className={css.Action}
-                size="sm"
-                tone="critical"
-                disabled={stopping}
-                onClick={() => controller.control('stop')}
-              >
-                {t(`${copy}.stop`)}
-              </KitButton>
-            </>
+          {message === 'holding' ? (
+            <KitButton
+              className={css.Action}
+              size="sm"
+              tone="critical"
+              onClick={() => controller.control('discardAndEnd')}
+            >
+              {t(`${copy}.discardRemaining`)}
+            </KitButton>
+          ) : (
+            recording && (
+              <>
+                <KitButton
+                  className={css.Action}
+                  size="sm"
+                  fill="None"
+                  disabled={stopping}
+                  onClick={() => controller.control(recording.paused ? 'resume' : 'pause')}
+                >
+                  {t(
+                    recording.paused
+                      ? `${copy}.resume`
+                      : recording.privacyWindowMs
+                        ? `${copy}.discardPause`
+                        : `${copy}.pause`
+                  )}
+                </KitButton>
+                <KitButton
+                  className={css.Action}
+                  size="sm"
+                  tone="critical"
+                  disabled={stopping}
+                  onClick={() => controller.control('stop')}
+                >
+                  {t(`${copy}.stop`)}
+                </KitButton>
+              </>
+            )
           )}
           {next && (
             <KitButton

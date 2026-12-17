@@ -433,3 +433,29 @@ it('aborts a late upgrade after an open spent its budget behind a blocked deleti
     vi.useRealTimers();
   }
 });
+
+it('purges released writes from both lanes on privacy pause and fences an in-flight commit', async () => {
+  const db = await openSpool();
+  const spool = make();
+  const put = IDBObjectStore.prototype.put;
+  try {
+    spool.append(stretch(12_844, 'remote'));
+    await vi.waitFor(async () => expect(await db.count('stretches')).toBe(1));
+    const commit = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      const request = put.apply(this, args);
+      expect(spool.reset()).toBe(true);
+      return request;
+    });
+    spool.append(stretch());
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledOnce());
+    expect(spool.peek('self')).toBeUndefined();
+    expect(spool.peek('remote')).toBeUndefined();
+    await vi.waitFor(async () => expect(await db.count('stretches')).toBe(0));
+  } finally {
+    vi.restoreAllMocks();
+    db.close();
+  }
+});

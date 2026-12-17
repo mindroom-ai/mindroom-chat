@@ -900,6 +900,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "Trattenimento privato di 10 s attivo",
+        "discardPause": "Scarta l’audio recente e metti in pausa",
+        "offRecord": "Fuori registrazione · registrazione in pausa",
+        "holding": "Registrazione terminata · invio tra {{seconds}} s",
+        "sendingRemaining": "Registrazione terminata · invio dell’audio rimanente",
+        "discardRemaining": "Scarta l’audio rimanente",
+        "discarded": "L’audio non inviato è stato scartato.",
         "appAudio": "Audio dell’app",
         "likelyMic": "Probabile microfono dell’app",
         "noMic": "Nessun segnale dal microfono",

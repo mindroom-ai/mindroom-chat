@@ -884,6 +884,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "10 sn özel bekletme etkin",
+        "discardPause": "Son sesi sil ve duraklat",
+        "offRecord": "Kayıt dışı · kayıt duraklatıldı",
+        "holding": "Kayıt durdu · {{seconds}} sn içinde gönderilecek",
+        "sendingRemaining": "Kayıt durdu · kalan ses gönderiliyor",
+        "discardRemaining": "Kalan sesi sil",
+        "discarded": "Gönderilmemiş ses silindi.",
         "appAudio": "Uygulama sesi",
         "likelyMic": "Uygulamanın muhtemel mikrofonu",
         "noMic": "Mikrofon sinyali yok",

@@ -64,6 +64,11 @@ export const Audience = style({
   color: color.Surface.OnContainer,
 });
 
+export const Delay = style([
+  Audience,
+  { whiteSpace: 'normal', flexShrink: 1, fontVariantNumeric: 'tabular-nums' },
+]);
+
 export const Live = style([wrap, { minInlineSize: 0, maxInlineSize: '100%' }]);
 export const MicPicker = style({
   display: 'grid',

@@ -26,11 +26,13 @@ struct MeetingStretch {
 struct MeetingStretcher {
     static let rate = 16_000
     static let frameSize = rate / 50
+    static let hardCutSeconds = 25
     static let voiceRMS = 328
     enum FrameDisposition { case pass, suppress, echoCandidate }
     typealias Preprocess = ([Int16], Double?) -> (pcm: [Int16], disposition: FrameDisposition)
     private static let zeroFrame = [Int16](repeating: 0, count: frameSize)
     private static let minFrames = 20 // 400 ms on the wire.
+    static let minimumSamples = minFrames * frameSize
     private static let prerollFrames = 15
     private var pending = [Int16]()
     private var pendingAt: Int64 = 0
@@ -102,7 +104,7 @@ struct MeetingStretcher {
         samples.append(contentsOf: pcm)
         if voiced { speechFrames += 1; quietFrames = 0 }
         else { quietFrames += 1 }
-        return quietFrames >= 75 || samples.count >= 25 * Self.rate ? cut() : nil
+        return quietFrames >= 75 || samples.count >= Self.hardCutSeconds * Self.rate ? cut() : nil
     }
 
     mutating func finish() -> MeetingStretch? {

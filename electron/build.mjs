@@ -93,9 +93,17 @@ if (process.platform === 'darwin') {
   }
   buildWhenStale('mindroom-meeting-helper', 'scripts/build-meeting-helper.sh', [
     'electron/native/meeting-helper-Info.plist',
-    ...['audio', 'bleed', 'helper', 'panel', 'presence', 'session', 'stretcher', 'wire'].map(
-      (name) => `electron/native/meeting_${name}.swift`
-    ),
+    ...[
+      'audio',
+      'bleed',
+      'helper',
+      'panel',
+      'presence',
+      'privacy',
+      'session',
+      'stretcher',
+      'wire',
+    ].map((name) => `electron/native/meeting_${name}.swift`),
   ]);
   const screenshotHelper = 'mindroom-screenshot-helper';
   // Keep dev builds that already opted into Quick Capture compatible with its native CLI.

@@ -60,4 +60,16 @@ it('replays only newer device snapshots and removes exact payload-only listeners
   await Promise.resolve();
   await Promise.resolve();
   expect(listener).toHaveBeenCalledOnce();
+
+  const holding = { type: 'session-holding', sessionId: 'id', remainingMs: 10000 };
+  const reliable = vi.fn();
+  const unsubscribe = host?.subscribe(reliable);
+  const onShell = ipc.on.mock.lastCall?.[1] as (event: unknown, value: unknown) => void;
+  onShell({}, { type: 'meeting-capture', event: holding });
+  expect(reliable).toHaveBeenCalledExactlyOnceWith(holding);
+  unsubscribe?.();
+  expect(ipc.removeListener).toHaveBeenCalledWith('desktop:shell-event', onShell);
+  ipc.invoke.mockResolvedValueOnce({ ok: true });
+  await host?.discardAndEnd?.('id');
+  expect(ipc.invoke).toHaveBeenLastCalledWith('desktop:meeting:discardAndEnd', 'id');
 });

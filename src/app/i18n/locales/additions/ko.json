@@ -868,6 +868,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "10초 비공개 보류 활성화",
+        "discardPause": "최근 오디오를 버리고 일시 정지",
+        "offRecord": "기록 제외 · 녹음 일시 정지",
+        "holding": "녹음 종료 · {{seconds}}초 후 전송",
+        "sendingRemaining": "녹음 종료 · 남은 오디오 전송 중",
+        "discardRemaining": "남은 오디오 버리기",
+        "discarded": "전송되지 않은 오디오를 버렸습니다.",
         "appAudio": "앱 오디오",
         "likelyMic": "앱에서 사용 중일 가능성이 높은 마이크",
         "noMic": "마이크 신호 없음",

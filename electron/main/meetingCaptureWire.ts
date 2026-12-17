@@ -1,3 +1,4 @@
+import { MEETING_PRIVACY_WINDOW_MS } from '../../src/app/lib/meetingCaptureTypes';
 import { isRecord } from '../../src/app/lib/isRecord';
 import type {
   ActiveMeetingSession,
@@ -31,6 +32,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
     !isRecord(input) ||
     typeof input.enabled !== 'boolean' ||
     (input.observeOnly !== undefined && typeof input.observeOnly !== 'boolean') ||
+    (input.supportsPrivacyHold !== undefined && typeof input.supportsPrivacyHold !== 'boolean') ||
     !Array.isArray(input.destinations) ||
     (input.destinations.length > 0 && !uuid(input.offerId)) ||
     (input.defaultDestinationId !== null && !meetingId(input.defaultDestinationId)) ||
@@ -73,6 +75,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
     enabled: input.enabled,
     ...(uuid(input.offerId) && { offerId: input.offerId }),
     ...(!input.enabled && input.observeOnly && { observeOnly: true }),
+    ...(input.supportsPrivacyHold && { supportsPrivacyHold: true }),
     destinations: [...destinations.values()],
     defaultDestinationId: preferred?.personal ? preferred.id : null,
     ignoredBundleIds: [
@@ -213,7 +216,7 @@ export const meetingTelemetry = (
 export const startedSession = (
   frame: Record<string, unknown>
 ): ActiveMeetingSession | undefined => {
-  const { offerId, sessionId, destinationId, bundleId, pid, startedAtMs } = frame;
+  const { offerId, sessionId, destinationId, bundleId, pid, startedAtMs, privacyWindowMs } = frame;
   const appName = meetingAppName(frame.appName);
   if (
     !uuid(offerId) ||
@@ -223,15 +226,30 @@ export const startedSession = (
     !meetingId(bundleId) ||
     !appName ||
     !meetingPid(pid) ||
-    !time(startedAtMs)
+    !time(startedAtMs) ||
+    (privacyWindowMs !== undefined && privacyWindowMs !== MEETING_PRIVACY_WINDOW_MS)
   )
     return undefined;
-  return { offerId, sessionId, destinationId, bundleId, appName, pid, startedAtMs, paused: false };
+  return {
+    offerId,
+    sessionId,
+    destinationId,
+    bundleId,
+    appName,
+    pid,
+    startedAtMs,
+    paused: false,
+    ...(privacyWindowMs !== undefined && { privacyWindowMs }),
+  };
 };
+
+export const meetingHoldingMs = (value: unknown): number | undefined =>
+  time(value) && value <= MEETING_PRIVACY_WINDOW_MS ? value : undefined;
 
 export const endReason = (value: unknown): Ended['reason'] | undefined => {
   switch (value) {
     case 'user-stop':
+    case 'discarded':
     case 'auto-end':
     case 'app-exited':
     case 'permission-revoked':

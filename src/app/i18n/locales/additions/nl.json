@@ -884,6 +884,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "Privébuffer van 10 s actief",
+        "discardPause": "Recente audio wissen en pauzeren",
+        "offRecord": "Buiten de opname · opname gepauzeerd",
+        "holding": "Opname gestopt · verzenden over {{seconds}} s",
+        "sendingRemaining": "Opname gestopt · resterende audio wordt verzonden",
+        "discardRemaining": "Resterende audio wissen",
+        "discarded": "Niet-verzonden audio is gewist.",
         "appAudio": "App-audio",
         "likelyMic": "Waarschijnlijke app-microfoon",
         "noMic": "Geen microfoonsignaal",

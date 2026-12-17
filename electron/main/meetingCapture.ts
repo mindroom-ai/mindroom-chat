@@ -17,6 +17,7 @@ import {
   captureErrorCode,
   endReason,
   meetingId,
+  meetingHoldingMs,
   meetingInputDevices,
   meetingTelemetry,
   meetingPermissions,
@@ -92,6 +93,7 @@ type LiveSink = {
 export class MeetingCaptureManager {
   private helper: Helper | undefined;
   private config = emptyConfig;
+  private helperSupportsDiscard?: boolean;
   private permissions = unknownPermissions;
   private active: ActiveMeetingSession | null = null;
   private destination: MeetingDestinationOption | undefined;
@@ -128,9 +130,20 @@ export class MeetingCaptureManager {
     this.config = next;
     if (!this.helper && next.enabled) this.start();
     else if (this.helper) {
-      if (this.active && this.active.offerId !== next.offerId) {
+      const active = this.active;
+      const choice = next.destinations.find(({ id }) => id === active?.destinationId);
+      if (
+        active &&
+        (active.offerId !== next.offerId ||
+          (active.privacyWindowMs !== undefined &&
+            (!next.supportsPrivacyHold ||
+              !choice ||
+              choice.label !== this.destination?.label ||
+              choice.personal !== this.destination?.personal ||
+              next.ignoredBundleIds?.includes(active.bundleId))))
+      ) {
         this.discarding = true;
-        this.control('stop', this.active.sessionId);
+        this.control('discardAndEnd', active.sessionId);
       }
       this.sendConfig();
     }
@@ -148,13 +161,21 @@ export class MeetingCaptureManager {
     this.write({ type: 'prompt-manual', pid: pid ?? null });
   }
 
-  control(type: 'pause' | 'resume' | 'stop', sessionId: string): void {
+  control(type: 'pause' | 'resume' | 'stop' | 'discardAndEnd', sessionId: string): void {
     if (this.active?.sessionId !== sessionId) return;
-    if (type === 'stop') {
+    if (this.stopping && (type === 'resume' || type === 'stop')) return;
+    if (type === 'stop' || type === 'discardAndEnd') {
       this.stopping = true;
       this.clearLive();
     }
-    this.write({ type, sessionId });
+    if (type === 'discardAndEnd') this.discardAndEnd(sessionId);
+    else this.write({ type, sessionId });
+  }
+
+  private discardAndEnd(sessionId: string): void {
+    // An older helper cannot acknowledge no-flush Stop. Shut it down rather than sending Stop.
+    if (this.helperSupportsDiscard === false) this.releaseHelper('user-stop');
+    else this.write({ type: 'discardAndEnd', sessionId });
   }
 
   setLiveSink(sink: LiveSink): void {
@@ -204,6 +225,7 @@ export class MeetingCaptureManager {
       this.liveSink?.devices(value);
       return;
     }
+    if (this.active?.privacyWindowMs !== undefined) return;
     const value = meetingTelemetry(frame);
     if (!value || !this.devices?.running || this.devices.revision !== value.revision) return;
     this.pendingMeter = { child, value };
@@ -266,6 +288,7 @@ export class MeetingCaptureManager {
 
   private clear(): void {
     const child = this.helper;
+    this.helperSupportsDiscard = undefined;
     this.helper = undefined; // Invalidate callbacks immediately, not when the process exits.
     this.config = emptyConfig;
     this.active = null;
@@ -317,6 +340,7 @@ export class MeetingCaptureManager {
       enabled,
       offerId,
       observeOnly,
+      supportsPrivacyHold,
       destinations,
       defaultDestinationId,
       ignoredBundleIds = [],
@@ -326,6 +350,7 @@ export class MeetingCaptureManager {
       watcherEnabled: enabled,
       offerId,
       observeOnly,
+      supportsPrivacyHold,
       destinations,
       defaultDestinationId,
       ignoredBundleIds,
@@ -359,6 +384,7 @@ export class MeetingCaptureManager {
         }
         const permissions = meetingPermissions(frame.permissions);
         if (permissions) {
+          this.helperSupportsDiscard = frame.supportsPrivacyHold === true;
           this.permissions = permissions;
           this.publishStatus();
         }
@@ -382,8 +408,7 @@ export class MeetingCaptureManager {
         const started = startedSession(frame);
         if (!started) return fail();
         if (started.offerId !== this.config.offerId) {
-          if (started.sessionId !== this.active?.sessionId)
-            this.write({ type: 'stop', sessionId: started.sessionId });
+          if (started.sessionId !== this.active?.sessionId) this.discardAndEnd(started.sessionId);
           return;
         }
         if (this.active) return fail(); // Never leave a second capture running untracked.
@@ -391,9 +416,10 @@ export class MeetingCaptureManager {
         if (
           !destination ||
           frame.manual === this.config.enabled ||
+          (started.privacyWindowMs !== undefined && !this.config.supportsPrivacyHold) ||
           this.config.ignoredBundleIds?.includes(started.bundleId)
         ) {
-          this.write({ type: 'stop', sessionId: started.sessionId });
+          this.discardAndEnd(started.sessionId);
           // Native consumed its prompt, but this rejected start never reaches the owner.
           if (this.config.enabled) this.sendConfig();
           return;
@@ -434,7 +460,28 @@ export class MeetingCaptureManager {
     if (!active || frame.sessionId !== active.sessionId) return;
     if (frame.type === 'input-devices' || frame.type === 'telemetry') {
       this.receiveLive(frame, active.sessionId);
-    } else if (frame.type === 'session-paused' && typeof frame.paused === 'boolean') {
+    } else if (frame.type === 'session-holding') {
+      const remainingMs = meetingHoldingMs(frame.remainingMs);
+      if (
+        remainingMs === undefined ||
+        !active.privacyWindowMs ||
+        active.paused ||
+        active.holdingRemainingMs !== undefined ||
+        this.discarding
+      )
+        return;
+      this.stopping = true;
+      this.clearLive();
+      this.active = { ...active, holdingRemainingMs: remainingMs };
+      this.io.emit({ type: 'session-holding', sessionId: active.sessionId, remainingMs });
+    } else if (frame.type === 'session-gap' && active.privacyWindowMs && !this.discarding) {
+      this.io.emit({ type: 'session-gap', sessionId: active.sessionId });
+    } else if (
+      frame.type === 'session-paused' &&
+      typeof frame.paused === 'boolean' &&
+      active.holdingRemainingMs === undefined &&
+      !this.discarding
+    ) {
       if (frame.paused) this.clearLive();
       this.active = { ...active, paused: frame.paused };
       this.io.emit({
@@ -442,14 +489,18 @@ export class MeetingCaptureManager {
         sessionId: active.sessionId,
         paused: frame.paused,
         ...(frame.paused && frame.discardedSpeech === true ? { discardedSpeech: true } : {}),
+        ...(frame.paused && !!active.privacyWindowMs && frame.intentional === true
+          ? { intentional: true }
+          : {}),
       });
     } else if (frame.type === 'audio-stretch' && !active.paused && !this.discarding) {
       const event = meetingStretch(frame, active);
       if (event) this.io.emit(event);
     } else if (frame.type === 'session-ended') {
       const reason = endReason(frame.reason);
-      if (!reason) return;
+      if (!reason || (reason === 'discarded' && !active.privacyWindowMs)) return;
       const errorCode = captureErrorCode(frame.errorCode);
+      const invalidated = this.discarding;
       if (this.destination && !this.discarding) {
         if (this.saved.size === savedLimit) {
           const first = this.saved.keys().next();
@@ -465,7 +516,7 @@ export class MeetingCaptureManager {
       this.io.emit({
         type: 'session-ended',
         sessionId: active.sessionId,
-        reason,
+        reason: invalidated && reason === 'discarded' ? 'user-stop' : reason,
         ...(errorCode ? { errorCode } : {}),
       });
     }

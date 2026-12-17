@@ -16,6 +16,8 @@ type Session = {
   check: AbortController;
   spool: MeetingSpool;
   resumeAfter?: number;
+  holdingUntil?: number;
+  offRecord?: boolean;
   stoppedAt?: number;
   earlyTimer?: ReturnType<typeof setTimeout>;
   confirming?: boolean;
@@ -24,13 +26,28 @@ type Session = {
 };
 
 const recording = (
-  { native: { appName, paused }, choice: { destination } }: Session,
+  {
+    native: { appName, paused, privacyWindowMs },
+    choice: { destination },
+    holdingUntil,
+    offRecord,
+  }: Session,
   phase: NonNullable<CaptureView['recording']>['phase']
 ): CaptureView['recording'] => ({
   appName,
   paused,
   destination,
-  phase: phase === 'checking' || phase === 'starting' ? phase : paused ? 'paused' : 'live',
+  ...(privacyWindowMs !== undefined && { privacyWindowMs }),
+  ...(holdingUntil !== undefined && { holdingUntil }),
+  ...(offRecord && { offRecord }),
+  phase:
+    holdingUntil !== undefined
+      ? 'holding'
+      : phase === 'checking' || phase === 'starting'
+        ? phase
+        : paused
+          ? 'paused'
+          : 'live',
 });
 
 type Options = MeetingOfferInputs & {
@@ -45,6 +62,7 @@ type Options = MeetingOfferInputs & {
 
 export function createMeetingController({ open, showLive, confirmDelivery, ...inputs }: Options) {
   const { host, eligible } = inputs;
+  const discard = (sessionId: string) => host.discardAndEnd?.(sessionId) ?? host.stop(sessionId);
   const scope = new AbortController();
   const changes = new Set<() => void>();
   let view: CaptureView = { pending: false, finishing: false, gap: false };
@@ -96,7 +114,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       void end(item, item.ended);
       return;
     }
-    void host.stop(item.native.sessionId).catch(async () => {
+    void discard(item.native.sessionId).catch(async () => {
       if (active !== item) return;
       offers.invalidate();
       const stopped = await offers.reset().catch(() => undefined);
@@ -115,7 +133,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       const incumbent = active;
       if (!stale && view.prompting) update({ prompting: false, issue: 'destinationChanged' });
       try {
-        await host.stop(native.sessionId);
+        await discard(native.sessionId);
       } catch {
         // Never let a stale start (including a rejected Stop) consume a newer offer.
         if (
@@ -148,6 +166,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       issue: undefined,
       result: undefined,
       gap: false,
+      discarded: false,
       recording: recording(item, 'checking'),
     });
     if (item.check.signal.aborted) return;
@@ -181,7 +200,13 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       onFailure: (issue) => fail(item, issue),
       onGap: () => gap(item),
       onReady: (callId) => {
-        if (active !== item || item.ended || item.check.signal.aborted || scope.signal.aborted)
+        if (
+          active !== item ||
+          item.ended ||
+          item.holdingUntil !== undefined ||
+          item.check.signal.aborted ||
+          scope.signal.aborted
+        )
           return;
         update({ recording: recording(item, 'live') });
         if (active === item && !item.check.signal.aborted && dispatch.authorize())
@@ -194,6 +219,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
   const end = async (item: Session, event: End) => {
     if (active !== item || scope.signal.aborted) return;
     item.stoppedAt ??= Date.now();
+    if (event.reason === 'discarded' && !item.check.signal.aborted) update({ discarded: true });
     const error =
       event.reason === 'app-exited' && event.errorCode === 'APP_EXITED'
         ? undefined
@@ -296,16 +322,39 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       fail(item, 'destinationChanged');
       return;
     }
-    if (event.type === 'session-paused') {
+    if (event.type === 'session-holding') {
+      if (
+        !item.native.privacyWindowMs ||
+        item.native.paused ||
+        item.holdingUntil !== undefined ||
+        !Number.isInteger(event.remainingMs) ||
+        event.remainingMs < 0 ||
+        event.remainingMs > item.native.privacyWindowMs
+      )
+        return;
+      item.holdingUntil = performance.now() + event.remainingMs;
+      // The admitted call stays live, including heartbeats, until native confirms the end.
+      update({ recording: recording(item, 'holding'), stopping: true });
+    } else if (event.type === 'session-gap') {
+      gap(item);
+    } else if (event.type === 'session-paused') {
+      if (item.holdingUntil !== undefined) return;
       const changed = event.paused !== item.native.paused;
+      const intentional =
+        event.paused && !!item.native.privacyWindowMs && event.intentional === true;
       item.native = { ...item.native, paused: event.paused };
-      if (item.call && changed) item.call.pause(event.paused, event.discardedSpeech);
+      item.offRecord = intentional;
+      if (item.call && changed) item.call.pause(event.paused, event.discardedSpeech, intentional);
       else if (event.paused) {
         const dropped = changed && item.spool.reset();
-        if (dropped || event.discardedSpeech) gap(item);
+        if (!intentional && (dropped || event.discardedSpeech)) gap(item);
       } else if (changed) item.resumeAfter = Date.now();
-      if (view.recording) update({ recording: recording(item, view.recording.phase) });
-    } else if (!item.native.paused) {
+      if (view.recording)
+        update({
+          recording: recording(item, view.recording.phase),
+          ...(intentional && { discarded: true }),
+        });
+    } else if (event.type === 'audio-stretch' && !item.native.paused) {
       if (item.call) item.call.push(event);
       else item.spool.append(event);
     }
@@ -357,9 +406,16 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       offers.recheckRoom(id);
     },
     start: offers.start,
-    control: (action: 'pause' | 'resume' | 'stop') => {
+    control: (action: 'pause' | 'resume' | 'stop' | 'discardAndEnd') => {
       const item = active;
-      if (!item || item.ended || view.stopping) return;
+      if (!item || item.ended) return;
+      if (action === 'discardAndEnd') {
+        if (item.holdingUntil !== undefined)
+          void discard(item.native.sessionId).catch(() => fail(item, 'hostFailed'));
+        return;
+      }
+      // Pause may already be in flight when Stop freezes the private tail.
+      if (view.stopping && !(action === 'pause' && item.native.privacyWindowMs)) return;
       if (action === 'stop') update({ stopping: true });
       if (active !== item || scope.signal.aborted) return;
       void host[action](item.native.sessionId).catch(() => fail(item, 'hostFailed'));

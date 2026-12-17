@@ -868,6 +868,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "10 秒私密暫存已開啟",
+        "discardPause": "捨棄最近的音訊並暫停",
+        "offRecord": "不作記錄 · 錄音已暫停",
+        "holding": "錄音已停止 · {{seconds}} 秒後傳送",
+        "sendingRemaining": "錄音已停止 · 正在傳送剩餘音訊",
+        "discardRemaining": "捨棄剩餘音訊",
+        "discarded": "未傳送的音訊已捨棄。",
         "appAudio": "應用程式音訊",
         "likelyMic": "應用程式可能正在使用的麥克風",
         "noMic": "沒有麥克風訊號",

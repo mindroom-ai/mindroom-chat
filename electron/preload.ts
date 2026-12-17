@@ -256,6 +256,7 @@ const bridge = {
           pause: (id) => meetingInvoke<void>('pause', id),
           resume: (id) => meetingInvoke<void>('resume', id),
           stop: (id) => meetingInvoke<void>('stop', id),
+          discardAndEnd: (id) => meetingInvoke<void>('discardAndEnd', id),
           requestManualPrompt: (pid) => meetingInvoke<void>('prompt', pid),
           openPermissionSettings: (kind) => meetingInvoke<void>('settings', kind),
           notifySaved: (id, summary) => meetingInvoke<void>('saved', id, summary),

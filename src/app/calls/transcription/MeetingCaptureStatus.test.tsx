@@ -322,3 +322,37 @@ it('ignores a mismatched room or account, late status and hosts without side met
   expect(host.getStatus).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('button', { name: 'Stop transcription' })).toBeTruthy();
 });
+
+it('uses one privacy-aware pause action and allows discard throughout the countdown', async () => {
+  vi.useFakeTimers();
+  const recording = { ...live.recording, privacyWindowMs: 10_000 };
+  ui.state = { ...live, recording };
+  const view = render(strip());
+  expect(screen.getByText('10s private hold active')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Discard recent & pause' }));
+  expect(ui.controller.control).toHaveBeenLastCalledWith('pause');
+  expect(screen.queryByText('Off the record · recording paused')).toBeNull();
+  ui.state = {
+    ...live,
+    recording: { ...recording, phase: 'paused', paused: true, offRecord: true },
+    discarded: true,
+  };
+  view.rerender(strip());
+  expect(screen.getByRole('status').textContent).toBe('Off the record · recording paused');
+  expect(screen.getByText('Unsent audio discarded.')).toBeTruthy();
+  ui.state = {
+    ...live,
+    recording: { ...recording, phase: 'holding', holdingUntil: performance.now() + 1000 },
+    stopping: true,
+  };
+  view.rerender(strip());
+  expect(screen.getByRole('status').textContent).toBe('Recording stopped · sending in 1s');
+  expect(screen.queryByRole('button', { name: 'Stop transcription' })).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByRole('status').textContent).toBe(
+    'Recording stopped · sending remaining audio'
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Discard remaining' }));
+  expect(ui.controller.control).toHaveBeenLastCalledWith('discardAndEnd');
+  expect(screen.queryByRole('button', openTranscript)).toBeNull();
+});

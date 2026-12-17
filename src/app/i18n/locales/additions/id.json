@@ -868,6 +868,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "Penahanan privat 10 dtk aktif",
+        "discardPause": "Buang audio terbaru dan jeda",
+        "offRecord": "Di luar rekaman · perekaman dijeda",
+        "holding": "Perekaman dihentikan · dikirim dalam {{seconds}} dtk",
+        "sendingRemaining": "Perekaman dihentikan · mengirim sisa audio",
+        "discardRemaining": "Buang sisa audio",
+        "discarded": "Audio yang belum dikirim dibuang.",
         "appAudio": "Audio aplikasi",
         "likelyMic": "Mik yang mungkin digunakan aplikasi",
         "noMic": "Tidak ada sinyal mik",

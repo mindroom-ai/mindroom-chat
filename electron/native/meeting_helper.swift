@@ -9,6 +9,13 @@ private final class MeetingOutput: @unchecked Sendable {
     private let lock = NSLock()
     private var budget = MeetingOutputBudget()
 
+    var canEmitAudio: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        // Only the main loop produces reliable frames; the writer can only free space here.
+        return budget.reliable <= MeetingOutputBudget.reliableLimit - 1_300_000
+    }
+
     @discardableResult
     func emit(_ type: String, _ fields: [String: Any], sideLimit: Int? = nil, failed: @escaping @Sendable () -> Void) -> Bool {
         let side = sideLimit != nil
@@ -89,7 +96,7 @@ private final class MeetingHelper {
 
     private func updateActivity() {
         let desired = MeetingActivity.desired(shuttingDown: shuttingDown, sleeping: sleep.sleeping,
-            running: session?.paused == false && session?.audio != nil, managing: episodes.tracking || session != nil)
+            running: session?.paused == false && session?.audio != nil && session?.ending == nil, managing: episodes.tracking || session != nil)
         guard mode != desired else { return }
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         fastTimer?.invalidate()
@@ -128,7 +135,10 @@ private final class MeetingHelper {
             }
         }
         add(workspace, NSWorkspace.willSleepNotification) { helper, _ in helper.willSleep() }
-        add(workspace, NSWorkspace.didWakeNotification) { helper, _ in helper.wake() }
+        add(workspace, NSWorkspace.didWakeNotification) { helper, _ in
+            if helper.session?.privacy != nil, !helper.sleep.sleeping { helper.willSleep() }
+            helper.wake()
+        }
         add(workspace, NSWorkspace.screensDidWakeNotification) { helper, _ in helper.wake() }
         add(.default, NSApplication.didChangeScreenParametersNotification) { helper, _ in helper.panel.refit() }
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
@@ -147,7 +157,13 @@ private final class MeetingHelper {
         guard let active = session else { return }
         active.proposal = nil
         active.interruptedBySleep = !active.paused && active.audio != nil
-        if active.closeAudio(now: now, final: finalAudio(active, allowed: true)) { active.discardedDuringRepair = true }
+        if active.privacy != nil {
+            active.discardAudio()
+            if !active.paused { reportGap(active) }
+            if let ending = active.ending { end(active, reason: ending.reason, error: ending.error); return }
+        } else if active.closeAudio(now: now, final: finalAudio(active, allowed: true)) {
+            active.discardedDuringRepair = true
+        }
         updateActivity()
         updateChoices(active, inventory: active.inventory)
         publishDevices(active)
@@ -168,7 +184,7 @@ private final class MeetingHelper {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         emit("status", ["supported": true, "unsupportedReason": NSNull(),
                         "osVersion": "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)",
-                        "watcherEnabled": config.enabled,
+                        "watcherEnabled": config.enabled, "supportsPrivacyHold": true,
                         "permissions": ["microphone": microphone, "systemAudio": systemAudio]])
     }
 
@@ -192,7 +208,7 @@ private final class MeetingHelper {
         case .configure(let next):
             if !next.matchesConsent(config), prompt != nil { cancelPrompt() }
             if let session, !consented(session, by: next) {
-                finish(session, reason: "user-stop", flush: false)
+                end(session, reason: "user-stop")
             }
             episodes.configure(next, idle: session == nil)
             config = next
@@ -207,11 +223,12 @@ private final class MeetingHelper {
             guard pid == nil || app != nil, showPrompt(app, manual: true, snapshot: snapshot) else {
                 emit("prompt-dismissed", ["offerId": offerID]); return
             }
-        case .pause(let id): if let session, session.id == id { pause(session, true) }
+        case .pause(let id): if let session, session.id == id { pause(session, true, intentional: true) }
         case .resume(let id): if let session, session.id == id { resume(session, native: false) }
         case .setInputDevice(let id, let revision, let device):
             if let session, session.id == id { selectLive(session, revision: revision, device: device) }
         case .stop(let id): if let session, session.id == id { finish(session, reason: "user-stop") }
+        case .discardAndEnd(let id): if let session, session.id == id { discardAndEnd(session) }
         case .saved(let id, let room, let event):
             guard let event, !event.isEmpty, session == nil, prompt == nil,
                   let index = ended.firstIndex(where: { $0.id == id && $0.destination.id == room })
@@ -233,8 +250,8 @@ private final class MeetingHelper {
         prompt = current
         panel.prompt(app: app, choices: choices, micUsers: micUsers, config: config, manual: manual) { [weak self] in
             self?.refreshPrompt()
-        } transcribe: { [weak self] chosen, id, pin in
-            self?.consent(token: current.token, app: chosen, id: id, pin: pin)
+        } transcribe: { [weak self] chosen, id, pin, protect in
+            self?.consent(token: current.token, app: chosen, id: id, pin: pin, protect: protect)
         } dismiss: { [weak self] chosen in
             guard let self, self.prompt?.token == current.token else { return }
             if let chosen { self.suppress(chosen) }
@@ -266,7 +283,7 @@ private final class MeetingHelper {
     }
 
     // Called only by the native consent button. Config changes invalidate this exact prompt token.
-    private func consent(token: UUID, app: MeetingApp, id: String, pin: MeetingInputPin) {
+    private func consent(token: UUID, app: MeetingApp, id: String, pin: MeetingInputPin, protect: Bool) {
         guard !sleep.sleeping, !waitingPermission, let prompt, prompt.token == token, session == nil,
               let destination = config.destination(id), !config.ignored.contains(app.bundle) else { return }
         if micPermission() == "not-determined" {
@@ -287,17 +304,18 @@ private final class MeetingHelper {
                     guard let self, self.prompt?.token == token, !self.sleep.sleeping else { return }
                     self.waitingPermission = false
                     self.status()
-                    self.begin(token: token, app: app, destination: destination, pin: pin)
+                    self.begin(token: token, app: app, destination: destination, pin: pin, protect: protect)
                 }
             }
         } else {
-            begin(token: token, app: app, destination: destination, pin: pin)
+            begin(token: token, app: app, destination: destination, pin: pin, protect: protect)
         }
     }
 
-    private func begin(token: UUID, app: MeetingApp, destination: MeetingDestination, pin: MeetingInputPin) {
+    private func begin(token: UUID, app: MeetingApp, destination: MeetingDestination, pin: MeetingInputPin, protect: Bool) {
         guard !sleep.sleeping, let prompt, prompt.token == token, prompt.offerID == config.offerID,
-              config.destination(destination.id) == destination, !config.ignored.contains(app.bundle) else { return }
+              config.destination(destination.id) == destination, !config.ignored.contains(app.bundle),
+              !protect || config.supportsPrivacyHold else { return }
         // No fallback to a different process if the selected target disappeared while TCC was open.
         let snapshot = process.snapshot(ignoring: config.ignored)
         // The mic trigger can disappear while the system permission sheet is open, before the next tick.
@@ -315,7 +333,8 @@ private final class MeetingHelper {
             guard micPermission() == "granted" else { throw MeetingAudioError.microphone }
             guard snapshot.apps.contains(app) else { throw MeetingAudioError.app }
             let next = MeetingSession(app: app, destination: destination, manual: prompt.manual,
-                                      usingMic: snapshot.usingMic(app) == true, offerID: prompt.offerID)
+                                      usingMic: snapshot.usingMic(app) == true, offerID: prompt.offerID,
+                                      privacy: protect ? MeetingPrivacyHold() : nil)
             next.pin = pin
             try startAudio(next, scope: snapshot.scope(app), approval: pin)
             dismissPrompt()
@@ -323,9 +342,11 @@ private final class MeetingHelper {
             if systemAudio != "unknown" { systemAudio = "unknown"; status() }
             episodes.captureStarted()
             session = next
-            emit("session-started", ["offerId": prompt.offerID, "manual": prompt.manual,
-                                     "sessionId": next.id, "appName": app.name, "bundleId": app.bundle,
-                                     "pid": app.pid, "destinationId": destination.id, "startedAtMs": next.startedAt])
+            var fields: [String: Any] = ["offerId": prompt.offerID, "manual": prompt.manual,
+                "sessionId": next.id, "appName": app.name, "bundleId": app.bundle,
+                "pid": app.pid, "destinationId": destination.id, "startedAtMs": next.startedAt]
+            if protect { fields["privacyWindowMs"] = MeetingPrivacyHold.windowMs }
+            emit("session-started", fields)
             showSession(next)
             updateChoices(next, inventory: inventory, snapshot: snapshot)
             publishDevices(next)
@@ -344,7 +365,7 @@ private final class MeetingHelper {
     }
 
     private func startAudio(_ active: MeetingSession, scope: [AudioObjectID]?, approval: MeetingInputPin? = nil) throws {
-        guard active.audio == nil, !active.paused, !sleep.sleeping, consented(active, by: config),
+        guard active.audio == nil, active.ending == nil, !active.paused, !sleep.sleeping, consented(active, by: config),
               let scope, !scope.isEmpty, let pin = active.pin,
               let input = inputReader.read(excluding: nil)?.resolve(pin), pin.mayOpen(approval: approval) else {
             throw MeetingAudioError.unavailable
@@ -376,26 +397,32 @@ private final class MeetingHelper {
 
     private func consented(_ active: MeetingSession, by config: MeetingConfig) -> Bool {
         active.offerID == config.offerID && config.destination(active.destination.id) == active.destination &&
-            !config.ignored.contains(active.app.bundle)
+            !config.ignored.contains(active.app.bundle) && (active.privacy == nil || config.supportsPrivacyHold)
+    }
+
+    private func validateConsent(_ active: MeetingSession) -> Bool {
+        guard consented(active, by: config) else { end(active, reason: "user-stop"); return false }
+        guard micPermission() == "granted" else {
+            end(active, reason: "permission-revoked", error: .microphone); return false
+        }
+        return true
     }
 
     private func validate(_ active: MeetingSession) -> Bool {
-        guard consented(active, by: config) else { finish(active, reason: "user-stop", flush: false); return false }
-        guard micPermission() == "granted" else {
-            finish(active, reason: "permission-revoked", error: .microphone, flush: false); return false
-        }
+        guard validateConsent(active) else { return false }
         guard process.alive(active.app) else { finish(active, reason: "app-exited", error: .app); return false }
         return true
     }
 
     private func showSession(_ active: MeetingSession) {
-        panel.capture(app: active.app.name, personal: active.destination.personal == true) { [weak self, weak active] in
+        panel.capture(app: active.app.name, personal: active.destination.personal == true, protected: active.privacy != nil) { [weak self, weak active] in
             guard let self, let active, self.session === active else { return }
             if active.paused { self.resume(active, native: true) }
-            else { self.pause(active, true) }
+            else { self.pause(active, true, intentional: true) }
         } stop: { [weak self, weak active] in
             guard let self, let active, self.session === active else { return }
-            self.finish(active, reason: "user-stop")
+            if active.ending != nil { self.discardAndEnd(active) }
+            else { self.finish(active, reason: "user-stop") }
         } open: { [weak self, weak active] in
             guard let active, self?.session === active else { return }
             self?.open(active.destination.id, nil)
@@ -420,27 +447,32 @@ private final class MeetingHelper {
     }
 
     private func updateSession(_ active: MeetingSession) {
-        let state: MeetingPanel.CaptureState = active.paused ? .paused : active.audio == nil ? .reconnecting : .recording
+        let remaining = active.privacy?.remainingMs
+        let state: MeetingPanel.CaptureState = remaining != nil ? .holding :
+            active.paused ? .paused : active.audio == nil ? .reconnecting : .recording
         let proposed = active.proposal.flatMap { active.choice($0.id, revision: $0.revision)?.label }
         panel.tick(state: state, elapsed: active.clock.elapsed(now: now), menu: active.menu, pin: active.pin,
-                   note: active.pauseNote, proposal: proposed, sleeping: sleep.sleeping)
+                   note: active.pauseNote, proposal: proposed, sleeping: sleep.sleeping,
+                   offRecord: active.offRecord, remainingMs: remaining)
     }
 
-    private func pause(_ active: MeetingSession, _ paused: Bool) {
+    private func pause(_ active: MeetingSession, _ paused: Bool, intentional: Bool = false) {
+        if active.ending != nil {
+            if paused && intentional { discardAndEnd(active) }
+            return
+        }
         guard active.paused != paused else { return }
-        active.paused = paused
-        active.proposal = nil
-        let discardedSpeech = paused && (active.closeAudio() || active.discardedDuringRepair)
-        active.discardedDuringRepair = false
-        active.clearRepair()
+        let discardedSpeech = active.setPaused(paused, intentional: intentional)
         updateActivity()
-        emit("session-paused", ["sessionId": active.id, "paused": paused, "discardedSpeech": discardedSpeech])
+        // Never export a signal derived from protected samples, even when reporting a discard.
+        emit("session-paused", ["sessionId": active.id, "paused": paused, "intentional": active.offRecord,
+                               "discardedSpeech": active.privacy == nil ? discardedSpeech : paused && !intentional])
         updateChoices(active, inventory: active.inventory)
         updateSession(active)
     }
 
     private func resume(_ active: MeetingSession, native: Bool) {
-        guard active.paused, !sleep.sleeping, validate(active) else { return }
+        guard active.paused, active.ending == nil, !sleep.sleeping, validate(active) else { return }
         let snapshot = process.snapshot(ignoring: config.ignored)
         let inventory = inputReader.read(excluding: nil)
         updateChoices(active, inventory: inventory, snapshot: snapshot)
@@ -453,7 +485,7 @@ private final class MeetingHelper {
         active.pauseNote = nil
         pause(active, false)
         pump(active, snapshot: snapshot, inventory: inventory, approval: native ? input.pin : nil)
-        if session === active { reconcile(active, snapshot: snapshot, inventory: inventory) }
+        if session === active, active.ending == nil { reconcile(active, snapshot: snapshot, inventory: inventory) }
     }
 
     private func selectLive(_ active: MeetingSession, revision: Int, device: String, approval: MeetingSession.Proposal? = nil) {
@@ -475,15 +507,17 @@ private final class MeetingHelper {
             return
         }
         recover(active)
+        guard session === active else { return }
         active.pin = input.pin
         do { try startAudio(active, scope: scope, approval: approved ? input.pin : nil) }
         catch { handleRepairError(error, active: active, deadline: active.recoverBy ?? now) }
-        if session === active { reconcile(active, snapshot: snapshot, inventory: inventory) }
+        if session === active, active.ending == nil { reconcile(active, snapshot: snapshot, inventory: inventory) }
     }
 
     private func recover(_ active: MeetingSession, preserveAudio: Bool = true, waitingForScope: Bool = false) {
         active.proposal = nil
         active.rebuildRoute(now: now, waitingForScope: waitingForScope, final: finalAudio(active, allowed: preserveAudio))
+        if stopOnOverflow(active) { return }
         updateActivity()
         updateChoices(active, inventory: active.inventory)
         updateSession(active)
@@ -502,6 +536,14 @@ private final class MeetingHelper {
         }
         if micPermission() != microphone { status() }
         guard episodes.tracking || session != nil || prompt != nil else { return }
+        if let active = session, active.ending != nil {
+            // The selected app may have exited to trigger Stop. Only consent and permission
+            // are required while the already-authorized final drain is frozen.
+            guard validateConsent(active) else { return }
+            releaseReady(active)
+            if session === active { updateSession(active) }
+            return
+        }
         let snapshot = process.snapshot(ignoring: config.ignored)
         let inputs = snapshot.micInputs
         if let inputs { episodes.update(users: inputs.users, unknown: inputs.unknown, now: now) }
@@ -511,7 +553,10 @@ private final class MeetingHelper {
             let inventory = inputReader.read(excluding: active.audio?.aggregate)
             if !active.paused { pump(active, snapshot: snapshot, inventory: inventory) }
             else if inventory?.confirmsLoss(of: active.pin) == true { disconnected(active) }
-            if session === active { reconcile(active, snapshot: snapshot, inventory: inventory) }
+            if session === active, active.ending == nil {
+                releaseReady(active)
+                reconcile(active, snapshot: snapshot, inventory: inventory)
+            }
             return
         }
         if let current = prompt {
@@ -541,7 +586,7 @@ private final class MeetingHelper {
         switch active.observeRoute(scope: scope, inventory: inventory, now: now) {
         case .available(let resolved, let topology): (input, devices) = (resolved, topology)
         case .disconnected: disconnected(active); return
-        case .unavailable: finish(active, reason: "error", error: .unavailable, flush: false); return
+        case .unavailable: end(active, reason: "error", error: .unavailable); return
         case .waitingForScope:
             if active.audio != nil { recover(active, waitingForScope: true) }
             return
@@ -557,7 +602,7 @@ private final class MeetingHelper {
             return
         }
         if active.recoverBy == nil { recover(active) }
-        guard active.audio == nil, let deadline = active.recoverBy else { return }
+        guard session === active, active.audio == nil, let deadline = active.recoverBy else { return }
         if !input.pin.mayOpen(approval: approval) {
             pause(active, true)
             return
@@ -569,10 +614,10 @@ private final class MeetingHelper {
     private func handleRepairError(_ error: Error, active: MeetingSession, deadline: TimeInterval) {
         let code = error as? MeetingAudioError ?? .failed
         switch code {
-        case .microphone, .systemAudio: finish(active, reason: "permission-revoked", error: code, flush: false)
-        case .app: finish(active, reason: "app-exited", error: code, flush: false)
+        case .microphone, .systemAudio: end(active, reason: "permission-revoked", error: code)
+        case .app: finish(active, reason: "app-exited", error: code)
         case .failed, .unavailable:
-            if now >= deadline { finish(active, reason: "error", error: code, flush: false) }
+            if now >= deadline { end(active, reason: "error", error: code) }
             else if active.pin?.bluetooth == true { pause(active, true) }
         }
     }
@@ -598,13 +643,18 @@ private final class MeetingHelper {
     private func meterTick() {
         guard !sleep.sleeping, let active = session, !active.paused, let audio = active.audio, validate(active) else { return }
         guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
-        do { try audio.drain { sendStretch(active, source: $0, stretch: $1) } }
-        catch { recover(active, preserveAudio: false); return }
+        do { try audio.drain { acceptPCM(active, source: $0, stretch: $1) } }
+        catch {
+            if active.privacy != nil { end(active, reason: "error", error: .failed) }
+            else { recover(active, preserveAudio: false) }
+            return
+        }
+        if stopOnOverflow(active) { return }
         let (mic, remote) = audio.takeMeters(now: now)
-        if audio.remoteHasSignal && systemAudio != "granted" { systemAudio = "granted"; status() }
+        if active.privacy == nil, audio.remoteHasSignal && systemAudio != "granted" { systemAudio = "granted"; status() }
         let check = remote.silent && !audio.remoteHasSignal && systemAudio != "granted"
         panel.updateMeters(mic: mic, remote: remote, checkSystemAudio: check)
-        if !active.devicesPending, active.live?.route == audio.id, active.live?.selected != nil {
+        if active.privacy == nil, !active.devicesPending, active.live?.route == audio.id, active.live?.selected != nil {
             emit("telemetry", ["sessionId": active.id, "revision": active.revision,
                                "micLevel": mic.level, "remoteLevel": remote.level, "micSilent": mic.silent,
                                "remoteSilent": remote.silent, "checkSystemAudio": check], sideLimit: 512)
@@ -613,20 +663,56 @@ private final class MeetingHelper {
 
     private func suppress(_ app: MeetingApp) { episodes.suppress(app.identity) }
 
-    private func sendStretch(_ active: MeetingSession, source: String, stretch: MeetingStretch) {
-        guard !active.paused else { return }
-        emit("audio-stretch", ["sessionId": active.id, "source": source, "startedAtMs": max(active.startedAt, stretch.startedAtMs),
+    private func acceptPCM(_ active: MeetingSession, source: String, stretch: MeetingStretch) {
+        active.acceptPCM(source, stretch) { _ = releasePCM(active, source: $0, stretch: $1) }
+    }
+
+    private func releasePCM(_ active: MeetingSession, source: String, stretch: MeetingStretch) -> Bool {
+        emit("audio-stretch", ["sessionId": active.id, "source": source, "startedAtMs": stretch.startedAtMs,
                                "durationMs": stretch.durationMs, "wavBase64": stretch.wav.base64EncodedString()])
+    }
+
+    private func releaseReady(_ active: MeetingSession) {
+        if let ending = active.releasePrivate({ output.canEmitAudio && releasePCM(active, source: $0, stretch: $1) }) {
+            end(active, reason: ending.reason, error: ending.error)
+        }
+    }
+
+    private func reportGap(_ active: MeetingSession) { emit("session-gap", ["sessionId": active.id]) }
+
+    private func stopOnOverflow(_ active: MeetingSession) -> Bool {
+        guard active.privacy?.overflowed == true else { return false }
+        reportGap(active)
+        end(active, reason: "error", error: .failed)
+        return true
     }
 
     private func finalAudio(_ active: MeetingSession, allowed: Bool) -> ((String, MeetingStretch) -> Void)? {
         guard allowed, !active.paused, consented(active, by: config), micPermission() == "granted",
               active.audio?.trustedBinding == true else { return nil }
-        return { self.sendStretch(active, source: $0, stretch: $1) }
+        return { self.acceptPCM(active, source: $0, stretch: $1) }
     }
 
-    private func finish(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil, flush: Bool = true) {
-        active.closeAudio(final: finalAudio(active, allowed: flush))
+    private func finish(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil) {
+        guard session === active, active.ending == nil, validateConsent(active) else { return }
+        active.beginEnding(reason: reason, error: error)
+        updateActivity() // Release the recording assertion before closing into the final drain.
+        active.closeAudio(final: finalAudio(active, allowed: !sleep.sleeping))
+        if stopOnOverflow(active) { return }
+        active.privacy?.freeze()
+        if let remaining = active.privacy?.remainingMs {
+            emit("session-holding", ["sessionId": active.id, "remainingMs": remaining])
+            updateSession(active)
+        } else { end(active, reason: reason, error: error) }
+    }
+
+    private func discardAndEnd(_ active: MeetingSession) {
+        end(active, reason: active.ending != nil && active.privacy != nil ? "discarded" : "user-stop")
+    }
+
+    private func end(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil) {
+        guard session === active else { return }
+        active.discardAudio()
         session = nil
         inputReader = MeetingInputReader()
         updateActivity()
@@ -668,7 +754,8 @@ private final class MeetingHelper {
         slowTimer = nil
         observations.forEach { $0.0.removeObserver($0.1) }
         observations.removeAll()
-        session?.closeAudio()
+        session?.discardAudio()
+        session = nil
         updateActivity()
         panel.hide()
         exit(0)

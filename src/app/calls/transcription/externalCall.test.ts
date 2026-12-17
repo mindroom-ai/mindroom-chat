@@ -99,6 +99,7 @@ afterEach(() => {
 
 function start({
   personalOnly = false,
+  privacy = false,
   control = (path: string, init?: RequestInit): Promise<unknown> => {
     if (path === `${callPath}/pause`) {
       const body = JSON.parse(String(init?.body)) as { paused: boolean };
@@ -110,6 +111,7 @@ function start({
   upload = (): Promise<Response> => Promise.resolve(Response.json({ line: null })),
 }: {
   personalOnly?: boolean;
+  privacy?: boolean;
   control?: (path: string, init?: RequestInit) => Promise<unknown>;
   upload?: ExternalCallHttp['send'];
   renew?: ExternalCallHttp['send'];
@@ -125,7 +127,7 @@ function start({
     send: (path, init) => (path === join ? heartbeat(path, init) : send(path, init)),
   };
   const call = startExternalCall({
-    session,
+    session: privacy ? { ...session, privacyWindowMs: 10_000 } : session,
     http,
     personalOnly,
     onFailure,
@@ -239,6 +241,24 @@ describe('external call transport', () => {
     expect(ids(send)).toEqual(['self:0', 'remote:12']);
   });
 
+  it('keeps the admitted call alive with no released audio and aborts both lanes on privacy pause', async () => {
+    const { call, heartbeat, request, send, onGap } = start({
+      privacy: true,
+      upload: (_path, init) => untilAbort(init?.signal),
+    });
+    await flush(20_000);
+    expect(heartbeat).toHaveBeenCalledOnce();
+    expect(request.mock.calls.map(([path]) => path)).toEqual([join]);
+    call.push(pcmStretch(10_000, 'self'));
+    call.push(pcmStretch(10_000, 'remote'));
+    await flush();
+    expect(send).toHaveBeenCalledTimes(2);
+    call.pause(true, undefined, true);
+    expect(send.mock.calls.every(([, init]) => init?.signal?.aborted)).toBe(true);
+    await flush();
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
   it('reports a gap for queued audio discarded before admission, without treating it as an upload', async () => {
     const { call, onGap, send } = start();
     call.push(stretch(0));
@@ -283,54 +303,58 @@ describe('external call transport', () => {
     }
   );
 
-  it('keeps only the post-acknowledgment PCM tail when a stretch straddles resume', async () => {
-    const resume = deferred<unknown>();
-    const { call, send, onGap } = start({
-      control: (path, init) => {
-        if (path === `${callPath}/pause`)
-          return init?.body === '{"paused":false}'
-            ? resume.promise
-            : Promise.resolve(snapshot({ pausedBy: '@recorder:example.org' }));
-        return Promise.resolve(path === join ? snapshot() : {});
-      },
-    });
-    await flush();
-    call.pause(true);
-    call.push(pcmStretch(680, 'self')); // Discarded by the host pause gate even if its clock looks new.
-    call.pause(false);
-    await flush(700);
-    const self = pcmStretch(680, 'self');
-    const remote = pcmStretch(690, 'remote');
-    const fresh = pcmStretch(710, 'remote');
-    call.push(pcmStretch(200, 'self')); // Ends exactly at the cutoff; no retained samples.
-    call.push(self); // Enqueued before the resume acknowledgment.
-    expect(send).not.toHaveBeenCalled();
-    expect(onGap).not.toHaveBeenCalled();
-    resume.resolve(snapshot());
-    await flush();
-    expect(onGap).toHaveBeenCalledTimes(2); // The whole first self stretch and the second one's prefix.
-    const invalid = pcmStretch(699, 'remote');
-    invalid.wav[36] = 0; // Not canonical data framing; it must not be rewritten.
-    call.push(invalid);
-    call.push(pcmStretch(-1, 'remote', 2_000)); // Predates this session even though it overlaps the cutoff.
-    call.push({ ...remote, sessionId: 'stale' });
-    call.push(pcmStretch(200, 'remote')); // Fully stale, but arrives after resume.
-    call.push(remote); // Received after the acknowledgment, but its first samples predate it.
-    call.push(fresh);
-    await call.finish();
-    expect(ids(send)).toEqual(['self:700', 'remote:700', 'remote:710']);
-    expect(onGap).toHaveBeenCalledTimes(5); // Two per lane plus the malformed crossing WAV.
-    for (const [i, event] of [self, remote, fresh].entries()) {
-      const form = send.mock.calls[i]?.[1]?.body as FormData;
-      const bytes = await (form.get('audio') as File).arrayBuffer();
-      const data = new DataView(bytes);
-      const skipped = Math.max(0, 1_700 - event.startedAtMs) * 32;
-      expect(data.getUint32(4, true)).toBe(bytes.byteLength - 8);
-      expect(data.getUint32(40, true)).toBe(event.durationMs * 32 - skipped);
-      expect(new Uint8Array(bytes, 44)).toEqual(event.wav.subarray(44 + skipped));
-      expect(new DataView(event.wav.buffer).getUint32(40, true)).toBe(event.durationMs * 32);
+  it.each([false, true])(
+    'keeps only the post-acknowledgment PCM tail (protected=%s)',
+    async (privacy) => {
+      const resume = deferred<unknown>();
+      const { call, send, onGap } = start({
+        privacy,
+        control: (path, init) => {
+          if (path === `${callPath}/pause`)
+            return init?.body === '{"paused":false}'
+              ? resume.promise
+              : Promise.resolve(snapshot({ pausedBy: '@recorder:example.org' }));
+          return Promise.resolve(path === join ? snapshot() : {});
+        },
+      });
+      await flush();
+      call.pause(true);
+      call.push(pcmStretch(680, 'self')); // Discarded by the host pause gate even if its clock looks new.
+      call.pause(false);
+      await flush(700);
+      const self = pcmStretch(680, 'self');
+      const remote = pcmStretch(690, 'remote');
+      const fresh = pcmStretch(710, 'remote');
+      call.push(pcmStretch(200, 'self')); // Ends exactly at the cutoff; no retained samples.
+      call.push(self); // Enqueued before the resume acknowledgment.
+      expect(send).not.toHaveBeenCalled();
+      expect(onGap).not.toHaveBeenCalled();
+      resume.resolve(snapshot());
+      await flush();
+      expect(onGap).toHaveBeenCalledTimes(privacy ? 0 : 2);
+      const invalid = pcmStretch(699, 'remote');
+      invalid.wav[36] = 0; // Not canonical data framing; it must not be rewritten.
+      call.push(invalid);
+      call.push(pcmStretch(-1, 'remote', 2_000)); // Predates this session even though it overlaps the cutoff.
+      call.push({ ...remote, sessionId: 'stale' });
+      call.push(pcmStretch(200, 'remote')); // Fully stale, but arrives after resume.
+      call.push(remote); // Received after the acknowledgment, but its first samples predate it.
+      call.push(fresh);
+      await call.finish();
+      expect(ids(send)).toEqual(['self:700', 'remote:700', 'remote:710']);
+      expect(onGap).toHaveBeenCalledTimes(privacy ? 1 : 5); // Malformed WAV is still a gap.
+      for (const [i, event] of [self, remote, fresh].entries()) {
+        const form = send.mock.calls[i]?.[1]?.body as FormData;
+        const bytes = await (form.get('audio') as File).arrayBuffer();
+        const data = new DataView(bytes);
+        const skipped = Math.max(0, 1_700 - event.startedAtMs) * 32;
+        expect(data.getUint32(4, true)).toBe(bytes.byteLength - 8);
+        expect(data.getUint32(40, true)).toBe(event.durationMs * 32 - skipped);
+        expect(new Uint8Array(bytes, 44)).toEqual(event.wav.subarray(44 + skipped));
+        expect(new DataView(event.wav.buffer).getUint32(40, true)).toBe(event.durationMs * 32);
+      }
     }
-  });
+  );
 
   it('holds a lane through safe retries, honors hint floors even on wake, and advances past quarantine', async () => {
     const drops = [

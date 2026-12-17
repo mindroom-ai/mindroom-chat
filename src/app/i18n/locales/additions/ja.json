@@ -868,6 +868,13 @@
     },
     "calls": {
       "meeting": {
+        "privacyDelay": "10秒間の非公開保留が有効",
+        "discardPause": "直近の音声を破棄して一時停止",
+        "offRecord": "オフレコ中 · 録音は一時停止中",
+        "holding": "録音終了 · {{seconds}}秒後に送信",
+        "sendingRemaining": "録音終了 · 残りの音声を送信中",
+        "discardRemaining": "残りの音声を破棄",
+        "discarded": "未送信の音声を破棄しました。",
         "appAudio": "アプリの音声",
         "likelyMic": "アプリが使用している可能性のあるマイク",
         "noMic": "マイクの信号がありません",

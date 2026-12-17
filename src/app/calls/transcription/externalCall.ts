@@ -18,7 +18,7 @@ type Failure = 'backendOff' | 'roomBusy' | 'callFailed';
 
 export type ExternalCall = {
   push(event: Stretch): void;
-  pause(paused: boolean, discardedSpeech?: boolean): void;
+  pause(paused: boolean, discardedSpeech?: boolean, intentional?: boolean): void;
   finish(stoppedAt?: number): Promise<FinishResult>;
   dispose(): void;
 };
@@ -377,6 +377,11 @@ export function startExternalCall({
     if (!head) return;
     const event = await spool.read(head);
     if (!event || !canSend(signal)) return;
+    const protectedCutoff = session.privacyWindowMs !== undefined ? resumeAfter : undefined;
+    if (protectedCutoff !== undefined && event.startedAtMs + event.durationMs <= protectedCutoff) {
+      spool.ack(head); // Intentionally purged, not a transport failure or a quarantined upload.
+      return;
+    }
     const prepared = await speech.prepare(
       event,
       resumeAfter ?? startedAtMs,
@@ -390,7 +395,7 @@ export function startExternalCall({
       notify(onGap);
       return;
     }
-    if (prepared.clipped && !lane.clipped) {
+    if (prepared.clipped && !lane.clipped && protectedCutoff === undefined) {
       lane.clipped = true;
       notify(onGap);
     }
@@ -482,7 +487,7 @@ export function startExternalCall({
     if (globalThis.document.visibilityState === 'visible') wake();
   }
 
-  const pause = (next: boolean, discardedSpeech?: boolean) => {
+  const pause = (next: boolean, discardedSpeech?: boolean, intentional?: boolean) => {
     if (stopAt !== undefined || !working() || next === paused) return;
     paused = next;
     let dropped = false;
@@ -494,7 +499,7 @@ export function startExternalCall({
     }
     if (result) step(() => syncPause(next));
     else if (!next) resumeAfter = Date.now();
-    if (dropped || discardedSpeech) notify(onGap);
+    if (!intentional && (dropped || discardedSpeech)) notify(onGap);
   };
 
   const finish = async (): Promise<FinishResult> => {

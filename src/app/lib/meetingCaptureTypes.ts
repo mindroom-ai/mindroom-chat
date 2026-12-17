@@ -20,6 +20,8 @@ export type MeetingCaptureErrorCode =
 
 export type MeetingDestinationOption = { id: string; label: string; personal?: boolean }; // max 20 items, label <= 80 chars
 
+export const MEETING_PRIVACY_WINDOW_MS = 10_000;
+
 export type ActiveMeetingSession = {
   offerId: string;
   sessionId: string;
@@ -29,6 +31,8 @@ export type ActiveMeetingSession = {
   destinationId: string;
   startedAtMs: number;
   paused: boolean;
+  privacyWindowMs?: typeof MEETING_PRIVACY_WINDOW_MS;
+  holdingRemainingMs?: number;
 };
 
 export type MeetingCaptureStatus = {
@@ -43,6 +47,7 @@ export type MeetingWatcherConfig = {
   offerId?: string; // Required for a nonempty offer.
   enabled: boolean;
   observeOnly?: boolean;
+  supportsPrivacyHold?: boolean;
   ignoredBundleIds?: readonly string[];
   destinations: readonly MeetingDestinationOption[];
   defaultDestinationId: string | null;
@@ -52,7 +57,15 @@ export type MeetingCaptureEvent =
   | { type: 'status'; status: MeetingCaptureStatus }
   | { type: 'prompt-dismissed'; offerId: string; errorCode?: MeetingCaptureErrorCode }
   | { type: 'session-started'; session: ActiveMeetingSession }
-  | { type: 'session-paused'; sessionId: string; paused: boolean; discardedSpeech?: true }
+  | {
+      type: 'session-paused';
+      sessionId: string;
+      paused: boolean;
+      discardedSpeech?: true;
+      intentional?: true;
+    }
+  | { type: 'session-holding'; sessionId: string; remainingMs: number }
+  | { type: 'session-gap'; sessionId: string }
   | {
       type: 'audio-stretch';
       sessionId: string;
@@ -65,7 +78,13 @@ export type MeetingCaptureEvent =
       type: 'session-ended';
       sessionId: string;
       reason:
-        'user-stop' | 'auto-end' | 'app-exited' | 'permission-revoked' | 'error' | 'helper-crashed';
+        | 'user-stop'
+        | 'discarded'
+        | 'auto-end'
+        | 'app-exited'
+        | 'permission-revoked'
+        | 'error'
+        | 'helper-crashed';
       errorCode?: MeetingCaptureErrorCode;
     }
   | { type: 'open-destination'; roomId: string; threadId?: string };
@@ -96,6 +115,7 @@ export type MeetingCaptureHost = {
   pause: (sessionId: string) => Promise<void>;
   resume: (sessionId: string) => Promise<void>;
   stop: (sessionId: string) => Promise<void>;
+  discardAndEnd?: (sessionId: string) => Promise<void>;
   requestManualPrompt: (pid?: number) => Promise<void>;
   openPermissionSettings: (kind: 'microphone' | 'system-audio') => Promise<void>;
   notifySaved: (

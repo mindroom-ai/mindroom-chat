@@ -48,6 +48,10 @@ final class MeetingSession {
     private var micEpisode = MeetingEpisode()
     private let manual: Bool
     var paused = false
+    private(set) var offRecord = false
+    var privacy: MeetingPrivacyHold?
+    struct Ending { let reason: String; let error: MeetingAudioError? }
+    private(set) var ending: Ending?
     var audio: MeetingAudio?
     var scope = [AudioObjectID]()
     var devices: MeetingDevices?
@@ -140,11 +144,13 @@ final class MeetingSession {
         interruptedBySleep = false
     }
 
-    init(app: MeetingApp, destination: MeetingDestination, manual: Bool, usingMic: Bool, offerID: String? = nil) {
+    init(app: MeetingApp, destination: MeetingDestination, manual: Bool, usingMic: Bool, offerID: String? = nil,
+         privacy: MeetingPrivacyHold? = nil) {
         self.offerID = offerID
         self.app = app
         self.destination = destination
         self.manual = manual
+        self.privacy = privacy
         micEpisode.update(input: usingMic, now: ProcessInfo.processInfo.systemUptime)
     }
 
@@ -152,6 +158,45 @@ final class MeetingSession {
         guard !manual, let input = snapshot.usingMic(app) else { return false }
         micEpisode.update(input: input, now: now)
         return micEpisode.ended(now: now)
+    }
+
+    func acceptPCM(_ source: String, _ stretch: MeetingStretch, release: (String, MeetingStretch) -> Void) {
+        guard !paused else { return }
+        // Preserve the existing session-start floor without rebasing delayed audio to release time.
+        let completed = MeetingStretch(startedAtMs: max(startedAt, stretch.startedAtMs), samples: stretch.samples)
+        if privacy != nil { privacy?.enqueue(source, completed) }
+        else { release(source, completed) }
+    }
+
+    func beginEnding(reason: String, error: MeetingAudioError?) {
+        ending = Ending(reason: reason, error: error)
+        proposal = nil
+        clearRepair()
+    }
+
+    func releasePrivate(_ release: (String, MeetingStretch) -> Bool) -> Ending? {
+        guard !paused else { return nil }
+        privacy?.releaseReady(release)
+        guard privacy?.hasPending == false else { return nil }
+        defer { ending = nil }
+        return ending
+    }
+
+    func discardAudio() {
+        closeAudio()
+        privacy?.discard()
+    }
+
+    @discardableResult
+    func setPaused(_ paused: Bool, intentional: Bool) -> Bool {
+        self.paused = paused
+        offRecord = paused && intentional && privacy != nil
+        proposal = nil
+        let discardedSpeech = paused && (closeAudio() || discardedDuringRepair)
+        privacy?.discard()
+        discardedDuringRepair = false
+        clearRepair()
+        return discardedSpeech
     }
 
     @discardableResult

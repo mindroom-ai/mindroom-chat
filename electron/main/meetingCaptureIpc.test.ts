@@ -62,6 +62,7 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
       'pause',
       'resume',
       'stop',
+      'discardAndEnd',
       'devices',
       'set-input-device',
       'prompt',
@@ -106,6 +107,15 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
     ok: false,
     code: 'FORBIDDEN',
   });
+  const discard = handlers.get('desktop:meeting:discardAndEnd');
+  const control = vi.spyOn(capture, 'control');
+  await expect(discard?.(context, 'id', 'extra')).resolves.toMatchObject({ code: 'BAD_ARGUMENTS' });
+  await expect(discard?.({ ...context, senderFrame: { ...frame } }, 'id')).resolves.toMatchObject({
+    code: 'FORBIDDEN',
+  });
+  expect(control).not.toHaveBeenCalled();
+  await expect(discard?.(context, 'id')).resolves.toMatchObject({ ok: true });
+  expect(control).toHaveBeenCalledExactlyOnceWith('discardAndEnd', 'id');
   const configure = handlers.get('desktop:meeting:configure');
   const manual = {
     offerId: '10000000-0000-4000-8000-000000000001',
@@ -194,7 +204,11 @@ it('keeps live work through routing and minimize, but releases on reload, crash 
   contents.emit('destroyed');
   expect(release).toHaveBeenCalledTimes(3);
 
-  const event: MeetingCaptureEvent = { type: 'open-destination', roomId: '!test:example.test' };
+  const event: MeetingCaptureEvent = {
+    type: 'session-holding',
+    sessionId: 'id',
+    remainingMs: 9000,
+  };
   sendMeetingCaptureEvent(owner, event);
   frame.url = `${APP_ORIGIN}/shell-approval`;
   sendMeetingCaptureEvent(owner, event);
