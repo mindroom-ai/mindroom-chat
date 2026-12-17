@@ -193,7 +193,7 @@ describe('roomActivity helpers', () => {
     setKnownMindroomAgents(room.myUserId, new Set([draft.getSender()!]));
     try {
       expect(getRoomActivityTimestamp(room)).toBe(200);
-      thread.replyToEvent = draft;
+      vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(draft);
       expect(getRoomActivityTimestamp(room)).toBe(200);
     } finally {
       setKnownMindroomAgents(room.myUserId, new Set());

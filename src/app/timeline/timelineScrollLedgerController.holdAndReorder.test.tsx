@@ -383,6 +383,25 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     }
   );
 
+  it('does not bank a forward adjustment when a quiet tile and a row below the anchor disappear', async () => {
+    stubUserAgent(SAFARI_MAC_UA);
+    const rows = Array.from({ length: 40 }, (_, index) => `$ev-${index}`);
+    const { scrollElement, render, getVirtualizer } = await mountRoom({
+      initialKeys: [ROOM_INTRO_KEY, ...rows],
+      initialScrollTop: 0,
+      latestAtTop: true,
+      clampOnCommit: true,
+    });
+    scrollElement.scrollTop = scrollElement.scrollHeight - VIEWPORT_HEIGHT;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    render();
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -10 }));
+
+    render(rows.slice(0, -1));
+
+    expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
+  });
+
   it('banks only the unapplied banner shrink during a gesture and releases it without moving the reader', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     stubUserAgent(SAFARI_MAC_UA);

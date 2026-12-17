@@ -24,7 +24,10 @@ vi.mock('../SilentRunLiveCard', () => ({
 it('folds an already loaded thread reply when its decryption key arrives', async () => {
   vi.doUnmock('../useThreadRenderState');
   const { RoomTimeline } = await import('../RoomTimeline');
-  const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
+  const root = Object.assign(makeEvent('$root', { isThreadRoot: true, ts: 1 }), {
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  });
   const room = makeRoom({ liveEvents: [root] });
   const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } };
   const flags = {

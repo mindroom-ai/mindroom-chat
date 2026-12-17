@@ -181,7 +181,7 @@ describe('ThreadLiveStatusRows', () => {
       });
       const { mx, room } = await setup([streamingReply, draft]);
       const text = textOf(render(mx, room, true)).join(' ');
-      expect(text).toContain('shell, grep');
+      expect(text).toContain('2 running: shell, grep');
       expect(text).not.toContain('private_sensor');
     } finally {
       setKnownMindroomAgents(ME, new Set());
