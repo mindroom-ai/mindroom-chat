@@ -251,9 +251,9 @@ export type StartRoomInputSendSessionOptions = {
   /**
    * Invoked once when this send's text is handed off to Matrix (local echo / send completed) OR
    * restored via `composerFallback` (passed as the argument), OR when `textContent` is undefined
-   * and the send finishes. Draft disposal settles it without sending or restoring it.
+   * and the send finishes. On disposal, an unsent queued text passes its draft back to its owner.
    */
-  onTextConsumed?: (restoredDraft?: Descendant[], stop?: 'dispose') => void;
+  onTextConsumed?: (draft?: Descendant[], stop?: 'dispose') => void;
 };
 
 export type RoomInputReplyDraftContext = Pick<RoomInputSendContext, 'roomId' | 'replyDraft'>;
@@ -556,10 +556,10 @@ const clearSendSession = (mx: MatrixClient, sendSlot: SendSlot, stop?: 'dispose'
   sendSlot.stopWatching?.();
   sendSlot.stopWatching = undefined;
   sendSlot.adopted = false;
-  if (stop) sendSlot.queued.splice(0).forEach((settle) => settle(stop));
-  if (sendSlot.queued.length === 0) sendSlot.unpark?.();
+  if (stop || sendSlot.queued.length === 0) sendSlot.unpark?.();
   session?.composer.attachments.clearEnrollment(session.orderedFiles);
   if (session && (stop || !session.textPending)) consumeSessionText(session, undefined, stop);
+  if (stop) sendSlot.queued.splice(0).forEach((settle) => settle(stop));
   session?.pending?.finish();
   notifySlot(sendSlot);
 };
@@ -1095,7 +1095,7 @@ export const useRoomInputSendSessionController = ({
         }
         // Otherwise it follows the message still going out, in order.
         activeSlot.queued.push((stop) => {
-          if (stop) return onTextConsumed?.(undefined, stop);
+          if (stop) return onTextConsumed?.(textContent ? nextFallback : undefined, stop);
           activeSlot
             .start?.(
               {

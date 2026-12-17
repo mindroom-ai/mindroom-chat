@@ -789,7 +789,8 @@ export const startDetachedDictationSend = (
     let textOutcome: 'consumed' | 'restored' | undefined;
     const onTextConsumed = (restoredDraft?: Descendant[], stop?: 'dispose') => {
       if (textOutcome) return;
-      textOutcome = restoredDraft && hasDocContent(restoredDraft) ? 'restored' : 'consumed';
+      textOutcome =
+        !stop && restoredDraft && hasDocContent(restoredDraft) ? 'restored' : 'consumed';
       if (stop) {
         sendSessionOwnsDraft = false;
         restoreDocOnAccountSwitch();

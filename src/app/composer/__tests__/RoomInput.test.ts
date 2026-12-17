@@ -70,6 +70,9 @@ import {
   HOME_ASK_VIEW,
   composerStateKey,
 } from '../../navigation/conversationView';
+import { useAppThreadDraft } from '../../room/threadHandoff';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
+import * as matrixClientHooks from '../../matrix/hooks/useMatrixClient';
 import { VOICE_WAVEFORM_BAR_COUNT } from '../../lib/audioWaveform';
 import {
   getMatrixUploadErrorMessage,
@@ -2840,6 +2843,112 @@ describe('RoomInput', () => {
     expect(getEditorText()).toBe('Next message');
     act(() => reopened.renderer.unmount());
   });
+
+  it.each(['switch', 'client close', 'logout'] as const)(
+    'settles a queued Full-thread follow-up without sending it during %s',
+    async (exit) => {
+      const store = createStore();
+      const alice = { userId: USER_ID, sessionId: 'old-account' };
+      const bob = { userId: '@bob:example.org', sessionId: 'next-account' };
+      storedSessions.active = alice;
+      storedSessions.list = [alice, bob];
+      const threadId = '$follow-up';
+      const room: Room = createRoom();
+      room.findEventById = () => undefined;
+      mxState.getRoom.mockReturnValue(room);
+      const mx = { ...mxState } as unknown as Parameters<typeof useAppThreadDraft>[0];
+      const useClient = vi.spyOn(matrixClientHooks, 'useMatrixClient').mockReturnValue(mx);
+      const editor = createEditor();
+      const fileDropContainerRef = createRef<HTMLElement>();
+      const composerWork = createComposerWorkSignal();
+      let view!: string;
+      function FullThread() {
+        const draft = useAppThreadDraft(mx, room, threadId, true)!;
+        view = draft.view;
+        return React.createElement(
+          ConversationViewContext,
+          { value: 'full' },
+          React.createElement(
+            ConversationDraftViewContext,
+            { value: { ...draft, composerWork } },
+            React.createElement(RoomInput, {
+              editor,
+              room,
+              roomId: ROOM_ID,
+              threadId,
+              fileDropContainerRef,
+            })
+          )
+        );
+      }
+      let renderer!: ReactTestRenderer;
+      try {
+        await act(async () => {
+          renderer = create(
+            React.createElement(Provider, { store }, React.createElement(FullThread))
+          );
+        });
+        const item = createUploadItem(new File(['file'], 'held.txt'));
+        const upload = createDeferred<{ content_uri: string }>();
+        act(() => {
+          store.set(roomUploadAtomFamily(item.file), { promise: upload.promise });
+          store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item });
+        });
+        const session = {
+          getJournalId: () => undefined,
+          getSnapshot: () => ({ elapsedMs: 1000 }),
+          finish: vi.fn(async () => ({ status: 'completed' as const, text: 'Dictated text' })),
+        };
+        const typed = 'Original typed caption';
+        dictationState.canSend = true;
+        dictationState.getLiveStatus.mockReturnValue('sendable');
+        dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+        stageComposerText(typed);
+        resetEditorOnNextSend();
+        await submitComposer();
+        expect(session.finish).toHaveBeenCalledOnce();
+        expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+        expect(store.get(roomUploadAtomFamily(item.file)).status).toBe(UploadStatus.Loading);
+
+        dictationState.canSend = false;
+        dictationState.getLiveStatus.mockReturnValue('idle');
+        const followUp = 'Independent typed follow-up';
+        stageComposerText(followUp);
+        resetEditorOnNextSend();
+        await submitComposer();
+        expect(getEditorText()).toBe('');
+        expect(mxState.sendMessage).not.toHaveBeenCalled();
+
+        const newer = 'Newer work';
+        stageComposerText(newer);
+        editorOutputState.emptyEditor = false;
+        act(() => renderer.unmount()); // Back keeps the session and its queued text alive.
+        expect(mxState.cancelUpload).not.toHaveBeenCalled();
+        if (exit !== 'client close') storedSessions.active = bob;
+        if (exit === 'logout') storedSessions.list = [bob];
+        act(() => {
+          if (exit === 'client close') markClientDeactivated(mx);
+          else forgetComposerStateOfSession(store);
+        });
+        await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
+        expect(mxState.cancelUpload).toHaveBeenCalledExactlyOnceWith(upload.promise);
+        expect(mxState.sendMessage).not.toHaveBeenCalled();
+        const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+        expect(store.get(draft)).toEqual(
+          (exit === 'logout' ? [newer] : [newer, typed, followUp]).map((text) => ({
+            type: 'paragraph',
+            children: [{ text }],
+          }))
+        );
+      } finally {
+        act(() => renderer?.unmount());
+        useClient.mockRestore();
+        storedSessions.active = undefined;
+        storedSessions.list = [];
+      }
+    }
+  );
 
   it('keeps the combined send pending and completes it after the composer unmounts', async () => {
     const store = createStore();

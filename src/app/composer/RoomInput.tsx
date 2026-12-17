@@ -1027,6 +1027,11 @@ export function RoomInput({
       const stillHere = () =>
         sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       const composerContext = { roomId, threadId: draftThreadId };
+      const owner = getActiveSession()?.sessionId;
+      const restoreForRetainedSession = (fragment: Descendant[]) => {
+        if (owner && listSessions().some((s) => s.sessionId === owner))
+          restoreTextToDraft(store, textKey, fragment);
+      };
       const message = {
         textContent,
         midTurnMode: mode,
@@ -1034,15 +1039,13 @@ export function RoomInput({
       };
       if (items.length > 0) {
         if (modelChange) return refuseModelSend();
-        const owner = getActiveSession()?.sessionId;
         let pendingFallback = textContent ? composer.snapshotText() : undefined;
         let pendingRootModel: ThreadModelContent | undefined;
         const release = attachments.access.protectPasteItems(items);
         const restorePendingFallback = (disposed: boolean) => {
           if (!pendingFallback) return;
           if (!disposed && sameAccount()) sessions.restoreText(composerContext, pendingFallback);
-          else if (owner && listSessions().some((s) => s.sessionId === owner))
-            restoreTextToDraft(store, textKey, pendingFallback);
+          else restoreForRetainedSession(pendingFallback);
           pendingFallback = undefined;
         };
         const pending = claimPendingUpload(
@@ -1178,12 +1181,12 @@ export function RoomInput({
                 return !refusedForModel && beforeSend(sentTo);
               }
             : ask && beforeSend,
-          onTextConsumed: modelChange
-            ? (restored) => {
-                if (restored && refusedForModel && stillHere())
-                  showModelSendProblem(t('composer.modelChangeNotConfirmed'));
-              }
-            : undefined,
+          onTextConsumed: (restored, stop) => {
+            if (!restored) return;
+            if (stop) restoreForRetainedSession(restored);
+            else if (refusedForModel && stillHere())
+              showModelSendProblem(t('composer.modelChangeNotConfirmed'));
+          },
           onLocalEchoCreated:
             ask?.onLocalEcho &&
             ((id, sent) => {
