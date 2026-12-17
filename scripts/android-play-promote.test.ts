@@ -44,7 +44,7 @@ function mockPlay(...responses: Response[]) {
   }
   return {
     fetchImpl,
-    promote: () => promoteUploadedPlayRelease({ ...opts, fetchImpl }),
+    promote: (track = opts.track) => promoteUploadedPlayRelease({ ...opts, track, fetchImpl }),
     calls: () => fetchImpl.mock.calls.map(([url, init]) => [init?.method, url]),
   };
 }
@@ -113,19 +113,23 @@ it.each([{ bundles: [{ versionCode: version.versionCode - 1 }] }, { bundles: nul
 );
 
 it.each([
-  [200, [{ status: 'completed', versionCodes: ['26120117'] }]],
-  [404, []],
-  [200, [{ ...published, status: 'draft' }]],
+  ['alpha', 200, [{ status: 'completed', versionCodes: ['26120117'] }]],
+  ['alpha', 404, []],
+  ['alpha', 200, [{ ...published, status: 'draft' }]],
+  ['internal', 200, []],
+  ['beta', 200, []],
+  ['production', 200, []],
 ])(
-  'replaces track (HTTP %i, releases %j) and commits the exact payload',
-  async (status, releases) => {
+  'replaces the %s track (HTTP %i, releases %j) and commits the exact payload',
+  async (track, status, releases) => {
+    const trackTarget = `${edit}/tracks/${track}`;
     const play = mockPlay(
       Response.json(bundle),
       Response.json({ releases }, { status }),
       Response.json({}),
       Response.json(status === 404 ? {} : { id: 'committed' })
     );
-    await expect(play.promote()).resolves.toEqual({
+    await expect(play.promote(track)).resolves.toEqual({
       promoted: true,
       status: 'promoted',
       ...version,
@@ -133,12 +137,12 @@ it.each([
     });
     expect(play.calls().slice(2)).toEqual([
       ['GET', `${edit}/bundles`],
-      ['GET', target],
-      ['PUT', target],
+      ['GET', trackTarget],
+      ['PUT', trackTarget],
       ['POST', `${edit}:commit`],
     ]);
     expect(JSON.parse(play.fetchImpl.mock.calls[4]?.[1]?.body as string) as unknown).toEqual({
-      track: 'alpha',
+      track,
       releases: [
         { name: opts.tag, ...published, releaseNotes: [{ language: 'en-US', text: notes }] },
       ],
@@ -238,7 +242,7 @@ it('redacts secrets from the Play error and does not mask the error with failed 
 it.each([
   [{ packageName: ' ' }, /package name/],
   [{ tag: '2026.12.118' }, /release tag/],
-  [{ track: 'production' }, /Play track/],
+  [{ track: 'staging' }, /Play track/],
   [{ repo: 'https://github.com/owner/repo' }, /owner\/repo/],
   [{ serviceAccountJson: '{invalid-json' }, /not valid JSON/],
 ])('rejects invalid input %j before making requests', async (overrides, message) => {
