@@ -110,6 +110,8 @@ it.each([
   { url: '/mindroom/%6Cogin/?addAccount=1', base: '/mindroom', expected: 'green' },
   { url: '/home/#/login?addAccount=1', expected: 'silver' },
   { url: '/home/#/pairing/login?addAccount=1', hashBase: '/pairing', expected: 'green' },
+  { url: '/#/pairing/login/?addAccount=1', hashBase: 'pairing', expected: 'green' },
+  { url: '/#/pairing/home/', hashBase: 'pairing', expected: 'silver' },
   { url: '/login/#/home/', hashBase: '/', expected: 'silver' },
   { url: '/mindroom/connect?code=ABCD-EFGH', base: '/mindroom', expected: 'green' },
 ])(
