@@ -28,7 +28,15 @@ vi.mock('react-i18next', async () => {
 const ROOT = '$root:test';
 const room = (roomId = '!room:test') => ({ roomId }) as unknown as Room;
 
-function BannerTitle({ text, rootId, roomValue }: { text: string; rootId: string; roomValue: Room }) {
+function BannerTitle({
+  text,
+  rootId,
+  roomValue,
+}: {
+  text: string;
+  rootId: string;
+  roomValue: Room;
+}) {
   const edit = useInlineThreadTitleEdit(roomValue.roomId, rootId);
   return (
     <InlineThreadTitleEditor room={roomValue} rootId={rootId} text={text} edit={edit}>

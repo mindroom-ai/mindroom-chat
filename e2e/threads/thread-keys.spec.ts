@@ -329,7 +329,9 @@ test('full-screen step shortcuts leave Thread options open', async ({ page }) =>
   await expect(menu).toHaveCount(0);
 });
 
-test('full-screen stepping leaves an invalid title draft available to correct', async ({ page }) => {
+test('full-screen stepping leaves an invalid title draft available to correct', async ({
+  page,
+}) => {
   test.setTimeout(180_000);
   const [first, second] = (await openOrchard(page, 'step_title', 1280)) as [string, string];
   await card(page, first).click();
