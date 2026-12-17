@@ -80,6 +80,7 @@ it('reports a denial draft only on the inline card and clears the report on canc
           record={record('$one')}
           userId="@alice:example.org"
           now={Date.now()}
+          action={undefined}
           submit={mocks.submit}
           index={index}
         />
