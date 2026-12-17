@@ -15,6 +15,9 @@ struct MeetingHelperTests {
         onlyWatcherAutoEndsWhenMuted()
         emptyScopeUsesAutoEndClock()
         separateSpeechAndHardCap()
+        bleedVetoes()
+        try bleedDrain()
+        try bleedConverterClock()
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
         try stopFlushesConverterTail()
@@ -405,6 +408,199 @@ struct MeetingHelperTests {
         precondition(Array(wav[22..<28]) == [1, 0, 128, 62, 0, 0]) // mono, 16 kHz little endian
     }
 
+    private static func speech(_ count: Int, seed: UInt64 = 173) -> [Int16] {
+        var state = seed, smooth = 0
+        return (0..<count).map { i in
+            state = state &* 6364136223846793005 &+ 1
+            smooth = (3 * smooth + Int(Int16(bitPattern: UInt16(truncatingIfNeeded: state >> 48)))) / 4
+            return Int16(smooth * (3 + (i / 907) % 4) / 5)
+        }
+    }
+
+    static func bleedVetoes() {
+        let size = MeetingStretcher.frameSize, lag = 937, epoch = 50.0
+        let zeros = [Int16](repeating: 0, count: size)
+        func time(_ i: Int) -> Double { epoch + Double(i * size) / 16_000 }
+        let reference = speech(size * 48)
+        var tonal = reference, overloaded = reference, repeated = reference
+        // A tone starts just after lock acquisition, at the delayed reference window.
+        let onset = 24 * size - lag
+        overloaded[onset + 42] = 32_050
+        repeated.replaceSubrange(onset - 4 * size..<onset - 3 * size, with: reference[onset..<onset + size])
+        for i in onset..<onset + size * 8 { tonal[i] = Int16(12_000 * sin(Double(i) * 2 * .pi / 32)) }
+        func echo(_ i: Int, _ delay: Int = lag, signal: [Int16]? = nil) -> [Int16] {
+            (signal ?? reference)[(i * size - delay)..<((i + 1) * size - delay)].map { $0 / 2 }
+        }
+        func locked(_ delay: Int = lag, signal: [Int16]? = nil) -> MeetingBleedGate {
+            let gate = MeetingBleedGate()
+            gate.setRoute(1)
+            gate.reference(signal ?? reference, at: epoch)
+            for i in 20..<24 {
+                precondition(gate.suppress(echo(i, delay, signal: signal), at: time(i)) == (i == 23), "lag \(delay), frame \(i)")
+            }
+            return gate
+        }
+        _ = locked(0)
+        _ = locked(4_000)
+        precondition(!locked(signal: tonal).suppress(echo(24, signal: tonal), at: time(24)), "Tone after lock")
+        precondition(!locked(signal: repeated).suppress(echo(24), at: time(24)), "A distant secondary peak also breaks lock")
+        precondition(!locked(signal: overloaded).suppress(echo(24, signal: overloaded), at: time(24)), "Overloaded reference")
+        precondition(!locked().suppress(echo(34), at: time(34)), "Mic gap cannot reuse a lock")
+        let clipped = echo(24).map { $0 > 0 ? Int16.max : Int16.min }
+        let mixed = zip(echo(24), speech(size, seed: 419)).map { $0 + $1 / 50 }
+        for (pcm, stamp) in [(zeros, time(24)), (speech(size, seed: 5), time(24)), (mixed, time(24)),
+                             (clipped, time(24)), (echo(24).map { $0 * 2 }, time(24)), (echo(24).map { -$0 }, time(24)),
+                             (echo(24), nil), (echo(24), .nan), (echo(24), .infinity), (echo(24), 0)] {
+            precondition(!locked().suppress(pcm, at: stamp))
+        }
+        let late = MeetingBleedGate()
+        late.setRoute(1)
+        late.reference(Array(reference[..<onset]), at: epoch)
+        for i in 20..<24 { precondition(late.suppress(echo(i), at: time(i)) == (i == 23)) }
+        precondition(!late.suppress(echo(24), at: time(24)), "Do not wait for the missing delayed window")
+        let gap = locked()
+        gap.reference(reference, at: epoch + 5)
+        precondition(!gap.suppress(echo(24), at: time(24)), "Missing old reference must pass immediately")
+        gap.reference(reference, at: nil)
+        precondition(!gap.suppress(echo(24), at: time(24) + 5), "Missing remote host time invalidates the ring")
+
+        let tone = MeetingBleedGate()
+        tone.setRoute(1)
+        tone.reference(tonal, at: epoch)
+        for i in 24..<31 { precondition(!tone.suppress(echo(i, signal: tonal), at: time(i)), "Ambiguous tonal peaks must not acquire") }
+        for delay in [-319, 4_039] {
+            let gate = MeetingBleedGate()
+            gate.setRoute(1)
+            gate.reference(reference, at: epoch)
+            for i in 16..<22 { precondition(!gate.suppress(echo(i, delay), at: time(i)), "Out-of-range lag") }
+        }
+    }
+
+    static func bleedDrain() throws {
+        let size = 320, start = 20 * size, end = 115 * size, lag = 937
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+        let reference = speech(end + size)
+        let echo = reference[(start - lag)..<(end - lag)].map { $0 / 2 }
+        let local = speech(echo.count, seed: 534)
+        var mixed = echo
+        for i in mixed.indices {
+            if i < 20 * size || (75 * size)..<(80 * size) ~= i || i >= 94 * size { mixed[i] = local[i] }
+            // Under 328 RMS, on top of loud correlated playback. This must pass bit-identically.
+            if (50 * size)..<(51 * size) ~= i { mixed[i] += local[i] / 48 }
+        }
+        let builtIn = kAudioDeviceTransportTypeBuiltIn, speaker: UInt32 = 0x6973706b, headphones: UInt32 = 0x6864706e
+        func route(_ transport: UInt32?, _ sources: [UInt32]?, _ streams: Int? = 1) -> AudioObjectID? {
+            MeetingSpeakerRoute.isLoudspeaker(transport: transport, sources: sources, streamCount: streams) ? 42 : nil
+        }
+        precondition(route(builtIn, [speaker]) == 42)
+        precondition(route(builtIn, [speaker, headphones]) == nil && route(builtIn, [speaker], 2) == nil)
+        for transport in [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+                          kAudioDeviceTransportTypeAirPlay, kAudioDeviceTransportTypeAggregate,
+                          kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeUSB] {
+            precondition(route(transport, [speaker]) == nil)
+        }
+        let host = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 3)
+        let expectedWall = Int64((Date().timeIntervalSince1970 -
+            AVAudioTime.seconds(forHostTime: mach_absolute_time() - host)) * 1000)
+        func run(_ selfPCM: [Int16], enabled: Bool, switchRoutes: Bool = false) throws -> [String: MeetingStretch] {
+            let mic = try MeetingSource(format), remote = try MeetingSource(format)
+            mic.beginMeter(now: 0); remote.beginMeter(now: 0)
+            var outputRoute = route(builtIn, [speaker]), result = [String: MeetingStretch](), worst = 0.0
+            let audio = MeetingAudio(mic: mic, remote: remote, bleedEnabled: enabled, speakerOutput: { outputRoute })
+            func emit(_ source: String, _ stretch: MeetingStretch) {
+                precondition(result.updateValue(stretch, forKey: source) == nil)
+            }
+            func push(_ lane: MeetingSource, _ samples: ArraySlice<Int16>, at index: Int) {
+                var i = 0
+                while i < samples.count {
+                    let n = min(samples.count - i, i.isMultiple(of: 2) ? 223 : 617)
+                    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n))!
+                    buffer.frameLength = AVAudioFrameCount(n)
+                    for j in 0..<n { buffer.int16ChannelData![0][j] = samples[samples.startIndex + i + j] }
+                    lane.inbox.push(buffer.audioBufferList, hostTime: host + AVAudioTime.hostTime(forSeconds: Double(index + i) / 16_000))
+                    i += n
+                }
+            }
+            push(remote, reference[..<start], at: 0)
+            for i in stride(from: start, to: end, by: size * 5) {
+                let frame = (i - start) / size
+                if switchRoutes {
+                    switch frame {
+                    case 30: outputRoute = route(builtIn, [headphones]) // Same device ID, different data source.
+                    case 35: outputRoute = route(kAudioDeviceTransportTypeBluetooth, [speaker])
+                    case 40: outputRoute = route(builtIn, nil)
+                    case 45: outputRoute = route(builtIn, [speaker])
+                    default: break
+                    }
+                }
+                push(mic, selfPCM[i - start..<i - start + size * 5], at: i) // Mic arrives first.
+                push(remote, reference[i..<i + size * 5], at: i)
+                if i + size * 5 == end { break } // Final authorized drain must also order the lanes correctly.
+                let before = ProcessInfo.processInfo.systemUptime
+                try audio.drain(emit)
+                worst = max(worst, (ProcessInfo.processInfo.systemUptime - before) * 1000)
+                let meters = audio.takeMeters(now: Double(frame) / 50)
+                precondition(audio.remoteHasSignal && meters.remote.level > 0)
+                if enabled && frame == 65 { precondition(meters.mic.level == 0, "Meter must use post-gate PCM") }
+            }
+            _ = audio.close(final: emit)
+            if enabled { print(String(format: "Meeting bleed (5 frames per drain): worst %.3f ms", worst)) }
+            return result
+        }
+        let gated = try run(echo, enabled: true), bypass = try run(echo, enabled: false)
+        precondition(gated["self"] == nil && bypass["self"]?.samples == echo)
+        precondition(gated["remote"]!.wav == bypass["remote"]!.wav)
+        // Separate runs project the same host time onto Date independently (integer ms rounding).
+        precondition(abs(gated["remote"]!.startedAtMs - expectedWall) <= 2)
+        precondition(abs(gated["remote"]!.startedAtMs - bypass["remote"]!.startedAtMs) <= 1)
+        let toggled = try run(mixed, enabled: true, switchRoutes: true)["self"]!
+        precondition(toggled.samples.count == mixed.count, "Suppression cannot shorten an active stretch")
+        precondition(toggled.samples[..<(20 * size)] == mixed[..<(20 * size)])
+        for frame in [25, 60, 70, 93] {
+            precondition(toggled.samples[frame * size..<(frame + 1) * size].allSatisfy { $0 == 0 })
+        }
+        for frame in [30, 35, 40, 45, 50, 94] {
+            let range = frame * size..<(frame + 1) * size
+            precondition(toggled.samples[range] == mixed[range], "Frame \(frame) must pass unchanged")
+        }
+    }
+
+    static func bleedConverterClock() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+        let source = try MeetingSource(format)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_410)!
+        buffer.frameLength = 4_410
+        for i in 0..<4_410 { buffer.floatChannelData![0][i] = 0.125 }
+        let start = AVAudioTime.hostTime(forSeconds: 50), epoch = AVAudioTime.seconds(forHostTime: start)
+        var converted = 0, assembled = 0, finishing = false, tail = 0
+        source.observePCM = { pcm, time in
+            precondition(abs(time! - epoch - Double(converted) / 16_000) < 1e-6)
+            converted += pcm.count
+            if finishing { tail += pcm.count }
+        }
+        source.preprocess = { pcm, time in
+            precondition(abs(time! - epoch - Double(assembled) / 16_000) < 1e-6)
+            assembled += pcm.count
+            return (pcm, false)
+        }
+        for i in 0..<10 {
+            source.inbox.push(buffer.audioBufferList, hostTime: start + AVAudioTime.hostTime(forSeconds: Double(i) / 10))
+            try source.drain { _ in preconditionFailure("Speech still pending") }
+        }
+        finishing = true
+        let audio = MeetingAudio(mic: source, bleedEnabled: false)
+        _ = audio.close { _, stretch in precondition(stretch.samples.count == assembled) }
+        precondition(tail > 0 && assembled == converted / 320 * 320, "Flush the converter tail on its sample clock")
+
+        var stretcher = MeetingStretcher(), frameTimes = [Double?]()
+        let probe: MeetingStretcher.Preprocess = { frameTimes.append($1); return ($0, false) }
+        let half = [Int16](repeating: 2000, count: 160)
+        for (i, stamp) in [epoch, nil, epoch + 0.02, epoch + 0.03 + 1 / 16_000, epoch + 0.04, epoch + 0.05].enumerated() {
+            _ = stretcher.append(half, atMs: Int64(i * 10), hostTimeSec: stamp, preprocess: probe)
+        }
+        precondition(frameTimes == [nil, nil, epoch + 0.04], "A partial frame must not bridge a missing stamp or one-sample gap")
+    }
+
     // Synthetic RAM-only PCM buffers. No engine, device, tap, watcher or permission API is instantiated.
     static func sealedInboxesDropLateCallbacks() {
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
@@ -424,7 +620,9 @@ struct MeetingHelperTests {
         finishing.seal(discard: false)
         finishing.push(buffer.audioBufferList, hostTime: 0)
         let final = finishing.take()
-        precondition(final.count == 1 && final[0].0.floatChannelData?[0][0] == 0.125)
+        withExtendedLifetime(final) { // The PCM buffer owns the channel pointer, also in optimized builds.
+            precondition(final.count == 1 && final[0].hostTimeSec == nil && final[0].pcm.floatChannelData?[0][0] == 0.125)
+        }
     }
 
     static func routeRebuildFlushesAuthorizedAudio() throws {

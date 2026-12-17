@@ -38,6 +38,26 @@ private func objects(_ selector: AudioObjectPropertySelector, object: AudioObjec
     return Array(values.prefix(Int(size / stride)))
 }
 
+// Poll on the drain cadence: a wired jack can switch data sources without changing the device ID.
+private func meetingLoudspeaker(for scope: [AudioObjectID]) -> AudioObjectID? {
+    let outputScope = kAudioObjectPropertyScopeOutput
+    guard let output = property(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), output != 0,
+          let transport = property(output, kAudioDevicePropertyTransportType, UInt32(0)),
+          transport == kAudioDeviceTransportTypeBuiltIn,
+          MeetingSpeakerRoute.isLoudspeaker(transport: transport,
+              sources: objects(kAudioDevicePropertyDataSource, object: output, scope: outputScope),
+              streamCount: objects(kAudioDevicePropertyStreams, object: output, scope: outputScope)?.count) else { return nil }
+    // A process can override the default output. Do not infer its route from the system default.
+    var confirmed = false
+    for process in scope {
+        guard let devices = objects(kAudioProcessPropertyDevices, object: process, scope: outputScope) else { return nil }
+        if devices.isEmpty { continue }
+        guard devices == [output] else { return nil }
+        confirmed = true
+    }
+    return confirmed ? output : nil
+}
+
 private func process(_ pid: pid_t) -> (id: MeetingProcessID, parent: pid_t)? {
     var info = proc_bsdinfo()
     let size = Int32(MemoryLayout<proc_bsdinfo>.size)
@@ -306,7 +326,8 @@ final class MeetingAudioInbox: @unchecked Sendable {
     static let maxCallbackFrames = 16_384
     private let lock = NSLock()
     private let format: AVAudioFormat
-    private var queued = [(AVAudioPCMBuffer, Int64)]()
+    typealias Chunk = (pcm: AVAudioPCMBuffer, startedAtMs: Int64, hostTimeSec: Double?)
+    private var queued = [Chunk]()
     private var frames = 0
     private enum State { case waiting, accepting, sealed }
     private var state: State
@@ -322,7 +343,7 @@ final class MeetingAudioInbox: @unchecked Sendable {
         lock.unlock()
     }
 
-    func push(_ audio: UnsafePointer<AudioBufferList>, hostTime: UInt64) {
+    func push(_ audio: UnsafePointer<AudioBufferList>, hostTime: UInt64?) {
         guard lock.try() else { return }
         defer { lock.unlock() }
         guard state == .accepting else { return }
@@ -340,13 +361,13 @@ final class MeetingAudioInbox: @unchecked Sendable {
             memcpy(dst, src, Int(to.mDataByteSize))
         }
         let now = Date().timeIntervalSince1970
-        let age = hostTime == 0 ? Double(count) / format.sampleRate
-            : AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: hostTime)
-        queued.append((copy, Int64((now - max(0, age)) * 1000)))
+        let host = hostTime.flatMap { $0 == 0 ? nil : AVAudioTime.seconds(forHostTime: $0) }
+        let age = host.map { AVAudioTime.seconds(forHostTime: mach_absolute_time()) - $0 } ?? Double(count) / format.sampleRate
+        queued.append((copy, Int64((now - max(0, age)) * 1000), host))
         frames += count
     }
 
-    func take() -> [(AVAudioPCMBuffer, Int64)] {
+    func take() -> [Chunk] {
         lock.lock()
         defer { lock.unlock() }
         let batch = queued
@@ -369,6 +390,12 @@ final class MeetingSource {
     private let output: AVAudioPCMBuffer
     private var gate = MeetingStretcher()
     private var meter: MeetingMeter?
+    var observePCM: (([Int16], Double?) -> Void)?
+    var preprocess: MeetingStretcher.Preprocess?
+    private var inputFrames = 0, outputFrames = 0
+    private var nextInputHost: Double?
+    private var outputClock: Double?
+    private var trustedFrom = 0
     var hasSignal: Bool { meter?.hasSignal == true }
 
     func beginMeter(now: TimeInterval) { meter = MeetingMeter(now: now) }
@@ -392,7 +419,18 @@ final class MeetingSource {
     }
 
     func drain(_ emit: (MeetingStretch) -> Void) throws {
-        for (input, stamp) in inbox.take() {
+        for (input, stamp, host) in inbox.take() {
+            let ratio = Double(MeetingStretcher.rate) / input.format.sampleRate
+            let position = Double(inputFrames) * ratio
+            if inputFrames > 0, let host,
+               nextInputHost.map({ abs($0 - host) < 0.5 / input.format.sampleRate }) != true {
+                // Keep the converter and upload PCM unchanged. Its buffered/filter-overlap samples
+                // across a clock break cannot be assigned to the new run of valid timestamps.
+                trustedFrom = Int(ceil(position + Double(converter.primeInfo.leadingFrames) * ratio))
+            }
+            outputClock = host.map { $0 - position / Double(MeetingStretcher.rate) }
+            inputFrames += Int(input.frameLength)
+            nextInputHost = host.map { $0 + Double(input.frameLength) / input.format.sampleRate }
             try convert(input, atMs: stamp, emit)
         }
     }
@@ -411,7 +449,11 @@ final class MeetingSource {
             guard status != .error else { throw MeetingAudioError.failed }
             if let data = output.int16ChannelData?[0], output.frameLength > 0 {
                 let samples = Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
-                gate.append(samples, atMs: stamp).forEach(emit)
+                let host = outputFrames >= trustedFrom
+                    ? outputClock.map { $0 + Double(outputFrames) / Double(MeetingStretcher.rate) } : nil
+                outputFrames += samples.count
+                observePCM?(samples, host)
+                gate.append(samples, atMs: stamp, hostTimeSec: host, preprocess: preprocess).forEach(emit)
                 if let time = stamp { stamp = time + Int64(samples.count * 1000 / MeetingStretcher.rate) }
             }
             if status != .haveData || output.frameLength == 0 { break }
@@ -440,10 +482,22 @@ final class MeetingAudio {
     private var unit: AudioUnit?
     private(set) var boundInput: MeetingInput?
     var remoteHasSignal: Bool { remote?.hasSignal ?? false }
+    private let bleed: MeetingBleedGate?
+    private var speakerOutput: () -> AudioObjectID?
 
-    init(mic: MeetingSource? = nil, remote: MeetingSource? = nil) {
+    init(mic: MeetingSource? = nil, remote: MeetingSource? = nil, bleedEnabled: Bool = true,
+         speakerOutput: @escaping () -> AudioObjectID? = { nil }) {
         self.mic = mic
         self.remote = remote
+        self.bleed = bleedEnabled ? MeetingBleedGate() : nil
+        self.speakerOutput = speakerOutput
+        wireBleedGate()
+    }
+
+    private func wireBleedGate() {
+        guard let bleed else { return }
+        remote?.observePCM = { bleed.reference($0, at: $1) }
+        mic?.preprocess = { ($0, bleed.suppress($0, at: $1)) }
     }
 
     func start(scope: [AudioObjectID], input selected: MeetingInput, approval: MeetingInputPin? = nil,
@@ -490,8 +544,11 @@ final class MeetingAudio {
         guard trustedBinding else { throw MeetingAudioError.unavailable }
         let micSource = try MeetingSource(input.outputFormat(forBus: 0), accepting: false)
         mic = micSource
+        speakerOutput = { meetingLoudspeaker(for: scope) }
+        wireBleedGate()
         try check(AudioDeviceCreateIOProcIDWithBlock(&io, aggregate, nil) { [inbox = remoteSource.inbox] _, data, stamp, _, _ in
-            inbox.push(data, hostTime: stamp.pointee.mHostTime)
+            let valid = stamp.pointee.mFlags.contains(.hostTimeValid) && stamp.pointee.mHostTime != 0
+            inbox.push(data, hostTime: valid ? stamp.pointee.mHostTime : nil)
         })
         guard let io else { throw MeetingAudioError.unavailable }
         guard trustedBinding else { throw MeetingAudioError.unavailable }
@@ -499,7 +556,7 @@ final class MeetingAudio {
         runningRemote = true
         guard trustedBinding else { throw MeetingAudioError.unavailable }
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [inbox = micSource.inbox] buffer, time in
-            inbox.push(buffer.audioBufferList, hostTime: time.isHostTimeValid ? time.hostTime : 0)
+            inbox.push(buffer.audioBufferList, hostTime: time.isHostTimeValid ? time.hostTime : nil)
         }
         installedMic = true
         try engine.start()
@@ -534,8 +591,9 @@ final class MeetingAudio {
     }
 
     func drain(_ emit: (String, MeetingStretch) -> Void) throws {
-        try mic?.drain { emit("self", $0) }
+        bleed?.setRoute(speakerOutput())
         try remote?.drain { emit("remote", $0) }
+        try mic?.drain { emit("self", $0) }
     }
 
     func close(final: ((String, MeetingStretch) -> Void)? = nil) -> Bool {
@@ -554,9 +612,11 @@ final class MeetingAudio {
         if aggregate != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregate); aggregate = kAudioObjectUnknown }
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap); tap = kAudioObjectUnknown }
         if let final {
-            mic?.finish { final("self", $0) }
+            bleed?.setRoute(speakerOutput())
             remote?.finish { final("remote", $0) }
+            mic?.finish { final("self", $0) }
         }
+        bleed?.setRoute(nil)
         mic = nil
         remote = nil
         unit = nil
