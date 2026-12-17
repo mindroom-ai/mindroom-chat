@@ -26,16 +26,17 @@ import {
   savePendingRoamingSettings,
   unconfirmedRoamingEdits,
 } from '../../preferences/roamingSettings';
+import {
+  createRoamingSettingsWriteGuard,
+  type RoamingSettingsWrite,
+} from '../../preferences/roamingSettingsWriteGuard';
 
 type Store = ReturnType<typeof useStore>;
 
 const contentOf = (mx: MatrixClient): unknown =>
   mx.getAccountData(ROAMING_SETTINGS_EVENT_TYPE as never)?.getContent();
 
-/** A write of this client: the content it stored, and the content it patched. */
-type Write = { stored: Record<string, unknown>; base: Record<string, unknown> };
-
-const writes = new WeakMap<MatrixClient, Promise<Write | null | undefined>>();
+const writes = new WeakMap<MatrixClient, Promise<RoamingSettingsWrite | null | undefined>>();
 
 /**
  * Stores the patch `makePatch` computes from the account's content right before the write, over
@@ -51,7 +52,7 @@ const writes = new WeakMap<MatrixClient, Promise<Write | null | undefined>>();
 const writeRoamingSettings = (
   mx: MatrixClient,
   makePatch: (content: unknown) => Partial<RoamingSettings>
-): Promise<Write | null | undefined> => {
+): Promise<RoamingSettingsWrite | null | undefined> => {
   const task = (writes.get(mx) ?? Promise.resolve(null))
     .catch(() => undefined)
     .then(async () => {
@@ -63,17 +64,15 @@ const writeRoamingSettings = (
       const next = mergeRoamingSettings(content, patch);
       if (!next) return undefined;
       const base = isRecord(content) ? content : {};
-      const stored = { ...next, rev: randomUuid(), base_rev: base.rev ?? null };
+      const rev = randomUuid();
+      const baseRev = base.rev ?? null;
+      const stored = { ...next, rev, base_rev: baseRev };
       await mx.setAccountData(ROAMING_SETTINGS_EVENT_TYPE as never, stored as never);
-      return { stored, base };
+      return { rev, baseRev, base, patch };
     });
   writes.set(mx, task);
   return task;
 };
-
-/** How long a write is watched for a write from an older copy of the content that undoes it. */
-const GUARD_MS = 30_000;
-const MAX_REDOS = 3;
 
 /** A sync the homeserver answered just now, not one replayed from this device's cache. */
 const isLive = (state: SyncState | null, data: SyncStateData | null | undefined): boolean =>
@@ -118,9 +117,7 @@ export const bindRoamingSettings = (mx: MatrixClient, store: Store): (() => void
   let migrated = false;
   let flushing = false;
   let again = false;
-  /** This device's writes of the last half minute, newest last. */
-  let recent: (Write & { patch: Partial<RoamingSettings>; at: number })[] = [];
-  const redos = new Map<string, number>();
+  const writeGuard = createRoamingSettingsWriteGuard();
 
   /** This login's pending edits; undefined once the store holds another account's or none. */
   const ownPending = (): Partial<RoamingSettings> | undefined => {
@@ -150,7 +147,6 @@ export const bindRoamingSettings = (mx: MatrixClient, store: Store): (() => void
     if (migrated && Object.keys(pending).length === 0) return;
     flushing = true;
     let sent: Partial<RoamingSettings> = {};
-    let patch: Partial<RoamingSettings> = {};
     void writeRoamingSettings(mx, (content) => {
       if (!bound) return {};
       // What happens from here on may be missing from this write, so it asks for another.
@@ -158,13 +154,12 @@ export const bindRoamingSettings = (mx: MatrixClient, store: Store): (() => void
       const account = readRoamingSettings(content);
       sent = ownPending() ?? {};
       const migration = migrated ? {} : roamingMigration(account, getSettings(), DEFAULT_SETTINGS);
-      patch = { ...migration, ...unconfirmedRoamingEdits(sent, account) };
-      return patch;
+      return { ...migration, ...unconfirmedRoamingEdits(sent, account) };
     })
       .then((written) => {
         if (written === undefined || !bound) return;
         migrated = true;
-        if (written) recent = [...recent, { ...written, patch, at: Date.now() }];
+        if (written) writeGuard.record(written);
         confirm(sent);
       })
       .catch(() => undefined)
@@ -182,27 +177,11 @@ export const bindRoamingSettings = (mx: MatrixClient, store: Store): (() => void
   };
   /** Sends again the edits of this device that `content`, written from an older copy, undid. */
   const redoUndoneEdits = (content: unknown): void => {
-    const now = Date.now();
-    recent = recent.filter((write) => now - write.at <= GUARD_MS);
-    if (recent.length === 0) redos.clear();
-    const incoming = isRecord(content) ? content : {};
-    const undone: Record<string, unknown> = {};
-    recent.forEach(({ stored, base, patch }) => {
-      const sawThisWrite = incoming.rev === stored.rev || incoming.base_rev === stored.rev;
-      const readItsBase = incoming.base_rev === stored.base_rev || incoming.rev === stored.base_rev;
-      if (sawThisWrite || !readItsBase) return;
-      Object.entries(patch).forEach(([key, value]) => {
-        const count = redos.get(key) ?? 0;
-        if (Object.is(incoming[key], value) || !Object.is(incoming[key], base[key])) return;
-        if (count >= MAX_REDOS) return;
-        redos.set(key, count + 1);
-        undone[key] = value;
-      });
-    });
+    const undone = writeGuard.undoneEdits(content);
     const pending = ownPending();
     if (!pending || storageKey === undefined || Object.keys(undone).length === 0) return;
     // A newer edit of the same setting on this device wins over the one sent again.
-    const values = { ...(undone as Partial<RoamingSettings>), ...pending };
+    const values = { ...undone, ...pending };
     store.set(pendingRoamingSettingsAtom, { storageKey, values });
     savePendingRoamingSettings(storageKey, values);
   };
