@@ -464,9 +464,17 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       touch('touchend', endY);
     }, distance);
 
-  await test.step('a backlog lands on the first unread, without reading the mention at the end', async () => {
+  await test.step('a backlog lands on first unread and acknowledges only the opening snapshot', async () => {
     await open(backlog);
     await checkStart('backlog');
+    const reads = receipts(backlog.rootId);
+    await expect.poll(() => reads.responses).toEqual([[backlog.newestId, 200]]);
+    const dispatches = await page.evaluate(
+      () => Reflect.get(window, 'dispatched') as Array<{ id: string; view: Frame | null }>
+    );
+    expect(dispatches.filter(({ id }) => id === backlog.newestId)).toMatchObject([
+      { view: { firstShown: true, newestShown: false, dividerTop: expect.any(Number) } },
+    ]);
     // Arm before sending so the first frame that includes the arrival is sampled, too.
     const previousCount = await page.evaluate(() =>
       (Reflect.get(window, 'recordAfterArrival') as () => number)()
@@ -479,9 +487,14 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     expect(Math.min(...postArrivalFrames.map((frame) => frame.threadCount))).toBeGreaterThan(
       previousCount
     );
-    expect(receipts(backlog.rootId).dispatched).toEqual([]);
+    expect(reads.dispatched).toEqual([backlog.newestId]);
     await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
-    await waitForEndReceipt({ ...backlog, newestId });
+    await expect.poll(() => reads.responses).toEqual([[backlog.newestId, 200], [newestId, 200]]);
+    await open({ ...backlog, newestId });
+    for (const frame of await frames('backlog-reopen')) {
+      expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
+    }
+    expect(reads.dispatched).toEqual([backlog.newestId, newestId]);
   });
   await test.step('a finished long answer stays unread on reopen until its end is reached', async () => {
     try {
