@@ -46,7 +46,11 @@ const DRAFT_CAPTION = 'Save these pruning notes for Saturday.';
 const threadColumn = (page: Page) => page.getByTestId('thread-column');
 const draftFooter = (page: Page) => threadColumn(page).locator('[data-room-footer]');
 
-const expectThreadDraft = async (page: Page, target?: string) => {
+const expectThreadDraft = async (
+  page: Page,
+  target?: string,
+  caption = target ? DRAFT_CAPTION : ''
+) => {
   const footer = draftFooter(page);
   const cancelReply = footer.getByRole('button', { name: 'Cancel reply', exact: true });
   await expect
@@ -57,7 +61,7 @@ const expectThreadDraft = async (page: Page, target?: string) => {
       replyTarget: target ? await footer.getByText(target, { exact: true }).isVisible() : false,
     }))
     .toEqual({
-      caption: target ? DRAFT_CAPTION : '',
+      caption,
       file: !!target,
       reply: !!target,
       replyTarget: !!target,
@@ -249,6 +253,14 @@ test('Previous and Next keep a full-screen draft on its own thread', async ({ pa
   await previousThread(page).click();
   await expect.poll(() => openThread(page)).toBe(second);
   await expectThreadDraft(page);
+
+  await draftFooter(page).getByRole('button', { name: 'Remove All', exact: true }).click();
+  await draftFooter(page).getByRole('button', { name: 'Cancel reply', exact: true }).click();
+  await previousThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(first);
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(second);
+  await expectThreadDraft(page, undefined, DRAFT_CAPTION);
 });
 
 for (const exit of ['Back', 'a committed narrow swipe'] as const) {

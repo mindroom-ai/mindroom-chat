@@ -1,4 +1,5 @@
 import type { IContent, MatrixError, Room } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
   isUploadItemReady,
@@ -59,7 +60,12 @@ export type RoomInputAttachmentAccess = {
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
   deliveryError?: (roomId: string, file: TUploadContent, error: unknown) => void;
-  restage?: (roomId: string, files: TUploadContent[], draftKey: string) => void;
+  restage?: (
+    roomId: string,
+    files: TUploadContent[],
+    draftKey: string,
+    caption?: Descendant[]
+  ) => void;
   enroll: (items: TUploadItem[]) => void;
   /** Releases the files a send session claimed with `enroll`. */
   clearEnrollment: (files: TUploadContent[]) => void;

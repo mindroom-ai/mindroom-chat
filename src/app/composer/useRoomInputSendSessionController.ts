@@ -3,8 +3,8 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
-  useState,
   useSyncExternalStore,
 } from 'react';
 import { useStore } from 'jotai';
@@ -13,9 +13,11 @@ import { Descendant, Editor } from 'slate';
 import { BlockType } from '../editor/types';
 import { resetEditor, resetEditorHistory, restoreEditorContent } from '../editor/utils';
 import {
+  composerOfferAtom,
   getRoomInputDraftKey,
   IReplyDraft,
   restoreTextToDraft,
+  roomIdToMsgDraftAtomFamily,
   roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
   voiceComposerKey,
@@ -564,10 +566,12 @@ export const useRoomInputSendSessionController = ({
 } => {
   const store = useStore();
   const threadView = useInConversationView();
-  const durable = useAppThreadDraftView() !== undefined;
-  const [slot, setSlot] = useState(createSendSlot);
-  const slotRef = useRef(slot);
-  slotRef.current = slot;
+  const draftView = useAppThreadDraftView();
+  const draftViewRef = useLatestRef(draftView);
+  // An app thread step can reuse this component, but not the previous draft's send slot.
+  const slotRef = useMemo(() => ({ current: createSendSlot(), view: draftView }), [draftView]);
+  const [, refreshSlot] = useReducer((version: number) => version + 1, 0);
+  const slot = slotRef.current;
   // A fork draft keeps its text, and its sends' text to put back, apart from its thread's. Its sends
   // share one start (ThreadView keeps the draft's reference as one object while it shows).
   const composerThreadId = forkFrom ? threadForkDraftId(forkFrom) : threadId;
@@ -587,8 +591,9 @@ export const useRoomInputSendSessionController = ({
     (context?: ComposerContext) =>
       (mountedRef?.current ?? true) &&
       clientRef.current === mx &&
+      draftViewRef.current === slotRef.view &&
       (!context || sameComposerContext(composerContextRef.current, context)),
-    [clientRef, mountedRef, mx]
+    [clientRef, draftViewRef, mountedRef, mx, slotRef]
   );
   const restoreText = useCallback(
     (context: ComposerContext, fragment: Descendant[]) => {
@@ -860,7 +865,7 @@ export const useRoomInputSendSessionController = ({
         releaseQueuedSends(sendSlot);
       }
     },
-    [sendSessionText, sendSessionUpload, clearSendSession]
+    [sendSessionText, sendSessionUpload, clearSendSession, slotRef]
   );
 
   const parkSlot = useCallback(
@@ -953,7 +958,7 @@ export const useRoomInputSendSessionController = ({
       ) {
         activeSlot = createSendSlot();
         slotRef.current = activeSlot;
-        setSlot(activeSlot);
+        refreshSlot();
       }
       if (
         activeSlot === slotRef.current &&
@@ -1060,7 +1065,8 @@ export const useRoomInputSendSessionController = ({
                 explicitMidTurnMode,
                 rootModel: nextRootModel ?? null,
                 pending,
-                batch,
+                // An implicit follow-up is text only. Do not pick up a later board.
+                batch: batch ?? (draftView !== undefined ? { fileItems: [] } : undefined),
                 context: nextContext,
                 composerFallback: nextFallback,
                 composerContext: targetComposerContext,
@@ -1150,12 +1156,31 @@ export const useRoomInputSendSessionController = ({
           if (stop === 'dispose') return clearSendSession(activeSlot);
           const { composer: owner, composerContext: origin, roomId: target } = session;
           const root = session.rootEventId;
-          if (root || (threadView && !durable && !stagedDraftKey && !owner.showsContext(origin))) {
-            const key = getRoomInputDraftKey(mx.getUserId() ?? '', target, root ?? origin.threadId);
+          if (
+            root ||
+            (threadView &&
+              draftView === undefined &&
+              !stagedDraftKey &&
+              !owner.showsContext(origin))
+          ) {
+            const userId = mx.getUserId() ?? '';
+            const key = getRoomInputDraftKey(userId, target, root ?? origin.threadId);
             const unsent = session.orderedFiles.filter((file) => !session.sentFiles.has(file));
-            owner.attachments.restage?.(target, unsent, key);
-            if (root && session.textPending && session.composerFallback)
-              restoreTextToDraft(store, key, session.composerFallback);
+            const caption = root
+              ? (session.textPending && session.composerFallback) || []
+              : undefined;
+            if (root && caption?.length) {
+              if (!unsent.length) restoreTextToDraft(store, key, caption);
+              else if (
+                store.get(
+                  composerOfferAtom([userId, target, root], [], resolveCanonicalThreadRootId)
+                ) === 'empty'
+              ) {
+                // Retain the ordinary caption recovery when it does not overlap a newer draft.
+                store.set(roomIdToMsgDraftAtomFamily(key), caption);
+              }
+            }
+            if (unsent.length > 0) owner.attachments.restage?.(target, unsent, key, caption);
           }
           if (root) consumeSessionText(session);
           else restoreComposerFallback(session);
@@ -1209,7 +1234,8 @@ export const useRoomInputSendSessionController = ({
       forkStart,
       stagedDraftKey,
       takeRootModelDraft,
-      durable,
+      draftView,
+      slotRef,
       replyDraft,
       threadingEnabled,
       room,
@@ -1286,13 +1312,27 @@ export const useRoomInputSendSessionController = ({
     const parked = parkedSlotsOf(mx).get(composerKey);
     const session = parked?.session;
     if (!parked || !session || session.failFast) return;
-    parked.unpark?.();
-    parked.unpark = undefined;
-    parked.repark = undefined;
     const previous = session.composer.attachments;
     const items = [...trackedAttachments(previous.snapshot(session.roomId)).values()].filter(
       (item) => session.orderedFiles.includes(item.file) && !session.sentFiles.has(item.file)
     );
+    const onBoard = new Set(attachments.snapshot(session.roomId).staged.map((item) => item.file));
+    const missing = items.filter((item) => !onBoard.has(item.file));
+    if (
+      draftView !== undefined &&
+      missing.length > 0 &&
+      store.get(
+        composerOfferAtom(
+          [mx.getUserId() ?? '', roomId, composerThreadId],
+          [],
+          resolveCanonicalThreadRootId
+        )
+      ) !== 'empty'
+    )
+      return;
+    parked.unpark?.();
+    parked.unpark = undefined;
+    parked.repark = undefined;
     session.composer = {
       ...session.composer,
       attachments,
@@ -1301,8 +1341,6 @@ export const useRoomInputSendSessionController = ({
       showsContext,
     };
     // Files from another board (the room's, taken over by a thread's view) leave that one.
-    const onBoard = new Set(attachments.snapshot(session.roomId).staged.map((item) => item.file));
-    const missing = items.filter((item) => !onBoard.has(item.file));
     if (previous !== attachments) {
       previous.release(
         session.roomId,
@@ -1314,8 +1352,22 @@ export const useRoomInputSendSessionController = ({
     attachments.enroll(items);
     parked.adopted = true;
     slotRef.current = parked;
-    setSlot(parked);
-  }, [attachments, composerKey, mx, ownBusy, parkVersion, reportSent, restoreText, showsContext]);
+    refreshSlot();
+  }, [
+    attachments,
+    composerKey,
+    composerThreadId,
+    draftView,
+    mx,
+    ownBusy,
+    parkVersion,
+    reportSent,
+    restoreText,
+    roomId,
+    showsContext,
+    slotRef,
+    store,
+  ]);
 
   // Unmounting with a send under way parks it for the next composer of the same key.
   // Always bind repark so a post-unmount send (such as background dictation) can park too.
@@ -1327,7 +1379,7 @@ export const useRoomInputSendSessionController = ({
         parkSlot(current, false);
       }
     },
-    [parkSlot]
+    [parkSlot, slotRef]
   );
 
   const joinedSendPending = useSyncExternalStore(
@@ -1341,7 +1393,7 @@ export const useRoomInputSendSessionController = ({
     () => slot.adopted
   );
 
-  const hasActiveSendSession = useCallback(() => slotRef.current.session !== undefined, []);
+  const hasActiveSendSession = useCallback(() => slotRef.current.session !== undefined, [slotRef]);
 
   return {
     hasActiveSendSession,

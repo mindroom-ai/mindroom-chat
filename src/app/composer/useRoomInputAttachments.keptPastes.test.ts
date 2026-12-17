@@ -9,6 +9,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import type { TUploadItem, TUploadMetadata } from '../matrix/state/upload';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
+  composerUploadItemsAtom,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
   roomIdToMsgDraftAtomFamily,
@@ -25,6 +26,10 @@ import {
 } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
+import {
+  ConversationDraftViewContext,
+  createComposerWorkSignal,
+} from '../navigation/conversationView';
 import { claimPendingUpload } from './pendingUploadSend';
 import { withHistory } from 'slate-history';
 import { createMentionElement } from '../editor/utils';
@@ -245,6 +250,78 @@ describe('large pastes in a draft restored after a reload', () => {
       .staged.map((item) => item.metadata.mindroomPasteAttachment?.fileName)
       .find(Boolean)!;
     await expect.poll(async () => (await readKeptPasteTexts(USER, [name])).get(name)).toBe(text);
+  });
+
+  it('restores a large encrypted-thread paste prepared after Back without keeping its plaintext on disk', async () => {
+    const store = createStore();
+    const view = 'app-thread';
+    const draftKey = getRoomInputDraftKey(USER, ROOM_ID, '$root');
+    const room = { roomId: ROOM_ID, hasEncryptionStateEvent: () => true } as unknown as Room;
+    const mx = { cancelUpload: vi.fn() } as unknown as MatrixClient;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let feature!: ReturnType<typeof useRoomInputAttachments>;
+    const Harness = () => {
+      const [editor] = React.useState(() => withInlineElements(withHistory(createEditor())));
+      useRoomInputDraft(editor, draftKey);
+      feature = useRoomInputAttachments({
+        mx,
+        userId: USER,
+        room,
+        roomId: ROOM_ID,
+        draftKey,
+        editor,
+        isMarkdown: true,
+        fileDropContainerRef: createRef<HTMLElement>(),
+        createUploadItems: async (files, metadata) => {
+          await hold;
+          return prepare(files, metadata);
+        },
+      });
+      return null;
+    };
+    const tree = React.createElement(
+      Provider,
+      { store },
+      React.createElement(
+        ConversationDraftViewContext,
+        {
+          value: { view, getDraftKey: () => draftKey, composerWork: createComposerWorkSignal() },
+        },
+        React.createElement(Harness)
+      )
+    );
+    const list = composerUploadItemsAtom(ROOM_ID, view);
+    act(() => {
+      renderers.push(create(tree));
+    });
+    act(() =>
+      feature.onPaste({
+        clipboardData: { files: [], getData: () => LOG },
+        preventDefault: vi.fn(),
+      } as unknown as React.ClipboardEvent<HTMLElement>)
+    );
+    expect(store.get(list.pendingStaging)).toBe(1);
+    act(() => renderers.pop()!.unmount());
+    await act(async () => {
+      release();
+    });
+    expect(store.get(list.pendingStaging)).toBe(0);
+
+    await act(async () => {
+      renderers.push(create(tree));
+    });
+    const [item] = feature.access.snapshot().staged;
+    const name = item?.metadata.mindroomPasteAttachment?.fileName;
+    expect(name).toBeDefined();
+    expect(await item?.originalFile.text()).toBe(LOG);
+    expect(
+      getRoomInputPasteMarkerFileNames(store.get(roomIdToMsgDraftAtomFamily(draftKey)))
+    ).toEqual(new Set([name]));
+    expect((await readKeptPasteTexts(USER, [name!])).size).toBe(0);
+    expect(await feature.settlePastes()).toBe(true);
   });
 
   it('leaves a room draft kept paste intact when Home ask opens targeting that room', async () => {

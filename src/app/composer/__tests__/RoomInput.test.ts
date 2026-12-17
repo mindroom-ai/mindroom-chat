@@ -42,6 +42,7 @@ import {
   type PendingVoiceSendContext,
   pendingVoiceSendDraftAtom,
   composerUploadItemsAtom,
+  composerOfferAtom,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
   spaceThreadsDestinationAtomFamily,
@@ -920,6 +921,7 @@ const createRoom = (roomId = ROOM_ID, encrypted = false) =>
     roomId,
     name: roomId,
     findEventById: (eventId: string) => pendingRoot(eventId),
+    getThread: () => undefined,
     getEventForTxnId: (txnId: string) => ({
       getId: () => `~${roomId}:${txnId}`,
     }),
@@ -1385,6 +1387,77 @@ describe('RoomInput', () => {
       act(() => renderer.unmount());
     }
   );
+
+  it('keeps a failed room batch separate from a newer offscreen draft in its promoted thread', async () => {
+    const onRoomMessageSent = vi.fn(() => true);
+    const { store, renderer } = await renderRoomInput(createStore(), {
+      pendingPane: { context: ROOM_ID },
+      onRoomMessageSent,
+    });
+    const root = '$file-root';
+    const first = createUploadItem(new File(['first'], 'first.txt'));
+    const second = createUploadItem(new File(['second'], 'second.txt'));
+    act(() => stageUploadItems(store, [first, second], [first.file, second.file]));
+    const caption = 'Caption for the original batch';
+    stageComposerText(caption);
+    resetEditorOnNextSend();
+    const delivery = createDeferred<{ event_id: string }>();
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: root })
+      .mockReturnValueOnce(delivery.promise);
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(root);
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+    act(() => renderer.unmount());
+
+    const threadProps = { threadId: root, view: 'full', appDraftView: 'owned-thread' };
+    const firstVisit = await renderRoomInput(store, threadProps);
+    const board = composerUploadItemsAtom(ROOM_ID, threadProps.appDraftView);
+    const own = createUploadItem(new File(['own'], 'unrelated.txt'));
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, root);
+    const text = roomIdToMsgDraftAtomFamily(key);
+    const ownDraft: Descendant[] = [
+      { type: 'paragraph', children: [{ text: 'New thread draft' }] },
+    ];
+    act(() => {
+      store.set(board, { type: 'PUT', item: own });
+      firstVisit.renderer.unmount();
+    });
+    store.set(text, ownDraft);
+    await act(async () => {
+      delivery.reject(new Error('Delivery failed'));
+      await sending;
+    });
+
+    const reopened = await renderRoomInput(store, threadProps);
+    const parked = roomIdToUploadItemsAtomFamily(key);
+    expect(store.get(board)).toEqual([own]);
+    expect(store.get(text)).toEqual(ownDraft);
+    expect(store.get(parked)).toMatchObject([
+      { file: second.file, deliveryError: 'Delivery failed' },
+    ]);
+    expect(
+      reopened.renderer.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem)
+    ).toEqual([own]);
+    act(() => store.set(text, []));
+    // The offer sees the parked files even without a mounted view or text to protect.
+    expect(
+      store.get(composerOfferAtom([USER_ID, ROOM_ID, root], [], (_room, threadId) => threadId))
+    ).toBe('busy');
+    act(() => store.set(roomUploadAtomFamily(own.file), { mxc: 'mxc://mindroom/unrelated' }));
+    stageComposerText('');
+    await act(async () => getPrimarySendButton(reopened.renderer).props.onClick());
+    expect(
+      mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+    ).toEqual(['first.txt', 'second.txt', 'unrelated.txt']);
+    expect(store.get(board).map((item) => item.file)).toEqual([second.file]);
+    expect(store.get(text)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+    expect(store.get(parked)).toEqual([]);
+    act(() => reopened.renderer.unmount());
+  });
 
   it('uses ordinary thread navigation when a room-mode room in Compact has no pending pane', async () => {
     threadModeState.mode = 'room';

@@ -523,11 +523,13 @@ const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
 
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
+  const parkedCaption = atom<Descendant[] | undefined>(undefined);
   const list = atom<TUploadItem[], [TUploadListAction], void>(
     (get) => get(itemsAtom),
     (get, set, action) => {
       const current = get(itemsAtom);
       if (action.type === 'RESET') {
+        set(parkedCaption, undefined);
         if (current.length > 0) set(itemsAtom, []);
         return;
       }
@@ -551,7 +553,7 @@ const createUploadListAtom = () => {
     }
   );
   // Inline preparation has no list entry yet, but belongs to the same draft and lifetime.
-  return Object.assign(list, { pendingStaging: atom(0) });
+  return Object.assign(list, { pendingStaging: atom(0), parkedCaption });
 };
 
 /** Files staged in a room's composer, in the order they were added. */
@@ -704,15 +706,18 @@ export const composerOfferAtom = (
     if (appView && !draftViews.includes(appView)) draftViews.push(appView);
     const voice = get(pendingVoiceSendDraftAtom)?.context;
     const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
+    const draftKey = getRoomInputDraftKey(...key);
     const busy =
+      (threadId !== undefined && get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0) ||
       (!!parked && voiceComposerKey(parked) === owner) ||
+      get(pendingUploadSendsAtom).has(draftKey) ||
       draftViews.some((v) => {
         const items = composerUploadItemsAtom(roomId, v);
         return (
           get(items).length || get(items.pendingStaging) || get(composerReplyDraftAtom(roomId, v))
         );
       });
-    const draft = get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(...key)));
+    const draft = get(roomIdToMsgDraftAtomFamily(draftKey));
     if (busy || draft.length === 0) return busy ? 'busy' : 'empty';
     return JSON.stringify(draft) === JSON.stringify(offer) ? 'offered' : 'busy';
   });

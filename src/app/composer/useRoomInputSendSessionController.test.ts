@@ -12,7 +12,11 @@ import { getDefaultStore } from 'jotai';
 import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
 import { claimPendingUpload } from './pendingUploadSend';
 import { closeClient } from '../matrix/client/closeClient';
-import { ConversationViewContext } from '../navigation/conversationView';
+import {
+  ConversationDraftViewContext,
+  ConversationViewContext,
+  createComposerWorkSignal,
+} from '../navigation/conversationView';
 import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
 import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
@@ -287,6 +291,7 @@ const TestHarness = ({
 const renderHarness = (
   options: {
     threadId?: string;
+    appThread?: boolean;
     threadingEnabled?: boolean;
     forkFrom?: ThreadForkRef;
     onRoomMessageSent?: (eventId: string) => boolean | void;
@@ -339,13 +344,23 @@ const renderHarness = (
     },
   };
 
+  const composerWork = createComposerWorkSignal();
+  const show = (threadId?: string) => {
+    const input = React.createElement(TestHarness, { ...props, threadId });
+    return options.appThread
+      ? React.createElement(
+          ConversationViewContext,
+          { value: 'full' },
+          React.createElement(
+            ConversationDraftViewContext,
+            { value: { view: threadId, composerWork } },
+            input
+          )
+        )
+      : input;
+  };
   act(() => {
-    renderer = create(
-      React.createElement(TestHarness, {
-        ...props,
-        threadId: options.threadId,
-      })
-    );
+    renderer = create(show(options.threadId));
   });
 
   return {
@@ -357,7 +372,7 @@ const renderHarness = (
     clearReplyDraft,
     restoreComposerFallbackForRoom,
     changeThread: (threadId?: string) => {
-      act(() => renderer.update(React.createElement(TestHarness, { ...props, threadId })));
+      act(() => renderer.update(show(threadId)));
     },
     /** Moves the composer to another room, as the room's page does. */
     changeRoom: (roomId: string) => {
@@ -726,6 +741,61 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
       await again.api.startSendSession();
     });
     expect(mx.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends B independently of an uploading A and never picks up a staged file in C', async () => {
+    const { api, mx, changeThread, current, unmount } = renderHarness({
+      appThread: true,
+      threadId: '$a',
+    });
+    const slow = createFile('slow-in-a.txt');
+    api.selectedFilesRef.current = [createUploadItem(slow)];
+    api.uploadsRef.current = [loadingUpload(slow)];
+    await act(async () => {
+      await api.startSendSession();
+    });
+
+    changeThread('$b');
+    api.selectedFilesRef.current = [];
+    await act(async () => {
+      await current().startSendSession({ textContent: { msgtype: 'm.text', body: 'text in B' } });
+    });
+    const sentBeforeAUploads = sentBodies(mx);
+
+    changeThread('$c');
+    const own = createFile('unsent-in-c.txt');
+    api.selectedFilesRef.current = [createUploadItem(own)];
+    api.uploadsRef.current = [successUpload(slow), successUpload(own)];
+    await act(async () => {
+      getDefaultStore().set(roomUploadAtomFamily(slow), { mxc: 'mxc://mindroom/slow' });
+    });
+    expect(sentBeforeAUploads).toEqual(['text in B']);
+    expect(sentBodies(mx)).toEqual(['text in B', 'slow-in-a.txt']);
+    expect(relationOf(mx, 0)).toEqual(threadFallback('$b'));
+    expect(relationOf(mx, 1)).toEqual(threadFallback('$a'));
+    expect(api.selectedFilesRef.current.map((item) => item.file)).toEqual([own]);
+    unmount();
+  });
+
+  it('keeps text queued in one app thread apart from files staged after the press', async () => {
+    const { api, mx, unmount } = renderHarness({ appThread: true, threadId: '$thread' });
+    const slow = createFile('slow.txt');
+    const first = createUploadItem(slow);
+    api.selectedFilesRef.current = [first];
+    api.uploadsRef.current = [loadingUpload(slow)];
+    await act(async () => {
+      await api.startSendSession();
+      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'text only' } });
+    });
+    const later = createUploadItem(createFile('later.txt'));
+    api.selectedFilesRef.current = [first, later];
+    api.uploadsRef.current = [successUpload(slow), successUpload(later.file)];
+    await act(async () => {
+      await api.processSendSession();
+    });
+    expect(sentBodies(mx)).toEqual(['slow.txt', 'text only']);
+    expect(api.selectedFilesRef.current).toEqual([later]);
+    unmount();
   });
 
   it('starts the sends queued behind a taken-over send with the composer holding it', async () => {

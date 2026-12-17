@@ -29,6 +29,7 @@ import {
   roomIdToUploadItemsAtomFamily,
   roomUploadAtomFamily,
   composerUploadItemsAtom,
+  composerReplyDraftAtom,
   type StagedList,
 } from './roomInputDrafts';
 import {
@@ -420,12 +421,14 @@ export const useRoomInputAttachments = ({
         const list = getTargetAtom(target);
         store.set(list, { type: 'REPLACE', item, replacement: next });
       },
-      restage: (target, files, key) => {
+      restage: (target, files, key, caption) => {
         if (!active()) return;
         const items = trackedAttachments(snapshot(target));
         const item = files.flatMap((file) => items.get(file) ?? []);
         release(target, files);
-        store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item });
+        const parked = roomIdToUploadItemsAtomFamily(key);
+        if (caption) store.set(parked.parkedCaption, caption);
+        store.set(parked, { type: 'PUT', item });
         if (!userId) return;
         for (const entry of item) {
           const paste = entry.metadata.mindroomPasteAttachment;
@@ -633,23 +636,39 @@ export const useRoomInputAttachments = ({
     notify,
   });
 
-  // A new view of a thread takes files left under its durable draft key.
+  // A failed batch may be waiting for this thread. Only an empty composer can take it.
   useEffect(() => {
     if (!draftKey || !view || stagedListKey) return undefined;
     const parked = roomIdToUploadItemsAtomFamily(draftKey);
-    const adopt = () => {
-      const items = store.get(parked);
-      if (!items.length || !active()) return;
-      const staged = new Set(store.get(itemsAtom).map((item) => item.file));
-      store.set(parked, { type: 'RESET' });
-      access.append(
-        roomId,
-        items.filter((item) => !staged.has(item.file))
+    const draft = roomIdToMsgDraftAtomFamily(draftKey);
+    const reply = composerReplyDraftAtom(roomId, view);
+    const ready = atom((get) => {
+      if (!get(parked).length) return false;
+      const caption = get(parked.parkedCaption);
+      // Non-app views still recover their own legacy offscreen sends as before.
+      if (!durable && !caption) return true;
+      const text = get(draft);
+      // The same fragment may already be saved by recovery into a previously empty draft.
+      return (
+        !get(itemsAtom).length &&
+        !get(itemsAtom.pendingStaging) &&
+        !get(reply) &&
+        (!text.length || text === caption) &&
+        !get(pendingUploadSendsAtom).has(draftKey)
       );
+    });
+    const adopt = () => {
+      if (!active() || !store.get(ready)) return;
+      const staged = new Set(store.get(itemsAtom).map((item) => item.file));
+      const items = store.get(parked).filter((item) => !staged.has(item.file));
+      const caption = store.get(parked.parkedCaption);
+      store.set(parked, { type: 'RESET' });
+      access.append(roomId, items);
+      if (caption?.length && store.get(draft) !== caption) store.set(draft, caption);
     };
     adopt();
-    return store.sub(parked, adopt);
-  }, [access, active, draftKey, itemsAtom, roomId, stagedListKey, store, view]);
+    return store.sub(ready, adopt);
+  }, [access, active, draftKey, durable, itemsAtom, roomId, stagedListKey, store, view]);
 
   // Commits deferred staged files to `targetRoom` at Send time: encrypts iff `targetRoom` is
   // encrypted, resets transient errors for retry, and blocks files over the server's size limit.
@@ -901,25 +920,27 @@ export const useRoomInputAttachments = ({
         const destination = getDraftKey?.() ?? pasteDraftKey;
         const [item] = items;
         if (!item) return;
-        const node = item.prepError
-          ? { text }
-          : createRoomInputPasteMarkerElement({
-              ...marker,
-              raw: createPasteMarker(marker),
-            });
+        const here =
+          mounted.current &&
+          (stagedListKey !== undefined || current.current.roomId === pasteRoomId) &&
+          current.current.draftKey === destination &&
+          current.current.view === view;
+        // An offscreen encryption error keeps the errored file and its chip, not raw draft text.
+        const node =
+          item.prepError && (here || !durable)
+            ? { text }
+            : createRoomInputPasteMarkerElement({
+                ...marker,
+                raw: createPasteMarker(marker),
+              });
 
-        // The text is kept with the draft too, so a reload does not lose it.
-        if (!item.prepError && userId) {
+        // Completing offscreen must not add a disk copy of the pasted text.
+        if (!item.prepError && userId && (here || !durable)) {
           const keptDraftKey = destination ?? getRoomInputDraftKey(userId, pasteRoomId);
           keepPasteText(userId, keptDraftKey, fileName, text).catch(() => undefined);
         }
 
-        if (
-          mounted.current &&
-          (stagedListKey !== undefined || current.current.roomId === pasteRoomId) &&
-          current.current.draftKey === destination &&
-          current.current.view === view
-        ) {
+        if (here) {
           access.append(pasteRoomId, items);
           const activeEditor = current.current.editor;
           if (item.prepError) activeEditor.insertText(text);
