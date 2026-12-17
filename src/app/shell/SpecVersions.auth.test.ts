@@ -17,8 +17,8 @@ vi.mock('folds', async () => {
       reactModule.createElement('div', null, children),
     Text: ({ children }: { children: React.ReactNode }) =>
       reactModule.createElement('span', null, children),
-    Button: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('button', null, children),
+    Button: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) =>
+      reactModule.createElement('button', { onClick }, children),
     Spinner: () => reactModule.createElement('div', null, 'spinner'),
     config: {
       space: {
@@ -107,7 +107,7 @@ describe('SpecVersions authenticated cold start', () => {
     act(() => renderer.unmount());
   });
 
-  it('retries a failed cold probe once the SDK rotates the same account, but not after success', async () => {
+  it.each([false, true])('recovers after SDK rotation (continued: %s)', async (continued) => {
     const session = putSession({
       baseUrl: 'https://matrix.example.invalid',
       userId: '@alice:example.invalid',
@@ -119,7 +119,7 @@ describe('SpecVersions authenticated cold start', () => {
     let answerVersions!: (response: Response) => void;
     const fetchVersions = vi.fn<typeof fetch>(async (_url, init) => {
       const auth = new Headers(init?.headers).get('authorization');
-      if (auth !== 'Bearer new-access') return denied();
+      if (auth === 'Bearer old-access') return denied();
       return new Promise((resolve) => {
         answerVersions = resolve;
       });
@@ -151,8 +151,13 @@ describe('SpecVersions authenticated cold start', () => {
           : denied(),
     });
 
-    const Shell = () =>
-      React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
+    const mountShell = vi.fn();
+    const Shell = () => {
+      React.useEffect(() => {
+        mountShell();
+      }, []);
+      return React.createElement('main', { 'data-versions': useSpecVersions().versions.join(',') });
+    };
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
       renderer = create(
@@ -165,6 +170,23 @@ describe('SpecVersions authenticated cold start', () => {
     });
     const requests = () =>
       fetchVersions.mock.calls.map(([, init]) => new Headers(init?.headers).get('authorization'));
+    const rotateTo = async (token: string) => {
+      acceptedSdkToken = token;
+      await act(async () => {
+        await mx.whoami();
+      });
+      expect(getActiveSession()).toMatchObject({
+        sessionId: session.sessionId,
+        accessToken: token,
+      });
+    };
+    const expectNoCapabilities = () => {
+      if (continued) {
+        expect(renderer.root.findByType('main').props['data-versions']).toBe('');
+      } else {
+        expect(renderer.root.findAllByType('main')).toHaveLength(0);
+      }
+    };
     try {
       expect(requests()).toEqual(['Bearer old-access']);
       expect(renderer.root.findAllByType('main')).toHaveLength(0);
@@ -172,35 +194,48 @@ describe('SpecVersions authenticated cold start', () => {
         'Retry'
       );
 
-      await act(async () => {
-        await mx.whoami();
-      });
+      if (continued) {
+        const continueButton = renderer.root
+          .findAllByType('button')
+          .find((button) =>
+            button.findAllByType('span').some((label) => label.children.join('') === 'Continue')
+          );
+        expect(continueButton).toBeDefined();
+        act(() => {
+          continueButton?.props.onClick();
+        });
+        expectNoCapabilities();
+        expect(requests()).toEqual(['Bearer old-access']);
+      }
+
+      await rotateTo('new-access');
       expect(refresh).toHaveBeenCalledWith('old-refresh');
-      expect(getActiveSession()).toMatchObject({
-        sessionId: session.sessionId,
-        accessToken: 'new-access',
-      });
       expect(requests()).toEqual(['Bearer old-access', 'Bearer new-access']);
+      expectNoCapabilities();
 
       await act(async () => {
         updateSessionLastPath(session.sessionId, '/home/');
       });
       expect(requests()).toEqual(['Bearer old-access', 'Bearer new-access']);
       await act(async () => {
+        answerVersions(denied());
+      });
+      expectNoCapabilities();
+      expect(requests()).toEqual(['Bearer old-access', 'Bearer new-access']);
+
+      await rotateTo('working-access');
+      const expectedRequests = ['Bearer old-access', 'Bearer new-access', 'Bearer working-access'];
+      expect(requests()).toEqual(expectedRequests);
+      expectNoCapabilities();
+      await act(async () => {
         answerVersions(Response.json({ versions: ['v1.11'] }));
       });
       expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
 
-      acceptedSdkToken = 'later-access';
-      await act(async () => {
-        await mx.whoami();
-      });
-      expect(getActiveSession()).toMatchObject({
-        sessionId: session.sessionId,
-        accessToken: 'later-access',
-      });
-      expect(requests()).toEqual(['Bearer old-access', 'Bearer new-access']);
+      await rotateTo('later-access');
+      expect(requests()).toEqual(expectedRequests);
       expect(renderer.root.findByType('main').props['data-versions']).toBe('v1.11');
+      expect(mountShell).toHaveBeenCalledTimes(1);
     } finally {
       act(() => renderer.unmount());
     }
