@@ -196,7 +196,7 @@ function RowActions({
         disabled={busy}
         onClick={run(
           () => answerQuestion(mx, room, threadRootId, question, option.key, { bundle: threadBundle }),
-          t('activity.actions.answered', { label: option.label })
+          t('featureUi.quickCapture.list.sent')
         )}
       >
         <Text size="B300" {...ownDirectionBlock}>

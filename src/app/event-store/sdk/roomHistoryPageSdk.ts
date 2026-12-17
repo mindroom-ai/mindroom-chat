@@ -104,9 +104,8 @@ export const paginateRoomHistory = (
         roomEvents.filter((event) => event.getServerAggregatedRelation(THREAD_RELATION_TYPE.name)),
         false
       );
-      [...unknownRelations, ...relations].forEach((event) =>
-        room.relations.aggregateChildEvent(event)
-      );
+      const unplaced = [...unknownRelations, ...relations];
+      unplaced.forEach((event) => room.relations.aggregateChildEvent(event));
       const atEnd = response.end === undefined || response.end === response.start;
       // The forward token stays, so a gappy sync can still be filled.
       if (backwards && complete && atEnd) edge.setPaginationToken(null, dir);
@@ -119,7 +118,7 @@ export const paginateRoomHistory = (
           if (!edge.canApplyPagination(dir, appliedToken)) return false;
         }
         const kept = keepHistoryReplies(room, edge, threadedEvents);
-        holdPageHistoryEvents(room, edge, threadedEvents, kept, placed);
+        holdPageHistoryEvents(room, edge, threadedEvents, kept, placed, unplaced);
       }
       return complete && !atEnd;
     })

@@ -1,4 +1,5 @@
 import {
+  RelationType,
   THREAD_RELATION_TYPE,
   type EventTimeline,
   type MatrixEvent,
@@ -77,7 +78,8 @@ export const holdPageHistoryEvents = (
   timeline: EventTimeline,
   threadedEvents: MatrixEvent[],
   kept: MatrixEvent[],
-  placed: MatrixEvent[]
+  placed: MatrixEvent[],
+  unplaced: MatrixEvent[]
 ): void => {
   const timelineSet = room.getUnfilteredTimelineSet();
   const lateRelations = kept.flatMap((reply) => {
@@ -100,11 +102,20 @@ export const holdPageHistoryEvents = (
       (answer) => !timelineSet.findEventById(answer.getId()!)
     );
   });
+  // A same-page room parent can now be placed before its encrypted reference has a clear type.
+  const sealedRoomReferences = unplaced.filter((event) => {
+    if (!event.isEncrypted() || !event.isRelation(RelationType.Reference)) return false;
+    if (event.getClearContent() && !event.isDecryptionFailure()) return false;
+    const parentId = event.relationEventId;
+    const parent = parentId ? timelineSet.findEventById(parentId) : undefined;
+    return !!parent && parent.getSender() === event.getSender();
+  });
   // A thread's root is a room event as well, saved with the room's own.
   const events = [
     ...threadedEvents.filter((event) => event.threadRootId !== event.getId()),
     ...lateRelations,
     ...roomAnswers,
+    ...sealedRoomReferences,
   ];
   if (events.length === 0) return;
   unsavedByTimeline.set(timeline, [...(unsavedByTimeline.get(timeline) ?? []), ...events]);

@@ -1,4 +1,5 @@
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { RelationType, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import {
   getBundledThreadPreviews,
   type ThreadBundleEvidence,
@@ -26,24 +27,37 @@ export const answerQuestion = async (
 ): Promise<AnswerQuestionResult> => {
   const { eventId, senderId, revisionId, event } = question.revision;
   const viewerId = mx.getUserId() ?? undefined;
-  const unopened = projection && threadId ? room.getThread?.(threadId) : undefined;
-  // On a bundle-only Activity click, recover the first page unless sync already has an answer.
-  if (
-    unopened &&
-    !unopened.initialEventsFetched &&
-    !room.findEventById?.(eventId) &&
-    !readRoomQuestionAnswer(room, question, viewerId)
-  ) {
-    await unopened.initialize();
-    if (
-      !unopened.initialEventsFetched ||
-      mx.getRoom(room.roomId) !== room ||
-      room.getThread(unopened.id) !== unopened
-    )
-      return 'stale';
+  const thread = threadId ? room.getThread?.(threadId) : undefined;
+  if (projection && thread && !readRoomQuestionAnswer(room, question, viewerId)) {
+    const stillCurrent = () =>
+      mx.getRoom(room.roomId) === room && room.getThread(thread.id) === thread;
+    // A cached reply is not evidence that the SDK has reconciled this thread's first page.
+    const pageLoaded = hasLoadedFirstThreadPage(thread);
+    if (!pageLoaded) {
+      await thread.initialize();
+      if (!stillCurrent() || !hasLoadedFirstThreadPage(thread)) return 'stale';
+    }
+    if (pageLoaded || !readRoomQuestionAnswer(room, question, viewerId)) {
+      // Pending ciphertext has not entered the SDK's typed relation collection yet.
+      const pending = thread.events.flatMap((child) => {
+        if (
+          !child.isEncrypted() ||
+          child.getSender() !== senderId ||
+          child.getRoomId() !== room.roomId ||
+          !child.isRelation(RelationType.Reference) ||
+          child.relationEventId !== eventId
+        )
+          return [];
+        const attempt = child.getDecryptionPromise();
+        return attempt ? [attempt] : [];
+      });
+      if (pending.length) {
+        await Promise.allSettled(pending);
+        if (!stillCurrent()) return 'stale';
+      }
+    }
   }
   const { bundle } = projection ?? {};
-  const thread = threadId ? room.getThread?.(threadId) : undefined;
   const root = thread?.rootEvent ?? (threadId ? room.findEventById?.(threadId) : undefined);
   const bundled = root && getBundledThreadPreviews(room, root).reply;
   const projected = bundle && root && getBundledThreadPreviews(room, root, bundle).reply;
