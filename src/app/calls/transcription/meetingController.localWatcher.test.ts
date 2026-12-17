@@ -224,7 +224,7 @@ it('defers local updates throughout capture and delivery, even when opting out',
   );
 });
 
-it.each(['delivery', 'watcher loss'] as const)(
+it.each(['delivery', 'watcher loss', 'helper crash'] as const)(
   'verifies SDK rooms before rearming a local replacement after %s',
   async (rearmAfter) => {
     const x = rig();
@@ -235,15 +235,17 @@ it.each(['delivery', 'watcher loss'] as const)(
       shared.id,
       personal.id,
     ]);
-    if (rearmAfter === 'delivery') {
+    if (rearmAfter !== 'watcher loss') {
       x.consent();
       await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    }
+    if (rearmAfter === 'delivery') {
       x.speech('self');
       x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'auto-end' });
       await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
-    } else {
-      x.emit({ type: 'status', status: { ...(await x.host.getStatus()), watcherEnabled: false } });
     }
+    const lost = { ...(await x.host.getStatus()), watcherEnabled: false };
+    if (rearmAfter === 'watcher loss') x.emit({ type: 'status', status: lost });
 
     const replacement = { ...shared, id: '!replacement:example.org' };
     const request = x.request.getMockImplementation()!;
@@ -260,9 +262,12 @@ it.each(['delivery', 'watcher loss'] as const)(
     });
     x.host.setWatcherConfig.mockClear();
     x.controller.setLocalWatcher({ enabled: true, roomId: replacement.id });
-    if (rearmAfter === 'delivery') {
-      expect(x.host.setWatcherConfig).not.toHaveBeenCalled();
-      x.report('$row');
+    if (rearmAfter !== 'watcher loss') expect(x.host.setWatcherConfig).not.toHaveBeenCalled();
+    if (rearmAfter === 'delivery') x.report('$row');
+    if (rearmAfter === 'helper crash') {
+      // The native bridge sends the session end before publishing its updated status.
+      x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'helper-crashed' });
+      x.emit({ type: 'status', status: lost });
     }
 
     await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalled());
