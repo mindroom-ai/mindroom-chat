@@ -259,7 +259,18 @@ async function mount({
   const select = (start: number, end: number) =>
     selectRange({ anchor: { path: [0, 0], offset: start }, focus: { path: [0, 0], offset: end } });
   const content = () => toPlainText(editor.children);
-  return { editor, content, select, selectRange, editable, render, store, sent, pillRendered, roomId };
+  return {
+    editor,
+    content,
+    select,
+    selectRange,
+    editable,
+    render,
+    store,
+    sent,
+    pillRendered,
+    roomId,
+  };
 }
 const find = (name: string) =>
   [...host.querySelectorAll('button')].find(

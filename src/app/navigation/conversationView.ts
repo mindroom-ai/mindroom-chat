@@ -22,10 +22,13 @@ export const createComposerWorkSignal = () => {
 };
 
 /** App-owned slots may share a draft key across mounts; the composer signal belongs to this view. */
-export const ConversationDraftViewContext = createContext<{
-  view?: string;
-  composerWork: ReturnType<typeof createComposerWorkSignal>;
-} | undefined>(undefined);
+export const ConversationDraftViewContext = createContext<
+  | {
+      view?: string;
+      composerWork: ReturnType<typeof createComposerWorkSignal>;
+    }
+  | undefined
+>(undefined);
 export const useConversationDraftView = (): string | undefined => {
   const view = useContext(ConversationViewContext);
   return useContext(ConversationDraftViewContext)?.view ?? view;

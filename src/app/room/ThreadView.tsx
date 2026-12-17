@@ -177,7 +177,10 @@ export function ThreadView({
   const { roomId } = room;
   const draft = useAppThreadDraft(client, room, threadId, appOwned && !sourceRoom && !forkAt);
   const [composerWork] = useState(createComposerWorkSignal);
-  const draftView = useMemo(() => ({ view: draft?.view, composerWork }), [draft?.view, composerWork]);
+  const draftView = useMemo(
+    () => ({ view: draft?.view, composerWork }),
+    [draft?.view, composerWork]
+  );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
   const composerInteractive = paneAvailable && !loadingRoot;
