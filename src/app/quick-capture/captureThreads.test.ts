@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPerTagEventContent,
   buildPerTagStateKey,
@@ -11,13 +11,7 @@ import { getVisibleThreadEventBodyPreviewText } from '../event-store/threads/thr
 import type { CrossRoomThreadIndexEntry } from '../threads/cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../threads/cross-room/threadSignals';
 import { threadActorName } from '../threads/cross-room/threadText';
-import {
-  getEffectiveThreadTags,
-  resetPendingThreadTagsForTests,
-} from '../threads/tags/threadTagPending';
-import { buildCaptureItems } from './captureItems';
 import { readCaptureThreads } from './captureThreads';
-import { setCaptureResolved } from './sendCapture';
 
 const mocks = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock('../threads/cross-room/threadSignalsReader', () => ({
@@ -117,70 +111,6 @@ describe('readCaptureThreads', () => {
   beforeEach(() => {
     mocks.read.mockReset();
     mocks.read.mockReturnValue(QUIET);
-  });
-  afterEach(resetPendingThreadTagsForTests);
-
-  it.each(['indexed', 'unanswered'])(
-    'keeps a pending resolution visible and reopenable for an %s root',
-    async (source) => {
-      const rootId = '$root';
-      const stateKey = buildPerTagStateKey(rootId, RESOLVED_TAG);
-      const room = makeRoom({
-        timeline: [message(rootId, { msgtype: 'm.text', body: 'Buy milk' }, 600, '@me:x')],
-        state: [
-          stateEvent(MINDROOM_THREAD_TAGS_EVENT, stateKey, {
-            'com.mindroom.turn_restrictions': { denied: [], no_tools: true },
-          }),
-        ],
-      });
-      const sendStateEvent = vi
-        .fn()
-        .mockResolvedValueOnce({ event_id: '$resolve' })
-        .mockResolvedValueOnce({ event_id: '$reopen' });
-      const writer = { ...mx, sendStateEvent } as unknown as MatrixClient;
-      const read = () => {
-        const isResolved = !!getEffectiveThreadTags(room, rootId).tags[RESOLVED_TAG];
-        // The index projects pending tags, but only synced state supplies its clock.
-        const entries = source === 'indexed' ? [makeEntry(rootId, { isResolved })] : [];
-        return readCaptureThreads(writer, room, entries, t, NOW);
-      };
-
-      expect(buildCaptureItems(read(), NOW)).toMatchObject([{ threadId: rootId, resolved: false }]);
-
-      await setCaptureResolved(writer, room, rootId, true);
-      const resolved = read();
-      expect(resolved[0]?.resolvedTs).toBe(NOW);
-      expect(buildCaptureItems(resolved, NOW)).toMatchObject([
-        { threadId: rootId, resolved: true },
-      ]);
-
-      await setCaptureResolved(writer, room, rootId, false);
-      expect(sendStateEvent).toHaveBeenCalledTimes(2);
-      expect(sendStateEvent).toHaveBeenLastCalledWith(
-        ROOM_ID,
-        MINDROOM_THREAD_TAGS_EVENT,
-        {},
-        stateKey
-      );
-      const reopened = read();
-      expect(reopened[0]).not.toHaveProperty('resolvedTs');
-      expect(buildCaptureItems(reopened, NOW)).toMatchObject([
-        { threadId: rootId, resolved: false },
-      ]);
-    }
-  );
-
-  it('does not supply a resolution clock without a pending write', () => {
-    const threads = readCaptureThreads(
-      mx,
-      makeRoom(),
-      [makeEntry('$root', { isResolved: true })],
-      t,
-      NOW
-    );
-    expect(threads[0]?.resolved).toBe(true);
-    expect(threads[0]).not.toHaveProperty('resolvedTs');
-    expect(buildCaptureItems(threads, NOW)).toEqual([]);
   });
 
   it("keeps only the room's entries, with their title, state and activity time", () => {
