@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import {
   expect,
   test,
@@ -523,7 +524,7 @@ test.describe('desktop All Threads browser history', () => {
     const keptReply = kept.locator(`[data-message-id="${linked.replyId}"]`);
     await expect(keptReply).toBeVisible();
     const chooser = page.waitForEvent('filechooser');
-    await kept.getByRole('button', { name: 'Attach files' }).click();
+    await openAttachFiles(page, kept);
     await (
       await chooser
     ).setFiles({

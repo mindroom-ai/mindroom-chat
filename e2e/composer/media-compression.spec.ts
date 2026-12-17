@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
@@ -252,7 +253,7 @@ const attachSingleFile = async (
   file: { name: string; mimeType: string; buffer: Buffer }
 ): Promise<void> => {
   const chooserPromise = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+  await openAttachFiles(page);
   const chooser = await chooserPromise;
   await chooser.setFiles([file]);
 };

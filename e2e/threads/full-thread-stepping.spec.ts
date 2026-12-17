@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -181,7 +182,7 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
   const attachment = column.getByText('orchard-notes.txt', { exact: true });
   const cancelReply = column.getByRole('button', { name: 'Cancel reply' });
   const chooser = page.waitForEvent('filechooser');
-  await column.getByRole('button', { name: 'Attach files' }).click();
+  await openAttachFiles(page, column);
   await (
     await chooser
   ).setFiles({
@@ -262,7 +263,8 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   const column = page.getByTestId('thread-column');
   const choose = async (action: string, name: string) => {
     const picker = page.waitForEvent('filechooser');
-    await column.getByRole('button', { name: action, exact: true }).click();
+    if (action === 'Attach files') await openAttachFiles(page, column);
+    else await column.getByRole('button', { name: action, exact: true }).click();
     await (await picker).setFiles({ name, mimeType: 'image/png', buffer: TINY_PNG });
   };
   await choose('Attach files', 'orchard-original.png');
@@ -385,7 +387,7 @@ test('cross-room stepping waits for attachment preparation', async ({ page }) =>
   const attachment = column.getByText(/^orchard-photo\.(png|webp|jpg)$/);
   try {
     const chooser = page.waitForEvent('filechooser');
-    await column.getByRole('button', { name: 'Attach files' }).click();
+    await openAttachFiles(page, column);
     await (
       await chooser
     ).setFiles({

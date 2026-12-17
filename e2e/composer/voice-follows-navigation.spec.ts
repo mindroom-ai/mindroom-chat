@@ -1,3 +1,4 @@
+import { openComposerMenu } from '../helpers/attachFiles';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -163,7 +164,11 @@ test('a voice recording follows the person and is sent where Send is pressed', a
   // Room A's main view, in space A: the microphone is pressed here.
   await page.goto(`/${encodeURIComponent(world.a.spaceId)}/${encodeURIComponent(world.a.roomId)}`);
   await expect(composer(page).first()).toBeVisible({ timeout: 60_000 });
-  await page.getByRole('button', { name: 'Record voice message', exact: true }).first().click();
+  await (
+    await openComposerMenu(page, page.locator('[data-room-footer]').first())
+  )
+    .getByRole('menuitem', { name: 'Record voice message', exact: true })
+    .click();
   // The browser is launched with a fake microphone, so a capture error here is a failure.
   await expect(capsule(page).first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Voice Recording Error', { exact: true })).toHaveCount(0);
@@ -277,7 +282,11 @@ test('a voice recording follows the person and is sent where Send is pressed', a
   expect(await captureStarts(page)).toBe(1);
   await expect(capsule(page)).toHaveCount(0);
   await expect(indicator(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Record voice message' }).first()).toBeEnabled();
+  const menu = await openComposerMenu(page, thread);
+  await expect(
+    menu.getByRole('menuitem', { name: 'Record voice message', exact: true })
+  ).toBeEnabled();
+  await page.keyboard.press('Escape');
 
   // The voice key (Ctrl+Shift+Space) records for the account too: a tap starts a recording, and a
   // second tap sends it from the composer that has the focus.

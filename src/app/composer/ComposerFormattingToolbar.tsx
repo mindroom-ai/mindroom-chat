@@ -1,12 +1,19 @@
-import { MouseEvent } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { useSlate } from 'slate-react';
+import { Range, Transforms, type Editor } from 'slate';
+import { ReactEditor, useSlate } from 'slate-react';
 import { Box, Icon, Icons, IconSrc } from 'folds';
 import { IconButton, Line } from '../ui/glass/GlassPrimitives';
 import { BlockType, MarkType } from '../editor/types';
 import { isMarkActive, toggleMark } from '../editor/keyboard';
 import { getActiveBlockFormat, toggleBlockFormat } from '../editor/blockFormat';
+import { documentIsRightToLeft } from '../ui/directional';
 import { IconTooltip } from '../ui/IconTooltip';
+import { MenuEntry } from '../ui/MenuEntry';
+import { ComposerMenuButton } from './ComposerMenuButton';
+import * as css from './ComposerFormattingToolbar.css';
+import * as roomCss from './RoomInput.css';
 
 const markControls = [
   { format: MarkType.Bold, icon: Icons.Bold, labelKey: 'sharedUi.toolbar.bold' },
@@ -37,6 +44,24 @@ const blockControls = [
   },
 ] as const;
 
+const markCount = markControls.length;
+const formatCount = markCount + blockControls.length;
+const formatActions = (editor: Editor) => {
+  const activeBlock = getActiveBlockFormat(editor);
+  return [
+    ...markControls.map((control) => ({
+      ...control,
+      pressed: isMarkActive(editor, control.format),
+      onPress: () => toggleMark(editor, control.format),
+    })),
+    ...blockControls.map((control) => ({
+      ...control,
+      pressed: activeBlock === control.format,
+      onPress: () => toggleBlockFormat(editor, control.format),
+    })),
+  ];
+};
+
 // A pointer press would move focus, and with it the caret, out of the text box first.
 const keepEditorFocus = (event: MouseEvent) => event.preventDefault();
 
@@ -45,11 +70,13 @@ function FormatButton({
   icon,
   pressed,
   onPress,
+  inline,
 }: {
   label: string;
   icon: IconSrc;
   pressed: boolean;
   onPress: () => void;
+  inline?: boolean;
 }) {
   return (
     <IconTooltip position="Top" label={label}>
@@ -61,6 +88,7 @@ function FormatButton({
           variant="SurfaceVariant"
           size="300"
           radii="300"
+          className={inline ? classNames(css.Button, roomCss.ComposerIconButton) : undefined}
           onMouseDown={keepEditorFocus}
           onClick={onPress}
         >
@@ -71,48 +99,234 @@ function FormatButton({
   );
 }
 
-/**
- * The composer's formatting row: text marks, then line formats. Rendered inside the editor's
- * Slate context, so each button shows whether its format applies where the caret is.
- */
+const formatDivider = (inline: boolean) => (
+  <Line
+    direction="Vertical"
+    size="300"
+    variant="SurfaceVariant"
+    style={inline ? undefined : { height: '1.25rem' }}
+    className={inline ? css.Divider : undefined}
+  />
+);
+
+/** The phone composer's formatting row: text marks, then line formats. */
 export function ComposerFormattingToolbar() {
   const { t } = useTranslation();
-  const editor = useSlate();
-  const activeBlock = getActiveBlockFormat(editor);
+  const actions = formatActions(useSlate());
   return (
     <Box
       role="toolbar"
       aria-label={t('composer.formatting')}
       gap="100"
       alignItems="Center"
-      // The editor's bottom slot pads it and says whether it wraps: in a row of its own it does,
-      // beside the controls it does not.
       style={{ flexWrap: 'inherit' }}
     >
-      {markControls.map(({ format, icon, labelKey }) => (
-        <FormatButton
-          key={format}
-          label={t(labelKey)}
-          icon={icon}
-          pressed={isMarkActive(editor, format)}
-          onPress={() => toggleMark(editor, format)}
-        />
-      ))}
-      <Line
-        direction="Vertical"
-        size="300"
-        variant="SurfaceVariant"
-        style={{ height: '1.25rem' }}
-      />
-      {blockControls.map(({ format, icon, labelKey }) => (
-        <FormatButton
-          key={format}
-          label={t(labelKey)}
-          icon={icon}
-          pressed={activeBlock === format}
-          onPress={() => toggleBlockFormat(editor, format)}
-        />
+      {actions.map(({ format, icon, labelKey, pressed, onPress }, index) => (
+        <Fragment key={format}>
+          {index === markCount && formatDivider(false)}
+          <FormatButton label={t(labelKey)} icon={icon} pressed={pressed} onPress={onPress} />
+        </Fragment>
       ))}
     </Box>
+  );
+}
+
+type FormattingMetrics = { button: number; gap: number; divider: number };
+
+/** Largest prefix that fits, counting the collapse button and, if needed, the overflow button. */
+export function computeVisibleFormattingCount(
+  slotWidth: number,
+  { button, gap, divider }: FormattingMetrics
+): number {
+  for (let count = formatCount; count > 0; count -= 1) {
+    const buttons = count + (count === formatCount ? 1 : 2);
+    const rule = count > markCount ? divider + gap : 0;
+    if (buttons * button + (buttons - 1) * gap + rule <= slotWidth) return count;
+  }
+  return 0;
+}
+
+/** The desktop/tablet formatting controls occupy the same slot whether collapsed or expanded. */
+export function ComposerInlineFormatting() {
+  const { t } = useTranslation();
+  const editor = useSlate();
+  const [expanded, setExpanded] = useState(false);
+  const [visibleCount, setVisibleCount] = useState<number>();
+  const slotRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const overflowRef = useRef<HTMLButtonElement>(null);
+  const focusSwap = useRef(false);
+  const savedSelection = useRef<{ range: Editor['selection']; marks: Editor['marks'] }>(undefined);
+  const label = t(expanded ? 'composer.hideFormatting' : 'composer.formatting');
+
+  useLayoutEffect(() => {
+    const slot = slotRef.current;
+    const toggle = toggleRef.current;
+    const toolbar = toolbarRef.current;
+    if (!expanded || !slot || !toggle || !toolbar) return undefined;
+    const measure = () => {
+      const count = computeVisibleFormattingCount(parseFloat(getComputedStyle(slot).width), {
+        button: parseFloat(getComputedStyle(toggle).width),
+        gap: parseFloat(getComputedStyle(toolbar).columnGap),
+        divider: 1,
+      });
+      // A focused inline button can move into the menu. Leave focus on a surviving control.
+      const focused = Array.from(toolbar.querySelectorAll('button[aria-pressed]')).indexOf(
+        document.activeElement as HTMLButtonElement
+      );
+      if (
+        focused >= count ||
+        (count === formatCount && document.activeElement === overflowRef.current)
+      ) {
+        toggle.focus();
+      }
+      setVisibleCount(count);
+    };
+    measure();
+    // Neither box depends on how many formats are rendered, so these observations cannot loop.
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(slot);
+    observer.observe(toggle);
+    return () => observer.disconnect();
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!focusSwap.current || (expanded && visibleCount === undefined)) return;
+    focusSwap.current = false;
+    (toolbarRef.current?.querySelector('button') ?? toggleRef.current)?.focus();
+  }, [expanded, visibleCount]);
+
+  const toggle = (keyboard: boolean) => {
+    focusSwap.current = keyboard || !!toolbarRef.current?.contains(document.activeElement);
+    setVisibleCount(undefined);
+    setExpanded(!expanded);
+  };
+  const toggleButton = (
+    <IconTooltip position="Top" label={label}>
+      {(tooltipRef) => (
+        <IconButton
+          ref={(button: HTMLButtonElement | null) => {
+            toggleRef.current = button;
+            tooltipRef(button);
+          }}
+          aria-label={label}
+          aria-expanded={expanded}
+          size="300"
+          radii="300"
+          className={classNames(roomCss.ComposerIconButton, css.Button)}
+          onMouseDown={keepEditorFocus}
+          onClick={(event) => toggle(event.detail === 0)}
+        >
+          <Icon
+            size="100"
+            src={expanded ? Icons.ChevronLeft : Icons.Text}
+            className={expanded ? undefined : css.RevealIcon}
+            data-directional={expanded || undefined}
+          />
+          {!expanded && (
+            <Icon className={css.RevealChevron} src={Icons.ChevronRight} data-directional />
+          )}
+        </IconButton>
+      )}
+    </IconTooltip>
+  );
+  const actions = expanded ? formatActions(editor) : [];
+  const count = visibleCount ?? 0;
+  return (
+    <div ref={slotRef} className={css.Slot} data-inline-formatting="">
+      {expanded ? (
+        <div
+          ref={toolbarRef}
+          role="toolbar"
+          aria-label={t('composer.formatting')}
+          className={css.Toolbar}
+          data-question-composer="busy"
+          onKeyDown={(event) => {
+            if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node))
+              return;
+            if (event.key === 'Escape') {
+              // FocusTrap handles Escape at document level, even before focus enters its menu.
+              if (overflowRef.current?.getAttribute('aria-expanded') === 'true') return;
+              event.preventDefault();
+              event.stopPropagation();
+              toggle(true);
+            } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+              const index = buttons.findIndex((button) => button === event.target);
+              if (index < 0) return;
+              event.preventDefault();
+              const forward = (event.key === 'ArrowRight') !== documentIsRightToLeft();
+              buttons[(index + (forward ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+            }
+          }}
+        >
+          {actions.slice(0, count).map(({ format, icon, labelKey, pressed, onPress }, index) => (
+            <Fragment key={format}>
+              {index === markCount && formatDivider(true)}
+              <FormatButton
+                label={t(labelKey)}
+                icon={icon}
+                pressed={pressed}
+                onPress={onPress}
+                inline
+              />
+            </Fragment>
+          ))}
+          <ComposerMenuButton
+            icon={Icons.HorizontalDots}
+            label={t('composer.moreFormatting')}
+            buttonClassName={css.Button}
+            triggerButtonRef={overflowRef}
+            liveAnchor
+            available={count < formatCount}
+            unavailableFocus={toggleRef}
+            beforeOpen={() => {
+              savedSelection.current = { range: editor.selection, marks: editor.marks };
+            }}
+          >
+            {({ choose }) =>
+              actions.slice(count).map(({ format, icon, labelKey, pressed, onPress }, index) => (
+                <Fragment key={format}>
+                  {index > 0 && count + index === markCount && <Line role="separator" size="300" />}
+                  <MenuEntry
+                    role="menuitemcheckbox"
+                    aria-checked={pressed}
+                    fill={pressed ? 'Soft' : 'None'}
+                    className={roomCss.ComposerMenuItem}
+                    label={t(labelKey)}
+                    icon={icon}
+                    trailing={pressed && <Icon size="50" src={Icons.Check} aria-hidden="true" />}
+                    onSelect={choose(
+                      () => {
+                        const saved = savedSelection.current;
+                        savedSelection.current = undefined;
+                        if (saved?.range) {
+                          if (!editor.selection || !Range.equals(saved.range, editor.selection)) {
+                            Transforms.select(editor, saved.range);
+                          }
+                          editor.marks = saved.marks;
+                        }
+                        onPress();
+                      },
+                      () => {
+                        // Focusing can restore the DOM selection through Slate, which resets marks.
+                        const marks = editor.marks;
+                        ReactEditor.focus(editor);
+                        editor.marks = marks;
+                      }
+                    )}
+                  />
+                </Fragment>
+              ))
+            }
+          </ComposerMenuButton>
+          {toggleButton}
+        </div>
+      ) : (
+        toggleButton
+      )}
+    </div>
   );
 }

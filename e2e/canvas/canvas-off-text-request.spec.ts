@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
@@ -167,7 +168,7 @@ test('a canvas while canvases are off asks for a text version in its thread, nev
   // A file staged in the room's composer is the room's work, not the thread's.
   const attach = async () => {
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Attach files' }).first().click();
+    await openAttachFiles(page, page.locator('[data-room-footer][data-footer-of="room"]'));
     await (
       await chooser
     ).setFiles({
@@ -228,10 +229,7 @@ test('a canvas while canvases are off asks for a text version in its thread, nev
   // A file staged in the thread's composer is the thread's work: it stays, and the request is
   // offered to copy.
   const chooser = page.waitForEvent('filechooser');
-  await page
-    .locator('[data-testid="thread-column"]')
-    .getByRole('button', { name: 'Attach files' })
-    .click();
+  await openAttachFiles(page, page.getByTestId('thread-column'));
   await (
     await chooser
   ).setFiles({

@@ -5,7 +5,7 @@ import {
   attachDisposableJourneyGuards,
   captureJourneyShot,
 } from '../helpers/liveJourney';
-import { fillPollEditor, submitPollEditor } from '../helpers/polls';
+import { fillPollEditor, submitPollEditor, openComposerPoll } from '../helpers/polls';
 
 test.use({
   agentStackArgs: ['--client-sessions'],
@@ -21,7 +21,7 @@ test('creates, changes a vote on, and closes a poll', async ({ page, stack }, te
     name: `Workshop planning ${uniqueWord('poll')}`,
   });
   await page.goto(`/home/${encodeURIComponent(room)}`);
-  await page.getByRole('button', { name: 'Create poll', exact: true }).click({ timeout: 60_000 });
+  await openComposerPoll(page);
   const question = 'What should we make for the workshop?';
   const answers = ['Paper lanterns', 'Clay tiles', 'Seed packets'];
   const editor = page.getByRole('dialog', { name: 'Create poll' });

@@ -2963,6 +2963,8 @@
     "emoji": "Émoji",
     "cancelReply": "Annuler la réponse",
     "moreActions": "Plus d’actions",
+    "moreFormatting": "Plus d’options de mise en forme",
+    "hideFormatting": "Masquer la mise en forme",
     "attachMenu": "Joindre",
     "attachAppLogs": "Joindre les journaux de l’app",
     "lostFiles": "Non conservés avec ce brouillon : {{files}}. Joignez-les à nouveau avant l’envoi.",

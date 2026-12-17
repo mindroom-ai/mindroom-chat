@@ -16,6 +16,7 @@ type ComposerSendButtonProps = {
   label: string;
   /** No other control beside it, so its touch hit area takes the full 44 px width. */
   alone?: boolean;
+  upArrow?: boolean;
   /** An agent replies in the thread now, so holding the button offers the modes. */
   agentReplying: boolean;
   /** Whether the composer holds content to send (text, staged files, or a voice recording). */
@@ -77,6 +78,7 @@ const HOVER_CLOSE_MS = 200;
 export function ComposerSendButton({
   label,
   alone,
+  upArrow,
   agentReplying,
   hasContent,
   empty,
@@ -262,8 +264,9 @@ export function ComposerSendButton({
           onPointerLeave(evt);
         }}
         label={label}
-        icon={Icons.Send}
-        directional
+        icon={upArrow ? Icons.ArrowTop : Icons.Send}
+        directional={!upArrow}
+        className={upArrow ? css.ComposerDesktopSend : undefined}
         variant="Primary"
         onPress={() => {
           closeHover();

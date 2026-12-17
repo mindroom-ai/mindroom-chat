@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Icons } from 'folds';
 import { getDefaultStore } from 'jotai';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -57,6 +58,29 @@ const entryNames = () =>
   );
 
 describe('the composer actions menu', () => {
+  it('keeps desktop formatting and Emoji outside the menu and names the voice shortcut', () => {
+    const onSelect = vi.fn();
+    render(
+      <ComposerActionsMenu
+        onAttach={() => undefined}
+        onAttachAppLogs={() => undefined}
+        voiceAction={{
+          label: 'Record voice message',
+          icon: Icons.Attachment,
+          shortcut: 'voiceRecord',
+          onSelect,
+        }}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2);
+    expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
+    const voice = screen.getByRole('menuitem', { name: 'Record voice message' });
+    expect(voice.getAttribute('aria-keyshortcuts')).toContain('Shift');
+    fireEvent.click(voice);
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
   it('offers no app logs while debug mode is off', () => {
     openMenu();
     expect(entryNames()).toEqual(['Attach files', 'Formatting', 'Emoji']);

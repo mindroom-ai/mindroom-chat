@@ -111,6 +111,7 @@ vi.mock('../useRoomInputVoice', () => ({
     microphone: <button type="button" aria-label="Record voice" data-testid="voice-btn" />,
     microphoneLabel: 'Record voice',
     microphoneDisabled: false,
+    voiceShortcut: 'voiceRecord',
     startRecording: () => true,
     voiceKey: {
       active: () => false,
@@ -364,12 +365,18 @@ describe('RoomInput dictation layout and submit guard', () => {
     layoutState.dictationAvailable = false;
     const unavailable = renderInput({ screenSize: ScreenSize.Desktop });
     expect(screen.queryByTestId('dictate-btn')).toBeNull();
-    expect(inSlot('before', 'voice-btn')).not.toBeNull();
+    expect(screen.queryByTestId('voice-btn')).toBeNull();
+    expect(layoutState.actionsMenuVoiceAction?.label).toBe('Record voice');
     unavailable.unmount();
 
     layoutState.dictationAvailable = true;
     renderInput({ screenSize: ScreenSize.Desktop });
-    expect(inSlot('before', 'voice-btn')).not.toBeNull();
+    expect(inSlot('before', 'more-actions')).not.toBeNull();
+    expect(screen.queryByTestId('voice-btn')).toBeNull();
+    expect(layoutState.actionsMenuVoiceAction).toMatchObject({
+      label: 'Record voice',
+      shortcut: 'voiceRecord',
+    });
     expect(inSlot('after', 'dictate-btn')).not.toBeNull();
     expect(inSlot('after', 'send-btn')).not.toBeNull();
     expect(layoutState.sendAlone).toBe(false);
@@ -379,6 +386,7 @@ describe('RoomInput dictation layout and submit guard', () => {
     const forkFrom = { threadId: '$root', eventId: '$point' };
     const desktop = renderInput({ screenSize: ScreenSize.Desktop, forkFrom });
     expect(screen.queryByTestId('voice-btn')).toBeNull();
+    expect(layoutState.actionsMenuVoiceAction).toBeUndefined();
     expect(inSlot('after', 'dictate-btn')).not.toBeNull();
     expect(inSlot('after', 'send-btn')).not.toBeNull();
     desktop.unmount();

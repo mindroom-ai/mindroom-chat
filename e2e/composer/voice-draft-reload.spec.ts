@@ -1,3 +1,4 @@
+import { openComposerMenu } from '../helpers/attachFiles';
 import {
   expect,
   test,
@@ -132,8 +133,17 @@ const captureJournalCount = (page: Page) =>
     }
   });
 
+const voiceLabel = 'Record voice message';
+const recordVoice = async (page: Page, layout: Layout) =>
+  layout.name === 'phone'
+    ? page.getByRole('button', { name: voiceLabel, exact: true })
+    : (await openComposerMenu(page)).getByRole('menuitem', { name: voiceLabel, exact: true });
+
 const press = async (page: Page, layout: Layout, name: string) => {
-  const button = page.getByRole('button', { name, exact: true });
+  const button =
+    name === voiceLabel
+      ? await recordVoice(page, layout)
+      : page.getByRole('button', { name, exact: true });
   if (layout.name === 'phone') await button.tap();
   else await button.click();
 };
@@ -225,9 +235,7 @@ const openVoiceRoom = async (context: BrowserContext, world: Awaited<ReturnType<
     world.roomId
   );
   await page.goto(`/home/${encodeURIComponent(world.roomId)}`);
-  await expect(page.getByRole('button', { name: 'Record voice message' })).toBeEnabled({
-    timeout: 60_000,
-  });
+  await expect(page.locator('[data-editable-name="RoomInput"]')).toBeVisible({ timeout: 60_000 });
   return page;
 };
 
@@ -251,7 +259,8 @@ const recordingSurvivesClosedPage = async (browser: Browser, layout: Layout, lab
     const recovered = next.getByText(/^Recovered recording · 0:0[456]$/);
     await expect(recovered).toBeVisible({ timeout: 60_000 });
     await expect(next.getByRole('button', { name: 'Discard voice recording' })).toBeVisible();
-    await expect(next.getByRole('button', { name: 'Record voice message' })).toBeDisabled();
+    await expect(await recordVoice(next, layout)).toBeDisabled();
+    if (layout.name !== 'phone') await next.keyboard.press('Escape');
     await press(next, layout, 'Send message');
     await expect.poll(() => voiceMessages(world), { timeout: 45_000 }).toBe(1);
     await expect(recovered).toHaveCount(0);
@@ -278,9 +287,7 @@ const recordingSurvivesClosedPage = async (browser: Browser, layout: Layout, lab
     expect(duration).toBeLessThan(7.5);
 
     await next.reload();
-    await expect(next.getByRole('button', { name: 'Record voice message' })).toBeEnabled({
-      timeout: 60_000,
-    });
+    await expect(await recordVoice(next, layout)).toBeEnabled({ timeout: 60_000 });
     await expect(next.getByText(/Recovered recording/)).toHaveCount(0);
     await expect(next.getByText('Voice send failed', { exact: true })).toHaveCount(0);
     expect(await voiceMessages(world)).toBe(1);
@@ -331,11 +338,10 @@ for (const confirm of [false, true]) {
         await press(page, desktop, 'Discard');
       }
       await expect(prompt).toHaveCount(0);
-      const mic = page.getByRole('button', { name: 'Record voice message' });
-      await expect(mic).toBeEnabled();
+      await expect(await recordVoice(page, desktop)).toBeEnabled();
       await expect.poll(() => captureJournalCount(page)).toBe(0);
       await page.reload();
-      await expect(mic).toBeEnabled({ timeout: 60_000 });
+      await expect(await recordVoice(page, desktop)).toBeEnabled({ timeout: 60_000 });
       await expect(page.getByText(/Recovered recording/)).toHaveCount(0);
       expect(await voiceMessages(world)).toBe(0);
     } finally {

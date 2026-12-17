@@ -285,7 +285,7 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
 const checkDesktop = async (page: Page, world: World, engine: string) => {
   await openRoom(page, world);
   const formatting = button(page, 'Formatting');
-  const rest = await surface(button(page, 'Attach files'));
+  const rest = await surface(button(page, 'More actions'));
   const at = await formatting.boundingBox();
   if (!at) throw new Error('no Formatting button');
   await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);

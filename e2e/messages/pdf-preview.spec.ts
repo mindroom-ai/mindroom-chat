@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { expect, test, type Browser, type Frame, type Locator, type Page } from '@playwright/test';
 import playwrightConfig from '../../playwright.config';
 import { loginWithPassword } from '../helpers/auth';
@@ -80,7 +81,7 @@ const sendPdf = async (
   if ((await viewSwitch.getAttribute('aria-pressed')) === 'true') await viewSwitch.click();
 
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+  await openAttachFiles(page);
   await (
     await chooser
   ).setFiles([{ name: FILE_NAME, mimeType: 'application/pdf', buffer: fieldNotes() }]);

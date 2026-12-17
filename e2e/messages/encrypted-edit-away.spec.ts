@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import {
   expect,
   test,
@@ -479,13 +480,7 @@ test.describe('an encrypted message edited while the reader was away', () => {
       const composer = writerPage.locator('[data-editable-name="RoomInput"]');
       await expect(composer).toBeVisible();
       const chooser = writerPage.waitForEvent('filechooser');
-      const more = writerPage.getByRole('button', { name: 'More actions', exact: true });
-      if (await more.isVisible()) {
-        await more.click();
-        await writerPage.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
-      } else {
-        await writerPage.getByRole('button', { name: 'Attach files', exact: true }).click();
-      }
+      await openAttachFiles(writerPage);
       const fileChooser = await chooser;
       await fileChooser.setFiles({
         name: file,

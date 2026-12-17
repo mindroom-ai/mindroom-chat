@@ -2870,6 +2870,8 @@
     "emoji": "Emoji",
     "cancelReply": "Antwort abbrechen",
     "moreActions": "Weitere Aktionen",
+    "moreFormatting": "Weitere Formatierungen",
+    "hideFormatting": "Formatierung ausblenden",
     "attachMenu": "Anhängen",
     "attachAppLogs": "App-Protokolle anhängen",
     "lostFiles": "Nicht mit diesem Entwurf behalten: {{files}}. Hänge sie vor dem Senden erneut an.",

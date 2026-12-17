@@ -2870,6 +2870,8 @@
     "emoji": "Emoji",
     "cancelReply": "Cancel reply",
     "moreActions": "More actions",
+    "moreFormatting": "More formatting",
+    "hideFormatting": "Hide formatting",
     "attachMenu": "Attach",
     "attachAppLogs": "Attach app logs",
     "lostFiles": "Not kept with this draft: {{files}}. Attach them again before sending.",

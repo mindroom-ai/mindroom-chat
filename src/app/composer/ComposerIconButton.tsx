@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, MouseEvent } from 'react';
+import classNames from 'classnames';
 import { Icon, type IconSrc } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
@@ -6,7 +7,7 @@ import * as css from './RoomInput.css';
 
 type ComposerIconButtonProps = Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
-  'onClick' | 'onMouseDown' | 'aria-label' | 'aria-pressed' | 'className'
+  'onClick' | 'onMouseDown' | 'aria-label' | 'aria-pressed'
 > & {
   label: string;
   icon: IconSrc;
@@ -43,6 +44,7 @@ export function ComposerIconButton({
   alone,
   keepsTextFocus,
   tooltipHidden,
+  className,
   ...buttonProps
 }: ComposerIconButtonProps) {
   return (
@@ -62,7 +64,7 @@ export function ComposerIconButton({
           variant={variant}
           radii="300"
           size="300"
-          className={alone ? css.ComposerLoneButton : css.ComposerIconButton}
+          className={classNames(alone ? css.ComposerLoneButton : css.ComposerIconButton, className)}
         >
           <Icon src={icon} filled={pressed} data-directional={directional || undefined} />
         </IconButton>

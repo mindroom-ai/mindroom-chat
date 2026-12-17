@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import type { Locator, Page } from '@playwright/test';
 import {
   expect,
@@ -69,7 +70,7 @@ const shot = (page: Page, name: string) =>
 /** Stages a text file named `name` in the composer inside `scope`. */
 const stageFile = async (page: Page, scope: Locator, name: string) => {
   const chooser = page.waitForEvent('filechooser');
-  await scope.getByRole('button', { name: 'Attach files' }).click();
+  await openAttachFiles(page, scope);
   await (await chooser).setFiles([{ name, mimeType: 'text/plain', buffer: Buffer.from(name) }]);
   await expect(scope.getByText(name, { exact: true })).toBeVisible({ timeout: 20_000 });
 };

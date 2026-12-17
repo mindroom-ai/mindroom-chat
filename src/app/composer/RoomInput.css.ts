@@ -1,5 +1,6 @@
-import { style } from '@vanilla-extract/css';
-import { color } from 'folds';
+import { fallbackVar, globalStyle, style } from '@vanilla-extract/css';
+import { color, config } from 'folds';
+import { compactControlPadding, compactControlWidth, EditorFrame } from '../editor/Editor.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 
 const noSelect = {
@@ -9,7 +10,29 @@ const noSelect = {
 } as const;
 
 /** The composer's icon buttons, 32 px with 4 px between them: 44 px tall and 36 px wide to a finger. */
-export const ComposerIconButton = style([touchTarget('2px'), noSelect]);
+export const ComposerIconButton = style([
+  touchTarget('2px'),
+  noSelect,
+  {
+    selectors: {
+      [`${EditorFrame} &&`]: {
+        maxWidth: compactControlWidth,
+        paddingInline: fallbackVar(compactControlPadding, config.space.S100),
+      },
+    },
+  },
+]);
+
+globalStyle(`${EditorFrame} ${ComposerIconButton} > svg`, { maxWidth: '100%' });
+
+// Keep the glass material, but give Send the solid primary fill and contrast of a primary action.
+export const ComposerDesktopSend = style({
+  selectors: {
+    '&&&': { background: color.Primary.Main, color: color.Primary.OnMain },
+    '&&&:is(:hover, :focus-visible):not(:disabled)': { background: color.Primary.MainHover },
+    '&&&:active:not(:disabled)': { background: color.Primary.MainActive },
+  },
+});
 
 /** A picker in the composer's row (Home's agent and room): its choice, then a chevron. */
 export const ComposerPickerButton = style([

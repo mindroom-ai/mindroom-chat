@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
@@ -140,7 +141,7 @@ for (const encrypted of [false, true]) {
     );
 
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+    await openAttachFiles(page);
     const fileChooser = await chooser;
     await fileChooser.setFiles({
       name: IMAGE,

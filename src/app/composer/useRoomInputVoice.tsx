@@ -62,6 +62,7 @@ import { revealDirectionControls } from '../ui/directional';
 import { useConversationDraftView } from '../navigation/conversationView';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { isJoined } from '../matrix/state/roomList';
+import type { ShortcutId } from '../shortcuts/shortcuts';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { isMidTurnMode, type MidTurnMode } from '../preferences/midTurnModes';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -120,6 +121,7 @@ type VoiceFeature = {
   microphone: React.ReactNode;
   microphoneLabel: string;
   microphoneDisabled: boolean;
+  voiceShortcut: ShortcutId | undefined;
   startRecording: () => boolean;
   renderRecorder: (onRetryRequest: () => void) => React.ReactNode;
   /** What the voice key (⌃⇧Space, Ctrl+Shift+Space) reads and does here. */
@@ -797,6 +799,7 @@ export const useRoomInputVoice = ({
     microphone,
     microphoneLabel,
     microphoneDisabled,
+    voiceShortcut,
     startRecording,
     renderRecorder,
     voiceKey,

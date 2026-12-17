@@ -1,5 +1,24 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+export const openComposerMenu = async (page: Page, composer: Locator | Page = page) => {
+  await composer.getByRole('button', { name: 'More actions', exact: true }).click();
+  return page.getByRole('menu', { name: 'More actions', exact: true });
+};
+
+export const openAttachFiles = async (page: Page, composer: Locator | Page = page) => {
+  const more = composer.getByRole('button', { name: 'More actions', exact: true });
+  if (await more.isVisible()) {
+    await (
+      await openComposerMenu(page, composer)
+    )
+      .getByRole('menuitem', { name: 'Attach files', exact: true })
+      .click();
+  } else {
+    // Home Ask still has a direct attachment button.
+    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
+  }
+};
+
 export const attachFiles = async (
   page: Page,
   composer: Locator,
@@ -7,13 +26,7 @@ export const attachFiles = async (
   ...moreNames: string[]
 ) => {
   const chooser = page.waitForEvent('filechooser');
-  const more = composer.getByRole('button', { name: 'More actions', exact: true });
-  if (await more.isVisible()) {
-    await more.click();
-    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
-  } else {
-    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
-  }
+  await openAttachFiles(page, composer);
   await (
     await chooser
   ).setFiles(

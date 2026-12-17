@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -168,7 +169,7 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
 
   // A staged file alone also opens the Send menu while an agent replies and carries the picked mode.
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files' }).last().click();
+  await openAttachFiles(page, page.locator('[data-room-footer]').last());
   await (
     await chooser
   ).setFiles({

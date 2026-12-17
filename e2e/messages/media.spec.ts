@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { buildLoginPath } from '../env';
@@ -120,7 +121,7 @@ type StagedFile = { name: string; mimeType: string; buffer: Buffer };
 
 const stageFiles = async (page: Page, files: StagedFile[]) => {
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+  await openAttachFiles(page);
   await (await chooser).setFiles(files);
   for (const file of files) {
     await expect(page.getByText(file.name, { exact: true }).first()).toBeVisible();

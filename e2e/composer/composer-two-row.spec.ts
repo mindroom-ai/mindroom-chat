@@ -10,6 +10,8 @@ import {
   type Page,
 } from '@playwright/test';
 import { modelCatalogStorageKey } from '../../src/app/preferences/accountStorageKeys';
+import { DEBUG_MODE_KEY } from '../../src/app/diagnostics/debugMode';
+import { openComposerMenu } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
@@ -33,9 +35,8 @@ import {
 // shows one row at rest, and expands while the user writes. A tap on a control of the expanded
 // composer reaches that control even when the press takes focus from the text, as iOS does.
 // Who has read the latest message shows at the end of the dock's row above the composer.
-// The formatting toolbar sits on the controls row, after the Formatting button, where the
-// composer is wide enough, and in a row of its own above the controls where it is not. Set
-// COMPOSER_TWO_ROW_SHOTS=<directory> to save the bottom of the screen in the dark theme.
+// Desktop formatting replaces Aa in place and sends what does not fit to a menu.
+// COMPOSER_TWO_ROW_SHOTS=<directory> saves the bottom of the screen in the dark theme.
 const PASSWORD = 'composer-two-row-spec-password';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.COMPOSER_TWO_ROW_SHOTS;
@@ -65,9 +66,9 @@ test.use({
 });
 
 /** A room or DM the author wrote in, which a second member has read to its latest message. */
-const seed = async (section: 'home' | 'direct' = 'home') => {
-  const author = await registerDisposableUser(`ctr_author_${section}_${RUN}`, PASSWORD);
-  const follower = await registerDisposableUser(`ctr_follower_${section}_${RUN}`, PASSWORD);
+const seed = async (section: 'home' | 'direct' = 'home', fixture: string = section) => {
+  const author = await registerDisposableUser(`ctr_author_${fixture}_${RUN}`, PASSWORD);
+  const follower = await registerDisposableUser(`ctr_follower_${fixture}_${RUN}`, PASSWORD);
   const roomId = await createRoom(HOMESERVER, author.accessToken, {
     name: 'Launch planning',
     preset: section === 'direct' ? 'trusted_private_chat' : 'public_chat',
@@ -439,38 +440,26 @@ const widths = (page: Page) =>
     const frame = footer.querySelector('[data-editor-layout]')?.parentElement;
     return {
       frame: frame?.getBoundingClientRect().width ?? 0,
-      rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
       viewport: window.innerWidth,
       area: (footer as HTMLElement).offsetParent?.clientHeight ?? 0,
     };
   });
 
 // The sidebar and gutters take some of the window width. Resize the window, not the editor.
-const resizeComposer = (page: Page, target: number, unit: 'px' | 'rem' = 'px') =>
+const resizeComposer = (page: Page, target: number) =>
   expect
     .poll(
       async () => {
-        const { frame, rem, viewport } = await widths(page);
-        const shift = Math.round(target * (unit === 'rem' ? rem : 1) - frame);
+        const { frame, viewport } = await widths(page);
+        const shift = Math.round(target - frame);
         if (Math.abs(shift) > 1) {
           await page.setViewportSize({ width: viewport + shift, height: 900 });
         }
         return Math.abs(shift);
       },
-      { message: `the composer frame is within 1 px of ${target}${unit}` }
+      { message: `the composer frame is within 1 px of ${target}px` }
     )
     .toBeLessThanOrEqual(1);
-
-/** A frame wide enough for the toolbar beside the controls, logged for the threshold. */
-const expectWideFrame = async (page: Page, what: string) => {
-  const at = await widths(page);
-  console.log(`${what} widths: ${JSON.stringify(at)}`);
-  expect(
-    at.frame / at.rem,
-    `${what}: the composer frame is at least 46rem wide`
-  ).toBeGreaterThanOrEqual(46);
-  return at;
-};
 
 /** The toolbar in a row of its own under the text box and above `control`, the controls row. */
 const expectOwnRow = async (page: Page, what: string, control: Locator) => {
@@ -485,76 +474,118 @@ const expectOwnRow = async (page: Page, what: string, control: Locator) => {
   ).toBeLessThanOrEqual((await boxOf('a control', control)).y);
 };
 
-/** One row: the text beside Send, the toolbar in its own row under them. */
-const expectOneRow = async (page: Page, what: string) => {
-  expect((await geometry(page)).sendBelowText, `${what}: the text shares its row with Send`).toBe(
-    false
-  );
-  const toolbarBox = await boxOf('the toolbar', formattingToolbar(page));
-  const text = await boxOf('the text box', textBox(page));
+const expectInlineGeometry = async (page: Page, toolbar: Locator) => {
+  const at = await geometry(page);
+  expect(at.sendBelowText).toBe(true);
+  expect(at.sendInside).toBe(true);
   const send = await boxOf('Send', button(page, 'Send message'));
-  expect(toolbarBox.y, `${what}: the toolbar has a row of its own`).toBeGreaterThanOrEqual(
-    Math.max(text.y + text.height, send.y + send.height) - 1
-  );
+  const atToolbar = await boxOf('formatting toolbar', toolbar);
+  expect(Math.abs(atToolbar.y + atToolbar.height / 2 - send.y - send.height / 2)).toBeLessThan(2);
+  const overlaps = await roomFooter(page)
+    .locator('[data-editor-layout] button')
+    .evaluateAll((nodes) => {
+      const controls = nodes
+        .map((node) => node.getBoundingClientRect())
+        .sort((a, b) => a.left - b.left);
+      return controls.some(
+        (box, index) => box.right > (controls[index + 1]?.left ?? Infinity) + 0.5
+      );
+    });
+  expect(overlaps, 'toolbar controls do not overlap even in a narrow pane').toBe(false);
+  return send;
 };
 
-test('the formatting toolbar shares the controls row where the composer is wide enough', async ({
+test('desktop formatting stays inline through resize and formats selected text from overflow', async ({
   browser,
   baseURL,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(180_000);
   const world = await seed('direct');
-  // Wide enough for one controls row in a DM.
   const desktop = await signIn(browser, baseURL, world, { viewport: { width: 1600, height: 900 } });
   try {
     const { page } = desktop;
     const formatting = button(page, 'Formatting');
     const toolbar = formattingToolbar(page);
-
+    const overflow = button(page, 'More formatting');
+    const menu = page.getByRole('menu', { name: 'More formatting' });
+    const collapse = button(page, 'Hide formatting');
+    const send = button(page, 'Send message');
+    const text = textBox(page);
+    const draft = 'An inline formatted draft';
+    const formats = toolbar.locator('button[aria-pressed]');
+    await text.fill(draft);
     const closed = await geometry(page);
-    expect(closed.sendBelowText, 'Send sits below the empty DM text box').toBe(true);
-    await formatting.click();
-    await expect(toolbar).toBeVisible();
-    await page.mouse.move(0, 0);
-    await expectWideFrame(page, 'wide desktop');
-    const opened = await geometry(page);
-    const formattingBox = await boxOf('Formatting', formatting);
-    const toolbarBox = await boxOf('the toolbar', toolbar);
-    const centre = (box: { y: number; height: number }) => box.y + box.height / 2;
-    expect(
-      Math.abs(centre(toolbarBox) - centre(formattingBox)),
-      'the toolbar is centred on the controls row'
-    ).toBeLessThanOrEqual(2);
-    expect(toolbarBox.x, 'the toolbar follows the Formatting button').toBeGreaterThan(
-      formattingBox.x + formattingBox.width
+    const closedSend = await boxOf('Send', send);
+    expect(await send.evaluate((node) => getComputedStyle(node).backdropFilter)).not.toBe('none');
+    const aa = await boxOf('Aa', formatting);
+    await formatting.press('Enter');
+    await expect(toolbar.getByRole('button', { name: 'Bold' })).toBeFocused();
+    await expect(formats).toHaveCount(11);
+    const wideNames = await formats.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('aria-label'))
     );
-    expect(
-      Math.abs(opened.height - closed.height),
-      'the composer keeps its height with the toolbar open'
-    ).toBeLessThanOrEqual(0.5);
+    expect((await boxOf('toolbar', toolbar)).x).toBeCloseTo(aa.x);
+    expect(await expectInlineGeometry(page, toolbar)).toEqual(closedSend);
+    expect((await geometry(page)).height).toBe(closed.height);
     await shot(page, 'desktop-formatting-inline');
 
-    // Tab goes from the Formatting button into the toolbar it showed.
-    await formatting.focus();
-    await page.keyboard.press('Tab');
-    await expect(toolbar.getByRole('button').first()).toBeFocused();
+    await resizeComposer(page, 440);
+    await expect(overflow).toBeVisible();
+    const narrowSend = await expectInlineGeometry(page, toolbar);
+    expect((await geometry(page)).height).toBe(closed.height);
+    await overflow.press('Enter');
+    const entries = menu.getByRole('menuitemcheckbox');
+    const expectAllFormats = async () => {
+      const inlineNames = await formats.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute('aria-label'))
+      );
+      expect([...inlineNames, ...(await entries.allTextContents())]).toEqual(wideNames);
+      return inlineNames.length;
+    };
+    const narrowCount = await expectAllFormats();
+    const narrowMenu = await boxOf('overflow menu', menu);
+    await resizeComposer(page, 480);
+    await expect.poll(() => formats.count()).toBeGreaterThan(narrowCount);
+    await expect(menu).toBeVisible();
+    await expectAllFormats();
+    await expect.poll(async () => (await boxOf('overflow menu', menu)).x).not.toBe(narrowMenu.x);
+    await resizeComposer(page, 760);
+    await expect(formats).toHaveCount(11);
+    await expect(menu).toBeHidden();
+    await expect(collapse).toBeFocused();
 
-    await resizeComposer(page, 42, 'rem');
-    await expect(toolbar).toBeVisible();
-    expect((await geometry(page)).sendBelowText).toBe(true);
-    await expectOwnRow(page, '42rem desktop', formatting);
-    await shot(page, 'desktop-formatting-row');
+    await resizeComposer(page, 440);
+    expect(await expectInlineGeometry(page, toolbar)).toEqual(narrowSend);
+    await overflow.press('Enter');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(overflow).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(formatting).toBeFocused();
+    expect(await boxOf('Send', send)).toEqual(narrowSend);
+    expect((await geometry(page)).height).toBe(closed.height);
 
-    // A short room area keeps one row, wide frame or not.
-    await page.setViewportSize({ width: 1600, height: 240 });
-    await expect(toolbar).toBeVisible();
-    const short = await expectWideFrame(page, 'short room area');
-    expect(short.area, 'the room area is short').toBeLessThanOrEqual(240);
-    await expectOneRow(page, 'short room area');
+    // Pointer activation preserves the editor selection, including through the portaled menu.
+    await text.press('ControlOrMeta+a');
+    await formatting.click();
+    await overflow.click();
+    await menu.getByRole('menuitemcheckbox', { name: 'Ordered List', exact: true }).click();
+    await expect(text).toBeFocused();
+    await expect(text.locator('ol')).toHaveText(draft);
+    await send.click();
+    await expect(page.locator('[data-message-id] ol').filter({ hasText: draft })).toBeVisible();
   } finally {
     await desktop.context.close();
   }
+});
 
+test('phone formatting keeps its own row while tablets keep formatting inline in a short viewport', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const world = await seed('direct', 'direct_phone');
   // A phone keeps the toolbar in its own row, even with a frame wide enough to hold it.
   const phone = await signIn(browser, baseURL, world, {
     ...PHONE,
@@ -562,10 +593,6 @@ test('the formatting toolbar shares the controls row where the composer is wide 
   });
   try {
     const { page } = phone;
-    // Zoom out so a phone-sized viewport can still fit a 46rem composer.
-    await page.evaluate(() => {
-      document.documentElement.style.fontSize = '90%';
-    });
     const tap = async (target: Locator) => {
       const box = await boxOf('a control', target);
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
@@ -575,29 +602,25 @@ test('the formatting toolbar shares the controls row where the composer is wide 
     await tap(page.getByRole('menuitemcheckbox', { name: 'Formatting' }));
     await expect(formattingToolbar(page)).toBeVisible();
     await expect(composer(page)).toHaveAttribute('data-composer-expanded', 'true');
-    await expectWideFrame(page, 'phone');
     await expectOwnRow(page, 'phone', more);
 
-    // With a coarse pointer but without the phone layout, the DM still stacks its composer.
     await page.setViewportSize({ width: 900, height: 1100 });
-    await expect(button(page, 'Formatting')).toBeVisible();
-    await expect(formattingToolbar(page)).toBeVisible();
-    expect((await geometry(page)).sendBelowText, 'Send sits below the text on a tablet').toBe(true);
+    const formatting = button(page, 'Formatting');
+    await expect(formatting).toBeVisible();
+    await tap(formatting);
+    await expectInlineGeometry(page, formattingToolbar(page));
 
-    // A short landscape window under a coarse pointer, off the phone size class, keeps one row.
+    // Coarse pointer and off the phone size class, even a short landscape viewport keeps text above.
     await page.setViewportSize({ width: 1600, height: 480 });
-    await expect(formattingToolbar(page)).toBeVisible();
     expect(
       await page.evaluate(
         () =>
           matchMedia('(orientation: landscape) and (max-height: 500px) and (pointer: coarse)')
             .matches
-      ),
-      'the short viewport query matches'
+      )
     ).toBe(true);
-    const landscape = await expectWideFrame(page, 'short viewport');
-    expect(landscape.area, 'the room area is not short').toBeGreaterThan(240);
-    await expectOneRow(page, 'short viewport');
+    expect((await widths(page)).area).toBeGreaterThan(240);
+    await expectInlineGeometry(page, formattingToolbar(page));
   } finally {
     await phone.context.close();
   }
@@ -628,15 +651,26 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
     runtime: { userId: agent.userId, deviceId: 'FIXTURE', curveKey: 'fixture' },
     agentUserIds: [agent.userId],
     supportsRootModel: true,
-    models: [{ key: 'sketch', id: 'sketch', provider: 'sample' }],
+    models: [
+      {
+        key: 'sketch',
+        id: 'sketch',
+        display_name: 'Sketch',
+        provider: 'sample',
+        reasoning_levels: ['low', 'high'],
+        reasoning_default: 'low',
+      },
+    ],
     inherited: [],
   };
   await page.addInitScript(
-    ({ key, value }) => {
+    ({ key, value, debugKey }) => {
       localStorage.setItem('mindroom.threadColumn.layout', '"beside"');
+      localStorage.setItem(debugKey, '1');
       localStorage.setItem(key, value);
     },
     {
+      debugKey: DEBUG_MODE_KEY,
       key: modelCatalogStorageKey(reader.userId),
       value: JSON.stringify({ version: 1, rooms: { [roomId]: [catalog] } }),
     }
@@ -689,61 +723,89 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   const draft = 'Bring a sketch.';
   const formatting = button(page, 'Formatting');
   const toolbar = formattingToolbar(page);
-  const expectFullControls = () =>
-    Promise.all([
-      expect(button(page, 'AI edit')).toBeVisible({ timeout: 20_000 }),
-      expect(button(page, 'Create poll')).toBeVisible(),
-      expect(button(page, 'Dictate')).toBeVisible(),
-      expect(
-        roomFooter(page).getByRole('button', { name: /^Choose model for the next thread/ })
-      ).toBeVisible(),
-    ]);
+  const checkModel = async (scope: Locator, name: RegExp, dialogName = name) => {
+    const model = scope.getByRole('button', { name });
+    await model.click();
+    const picker = page.getByRole('dialog', { name: dialogName });
+    await expect(picker.getByRole('option', { name: /Sketch/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+  };
+  const modelName = /^Choose model for the next thread/;
+  const threadModelName = /^Choose model(?:,|$)/;
+  const checkThreadModel = () => checkModel(thread, threadModelName, /^Model for this thread/);
+  const room = roomFooter(page);
+  const checkActions = async () => {
+    const menu = await openComposerMenu(page, room);
+    await expect(menu.getByRole('menuitem', { name: 'Create poll', exact: true })).toBeEnabled();
+    await expect(
+      menu.getByRole('menuitem', { name: 'Attach app logs', exact: true })
+    ).toBeEnabled();
+    const voice = menu.getByRole('menuitem', { name: 'Record voice message', exact: true });
+    await expect(voice).toBeEnabled();
+    await expect(voice).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+Space');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+  };
+  const expectFullControls = async () => {
+    await expect(button(page, 'AI edit')).toBeVisible({ timeout: 20_000 });
+    await expect(button(page, 'Dictate')).toBeVisible();
+    await expect(room.getByRole('button', { name: modelName })).toBeVisible();
+  };
   await text.fill(draft);
   await expectFullControls();
+  await checkModel(room, modelName);
+  await checkActions();
   await formatting.click();
-  await expect(toolbar).toBeVisible();
+  await checkModel(room, modelName);
+  await expectInlineGeometry(page, toolbar);
+  await button(page, 'Hide formatting').click();
+  await checkModel(room, modelName);
 
-  await resizeComposer(page, 648);
-  await expectOwnRow(page, 'crowded desktop', formatting);
-
-  await resizeComposer(page, 740);
-  const lastFormat = toolbar.getByRole('button').last();
-  const last = await boxOf('the last formatting action', lastFormat);
-  const emoji = await boxOf('Emoji', button(page, 'Emoji'));
-  expect(Math.abs(last.y - emoji.y), 'formatting shares the controls row').toBeLessThan(5);
-  expect(last.x + last.width, 'formatting stops before Emoji').toBeLessThan(emoji.x);
-  await lastFormat.click({ trial: true });
-
-  await formatting.click();
-  await expect(toolbar).toBeHidden();
   await navigate(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
-  await page.getByTestId('thread-column').getByRole('separator').press('End');
-  await expect
-    .poll(async () => (await roomFooter(page).boundingBox())?.width, {
-      message: 'minimum room pane',
-    })
-    .toBe(360);
+  const column = page.getByTestId('thread-column');
+  const thread = column.locator('[data-footer-of="thread"]');
+  await checkThreadModel();
+  await thread.getByRole('button', { name: 'Formatting', exact: true }).click();
+  await checkThreadModel();
+  await thread.getByRole('button', { name: 'Hide formatting', exact: true }).click();
+  await checkThreadModel();
+  await column.getByRole('separator').press('End');
+  await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(360);
   await expect(text).toHaveText(draft);
   await expectFullControls();
+  await formatting.click();
+  await expect(button(page, 'More formatting')).toBeVisible();
+  await expectInlineGeometry(page, toolbar);
 
-  const normal = await geometry(page);
-  expect(normal.sendBelowText, 'the draft stays above Send').toBe(true);
-  expect(normal.sendInside, 'both edges of Send fit inside the composer').toBe(true);
   const send = button(page, 'Send message');
+  await page.setViewportSize({ width: (await widths(page)).viewport, height: 240 });
+  await expect.poll(async () => (await widths(page)).area).toBeLessThanOrEqual(240);
+  await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(360);
+  await expectFullControls();
+  await expectInlineGeometry(page, toolbar);
   await send.click({ trial: true });
 
-  // Shorten the window without widening the split or removing any composer controls.
-  const { viewport } = await widths(page);
-  await page.setViewportSize({ width: viewport, height: 240 });
-  await expect.poll(async () => (await widths(page)).area).toBeLessThanOrEqual(240);
-  await expect.poll(async () => (await roomFooter(page).boundingBox())?.width).toBe(360);
+  // Enlarge the CSS pixel as at 150% Page Zoom. Keep the measured pane width while changing
+  // viewport size and direction, which would otherwise reconfigure the split itself.
+  await page.setViewportSize({ width: 1770, height: 1350 });
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = '150%';
+    document.documentElement.dir = 'rtl';
+  });
+  await navigate(roomPath);
   await expectFullControls();
-  const short = await geometry(page);
-  expect(short.textWidth, 'shortening the pane leaves the full draft width').toBeCloseTo(
-    normal.textWidth,
-    0
-  );
-  expect(short.sendBelowText, 'the short narrow pane keeps the draft above Send').toBe(true);
-  expect(short.sendInside, 'Send fits even when the pane is short').toBe(true);
+  await room.evaluate((footer) => {
+    (footer as HTMLElement).style.inlineSize = '360px';
+  });
+  if (await toolbar.isVisible()) await button(page, 'Hide formatting').click();
+  await formatting.click();
+  await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(360);
+  await expect(button(page, 'More formatting')).toBeVisible();
+  const before = await expectInlineGeometry(page, toolbar);
+  expect(
+    (await boxOf('leading model picker', room.getByRole('button', { name: modelName }))).x
+  ).toBeGreaterThan(before.x);
+  await room.getByRole('button', { name: modelName }).click({ trial: true });
   await send.click({ trial: true });
 });

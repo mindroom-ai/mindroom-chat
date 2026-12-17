@@ -2870,6 +2870,8 @@
     "emoji": "Emoji",
     "cancelReply": "Yanıtı iptal et",
     "moreActions": "Diğer işlemler",
+    "moreFormatting": "Diğer biçimlendirme seçenekleri",
+    "hideFormatting": "Biçimlendirmeyi gizle",
     "attachMenu": "Ekle",
     "attachAppLogs": "Uygulama günlüklerini ekle",
     "lostFiles": "Bu taslakla saklanmadı: {{files}}. Göndermeden önce yeniden ekleyin.",

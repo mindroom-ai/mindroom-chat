@@ -81,7 +81,7 @@ import { getReplyThreadRootId } from '../matrix/send/composeMessageRelation';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { hasExplicitThreadContext, hasMatchingReplyDraft } from './roomInputSendSession';
 import { ComposerIconButton } from './ComposerIconButton';
-import { ComposerFormattingToolbar } from './ComposerFormattingToolbar';
+import { ComposerFormattingToolbar, ComposerInlineFormatting } from './ComposerFormattingToolbar';
 import { ComposerActionsMenu } from './ComposerActionsMenu';
 import { ComposerAttachButton } from './ComposerAttachButton';
 import { ComposerSendButton } from './ComposerSendButton';
@@ -1447,6 +1447,7 @@ export function RoomInput({
   const sendLabel = dictationCanSend
     ? t('composer.dictation.finishAndSend')
     : t('composer.sendMessage');
+  const desktopTools = !phone && !ask;
   const emojiLabel = t('composer.emoji');
   const boardOpen = emojiAnchor !== undefined;
   const composerEmpty =
@@ -1649,7 +1650,7 @@ export function RoomInput({
         // The composer floats over the timeline and the cards, which scroll beneath it.
         className={classNames(glassDenseOverBackdrop, forkFrom && ComposerForkDraft)}
         // A phone keeps the formatting toolbar in a row of its own however wide its composer.
-        inlineBottom={!phone}
+        inlineBottom={desktopTools}
         placeholder={ask?.placeholder ?? placeholder}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
@@ -1710,39 +1711,41 @@ export function RoomInput({
           ) : (
             <>
               {modelPicker}
-              <ComposerAttachButton
+              <ComposerActionsMenu
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}
+                onCreatePoll={pollAllowed ? () => openPollEditor() : undefined}
+                voiceAction={
+                  voiceActive
+                    ? {
+                        label: voice.microphoneLabel,
+                        icon: VoiceMessageIcon,
+                        disabled: voice.microphoneDisabled,
+                        shortcut: voice.voiceShortcut,
+                        onSelect: voice.startRecording,
+                      }
+                    : undefined
+                }
               />
-              {pollAllowed && (
-                <ComposerIconButton
-                  label={t('featureUi.polls.createTitle')}
-                  icon={Icons.UnorderList}
-                  onPress={() => openPollEditor()}
-                />
-              )}
-              {/* A fork draft records no voice: one would start a thread, not the fork. */}
-              {!forkFrom && voice.microphone}
-              <ComposerIconButton
-                label={t('composer.formatting')}
-                icon={Icons.Text}
-                pressed={formattingOpen}
-                onPress={toggleFormatting}
-              />
-            </>
-          )
-        }
-        bottom={formattingOpen && <ComposerFormattingToolbar />}
-        after={
-          <>
-            {!phone && !ask && (
               <ComposerIconButton
                 label={emojiLabel}
                 icon={Icons.Smile}
                 pressed={boardOpen && boardTab === 'Emoji'}
                 onPress={(event) => openBoard('Emoji', event.currentTarget.getBoundingClientRect())}
               />
-            )}
+              <AiEditSparkle ai={aiEdit} />
+            </>
+          )
+        }
+        bottom={
+          desktopTools ? (
+            <ComposerInlineFormatting />
+          ) : (
+            formattingOpen && <ComposerFormattingToolbar />
+          )
+        }
+        after={
+          <>
             <PopOut
               anchor={emojiAnchor}
               position="Top"
@@ -1776,13 +1779,14 @@ export function RoomInput({
                 onAttachAppLogs={attachments.attachAppLogs}
               />
             )}
-            <AiEditSparkle ai={aiEdit} />
+            {!desktopTools && <AiEditSparkle ai={aiEdit} />}
             {dictation.button}
             {showPhoneEmptyVoice ? (
               voice.microphone
             ) : (
               <ComposerSendButton
                 label={sendLabel}
+                upArrow={desktopTools}
                 alone={phone && !dictation.available}
                 agentReplying={agentReplying}
                 hasContent={() =>

@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import type { Locator, Page, Route } from '@playwright/test';
 import {
   expect,
@@ -49,7 +50,7 @@ const holdUploads = async (page: Page) => {
 /** Stages a text file in the column's composer, types `caption` and sends both with Enter. */
 const sendFileWithCaption = async (page: Page, fileName: string, caption: string) => {
   const chooser = page.waitForEvent('filechooser');
-  await column(page).getByRole('button', { name: 'Attach files' }).click();
+  await openAttachFiles(page, column(page));
   await (
     await chooser
   ).setFiles([{ name: fileName, mimeType: 'text/plain', buffer: Buffer.from(fileName) }]);

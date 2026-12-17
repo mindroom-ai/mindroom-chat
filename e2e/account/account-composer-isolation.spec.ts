@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { switchToStoredUsername } from '../helpers/accounts';
 import { buildLoginPath } from '../env';
@@ -132,7 +133,7 @@ test("a second account in a shared room gets none of the first account's compose
   await page.getByRole('button', { name: 'Reply', exact: true }).click();
   await expect(cancelReply(page)).toBeVisible();
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+  await openAttachFiles(page);
   await (
     await chooser
   ).setFiles({ name: FILE_NAME, mimeType: 'text/plain', buffer: Buffer.from('Beans, then peas.') });

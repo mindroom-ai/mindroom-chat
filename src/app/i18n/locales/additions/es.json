@@ -2963,6 +2963,8 @@
     "emoji": "Emoji",
     "cancelReply": "Cancelar respuesta",
     "moreActions": "Más acciones",
+    "moreFormatting": "Más opciones de formato",
+    "hideFormatting": "Ocultar formato",
     "attachMenu": "Adjuntar",
     "attachAppLogs": "Adjuntar registros de la app",
     "lostFiles": "No se conservaron con este borrador: {{files}}. Vuelve a adjuntarlos antes de enviar.",

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Icons, type IconSrc, type RectCords } from 'folds';
+import type { ShortcutId } from '../shortcuts/shortcuts';
 import { MenuEntry } from '../ui/MenuEntry';
 import { useDebugMode } from '../diagnostics/useDebugMode';
 import { ComposerMenuButton } from './ComposerMenuButton';
@@ -9,26 +10,27 @@ export type ComposerExtraVoiceAction = {
   label: string;
   icon: IconSrc;
   disabled?: boolean;
+  shortcut?: ShortcutId;
   onSelect: () => void;
 };
 
 type ComposerActionsMenuProps = {
-  formattingOpen: boolean;
+  formattingOpen?: boolean;
   onAttach(): void;
   /** Stages this device's diagnostics as a file; offered while debug mode is on. */
   onAttachAppLogs(): void;
-  onToggleFormatting(): void;
+  onToggleFormatting?: () => void;
   /** Opens the emoji board at the given place, the "More actions" button. */
-  onEmoji(anchor: RectCords): void;
+  onEmoji?: (anchor: RectCords) => void;
   /** Opens the poll editor in this composer's destination. */
   onCreatePoll?: () => void;
-  /** Alternate voice action on phones when dictation is available. */
+  /** Voice action when voice recording is not a standalone button. */
   voiceAction?: ComposerExtraVoiceAction;
 };
 
 /**
- * The phone composer's "More actions" button and its menu: Attach files, Formatting and Emoji,
- * the controls a phone row has no room for, and Attach app logs while debug mode is on.
+ * The conversation composer's attachment and action menu. Phones also shelve Formatting and
+ * Emoji here to leave more room for text.
  */
 export function ComposerActionsMenu({
   formattingOpen,
@@ -71,14 +73,16 @@ export function ComposerActionsMenu({
               onSelect={choose(onCreatePoll)}
             />
           )}
-          <MenuEntry
-            role="menuitemcheckbox"
-            aria-checked={formattingOpen}
-            className={css.ComposerMenuItem}
-            label={t('composer.formatting')}
-            icon={Icons.Text}
-            onSelect={choose(onToggleFormatting)}
-          />
+          {onToggleFormatting && (
+            <MenuEntry
+              role="menuitemcheckbox"
+              aria-checked={formattingOpen ?? false}
+              className={css.ComposerMenuItem}
+              label={t('composer.formatting')}
+              icon={Icons.Text}
+              onSelect={choose(onToggleFormatting)}
+            />
+          )}
           {voiceAction && (
             <MenuEntry
               role="menuitem"
@@ -86,16 +90,19 @@ export function ComposerActionsMenu({
               label={voiceAction.label}
               icon={voiceAction.icon}
               disabled={voiceAction.disabled}
+              shortcut={voiceAction.shortcut}
               onSelect={choose(voiceAction.onSelect)}
             />
           )}
-          <MenuEntry
-            role="menuitem"
-            className={css.ComposerMenuItem}
-            label={t('composer.emoji')}
-            icon={Icons.Smile}
-            onSelect={chooseAt(onEmoji)}
-          />
+          {onEmoji && (
+            <MenuEntry
+              role="menuitem"
+              className={css.ComposerMenuItem}
+              label={t('composer.emoji')}
+              icon={Icons.Smile}
+              onSelect={chooseAt(onEmoji)}
+            />
+          )}
         </>
       )}
     </ComposerMenuButton>

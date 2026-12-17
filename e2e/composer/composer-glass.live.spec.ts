@@ -124,8 +124,8 @@ for (const [themeId, width] of [
       const editor = page.locator('[data-editable-name="RoomInput"]');
       const composer = editor.locator('xpath=../../..');
       const buttons = composer.getByRole('button');
-      // Phones show More actions, voice and Send; wider screens show six, including Create poll.
-      const buttonCount = width <= 480 ? 3 : 6;
+      // Phones show More actions, voice and Send; desktop adds direct Emoji and Formatting.
+      const buttonCount = width <= 480 ? 3 : 4;
       await expect(buttons).toHaveCount(buttonCount);
       const typing = page.getByText('Avery is typing...', { exact: true });
       const setTyping = async (active: boolean) => {
@@ -223,9 +223,11 @@ for (const [themeId, width] of [
       await setTyping(false);
       await expect(typing).toHaveCount(0);
       // Phones reach Formatting through the More actions menu; wider screens have its button.
-      const toggleFormatting = async () => {
+      const toggleFormatting = async (expanded: boolean) => {
         if (width > 480) {
-          await composer.getByRole('button', { name: 'Formatting', exact: true }).click();
+          await composer
+            .getByRole('button', { name: expanded ? 'Hide formatting' : 'Formatting', exact: true })
+            .click();
           return;
         }
         await page.getByRole('button', { name: 'More actions', exact: true }).click();
@@ -234,7 +236,7 @@ for (const [themeId, width] of [
           .getByRole('menuitemcheckbox', { name: 'Formatting' })
           .click();
       };
-      await toggleFormatting();
+      await toggleFormatting(false);
       await expect.poll(() => buttons.count()).toBeGreaterThan(buttonCount);
       expect(
         await buttons.evaluateAll((nodes) =>
@@ -242,7 +244,7 @@ for (const [themeId, width] of [
         )
       ).toBe(true);
       await page.screenshot({ path: testInfo.outputPath('composer-formatting.png') });
-      await toggleFormatting();
+      await toggleFormatting(true);
       await expect(buttons).toHaveCount(buttonCount);
       await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
       const body = 'The glass controls keep the conversation moving.';

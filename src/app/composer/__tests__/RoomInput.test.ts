@@ -499,7 +499,25 @@ vi.mock('../useTypingStatusUpdater', () => ({
 }));
 
 vi.mock('../ComposerActionsMenu', () => ({
-  ComposerActionsMenu: () => React.createElement('button', { 'aria-label': 'More actions' }),
+  ComposerActionsMenu: ({
+    onAttach,
+    voiceAction,
+  }: {
+    onAttach: () => void;
+    voiceAction?: import('../ComposerActionsMenu').ComposerExtraVoiceAction;
+  }) =>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement('button', { 'aria-label': 'More actions' }),
+      React.createElement('button', { 'aria-label': 'Attach files', onClick: onAttach }),
+      voiceAction &&
+        React.createElement('button', {
+          'aria-label': voiceAction.label,
+          disabled: voiceAction.disabled,
+          onClick: voiceAction.onSelect,
+        })
+    ),
 }));
 vi.mock('../dictation/useRoomInputDictation', () => ({
   useRoomInputDictation: () => ({

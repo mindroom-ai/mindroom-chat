@@ -1,3 +1,4 @@
+import { openAttachFiles } from '../helpers/attachFiles';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { expectLoggedInShellStable, loginWithPassword } from '../helpers/auth';
@@ -262,7 +263,7 @@ for (const scope of ['global', 'space'] as const) {
       await replyTo(row(main(page), reply));
       await composer(main(page)).fill('A separate lantern draft');
       const chooser = page.waitForEvent('filechooser');
-      await main(page).getByRole('button', { name: 'Attach files' }).click();
+      await openAttachFiles(page, main(page));
       await (
         await chooser
       ).setFiles([

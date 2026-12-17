@@ -16,8 +16,7 @@ const textMinHeight = createVar();
 /** For the text box's own style: Slate's inline minimum would otherwise override a class. */
 export const textMinHeightStyle = { minHeight: fallbackVar(textMinHeight, '0px') };
 // The bottom slot (the formatting toolbar): its padding, whether its row may wrap, and the
-// display of the hairline before it, which a stacked layout wide enough to hold it on the
-// controls row changes.
+// display of the hairline before it when it sits on the controls row.
 const bottomPadding = createVar();
 const bottomWrap = createVar();
 const bottomRule = createVar();
@@ -40,24 +39,26 @@ export const Editor = style([
   },
 ]);
 
-// The frame of a stacked composer that may hold its bottom row on the controls row, which its
-// layout measures; a phone's composer goes without it. Its width comes from its parent, never
-// from its content.
+// Desktop/tablet conversation composers compact their controls based on their own width.
 const frame = createContainer();
 export const EditorFrame = style({ containerName: frame, containerType: 'inline-size' });
 
-// Reserve room for the model chip with effort bars, Attach, Poll, voice and Formatting on
-// the leading side, and Emoji, AI edit, dictation and Send on the trailing side. With the
-// toolbar, slot padding, gaps and dividers, they need about 45rem at the default zoom.
-const inlineBottomWidth = '46rem';
-// The full controls need about 24rem. Keep a separate draft row below the former slim boundary.
 const narrowFrame = `${frame} (width < 32rem)`;
 const stackedAreas = '"text text text" "bottom bottom bottom" "before . after"';
+export const compactControlWidth = createVar();
+export const compactControlPadding = createVar();
+export const compactControlGap = createVar();
 
 export const EditorOptions = style({
   padding: config.space.S200,
   flexWrap: fallbackVar(controlsWrap, 'nowrap'),
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+  '@container': {
+    [narrowFrame]: {
+      paddingInline: '4px',
+      columnGap: '4px',
+    },
+  },
 });
 
 // One row: the controls beside the text box, the bottom row under all three.
@@ -87,42 +88,42 @@ export const EditorGrid = style({
   alignItems: 'start',
 });
 
-// Two rows, as in T3 Code: the text on top, at least two lines tall, inset from the frame; the
-// bottom row (the formatting toolbar) under it; the controls in a row of their own at the
-// bottom, the leading ones at the start and the trailing ones at the end. A frame wide enough
-// puts the toolbar on the controls row instead, after the leading controls (its Formatting
-// button), so the composer does not grow. A phone held sideways is too short for two rows, and
-// so is a room area its keyboard leaves short (which no media query sees under Safari's
-// keyboard): both keep one row, and come after the wide frame's rule to win over it.
+const stackedText = {
+  [textPaddingTop]: config.space.S300,
+  [textPaddingBottom]: config.space.S100,
+  [textPaddingInline]: config.space.S300,
+  [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${config.space.S300} + ${config.space.S100})`,
+};
+
+// Phones and Home keep the bottom slot in its own row, and compact into one row in short areas.
 export const EditorGridStacked = style({
-  vars: {
-    [textPaddingTop]: config.space.S300,
-    [textPaddingBottom]: config.space.S100,
-    [textPaddingInline]: config.space.S300,
-    // Let the auto-sized tracks give up width in a narrow split pane instead of clipping Send.
-    [controlsWrap]: 'wrap',
-    [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${config.space.S300} + ${config.space.S100})`,
-  },
+  vars: { ...stackedText, [controlsWrap]: 'wrap' },
   gridTemplateAreas: stackedAreas,
   alignItems: 'center',
   '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
+  '@container': { [shortRoomArea]: { ...rowLayout, alignItems: 'start' } },
+});
+
+const shortInlineText = { vars: { [textMinHeight]: '0px' } };
+export const EditorGridInline = style({
+  vars: {
+    ...stackedText,
+    [bottomPadding]: '0',
+    [bottomWrap]: 'nowrap',
+    [bottomRule]: 'block',
+    [controlsWrap]: 'nowrap',
+  },
+  gridTemplateAreas: '"text text text" "before bottom after"',
+  alignItems: 'center',
+  '@media': { [shortViewport]: shortInlineText },
   '@container': {
-    [`${frame} (min-width: ${inlineBottomWidth})`]: {
-      vars: {
-        [bottomPadding]: '0',
-        [bottomWrap]: 'nowrap',
-        [bottomRule]: 'block',
-        [controlsWrap]: 'nowrap',
-      },
-      gridTemplateAreas: '"text text text" "before bottom after"',
-      '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
-    },
-    [shortRoomArea]: { ...rowLayout, alignItems: 'start' },
-    // Only desktop/tablet editors have this frame. A short narrow split has no room for text
-    // beside the controls: keep it above them, still with the short area's single-line minimum.
+    [shortRoomArea]: shortInlineText,
     [narrowFrame]: {
-      gridTemplateAreas: stackedAreas,
-      vars: { [textPaddingInline]: config.space.S300, [controlsWrap]: 'wrap' },
+      vars: {
+        [compactControlWidth]: '28px',
+        [compactControlPadding]: '2px',
+        [compactControlGap]: '4px',
+      },
     },
   },
 });
@@ -136,11 +137,11 @@ export const EditorSlotBottom = style({
   minWidth: 0,
   display: 'flex',
   alignItems: 'center',
-  gap: config.space.S200,
+  gap: fallbackVar(compactControlGap, config.space.S200),
   padding: bottomPadding,
   flexWrap: bottomWrap,
   selectors: {
-    // The hairline between the Formatting button and its toolbar, as the toolbar's own line.
+    // The hairline between the leading controls and formatting.
     '&::before': {
       content: '""',
       display: bottomRule,

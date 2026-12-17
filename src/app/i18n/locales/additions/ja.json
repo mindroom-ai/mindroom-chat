@@ -2777,6 +2777,8 @@
     "emoji": "絵文字",
     "cancelReply": "返信をキャンセル",
     "moreActions": "その他の操作",
+    "moreFormatting": "その他の書式設定",
+    "hideFormatting": "書式設定を非表示",
     "attachMenu": "添付",
     "attachAppLogs": "アプリのログを添付",
     "lostFiles": "この下書きでは保持されませんでした: {{files}}。送信する前にもう一度添付してください。",
