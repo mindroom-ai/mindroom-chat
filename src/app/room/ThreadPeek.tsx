@@ -48,7 +48,10 @@ import { parseMatrixToRoomEvent } from '../matrix/matrix-to';
 import { mxcUrlToHttp } from '../matrix/mediaUrl';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
-import { hasPendingQuietDecryption, isTrustedQuietProgress } from '../matrix/protocol/silentScheduleRun';
+import {
+  hasPendingQuietDecryption,
+  isTrustedQuietProgress,
+} from '../matrix/protocol/silentScheduleRun';
 import { collectThreadApprovals } from '../matrix/protocol/threadApprovalModel';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';

@@ -42,7 +42,11 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
-import { projectThreadSilentRuns, quietThreadNoticeRoom, useThreadSilentRuns } from './useThreadSilentRuns';
+import {
+  projectThreadSilentRuns,
+  quietThreadNoticeRoom,
+  useThreadSilentRuns,
+} from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
   room: Room;
