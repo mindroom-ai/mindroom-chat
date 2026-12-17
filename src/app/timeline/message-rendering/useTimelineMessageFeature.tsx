@@ -1014,11 +1014,11 @@ export const useTimelineMessageFeature = ({
         kind === 'message' && isAgentReply
           ? getReplyTiming(event.getTs(), content, editedEvent)
           : undefined;
-      const message = (
+      const message = (hidden = false) => (
         <React.Fragment key={eventId}>
           <Message
-            data-message-id={!shelved || shelved.showEventId ? eventId : undefined}
-            data-message-item={shelved || options?.groupTail ? undefined : row.index}
+            data-message-id={!hidden && (!shelved || shelved.showEventId) ? eventId : undefined}
+            data-message-item={hidden || shelved || options?.groupTail ? undefined : row.index}
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
@@ -1172,13 +1172,15 @@ export const useTimelineMessageFeature = ({
           )}
         </React.Fragment>
       );
+      const hint = 'io.mindroom.start_collapsed';
+      const disclose = content[hint] === true && readReplyPhase(content) === 'live';
+      // The writer removes the hint on settlement; keep the original parent's message mounted.
       if (
         !options &&
         !historicalActivity &&
         contentProps.eventType === 'm.room.message' &&
         isAgentReply &&
-        content['io.mindroom.start_collapsed'] === true &&
-        readReplyPhase(content) === 'live'
+        (disclose || event.getOriginalContent()[hint] === true)
       ) {
         return (
           <CollapsedTurn
@@ -1188,13 +1190,14 @@ export const useTimelineMessageFeature = ({
             rowIndex={row.index}
             displayName={contentProps.displayName}
             timing={replyTiming}
-            toolCount={getAiRunInfo(content)?.toolCount}
+            toolCount={disclose ? getAiRunInfo(content)?.toolCount : undefined}
+            disclose={disclose}
           >
             {message}
           </CollapsedTurn>
         );
       }
-      return message;
+      return message();
     },
     [
       canPinEvent,

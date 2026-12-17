@@ -89,6 +89,7 @@ it('keeps the writer’s collapsed notice as a Compact root from pending to dura
       },
     })
   );
+  expect(parent.getContent()['io.mindroom.stream_status']).toBe('streaming');
   expect(isZeroReplyStandaloneThreadRootEvent(parent, NOW)).toBe(true);
 });
 

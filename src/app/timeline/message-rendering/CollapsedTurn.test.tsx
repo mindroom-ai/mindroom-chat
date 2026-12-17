@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ContextType } from 'react';
+import { flushSync } from 'react-dom';
 import { MatrixEvent, type IContent } from 'matrix-js-sdk';
 import { createEditor } from 'slate';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { FindRevealContext, type FindRevealConsumer } from '../../messages/findReveal';
+import { LIVE_REASONING_KEY } from '../../messages/live/useLiveReplyContent';
 import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
 import { agentId, makeUiRoom, roomId } from '../../ui-actions/testUtils';
@@ -187,7 +189,7 @@ it.each([
 ])('opens the ordinary reply and stays open across edits in $view', async ({ threadId }) => {
   const first = reply('$check-one', pending('Looking at the beds.'), threadId);
   const other = reply('$check-two', live('Checking the shed.'), threadId);
-  const { mx, update } = await mount([first, other], threadId, first.getId());
+  const { container, mx, update } = await mount([first, other], threadId, first.getId());
   const controls = screen.getAllByRole('button', {
     name: WORKING,
     expanded: false,
@@ -229,6 +231,21 @@ it.each([
     { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$check-one', key: '🛑' } },
     expect.any(String)
   );
+  expect(screen.getByRole('button', { name: 'Stop reply' }).getAttribute('aria-disabled')).toBe(
+    'true'
+  );
+  act(() => {
+    flushSync(() => control.click());
+    expect(panel?.hidden).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
+    expect(container.querySelectorAll('[data-message-id="$check-one"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-message-item="0"]')).toHaveLength(1);
+  });
+  fireEvent.click(control);
+  const stopping = screen.getByRole('button', { name: 'Stop reply' });
+  expect(stopping.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(stopping);
+  expect(mx.sendEvent).toHaveBeenCalledTimes(1);
 
   update([other]);
   expect(working(false)).toBeTruthy();
@@ -251,6 +268,52 @@ it.each([
   expect(screen.queryByRole('button', { name: WORKING, expanded: false })).toBeNull();
 });
 
+it('keeps opened thinking and tools visible when the marked reply finishes', async () => {
+  const parent = reply('$working', pending('Queued'), ROOT);
+  const workContent = {
+    format: 'org.matrix.custom.html',
+    'io.mindroom.tool_trace': {
+      version: 2,
+      events: [{ type: 'tool_call_completed', tool_name: 'read_file', tool_call_id: 'call_1' }],
+    },
+  };
+  const work = '<p>Checking the beds.</p><p>🔧 <code>read_file</code> [1]</p>';
+  replace(parent, 20_000, {
+    ...live('Checking the beds.'),
+    ...workContent,
+    [LIVE_REASONING_KEY]: 'Comparing the planting dates.',
+    formatted_body: work,
+    'io.mindroom.ai_run': { version: 1, status: 'streaming' },
+  });
+  const { update } = await mount([parent], ROOT);
+  fireEvent.click(working(false));
+  fireEvent.click(screen.getByRole('button', { name: /Thinking/ }));
+  fireEvent.click(screen.getByRole('button', { name: /read_file/ }));
+  expect(screen.getByRole('button', { name: /read_file/, expanded: true })).toBeTruthy();
+  expect(screen.getByText('Comparing the planting dates.')).toBeTruthy();
+
+  replace(parent, 30_000, {
+    ...workContent,
+    msgtype: 'm.notice',
+    body: 'The seedlings are ready.',
+    formatted_body: `${work}<p>The seedlings are ready.</p>`,
+    'io.mindroom.conversation': true,
+    'io.mindroom.stream_status': 'completed',
+    'io.mindroom.ai_run': { version: 1, status: 'completed' },
+    'io.mindroom.reasoning': {
+      text: 'Comparing the planting dates.',
+      duration_ms: 4_000,
+      segments: [{ start: 0, after_tool: 0, duration_ms: 4_000 }],
+    },
+  });
+  update();
+  expect(screen.queryByRole('button', { name: WORKING })).toBeNull();
+  expect(screen.getByText('The seedlings are ready.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Worked/, expanded: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /read_file/, expanded: true })).toBeTruthy();
+  expect(screen.getByText('Comparing the planting dates.')).toBeTruthy();
+});
+
 it('cold-opens a folded durable checkpoint without any live frames', async () => {
   const parent = reply('$cold', pending('Queued'), ROOT);
   replace(parent, 20_000, live('Watering the seedlings.'));
@@ -264,9 +327,9 @@ it('opens only the folded row containing the active Find match', async () => {
   const target = reply('$target', pending('Queued'), ROOT);
   replace(target, 20_000, live('Mulching the seedlings.'));
   const other = reply('$other', live('Opening the greenhouse.'), ROOT);
-  const { container, update } = await mount([target, other], ROOT);
+  const { container, update } = await mount([other, target], ROOT);
   const query = 'seedlings';
-  const [match] = buildTimelineFindIndex([{ event: target }, { event: other }], query);
+  const [match] = buildTimelineFindIndex([{ event: other }, { event: target }], query);
   expect(match?.eventId).toBe('$target');
   expect(collectPaneFindRanges(container, query, match).activeRange).toBeNull();
   const consumed = new Set<FindRevealConsumer>();
@@ -282,7 +345,7 @@ it('opens only the folded row containing the active Find match', async () => {
   expect(screen.queryByText('Opening the greenhouse.')).toBeNull();
   expect(working(false)).toBeTruthy();
   fireEvent.click(working(true));
-  expect(screen.queryByText('Mulching the seedlings.')).toBeNull();
+  expect(collectPaneFindRanges(container, query, match)).toEqual({ all: [], activeRange: null });
 });
 
 it('describes available timing and tool count without changing the Working name', async () => {

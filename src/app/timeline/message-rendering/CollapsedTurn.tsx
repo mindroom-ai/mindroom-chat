@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { Activity, useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
@@ -10,7 +10,7 @@ import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../../ui/manualEx
 import { TimelineDisclosure } from '../TimelineDisclosure';
 import * as css from '../TimelineDisclosure.css';
 
-/** A presentation fold only: the open panel mounts the ordinary reply and all its controls. */
+/** Mount the ordinary reply on first reveal, then preserve it through hiding and settlement. */
 export function CollapsedTurn({
   roomId,
   eventId,
@@ -18,6 +18,7 @@ export function CollapsedTurn({
   displayName,
   timing,
   toolCount,
+  disclose,
   children,
 }: {
   roomId: string;
@@ -26,12 +27,24 @@ export function CollapsedTurn({
   displayName: string;
   timing?: ReplyTiming;
   toolCount?: number;
-  children: ReactNode;
+  disclose: boolean;
+  children: (hidden: boolean) => ReactNode;
 }) {
   const [open, setOpen] = usePersistedDisclosure(
     `${DISCLOSURE_KEY_PREFIX}collapsed-turn:${roomId}:${eventId}`
   );
-  useFindReveal(eventId, 'collapsed-turn', true, () => {
+  const hidden = disclose && !open;
+  const [bodyMode, setBodyMode] = useState<'unmounted' | 'visible' | 'hidden'>(
+    hidden ? 'unmounted' : 'visible'
+  );
+  // Move the row selectors before Activity can defer updates to the hidden subtree.
+  useLayoutEffect(() => {
+    setBodyMode((mode) => {
+      if (!hidden) return 'visible';
+      return mode === 'visible' ? 'hidden' : mode;
+    });
+  }, [hidden]);
+  useFindReveal(eventId, 'collapsed-turn', disclose, () => {
     if (!open) setOpen(true);
   });
   const panelId = useId();
@@ -40,47 +53,55 @@ export function CollapsedTurn({
   const locale = useAppLanguageCode();
   const working = t('thread.workflow.working');
   const ticking =
-    !open &&
+    hidden &&
     timing?.streaming === true &&
     Date.now() - (timing.revisionTs ?? timing.startTs) <= STREAM_IDLE_LIMIT_MS;
   const now = useLiveClock(ticking);
   const elapsed = ticking ? formatWorkDuration(now - timing.startTs, locale) : undefined;
   const tools = toolCount ? t('activity.toolCount', { count: toolCount }) : undefined;
   const meta = [elapsed, tools].filter(Boolean).join(' · ');
+  const shellStyle = disclose ? undefined : ({ display: 'contents' } as const);
 
   return (
     <div
-      data-collapsed-turn=""
-      data-message-id={open ? undefined : eventId}
-      data-message-item={open ? undefined : rowIndex}
+      style={shellStyle}
+      data-collapsed-turn={disclose ? '' : undefined}
+      data-message-id={hidden ? eventId : undefined}
+      data-message-item={hidden ? rowIndex : undefined}
     >
-      <TimelineDisclosure
-        kind="live"
-        open={open}
-        onToggle={() => setOpen((expanded) => !expanded)}
-        controlsId={panelId}
-        descriptionId={meta ? descriptionId : undefined}
-        accessibleLabel={`${working} · ${displayName}`}
-        label={
-          <>
-            <span className={css.Working}>
-              <ShimmerText>{working}</ShimmerText>
-            </span>
-            {' · '}
-            <bdi>{displayName}</bdi>
-          </>
-        }
-        suffix={
-          meta && (
-            <span className={css.LiveMeta}>
+      {disclose && (
+        <TimelineDisclosure
+          kind="live"
+          open={open}
+          onToggle={() => setOpen((expanded) => !expanded)}
+          controlsId={panelId}
+          descriptionId={meta ? descriptionId : undefined}
+          accessibleLabel={`${working} · ${displayName}`}
+          label={
+            <>
+              <span className={css.Working}>
+                <ShimmerText>{working}</ShimmerText>
+              </span>
               {' · '}
-              <span id={descriptionId}>{meta}</span>
-            </span>
-          )
-        }
-      />
-      <div id={panelId} hidden={!open}>
-        {open && children}
+              <bdi>{displayName}</bdi>
+            </>
+          }
+          suffix={
+            meta && (
+              <span className={css.LiveMeta}>
+                {' · '}
+                <span id={descriptionId}>{meta}</span>
+              </span>
+            )
+          }
+        />
+      )}
+      <div id={panelId} hidden={hidden} aria-hidden={hidden || undefined} style={shellStyle}>
+        {(!hidden || bodyMode !== 'unmounted') && (
+          <Activity mode={hidden && bodyMode === 'hidden' ? 'hidden' : 'visible'}>
+            {children(hidden)}
+          </Activity>
+        )}
       </div>
     </div>
   );
