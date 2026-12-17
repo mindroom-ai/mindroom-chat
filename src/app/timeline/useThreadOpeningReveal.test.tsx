@@ -40,8 +40,6 @@ type Props = {
   rows?: MatrixEvent[];
   geometry: Geometry;
   tookOver?: boolean;
-  onDeadline?: () => boolean;
-  foldedIds?: Set<string>;
 };
 
 const shown: { hidden?: boolean } = {};
@@ -53,16 +51,12 @@ function Harness({
   rows = messages(21),
   geometry,
   tookOver = false,
-  onDeadline,
-  foldedIds,
 }: Props) {
   shown.hidden = useThreadOpeningReveal({
     viewKey,
     trace,
-    placement: opensAtLatest ? 'latest' : undefined,
+    opensAtLatest,
     rows,
-    onDeadline,
-    foldedIds,
     scrollRef: { current: scrollArea(geometry) },
     readerTookOver: () => tookOver,
   });
@@ -116,7 +110,7 @@ describe('useThreadOpeningReveal', () => {
     function Stable({ rangeEnd }: { rangeEnd: number }) {
       shown.hidden = useThreadOpeningReveal({
         viewKey: 'view',
-        placement: 'latest',
+        opensAtLatest: true,
         rows,
         scrollRef,
         readerTookOver,
@@ -137,32 +131,6 @@ describe('useThreadOpeningReveal', () => {
     expect(lastMounted).toHaveBeenCalledTimes(2);
   });
 
-  it('reveals a measured unread landing even when the layout inputs have not moved', () => {
-    let placingUnread = true;
-    const scrollRef = { current: scrollArea(AT_TOP) };
-    const rows = messages(21);
-    const readerTookOver = () => !placingUnread;
-    function Unread() {
-      shown.hidden = useThreadOpeningReveal({
-        viewKey: 'view',
-        placement: placingUnread ? 'divider' : undefined,
-        rows,
-        scrollRef,
-        readerTookOver,
-      });
-      return null;
-    }
-
-    act(() => {
-      renderer = create(<Unread />);
-    });
-    expect(shown.hidden).toBe(true);
-
-    placingUnread = false;
-    act(() => renderer?.update(<Unread />));
-    expect(shown.hidden).toBe(false);
-  });
-
   it('shows the rows of a thread opened at a target event at once', () => {
     render({ geometry: AT_TOP, opensAtLatest: false });
     expect(shown.hidden).toBe(false);
@@ -178,27 +146,6 @@ describe('useThreadOpeningReveal', () => {
     expect(shown.hidden).toBe(false);
   });
 
-  it('does not spend the reveal budget while the first history is still loading', () => {
-    const onDeadline = vi.fn(() => false);
-    render({ geometry: AT_TOP, rows: [], onDeadline });
-    act(() => {
-      vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS);
-    });
-    expect(onDeadline).not.toHaveBeenCalled();
-
-    // Even if the fetch took longer than the budget, don't flash the earlier window.
-    render({ geometry: AT_TOP, onDeadline });
-    expect(shown.hidden).toBe(true);
-    expect(onDeadline).not.toHaveBeenCalled();
-
-    // A real window that never lands must still come out of hiding.
-    act(() => {
-      vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS);
-    });
-    expect(onDeadline).toHaveBeenCalledOnce();
-    expect(shown.hidden).toBe(false);
-  });
-
   it('shows the rows at the end of a thread whose last rows are edits, which have no tiles', () => {
     // Streamed replies leave their edits at the end of the list; once they measure to no height
     // they have no tile, so the last tile is the last message's.
@@ -207,15 +154,6 @@ describe('useThreadOpeningReveal', () => {
     expect(shown.hidden).toBe(true);
 
     render({ geometry: { ...AT_END, mounted: [18, 19, 20] }, rows });
-    expect(shown.hidden).toBe(false);
-  });
-
-  it('uses the last visible tile, not an omitted folded tail row', () => {
-    render({
-      geometry: AT_END,
-      rows: messages(23),
-      foldedIds: new Set(['$21', '$22']),
-    });
     expect(shown.hidden).toBe(false);
   });
 

@@ -18,7 +18,6 @@ import {
 import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
 import { isAtHeldListEnd } from './timelineLiveEnd';
-import { unreadDividerFitsAtEnd } from './timelineOpeningGeometry';
 import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
@@ -152,7 +151,8 @@ export const settleShortUnreadOpening = (
   if (!divider?.isConnected || !root.contains(divider)) return false;
   const gap = root.scrollHeight - root.clientHeight - root.scrollTop;
   if (gap <= 1) return false;
-  if (!unreadDividerFitsAtEnd(root, divider, gap)) return false;
+  const viewTop = root.getBoundingClientRect().top + readScrollPadding(root).top;
+  if (divider.getBoundingClientRect().top - gap < viewTop - 1) return false;
   beforeScroll?.();
   scrollToBottom(root, 'instant');
   return true;
@@ -536,10 +536,10 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
   const bottomFollowRef = useLatestRef(o.bottomFollow);
   useLayoutEffect(() => {
     const request = o.scrollToBottomRef.current;
-    const { count, smooth, followGrowth } = request;
+    const { count, smooth } = request;
     if (count === seenCountRef.current || o.bottomFollow?.canAutoWrite() === false)
       return undefined;
-    if (count <= 0 || !(o.bottomFollow?.shouldApply(count, followGrowth) ?? true)) {
+    if (count <= 0 || !(o.bottomFollow?.shouldApply(count) ?? true)) {
       seenCountRef.current = count;
       return undefined;
     }
@@ -573,7 +573,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           () =>
             o.scrollToBottomRef.current.count === count &&
             bottomFollowRef.current?.canAutoWrite() !== false &&
-            (bottomFollowRef.current?.shouldApply(count, followGrowth) ?? true)
+            (bottomFollowRef.current?.shouldApply(count) ?? true)
         );
       }
     };
@@ -598,7 +598,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           o.bottomFollow?.canAutoWrite() === false
         )
           return;
-        if (!(o.bottomFollow?.shouldApply(count, followGrowth) ?? true)) {
+        if (!(o.bottomFollow?.shouldApply(count) ?? true)) {
           seenCountRef.current = count;
           return;
         }

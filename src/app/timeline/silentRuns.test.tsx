@@ -643,7 +643,7 @@ describe('silent scheduled audits', () => {
         ...options,
         debugTraceId: undefined,
         setSupplementalThreadEvents: result.current.setSupplementalThreadEvents,
-        loadLatestHistory: true,
+        shouldScrollToLatestOnOpen: true,
       }).applyInitialRoomThreadSeed()
     );
     expect(ids(result.current.threadEvents)).toEqual([ROOT, '$reply', '$audit']);

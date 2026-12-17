@@ -404,9 +404,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const { room, mx, render, debugTraceId } = runtime;
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
-        const loadLatestHistory = !eventId && !initialPlace;
-        const resumeLatestHistory = !!initialPlace?.resumeLatestHistory;
-        logTimelineDebug(debugTraceId, 'thread-open-start', { loadLatestHistory });
+        const shouldScrollToLatestOnOpen = !eventId && !initialPlace;
+        logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
         const reset = (firstPaintHeld = false, openInFlight = false) => {
           const epoch = ++editResetEpoch;
           pending = undefined;
@@ -455,7 +454,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           room,
           roomTimelineSet: room.getUnfilteredTimelineSet(),
           setSupplementalThreadEvents: appendOpenRows,
-          loadLatestHistory,
+          shouldScrollToLatestOnOpen,
           threadId,
         });
         const readTail = () => {
@@ -470,9 +469,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             readTimelineSet()
           );
         };
-        const hasReplyGap = loadLatestHistory && threadOpenSeedSession.hasGap();
+        const hasReplyGap = shouldScrollToLatestOnOpen && threadOpenSeedSession.hasGap();
         const hasColdInitialTail =
-          loadLatestHistory && !hasReplyGap && hasColdLongTextSource(readTail(), mx);
+          shouldScrollToLatestOnOpen && !hasReplyGap && hasColdLongTextSource(readTail(), mx);
         // Hold partial first paint until known replies arrive and the shown tail's long texts load.
         const firstPaint = createThreadFirstPaintGate({
           held: hasReplyGap || hasColdInitialTail,
@@ -516,7 +515,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             debugTraceId,
             room,
             threadId,
-            loadLatestHistory,
+            shouldScrollToLatestOnOpen,
             isCurrentThreadOpen,
             scheduleReconcile: runtime.reconcile,
             setSupplementalThreadEvents: appendOpenRows,
@@ -623,17 +622,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
         const load = async (cacheWork: Promise<unknown>) => {
-          // Restore the shared rows before waiting for the previous pane's unfinished history.
-          const restoreEarly =
-            resumeLatestHistory && readRows().some((row) => row.getId() === initialPlace?.eventId);
           try {
-            if (restoreEarly) await restorePlace(cacheWork);
             const shouldContinue = await runThreadOpenSdkBootstrap({
               debugTraceId,
               room,
               mx,
               threadId,
-              loadLatestHistory: loadLatestHistory || resumeLatestHistory,
+              shouldScrollToLatestOnOpen,
               isMounted: isCurrentThreadOpen,
               hasCompleteCache: cacheCompleteForWindow,
               missingKnownReplies,
@@ -726,7 +721,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               timelineRevision: current.timelineRevision + 1,
             }));
             if (cacheOnly) return;
-            if (loadLatestHistory || resumeLatestHistory) {
+            if (shouldScrollToLatestOnOpen) {
               await refreshLatest(threadId, {
                 ...runtime,
                 render: { ...render, append: appendOpenRows },
@@ -740,7 +735,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               });
             }
             logTimelineDebug(debugTraceId, 'thread-open-complete', {
-              loadLatestHistory,
+              shouldScrollToLatestOnOpen,
               threadId,
             });
             if (eventId) await targetSession.load();
@@ -751,13 +746,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (isCurrentThreadOpen()) {
               publish((current) => ({ ...current, openInFlight: false }));
               if (initialPlace) firstPaint.ready();
-              if (!restoreEarly) await restorePlace(cacheWork);
+              await restorePlace(cacheWork);
             }
           }
         };
         const startWork = () => {
           if (!isCurrentThreadOpen()) return;
-          if (loadLatestHistory) {
+          if (shouldScrollToLatestOnOpen) {
             // Keep the captured cold tail behind its own hold. Otherwise take a longer seed
             // if the room published it before this frame's deferred open work started.
             threadOpenSeedSession.applyUntargetedThreadSeed({ reread: !hasColdInitialTail });

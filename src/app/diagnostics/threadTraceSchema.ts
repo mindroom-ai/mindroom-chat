@@ -2,7 +2,7 @@ const VIEWPORT_GEOMETRY = ['scrollTop', 'clientHeight', 'scrollHeight'] as const
 
 /** Export contract: exact phase names and numeric/boolean metrics only. */
 export const THREAD_TRACE_PHASES: Record<string, readonly [string, readonly string[]]> = {
-  'thread-open-start': ['thread.open.start', ['loadLatestHistory']],
+  'thread-open-start': ['thread.open.start', ['shouldScrollToLatestOnOpen']],
   'thread-open-close': ['thread.open.close', []],
   'thread-open-error': ['thread.open.error', []],
   'thread-open-settled': ['thread.open.settled', ['current']],

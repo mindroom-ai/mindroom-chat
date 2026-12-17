@@ -10,7 +10,7 @@ import {
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
-import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
+import { getEventElementById, isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
 import { useDocumentFocusChange } from '../lib/hooks/useDocumentFocusChange';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useConversationOutOfSightAtom } from '../navigation/conversationView';
@@ -136,10 +136,8 @@ export const useThreadReplyAbove = ({
   isHidden,
   folds,
   displayOnlyEvent,
-  requiresUnreadEnd,
-  canReadFinish,
+  readFinish,
   onVisibleFinish,
-  onReceiptEvidenceChanged,
 }: CandidateOptions & {
   viewKey: string;
   enabled: boolean;
@@ -148,11 +146,8 @@ export const useThreadReplyAbove = ({
   list: TimelineListLedger;
   /** A displayed row that is not part of the thread's readable history. */
   displayOnlyEvent?: MatrixEvent;
-  /** For an opening backlog, the first line of an answer isn't its finish. */
-  requiresUnreadEnd?: () => boolean;
-  canReadFinish?: () => boolean;
+  readFinish?: 'whole-reply' | 'latest';
   onVisibleFinish: (finish: MatrixEvent) => void;
-  onReceiptEvidenceChanged?: () => void;
 }) => {
   const room = thread?.room;
   const eventRoom = room ?? timelineSet.room ?? undefined;
@@ -209,8 +204,7 @@ export const useThreadReplyAbove = ({
     }
     return anchors;
   }, [folds]);
-  const refresh = (receiptChanged = false) => {
-    if (receiptChanged) onReceiptEvidenceChanged?.();
+  const refresh = () => {
     const inner = list.ledger.virtualInnerRef.current;
     let next: Candidate | undefined;
     if (scrollElement?.clientHeight && inner && candidates.length) {
@@ -226,9 +220,6 @@ export const useThreadReplyAbove = ({
         (foldedAnchors.has(id) ? tile : getEventElementById(tile, id))?.getBoundingClientRect();
       const isVisible = (row: DOMRect | undefined) =>
         !!row && row.bottom > row.top && row.bottom > top && row.top < bottom;
-      const requiresEnd = requiresUnreadEnd?.();
-      const reached = (row: DOMRect | undefined) =>
-        !!row && isVisible(row) && (!requiresEnd || row.bottom <= bottom + 1);
       const state =
         thread && receiptEvents.size
           ? getThreadReadState(thread, viewerId, undefined, receiptEvents)
@@ -258,11 +249,11 @@ export const useThreadReplyAbove = ({
             (!thread || !viewerId || !isThreadFinishRead(thread, viewerId, finish, state));
           if (!unreadReply && !unreadFinish) continue;
           const tile = mountedTile(foldedAnchors.get(id) ?? id);
-          if (!reached(replyBounds(id, tile) ?? tile?.getBoundingClientRect())) return true;
+          if (!isVisible(replyBounds(id, tile) ?? tile?.getBoundingClientRect())) return true;
         }
         return false;
       };
-      const reading = !outOfSight && readerSees() && canReadFinish?.() !== false;
+      const reading = !outOfSight && readerSees() && (readFinish !== 'latest' || isAtLatestEdge(scrollElement));
       let finishToRead: Extract<Candidate, { finish: MatrixEvent }> | undefined;
       for (const candidate of candidates) {
         const mounted = mountedTile(candidate.anchorId);
@@ -270,15 +261,15 @@ export const useThreadReplyAbove = ({
         if (candidate.kind !== 'streaming') {
           const { finish, finishId } = candidate;
           const visible = isVisible(row);
-          const reachedEnd = reached(row);
           const viewedBefore = viewed.has(finishId);
           if (!visible && !viewedBefore && !candidate.canNotify) continue;
           if (thread && viewerId && isThreadFinishRead(thread, viewerId, finish, state)) continue;
-          if (reading && reachedEnd) viewed.add(finishId);
+          const reached = visible && (!readFinish || row!.bottom <= bottom + 1);
+          if (reading && reached) viewed.add(finishId);
           if (
             reading &&
             !finishToRead &&
-            (reachedEnd || viewedBefore) &&
+            (reached || viewedBefore) &&
             !sent.has(finishId) &&
             candidate.replyId !== displayOnlyEvent?.getId() &&
             viewerId !== candidate.senderId &&
@@ -314,24 +305,23 @@ export const useThreadReplyAbove = ({
     scrollElement.addEventListener('scroll', onScroll, { passive: true });
     return () => scrollElement.removeEventListener('scroll', onScroll);
   }, [scrollElement, candidates.length, refreshRef]);
-  const receiptRoom = room ?? (onReceiptEvidenceChanged ? eventRoom : undefined);
   useLayoutEffect(() => {
-    if (!receiptRoom || !viewerId) return undefined;
+    if (!room || !viewerId) return undefined;
     const onReceipt = (receipt: MatrixEvent) => {
       const ids = receiptThreadIds(receipt, viewerId);
-      if (!ids || ids.includes(threadId)) refreshRef.current(true);
+      if (!ids || ids.includes(threadId)) refreshRef.current();
     };
-    receiptRoom.on(RoomEvent.Receipt, onReceipt);
+    room.on(RoomEvent.Receipt, onReceipt);
     const stopReceiptProof =
-      receiptRoom.client &&
-      onReceiptProofHydrated(receiptRoom.client, (roomId) => {
-        if (roomId === receiptRoom.roomId) refreshRef.current(true);
+      room.client &&
+      onReceiptProofHydrated(room.client, (roomId) => {
+        if (roomId === room.roomId) refreshRef.current();
       });
     return () => {
-      receiptRoom.removeListener(RoomEvent.Receipt, onReceipt);
+      room.removeListener(RoomEvent.Receipt, onReceipt);
       stopReceiptProof?.();
     };
-  }, [receiptRoom, threadId, viewerId, refreshRef]);
+  }, [room, threadId, viewerId, refreshRef]);
   useLayoutEffect(refresh);
   useDocumentFocusChange(
     useCallback(

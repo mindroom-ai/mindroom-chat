@@ -23,7 +23,7 @@ type RunThreadOpenCacheFirstOptions = {
   scheduleReconcile: ScheduleReconcileFn;
   room: Room;
   setSupplementalThreadEvents: (expectedThreadId: string, events: MatrixEvent[]) => void;
-  loadLatestHistory: boolean;
+  shouldScrollToLatestOnOpen: boolean;
   threadId: string;
 };
 
@@ -36,7 +36,7 @@ export const runThreadOpenCacheFirst = async ({
   scheduleReconcile,
   room,
   setSupplementalThreadEvents,
-  loadLatestHistory,
+  shouldScrollToLatestOnOpen,
   threadId,
 }: RunThreadOpenCacheFirstOptions): Promise<HydratedThreadCachePage | undefined> => {
   let hydratedCachedPage;
@@ -94,7 +94,7 @@ export const runThreadOpenCacheFirst = async ({
     });
 
   const hasCompleteCachedThreadSnapshot =
-    loadLatestHistory &&
+    shouldScrollToLatestOnOpen &&
     !!hydratedCachedPage &&
     isCompleteThreadCacheCoverage({
       coverage: hydratedCachedPage.cacheCoverage,
@@ -112,7 +112,7 @@ export const runThreadOpenCacheFirst = async ({
       threadId,
     });
     logTimelineDebug(debugTraceId, 'thread-open-complete', {
-      loadLatestHistory,
+      shouldScrollToLatestOnOpen,
       threadId,
     });
   }

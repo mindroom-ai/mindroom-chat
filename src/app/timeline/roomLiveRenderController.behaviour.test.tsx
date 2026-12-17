@@ -22,7 +22,6 @@ import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { MINDROOM_THREAD_LINK, linkRecordContent } from '../matrix/protocol/threadLinks';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { createBottomFollowOwner, type BottomFollowOwner } from './bottomFollowOwner';
-import { createThreadOpeningVisit } from './threadOpeningVisit';
 
 vi.mock('../notifications/readReceipts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../notifications/readReceipts')>()),
@@ -846,23 +845,6 @@ describe('useRoomLiveRenderController, thread open', () => {
       expect(view.pin()).toEqual(NO_PIN);
     }
   );
-
-  it('pins a pending reply without reading the fallback or losing its warning on failure', () => {
-    const owner = createBottomFollowOwner();
-    const opening = createThreadOpeningVisit(owner, THREAD_ID, 'pending');
-    opening.commit();
-    opening.resolve('gap');
-    const view = renderController({ bottomFollow: owner, threadId: THREAD_ID, fromBottom: 10 });
-    const reply = pending(threadReply('~txn-reply'));
-    view.echoAdded(reply);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
-    expect(opening.canRead()).toBe(false);
-    reply.setStatus(EventStatus.NOT_SENT);
-    view.echoStatusChanged(reply);
-    expect(opening.incomplete()).toBe(true);
-    view.arriveOn(threadReply('$after-failure'), 'thread');
-    expect(view.pin().count).toBe(1);
-  });
 
   it('adds a pending reply before the server confirms it, but not a pending edit', () => {
     const view = renderController({ threadId: THREAD_ID, threadRows: [THREAD_ID, THREAD_ROW] });

@@ -418,7 +418,7 @@ describe('opt-in deep diagnostic trace', () => {
     await setDeepTraceEnabled(true, storage);
 
     logTimelineDebug('thread-open#7#room', 'thread-open-start', {
-      loadLatestHistory: true,
+      shouldScrollToLatestOnOpen: true,
     });
 
     const snapshot = await readDeepTraceSnapshot();

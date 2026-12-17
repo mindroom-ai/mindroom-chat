@@ -66,12 +66,7 @@ export type ThreadRenderPort = {
   /** The rows the timeline shows for the thread once its first paint is let through. */
   getEvents(threadId: string): MatrixEvent[];
 };
-export type InitialThreadPlace = {
-  eventId: string;
-  offset: number;
-  finish: () => void;
-  resumeLatestHistory?: boolean;
-};
+export type InitialThreadPlace = { eventId: string; offset: number; finish: () => void };
 export type ThreadOpenRuntime = {
   room: Room;
   mx: MatrixClient;

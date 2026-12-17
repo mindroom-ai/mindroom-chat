@@ -29,11 +29,9 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let revision = 0;
   let threadVisit: string | undefined;
   let opening = false;
-  let allowEdge: (() => boolean) | undefined;
-  const canFollowEdge = () => allowEdge?.() ?? true;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
-  let onEdgeReset: (() => void) | undefined;
+  let onRowLayersClosed: (() => void) | undefined;
   const hasActiveRowLayer = () => rowLayers.size > 0;
   const canAutoWrite = () => !contact && !hasActiveRowLayer();
   const cancelPins = () => {
@@ -42,22 +40,17 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     revision += 1;
   };
   return {
-    commitThreadVisit: (visit: string, place: boolean, followEdge?: () => boolean) => {
+    commitThreadVisit: (visit: string, opensAtLatest: boolean) => {
       if (threadVisit === visit) return;
       threadVisit = visit;
       cancelPins();
-      opening = place;
-      allowEdge = followEdge;
+      opening = opensAtLatest;
       contact = undefined;
       rowLayers.clear();
     },
     // Only the render planning the next visit can use the route's initial destination.
-    isOpeningThread: (visit: string, nextVisitPlaces = false) =>
-      threadVisit === visit ? opening : nextVisitPlaces,
-    finishPlacement: (visit: string) => {
-      if (threadVisit === visit) opening = false;
-    },
-    canFollowEdge,
+    isOpeningThread: (visit: string, nextVisitOpensAtLatest = false) =>
+      threadVisit === visit ? opening : nextVisitOpensAtLatest,
     pauseForContact: (token: object) => {
       intent = undefined;
       canceledThrough = readCount();
@@ -78,23 +71,22 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       opening = false;
       cancelPins();
       return () => {
-        if (rowLayers.delete(layer) && rowLayers.size === 0) onEdgeReset?.();
+        if (rowLayers.delete(layer) && rowLayers.size === 0) onRowLayersClosed?.();
       };
     },
-    resampleEdge: () => onEdgeReset?.(),
-    onEdgeReset: (notify: () => void) => {
-      onEdgeReset = notify;
+    onRowLayersClosed: (notify: () => void) => {
+      onRowLayersClosed = notify;
       return () => {
-        onEdgeReset = undefined;
+        onRowLayersClosed = undefined;
       };
     },
     canAutoWrite,
     hasActiveRowLayer,
-    arm: (kind: 'own-send' | 'once' | 'explicit' = 'explicit') => {
+    arm: (kind?: 'own-send') => {
       opening = false;
       if (kind !== 'own-send') contact = undefined;
       rowLayers.clear();
-      intent = kind === 'once' || (kind === 'own-send' && !canFollowEdge()) ? undefined : kind;
+      intent = kind === 'own-send' ? 'own-send' : 'explicit';
     },
     disarm: () => {
       opening = false;
@@ -103,16 +95,12 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     isArmed: () => intent !== undefined,
     readRevision: () => revision,
     isFollowing: (scroll: Geometry | null | undefined, latestAtTop = false) =>
-      canAutoWrite() &&
-      (intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop))) &&
-      canFollowEdge(),
+      canAutoWrite() && (intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop))),
     onSettledAtEnd: () => {
       // Landing one live frame does not settle a send: its durable reply can grow again.
       if (intent !== 'own-send') intent = undefined;
     },
-    // Placement is one-shot. Growth must still be readable when the pin is consumed.
-    shouldApply: (count: number, followGrowth?: boolean) =>
-      count > canceledThrough && (!followGrowth || canFollowEdge()),
+    shouldApply: (count: number) => count > canceledThrough,
   };
 };
 

@@ -250,9 +250,6 @@ const followDirectLiveEnd = (
   return written;
 };
 
-/** Only Latest keeps the end pinned after reveal. */
-export type ThreadPlacement = 'latest' | 'end' | 'wait' | 'divider' | undefined;
-
 export interface TimelineLiveEndOptions {
   /** Scroll movement owned by row measurement, including already rendered corrections. */
   readMeasurementCorrectionPx?: () => number;
@@ -273,19 +270,15 @@ export interface TimelineLiveEndOptions {
     visit: string;
     trace?: ThreadViewportTrace;
     hasRows: boolean;
-    placement: () => ThreadPlacement;
+    waiting?: boolean;
     unread?: {
       divider: RefObject<HTMLElement | null>;
-      revealed: () => boolean;
-      measured: (landed: boolean, atEdge: boolean) => boolean;
-      hasPreview: (scroller: HTMLElement) => boolean;
-      windowMeasured: (scroller: HTMLElement, divider: HTMLElement) => boolean;
+      measured: (element: HTMLElement, divider: HTMLElement) => boolean;
       scrollToOffset: (top: number) => void;
-      anchorMeasurements: TimelineScrollLedgerController['anchorUnreadLanding'];
+      landed: () => void;
     };
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
-    onReaderReachedEdge?: () => void;
   };
   recordReaderChoice?: TimelineScrollLedgerController['recordReaderChoice'];
   hasThreadReaderChoice?: TimelineScrollLedgerController['hasThreadReaderChoice'];
@@ -420,9 +413,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     (element: HTMLElement) => {
       const cur = latestRef.current;
       const opening = cur.threadOpening;
-      if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
-      const destination = opening.placement();
-      if (!destination || destination === 'wait') return;
+      if (!opening || opening.waiting || !bottomFollow.isOpeningThread(opening.visit)) return;
       if (isDisclosureRevealActive(element)) {
         opening.trace?.('loss', element);
         bottomFollow.disarm();
@@ -447,7 +438,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
           return;
         }
       }
-      return { opening, revision, correction, destination };
+      return { opening, revision, correction };
     },
     [bottomFollow, latestRef, threadWriteSafe]
   );
@@ -456,30 +447,17 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const placement = readOpening(element);
       if (!placement) return false;
       const cur = latestRef.current;
-      const { opening, revision, correction, destination } = placement;
-      if (destination === 'divider') {
-        const { unread } = opening;
-        const divider = unread?.divider.current;
-        if (!unread || !divider || !element.contains(divider)) return false;
-        const top = threadUnreadOpeningTop(element, divider);
-        const fits = top >= element.scrollHeight - element.clientHeight - 1;
-        const revealed = unread.revealed();
-        if (!revealed && Math.abs(element.scrollTop - top) > 1) {
-          if (fits) opening.scrollThreadToEnd();
-          else unread.scrollToOffset(top);
+      const { opening, revision, correction } = placement;
+      if (opening.unread) {
+        const { divider, measured, scrollToOffset, landed } = opening.unread;
+        const marker = divider.current;
+        if (!marker || !element.contains(marker)) return true;
+        const top = threadUnreadOpeningTop(element, marker);
+        if (Math.abs(element.scrollTop - top) > 1) scrollToOffset(top);
+        else if (!cur.listHeightHeld && measured(element, marker)) {
+          opening.setAtBottom(distanceBelowView(element) <= 1);
+          landed();
         }
-        const landed = Math.abs(element.scrollTop - top) <= 1;
-        if (
-          (!revealed && !landed) ||
-          cur.listHeightHeld ||
-          !unread.windowMeasured(element, divider)
-        )
-          return true;
-        const preview = fits && landed && unread.hasPreview(element);
-        if (landed && (!fits || preview)) unread.anchorMeasurements(divider);
-        if (preview) return true;
-        const atEdge = distanceBelowView(element) <= 1;
-        if (unread.measured(landed, atEdge)) opening.setAtBottom(atEdge);
         return true;
       }
       const previousTop = element.scrollTop;
@@ -516,7 +494,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
             pendingShrink,
             cur.readMeasurementCorrectionPx
           );
-        if (!leftEdge && bottomFollow.shouldApply(pin.count, pin.followGrowth)) return true;
+        if (!leftEdge && bottomFollow.shouldApply(pin.count)) return true;
         pinRef.current = undefined;
         // Passive growth validates the committed growth pin before considering a newer request.
         if (growthOnly) return false;
@@ -527,7 +505,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         (!growthOnly || !!pending.followGrowth) &&
         pending.count !== seenCountRef.current &&
         pending.footerPinDeferred === undefined &&
-        bottomFollow.shouldApply(pending.count, pending.followGrowth)
+        bottomFollow.shouldApply(pending.count)
       );
     },
     [bottomFollow, latestRef]
@@ -554,10 +532,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         return height;
       };
       const opening = readOpening(ctx.scrollElement);
-      if (
-        opening?.destination === 'latest' &&
-        openingPositionRef.current?.revision === opening.revision
-      ) {
+      if (opening && !opening.opening.unread && openingPositionRef.current?.revision === opening.revision) {
         const written = followDirectLiveEnd(ctx, readTargetSpacer(), opening.opening.trace);
         if (written !== undefined) {
           openingPositionRef.current = {
@@ -665,8 +640,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       pinRef.current = undefined;
       return;
     }
-    const oneShot = !bottomFollow.isArmed() && !pinRef.current?.followGrowth;
-    if (oneShot) pinRef.current = undefined;
+    if (!bottomFollow.isArmed() && !pinRef.current?.followGrowth) pinRef.current = undefined;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
     // At the end of a held list, the row correction has already put the reader where the
     // list will end after shrink renders. Pinning to the current end would reveal a blank band.
@@ -679,7 +653,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         scrollToBottom(scrollElement, 'instant');
     }
     markPinned(scrollElement);
-    if (oneShot && surface === 'thread') bottomFollow.resampleEdge();
   });
 
   useLayoutEffect(() => {
@@ -729,11 +702,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       atObservedEdge = atEdge;
       framesAtGesture = roomFrameCount();
     };
-    // A one-shot landing or dismissal can precede the browser's scroll event.
-    const stopWatchingEdge = bottomFollow.onEdgeReset(() => {
-      lastTop = scrollElement.scrollTop;
-      resetGrowthFollow(isAtLatestEdge(scrollElement, latestRef.current.latestAtTop));
-    });
+    // Sample the actual edge and frame baseline at dismissal, before another frame arrives.
+    const stopWatchingRowLayers = bottomFollow.onRowLayersClosed(() =>
+      resetGrowthFollow(isAtLatestEdge(scrollElement, latestRef.current.latestAtTop))
+    );
     const release = (keepReaderChoice = false, scrollRelease = false) => {
       const cur = latestRef.current;
       if (cur.threadOpening?.trace && isOpening())
@@ -782,9 +754,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll)
         release(false, true);
       else if (atEdge || pendingShrink) {
-        if (atEdge && top > lastTop && !layoutScroll && !grew && atLiveEndRef?.current) {
-          if (!bottomFollow.isArmed()) latestRef.current.threadOpening?.onReaderReachedEdge?.();
-        }
         markPinned(scrollElement);
       }
       if (!grew && (top !== lastTop || !heldByContact())) atObservedEdge = atEdge;
@@ -826,7 +795,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
             } else if (
               grew &&
               atLiveEndRef.current &&
-              bottomFollow.canFollowEdge() &&
               !held &&
               (!isThread || threadWriteSafe(scrollElement))
             ) {
@@ -1069,7 +1037,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     }
     return () => {
       observer?.disconnect();
-      stopWatchingEdge();
+      stopWatchingRowLayers();
       listeners.abort();
       if (contact) bottomFollow.endContact(contact);
       READER_INTENT_EVENTS.forEach((name) => {

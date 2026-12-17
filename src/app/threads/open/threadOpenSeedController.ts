@@ -16,7 +16,7 @@ type CreateThreadOpenSeedSessionOptions = {
   room: Room;
   roomTimelineSet: EventTimelineSet;
   setSupplementalThreadEvents: (threadId: string, events: MatrixEvent[]) => void;
-  loadLatestHistory: boolean;
+  shouldScrollToLatestOnOpen: boolean;
   threadId: string;
 };
 
@@ -33,15 +33,15 @@ export const createThreadOpenSeedSession = ({
   room,
   roomTimelineSet,
   setSupplementalThreadEvents,
-  loadLatestHistory,
+  shouldScrollToLatestOnOpen,
   threadId,
 }: CreateThreadOpenSeedSessionOptions): ThreadOpenSeedSession => {
   const initialRoomThreadEvents = getLoadedRoomThreadEvents(room, threadId);
   const hasInitialRoomThreadVisibleEvents = initialRoomThreadEvents.length > 0;
-  const initialThreadMemorySeedEvents = loadLatestHistory
+  const initialThreadMemorySeedEvents = shouldScrollToLatestOnOpen
     ? getThreadOpenSeedSnapshot(room, threadId)
     : [];
-  const initialThreadModelSeedEvents = loadLatestHistory
+  const initialThreadModelSeedEvents = shouldScrollToLatestOnOpen
     ? getLoadedThreadModelSeedEvents(room, threadId, initialThreadMemorySeedEvents)
     : [];
   const initialRoomThreadSeedEvents = hasInitialRoomThreadVisibleEvents
@@ -54,7 +54,7 @@ export const createThreadOpenSeedSession = ({
       mergeThreadBackfillEvents(initialThreadModelSeedEvents, initialRoomThreadSeedEvents)
     );
 
-  const initialUntargetedThreadSeedEvents = loadLatestHistory
+  const initialUntargetedThreadSeedEvents = shouldScrollToLatestOnOpen
     ? buildUntargetedThreadSeedEvents(initialThreadMemorySeedEvents)
     : [];
 
@@ -85,7 +85,7 @@ export const createThreadOpenSeedSession = ({
   };
 
   const applyUntargetedThreadSeed = ({ reread }: { reread: boolean }): void => {
-    if (!loadLatestHistory || untargetedThreadSeedApplied) return;
+    if (!shouldScrollToLatestOnOpen || untargetedThreadSeedApplied) return;
 
     const available = reread
       ? getThreadOpenSeedSnapshot(room, threadId)

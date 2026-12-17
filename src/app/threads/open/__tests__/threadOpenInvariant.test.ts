@@ -90,7 +90,7 @@ const makeRunOptions = () => {
     room,
     setSupplementalThreadEvents: vi.fn(),
     onCacheHydrated: vi.fn(),
-    loadLatestHistory: true,
+    shouldScrollToLatestOnOpen: true,
     threadId: '$root',
     threadTimeline,
   };

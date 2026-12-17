@@ -524,9 +524,9 @@ export const useTimelineNavReceipts = (
   const handleJumpToLatestTap = useCallback(() => {
     stopFlick();
     clearReaderChoice?.();
-    bottomFollow.arm(opts.threadId ? 'once' : undefined);
+    bottomFollow.arm();
     handleJumpToLatest();
-  }, [bottomFollow, clearReaderChoice, handleJumpToLatest, opts.threadId, stopFlick]);
+  }, [bottomFollow, clearReaderChoice, handleJumpToLatest, stopFlick]);
   const { handleMarkAsRead } = useTimelineReadReceiptController({
     ...opts,
     room,
@@ -580,7 +580,6 @@ export type TimelineViewportProps = {
   runErrorReceiptEvents: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
-  incompleteUnread?: ComponentProps<typeof JumpToLatestAction>['incompleteUnread'];
   replyAbove?: ReactNode;
   onJumpToLatest: () => void;
   tiles: Omit<
@@ -856,12 +855,11 @@ export function TimelineViewport(p: TimelineViewportProps) {
           />
         )}
       </Scroll>
-      {!(threadId && p.hideRows) && (!p.atBottom || p.replyAbove || p.incompleteUnread) && (
+      {(!p.atBottom || p.replyAbove) && (
         <JumpToLatestAction
           onSelect={p.onJumpToLatest}
           up={latestAtTop}
           showLatest={!p.atBottom}
-          incompleteUnread={p.incompleteUnread}
           replyAbove={p.replyAbove}
           mousePoint={mousePoint}
           scrollRef={scroll.scrollRef}

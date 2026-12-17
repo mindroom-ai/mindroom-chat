@@ -105,7 +105,6 @@ function Harness({ onOwner, scrollEl, rows = 0, ...overrides }: HarnessProps) {
     surface: 'thread',
     itemCount: rows,
     threadOpening: {
-      placement: () => 'latest',
       visit,
       hasRows: rows > 0,
       setAtBottom: () => undefined,

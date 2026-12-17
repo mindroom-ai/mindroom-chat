@@ -1,5 +1,4 @@
 import type { ScrollToBottomState } from './bottomFollowOwner';
-import { allowsThreadEdgeRead, type ThreadReadProtection } from './threadOpeningVisit';
 import {
   useCallback,
   useEffect,
@@ -138,13 +137,9 @@ const readRoomRowsPlace = (
   return place;
 };
 
-export type ThreadReadingPlace = {
-  eventId: string;
-  offset: number;
-  readProtection?: ThreadReadProtection;
-};
+export type ThreadReadingPlace = { eventId: string; offset: number };
 export type ThreadReadingMemory = {
-  place?: ThreadReadingPlace | { latest: true; readProtection: 'end' | undefined };
+  place?: ThreadReadingPlace | { latest: true };
   capture?: () => void;
 };
 
@@ -158,7 +153,6 @@ export const useInitialThreadReadingPlace = (
     eventId ? undefined : memory?.place
   );
   useLayoutEffect(() => {
-    // Only an explicit pane move carries Latest, and the incoming view consumes it once.
     if (memory?.place && 'latest' in memory.place) memory.place = undefined;
   }, [memory, viewKey]);
   if (eventId && place) setPlace(undefined);
@@ -170,22 +164,15 @@ export const useThreadReadingPlace = (
   memory: ThreadReadingMemory | undefined,
   scrollElement: HTMLElement | null,
   suspended: boolean,
-  canKeepLatest: () => boolean,
-  readProtection: () => ThreadReadProtection | undefined
+  atLiveEndRef: MutableRefObject<boolean>
 ) => {
-  const latest = useLatestRef({ canKeepLatest, readProtection });
   useLayoutEffect(() => {
     if (!memory || !scrollElement || suspended) return undefined;
     const capture = (moving = false) => {
       const view = scrollElement.getBoundingClientRect();
       if (!view.height) return;
-      const protection = latest.current.readProtection();
-      if (
-        allowsThreadEdgeRead(protection) &&
-        isAtLatestEdge(scrollElement) &&
-        latest.current.canKeepLatest()
-      ) {
-        memory.place = moving ? { latest: true, readProtection: protection } : undefined;
+      if (atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
+        memory.place = moving ? { latest: true } : undefined;
         return;
       }
       const top = view.top + readScrollPadding(scrollElement).top;
@@ -194,11 +181,7 @@ export const useThreadReadingPlace = (
         if (!eventId?.startsWith('$')) continue;
         const box = row.getBoundingClientRect();
         if (box.bottom > top && box.top < view.bottom) {
-          memory.place = {
-            eventId,
-            offset: box.top - top,
-            ...(protection && { readProtection: protection }),
-          };
+          memory.place = { eventId, offset: box.top - top };
           return;
         }
       }
@@ -216,7 +199,7 @@ export const useThreadReadingPlace = (
       if (memory.capture === forMove) memory.capture = undefined;
       scrollElement.removeEventListener('scroll', onScroll);
     };
-  }, [latest, memory, scrollElement, suspended]);
+  }, [atLiveEndRef, memory, scrollElement, suspended]);
 };
 
 /**

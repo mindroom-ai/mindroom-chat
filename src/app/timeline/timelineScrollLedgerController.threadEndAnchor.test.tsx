@@ -52,7 +52,6 @@ import {
   requestBottomPin,
   type ScrollToBottomState,
 } from './bottomFollowOwner';
-import { createThreadOpeningVisit } from './threadOpeningVisit';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { createThreadViewportTrace } from './threadViewportTrace';
 import {
@@ -218,14 +217,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       | 'todo'
       | 'turn-break'
       | 'run-error'
-      | 'unread'
       | ReactElement,
     repair?: ReturnType<typeof deferredNewestRepair>,
     liveReplies?: LiveReplyStore,
     footerProbe: HTMLElement | null = null
   ) => {
     const readerName = typeof reader === 'string' ? reader : undefined;
-    const unread = reader === 'unread';
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
     reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
@@ -251,10 +248,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     );
     scrollElement.scrollTop = initialScrollTop ?? 0;
     scrollElement.getBoundingClientRect = () => domRect(0, viewport.height, viewport.width);
-    if (unread) {
-      scrollElement.style.scrollPaddingTop = '150px';
-      scrollElement.setAttribute('data-thread-header-bottom-gap', '32');
-    }
     const controlRect = (node: HTMLElement | null, start: number) => {
       if (node)
         node.getBoundingClientRect = () => domRect(HEADER_PX + start - scrollElement.scrollTop, 20);
@@ -309,14 +302,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         createThreadViewportTrace('thread-open#1#synthetic')
       );
       const [, forceRender] = useReducer((v: number) => v + 1, 0);
-      const divider = useRef<HTMLDivElement>(null);
-      const [opening] = useViewScopedState(visit, () =>
-        createThreadOpeningVisit(bottomFollow, visit, unread ? 'pending' : 'latest')
-      );
       useLayoutEffect(() => {
-        opening.commit();
-        if (unread) opening.resolve({ eventId: '$m-2', incomplete: false });
-      }, [opening]);
+        bottomFollow.commitThreadVisit(visit, true);
+      }, [visit]);
 
       const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
       const itemCount = keys.length + Number(showLoadingSpinner);
@@ -389,7 +377,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const hiddenByReveal = useThreadOpeningReveal({
         viewKey: '!room:example.org|$thread-1',
         trace,
-        placement: empty ? 'latest' : undefined,
+        opensAtLatest: empty,
         rows: keys.map((event_id) => new MatrixEvent({ event_id })),
         scrollRef,
         readerTookOver,
@@ -412,23 +400,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         surface: 'thread',
         threadOpening: {
           visit,
-          placement: () => opening.placement(false),
           trace,
           hasRows: keys.length > 0,
           scrollThreadToEnd,
           setAtBottom: () => undefined,
-          unread: unread
-            ? {
-                divider,
-                measured: opening.measured,
-                // The divider fixture supplies synthetic coordinates to isolate ledger anchoring.
-                revealed: () => false,
-                hasPreview: () => false,
-                windowMeasured: () => true,
-                scrollToOffset: controller.virtualizer.scrollToOffset,
-                anchorMeasurements: controller.anchorUnreadLanding,
-              }
-            : undefined,
         },
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
         recordReaderChoice: controller.recordReaderChoice,
@@ -467,7 +442,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         <div
           ref={(node) => {
             controller.virtualInnerRef.current = node;
-            if (node && (footerProbe || unread)) {
+            if (node && footerProbe) {
               node.getBoundingClientRect = () =>
                 domRect(HEADER_PX - scrollElement.scrollTop, renderedListHeight, viewport.width);
             }
@@ -486,14 +461,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
                 data-index={row.index}
                 data-message-id={reader === 'turn-break' ? undefined : row.key}
               >
-                {unread && row.index === 2 && (
-                  <div
-                    ref={(node) => {
-                      divider.current = node;
-                      controlRect(node, row.start);
-                    }}
-                  />
-                )}
                 {row.key === (reader === 'root-link' ? visit : readerKey) &&
                   (typeof reader !== 'string' ? (
                     <RowInteractionScope begin={controller.beginRowInteraction} rowKey={row.key}>
@@ -1471,18 +1438,15 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   });
 
   it.each(['empty', 'spinner'] as const)(
-    'keeps the opening pin and reveal budget until a loading pane has replies (%s)',
+    'keeps the opening pin after the reveal timer expires on a loading pane (%s)',
     async (stub) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const { scrollElement, getVirtualizer, render } = await mountThread(
-        undefined,
-        true,
-        stub,
-        'link'
-      );
+      const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, stub);
       const inner = scrollElement.firstElementChild as HTMLElement;
-      flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS));
+      flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1));
       expect(inner.style.visibility).toBe('hidden');
+      flushSync(() => vi.advanceTimersByTime(1));
+      expect(inner.style.visibility).toBe('');
       expect(getVirtualizer().options.count).toBe(stub === 'spinner' ? 1 : 0);
       expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
       scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
@@ -1491,11 +1455,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
       expect(bottom).toBeGreaterThan(0);
       expect(scrollElement.scrollTop).toBe(bottom);
-      fireEvent.scroll(scrollElement); // jsdom does not report the opening pin's own scroll.
-      render();
-      flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS));
-      expect(inner.style.visibility).toBe('');
-      expect(inner.querySelector('[data-message-id="$latest"]')).not.toBeNull();
     }
   );
 
@@ -2407,28 +2366,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     render(prepended);
 
     expect(scrollElement.scrollTop).toBe(4520 + 10 * ROW_HEIGHT);
-  });
-
-  it('compensates a newly landed unread boundary for a resize in the header gap', async () => {
-    const { scrollElement, getVirtualizer, bottomFollow } = await mountThread(
-      undefined,
-      false,
-      undefined,
-      'unread'
-    );
-    const v = getVirtualizer();
-    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
-    expect(scrollElement.scrollTop).toBe(170);
-    v.itemSizeCache.set('$m-1', ROW_HEIGHT);
-    v.resizeItem(1, ROW_HEIGHT - 10);
-    v.resizeItem(3, ROW_HEIGHT - 15);
-    expect(visualTopOf(v, scrollElement, 2)).toBe(30);
-
-    scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 5 }));
-    scrollElement.scrollTop += 5;
-    scrollElement.dispatchEvent(new Event('scroll'));
-    v.resizeItem(1, ROW_HEIGHT - 20);
-    expect(scrollElement.scrollTop).toBe(165);
   });
 
   it('does not apply pastEndCorrection in threads when collapsing a visible penultimate reply', async () => {

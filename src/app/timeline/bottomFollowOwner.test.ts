@@ -6,17 +6,6 @@ import {
 } from './bottomFollowOwner';
 
 describe('bottom follow requests', () => {
-  it('revokes placement without changing the visit destination or restarting it', () => {
-    const owner = createBottomFollowOwner();
-    owner.commitThreadVisit('a', true);
-    expect(owner.isOpeningThread('a')).toBe(true);
-    owner.disarm();
-    owner.commitThreadVisit('a', true);
-    expect(owner.isOpeningThread('a', true)).toBe(false);
-    owner.commitThreadVisit('b', true);
-    expect(owner.isOpeningThread('b')).toBe(true);
-  });
-
   it.each([undefined, 'own-send'] as const)(
     'lets %s supersede row layers without a stale release',
     (kind) => {

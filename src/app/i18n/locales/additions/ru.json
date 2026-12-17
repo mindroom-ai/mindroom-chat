@@ -2453,8 +2453,7 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> удалил(а) тему"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "Показать сообщение полностью",
-        "earlierUnread": "Возможно, есть более ранние непрочитанные сообщения"
+        "showFullMessage": "Показать сообщение полностью"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "Всё разобрано",

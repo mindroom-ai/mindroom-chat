@@ -110,8 +110,6 @@ type ReadReceiptControllerOptions = {
    */
   threadEvents?: readonly MatrixEvent[];
   threadTailLoaded?: boolean;
-  /** Checked again when the receipt frame runs, after any opening or view change. */
-  canReadThreadEnd?: () => boolean;
   timelineAtLiveEnd: boolean;
   unreadInfo?: { inLiveTimeline: boolean; readUptoEventId: string };
 };
@@ -166,28 +164,16 @@ const readRoomOnNextFrame = (
  * loading render, and it has a row. Its rendered replies (`threadEvents`) are the receipt
  * candidates: the tail can count as loaded while only the root is rendered.
  */
-const readThreadOnceLanded = (
-  contextRef: MutableRefObject<ReadContext>,
-  stillReading: StillReading
-): void => {
-  const context = contextRef.current;
-  const { room, threadId } = context;
-  if (!threadId || !context.threadTailLoaded || context.canReadThreadEnd?.() === false) return;
+const readThreadOnceLanded = (context: ReadContext, stillReading: StillReading): void => {
+  const { hideActivity, mx, room, threadId } = context;
+  if (!threadId || !context.threadTailLoaded) return;
   if (context.threadInitialRenderMode === 'loading' || !context.threadEventsLength) return;
   const { roomId } = room;
+  const threadEvents = context.threadEvents ?? EMPTY_EVENTS;
   const read = () => {
     requestAnimationFrame(() => {
       if (!stillReading(roomId, threadId)) return;
-      const shown = contextRef.current;
-      if (!shown.threadTailLoaded || shown.threadInitialRenderMode === 'loading') return;
-      void markThreadAsRead(
-        shown.mx,
-        roomId,
-        threadId,
-        shown.hideActivity,
-        undefined,
-        shown.threadEvents ?? EMPTY_EVENTS
-      );
+      void markThreadAsRead(mx, roomId, threadId, hideActivity, undefined, threadEvents);
     });
   };
   // The first frame can still measure rows and correct the position after its callbacks run,
@@ -234,7 +220,6 @@ export const useTimelineReadReceiptController = (
     threadId,
     threadInitialRenderMode = 'live',
     threadTailLoaded = false,
-    canReadThreadEnd,
     timelineAtLiveEnd,
   } = options;
   const contextRef = useLatestRef<ReadContext>(options);
@@ -260,7 +245,6 @@ export const useTimelineReadReceiptController = (
       const context = contextRef.current;
       if (!mountedRef.current || context.room.roomId !== roomId || context.threadId !== threadId)
         return false;
-      if (threadId && context.canReadThreadEnd?.() === false) return false;
       const anchor = atBottomAnchorRef.current;
       if (!anchor || !atLiveEndRef.current || !readerSees()) return false;
       return isLatestAnchorInReach(anchor, getScrollElement(), latestAtTopRef.current, reach);
@@ -313,7 +297,7 @@ export const useTimelineReadReceiptController = (
     const report = getIntersectionObserverEntry(atBottomAnchorRef.current, entries);
     if (!report || !report.isIntersecting || !atLiveEndRef.current || !readerSees()) return;
     const context = contextRef.current;
-    if (context.threadId) readThreadOnceLanded(contextRef, stillReading);
+    if (context.threadId) readThreadOnceLanded(context, stillReading);
     else readRoomOnNextFrame(context, readUptoEventIdRef?.current, stillReading);
   };
   const observer = useIntersectionObserver(handleAnchorReports, getObserverOptions, getAnchor);
@@ -342,7 +326,7 @@ export const useTimelineReadReceiptController = (
       if (!inFocus || !readerSees() || !atBottomRef.current) return;
       const context = contextRef.current;
       if (context.threadId) {
-        if (atLiveEndRef.current) readThreadOnceLanded(contextRef, stillReading);
+        if (atLiveEndRef.current) readThreadOnceLanded(context, stillReading);
         return;
       }
       if (context.readsMainTimeline === false) return;
@@ -392,10 +376,9 @@ export const useTimelineReadReceiptController = (
   // bottom with the window focused, is read.
   useEffect(() => {
     if (!threadId || !atBottom || !timelineAtLiveEnd || !readerSees()) return;
-    readThreadOnceLanded(contextRef, stillReading);
+    readThreadOnceLanded(contextRef.current, stillReading);
   }, [
     atBottom,
-    canReadThreadEnd,
     contextRef,
     readerSees,
     stillReading,

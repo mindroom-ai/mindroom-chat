@@ -818,45 +818,23 @@ describe('focus lifetime', () => {
   });
 });
 
-it('remembers a reading place at a history edge or a protected live edge', () => {
+it('treats the bottom of a history window as a reading place, not the live end', () => {
   const area = makeScrollArea('$reply');
   const row = firstRow(area);
   vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
   vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -100, 320, 300));
   const memory: ThreadReadingMemory = {};
-  let canKeepLatest = false;
-  function ReadingPlace({
-    protection,
-  }: {
-    protection?: NonNullable<ThreadReadingMemory['place']>['readProtection'];
-  }) {
-    useThreadReadingPlace(
-      memory,
-      area,
-      false,
-      () => canKeepLatest,
-      () => protection
-    );
+  const atLiveEnd = { current: false };
+  function ReadingPlace() {
+    useThreadReadingPlace(memory, area, false, atLiveEnd);
     return null;
   }
   render(<ReadingPlace />);
   memory.capture?.();
   expect(memory.place).toEqual({ eventId: '$reply', offset: -100 });
-  canKeepLatest = true;
+  atLiveEnd.current = true;
   memory.capture?.();
-  expect(memory.place).toEqual({ latest: true, readProtection: undefined });
-  for (const protection of ['unreached', { arrived: true }, 'gap'] as const) {
-    render(<ReadingPlace protection={protection} />);
-    memory.capture?.();
-    expect(memory.place).toEqual({ eventId: '$reply', offset: -100, readProtection: protection });
-  }
-  render(<ReadingPlace protection="end" />);
-  canKeepLatest = false; // A visible provisional body still needs protection.
-  memory.capture?.();
-  expect(memory.place).toEqual({ eventId: '$reply', offset: -100, readProtection: 'end' });
-  canKeepLatest = true;
-  memory.capture?.();
-  expect(memory.place).toEqual({ latest: true, readProtection: 'end' });
+  expect(memory.place).toBeUndefined();
 });
 
 describe('jump target in an open thread', () => {
@@ -1073,7 +1051,6 @@ describe('bottom-pin requests', () => {
       surface: 'thread',
       itemCount: 20,
       threadOpening: {
-        placement: () => 'latest',
         visit: '$thread',
         hasRows: true,
         setAtBottom: () => undefined,

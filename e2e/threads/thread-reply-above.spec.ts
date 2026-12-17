@@ -6,6 +6,7 @@ import {
   createDefaultThreadFilterState,
   joinRoom,
   matrixFetch,
+  postReadReceipt,
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
@@ -66,7 +67,8 @@ const setup = async (page: Page) => {
     'The test report and the QA checklist are in the package.',
     inThread
   );
-  await send(reader.accessToken, MID_TURN, inThread);
+  const last = await send(reader.accessToken, MID_TURN, inThread);
+  await postReadReceipt(HS, reader.accessToken, roomId, last, rootId);
   const finish = () =>
     send(agent.accessToken, `* ${FINISHED}`, {
       'm.relates_to': { rel_type: 'm.replace', event_id: replyId },

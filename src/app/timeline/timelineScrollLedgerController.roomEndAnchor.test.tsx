@@ -223,7 +223,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         surface: threadSurface ? 'thread' : 'room',
         threadOpening: threadSurface
           ? {
-              placement: () => 'latest',
               visit,
               hasRows: keys.length > 0,
               scrollThreadToEnd: () =>

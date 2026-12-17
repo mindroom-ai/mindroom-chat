@@ -93,7 +93,6 @@ export function FloatingAction({
 export function JumpToLatestAction({
   onSelect,
   up = false,
-  incompleteUnread,
   replyAbove,
   showLatest = true,
   mousePoint,
@@ -101,7 +100,6 @@ export function JumpToLatestAction({
 }: {
   onSelect: () => void;
   up?: boolean;
-  incompleteUnread?: 'top' | 'bottom';
   replyAbove?: ReactNode;
   showLatest?: boolean;
   mousePoint?: RefObject<{ x: number; y: number } | null>;
@@ -141,8 +139,8 @@ export function JumpToLatestAction({
         reveal();
         return;
       }
-      // A stacked float's wrapper is already transparent to pointer events.
-      const footprint = float.classList.contains(css.StackedLatestFloat) ? latest : float;
+      // With Reply Above the wrapper is already transparent to pointer events.
+      const footprint = float.classList.contains(css.ReplyAboveFloat) ? latest : float;
       const { left, right, top, bottom } = footprint.getBoundingClientRect();
       const { clientX: x, clientY: y } = event;
       if (x < left || x >= right || y < top || y >= bottom) reveal();
@@ -153,32 +151,18 @@ export function JumpToLatestAction({
     link.addEventListener('pointerleave', reveal, { signal: deferred.signal });
     latest.addEventListener('focus', reveal, { signal: deferred.signal });
     return reveal;
-  }, [incompleteUnread, mousePoint, scrollRef, showLatest]);
+  }, [mousePoint, scrollRef, showLatest]);
 
   return (
     <div
       ref={floatRef}
       data-timeline-overlay="latest"
       data-jump-to-latest={showLatest ? '' : undefined}
-      style={
-        incompleteUnread === 'top'
-          ? {
-              top: `calc(${overlay.controlsTopInset} + (100% - ${overlay.controlsTopInset} - ${overlay.footerInset}) / 4)`,
-              transform: 'translateY(-25%)',
-              bottom: 'auto',
-            }
-          : undefined
-      }
       className={classNames(
         css.TimelineFloat({ position: 'Bottom' }),
-        replyAbove || incompleteUnread ? css.StackedLatestFloat : css.JumpToLatestFloat
+        replyAbove ? css.ReplyAboveFloat : css.JumpToLatestFloat
       )}
     >
-      {incompleteUnread && (
-        <Text size="T300" className={css.EarlierUnreadNotice}>
-          {t('mindroomUi.threads.mindroomRoomTimeline.earlierUnread')}
-        </Text>
-      )}
       {replyAbove}
       {showLatest && (
         <Chip

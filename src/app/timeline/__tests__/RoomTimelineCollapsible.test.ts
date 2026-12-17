@@ -355,14 +355,11 @@ vi.mock('../../rich-text/CustomHtml.css', () => ({
 }));
 
 vi.mock('../RoomTimeline.css', () => ({
-  EarlierUnreadNotice: 'EarlierUnreadNotice',
   ForkDraftPrefixRow: 'ForkDraftPrefixRow',
   FloatingAction: 'FloatingAction',
   JumpToLatestButton: 'JumpToLatestButton',
   JumpToLatestFloat: 'JumpToLatestFloat',
   JumpToLatestLabel: 'JumpToLatestLabel',
-  ReplyAboveActions: 'ReplyAboveActions',
-  StackedLatestFloat: 'StackedLatestFloat',
   TimelineFloat: () => 'TimelineFloat',
   VirtualGeometry: 'VirtualGeometry',
   ChronologicalRows: 'ChronologicalRows',

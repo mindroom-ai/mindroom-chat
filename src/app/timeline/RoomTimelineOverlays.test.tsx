@@ -9,13 +9,11 @@ import {
 } from './RoomTimelineOverlays';
 
 vi.mock('./RoomTimeline.css', () => ({
-  EarlierUnreadNotice: 'EarlierUnreadNotice',
   FloatingAction: 'FloatingAction',
   JumpToLatestButton: 'JumpToLatestButton',
   JumpToLatestFloat: 'JumpToLatestFloat',
   JumpToLatestLabel: 'JumpToLatestLabel',
   ReplyAboveActions: 'ReplyAboveActions',
-  StackedLatestFloat: 'StackedLatestFloat',
   TimelineFloat: () => 'TimelineFloat',
   VirtualGeometry: 'VirtualGeometry',
 }));

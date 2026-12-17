@@ -157,7 +157,7 @@ it.each([
         persistThreadEventCache: persist,
         setSupplementalThreadEvents: vi.fn(),
         onBootstrap: vi.fn(),
-        loadLatestHistory: false,
+        shouldScrollToLatestOnOpen: false,
       });
       expect(result).toBe(true);
       const latest = await refreshLatestThreadSlice(

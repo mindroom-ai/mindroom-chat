@@ -4,9 +4,6 @@ import { getLongTextSource } from '../../matrix/protocol/longText';
 import { trimReplyFromBody } from '../../matrix/room';
 import { formatMarkdownTextBodyAsHtml } from '../html/blocks';
 
-/** Marks a rendered sidecar preview, even between cache publication and the full body commit. */
-export const LONG_TEXT_PREVIEW_ATTRIBUTE = 'data-long-text-preview';
-
 export const getRenderableLongTextSource = (
   bodyContent: Record<string, unknown>,
   fromMindroomAgent: boolean,

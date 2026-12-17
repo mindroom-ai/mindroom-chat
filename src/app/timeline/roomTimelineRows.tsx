@@ -508,23 +508,13 @@ function DayDivider({ ts }: { ts: number }) {
 }
 
 /** The "New messages" line above the first row the reader has not read. */
-function UnreadDivider({
-  separatorRef,
-  incomplete,
-}: {
-  separatorRef: Ref<HTMLDivElement>;
-  incomplete?: boolean;
-}) {
+function UnreadDivider({ separatorRef }: { separatorRef: Ref<HTMLDivElement> }) {
   const { t } = useTranslation();
   return (
     <DividerLabel
       unread
       separatorRef={separatorRef}
-      label={
-        incomplete
-          ? t('mindroomUi.threads.mindroomRoomTimeline.earlierUnread')
-          : t('mindroomUi.threads.mindroomRoomTimeline.newMessages')
-      }
+      label={t('mindroomUi.threads.mindroomRoomTimeline.newMessages')}
     />
   );
 }
@@ -622,7 +612,6 @@ type TimelineRowContentProps = {
   localDay: string;
   dayDividerTs: number | undefined;
   unreadDivider: boolean | undefined;
-  incompleteUnread?: boolean;
   unreadMarkerRef: Ref<HTMLDivElement>;
   messageData: TimelineMessageData;
   renderEvent: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode | null;
@@ -697,9 +686,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     return (
       <>
         {p.forkDividerNode}
-        {p.unreadDivider && (
-          <UnreadDivider separatorRef={p.unreadMarkerRef} incomplete={p.incompleteUnread} />
-        )}
+        {p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
         {dayDivider}
         {p.forkDraftPrefixClassName ? (
           <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
@@ -831,7 +818,6 @@ export const renderTimelineTiles = (p: {
   silentRuns?: MembershipFoldView;
   /** Receives the "New messages" line, so the timeline knows when it is in view. */
   unreadMarkerRef?: Ref<HTMLDivElement>;
-  incompleteUnread?: boolean;
   measureElement: (node: Element | null) => void;
   beginRowInteraction?: BeginRowInteraction;
 }): ReactNode[] => {
@@ -990,7 +976,6 @@ export const renderTimelineTiles = (p: {
           liveExpansionCandidate={row && p.isLiveExpansionCandidate?.(id)}
           unreadMarkerRef={unreadMarkerRef}
           unreadDivider={context?.unreadDivider}
-          incompleteUnread={p.incompleteUnread}
           localDay={localDayKey}
           dayDividerTs={context?.dayDivider ? event.getTs() : undefined}
           turnBreakFold={turnBreak?.fold}

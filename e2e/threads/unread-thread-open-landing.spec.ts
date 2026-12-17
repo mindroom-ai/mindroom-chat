@@ -429,41 +429,6 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     }
     return data;
   };
-  const waitForEndReceipt = async (thread: Opening) => {
-    const id = thread.finishId ?? thread.newestId;
-    await expect.poll(() => receipts(thread.rootId).responses).toEqual([[id, 200]]);
-    const dispatches = await page.evaluate(
-      () => Reflect.get(window, 'dispatched') as Array<{ id: string; view: Frame | null }>
-    );
-    expect(dispatches.filter((r) => r.id === id)).toMatchObject([
-      { view: { newestShown: true, wholeAnswerLoaded: true } },
-    ]);
-  };
-  const scroller = threadHistory.scrollBox(page);
-  const phone = browserName === 'phone' || browserName === 'chromium-phone';
-  // Playwright's wheel API rejects mobile WebKit. Pair phone scroll movement with touch input.
-  const touchScroll = (distance: number | 'end') =>
-    scroller.evaluate((node, distance) => {
-      const box = node.getBoundingClientRect();
-      const startY = box.top + box.height * 0.7;
-      const endY = box.top + box.height * 0.3;
-      const touch = (type: string, clientY: number) => {
-        const finger = { identifier: 0, target: node, clientX: box.left + box.width / 2, clientY };
-        const touches = type === 'touchend' ? [] : [finger];
-        node.dispatchEvent(
-          Object.assign(new Event(type, { bubbles: true }), {
-            touches,
-            targetTouches: touches,
-            changedTouches: [finger],
-          })
-        );
-      };
-      touch('touchstart', startY);
-      touch('touchmove', endY);
-      node.scrollBy({ top: distance === 'end' ? node.scrollHeight : distance });
-      touch('touchend', endY);
-    }, distance);
-
   await test.step('a backlog lands on first unread and acknowledges only the opening snapshot', async () => {
     await open(backlog);
     await checkStart('backlog');
@@ -496,42 +461,20 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     }
     expect(reads.dispatched).toEqual([backlog.newestId, newestId]);
   });
-  await test.step('a finished long answer stays unread on reopen until its end is reached', async () => {
+  await test.step('a finished long answer opens at its start, even if the sidecar loads later', async () => {
     try {
       await open(tall);
       await expect.poll(() => sidecarRequested).toBe(true);
-      const answerRow = page.locator(`[data-message-id="${answer}"]`);
-      await expect(answerRow).toContainText(firstParagraph);
-      await expect(answerRow).toBeVisible();
-      expect(receipts(tall.rootId).dispatched).toEqual([]);
+      await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
+      await expect.poll(() => receipts(tall.rootId).responses).toEqual([[finishId, 200]]);
     } finally {
       releaseSidecar();
     }
-    await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
     await expect(page.getByText(lastParagraph, { exact: true })).toBeAttached();
-    await checkStart('long-answer');
-    expect(receipts(tall.rootId).dispatched).toEqual([]);
-    await page.reload();
-    await checkStart('long-answer-reopen');
-    expect(receipts(tall.rootId).dispatched).toEqual([]);
-    const position = () => scroller.evaluate((node) => node.scrollTop);
-    const start = await position();
-    if (phone) await touchScroll(450);
-    else {
-      await threadHistory.pointAtScroller(page);
-      await page.mouse.wheel(0, 450);
-    }
-    await expect.poll(position).toBeGreaterThan(start + 200);
+    await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
     await expect(page.getByText(lastParagraph, { exact: true })).not.toBeInViewport();
-    expect(receipts(tall.rootId).dispatched).toEqual([]);
-    if (phone) await touchScroll('end');
-    else {
-      await scroller.hover();
-      await page.mouse.wheel(0, 10_000);
-      await expect.poll(() => threadHistory.gapBelow(page)).toBeLessThanOrEqual(2);
-    }
-    await expect(page.getByText(lastParagraph, { exact: true })).toBeInViewport();
-    await waitForEndReceipt(tall);
+    await expect(page.getByRole('separator', { name: 'New Messages' })).toBeInViewport();
+    expect(receipts(tall.rootId).dispatched).toEqual([finishId]);
   });
   await test.step('a short unread fits with the divider, and a caught-up reload shows Latest', async () => {
     await open(short);
@@ -540,9 +483,8 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       expect(frame.dividerTop).not.toBeNull();
       expect(frame.gap).toBeLessThanOrEqual(LANDED_PX);
     }
-    await waitForEndReceipt(short);
+    await expect.poll(() => receipts(short.rootId).responses).toEqual([[shortId, 200]]);
     await page.reload();
-    // The cache can predate the POST. The first verified Latest retires its provisional marker.
     await expect.poll(async () => (await readFrames(page)).at(-1)?.dividerTop).toBeNull();
     const caughtUp = await frames('caught-up');
     expect(caughtUp.at(-1)?.dividerTop).toBeNull();
@@ -554,7 +496,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   });
 };
 
-const title = 'a bare thread link places the unread boundary before acknowledging replies';
+const title = 'a bare thread link opens at first unread and acknowledges the opening snapshot';
 const mobile = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 
 test(`${title} (Chromium)`, async ({ page, browserName }) => {

@@ -159,7 +159,7 @@ describe('active thread sync gaps', () => {
       onBootstrap: notify,
       persistThreadEventCache: vi.fn(),
       setSupplementalThreadEvents: vi.fn(),
-      loadLatestHistory: false,
+      shouldScrollToLatestOnOpen: false,
     });
     await settle();
     expect(threads[0].timelineSet.getTimelines()).toHaveLength(2);

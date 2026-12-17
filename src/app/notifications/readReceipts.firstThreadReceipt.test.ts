@@ -1,17 +1,10 @@
-import {
-  createClient,
-  MatrixEvent,
-  ReceiptType,
-  RelationType,
-  Room,
-  RoomEvent,
-} from 'matrix-js-sdk';
+import { createClient, MatrixEvent, ReceiptType, RelationType, Room, RoomEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
-import { markThreadAsRead, onThreadMarkedRead } from './readReceipts';
+import { markThreadAsRead } from './readReceipts';
 
 const ROOM_ID = '!first-receipt:example.org';
 const USER_ID = '@alice:example.org';
@@ -121,27 +114,6 @@ describe('the first thread receipt in a room', () => {
     newer.addEvent(message('$later', 4000, '$newer'), false);
 
     expect(getThreadUnread(newer, USER_ID)).toBe(true);
-  });
-
-  it('retries an explicit read past a synthetic own tail and only confirms success', async () => {
-    const { mx, room, newer, requests } = await setupRoom();
-    const own = message('$own', 4000, newer.id);
-    own.event.sender = USER_ID;
-    newer.addEvent(own, false);
-    room.addLocalEchoReceipt(USER_ID, own, ReceiptType.Read);
-    const confirmed = vi.fn();
-    onTestFinished(onThreadMarkedRead(confirmed));
-    const read = (shown?: MatrixEvent[]) =>
-      markThreadAsRead(mx, ROOM_ID, newer.id, false, undefined, shown);
-    await read(newer.events);
-    expect(receipts(requests)).toEqual([]);
-    requests.mockRejectedValueOnce(new Error('offline'));
-    await read();
-    expect(receipts(requests)).toEqual([['$own', newer.id]]);
-    expect(confirmed).not.toHaveBeenCalled();
-    await read();
-    expect(receipts(requests)).toHaveLength(2);
-    expect(confirmed).toHaveBeenCalledExactlyOnceWith(room, newer.id);
   });
 
   it('is sent only once: a read thread gets no receipt after it', async () => {
