@@ -370,7 +370,6 @@ export const initClient = async (
     // The JavaScript cache answers `undefined` for an unknown key, which the SDK treats as none.
     cryptoCallbacks: cryptoCallbacks as unknown as CryptoCallbacks,
     timelineSupport: true,
-    threadSupport: true,
     verificationMethods: ['m.sas.v1'],
   });
 
