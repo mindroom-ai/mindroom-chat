@@ -21,6 +21,7 @@ import {
   clearRoomInputDrafts,
   forgetComposerStateOfSession,
   roomIdToMsgDraftAtomFamily,
+  roomIdToUploadItemsAtomFamily,
 } from './roomInputDrafts';
 import {
   ConversationDraftViewContext,
@@ -740,6 +741,35 @@ describe('smart paste routing', () => {
 });
 
 describe('attachment staging ownership', () => {
+  it('restores a parked caption when Slate clears newer text and keeps it after Back', async () => {
+    const harness = renderHarness(undefined, { view: 'parked-batch', durable: true });
+    const { store, editor } = harness;
+    const threadId = '$parked-batch';
+    harness.changeThread(threadId);
+    editor.onChange = harness.onEditorChange;
+    await act(async () => Transforms.insertText(editor, 'Newer draft'));
+    const key = getRoomInputDraftKey('@tester:example.org', ROOM_ID, threadId);
+    const parked = roomIdToUploadItemsAtomFamily(key);
+    const file = createUploadItem('undelivered.txt');
+    const caption = 'Caption for the undelivered file';
+    act(() => {
+      store.set(parked.parkedCaption, [{ type: 'paragraph', children: [{ text: caption }] }]);
+      store.set(parked, { type: 'PUT', item: file });
+    });
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
+    expect(toPlainText(editor.children)).toBe('Newer draft');
+
+    await act(async () => Transforms.delete(editor, { at: Editor.range(editor, []) }));
+    expect(harness.feature.access.snapshot().staged).toEqual([file]);
+    expect(toPlainText(editor.children)).toBe(caption);
+
+    act(() => harness.renderer.update(null));
+    harness.changeThread(threadId);
+    expect(toPlainText(editor.children)).toBe(caption);
+    expect(harness.feature.access.snapshot().staged).toEqual([file]);
+    expect(store.get(parked)).toEqual([]);
+  });
+
   it.each(['unmount', 'session ends'] as const)(
     'finishes file preparation only for a surviving draft: %s',
     async (exit) => {

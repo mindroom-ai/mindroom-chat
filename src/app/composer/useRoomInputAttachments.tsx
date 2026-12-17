@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -637,7 +638,7 @@ export const useRoomInputAttachments = ({
   });
 
   // A failed batch may be waiting for this thread. Only an empty composer can take it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draftKey || !view || stagedListKey) return undefined;
     const parked = roomIdToUploadItemsAtomFamily(draftKey);
     const draft = roomIdToMsgDraftAtomFamily(draftKey);
@@ -657,8 +658,9 @@ export const useRoomInputAttachments = ({
         !get(pendingUploadSendsAtom).has(draftKey)
       );
     });
+    let disposed = false;
     const adopt = () => {
-      if (!active() || !store.get(ready)) return;
+      if (disposed || !active() || !store.get(ready)) return;
       const staged = new Set(store.get(itemsAtom).map((item) => item.file));
       const items = store.get(parked).filter((item) => !staged.has(item.file));
       const caption = store.get(parked.parkedCaption);
@@ -666,8 +668,17 @@ export const useRoomInputAttachments = ({
       access.append(roomId, items);
       if (caption?.length && store.get(draft) !== caption) store.set(draft, caption);
     };
-    adopt();
-    return store.sub(ready, adopt);
+    // Let Slate finish saving before restoring a caption. Layout cleanup revokes the old view
+    // on Back or a step, even when adoption was already queued.
+    const scheduleAdoption = () => {
+      if (store.get(ready)) queueMicrotask(adopt);
+    };
+    const unsubscribe = store.sub(ready, scheduleAdoption);
+    scheduleAdoption();
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
   }, [access, active, draftKey, durable, itemsAtom, roomId, stagedListKey, store, view]);
 
   // Commits deferred staged files to `targetRoom` at Send time: encrypts iff `targetRoom` is
