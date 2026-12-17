@@ -21,6 +21,7 @@ import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { buildCrossRoomThreadIndexEntry } from '../threads/cross-room/crossRoomThreadIndex';
 import { readThreadSignals } from '../threads/cross-room/threadSignals';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { ActivityRowItem } from './ActivityRowItem';
 import { buildActivityRows } from './activityRows';
 
@@ -214,7 +215,7 @@ it.each([
     if (cold) expect(fetch).not.toHaveBeenCalled();
     const deferredHistory =
       change === 'cold deactivated during history'
-        ? Promise.withResolvers<{ chunk: Partial<IEvent>[] }>()
+        ? deferred<{ chunk: Partial<IEvent>[] }>()
         : undefined;
     if (deferredHistory) {
       request.mockImplementation((_method, path) =>
