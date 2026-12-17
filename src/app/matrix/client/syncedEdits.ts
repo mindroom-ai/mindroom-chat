@@ -343,11 +343,9 @@ export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean =>
 export const isQuietBeforeDelivery = (event: MatrixEvent, room?: Room): boolean => {
   if (!hasPendingQuietDecryption(event, room)) {
     if (!event.isRelation?.(RelationType.Replace)) return isQuietReply(event, room);
-    const original = event.getOriginalContent();
-    const content: unknown = original['m.new_content'];
-    return (
-      isTrustedQuietProgress(event, room, original) && isRecord(content) && hasQuietProgress(content)
-    );
+    const outer = event.getOriginalContent();
+    const inner: unknown = outer['m.new_content'];
+    return isTrustedQuietProgress(event, room, outer) && isRecord(inner) && hasQuietProgress(inner);
   }
   const replacement = quietReplacementContent(event, room);
   return !replacement || hasQuietProgress(replacement);
