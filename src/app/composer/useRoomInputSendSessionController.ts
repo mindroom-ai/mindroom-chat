@@ -1201,7 +1201,7 @@ export const useRoomInputSendSessionController = ({
                 rootModel: nextRootModel ?? null,
                 pending,
                 // An implicit follow-up is text only. Do not pick up a later board.
-                batch: batch ?? (draftView !== undefined ? { fileItems: [] } : undefined),
+                batch: batch ?? { fileItems: [] },
                 context: nextContext,
                 composerFallback: nextFallback,
                 composerContext: targetComposerContext,
