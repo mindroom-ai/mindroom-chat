@@ -22,6 +22,8 @@ enum MeetingBleedTests {
         try localInterruptions()
         try shortDoubleTalkInOpenStretch()
         try bleedRouteActivation()
+        try invalidRemoteHostTime()
+        try remoteConverterFailure()
         try bleedConverterClock()
     }
 
@@ -110,14 +112,17 @@ enum MeetingBleedTests {
         }
     }
 
-    private static func pushPCM(_ lane: MeetingSource, _ samples: ArraySlice<Int16>, at index: Int) {
+    private static func pushPCM(_ lane: MeetingSource, _ samples: ArraySlice<Int16>, at index: Int, hostTimeValid: Bool = true) {
         var i = 0
         while i < samples.count {
             let n = min(samples.count - i, i.isMultiple(of: 2) ? 223 : 617)
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n))!
             buffer.frameLength = AVAudioFrameCount(n)
             for j in 0..<n { buffer.int16ChannelData![0][j] = samples[samples.startIndex + i + j] }
-            lane.inbox.push(buffer.audioBufferList, hostTime: host + AVAudioTime.hostTime(forSeconds: Double(index + i) / rate))
+            var stamp = AudioTimeStamp()
+            stamp.mHostTime = host + AVAudioTime.hostTime(forSeconds: Double(index + i) / rate)
+            if hostTimeValid { stamp.mFlags = .hostTimeValid }
+            lane.inbox.push(buffer.audioBufferList, timestamp: stamp)
             i += n
         }
     }
@@ -373,6 +378,76 @@ enum MeetingBleedTests {
                 precondition(samples![reacquired..<reacquired + size].allSatisfy { $0 == 0 },
                              "Reacquire only from post-confirmation mic and reference samples")
             }
+        }
+    }
+
+    private static func invalidRemoteHostTime() throws {
+        let remote = try MeetingSource(format)
+        let pcm = speech(start)
+        let expectedStart = Int64((Date().timeIntervalSince1970 -
+            AVAudioTime.seconds(forHostTime: mach_absolute_time() - host)) * 1000)
+        pushPCM(remote, pcm[...], at: 0, hostTimeValid: false)
+        var observed = 0
+        remote.observePCM = { samples, time in
+            precondition(time == nil, "Invalid host time must not enter the echo reference")
+            observed += samples.count
+        }
+        try remote.drain { _ in preconditionFailure("Remote speech still pending") }
+        precondition(observed == pcm.count)
+
+        pushPCM(remote, pcm[...], at: start)
+        remote.observePCM = nil
+        var emitted = [MeetingStretch]()
+        remote.finish { emitted.append($0) }
+        guard emitted.count == 1 && emitted[0].samples == pcm + pcm else {
+            fatalError("Remote PCM changed across an invalid host flag: got \(emitted.map { $0.samples.count }) samples")
+        }
+        precondition(abs(emitted[0].startedAtMs - expectedStart) <= 2, "Remote wire time must use the raw nonzero stamp")
+    }
+
+    private final class FailingConverter: AVAudioConverter, @unchecked Sendable {
+        var failNext = false
+
+        override func convert(to outputBuffer: AVAudioBuffer, error: NSErrorPointer,
+                              withInputFrom inputBlock: AVAudioConverterInputBlock) -> AVAudioConverterOutputStatus {
+            if failNext { failNext = false; return .error }
+            return super.convert(to: outputBuffer, error: error, withInputFrom: inputBlock)
+        }
+    }
+
+    private static func remoteConverterFailure() throws {
+        let local = speech(20 * size, seed: 419), end = start + local.count
+        let reference = speech(end + 10 * size)
+        let echo = reference[(end - lag)..<(reference.count - lag)].map { $0 / 2 }
+        for stop in [false, true] {
+            let converter = FailingConverter(from: format, to: format)!
+            let mic = try MeetingSource(format), remote = try MeetingSource(format, converter: converter)
+            let audio = MeetingAudio(mic: mic, remote: remote, speakerOutput: { 42 }, monotonicNow: { epoch })
+            pushPCM(remote, reference[...], at: 0)
+            pushPCM(mic, local[...], at: start)
+            try audio.drain { _, _ in preconditionFailure("Both stretches still pending") }
+            precondition(mic.hasPendingSpeech)
+
+            let queuedMic = echo + silence(75)
+            pushPCM(mic, queuedMic[...], at: end)
+            pushPCM(remote, reference[..<size], at: reference.count)
+            converter.failNext = true
+            var emitted = [(String, MeetingStretch)]()
+            func emit(_ lane: String, _ stretch: MeetingStretch) { emitted.append((lane, stretch)) }
+            if stop {
+                _ = audio.close(final: emit)
+                precondition(emitted.map { $0.0 } == ["remote", "self"] && emitted[0].1.samples == reference)
+            } else {
+                do {
+                    try audio.drain(emit)
+                    preconditionFailure("The remote converter failure must be propagated")
+                } catch MeetingAudioError.failed {}
+                guard emitted.map({ $0.0 }) == ["self"] else {
+                    fatalError("The pending mic stretch must cut before recovery discards the inbox")
+                }
+            }
+            precondition(!converter.failNext && emitted.last?.1.samples == local + echo,
+                         "After a remote failure, cut on quiet and keep queued mic PCM without consulting the stale reference")
         }
     }
 

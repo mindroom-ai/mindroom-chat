@@ -343,7 +343,11 @@ final class MeetingAudioInbox: @unchecked Sendable {
         lock.unlock()
     }
 
-    func push(_ audio: UnsafePointer<AudioBufferList>, hostTime: UInt64?) {
+    func push(_ audio: UnsafePointer<AudioBufferList>, timestamp: AudioTimeStamp) {
+        push(audio, hostTime: timestamp.mHostTime, hostTimeValid: timestamp.mFlags.contains(.hostTimeValid))
+    }
+
+    func push(_ audio: UnsafePointer<AudioBufferList>, hostTime: UInt64, hostTimeValid: Bool = true) {
         guard lock.try() else { return }
         defer { lock.unlock() }
         guard state == .accepting else { return }
@@ -361,9 +365,10 @@ final class MeetingAudioInbox: @unchecked Sendable {
             memcpy(dst, src, Int(to.mDataByteSize))
         }
         let now = Date().timeIntervalSince1970
-        let host = hostTime.flatMap { $0 == 0 ? nil : AVAudioTime.seconds(forHostTime: $0) }
+        // Preserve the wire clock's raw-stamp projection; only the echo reference requires the validity flag.
+        let host = hostTime == 0 ? nil : AVAudioTime.seconds(forHostTime: hostTime)
         let age = host.map { AVAudioTime.seconds(forHostTime: mach_absolute_time()) - $0 } ?? Double(count) / format.sampleRate
-        queued.append((copy, Int64((now - max(0, age)) * 1000), host))
+        queued.append((copy, Int64((now - max(0, age)) * 1000), hostTimeValid ? host : nil))
         frames += count
     }
 
@@ -405,11 +410,11 @@ final class MeetingSource {
     }
     var hasPendingSpeech: Bool { gate.hasPendingSpeech }
 
-    init(_ format: AVAudioFormat, accepting: Bool = true) throws {
+    init(_ format: AVAudioFormat, accepting: Bool = true, converter: AVAudioConverter? = nil) throws {
         guard format.sampleRate >= 8_000, format.sampleRate <= 384_000, (1...32).contains(format.channelCount),
               let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(MeetingStretcher.rate),
                                       channels: 1, interleaved: true),
-              let converter = AVAudioConverter(from: format, to: pcm),
+              let converter = converter ?? AVAudioConverter(from: format, to: pcm),
               let output = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(ceil(
                   Double(MeetingAudioInbox.maxCallbackFrames * MeetingStretcher.rate) / format.sampleRate))) else { throw MeetingAudioError.unavailable }
         inbox = MeetingAudioInbox(format, accepting: accepting)
@@ -446,7 +451,12 @@ final class MeetingSource {
                 state.pointee = input == nil ? .endOfStream : .noDataNow
                 return nil
             }
-            guard status != .error else { throw MeetingAudioError.failed }
+            guard status != .error else {
+                // Invalidate the echo reference now, and don't timestamp any remaining converter tail.
+                outputClock = nil
+                observePCM?([], nil)
+                throw MeetingAudioError.failed
+            }
             if let data = output.int16ChannelData?[0], output.frameLength > 0 {
                 let samples = Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
                 let host = outputFrames >= trustedFrom
@@ -556,8 +566,7 @@ final class MeetingAudio {
         speakerOutput = { meetingLoudspeaker(for: scope) }
         wireBleedGate()
         try check(AudioDeviceCreateIOProcIDWithBlock(&io, aggregate, nil) { [inbox = remoteSource.inbox] _, data, stamp, _, _ in
-            let valid = stamp.pointee.mFlags.contains(.hostTimeValid) && stamp.pointee.mHostTime != 0
-            inbox.push(data, hostTime: valid ? stamp.pointee.mHostTime : nil)
+            inbox.push(data, timestamp: stamp.pointee)
         })
         guard let io else { throw MeetingAudioError.unavailable }
         guard trustedBinding else { throw MeetingAudioError.unavailable }
@@ -565,7 +574,7 @@ final class MeetingAudio {
         runningRemote = true
         guard trustedBinding else { throw MeetingAudioError.unavailable }
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [inbox = micSource.inbox] buffer, time in
-            inbox.push(buffer.audioBufferList, hostTime: time.isHostTimeValid ? time.hostTime : nil)
+            inbox.push(buffer.audioBufferList, hostTime: time.isHostTimeValid ? time.hostTime : 0)
         }
         installedMic = true
         try engine.start()
@@ -602,7 +611,13 @@ final class MeetingAudio {
 
     func drain(_ emit: (String, MeetingStretch) -> Void) throws {
         pollBleedRoute()
-        try remote?.drain { emit("remote", $0) }
+        do {
+            try remote?.drain { emit("remote", $0) }
+        } catch {
+            // The failed converter invalidated the reference. Give the mic its normal cut before recovery discards it.
+            try? mic?.drain { emit("self", $0) }
+            throw error
+        }
         try mic?.drain { emit("self", $0) }
     }
 
