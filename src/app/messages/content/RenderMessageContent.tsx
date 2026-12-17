@@ -26,7 +26,9 @@ import { AttachmentActions } from './AttachmentActions';
 import { hasAttachmentLink } from '../MessageCopyLinkItem';
 import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
 import { matchesEnum } from '../../lib/matchesEnum';
-import { FileContent, ReadPdfFile, isTextPreviewableFile } from './FileContent';
+import { AttachmentViewer } from '../viewers/AttachmentViewer';
+import { isXlsxFile } from './fileTextPreview';
+import { FileContent, ReadPdfFile, ReadXlsxFile, isTextPreviewableFile } from './FileContent';
 import { InlineFilePreview } from './InlineFilePreview';
 import { ImageContent } from './ImageContent';
 import { ThumbnailContent } from './ThumbnailContent';
@@ -334,7 +336,10 @@ function CoreMessageContent({
       withinFileGroup={compact && withinFileGroup}
       renderFileContent={({ size, ...file }, renderRow) => {
         const actions = <AttachmentActions {...file} filename={file.body} owner={owner} />;
-        if (isTextPreviewableFile(file.body, file.mimeType)) {
+        if (
+          !isXlsxFile(file.body, file.mimeType) &&
+          isTextPreviewableFile(file.body, file.mimeType)
+        ) {
           return (
             <InlineFilePreview
               {...file}
@@ -351,6 +356,21 @@ function CoreMessageContent({
         return renderRow(
           <FileContent
             mimeType={file.mimeType}
+            fileName={file.body}
+            renderAsXlsxFile={() => (
+              <ReadXlsxFile
+                key={JSON.stringify([
+                  file.url,
+                  file.encInfo?.iv,
+                  file.encInfo?.hashes?.sha256,
+                  file.mimeType,
+                ])}
+                owner={owner}
+                {...file}
+                iconOnly
+                renderViewer={(props) => <AttachmentViewer {...props} />}
+              />
+            )}
             renderAsPdfFile={() => (
               <ReadPdfFile
                 key={JSON.stringify([

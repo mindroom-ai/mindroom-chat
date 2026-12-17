@@ -1,0 +1,267 @@
+import { MAX_XLSX_PREVIEW_BYTES } from '../content/fileTextPreview';
+import {
+  columnLetter,
+  MAX_TABLE_CELLS,
+  MAX_TABLE_COLUMNS,
+  MAX_TABLE_ROWS,
+  type TableData,
+} from './tableData';
+import { isSafeZipPath, openZip, ZipError, type ZipReader } from './zipReader';
+
+const MAX_SHEETS = 50;
+const MAX_SHARED_STRINGS = 200_000;
+const XML_DECODER = new TextDecoder('utf-8', { fatal: true });
+const INVALID = () => new ZipError('invalid');
+
+export type XlsxWorkbook = {
+  sheets: readonly { name: string }[];
+  readSheet: (index: number, signal: AbortSignal) => Promise<TableData>;
+};
+
+function* elements(parent: Element, name: string): Generator<Element> {
+  for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
+    if (el.localName === name) yield el;
+  }
+}
+
+function child(parent: Element, name: string): Element | undefined {
+  for (const el of elements(parent, name)) return el;
+  return undefined;
+}
+const childText = (parent: Element, name: string): string | undefined =>
+  child(parent, name)?.textContent ?? undefined;
+
+async function xml(
+  zip: ZipReader,
+  path: string,
+  rootName: string,
+  signal: AbortSignal,
+  optional = false
+): Promise<Element | undefined> {
+  const bytes = await zip.read(path, signal);
+  signal.throwIfAborted();
+  if (!bytes && optional) return undefined;
+  if (!bytes) throw INVALID();
+  let source: string;
+  try {
+    source = XML_DECODER.decode(bytes);
+  } catch {
+    throw INVALID();
+  }
+  if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(source)) throw INVALID();
+  const doc = new DOMParser().parseFromString(source, 'application/xml');
+  if (
+    doc.documentElement.localName !== rootName ||
+    doc.getElementsByTagNameNS('*', 'parsererror').length
+  )
+    throw INVALID();
+  return doc.documentElement;
+}
+
+function richText(parent: Element): string {
+  const runs: string[] = [];
+  for (let part = parent.firstElementChild; part; part = part.nextElementSibling) {
+    if (part.localName === 't') runs.push(part.textContent ?? '');
+    if (part.localName === 'r') runs.push(childText(part, 't') ?? '');
+  }
+  return runs.join('');
+}
+
+function worksheetPath(target: string): string | undefined {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(target);
+  } catch {
+    return undefined;
+  }
+  const path = decoded.startsWith('/') ? decoded.slice(1) : `xl/${decoded}`;
+  if (!path.startsWith('xl/') || /[#?]/.test(path) || path.endsWith('/') || !isSafeZipPath(path))
+    return undefined;
+  return path;
+}
+
+function isDateFormat(id: number, format?: string): boolean {
+  if (
+    (id >= 14 && id <= 22) ||
+    (id >= 27 && id <= 36) ||
+    (id >= 45 && id <= 47) ||
+    (id >= 50 && id <= 58)
+  )
+    return true;
+  if (!format) return false;
+  const tokens = format.replace(/"[^"]*"|[\\_*]./g, '');
+  return /\[(?:h+|m+|s+)\]/i.test(tokens) || /[ymdhs]/i.test(tokens.replace(/\[[^\]]*\]/g, ''));
+}
+
+function readDateStyles(root: Element | undefined): boolean[] {
+  if (!root) return [];
+  const formats = new Map<number, string>();
+  const numFmts = child(root, 'numFmts');
+  if (numFmts) {
+    for (const fmt of elements(numFmts, 'numFmt'))
+      formats.set(Number(fmt.getAttribute('numFmtId')), fmt.getAttribute('formatCode') ?? '');
+  }
+  const cellXfs = child(root, 'cellXfs');
+  return cellXfs
+    ? Array.from(elements(cellXfs, 'xf'), (xf) => {
+        const id = Number(xf.getAttribute('numFmtId'));
+        return isDateFormat(id, formats.get(id));
+      })
+    : [];
+}
+
+const DAY_MS = 86_400_000;
+function serialDate(serial: number, date1904: boolean): string | undefined {
+  // Excel pretends 1900 had a Feb 29. Map that unrepresentable day back to Feb 28.
+  const days = serial - Number(!date1904 && serial >= 60);
+  const date = new Date(
+    Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : 31) +
+      Math.round(days * DAY_MS)
+  );
+  if (!Number.isFinite(date.getTime())) return undefined;
+  const iso = date.toISOString();
+  return Number.isInteger(serial) ? iso.split('T')[0] : iso;
+}
+
+function readCell(
+  cell: Element,
+  strings: readonly string[],
+  dates: readonly boolean[],
+  date1904: boolean
+): string {
+  const type = cell.getAttribute('t');
+  if (type === 'inlineStr') {
+    const inline = child(cell, 'is');
+    return inline ? richText(inline) : '';
+  }
+  // In particular, ignore the formula element and use its cached value if present.
+  const value = childText(cell, 'v');
+  if (!value) return '';
+  if (type === 's') return strings[Number(value)] ?? '';
+  if (type === 'b') return value === '1' ? 'TRUE' : 'FALSE';
+  if (type === 'e' || type === 'str' || type === 'd') return value;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return value;
+  if (dates[Number(cell.getAttribute('s'))]) return serialDate(number, date1904) ?? value;
+  return String(Number(number.toPrecision(15)));
+}
+
+function columnIndex(letters: string): number {
+  let n = 0;
+  for (const letter of letters) {
+    n = 26 * n + letter.charCodeAt(0) - 64;
+    if (n > MAX_TABLE_COLUMNS) break;
+  }
+  return n - 1;
+}
+
+function parseSheet(
+  root: Element,
+  strings: readonly string[],
+  dates: readonly boolean[],
+  date1904: boolean
+): TableData {
+  const sheetData = child(root, 'sheetData');
+  const cells: [row: number, column: number, value: string][] = [];
+  let rowNumber = 0;
+  let height = 0;
+  let width = 0;
+  let truncated = false;
+  if (sheetData) {
+    rows: for (const row of elements(sheetData, 'row')) {
+      rowNumber = Number(row.getAttribute('r') ?? rowNumber + 1);
+      if (!Number.isSafeInteger(rowNumber) || rowNumber < 1) throw INVALID();
+      if (rowNumber > MAX_TABLE_ROWS) {
+        truncated = true;
+        break;
+      }
+      let column = -1;
+      for (const cell of elements(row, 'c')) {
+        const ref = cell.getAttribute('r');
+        let y = rowNumber;
+        if (ref !== null) {
+          const coordinate = /^([A-Z]+)([1-9][0-9]*)$/.exec(ref);
+          if (!coordinate?.[1] || !coordinate[2]) throw INVALID();
+          column = columnIndex(coordinate[1]);
+          y = Number(coordinate[2]);
+        } else column += 1;
+        if (column >= MAX_TABLE_COLUMNS || y > MAX_TABLE_ROWS || cells.length >= MAX_TABLE_CELLS) {
+          truncated = true;
+          break rows;
+        }
+        const value = readCell(cell, strings, dates, date1904);
+        if (!value) continue;
+        const nextWidth = Math.max(width, column + 1);
+        const nextHeight = Math.max(height, y);
+        if (nextWidth * nextHeight > MAX_TABLE_CELLS) {
+          truncated = true;
+          break rows;
+        }
+        width = nextWidth;
+        height = nextHeight;
+        cells.push([y - 1, column, value]);
+      }
+    }
+  }
+  const rows = Array.from({ length: height }, () => Array<string>(width).fill(''));
+  for (const [row, column, value] of cells) {
+    const target = rows[row];
+    if (target) target[column] = value;
+  }
+  return { headers: Array.from({ length: width }, (_, i) => columnLetter(i)), rows, truncated };
+}
+
+export async function readXlsx(blob: Blob, signal: AbortSignal): Promise<XlsxWorkbook> {
+  signal.throwIfAborted();
+  if (blob.size > MAX_XLSX_PREVIEW_BYTES) throw new ZipError('tooLarge');
+  const bytes = await blob.arrayBuffer();
+  signal.throwIfAborted();
+  const zip = openZip(bytes);
+  const workbook = await xml(zip, 'xl/workbook.xml', 'workbook', signal);
+  const rels = await xml(zip, 'xl/_rels/workbook.xml.rels', 'Relationships', signal);
+  const sheetRoot = workbook && child(workbook, 'sheets');
+  if (!workbook || !sheetRoot || !rels) throw INVALID();
+  const epoch = child(workbook, 'workbookPr')?.getAttribute('date1904');
+  const date1904 = epoch === '1' || epoch === 'true';
+  const paths = new Map<string, string>();
+  for (const rel of elements(rels, 'Relationship')) {
+    if (
+      !rel.getAttribute('Type')?.endsWith('/worksheet') ||
+      rel.getAttribute('TargetMode')?.toLowerCase() === 'external'
+    )
+      continue;
+    const id = rel.getAttribute('Id');
+    const target = rel.getAttribute('Target');
+    const path = target && worksheetPath(target);
+    if (!id || !path || paths.has(id)) throw INVALID();
+    paths.set(id, path);
+  }
+  const sheets: { name: string; path: string }[] = [];
+  let count = 0;
+  for (const sheet of elements(sheetRoot, 'sheet')) {
+    if (++count > MAX_SHEETS) throw new ZipError('tooLarge');
+    const id = Array.from(sheet.attributes).find((attr) => attr.localName === 'id')?.value;
+    const path = id && paths.get(id);
+    if (path) sheets.push({ name: sheet.getAttribute('name') ?? '', path });
+  }
+  if (!sheets.length) throw INVALID();
+  const shared = await xml(zip, 'xl/sharedStrings.xml', 'sst', signal, true);
+  const strings: string[] = [];
+  if (shared) {
+    for (const str of elements(shared, 'si')) {
+      if (strings.length >= MAX_SHARED_STRINGS) throw new ZipError('tooLarge');
+      strings.push(richText(str));
+    }
+  }
+  const dates = readDateStyles(await xml(zip, 'xl/styles.xml', 'styleSheet', signal, true));
+  return {
+    sheets,
+    async readSheet(index, sheetSignal) {
+      const sheet = sheets[index];
+      if (!sheet) throw INVALID();
+      const root = await xml(zip, sheet.path, 'worksheet', sheetSignal);
+      if (!root) throw INVALID();
+      return parseSheet(root, strings, dates, date1904);
+    },
+  };
+}

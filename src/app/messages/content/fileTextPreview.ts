@@ -76,6 +76,9 @@ const LANGUAGE_BY_FILENAME = new Map([
 
 const LANGUAGE_BY_TEXT_MIME_TYPE = new Map([
   ['application/json', 'json'],
+  ['application/x-ndjson', 'json'],
+  ['application/jsonl', 'json'],
+  ['application/csv', 'plaintext'],
   ['application/ld+json', 'json'],
   ['application/xml', 'xml'],
   ['application/x-yaml', 'yaml'],
@@ -116,6 +119,65 @@ const MIME_LANGUAGE_SUFFIXES = ['json', 'xml', 'yaml', 'javascript', 'typescript
 const getBaseMimeType = (mimeType: unknown): string =>
   typeof mimeType === 'string' ? getMimeTypeBase(mimeType) : '';
 
+const getExtension = (fileName: unknown): string =>
+  typeof fileName === 'string' ? getFileNameExt(fileName.toLowerCase()) : '';
+
+const isGenericTextMime = (mime: string): boolean =>
+  mime === 'text/plain' || FILENAME_FALLBACK_MIME_TYPES.has(mime);
+
+export const isJsonFile = (fileName: unknown, mimeType: unknown): boolean => {
+  const ext = getExtension(fileName);
+  const mime = getBaseMimeType(mimeType);
+  return (
+    ext !== 'jsonc' &&
+    (mime === 'application/json' ||
+      mime === 'application/ld+json' ||
+      (ext === 'json' && isGenericTextMime(mime)))
+  );
+};
+
+export const isJsonLinesFile = (fileName: unknown, mimeType: unknown): boolean => {
+  const mime = getBaseMimeType(mimeType);
+  const ext = getExtension(fileName);
+  return (
+    mime === 'application/x-ndjson' ||
+    mime === 'application/jsonl' ||
+    ((ext === 'jsonl' || ext === 'ndjson') && isGenericTextMime(mime))
+  );
+};
+
+export type StructuredTextKind = 'csv' | 'tsv' | 'json' | 'jsonl';
+export const MAX_XLSX_PREVIEW_BYTES = 25 * 1024 * 1024;
+export const MAX_STRUCTURED_TEXT_BYTES = 10 * 1024 * 1024;
+
+export function getStructuredTextKind(
+  fileName: unknown,
+  mimeType: unknown
+): StructuredTextKind | undefined {
+  const mime = getBaseMimeType(mimeType);
+  if (mime === 'text/csv' || mime === 'application/csv' || mime === 'text/x-csv') return 'csv';
+  if (mime === 'text/tab-separated-values') return 'tsv';
+  if (isJsonLinesFile(fileName, mime)) return 'jsonl';
+  if (isJsonFile(fileName, mime)) return 'json';
+  const ext = getExtension(fileName);
+  if (
+    ext === 'csv' &&
+    (mime === 'application/vnd.ms-excel' || FILENAME_FALLBACK_MIME_TYPES.has(mime))
+  )
+    return 'csv';
+  if (ext === 'tsv' && isGenericTextMime(mime)) return 'tsv';
+  return undefined;
+}
+
+export const isXlsxFile = (fileName: unknown, mimeType: unknown): boolean => {
+  const mime = getBaseMimeType(mimeType);
+  return (
+    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    (getExtension(fileName) === 'xlsx' &&
+      (FILENAME_FALLBACK_MIME_TYPES.has(mime) || mime === 'application/zip'))
+  );
+};
+
 const getFileNameLanguage = (fileName: unknown): string | undefined => {
   if (typeof fileName !== 'string') return undefined;
   const name = fileName.toLowerCase();
@@ -143,6 +205,7 @@ export const isTextPreviewableFile = (fileName: unknown, mimeType: unknown): boo
   const base = getBaseMimeType(mimeType);
   return (
     base.startsWith('text/') ||
+    (base === 'application/vnd.ms-excel' && getExtension(fileName) === 'csv') ||
     LANGUAGE_BY_TEXT_MIME_TYPE.has(base) ||
     (FILENAME_FALLBACK_MIME_TYPES.has(base) && getFileNameLanguage(fileName) !== undefined)
   );

@@ -1,7 +1,10 @@
 import { createContext } from 'react';
 import { sourceKey, type AttachmentSource } from '../content/attachmentDownload';
 
-export type DockedAttachmentKind = 'html' | 'markdown' | 'pdf' | 'text';
+import type { StructuredTextKind } from '../content/fileTextPreview';
+
+export type DockedAttachmentKind =
+  'html' | 'markdown' | 'pdf' | 'text' | 'xlsx' | StructuredTextKind;
 export type AttachmentMode = 'rendered' | 'raw';
 export type AttachmentDescriptor = Readonly<{
   key: string;

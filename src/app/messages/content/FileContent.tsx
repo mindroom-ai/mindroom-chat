@@ -38,7 +38,7 @@ import {
   useAttachmentObjectUrl,
   useAttachmentSave,
 } from './attachmentDownload';
-import { getFileLanguageName } from './fileTextPreview';
+import { getFileLanguageName, isXlsxFile } from './fileTextPreview';
 
 import {
   AttachmentDockContext,
@@ -367,6 +367,53 @@ export function ReadPdfFile({
   );
 }
 
+type ReadXlsxFileProps = AttachmentProps & {
+  iconOnly?: boolean;
+  renderViewer: (props: {
+    descriptor: AttachmentDescriptor;
+    requestClose: () => void;
+    headerActions: ReactNode;
+  }) => ReactNode;
+};
+
+/** Open first, so a large or unsupported workbook can still offer its original download. */
+export function ReadXlsxFile({
+  body,
+  mimeType,
+  url,
+  encInfo,
+  owner,
+  iconOnly,
+  renderViewer,
+}: ReadXlsxFileProps) {
+  const { t } = useTranslation();
+  const opener = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const requestClose = () => setOpen(false);
+  const descriptor = describeAttachment({ owner, url, mimeType, encInfo }, 'xlsx', body);
+  return (
+    <>
+      {open && (
+        <ViewerOverlay label={body} onClose={requestClose} focusDialog returnFocusTo={opener}>
+          {renderViewer({
+            descriptor,
+            requestClose,
+            headerActions: <DockAttachmentButton descriptor={descriptor} />,
+          })}
+        </ViewerOverlay>
+      )}
+      <OpenButton
+        body={body}
+        status="idle"
+        defaultText={t('sharedUi.fileContent.openFile')}
+        iconOnly={iconOnly}
+        buttonRef={opener}
+        onOpen={() => setOpen(true)}
+      />
+    </>
+  );
+}
+
 type DownloadFileProps = AttachmentProps &
   ButtonOptions & {
     /** The event's `info`; its `size` is shown on the button. */
@@ -420,17 +467,26 @@ export function DownloadFile({
 
 type FileActionsProps = {
   mimeType: string;
+  fileName?: string;
   renderAsPdfFile?: () => ReactNode;
+  renderAsXlsxFile?: () => ReactNode;
   children?: ReactNode;
 };
 
 /** The hover toolbar keeps clear of the attachment's row actions. */
-export function FileContent({ mimeType, renderAsPdfFile, children }: FileActionsProps) {
+export function FileContent({
+  mimeType,
+  fileName,
+  renderAsPdfFile,
+  renderAsXlsxFile,
+  children,
+}: FileActionsProps) {
   const opensAsPdf =
     isPdfFileMimeType(mimeType) && (browserShowsPdfInline() || isNativeFileOpenAvailable());
   return (
     <Box alignItems="Center" gap="100" shrink="No" data-file-actions="">
       {opensAsPdf && renderAsPdfFile?.()}
+      {isXlsxFile(fileName, mimeType) && renderAsXlsxFile?.()}
       {children}
     </Box>
   );

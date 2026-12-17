@@ -9,8 +9,14 @@ import { revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { HtmlViewer } from '../viewers/HtmlViewer';
 import { MarkdownViewer } from '../viewers/MarkdownViewer';
+import { StructuredTextViewer } from '../viewers/lazyAttachmentViewers';
 import { FileContent } from './FileContent';
-import { getFileLanguageName, isHtmlFile, isMarkdownFile } from './fileTextPreview';
+import {
+  getFileLanguageName,
+  getStructuredTextKind,
+  isHtmlFile,
+  isMarkdownFile,
+} from './fileTextPreview';
 import * as css from './FileRow.css';
 import {
   InlineTextAttachmentLoading,
@@ -56,7 +62,8 @@ function TextFilePreview({
   const drawerId = useId();
   const previewButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
-  const html = isHtmlFile(body, mimeType);
+  const structuredKind = getStructuredTextKind(body, mimeType);
+  const html = !structuredKind && isHtmlFile(body, mimeType);
   const media = useInlineTextAttachment({
     client,
     url,
@@ -65,6 +72,7 @@ function TextFilePreview({
     owner,
     size,
     autoPreview: autoPreview && !html,
+    structured: structuredKind !== undefined,
   });
   const { drawerOpen, request, failed, text } = media;
   const previewLabel = t(
@@ -73,7 +81,8 @@ function TextFilePreview({
   const fullViewLabel = t('sharedUi.fileContent.fullView');
   const openLabel = t('sharedUi.fileContent.openValue1', { value1: revealDirectionControls(body) });
   const language = getFileLanguageName(body, mimeType);
-  const kind = html ? 'html' : isMarkdownFile(body, mimeType) ? 'markdown' : 'text';
+  const kind =
+    structuredKind ?? (html ? 'html' : isMarkdownFile(body, mimeType) ? 'markdown' : 'text');
   const Viewer = kind === 'html' ? HtmlViewer : kind === 'markdown' ? MarkdownViewer : undefined;
   return (
     <>
@@ -139,17 +148,25 @@ function TextFilePreview({
         body,
         language,
         kind,
-        Viewer
-          ? ({ name, text, requestClose, headerActions }) => (
-              <Viewer
-                name={name}
-                text={text}
+        structuredKind
+          ? (props) => (
+              <StructuredTextViewer
+                {...props}
+                kind={structuredKind}
                 source={{ owner, url, mimeType, encInfo }}
-                requestClose={requestClose}
-                headerActions={headerActions}
               />
             )
-          : undefined
+          : Viewer
+            ? ({ name, text, requestClose, headerActions }) => (
+                <Viewer
+                  name={name}
+                  text={text}
+                  source={{ owner, url, mimeType, encInfo }}
+                  requestClose={requestClose}
+                  headerActions={headerActions}
+                />
+              )
+            : undefined
       )}
     </>
   );

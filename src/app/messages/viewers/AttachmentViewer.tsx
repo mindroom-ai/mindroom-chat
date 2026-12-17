@@ -1,20 +1,27 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text } from 'folds';
-import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
+import {
+  AttachmentByteLimitError,
+  downloadCachedAttachment,
+} from '../../event-store/cache/attachmentRepository';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { DialogCloseButton } from '../../ui/DialogChrome';
 import {
   cachedAttachmentSource,
   toPdfObjectUrl,
   useAttachmentObjectUrl,
 } from '../content/attachmentDownload';
-import { decodeInlinePreviewText } from '../content/fileTextPreview';
+import {
+  decodeInlinePreviewText,
+  MAX_STRUCTURED_TEXT_BYTES,
+  MAX_XLSX_PREVIEW_BYTES,
+} from '../content/fileTextPreview';
 import { AttachmentDownloadChip } from './AttachmentDownloadChip';
+import { AttachmentLoadStatus } from './AttachmentLoadStatus';
 import { HtmlViewer } from './HtmlViewer';
 import { MarkdownViewer } from './MarkdownViewer';
 import { PdfViewer } from './PdfViewer';
 import { TextViewer } from './TextViewer';
+import { LazyXlsxViewer, StructuredTextViewer } from './lazyAttachmentViewers';
 import type { AttachmentDescriptor, AttachmentMode } from './attachmentDock';
 
 type Props = {
@@ -26,93 +33,114 @@ type Props = {
   requestClose: () => void;
 };
 
-function ViewerStatus({
-  embedded,
-  headerActions,
-  requestClose,
-  retry,
-}: Props & { retry?: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <Box grow="Yes" alignItems="Center" justifyContent="Center" gap="300" aria-busy={!retry}>
-      {retry ? (
-        <>
-          <Text role="alert">{t('sharedUi.fileContent.loadFailed')}</Text>
-          <Button size="300" variant="Secondary" onClick={retry}>
-            {t('sharedUi.attachmentViewer.retryLoad')}
-          </Button>
-        </>
-      ) : (
-        <Spinner size="200" variant="Secondary" />
-      )}
-      {headerActions}
-      {!embedded && (
-        <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
-      )}
-    </Box>
-  );
-}
-
-function PdfAttachment(props: Props) {
-  const { descriptor, embedded, headerActions, requestClose } = props;
+function PdfAttachment({ descriptor, embedded, headerActions, requestClose }: Props) {
   const { src, load, status } = useAttachmentObjectUrl(descriptor.source, toPdfObjectUrl);
   useEffect(load, [load]);
   return src ? (
     <PdfViewer name={descriptor.name} src={src} {...{ embedded, headerActions, requestClose }} />
   ) : (
-    <ViewerStatus {...props} retry={status === 'error' ? load : undefined} />
+    <AttachmentLoadStatus
+      {...{ embedded, headerActions, requestClose }}
+      retry={status === 'error' ? load : undefined}
+    />
   );
 }
 
-function TextAttachment({ descriptor, ...props }: Props) {
+function usePreviewLoad<T>(
+  source: AttachmentDescriptor['source'],
+  read: (blob: Blob) => Promise<T>,
+  maxBytes?: number
+) {
   const client = useMatrixClient();
-  const { name, kind, source, langName } = descriptor;
-  const [loaded, setLoaded] = useState<{ text: string } | 'error'>();
+  const [loaded, setLoaded] = useState<{ data: T } | 'error' | 'tooLarge'>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const read = async () => {
+    const load = async () => {
       try {
-        const blob = await downloadCachedAttachment(client, cachedAttachmentSource(source), {
-          signal,
-        });
-        if (signal.aborted) return;
-        const text = decodeInlinePreviewText(await blob.arrayBuffer());
-        if (!signal.aborted) setLoaded(text === undefined ? 'error' : { text });
-      } catch {
-        if (!signal.aborted) setLoaded('error');
+        const blob = await downloadCachedAttachment(
+          client,
+          cachedAttachmentSource(source),
+          maxBytes === undefined ? { signal } : { signal, maxBytes }
+        );
+        signal.throwIfAborted();
+        if (maxBytes !== undefined && blob.size > maxBytes)
+          throw new AttachmentByteLimitError(maxBytes);
+        const data = await read(blob);
+        if (!signal.aborted) setLoaded({ data });
+      } catch (error) {
+        if (!signal.aborted)
+          setLoaded(error instanceof AttachmentByteLimitError ? 'tooLarge' : 'error');
       }
     };
-    void read();
+    void load();
     return () => controller.abort();
-  }, [attempt, client, source]);
-  if (!loaded || loaded === 'error') {
+  }, [attempt, client, source, maxBytes, read]);
+  const retry =
+    loaded === 'error'
+      ? () => {
+          setLoaded(undefined);
+          setAttempt((count) => count + 1);
+        }
+      : undefined;
+  return { loaded, retry };
+}
+
+const readText = async (blob: Blob): Promise<string> => {
+  const text = decodeInlinePreviewText(await blob.arrayBuffer());
+  if (text === undefined) throw new Error('Not a text attachment');
+  return text;
+};
+const keepBlob = (blob: Blob) => Promise.resolve(blob);
+
+function XlsxAttachment({ descriptor, ...props }: Props) {
+  const { t } = useTranslation();
+  const { name, source } = descriptor;
+  const { loaded, retry } = usePreviewLoad(source, keepBlob, MAX_XLSX_PREVIEW_BYTES);
+  if (typeof loaded === 'object')
+    return <LazyXlsxViewer {...props} name={name} source={source} blob={loaded.data} />;
+  return (
+    <AttachmentLoadStatus
+      {...props}
+      retry={retry}
+      download={{ name, source }}
+      message={loaded === 'tooLarge' ? t('sharedUi.attachmentViewer.previewByteLimit') : undefined}
+    />
+  );
+}
+
+function TextAttachment({ descriptor, ...props }: Props) {
+  const { t } = useTranslation();
+  const { name, kind, source, langName } = descriptor;
+  const structured = kind === 'csv' || kind === 'tsv' || kind === 'json' || kind === 'jsonl';
+  const { loaded, retry } = usePreviewLoad(
+    source,
+    readText,
+    structured ? MAX_STRUCTURED_TEXT_BYTES : undefined
+  );
+  if (typeof loaded !== 'object') {
     return (
-      <ViewerStatus
-        descriptor={descriptor}
+      <AttachmentLoadStatus
         {...props}
-        retry={
-          loaded === 'error'
-            ? () => {
-                setLoaded(undefined);
-                setAttempt((count) => count + 1);
-              }
-            : undefined
+        retry={retry}
+        download={structured && loaded ? { name, source } : undefined}
+        message={
+          loaded === 'tooLarge' ? t('sharedUi.attachmentViewer.previewByteLimit') : undefined
         }
       />
     );
   }
-  if (kind === 'html')
-    return <HtmlViewer name={name} source={source} text={loaded.text} {...props} />;
-  if (kind === 'markdown')
-    return <MarkdownViewer name={name} source={source} text={loaded.text} {...props} />;
+  const text = loaded.data;
+  if (structured) return <StructuredTextViewer {...props} {...{ kind, name, source, text }} />;
+  if (kind === 'html') return <HtmlViewer {...{ name, text, source }} {...props} />;
+  if (kind === 'markdown') return <MarkdownViewer {...{ name, text, source }} {...props} />;
   const { embedded, headerActions, requestClose } = props;
   return (
     <TextViewer
       name={name}
       langName={langName ?? 'plaintext'}
-      text={loaded.text}
+      text={text}
       embedded={embedded}
       requestClose={requestClose}
       headerActions={
@@ -127,6 +155,7 @@ function TextAttachment({ descriptor, ...props }: Props) {
 
 /** The room's viewers own their decoded content and object URLs, independently of timeline rows. */
 export function AttachmentViewer(props: Props) {
-  const Viewer = props.descriptor.kind === 'pdf' ? PdfAttachment : TextAttachment;
-  return <Viewer key={props.descriptor.key} {...props} />;
+  const { kind, key } = props.descriptor;
+  const Viewer = kind === 'pdf' ? PdfAttachment : kind === 'xlsx' ? XlsxAttachment : TextAttachment;
+  return <Viewer key={key} {...props} />;
 }
