@@ -1,12 +1,11 @@
 import { useCallback, useState } from 'react';
 import { useStore } from 'jotai';
-import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import i18n from '../../i18n/i18n';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
-  aggregateThreadTagEvents,
   buildPerTagEventContent,
   buildPerTagStateKey,
   isThreadResolved,
@@ -26,10 +25,12 @@ import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/
 import { truncateRecentThreadSummaryText } from '../../event-store/threads/recentThreadSummaryUtils';
 import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import {
-  acknowledgePendingThreadTagRemoval,
+  acknowledgePendingThreadTagWrite,
   clearPendingThreadTag,
+  getDraftReopenTombstone,
+  getEffectiveThreadTags,
+  reconcileAndShouldSkipDraftReopenRemoval,
   setPendingThreadTag,
-  withPendingThreadTags,
 } from './threadTagPending';
 import {
   BatchUndoError,
@@ -55,17 +56,12 @@ export type UseMutateThreadTagsResult = {
   error: Error | null;
 };
 
-/**
- * Write hook for thread tag mutations.
- *
- * Each tag is its own state event (a JSON-array per-tag state key), so a write sets or removes
- * one tag and leaves the others, including ones another person sets at the same moment. The
- * write shows at once as a pending tag over the live tags until room state shows it.
- */
+/** note, data, and set_at apply to additions; priorDraftTombstoneId applies to removals. */
 export type ThreadTagWriteExtra = {
   note?: string;
   data?: Record<string, unknown>;
   set_at?: string;
+  priorDraftTombstoneId?: string;
 };
 
 /**
@@ -95,10 +91,23 @@ export async function writeThreadTag(
   if (present && stateKey === buildPerTagStateKey(validThreadRootId, SNOOZED_TAG) && pinned()) {
     throw new Error('Pinned threads cannot be snoozed.');
   }
+  const normalizedTag = normalizeTagName(tagName);
+  if (
+    !present &&
+    reconcileAndShouldSkipDraftReopenRemoval(
+      room,
+      validThreadRootId,
+      normalizedTag,
+      stateKey,
+      extra.priorDraftTombstoneId
+    )
+  ) {
+    return;
+  }
   const content = present
     ? buildPerTagEventContent(userId, extra.note, extra.data, extra.set_at)
     : undefined;
-  const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
+  const pending: [rootId: string, tag: string] = [validThreadRootId, normalizedTag];
   const receipt = { stateKey };
   setPendingThreadTag(room, ...pending, content ?? null, receipt);
   let response: Awaited<ReturnType<MatrixClient['sendStateEvent']>>;
@@ -114,18 +123,8 @@ export async function writeThreadTag(
     clearPendingThreadTag(room, ...pending, receipt);
     throw err;
   }
-  if (!present) acknowledgePendingThreadTagRemoval(room, ...pending, receipt, response.event_id);
+  acknowledgePendingThreadTagWrite(room, ...pending, receipt, response?.event_id);
 }
-
-const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
-  const events =
-    room
-      .getLiveTimeline()
-      .getState(EventTimeline.FORWARDS)
-      ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
-  const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
-  return withPendingThreadTags(room, threadRootId, live);
-};
 
 const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): string | undefined => {
   const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
@@ -173,23 +172,27 @@ async function writeResolve(
   threadRootId: string,
   resolved: boolean,
   onClearError?: (error: unknown) => void
-) {
+): Promise<{ undo: ThreadResolveUndoItem; clearing?: Promise<void> }> {
+  const priorDraftTombstoneId = resolved
+    ? getDraftReopenTombstone(room, buildPerTagStateKey(threadRootId, RESOLVED_TAG))?.getId()
+    : undefined;
+  const undo = { threadRootId, priorDraftTombstoneId };
   await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
-  if (!resolved) return {};
+  if (!resolved) return { undo };
   try {
     const metadata = getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG];
-    if (!metadata) return {};
+    if (!metadata) return { undo };
     const clearing = unsnoozeThread(mx, room, threadRootId);
     const snooze =
       metadata.set_by === mx.getSafeUserId() &&
       isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())
         ? { metadata, clearing }
         : undefined;
-    return { clearing, snooze };
+    return { undo: { ...undo, snooze }, clearing };
   } catch (error) {
     if (!onClearError) throw error;
     onClearError(error);
-    return {};
+    return { undo };
   }
 }
 
@@ -204,14 +207,14 @@ export async function setThreadResolved(
   const sameAccount = store && threadResolveUndoAccountGuard(store);
   const shouldPushUndo =
     !!store && resolved && !isThreadResolved(getEffectiveThreadTags(room, threadRootId));
-  const { clearing, snooze } = await writeResolve(mx, room, threadRootId, resolved);
+  const { clearing, undo } = await writeResolve(mx, room, threadRootId, resolved);
   // The resolve already succeeded even if clearing the snooze takes longer or fails.
   if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
     const { roomId } = room;
     const title = shouldPushUndo ? getUndoTitle(mx, room, threadRootId) : undefined;
     store.set(threadResolveUndoStackAtom, (stack) => {
       const others = pruneUndo(stack, roomId, new Set([threadRootId]));
-      return shouldPushUndo ? [...others, { roomId, threadRootId, title, snooze }] : others;
+      return shouldPushUndo ? [...others, { roomId, ...undo, title }] : others;
     });
   }
   if (clearing) await clearing;
@@ -253,9 +256,9 @@ export async function resolveThreadsBatch(
         // eslint-disable-next-line no-console
         console.error(message, threadRootId, error);
       };
-      const { clearing, snooze } = await writeResolve(mx, room, threadRootId, true, onClearError);
+      const { clearing, undo } = await writeResolve(mx, room, threadRootId, true, onClearError);
       if (clearing) await clearing.catch(onClearError);
-      return { threadRootId, snooze };
+      return undo;
     }
   );
   const items = results.flatMap((result) =>
@@ -280,7 +283,9 @@ export async function resolveThreadsBatch(
 }
 
 async function undoResolveItem(mx: MatrixClient, room: Room, entry: ThreadResolveUndoItem) {
-  await setThreadResolved(mx, room, entry.threadRootId, false);
+  await writeThreadTag(mx, room, entry.threadRootId, RESOLVED_TAG, false, {
+    priorDraftTombstoneId: entry.priorDraftTombstoneId,
+  });
   if (!entry.snooze) return;
 
   const { metadata, clearing } = entry.snooze;
@@ -309,6 +314,13 @@ export async function undoThreadResolve(
   throw new BatchUndoError(firstFailure.reason, roomId, failedItems);
 }
 
+/**
+ * Write hook for thread tag mutations.
+ *
+ * Each tag is its own state event (a JSON-array per-tag state key), so a write sets or removes
+ * one tag and leaves the others, including ones another person sets at the same moment. The
+ * write shows at once as a pending tag over the live tags until room state shows it.
+ */
 export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
   const mx = useMatrixClient();
   const store = useStore();

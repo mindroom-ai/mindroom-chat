@@ -43,7 +43,7 @@ import {
 import { MAX_HEIC_BYTES } from './imageOriginal';
 import { isRecord } from '../../lib/isRecord';
 import { isVoiceMessageContent } from './voiceMessageContent';
-import { isHtmlFile, isTextPreviewableFile } from './fileTextPreview';
+import { isHtmlFile, isTextPreviewableFile, isXlsxFile } from './fileTextPreview';
 
 type MessageContent = Record<string, unknown>;
 
@@ -458,6 +458,7 @@ const useFileTypeLabel = () => {
     const base = getMimeTypeBase(mime);
     if (kind === 'pdf' && (suffix || !getFileNameExt(name)))
       return t('sharedUi.msgTypeRenderers.pdfDocument');
+    if (isXlsxFile(name, mime)) return 'XLSX';
     if (base.startsWith('image/')) return t('mindroomUi.message-search.searchResultPreview.image');
     if (isHtmlFile(name, mime)) return t('sharedUi.msgTypeRenderers.htmlDocument');
     if (isTextPreviewableFile(name, mime)) return t('sharedUi.msgTypeRenderers.textFile');
