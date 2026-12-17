@@ -763,6 +763,7 @@ type MockEvent = {
   event: { event_id: string };
   getAssociatedId: () => string | undefined;
   getContent: () => Record<string, unknown>;
+  getClearContent: () => Record<string, unknown> | null;
   getOriginalContent: () => Record<string, unknown>;
   getId: () => string;
   getRelation: () => { event_id?: string; rel_type?: string } | undefined;
@@ -810,6 +811,8 @@ const makeEvent = (
       body: eventId,
       msgtype: 'm.text',
     },
+  getClearContent: () =>
+    opts.encrypted ? (opts.content ?? { body: eventId, msgtype: 'm.text' }) : null,
   getOriginalContent: () => opts.content ?? { body: eventId, msgtype: 'm.text' },
   getId: () => eventId,
   getRelation: () => opts.relation,
