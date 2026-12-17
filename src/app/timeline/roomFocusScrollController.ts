@@ -536,10 +536,10 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
   const bottomFollowRef = useLatestRef(o.bottomFollow);
   useLayoutEffect(() => {
     const request = o.scrollToBottomRef.current;
-    const { count, smooth } = request;
+    const { count, smooth, followGrowth } = request;
     if (count === seenCountRef.current || o.bottomFollow?.canAutoWrite() === false)
       return undefined;
-    if (count <= 0 || !(o.bottomFollow?.shouldApply(count) ?? true)) {
+    if (count <= 0 || !(o.bottomFollow?.shouldApply(count, followGrowth) ?? true)) {
       seenCountRef.current = count;
       return undefined;
     }
@@ -573,7 +573,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           () =>
             o.scrollToBottomRef.current.count === count &&
             bottomFollowRef.current?.canAutoWrite() !== false &&
-            (bottomFollowRef.current?.shouldApply(count) ?? true)
+            (bottomFollowRef.current?.shouldApply(count, followGrowth) ?? true)
         );
       }
     };
@@ -598,7 +598,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           o.bottomFollow?.canAutoWrite() === false
         )
           return;
-        if (!(o.bottomFollow?.shouldApply(count) ?? true)) {
+        if (!(o.bottomFollow?.shouldApply(count, followGrowth) ?? true)) {
           seenCountRef.current = count;
           return;
         }

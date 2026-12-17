@@ -89,12 +89,11 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     },
     canAutoWrite,
     hasActiveRowLayer,
-    arm: (kind?: 'own-send') => {
+    arm: (kind: 'own-send' | 'once' | 'explicit' = 'explicit') => {
       opening = false;
       if (kind !== 'own-send') contact = undefined;
       rowLayers.clear();
-      // A protected send still gets its one-shot request, not a lease on later growth.
-      intent = kind === 'own-send' && !canFollowEdge() ? undefined : (kind ?? 'explicit');
+      intent = kind === 'once' || (kind === 'own-send' && !canFollowEdge()) ? undefined : kind;
     },
     disarm: () => {
       opening = false;
@@ -104,13 +103,15 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     readRevision: () => revision,
     isFollowing: (scroll: Geometry | null | undefined, latestAtTop = false) =>
       canAutoWrite() &&
-      canFollowEdge() &&
-      (intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop))),
+      (intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop))) &&
+      canFollowEdge(),
     onSettledAtEnd: () => {
       // Landing one live frame does not settle a send: its durable reply can grow again.
       if (intent !== 'own-send') intent = undefined;
     },
-    shouldApply: (count: number) => count > canceledThrough,
+    // Placement is one-shot. Growth must still be readable when the pin is consumed.
+    shouldApply: (count: number, followGrowth?: boolean) =>
+      count > canceledThrough && (!followGrowth || canFollowEdge()),
   };
 };
 

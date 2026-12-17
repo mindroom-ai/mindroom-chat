@@ -351,10 +351,27 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       handoff?.readProtection
     )
   );
+  const hasOpeningPreview = useLatestRef((scroller: HTMLElement) => {
+    const viewerId = mx.getUserId();
+    return hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, (index) => {
+      const event = threadEvents[index];
+      if (!viewerId || !event) return false;
+      if (event.getId() === threadId) return !isMainTimelineMessageUnread(room, event, viewerId);
+      if (event.threadRootId !== threadId || event.getSender() === viewerId) return true;
+      const finish = getFinishingEdit(event, thread ?? undefined);
+      const state = exactThreadReceiptState(room, viewerId, threadId, {
+        thread,
+        knownEvents: [event, finish],
+        includeUnresolvedUnthreaded: false,
+        realOnly: true,
+      });
+      return !isAfterThreadReceipt(state, event, finish);
+    });
+  });
   useLayoutEffect(() => {
-    opening.commit();
+    opening.commit(() => !scrollRef.current || !hasOpeningPreview.current(scrollRef.current));
     carryLatest.current = undefined;
-  }, [opening]);
+  }, [hasOpeningPreview, opening, scrollRef]);
   const openingDestination = opening.destination();
   const placement = opening.placement();
   const unreadOpening = typeof openingDestination === 'object' ? openingDestination : undefined;
@@ -1112,9 +1129,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
   const placingUnread = placement === 'divider';
+  const watchBodies = placingUnread || (atBottom && edgeReadAllowed);
   useEffect(
-    () => (placingUnread ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
-    [placingUnread, mx]
+    () => (watchBodies ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
+    [watchBodies, mx]
   );
   const itemCount = threadEvents.length + threadLeadingOffset;
   const threadHiddenIds = useMemo(() => {
@@ -1335,24 +1353,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadUserScrolled,
     timelineAtLiveEnd,
   });
-  const hasOpeningPreview = useCallback(
-    (scroller: HTMLElement) =>
-      hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, (index) => {
-        const event = threadEvents[index];
-        if (!viewerId || !event) return false;
-        if (event.getId() === threadId) return !isMainTimelineMessageUnread(room, event, viewerId);
-        if (event.threadRootId !== threadId || event.getSender() === viewerId) return true;
-        const finish = getFinishingEdit(event, thread ?? undefined);
-        const state = exactThreadReceiptState(room, viewerId, threadId, {
-          thread,
-          knownEvents: [event, finish],
-          includeUnresolvedUnthreaded: false,
-          realOnly: true,
-        });
-        return !isAfterThreadReceipt(state, event, finish);
-      }),
-    [room, thread, threadEventIndexMap, threadEvents, threadId, viewerId]
-  );
   const openingRevealed = (): boolean => !hideOpeningThreadRows;
   const followRepairedEdits = useTimelineLiveEnd({
     ...timelineLiveEndBase(mx, scroll, list),
@@ -1375,7 +1375,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         divider: unreadMarkerRef,
         revealed: () => openingRevealed() || opening.rechecking(),
         measured: opening.measured,
-        hasPreview: hasOpeningPreview,
+        hasPreview: hasOpeningPreview.current,
         windowMeasured: (scroller, divider) =>
           hasMeasuredThreadOpeningWindow(scroller, divider, virtualizer),
         scrollToOffset: (top) => virtualizer.scrollToOffset(top, { behavior: 'auto' }),
@@ -1447,9 +1447,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   ]);
   const showsReadableRows = edgeReadAllowed && !hideOpeningThreadRows;
   const canReadOpening = useCallback(() => {
-    const scroller = scrollRef.current;
-    return showsReadableRows && !(scroller && hasOpeningPreview(scroller));
-  }, [hasOpeningPreview, scrollRef, showsReadableRows]);
+    // A body can commit without changing the row count or moving the end anchor.
+    void [layoutRevision, threadEvents];
+    return showsReadableRows && bottomFollow.canFollowEdge();
+  }, [bottomFollow, layoutRevision, showsReadableRows, threadEvents]);
   const protectedLiveView =
     !edgeReadAllowed && !hideOpeningThreadRows && connectedTail && !restoring;
   useLayoutEffect(() => {

@@ -520,9 +520,9 @@ export const useTimelineNavReceipts = (
   const handleJumpToLatestTap = useCallback(() => {
     stopFlick();
     clearReaderChoice?.();
-    bottomFollow.arm();
+    bottomFollow.arm(opts.threadId ? 'once' : undefined);
     handleJumpToLatest();
-  }, [bottomFollow, clearReaderChoice, handleJumpToLatest, stopFlick]);
+  }, [bottomFollow, clearReaderChoice, handleJumpToLatest, opts.threadId, stopFlick]);
   const { handleMarkAsRead } = useTimelineReadReceiptController({
     ...opts,
     room,

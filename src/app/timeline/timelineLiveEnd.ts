@@ -516,7 +516,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
             pendingShrink,
             cur.readMeasurementCorrectionPx
           );
-        if (!leftEdge && bottomFollow.shouldApply(pin.count)) return true;
+        if (!leftEdge && bottomFollow.shouldApply(pin.count, pin.followGrowth)) return true;
         pinRef.current = undefined;
         // Passive growth validates the committed growth pin before considering a newer request.
         if (growthOnly) return false;
@@ -527,7 +527,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         (!growthOnly || !!pending.followGrowth) &&
         pending.count !== seenCountRef.current &&
         pending.footerPinDeferred === undefined &&
-        bottomFollow.shouldApply(pending.count)
+        bottomFollow.shouldApply(pending.count, pending.followGrowth)
       );
     },
     [bottomFollow, latestRef]

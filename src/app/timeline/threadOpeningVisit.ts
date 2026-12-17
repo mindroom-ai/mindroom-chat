@@ -31,7 +31,8 @@ export const createThreadOpeningVisit = (
   const canRead = () => allowsThreadEdgeRead(proof);
   const preview = () => (typeof proof === 'object' ? proof.preview : undefined);
   return {
-    commit: () => owner.commitThreadVisit(visit, automatic, canRead),
+    commit: (bodyReadable = () => true) =>
+      owner.commitThreadVisit(visit, automatic, () => canRead() && bodyReadable()),
     automatic,
     placing,
     canRead,
@@ -57,7 +58,8 @@ export const createThreadOpeningVisit = (
       // Never move a visible preview to a different unread range after sync.
       if (saved && !(typeof saved === 'object' ? sameWindow : choice === 'latest'))
         owner.finishPlacement(visit);
-      if (placing()) destination = choice;
+      // Retire a provisional marker without taking back the viewport.
+      if (placing() || (typeof destination === 'object' && choice === 'latest')) destination = choice;
       else if (typeof destination === 'object' && !destination.incomplete && incomplete(choice))
         destination = 'gap';
       if (tailTs !== undefined) proof = { ...proof, preview: { tailTs, choice } };
