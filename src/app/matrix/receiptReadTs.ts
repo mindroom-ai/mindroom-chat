@@ -314,16 +314,25 @@ export const contextReceiptReadTs = (room: Room, userId: string, lookup?: RoomRe
   );
 };
 
+/** Only the user's acknowledged receipts in this scope, not the SDK's local echoes. */
+export const acknowledgedThreadReceiptEventIds = (room: Room, userId: string, threadId: string) => {
+  const ids = new Set<string>();
+  const seen = namedEvents.get(room)?.seen;
+  for (const type of readTypes) {
+    const receipt = seen?.get(seenReceiptKey(userId, type, threadId));
+    if (receipt) ids.add(receipt.eventId);
+  }
+  return ids;
+};
+
 export const threadedReceiptEventIds = (
   room: Room,
   userId: string,
   threadId: string,
   thread?: Thread | null
 ) => {
-  const ids = new Set<string>();
+  const ids = acknowledgedThreadReceiptEventIds(room, userId, threadId);
   for (const type of readTypes) {
-    const seen = namedEvents.get(room)?.seen?.get(seenReceiptKey(userId, type, threadId));
-    if (seen) ids.add(seen.eventId);
     // An SDK synthetic receipt can mask the real receipt outside the loaded timeline.
     for (const realOnly of [false, true]) {
       const receipt = thread?.getReadReceiptForUserId?.(userId, realOnly, type);
