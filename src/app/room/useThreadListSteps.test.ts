@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import {
   captureAllThreadsWriteLease,
   deleteRoomEventsFromCache,
+  loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
 } from '../event-store/cache/eventRepository';
 import { threadListNeighbor } from './useThreadListSteps';
@@ -51,13 +52,16 @@ it('skips SDK and cache removals and unjoined rooms, not unloaded roots, and doe
     captureAllThreadsWriteLease(sessionId, roomA.roomId),
     new Map([[cached.id, { next: cached }]])
   );
-  expect(saved?.get(cached.id)).toMatchObject(cached);
+  expect(saved).toEqual(new Map());
+  const loadFacts = async () => (await loadAllThreadsCheckpoint(sessionId, [roomA.roomId])).facts;
+  expect((await loadFacts()).get(roomA.roomId)).toEqual([cached]);
   expect(roomA.findEventById(cached.id)).toBeUndefined();
   const rooms = vi
     .spyOn(mx, 'getRoom')
     .mockImplementation((id) => (id === roomA.roomId ? roomA : id === roomB.roomId ? roomB : null));
   expect(threadListNeighbor(mx, sessionId, order, 0, 1)).toBe(order[3]);
   await deleteRoomEventsFromCache(sessionId, roomA.roomId, ['$cached']);
+  expect((await loadFacts()).has(roomA.roomId)).toBe(false);
   expect(threadListNeighbor(mx, sessionId, order, 0, 1)).toBe(order[4]);
   expect(threadListNeighbor(mx, sessionId, order, 4, -1)).toBe(order[0]);
   expect(threadListNeighbor(mx, sessionId, order, 0, -1)).toBeUndefined();

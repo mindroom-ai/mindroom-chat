@@ -50,7 +50,8 @@ export const useThreadListSteps = (
       roomIds.size ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
     [roomIds, sessionId]
   );
-  useSyncExternalStore(subscribe, () => getAllThreadsRevision(sessionId, roomIds));
+  // A removal in another room may turn either step into an edge without a room render.
+  useSyncExternalStore(subscribe, () => order && getAllThreadsRevision(sessionId, roomIds));
 
   if (!order) return undefined;
   const index = order.findIndex((entry) => entry.roomId === roomId && entry.threadId === threadId);
