@@ -354,6 +354,14 @@ describe('QuestionCard', () => {
         },
       });
       expect(!!room.findEventById('$q')).toBe(loaded);
+      const malformed = new MatrixEvent({
+        event_id: '$malformed',
+        room_id: ROOM_ID,
+        sender: AGENT,
+        type: 'io.mindroom.interactive_answer',
+        content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: 'error' } },
+      });
+      expect(() => mx.emit(ClientEvent.Event, malformed)).not.toThrow();
       const relation = { rel_type: RelationType.Reference, event_id: '$q' };
       const sealed = mx.getEventMapper({ decrypt: false })({
         event_id: '$winner',

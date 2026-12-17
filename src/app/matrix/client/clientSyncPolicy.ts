@@ -10,6 +10,7 @@ import { buildFeatureSupportMap, Feature, ServerSupport } from 'matrix-js-sdk/li
 import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { readCachedSpecVersions } from '../cachedSpecVersions';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { isEventId } from '../../lib/matrixIds';
 import { getSafeLocalStorage, removeStorageItemSafe } from '../../lib/safeLocalStorage';
 import { isClientClosed, onClientClose } from './closeClient';
 import { dropRoomsForgottenElsewhere } from './roomsForgottenElsewhere';
@@ -102,7 +103,7 @@ export const aggregateSyncedQuestionAnswers = (mx: MatrixClient) => {
   const aggregate = (event: MatrixEvent) => {
     const targetId = event.relationEventId;
     if (
-      !targetId ||
+      !isEventId(targetId) ||
       !event.isRelation(RelationType.Reference) ||
       event.isState() ||
       event.isRedacted()
