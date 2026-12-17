@@ -399,7 +399,7 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await choose('Attach files', 'orchard-original.png');
   await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
   await column.getByRole('button', { name: 'Send message', exact: true }).click();
-  const original = column.locator('[data-message-id]').filter({
+  const original = column.locator('[data-message-id^="$"]').filter({
     has: page.getByRole('img', { name: 'orchard-original.png', exact: true }),
   });
   await expect(original).toBeVisible({ timeout: 30_000 });
@@ -408,7 +408,8 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await row.hover();
   await row.getByRole('button', { name: 'Edit Message', exact: true }).click();
   const caption = row.locator('[data-editable-name="MediaMessageEditor"]');
-  await caption.fill('Keep this orchard caption');
+  await expect(caption).toBeFocused();
+  await page.keyboard.insertText('Keep this orchard caption');
   await choose('Replace image', 'orchard-replacement.png');
   const replacement = row.getByText('orchard-replacement.png', { exact: true });
   await expect(replacement).toBeVisible();
