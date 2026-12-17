@@ -1051,7 +1051,8 @@ export const useRoomInputSendSessionController = ({
                 explicitMidTurnMode,
                 rootModel: nextRootModel ?? null,
                 pending,
-                batch,
+                // Queued text without an explicit batch must not pick up attachments staged later.
+                batch: batch ?? { fileItems: [] },
                 context: nextContext,
                 composerFallback: nextFallback,
                 composerContext: targetComposerContext,
