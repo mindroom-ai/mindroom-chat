@@ -1,6 +1,7 @@
 import { abortDeadline } from '../../lib/combineAbortSignals';
 import { isRecord } from '../../lib/isRecord';
 import type { MeetingCaptureEvent } from '../../lib/meetingCaptureTypes';
+import { readRetryAfterMs } from '../../lib/mindroomHttp';
 import {
   MatrixHttpDiscoveryError,
   MindroomServerError,
@@ -18,13 +19,14 @@ export const accessLost = (status: number) => [401, 403, 404, 410].includes(stat
 export const codeOf = (body: unknown) => (isRecord(body) ? body.code : undefined);
 export const retryFloor = (body: unknown, response?: Response) => {
   const delay = isRecord(body) ? body.retry_after_ms : undefined;
-  const now = Date.now();
-  const hint = response?.headers.get('Retry-After')?.trim() ?? '';
-  const header = /^\d+$/.test(hint) ? now + Number(hint) * 1000 : Date.parse(hint);
-  return Math.max(
-    Number.isFinite(header) ? header : now,
-    typeof delay === 'number' && Number.isFinite(delay) ? now + delay : now,
-    now
+  const header = readRetryAfterMs(response?.headers.get('Retry-After') ?? null) ?? 0;
+  return (
+    Date.now() +
+    Math.max(
+      Number.isFinite(header) ? header : 0,
+      typeof delay === 'number' && Number.isFinite(delay) ? delay : 0,
+      0
+    )
   );
 };
 
