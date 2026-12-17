@@ -1113,13 +1113,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => (placingUnread ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
     [placingUnread, mx]
   );
-  useThreadReadingPlace(
-    threadReadingMemory,
-    scrollElement,
-    restoring,
-    atLiveEndRef,
-    getReadProtection
-  );
   const itemCount = threadEvents.length + threadLeadingOffset;
   const threadHiddenIds = useMemo(() => {
     const extra = [
@@ -1418,6 +1411,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewportSize: virtualizer.scrollRect?.height,
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
   });
+  useThreadReadingPlace(
+    threadReadingMemory,
+    scrollElement,
+    restoring || hideOpeningThreadRows,
+    atLiveEndRef,
+    getReadProtection
+  );
   useLayoutEffect(() => {
     if (hideOpeningThreadRows) return;
     if (openingDestination === 'gap' && !previewTail) bottomFollow.completeUnreadPlacement(visit);

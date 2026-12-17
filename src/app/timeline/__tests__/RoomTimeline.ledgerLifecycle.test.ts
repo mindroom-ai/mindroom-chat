@@ -2,6 +2,7 @@ import React from 'react';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import type { ThreadReadingMemory } from '../roomTimelineScroll';
 import { THREAD_REVEAL_AFTER_MS } from '../useThreadOpeningReveal';
 
 // Per-thread gate on the open chain's first await: lets a test hold a
@@ -102,11 +103,17 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
 
   const makePinHarness = (
     RoomTimeline: typeof import('../RoomTimeline').RoomTimeline,
-    room: ReturnType<typeof makeRoom>
+    room: ReturnType<typeof makeRoom>,
+    threadReadingMemory?: ThreadReadingMemory
   ) => {
     const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
     const renderThread = (threadId: string, eventId?: string) =>
-      React.createElement(ControlledRoomTimeline, { room, threadId, ...(eventId && { eventId }) });
+      React.createElement(ControlledRoomTimeline, {
+        room,
+        threadId,
+        ...(eventId && { eventId }),
+        extraProps: { threadReadingMemory },
+      });
     const listeners = new Map<string, Set<EventListener>>();
     const scrollElement = {
       addEventListener: vi.fn((type: string, listener: EventListener) => {
@@ -120,9 +127,9 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       dispatch: (event: Event) => {
         listeners.get(event.type)?.forEach((listener) => listener(event));
       },
-      getBoundingClientRect: vi.fn(() => ({ top: 0, bottom: 600 })),
+      getBoundingClientRect: vi.fn(() => ({ top: 0, bottom: 600, height: 600 })),
       querySelector: vi.fn<(selector: string) => object | undefined>(() => undefined),
-      querySelectorAll: vi.fn(() => []),
+      querySelectorAll: vi.fn<(selector: string) => object[]>(() => []),
       scrollHeight: 4000,
       clientHeight: 600,
       offsetHeight: 600,
@@ -316,7 +323,25 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       });
       matrixClientMock.getSyncState.mockReturnValue('RECONNECTING');
       setThreadEvents(available);
-      const { createNodeMock, renderThread, scrollElement } = makePinHarness(RoomTimeline, room);
+      const reading: ThreadReadingMemory | undefined =
+        arrival === 'offline unread' ? {} : undefined;
+      const { createNodeMock, renderThread, scrollElement } = makePinHarness(
+        RoomTimeline,
+        room,
+        reading
+      );
+      const visibleRowId = available[2]!.getId();
+      if (reading)
+        scrollElement.querySelectorAll.mockImplementation((selector) =>
+          selector === '[data-message-id]'
+            ? [
+                {
+                  dataset: { messageId: visibleRowId },
+                  getBoundingClientRect: () => ({ top: 24, bottom: 80 }),
+                },
+              ]
+            : []
+        );
       const scrollToEnd = roomTimelineVirtualizerState.scrollToEndMock;
       if (!startsUnread) scrollElement.scrollTop = 3400;
       scrollElement.querySelector.mockImplementation((selector) =>
@@ -330,10 +355,23 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           renderer = create(renderThread(threadId), { createNodeMock });
           await flushAsyncWork(15);
         });
+        if (reading) {
+          expect(viewport().hideRows).toBe(true);
+          reading.capture?.(); // Same capture used by Keep on the side.
+          expect(reading.place).toBeUndefined();
+        }
         await act(async () => {
           await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
         });
         expect(viewport()).toMatchObject({ hideRows: false, atBottom: false });
+        if (reading) {
+          reading.capture?.();
+          expect(reading.place).toEqual({
+            eventId: visibleRowId,
+            offset: 24,
+            readProtection: 'pending',
+          });
+        }
         if (startsUnread) {
           expect(viewport().tiles.readUptoAbsoluteIndex).toBe(1);
           const owner = viewport().scroll.bottomFollow;
