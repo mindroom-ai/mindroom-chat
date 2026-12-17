@@ -357,6 +357,13 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
 }
 
 /** Keep the fork prefix and root in place; merge the audits into the thread's own rows only. */
+/** Fork prefixes can show quiet notices owned by another room. */
+export const quietThreadNoticeRoom = (event: MatrixEvent, room: Room): Room | undefined => {
+  const id = event.getRoomId();
+  const owner = id && id !== room.roomId ? (room.client?.getRoom(id) ?? undefined) : room;
+  return isQuietLiveReply(event, owner) ? owner : undefined;
+};
+
 export const projectThreadSilentRuns = (
   rows: MatrixEvent[],
   runs: MatrixEvent[],
@@ -373,16 +380,20 @@ export const projectThreadSilentRuns = (
       !!readSilentRun(event) &&
       (!forkEnd || compareThreadRenderOrder(event, forkEnd, rootId) < 0)
   );
-  const events = [
-    ...ordinary.slice(0, rootAt + 1),
-    ...ordinary
-      .slice(rootAt + 1)
-      .concat(auditEvents)
-      .sort(compareThreadRenderOrder),
-  ];
-  const quiet = events
-    .filter((event) => !ignored.has(event.getSender() ?? '') && isQuietLiveReply(event, room))
-    .map((event) => liveSilentRunFold(event, room));
+  const events = auditEvents.length
+    ? [
+        ...ordinary.slice(0, rootAt + 1),
+        ...ordinary
+          .slice(rootAt + 1)
+          .concat(auditEvents)
+          .sort(compareThreadRenderOrder),
+      ]
+    : ordinary;
+  const quiet = events.flatMap((event) => {
+    if (ignored.has(event.getSender() ?? '')) return [];
+    const owner = quietThreadNoticeRoom(event, room);
+    return owner ? [liveSilentRunFold(event, owner)] : [];
+  });
   const view = viewMembershipFolds([], () => false, [
     ...planSilentRunFolds(events, () => false, new Set(quiet.map(({ key }) => key))),
     ...quiet,

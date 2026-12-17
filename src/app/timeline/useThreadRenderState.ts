@@ -39,11 +39,10 @@ import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getPendingThreadEvents } from '../event-store/cache/pendingThreadEvents';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
-import { isQuietLiveReply } from '../matrix/client/syncedEdits';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
-import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
+import { projectThreadSilentRuns, quietThreadNoticeRoom, useThreadSilentRuns } from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
   room: Room;
@@ -501,14 +500,13 @@ export const useThreadRenderState = ({
   ]);
   const silentAudits = useThreadSilentRuns(room, threadId);
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
-  const quietPresent = events.some((event) => isQuietLiveReply(event, room));
-  const audits = useMemo(
-    () =>
-      events.length > 0 && (silentAudits.length > 0 || quietPresent)
-        ? projectThreadSilentRuns(events, silentAudits, threadId, forkEnd, ignoredUsersSet, room)
-        : undefined,
-    [events, forkEnd, ignoredUsersSet, quietPresent, room, silentAudits, threadId, timelineRevision]
-  );
+  const audits = useMemo(() => {
+    void timelineRevision;
+    return events.length > 0 &&
+      (silentAudits.length > 0 || events.some((event) => quietThreadNoticeRoom(event, room)))
+      ? projectThreadSilentRuns(events, silentAudits, threadId, forkEnd, ignoredUsersSet, room)
+      : undefined;
+  }, [events, forkEnd, ignoredUsersSet, room, silentAudits, threadId, timelineRevision]);
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(
     () =>

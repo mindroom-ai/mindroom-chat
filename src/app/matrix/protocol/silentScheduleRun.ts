@@ -1,6 +1,6 @@
 import { EventType, MsgType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
-import { getStreamStatusFromContent, SUPPRESS_PUSH_KEY } from './aiRun';
+import { STREAM_STATUS_KEY, SUPPRESS_PUSH_KEY } from './aiRun';
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import { QUIET_PROGRESS_KEY } from './metadata';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
@@ -156,7 +156,7 @@ export const readSilentRun = (event: MatrixEvent) => {
 export type SilentRun = NonNullable<ReturnType<typeof readSilentRun>>;
 
 const hasQuietLiveStatus = (content: Record<string, unknown>): boolean => {
-  const status = getStreamStatusFromContent(content);
+  const status = content[STREAM_STATUS_KEY];
   return (
     (status === 'pending' || status === 'streaming') &&
     content[QUIET_PROGRESS_KEY] === true &&

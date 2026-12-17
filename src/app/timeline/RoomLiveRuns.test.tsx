@@ -143,6 +143,7 @@ it('shows live frames only in expanded Working and retires the disclosure on ord
       ...raw.event,
       event_id: '$forbidden',
       sender: '@visitor:elsewhere.org',
+      content: { ...raw.getWireContent() },
     });
     await room.addLiveEvents([forbidden], { addToState: false });
     expect(parent.isRedacted()).toBe(false);

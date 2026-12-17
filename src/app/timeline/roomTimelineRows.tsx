@@ -382,7 +382,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
       if (heldPx > 0) return heldPx;
       return disclosurePx + ROOM_ROW_UNMEASURED_PX + (isDatedFold(membershipFold) ? dayPx() : 0);
     }
-    if (o.hiddenIds?.has(id) || isQuietLiveReply(event, o.timelineSet.room ?? undefined)) return 0;
+    if (o.hiddenIds?.has(id) || isQuietLiveReply(event, o.timelineSet?.room ?? undefined)) return 0;
     const breakPx = membershipFold ? disclosurePx : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
