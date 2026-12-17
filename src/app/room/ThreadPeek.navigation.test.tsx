@@ -16,7 +16,7 @@ import { renderMatrixMention } from '../messages/html/react-custom-html-parser';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
-import { MessageLinkCards } from './MessageLinkCards';
+import { HOVER_CARD_DELAY_MS, MessageLinkCards } from './MessageLinkCards';
 
 const ME = '@reader:example.org';
 const ROOM = '!room:example.org';
@@ -92,8 +92,16 @@ it.each([
           </ClientConfigProvider>
         </MatrixClientProvider>
       );
-      void act(() => screen.getByRole('link', { name: 'Read update' }).focus());
-      const open = await screen.findByRole('link', { name: 'Open thread' });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        void act(() => {
+          screen.getByRole('link', { name: 'Read update' }).focus();
+          vi.advanceTimersByTime(HOVER_CARD_DELAY_MS);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      const open = screen.getByRole('link', { name: 'Open thread' });
       if (eventId === REPLY) {
         expect(screen.getByText('Target reply')).toBeTruthy();
         void act(() => {
