@@ -27,7 +27,7 @@ import {
   getThreadReadState,
 } from '../../event-store/threads/roomThreadList';
 import { getRootThreadBundle } from '../../event-store/threads/threadBundledPreviews';
-import { getThreadLastActivityTs } from '../../event-store/threads/useThreadLastActivityTs';
+import { getBundledThreadLatestEventTs, getThreadLastActivityTs } from '../../event-store/threads/useThreadLastActivityTs';
 import { getRoomActivityTimestamp } from '../../sidebar/room-nav/roomActivity';
 import { getThreadStreamingReplies } from '../../event-store/threads/useThreadStreamingState';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
@@ -464,6 +464,7 @@ describe('edits of unopened threads', () => {
     expect(getRootThreadBundle(f.thread().rootEvent)).toMatchObject({
       latest_event: { event_id: '$quiet' },
     });
+    expect(f.thread().serverThreadSummary?.latest_event.event_id).toBe('$quiet');
     expect(f.thread().replyToEvent?.getClearContent()).toBeFalsy();
     expectPublicCard();
     expect.soft(getThreadSummaryReplyThrough(f.thread(), 150)?.getId()).toBe('$public');
@@ -508,6 +509,12 @@ describe('edits of unopened threads', () => {
     });
     expect(getRoomActivityTimestamp(f.room())).toBe(250);
     expect(getRetainedThreadSummaryReply(f.thread())?.getId()).toBe('$fresh');
+
+    await f.deliver([redaction('$fresh', 270)]);
+    expect(f.room().findEventById('$fresh')?.isRedacted()).toBe(true);
+    expect.soft(
+      getBundledThreadLatestEventTs({ latest_event: encrypt(fresh) }, f.room())
+    ).toBeUndefined();
     expect(f.thread().initialEventsFetched).toBe(false);
     expect(f.loadedThread()).toBe(false);
     expect(fetchEvent).not.toHaveBeenCalled();
@@ -848,7 +855,7 @@ describe('edits of unopened threads', () => {
     expect(f.card().preview).toBe('Sensitive answer to delete');
     expect(getRetainedThreadSummaryReply(f.thread())?.getId()).toBe('$answer');
 
-    // An already-folded secret request replaces $answer in summarizedReplies, matching main.
+    // An already-folded secret request replaces the retained $answer, matching main.
     await f.deliver([foldedSecret()]);
     expect(getRetainedThreadSummaryReply(f.thread())?.getId()).toBe('$secret');
     expect(getThreadSummaryReply(f.thread())?.getId()).not.toBe('$answer');
