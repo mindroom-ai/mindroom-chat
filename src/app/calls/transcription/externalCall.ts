@@ -69,7 +69,7 @@ export function startExternalCall({
   spool: MeetingSpool;
   authorize: () => boolean;
   resumeAfter?: number;
-  onFailure: (issue?: Failure) => void;
+  onFailure: (issue: Failure) => void;
   onGap: () => void;
   onReady?: (id: string) => void;
 }): ExternalCall {
@@ -331,17 +331,11 @@ export function startExternalCall({
       budget.stop();
     }
   };
+  const renewalWanted = () =>
+    !disconnected && !offline() && (stopAt === undefined || spool.hasPending());
   const scheduleRenewal = () => {
     clearTimeout(renewTimer);
-    if (
-      !result ||
-      renewing ||
-      work.signal.aborted ||
-      disconnected ||
-      offline() ||
-      (stopAt !== undefined && !spool.hasPending())
-    )
-      return;
+    if (!result || renewing || work.signal.aborted || !renewalWanted()) return;
     const due = Math.max(renewAt, renewFloor);
     renewTimer = setTimeout(() => {
       if (!working()) return;
@@ -352,8 +346,7 @@ export function startExternalCall({
       renewing = true;
       step(async () => {
         try {
-          if (!disconnected && !offline() && (stopAt === undefined || spool.hasPending()))
-            await renew();
+          if (renewalWanted()) await renew();
         } finally {
           renewing = false;
         }
@@ -391,14 +384,15 @@ export function startExternalCall({
       signal
     );
     if (!canSend(signal)) return;
-    if (!prepared || (prepared.clipped && !lane.clipped)) {
-      lane.clipped = true;
-      if (!prepared) {
-        spool.quarantine(head);
-        resetLane(lane);
-      }
+    if (!prepared) {
+      spool.quarantine(head);
+      resetLane(lane);
       notify(onGap);
-      if (!prepared) return;
+      return;
+    }
+    if (prepared.clipped && !lane.clipped) {
+      lane.clipped = true;
+      notify(onGap);
     }
     for (;;) {
       if (!canSend(signal)) return;

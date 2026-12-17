@@ -178,7 +178,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       authorize: dispatch.authorize,
       spool: item.spool,
       resumeAfter: item.resumeAfter,
-      onFailure: (issue = 'callFailed') => fail(item, issue),
+      onFailure: (issue) => fail(item, issue),
       onGap: () => gap(item),
       onReady: (callId) => {
         if (active !== item || item.ended || item.check.signal.aborted || scope.signal.aborted)
