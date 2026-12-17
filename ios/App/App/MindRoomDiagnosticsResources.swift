@@ -106,6 +106,10 @@ final class MindRoomDiagnosticsResourceHistory {
 
     func clearSamples(for webView: WKWebView?) {
         guard sampleWebView === webView else { return }
+        clearSamples()
+    }
+
+    func clearSamples() {
         samples.removeAll()
         sampleWebView = nil
     }

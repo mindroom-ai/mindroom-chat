@@ -142,7 +142,7 @@ describe('memory sampler', () => {
     setStatus('disabled');
     sampleMemory('thread_open');
     expect(native.recordResourceSample).toHaveBeenCalledOnce();
-    expect(native.clearResourceSamples).toHaveBeenCalledOnce();
+    expect(native.clearResourceSamples).toHaveBeenCalledExactlyOnceWith();
   });
 
   it('writes interval samples with the next batch, and reads a group of gauges in one call', () => {

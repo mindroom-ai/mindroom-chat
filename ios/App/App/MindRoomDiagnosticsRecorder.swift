@@ -133,6 +133,11 @@ final class MindRoomDiagnosticsRecorder {
         }
     }
 
+    func clearDeepTraceResourceSamples(completion: @escaping (Bool) -> Void) {
+        resourceHistory.clearSamples()
+        store.clearArchivedResourceSamples(completion: completion)
+    }
+
     func read(completion: @escaping (MindRoomDiagnosticsSnapshot) -> Void) {
         let deadline = DispatchTime.now() + readWaitTimeout
         readWaitQueue.async { [enrichmentGroup, store] in

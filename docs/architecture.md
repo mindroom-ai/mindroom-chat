@@ -23,15 +23,17 @@ and the meaning of individual marks.
 
 ### Pre-exit resource history on iOS
 
-With Deep trace on, iOS also keeps the most recent 24 resource samples from the current page in
-native app memory. They reuse the existing sampling points: tracing starts, once a minute while
-visible, the page hides, a thread opens, or a plugin panel opens or closes. There are no additional
-DOM or heap scans and no per-sample native disk writes. Navigation, turning tracing off, and
-clearing the live trace discard the active samples. When Capacitor reports a WebContent exit, the
-native journal freezes the trail on that `webview.terminated` event before reload. Attach app logs
-exports it as `data.preExitResources`. The next page's samples cannot change the saved trail.
-Previous exits remain subject to the same 128-event and 64 KiB journal limits. Nothing is uploaded
-by the recorder, and browser-only sessions keep their existing export behavior.
+With Deep trace on, iOS also keeps the most recent 24 resource samples from the current page in native app memory.
+They reuse the existing sampling points: tracing starts, once a minute while visible, the page hides, a thread opens, or a plugin panel opens or closes.
+There are no additional DOM or heap scans and no per-sample native disk writes.
+Navigation, turning tracing off, and clearing the trace discard the active samples.
+When Capacitor reports a WebContent exit, the native journal freezes the trail on that `webview.terminated` event before reload.
+Attach app logs exports it as `data.preExitResources`.
+Navigation and stopping the sampler do not change the saved trail.
+**Clear trace** also removes the saved JavaScript samples across native journal sessions, even when Deep trace is off.
+It waits for the journal write and leaves exit metadata, host pressure, and OSLog observations intact.
+Previous exits remain subject to the same 128-event and 64 KiB journal limits.
+Nothing is uploaded by the recorder, and browser-only sessions keep their existing export behavior.
 
 The trail also holds up to 16 host memory pressure transitions observed since app launch or the
 previous WebContent exit, even without Deep trace. Dispatch can coalesce signals. `normal` marks

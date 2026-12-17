@@ -40,8 +40,15 @@ public final class MindRoomDiagnosticsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func clearResourceSamples(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [self] in
-            recorder.resourceHistory.clearSamples(for: bridge?.webView)
-            call.resolve()
+            if call.getBool("includeArchived") == true {
+                recorder.clearDeepTraceResourceSamples { cleared in
+                    if cleared { call.resolve(["archivedCleared": true]) }
+                    else { call.reject("Could not clear archived resource samples") }
+                }
+            } else {
+                recorder.resourceHistory.clearSamples(for: bridge?.webView)
+                call.resolve()
+            }
         }
     }
 }

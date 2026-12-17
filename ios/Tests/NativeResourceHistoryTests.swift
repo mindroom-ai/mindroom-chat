@@ -46,6 +46,8 @@ final class NativeResourceHistoryTests: XCTestCase {
         let activeExits = try await readExits(webView)
         XCTAssertEqual(activeExits.count, initialCount, "Live samples must not create journal events")
 
+        MindRoomDiagnosticsRecorder.shared.resourceHistory.recordPressure(.warning)
+        MindRoomDiagnosticsRecorder.shared.resourceHistory.recordPressure(.critical)
         try await terminateAndWaitForReload(webView)
         _ = try await webView.callAsyncJavaScript("""
             return await Capacitor.nativePromise('MindRoomDiagnostics', 'recordResourceSample', {
@@ -67,20 +69,36 @@ final class NativeResourceHistoryTests: XCTestCase {
         _ = try await webView.callAsyncJavaScript("""
             return await Capacitor.nativePromise('MindRoomDiagnostics', 'clearResourceSamples', {});
             """, arguments: [:], in: nil, contentWorld: .page)
-        try await terminateAndWaitForReload(webView)
-        let nextExits = try await readExits(webView)
-        XCTAssertEqual(nextExits.count, initialCount + 2)
-        let previousData = nextExits.dropLast().last?["data"] as? [String: Any]
-        XCTAssertEqual(previousData?["preExitResources"] as? NSDictionary, resources as NSDictionary)
+        let afterReset = try await readExits(webView)
+        XCTAssertEqual(afterReset as NSArray, afterReload as NSArray, "A live reset must not scrub the journal")
+        let cleared = try await webView.callAsyncJavaScript("""
+            const send = (method, options) => Capacitor.nativePromise('MindRoomDiagnostics', method, options);
+            await send('recordResourceSample', { reason: 'interval', gauges: { sdk_non_live_events: 100 } });
+            return (await send('clearResourceSamples', { includeArchived: true }))?.archivedCleared ?? false;
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(cleared as? Bool, true)
+        let live = MindRoomDiagnosticsRecorder.shared.resourceHistory.freeze(for: webView)
+        XCTAssertTrue((live?.samples ?? []).isEmpty, "Explicit Clear must discard the live trail too")
+
+        let hostPressure = try XCTUnwrap(resources["hostPressure"] as? [[String: Any]])
+        XCTAssertFalse(hostPressure.isEmpty)
+        var expectedExit = exit
+        var expectedData = data
+        expectedData["preExitResources"] = ["samples": [], "hostPressure": hostPressure]
+        expectedExit["data"] = expectedData
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MindRoomDiagnostics", isDirectory: true)
         let reopened = MindRoomDiagnosticsStore(directoryURL: directory).read()
         XCTAssertEqual(reopened.status, .available)
-        let saved = reopened.events.last { $0.sequence == exit["sequence"] as? Int && $0.name == .webViewTerminated }
-        XCTAssertEqual(saved?.data?.preExitResources?.samples.last?.gauges["sdk_non_live_events"], 27)
-        let nextData = nextExits.last?["data"] as? [String: Any]
-        let nextResources = nextData?["preExitResources"] as? [String: Any]
-        XCTAssertTrue((nextResources?["samples"] as? [[String: Any]] ?? []).isEmpty)
+        let saved = try XCTUnwrap(reopened.events.last {
+            $0.sequence == exit["sequence"] as? Int && $0.sessionId.uuidString == exit["sessionId"] as? String
+        })
+        XCTAssertEqual(saved.data?.preExitResources?.samples, [])
+        XCTAssertEqual(saved.data?.preExitResources?.hostPressure.map(\.level.rawValue),
+                       hostPressure.compactMap { $0["level"] as? String })
+        let afterClear = try await readExits(webView)
+        XCTAssertEqual(afterClear.count, initialCount + 1, "Clear must work before another exit")
+        XCTAssertEqual(try XCTUnwrap(afterClear.last) as NSDictionary, expectedExit as NSDictionary)
     }
 }
 

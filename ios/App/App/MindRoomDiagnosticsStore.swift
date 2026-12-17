@@ -167,6 +167,11 @@ struct MindRoomDiagnosticEvent: Codable, Equatable {
     let name: MindRoomDiagnosticEventName
     let data: MindRoomDiagnosticState?
 
+    func withData(_ data: MindRoomDiagnosticState?) -> Self {
+        Self(at: at, monotonicMs: monotonicMs, sequence: sequence, sessionId: sessionId,
+             name: name, data: data?.isEmpty == false ? data : nil)
+    }
+
     var isValid: Bool {
         at.isFinite && at >= 0 && monotonicMs.isFinite && monotonicMs >= 0 && sequence >= 0 &&
             sequence <= MindRoomDiagnosticsStore.maximumSafeInteger &&
@@ -213,6 +218,7 @@ final class MindRoomDiagnosticsStore {
     private let monotonicBaselineMilliseconds: Double
     private let atomicWrite: AtomicWrite
     private var status: MindRoomDiagnosticStatus = .available
+    private var hasKnownHistory = false
     private var droppedEventCount = 0
     private var events: [MindRoomDiagnosticEvent] = []
     private var nextSequence = 1
@@ -272,12 +278,25 @@ final class MindRoomDiagnosticsStore {
             var updated = event.data ?? MindRoomDiagnosticState()
             transform(&updated)
             guard updated.isValid else { return }
-            events[index] = MindRoomDiagnosticEvent(
-                at: event.at, monotonicMs: event.monotonicMs, sequence: event.sequence,
-                sessionId: event.sessionId, name: event.name, data: updated.isEmpty ? nil : updated
-            )
+            events[index] = event.withData(updated)
             enforceBounds()
             persist()
+        }
+    }
+
+    func clearArchivedResourceSamples(completion: @escaping (Bool) -> Void) {
+        queue.async { [self] in
+            // Do not overwrite an unreadable journal from an empty in-memory snapshot.
+            guard hasKnownHistory else { completion(false); return }
+            let scrubbed = events.map { event in
+                guard var data = event.data, let resources = data.preExitResources, !resources.samples.isEmpty
+                else { return event }
+                data.preExitResources = resources.hostPressure.isEmpty ? nil :
+                    MindRoomPreExitResources(samples: [], hostPressure: resources.hostPressure)
+                return event.withData(data)
+            }
+            // Disk can still have samples evicted by in-memory bounds or a failed write.
+            completion(persist(replacingEvents: scrubbed))
         }
     }
 
@@ -296,6 +315,7 @@ final class MindRoomDiagnosticsStore {
             try prepareDirectory()
             try loadHistory()
             enforceBounds()
+            hasKnownHistory = true
         } catch is DecodingError {
             status = .corrupt
             droppedEventCount = 0
@@ -356,14 +376,7 @@ final class MindRoomDiagnosticsStore {
             if event.sessionId != currentSessionId, data?.osLogStatus == .pending {
                 data?.osLogStatus = .unavailable
             }
-            return MindRoomDiagnosticEvent(
-                at: event.at,
-                monotonicMs: event.monotonicMs,
-                sequence: event.sequence,
-                sessionId: event.sessionId,
-                name: event.name,
-                data: data?.isEmpty == false ? data : nil
-            )
+            return event.withData(data)
         }
         if let latestCurrentSequence = events
             .filter({ $0.sessionId == currentSessionId })
@@ -378,7 +391,7 @@ final class MindRoomDiagnosticsStore {
             events.removeFirst()
             incrementDroppedEventCount()
         }
-        while !events.isEmpty && ((try? encodedHistory().count) ?? Int.max) > Self.maximumHistoryBytes {
+        while !events.isEmpty && ((try? encodedHistory(events: events).count) ?? Int.max) > Self.maximumHistoryBytes {
             events.removeFirst()
             incrementDroppedEventCount()
         }
@@ -390,21 +403,27 @@ final class MindRoomDiagnosticsStore {
         }
     }
 
-    private func encodedHistory() throws -> Data {
+    private func encodedHistory(events: [MindRoomDiagnosticEvent]) throws -> Data {
         try JSONEncoder().encode(
             PersistedHistory(schemaVersion: 1, droppedEventCount: droppedEventCount, events: events)
         )
     }
 
-    private func persist() {
+    @discardableResult
+    private func persist(replacingEvents: [MindRoomDiagnosticEvent]? = nil) -> Bool {
         do {
-            try atomicWrite(encodedHistory(), historyURL)
+            try atomicWrite(encodedHistory(events: replacingEvents ?? events), historyURL)
+            if let replacingEvents { events = replacingEvents }
+            hasKnownHistory = true
             try fileManager.setAttributes(
                 [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                 ofItemAtPath: historyURL.path
             )
+            if replacingEvents != nil { status = .available }
+            return true
         } catch {
             status = .unavailable
+            return false
         }
     }
 }

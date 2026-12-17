@@ -20,7 +20,7 @@ import {
   readAbnormalFlightRecorderSession,
   setFlightRecorderLastAction,
 } from './flightRecorder';
-import { clearNativeResourceSamples } from './nativeDiagnosticsBridge';
+import { clearNativeDeepTraceSamples } from './nativeDiagnosticsBridge';
 
 export const DEEP_TRACE_SCHEMA_VERSION = 1;
 export const DEEP_TRACE_ENABLED_KEY = 'mindroom.diagnostics.deepTrace.enabled.v1';
@@ -1742,7 +1742,6 @@ export const clearDeepTrace = async (): Promise<void> => {
   const target = runtime;
   const storage = target?.storage ?? getSafeLocalStorage();
   if (target) {
-    if (target.enabled) clearNativeResourceSamples();
     // Clearing affects the memory tail at invocation. Events arriving while
     // persistent deletion waits are new evidence and must survive it.
     target.memory.clear();
@@ -1757,7 +1756,7 @@ export const clearDeepTrace = async (): Promise<void> => {
     // after any already queued write transaction, and the abandoned batch cannot retry.
     target.flushPromise = undefined;
   }
-  await Promise.all([clearLiveStore(), clearAbnormalStore(storage)]);
+  await Promise.all([clearNativeDeepTraceSamples(), clearLiveStore(), clearAbnormalStore(storage)]);
   removeStorageItemSafe(storage, DEEP_TRACE_FAILURE_KEY);
   if (target) {
     target.lastFailure = null;

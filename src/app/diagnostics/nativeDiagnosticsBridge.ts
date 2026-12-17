@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, ExceptionCode, registerPlugin } from '@capacitor/core';
 
 // The sampler uses this bridge at startup; snapshot validation stays in the export path.
 export const RESOURCE_GAUGES = [
@@ -33,7 +33,9 @@ export type ResourceSample = { reason: MemorySampleReason; gauges: ResourceGauge
 type MindRoomDiagnosticsPlugin = {
   read(): Promise<unknown>;
   recordResourceSample(sample: ResourceSample): Promise<void>;
-  clearResourceSamples(): Promise<void>;
+  clearResourceSamples(options?: {
+    includeArchived: true;
+  }): Promise<{ archivedCleared: true } | undefined>;
 };
 
 let mindRoomDiagnosticsPlugin: MindRoomDiagnosticsPlugin | undefined;
@@ -84,4 +86,27 @@ export const clearNativeResourceSamples = (): void => {
   void getMindRoomDiagnosticsPlugin()
     .clearResourceSamples()
     .catch(() => undefined);
+};
+
+export const clearNativeDeepTraceSamples = async (): Promise<void> => {
+  if (!isNativeIOSDiagnosticsAvailable()) return;
+  try {
+    const result = await getMindRoomDiagnosticsPlugin().clearResourceSamples({
+      includeArchived: true,
+    });
+    // A live-reset-only shell can accept the call without honoring the archive option.
+    if (result?.archivedCleared !== true)
+      throw new Error('Native resource archive was not cleared');
+  } catch (error) {
+    // Shells without this method predate native JS sample collection.
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === ExceptionCode.Unimplemented
+    ) {
+      return;
+    }
+    throw error;
+  }
 };
