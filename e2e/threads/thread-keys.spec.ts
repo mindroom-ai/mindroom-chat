@@ -359,6 +359,73 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
   await expect(attachment).toHaveCount(0);
 });
 
+test('full-screen stepping leaves the kept thread recovery control alone', async ({ page }) => {
+  test.setTimeout(180_000);
+  const [first, neighbor] = (await openOrchard(page, 'recovery', 1600)) as [string, string];
+  await card(page, neighbor).click();
+  await banner(page).getByRole('button', { name: 'Thread options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
+  await expect(page.getByTestId('second-thread-panel')).toBeVisible();
+  await card(page, first).click();
+  await page.setViewportSize({ width: 790, height: 780 });
+  await expect(nextThread(page)).toBeEnabled();
+  const recovery = page.getByTestId('second-thread-recovery');
+  const restore = recovery.getByRole('button', { name: /^Open side thread:/ });
+  const close = recovery.getByRole('button', { name: 'Close thread', exact: true });
+  await expect(restore).toBeVisible();
+  const keptLabel = (await restore.getAttribute('aria-label'))!;
+  const address = page.url();
+  await close.focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await settle(page);
+  await expect(page).toHaveURL(address);
+  await expect(close).toBeFocused();
+  await expect(restore).toHaveAttribute('aria-label', keptLabel);
+});
+
+test('full-screen stepping leaves an inline media edit in place', async ({ page }) => {
+  test.setTimeout(180_000);
+  const [first, neighbor] = (await openOrchard(page, 'inline_edit', 1280)) as [string, string];
+  await card(page, first).click();
+  await expect(nextThread(page)).toBeEnabled();
+  const column = page.getByTestId('thread-column');
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    'base64'
+  );
+  const choose = async (action: string, name: string) => {
+    const picker = page.waitForEvent('filechooser');
+    await column.getByRole('button', { name: action, exact: true }).click();
+    await (await picker).setFiles({ name, mimeType: 'image/png', buffer: png });
+  };
+  await choose('Attach files', 'orchard-original.png');
+  await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
+  await column.getByRole('button', { name: 'Send message', exact: true }).click();
+  const row = column.locator('[data-message-id]').filter({
+    has: page.getByRole('img', { name: 'orchard-original.png', exact: true }),
+  });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await row.hover();
+  await row.getByRole('button', { name: 'Edit Message', exact: true }).click();
+  const caption = row.locator('[data-editable-name="MediaMessageEditor"]');
+  await caption.fill('Keep this orchard caption');
+  await choose('Replace image', 'orchard-replacement.png');
+  const replacement = row.getByText('orchard-replacement.png', { exact: true });
+  await expect(replacement).toBeVisible();
+
+  await nextThread(page).evaluate((button: HTMLButtonElement) => button.click());
+  await banner(page).getByRole('button', { name: 'Thread options', exact: true }).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await settle(page);
+  expect(openThread(page)).toBe(first);
+  await expect(nextThread(page)).toBeDisabled();
+  await expect(caption).toHaveText('Keep this orchard caption');
+  await expect(replacement).toBeVisible();
+  await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(neighbor);
+});
+
 test('beside its thread, the keys reach the cards and open the next thread', async ({ page }) => {
   test.setTimeout(180_000);
   const order = await openOrchard(page, 'beside', 1600);

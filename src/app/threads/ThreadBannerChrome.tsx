@@ -1,10 +1,11 @@
-import { useMemo, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useContext, useMemo, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import { atom, useAtomValue, useStore } from 'jotai';
 import { composerReplyDraftAtom, composerUploadItemsAtom } from '../composer/roomInputDrafts';
+import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';
 import { useConversationDraftView } from '../navigation/conversationView';
 import { getSecondThreadKeyTarget } from '../navigation/secondThread';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
@@ -71,16 +72,25 @@ export function ThreadBannerStepButtons({
   const { t } = useTranslation();
   const view = useConversationDraftView();
   const store = useStore();
+  const editInProgress = useContext(TimelineEditInProgress);
   // Text survives a route replacement; an attachment or selected reply goes with the view.
   const canStepAtom = useMemo(() => {
     const list = composerUploadItemsAtom(roomId, view);
     const reply = composerReplyDraftAtom(roomId, view);
     return atom((get) => !get(reply) && get(list).length === 0 && get(list.pendingStaging) === 0);
   }, [roomId, view]);
-  const canStep = useAtomValue(canStepAtom);
-  const runStep = (run?: () => boolean) => store.get(canStepAtom) && (run?.() ?? false);
-  const step = (event: KeyboardEvent, run?: () => boolean) =>
-    !getSecondThreadKeyTarget(event) && fieldStateOf(event.target) !== 'text' && runStep(run);
+  const draftAllowsStep = useAtomValue(canStepAtom);
+  const runStep = (run?: () => boolean) =>
+    !editInProgress && store.get(canStepAtom) && (run?.() ?? false);
+  const step = (event: KeyboardEvent, run?: () => boolean) => {
+    const { target } = event;
+    return (
+      !getSecondThreadKeyTarget(event) &&
+      !(target instanceof Element && target.closest('[data-side-panel-host]')) &&
+      fieldStateOf(target) !== 'text' &&
+      runStep(run)
+    );
+  };
   useShortcut('previousThread', (event) => step(event, previous));
   useShortcut('nextThread', (event) => step(event, next));
 
@@ -108,7 +118,7 @@ export function ThreadBannerStepButtons({
           fill="None"
           aria-label={label}
           {...shortcutAttributes(shortcut)}
-          disabled={!canStep || !run}
+          disabled={!draftAllowsStep || editInProgress || !run}
           onClick={() => runStep(run)}
         >
           <Icon src={icon} size="100" />

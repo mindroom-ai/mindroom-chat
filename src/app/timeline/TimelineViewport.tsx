@@ -55,7 +55,11 @@ import {
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import { trustedRoomAccountIds } from '../matrix/protocol/routerBinding';
-import { MediaEditScope, useMediaEditScope } from '../messages/edit/mediaEditScope';
+import {
+  MediaEditScope,
+  TimelineEditInProgress,
+  useMediaEditScope,
+} from '../messages/edit/mediaEditScope';
 import { ImageGallery } from '../messages/content/ImageGallery';
 import { imageAttachmentKey, readImageAttachment } from '../messages/content/MsgTypeRenderers';
 import {
@@ -616,7 +620,12 @@ export function TimelineViewport(p: TimelineViewportProps) {
     p.runErrorReceiptEvents,
     p.tiles.rowDataRevision
   );
-  const mediaEditScope = useMediaEditScope(mx, room, threadId, list.ledger.retainRow);
+  const { scope: mediaEditScope, hasPendingSaves } = useMediaEditScope(
+    mx,
+    room,
+    threadId,
+    list.ledger.retainRow
+  );
   // Rows can be replaced by late attachment grouping while the conversation stays open.
   const [gallery, setGallery] = useViewScopedState<
     { slide: ImageSlide; attachmentKey: string } | undefined
@@ -755,7 +764,9 @@ export function TimelineViewport(p: TimelineViewportProps) {
               aria-hidden
               style={{ height: overlay.topInset, flexShrink: 0 }}
             />
-            {p.stickyTop}
+            <TimelineEditInProgress value={!!feature.editingEventId || hasPendingSaves}>
+              {p.stickyTop}
+            </TimelineEditInProgress>
           </>
         )}
         <Box
