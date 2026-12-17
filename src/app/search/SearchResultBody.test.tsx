@@ -112,8 +112,9 @@ describe('SearchResultBody', () => {
         msgtype: MsgType.Text,
         'io.mindroom.interactive': {
           question_text: 'Should I merge?',
-          options: { '✅': 'yes', '❌': 'no', '1': 'yes', '2': 'no' },
-          option_labels: { '✅': 'Yes', '❌': 'No', '1': 'Yes', '2': 'No' },
+          options: { '❌': 'same', '✅': 'same', '1': 'same', '2': 'same' },
+          option_labels: { '❌': 'Same', '✅': 'Same', '1': 'Same', '2': 'Same' },
+          option_order: ['✅', '❌'],
         },
       };
       const original: IEventWithRoomId = {
@@ -165,10 +166,11 @@ describe('SearchResultBody', () => {
       expect(questionCard()?.dataset.questionCard).toBe('answered');
       const chosen = questionCard()?.querySelector<HTMLButtonElement>('[aria-expanded="false"]');
       expect(chosen?.disabled).toBe(false);
+      expect(chosen?.textContent).toContain('✅');
       const send = vi.spyOn(client, 'sendEvent');
       act(() => chosen?.click());
       expect(chosen?.getAttribute('aria-expanded')).toBe('true');
-      expect(questionCard()?.textContent).toContain('No');
+      expect(questionCard()?.textContent).toContain('❌');
       expect(send).not.toHaveBeenCalled();
     }
   );

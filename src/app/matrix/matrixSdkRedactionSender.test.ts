@@ -68,10 +68,10 @@ const state = (
  * A room where the moderator alone may redact other members' events, with `initial` in it, and
  * how a sync batch reaches it: after the state that follows it (MSC4222 state_after).
  */
-const moderatedRoom = async (initial = message(), known = false) => {
+const moderatedRoom = async (initial = message(), known = false, version = '10') => {
   const room = new Room(ROOM, client, AUTHOR, { timelineSupport: true });
   room.currentState.setStateEvents([
-    state('m.room.create', '', { creator: AUTHOR, room_version: '10' }),
+    state('m.room.create', '', { creator: AUTHOR, room_version: version }),
     ...[AUTHOR, OTHER, MODERATOR].map((userId) =>
       state('m.room.member', userId, { membership: 'join' })
     ),
@@ -123,6 +123,33 @@ describe('SDK redactions by someone who may not redact the event', () => {
     await add(redaction('$message', HELPER));
 
     expect(shown().isRedacted()).toBe(true);
+  });
+
+  it.each([false, true])('redacts an exact relation-only reference in v11 (separate held copy: %s)', async (held) => {
+    const { room, add } = await moderatedRoom(undefined, false, '11');
+    const reference = event({
+      event_id: '$reference',
+      sender: AUTHOR,
+      type: 'org.example.reference',
+      content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: '$detached' } },
+    });
+    room.relations.aggregateChildEvent(reference);
+    const copy = held ? room.addKnownEvent(event({ ...reference.event })) : undefined;
+    expect(room.findEventById('$reference')).toBe(copy);
+    const wire = (sender: string) => {
+      const redactionEvent = redaction('$reference', sender);
+      delete redactionEvent.event.redacts;
+      return redactionEvent;
+    };
+    const rejected = wire(OTHER);
+    await add(rejected);
+    expect(rejected.getAssociatedId()).toBeUndefined();
+    expect(room.relations.getAllChildEventsForEvent('$detached')).toEqual([reference]);
+    expect(copy?.isRedacted() ?? false).toBe(false);
+    await add(wire(MODERATOR));
+    expect(reference.isRedacted()).toBe(true);
+    expect(room.relations.getAllChildEventsForEvent('$detached')).toEqual([]);
+    expect(copy?.isRedacted()).toBe(held ? true : undefined);
   });
 
   it('keeps the target of a second redaction of a removed message', async () => {

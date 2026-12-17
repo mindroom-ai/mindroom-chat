@@ -44,6 +44,40 @@ describe('readInteractiveQuestion', () => {
     });
   });
 
+  it('uses the explicit numeric pairing when legacy choices are indistinguishable', () => {
+    const duplicate = (option_order: unknown, overrides = {}) =>
+      readInteractiveQuestion({
+        'io.mindroom.interactive': {
+          ...payload,
+          options: { '🟢': 'same', '🔴': 'same', '1': 'same', '2': 'same' },
+          option_labels: { '🟢': 'Same', '🔴': 'Same', '1': 'Same', '2': 'Same' },
+          recommended_key: '🟢',
+          ...overrides,
+          option_order,
+        },
+      });
+    const order = ['🔴', '🟢'];
+    expect(duplicate(order)).toEqual({
+      text: 'Which color?',
+      options: [
+        { key: '🔴', label: 'Same', selectionKey: '1' },
+        { key: '🟢', label: 'Same', selectionKey: '2' },
+      ],
+      recommendedKey: '🟢',
+    });
+    for (const invalid of [null, '🔴', ['🔴'], ['🔴', '🔴'], ['1', '🟢'], ['🔴 ', '🟢'], [1, '🟢']]) {
+      expect(duplicate(invalid)).toEqual(duplicate(undefined));
+    }
+    for (const overrides of [
+      { options: { '🟢': 'same', '🔴': 'same', '1': 'same', '2': 'same', '0': false } },
+      { options: { '🟢': 'same', '🔴': 'same', '1': 'different', '2': 'same' } },
+      { option_labels: { '🟢': 'Same', '🔴': 'Same', '1': 'Different', '2': 'Same' } },
+      { option_labels: { '🟢': 'Same', '🔴': 'Same', '1': 'Same', '2': 'Same', '3': 'Same' } },
+    ]) {
+      expect(duplicate(order, overrides)).toEqual(duplicate(undefined, overrides));
+    }
+  });
+
   it.each([null, true, ['🟢'], '  🟢', '🟢\ufe0f', '2', 'green', 'Green', 'toString'])(
     'ignores a recommendation that is not an exact displayed key: %j',
     (recommended_key) => {
