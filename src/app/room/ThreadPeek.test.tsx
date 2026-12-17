@@ -73,13 +73,7 @@ const SECOND = '$second';
 const liveFrame = {
   sid: '1761858000123-0a1b2c3d',
   seq: 1,
-  snapshot: {
-    reasoning: '',
-    tools: [],
-    status: 'streaming' as const,
-    activity: '',
-    segments: [],
-  },
+  snapshot: { reasoning: '', tools: [], status: 'streaming' as const, activity: '', segments: [] },
 };
 const href = (root = ROOT, room = TARGET) => getMatrixToRoomEvent(room, root);
 const event = (
@@ -103,9 +97,7 @@ const event = (
     content: {
       msgtype: 'm.text',
       body,
-      ...(options.root && {
-        'm.relates_to': { rel_type: 'm.thread', event_id: options.root },
-      }),
+      ...(options.root && { 'm.relates_to': { rel_type: 'm.thread', event_id: options.root } }),
       ...options.content,
     },
   });
@@ -169,9 +161,7 @@ function fixture() {
     const root = event(id, label, { room: destination.roomId });
     root.setUnsigned({
       'm.relations': {
-        'm.thread': {
-          'io.mindroom.title': title(label, id, destination.roomId, 15).event,
-        },
+        'm.thread': { 'io.mindroom.title': title(label, id, destination.roomId, 15).event },
       },
     });
     destination.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
@@ -304,7 +294,9 @@ describe('Thread Peek on message links', () => {
       const earlier = event('$earlier', earlierText, { root: ROOT });
       await act(async () => f.thread.timelineSet.addLiveEvent(earlier, { addToState: false }));
       expect(f.room.findEventById('$earlier')).toBe(earlier);
-      f.summary.mockReturnValue(event('$newest', newestText, { root: ROOT, sender: ME, ts: 30 }));
+      f.summary.mockReturnValue(
+        event('$newest', newestText, { root: ROOT, sender: ME, ts: 30 })
+      );
       const link = renderMatrixMention(f.mx, TARGET, href(id), props, 'Read update');
       render(f.view(link, ROOT, TARGET));
 
@@ -360,9 +352,7 @@ describe('Thread Peek on message links', () => {
     expect(card.queryByRole('img')).toBeNull();
     expect(card.getByText('2 replies')).toBeTruthy();
     expect(card.getByRole('link', { name: 'Open thread' }).getAttribute('href')).toBe(
-      withSearchParam(getHomeRoomPath(TARGET, id === ROOT ? undefined : id), {
-        threadId: ROOT,
-      })
+      withSearchParam(getHomeRoomPath(TARGET, id === ROOT ? undefined : id), { threadId: ROOT })
     );
   });
 
@@ -398,15 +388,9 @@ describe('Thread Peek on message links', () => {
 
   it('finds a bundle-only reply permalink and shows its sender’s target-room avatar', () => {
     const sender = '@mindroom_navigator:example.org';
-    const bundled = event('$bundle', 'A bundled forecast.', {
-      root: ROOT,
-      ts: 40,
-      sender,
-    });
+    const bundled = event('$bundle', 'A bundled forecast.', { root: ROOT, ts: 40, sender });
     f.thread.rootEvent?.setUnsigned({
-      'm.relations': {
-        'm.thread': { 'io.mindroom.latest_reply': bundled.event },
-      },
+      'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': bundled.event } },
     });
     const member = event('$navigator-member', '', {
       type: 'm.room.member',
@@ -461,14 +445,7 @@ describe('Thread Peek on message links', () => {
       const spoiler = (text: string) => `<span data-mx-spoiler="Plot">${text}</span>`;
       const html = placement === 'around the link' ? spoiler(link(label)) : link(spoiler(label));
       render(
-        f.view(
-          parse(
-            html,
-            getReactCustomHtmlParser(f.mx, SOURCE, {
-              linkifyOpts: LINKIFY_OPTS,
-            })
-          )
-        )
+        f.view(parse(html, getReactCustomHtmlParser(f.mx, SOURCE, { linkifyOpts: LINKIFY_OPTS })))
       );
       const opener = document.querySelector<HTMLAnchorElement>('a[data-mention-event-id]')!;
       pointer(screen.getByText(label));
@@ -523,11 +500,7 @@ describe('Thread Peek on message links', () => {
     vi.spyOn(original, 'getBoundingClientRect').mockReturnValue(new DOMRect(260, 102, 420, 220));
     const plugin = screen.getByRole('link', { name: 'Plugin' });
     const overPlugin = () => {
-      const move = new MouseEvent('pointermove', {
-        bubbles: true,
-        clientX: 170,
-        clientY: 110,
-      });
+      const move = new MouseEvent('pointermove', { bubbles: true, clientX: 170, clientY: 110 });
       fireEvent(plugin, Object.assign(move, { pointerType: 'mouse' }));
     };
 
@@ -631,10 +604,7 @@ describe('Thread Peek on message links', () => {
   });
 
   it('uses a detached final edit when a title displaces the retained streaming reply', () => {
-    edit(f.first, {
-      body: 'Checking.',
-      'io.mindroom.stream_status': 'streaming',
-    });
+    edit(f.first, { body: 'Checking.', 'io.mindroom.stream_status': 'streaming' });
     render(f.view());
     const card = openPeek();
     expect(getRetainedThreadSummaryReply(f.thread)).toBe(f.first);
@@ -650,11 +620,7 @@ describe('Thread Peek on message links', () => {
             latest_event: nextTitle.event,
             'io.mindroom.latest_reply': {
               ...detached.event,
-              unsigned: {
-                'm.relations': {
-                  'm.replace': detached.replacingEvent()!.event,
-                },
-              },
+              unsigned: { 'm.relations': { 'm.replace': detached.replacingEvent()!.event } },
             },
           },
         },
@@ -668,10 +634,7 @@ describe('Thread Peek on message links', () => {
     expect(f.first.getContent().body).toBe('Checking.');
     void act(() => edit(f.first, { body: 'A later edit to the forecast.' }, 120));
     expect(card.getByText('A later edit to the forecast.')).toBeTruthy();
-    const next = event('$next', 'A newly arrived reply.', {
-      root: ROOT,
-      ts: 130,
-    });
+    const next = event('$next', 'A newly arrived reply.', { root: ROOT, ts: 130 });
     void act(() => {
       f.summary.mockReturnValue(next);
       f.thread.emit(ThreadEvent.NewReply, f.thread, next);
@@ -742,10 +705,7 @@ describe('Thread Peek on message links', () => {
   });
 
   it('cannot drop another reader’s live frames when its SDK copy is stale', () => {
-    edit(f.first, {
-      body: 'A stale final edit.',
-      'io.mindroom.stream_status': 'completed',
-    });
+    edit(f.first, { body: 'A stale final edit.', 'io.mindroom.stream_status': 'completed' });
     f.store.ingest(
       TARGET,
       AGENT,
@@ -763,13 +723,7 @@ describe('Thread Peek on message links', () => {
 
   it.each(['durable', 'live'])('omits trusted %s compaction seams in the peek', (source) => {
     const compactions = [
-      {
-        id: 'compact',
-        phase: 'pre_turn',
-        after_tool: 0,
-        status: 'success',
-        before_tokens: 4000,
-      },
+      { id: 'compact', phase: 'pre_turn', after_tool: 0, status: 'success', before_tokens: 4000 },
     ];
     edit(f.first, {
       body: 'Checking.',
@@ -786,11 +740,7 @@ describe('Thread Peek on message links', () => {
           {
             ...liveFrame,
             reply: f.first.getId()!,
-            snapshot: {
-              ...liveFrame.snapshot,
-              md: 'Live forecast',
-              compactions,
-            },
+            snapshot: { ...liveFrame.snapshot, md: 'Live forecast', compactions },
           },
           Date.now()
         )
@@ -801,10 +751,7 @@ describe('Thread Peek on message links', () => {
   });
 
   it('shows trusted live frames, folds completed work, and keeps disclosures usable', () => {
-    edit(f.first, {
-      body: 'Checking.',
-      'io.mindroom.stream_status': 'streaming',
-    });
+    edit(f.first, { body: 'Checking.', 'io.mindroom.stream_status': 'streaming' });
     render(f.view());
     const card = openPeek();
     const roomTimeline = vi.spyOn(f.room, 'getLiveTimeline');
@@ -834,11 +781,7 @@ describe('Thread Peek on message links', () => {
           'io.mindroom.tool_trace': {
             version: 2,
             events: [
-              {
-                type: 'tool_call_completed',
-                tool_name: 'read_file',
-                tool_call_id: 'call_1',
-              },
+              { type: 'tool_call_completed', tool_name: 'read_file', tool_call_id: 'call_1' },
             ],
           },
         },
