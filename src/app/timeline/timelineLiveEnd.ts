@@ -270,7 +270,6 @@ export interface TimelineLiveEndOptions {
     visit: string;
     trace?: ThreadViewportTrace;
     hasRows: boolean;
-    waiting?: boolean;
     unread?: {
       divider: RefObject<HTMLElement | null>;
       measured: (element: HTMLElement, divider: HTMLElement) => boolean;
@@ -413,7 +412,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     (element: HTMLElement) => {
       const cur = latestRef.current;
       const opening = cur.threadOpening;
-      if (!opening || opening.waiting || !bottomFollow.isOpeningThread(opening.visit)) return;
+      if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
       if (isDisclosureRevealActive(element)) {
         opening.trace?.('loss', element);
         bottomFollow.disarm();
@@ -427,7 +426,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const prev = openingPositionRef.current;
       const revision = bottomFollow.readRevision();
       const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
-      if (prev?.revision === revision) {
+      // A divider can supersede the provisional Latest position before rows are revealed.
+      if (opening.unread) openingPositionRef.current = undefined;
+      else if (prev?.revision === revision) {
         const top = element.scrollTop;
         const expectedTop =
           readPendingVirtualizerLanding(cur.virtualizer, top) ??

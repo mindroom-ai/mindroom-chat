@@ -71,7 +71,7 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
   hasOwnTerminalStreamMetadata(event.getContent());
 
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
-const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
+const finishingEditOf = (reply: MatrixEvent, thread?: Thread): MatrixEvent | undefined => {
   const edit = getFinishingEdit(reply, thread);
   return isConfirmed(edit) ? edit : undefined;
 };
@@ -456,8 +456,9 @@ export const threadOpeningReceiptTarget = (
   let target = reachedReply(shown, thread, room);
   for (const reply of shown) {
     if (reply.threadRootId !== rootId || !isConfirmedReply(reply, room)) continue;
-    const finish = getFinishingEdit(reply, thread ?? undefined);
-    if (isConfirmed(finish)) target = newer(target, finish);
+    const finish = finishingEditOf(reply, thread ?? undefined);
+    // A tied finish can advance its own reply, but not displace a later reply.
+    target = reply === target ? newer(target, finish) : newer(finish, target);
   }
   return target;
 };

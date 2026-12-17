@@ -612,6 +612,7 @@ export const useTimelineScrollLedgerController = ({
     },
     [
       mergeRange,
+      pinThreadLeadingItem,
       projector,
       retainedIndex,
       threadId,

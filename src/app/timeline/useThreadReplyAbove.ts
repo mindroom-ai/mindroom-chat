@@ -10,7 +10,7 @@ import {
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
-import { getEventElementById, isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
+import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import { useDocumentFocusChange } from '../lib/hooks/useDocumentFocusChange';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useConversationOutOfSightAtom } from '../navigation/conversationView';
@@ -136,7 +136,6 @@ export const useThreadReplyAbove = ({
   isHidden,
   folds,
   displayOnlyEvent,
-  readFinish,
   onVisibleFinish,
 }: CandidateOptions & {
   viewKey: string;
@@ -146,7 +145,6 @@ export const useThreadReplyAbove = ({
   list: TimelineListLedger;
   /** A displayed row that is not part of the thread's readable history. */
   displayOnlyEvent?: MatrixEvent;
-  readFinish?: 'whole-reply' | 'latest';
   onVisibleFinish: (finish: MatrixEvent) => void;
 }) => {
   const room = thread?.room;
@@ -253,8 +251,7 @@ export const useThreadReplyAbove = ({
         }
         return false;
       };
-      const reading =
-        !outOfSight && readerSees() && (readFinish !== 'latest' || isAtLatestEdge(scrollElement));
+      const reading = !outOfSight && readerSees();
       let finishToRead: Extract<Candidate, { finish: MatrixEvent }> | undefined;
       for (const candidate of candidates) {
         const mounted = mountedTile(candidate.anchorId);
@@ -265,7 +262,7 @@ export const useThreadReplyAbove = ({
           const viewedBefore = viewed.has(finishId);
           if (!visible && !viewedBefore && !candidate.canNotify) continue;
           if (thread && viewerId && isThreadFinishRead(thread, viewerId, finish, state)) continue;
-          const reached = visible && (!readFinish || row!.bottom <= bottom + 1);
+          const reached = row && visible && row.bottom <= bottom + 1;
           if (reading && reached) viewed.add(finishId);
           if (
             reading &&

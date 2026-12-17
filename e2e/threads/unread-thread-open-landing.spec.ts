@@ -240,18 +240,26 @@ test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
-test('a finish recovered after the placeholder is visible opens at the start of the answer', async ({
-  page,
-}) => {
-  const reader = await registerDisposableUser(`repair_reader_${RUN}`, PASSWORD);
+const recoverFinish = async (page: Page, returnToEdge: boolean) => {
+  const reader = await registerDisposableUser(`repair_reader_${RUN}_${returnToEdge}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, 'reviewer');
-  const name = `Answer recovery ${RUN}`;
+  const name = `Answer recovery ${RUN} ${returnToEdge}`;
   const room = await createRoom(HOMESERVER, reader.accessToken, { name, invite: [agent.userId] });
   await joinRoom(HOMESERVER, agent.accessToken, room);
   const root = await sendRoomMessage(HOMESERVER, reader.accessToken, room, {
     msgtype: 'm.text',
     body: 'Explain the review process',
   });
+  if (returnToEdge) {
+    for (let i = 0; i < 16; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await sendRoomMessage(HOMESERVER, reader.accessToken, room, {
+        msgtype: 'm.text',
+        body: `Earlier step ${i}\n\nCheck the record and confirm the date.`,
+        ...threadRelation(root),
+      });
+    }
+  }
   const reply = await sendRoomMessage(HOMESERVER, agent.accessToken, room, {
     msgtype: 'm.text',
     body: 'Thinking…',
@@ -295,7 +303,19 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   await expect
     .poll(() => page.evaluate(() => performance.now()))
     .toBeGreaterThan(visibleSince + 1500);
+  if (returnToEdge) {
+    await threadHistory.pointAtScroller(page);
+    await page.mouse.wheel(0, -450);
+    await expect.poll(() => threadHistory.gapBelow(page)).toBeGreaterThan(200);
+    await page.mouse.wheel(0, 1000);
+    await expect.poll(() => threadHistory.gapBelow(page)).toBeLessThanOrEqual(2);
+  }
   held.resolve();
+  if (returnToEdge) {
+    await expect(box.getByText(lastParagraph)).toBeInViewport();
+    await expect.poll(() => acknowledged).toContain(finish);
+    return;
+  }
   await expect(box.getByText(lastParagraph)).toBeAttached();
   await expect(page.getByRole('button', { name: 'Jump to Latest', exact: true })).toBeVisible();
   await threadHistory.settlePaint(page);
@@ -306,7 +326,10 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   await page.mouse.wheel(0, 450);
   await expect(box.getByText(firstParagraph)).not.toBeInViewport();
   expect(dispatched).not.toContain(finish);
-  await page.getByTestId('thread-column').getByRole('button', { name: 'Thread options', exact: true }).click();
+  await page
+    .getByTestId('thread-column')
+    .getByRole('button', { name: 'Thread options', exact: true })
+    .click();
   await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
   const side = page.getByTestId('second-thread-panel');
   const sideBox = side.locator('[data-thread-header-scroller]');
@@ -317,7 +340,15 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   await side.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
   await expect(sideBox.getByText(lastParagraph)).toBeInViewport();
   await expect.poll(() => acknowledged).toContain(finish);
-});
+};
+
+test('a finish recovered after the placeholder is visible opens at the start of the answer', async ({
+  page,
+}) => recoverFinish(page, false));
+
+test('a delayed repair follows Latest after the reader deliberately returns to the edge', async ({
+  page,
+}) => recoverFinish(page, true));
 
 const threadOpenLandings = async (page: Page, browserName: string) => {
   const reader = await registerDisposableUser(`utol_reader_${browserName}_${RUN}`, PASSWORD);
@@ -525,9 +556,13 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       await open(tall);
       await expect.poll(() => sidecarRequested).toBe(true);
       await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
-      await expect.poll(async () => (await readFrames(page)).some((frame) => frame.firstMounted)).toBe(true);
+      await expect
+        .poll(async () => (await readFrames(page)).some((frame) => frame.firstMounted))
+        .toBe(true);
       expect((await readFrames(page)).find((frame) => frame.firstMounted)).toMatchObject({
-        firstShown: true, wholeAnswerLoaded: false, dividerTop: expect.any(Number),
+        firstShown: true,
+        wholeAnswerLoaded: false,
+        dividerTop: expect.any(Number),
       });
       await expect.poll(() => receipts(tall.rootId).responses).toEqual([[finishId, 200]]);
     } finally {
@@ -539,7 +574,9 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     await expect(page.getByRole('separator', { name: 'New Messages' })).toBeInViewport();
     const answerFrames = await frames('held-sidecar');
     expect(answerFrames.find((frame) => frame.wholeAnswerLoaded)).toMatchObject({
-      firstShown: true, newestShown: false, dividerTop: expect.any(Number),
+      firstShown: true,
+      newestShown: false,
+      dividerTop: expect.any(Number),
     });
     expect(receipts(tall.rootId).dispatched).toEqual([finishId]);
   });
