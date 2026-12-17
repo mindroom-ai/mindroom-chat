@@ -105,7 +105,7 @@ const open = (
     requireReceiptInTail,
     connectedTail,
     visibleRow,
-    previewTail,
+    previewTail: previewTail?.getTs(),
     checkPreviewWindow,
   });
 };

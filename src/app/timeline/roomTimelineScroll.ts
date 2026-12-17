@@ -144,7 +144,7 @@ export type ThreadReadingPlace = {
   readProtection?: ThreadReadProtection;
 };
 export type ThreadReadingMemory = {
-  place?: ThreadReadingPlace | { latest: true; readProtection: ThreadReadProtection | undefined };
+  place?: ThreadReadingPlace | { latest: true; readProtection: 'end' | undefined };
   capture?: () => void;
 };
 

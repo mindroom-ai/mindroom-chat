@@ -389,7 +389,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const hiddenByReveal = useThreadOpeningReveal({
         viewKey: '!room:example.org|$thread-1',
         trace,
-        opensAtLatest: empty,
+        placement: empty ? 'latest' : undefined,
         rows: keys.map((event_id) => new MatrixEvent({ event_id })),
         scrollRef,
         readerTookOver,

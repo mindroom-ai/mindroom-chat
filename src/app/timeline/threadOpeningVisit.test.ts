@@ -77,6 +77,19 @@ describe('thread opening visit', () => {
     expect(restore.destination()).toBe('restore');
   });
 
+  it.each([true, false])('checks the saved preview across a pane move (same: %s)', (same) => {
+    const { owner, opening } = start();
+    const preview = { ...first, previewWindow: 'first' };
+    opening.resolve(preview, 100);
+    owner.disarm();
+    opening.reachedEdge();
+    const side = createThreadOpeningVisit(owner, 'side', 'restore', opening.protection());
+    side.commit();
+    side.resolve(same ? preview : { ...first, previewWindow: 'first,second' });
+    expect(side.canRead()).toBe(same);
+    expect(side.placing()).toBe(false);
+  });
+
   it('drops an arrival made before discovering missing history', () => {
     const { owner, opening } = start();
     owner.disarm();

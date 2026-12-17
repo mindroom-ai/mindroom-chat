@@ -18,7 +18,7 @@ type OpeningHistory = {
   backwardBoundaryConfirmed: boolean;
   tailComplete: boolean;
   connectedTail: readonly MatrixEvent[];
-  previewTail?: MatrixEvent;
+  previewTail?: number;
   checkPreviewWindow?: boolean;
 };
 
@@ -68,14 +68,15 @@ export const readThreadOpeningEvidence = ({
       return id !== undefined && id !== threadId && evidence.readPositions.has(id);
     });
   const realEvidence =
-    previewTail &&
-    exactThreadReceiptState(room, viewerId, threadId, { ...receiptTargets, realOnly: true });
+    previewTail === undefined
+      ? undefined
+      : exactThreadReceiptState(room, viewerId, threadId, { ...receiptTargets, realOnly: true });
   const unreadReplies = replies.filter(
     ({ event, finish }) =>
       event.getSender() !== viewerId &&
       // A newer synthetic own receipt is not proof of reads beyond the saved window.
       isAfterThreadReceipt(
-        previewTail && (finish ?? event).getTs() > previewTail.getTs() ? realEvidence : evidence,
+        previewTail !== undefined && (finish ?? event).getTs() > previewTail ? realEvidence : evidence,
         event,
         finish
       )
@@ -131,7 +132,7 @@ export const resolveThreadOpening = ({
   }
   if (!unresolved) {
     for (const { id, event } of unreadReplies) {
-      const eventId = history.previewTail ? id : visibleRow(id, event);
+      const eventId = history.previewTail !== undefined ? id : visibleRow(id, event);
       if (eventId) return unread(eventId);
     }
   }

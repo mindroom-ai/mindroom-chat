@@ -1,3 +1,4 @@
+import type { ThreadPlacement } from './threadOpeningVisit';
 import { type RefObject, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -12,12 +13,8 @@ type ThreadOpeningRevealOptions = {
   /** The view shown: the room and its open thread. */
   viewKey: string;
   trace?: ThreadViewportTrace;
-  /** Whether the open thread opens at its newest reply (no target event). */
-  opensAtLatest: boolean;
-  /** Pending evidence or an unread target being placed by the same opening owner. */
-  waitsForUnread?: boolean;
-  /** A chosen unread position can finish placing without changing layout geometry. */
-  placingUnread?: boolean;
+  /** Current automatic placement. A target, restore or completed landing has none. */
+  placement: ThreadPlacement;
   /** Return true only when this commit still needs to render its opening choice. */
   onDeadline?: () => boolean;
   /** The rows of the thread's virtual list. */
@@ -39,9 +36,7 @@ type ThreadOpeningRevealOptions = {
 export const useThreadOpeningReveal = ({
   viewKey,
   trace,
-  opensAtLatest,
-  waitsForUnread = false,
-  placingUnread,
+  placement,
   onDeadline,
   rows,
   foldedIds,
@@ -54,10 +49,7 @@ export const useThreadOpeningReveal = ({
   rangeEnd,
   readerScrolled,
 }: ThreadOpeningRevealOptions): boolean => {
-  const [revealed, setRevealed] = useViewScopedState(
-    viewKey,
-    () => !opensAtLatest && !waitsForUnread
-  );
+  const [revealed, setRevealed] = useViewScopedState(viewKey, () => !placement);
   const expired = useViewScopedFlag(viewKey);
 
   const lastTileIndex = useMemo(
@@ -86,18 +78,16 @@ export const useThreadOpeningReveal = ({
     if (revealed) return;
     const scrollArea = scrollRef.current;
     const atEnd =
-      opensAtLatest &&
+      (placement === 'latest' || placement === 'gap') &&
       !!scrollArea &&
       lastTileIndex >= 0 &&
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&
       !!scrollArea.querySelector(`[data-index="${lastTileIndex + indexOffset}"]`);
-    if (atEnd || placingUnread === false || readerTookOver()) reveal.current(false, atEnd);
+    if (atEnd || !placement || readerTookOver()) reveal.current(false, atEnd);
     else if (expired.current.value) reveal.current(true);
   }, [
     viewKey,
-    opensAtLatest,
-    waitsForUnread,
-    placingUnread,
+    placement,
     revealed,
     rows.length,
     lastTileIndex,

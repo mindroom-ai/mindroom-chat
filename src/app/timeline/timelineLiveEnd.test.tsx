@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { useLayoutEffect, useReducer } from 'react';
-import { MatrixEvent } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1439,11 +1438,8 @@ describe('thread opening placement', () => {
         incomplete: false,
         ...(saved && { previewWindow: '$unread' }),
       };
-      opening.resolve(
-        choice,
-        saved ? new MatrixEvent({ event_id: '$unread', origin_server_ts: 100 }) : undefined
-      );
-      const initialProtection = saved ? 'pending' : 'unreached';
+      opening.resolve(choice, saved ? 100 : undefined);
+      const initialProtection = saved ? { arrived: false, preview: { tailTs: 100, choice } } : 'unreached';
       const scroller = document.createElement('div');
       const list = scroller.appendChild(document.createElement('div'));
       stubScrollGeometry(scroller, sizes);
@@ -1516,12 +1512,12 @@ describe('thread opening placement', () => {
         renderer = create(<Harness />);
       });
       expect(scroller.scrollTop).toBe(end);
-      expect(opening.protection()).toBe(initialProtection);
+      expect(opening.protection()).toEqual(initialProtection);
       expect(unread.anchorMeasurements).not.toHaveBeenCalled();
 
       mount(rows[0]!);
       act(() => renderer?.update(<Harness />));
-      expect(opening.protection()).toBe(initialProtection);
+      expect(opening.protection()).toEqual(initialProtection);
 
       // A slow preview in a short pane can become visible before the body arrives.
       // Settling it takes no scrolling and must not depend on a reader scroll event.
@@ -1536,7 +1532,7 @@ describe('thread opening placement', () => {
       expect(scroller.scrollTop).toBe(revealed ? 0 : end + 80);
       expect(scrollThreadToEnd).toHaveBeenCalledTimes(revealed ? 0 : 1);
       if (saved) {
-        expect(opening.protection()).toBe('pending');
+        expect(opening.protection()).toEqual(initialProtection);
         if (kind === 'saved after move') bottomFollow.disarm();
         if (kind === 'saved above edge') sizes.scrollHeight += 500;
         opening.resolve(choice);

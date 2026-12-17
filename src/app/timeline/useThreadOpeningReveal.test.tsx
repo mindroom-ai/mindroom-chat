@@ -59,7 +59,7 @@ function Harness({
   shown.hidden = useThreadOpeningReveal({
     viewKey,
     trace,
-    opensAtLatest,
+    placement: opensAtLatest ? 'latest' : undefined,
     rows,
     onDeadline,
     foldedIds,
@@ -116,7 +116,7 @@ describe('useThreadOpeningReveal', () => {
     function Stable({ rangeEnd }: { rangeEnd: number }) {
       shown.hidden = useThreadOpeningReveal({
         viewKey: 'view',
-        opensAtLatest: true,
+        placement: 'latest',
         rows,
         scrollRef,
         readerTookOver,
@@ -145,9 +145,7 @@ describe('useThreadOpeningReveal', () => {
     function Unread() {
       shown.hidden = useThreadOpeningReveal({
         viewKey: 'view',
-        opensAtLatest: false,
-        waitsForUnread: true,
-        placingUnread,
+        placement: placingUnread ? 'divider' : undefined,
         rows,
         scrollRef,
         readerTookOver,

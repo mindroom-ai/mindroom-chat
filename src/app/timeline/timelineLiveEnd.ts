@@ -1,3 +1,4 @@
+import type { ThreadPlacement } from './threadOpeningVisit';
 import {
   useCallback,
   useEffect,
@@ -270,7 +271,7 @@ export interface TimelineLiveEndOptions {
     visit: string;
     trace?: ThreadViewportTrace;
     hasRows: boolean;
-    placement: () => 'latest' | 'fallback' | 'divider' | undefined;
+    placement: () => ThreadPlacement;
     unread?: {
       divider: RefObject<HTMLElement | null>;
       revealed: () => boolean;
@@ -419,7 +420,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const opening = cur.threadOpening;
       if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
       const destination = opening.placement();
-      if (!destination) return;
+      if (!destination || destination === 'pending') return;
       if (isDisclosureRevealActive(element)) {
         opening.trace?.('loss', element);
         bottomFollow.disarm();

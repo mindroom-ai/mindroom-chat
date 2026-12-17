@@ -426,10 +426,10 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         expect(viewport()).toMatchObject({ hideRows: false, atBottom: false });
         if (reading) {
           reading.capture?.();
-          expect(reading.place).toEqual({
+          expect(reading.place).toMatchObject({
             eventId: visibleRowId,
             offset: 24,
-            readProtection: 'pending',
+            readProtection: { arrived: false },
           });
         }
         if (startsUnread) {
@@ -443,7 +443,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
             await flushAsyncWork();
           });
           reading?.capture?.();
-          expect(reading?.place?.readProtection).toBe('pending-at-edge');
+          expect(reading?.place?.readProtection).toMatchObject({ arrived: true });
           expect(viewport().atBottom).toBe(false);
           scrollToEnd.mockClear();
           await act(async () => {
