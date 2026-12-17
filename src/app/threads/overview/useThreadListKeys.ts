@@ -4,7 +4,6 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { hasOpenOverlay } from '../../lib/openOverlay';
 import { phoneLayerOpenAtom } from '../../navigation/phoneNavDrawer';
-import { getSecondThreadKeyTarget } from '../../navigation/secondThread';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import {
   compactCardKey,
@@ -15,6 +14,9 @@ import {
   navigationIn,
 } from './compactCardKeys';
 
+// The overview column and the side thread (live or collapsed) are siblings in the panel row.
+const OVERVIEW_COLUMN = '[data-panel-row] > *';
+
 /** Remappable list chords leave nested card controls to their own keys. */
 export function useThreadListKeys({
   hostRef,
@@ -22,15 +24,14 @@ export function useThreadListKeys({
   blocked,
   pins,
   prepareResolve,
-  focusComposer,
+  standalone,
 }: {
   hostRef: RefObject<HTMLElement | null>;
   listSelector: string;
   blocked: boolean;
   pins: ReadonlySet<string>;
   prepareResolve: (id: string) => (() => void) | undefined;
-  /** Enables standalone entry and gives focus to the composer if there is one. */
-  focusComposer?: () => boolean;
+  standalone: boolean;
 }): void {
   const paused = usePanePaused();
   const store = useStore();
@@ -47,12 +48,17 @@ export function useThreadListKeys({
     const id = compactCardKey(card, nav?.idOf);
     return { card, view, id, nav };
   };
-  // Every list needs a way in before a card has focus. Rooms own entry relative to their
-  // open or last-exited thread; standalone lists enter at the first visible card.
+  // Rooms own their own entry. A standalone list can enter from its column or outside the row.
   const enter = (event: KeyboardEvent, view: HTMLElement | null) => {
-    if (!focusComposer || !view || getSecondThreadKeyTarget(event)) return false;
+    if (!standalone || !view) return false;
+    const column = view.closest(OVERVIEW_COLUMN);
     const focused = view.ownerDocument.activeElement;
-    if ((event.target && event.target !== focused) || (focused !== view && compactViewOf(focused)))
+    if (
+      !column ||
+      (event.target && event.target !== focused) ||
+      (focused !== view && compactViewOf(focused)) ||
+      (column.parentElement?.contains(focused) && !column.contains(focused))
+    )
       return false;
     // The shortcut root blocks portal overlays, but the toolbar popovers are inline.
     return !hasOpenOverlay() && focusFirstVisibleCompactCard(view);
@@ -73,12 +79,19 @@ export function useThreadListKeys({
       from.card.click();
       return true;
     },
-    !!focusComposer
+    standalone
   );
   useShortcut(
     'leaveThread',
-    (event) => !!focusedCard(event) && !!focusComposer?.(),
-    !!focusComposer
+    (event) => {
+      const composer = focusedCard(event)
+        ?.view.closest(OVERVIEW_COLUMN)
+        ?.querySelector<HTMLElement>('[data-space-composer] [contenteditable="true"]');
+      if (!composer || composer.closest('[inert], [hidden], [aria-hidden="true"]')) return false;
+      composer.focus();
+      return composer.ownerDocument.activeElement === composer;
+    },
+    standalone
   );
   useShortcut('resolveThread', (event) => {
     const from = focusedCard(event);

@@ -102,7 +102,6 @@ export type AllThreadsListProps = {
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   onOpenThread: (roomId: string, threadRootId: string) => void;
-  focusComposer?: () => boolean;
   findListRef?: ComponentProps<typeof CompactThreadListShell>['findListRef'];
   freeText?: string;
 };
@@ -141,7 +140,6 @@ export function AllThreadsList({
   filterScopeKey = '',
   ignoredFilter,
   onOpenThread,
-  focusComposer,
   findListRef,
   freeText,
 }: AllThreadsListProps) {
@@ -246,7 +244,6 @@ export function AllThreadsList({
         if (entry) onOpenThread(entry.roomId, entry.threadRootId);
       }}
       variant="page"
-      focusComposer={focusComposer}
       hostClassName={css.ThreadListHost}
       scrollbarClassName={Scrollbar}
       contentStyle={contentInsetStop}

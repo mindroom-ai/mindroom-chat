@@ -116,7 +116,6 @@ type CompactThreadListShellProps = {
   onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
   prepareResolve: (id: string) => (() => void) | undefined;
-  focusComposer?: () => boolean;
 };
 
 function getMenuSummaryText(
@@ -234,7 +233,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     blocked: !!(passive || menu),
     pins,
     prepareResolve: props.prepareResolve,
-    focusComposer: props.focusComposer,
+    standalone: variant === 'page',
   });
   const pinsRef = useRef(pins);
   useLayoutEffect(() => {

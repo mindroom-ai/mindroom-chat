@@ -145,10 +145,10 @@ for (const scope of ['all', 'space'] as const) {
           const info = bar.locator('[data-info-popover]');
           await bar.locator('[data-thread-count]').click();
           await expect(info).toBeFocused();
+          await page.keyboard.press('Alt+ArrowRight');
+          await expect(info, 'Alt+Right stays with the inline overlay').toBeFocused();
           await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-          await expect
-            .soft(info, 'the thread count stays open and focused')
-            .toBeFocused({ timeout: 3_000 });
+          await expect(info, 'Mod+Alt+Down stays with the inline overlay').toBeFocused();
           await page.keyboard.press('Escape');
           await expect(info).toHaveCount(0);
 
@@ -184,15 +184,15 @@ for (const scope of ['all', 'space'] as const) {
     const close = recovery.getByRole('button', { name: 'Close thread' });
     await expect(restore).toBeVisible();
     await restore.focus();
-    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-    await expect
-      .soft(restore, 'the side thread recovery button keeps focus')
-      .toBeFocused({ timeout: 3_000 });
+    await page.keyboard.press('Alt+ArrowRight');
+    await expect(restore, 'the side thread recovery button keeps focus').toBeFocused();
     await close.focus();
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-    await expect
-      .soft(close, 'the side thread close button keeps focus in recovery')
-      .toBeFocused({ timeout: 3_000 });
+    await expect(close, 'the side thread close button keeps focus in recovery').toBeFocused();
+
+    await composer.focus();
+    await page.keyboard.press('Alt+ArrowRight');
+    await expect(cards.first(), 'the overview can still enter with recovery present').toBeFocused();
   });
 }
 
