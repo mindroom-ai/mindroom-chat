@@ -80,6 +80,7 @@ export function startExternalCall({
   const lifetime = new AbortController();
   const work = new AbortController();
   const stopStartRetry = new AbortController();
+  const stopVad = new AbortController();
   const speech = createSpeechUploader();
   let audio = new AbortController();
   let result: ExternalCallReceipt | undefined;
@@ -87,8 +88,6 @@ export function startExternalCall({
   let ending: Promise<FinishResult> | undefined;
   let stopAt: number | undefined;
   let idleDue = 0;
-  let activeVad = 0;
-  let vadSince: number | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let wakeDrain: (() => void) | undefined;
   let possibleLines = 0;
@@ -110,24 +109,7 @@ export function startExternalCall({
       /* Observers cannot strand posting or cleanup. */
     }
   };
-  // Exclude time spent scoring from the idle clock, counting overlapping lanes only once.
-  const vadElapsed = () => (vadSince === undefined ? 0 : Math.max(0, Date.now() - vadSince));
-  const trackVad = () => {
-    activeVad++;
-    vadSince ??= Date.now();
-    return () => {
-      if (--activeVad !== 0) return;
-      idleDue += vadElapsed();
-      vadSince = undefined;
-    };
-  };
-  const resetIdle = (at: number) => {
-    idleDue = at + UPLOAD_MS;
-    if (vadSince !== undefined) vadSince = Math.max(at, vadSince);
-  };
-  const hardDue = () => (stopAt === undefined ? Infinity : stopAt + 120_000);
-  const drainDue = () =>
-    stopAt === undefined ? Infinity : Math.min(hardDue(), idleDue + vadElapsed());
+  const drainDue = () => (stopAt === undefined ? Infinity : Math.min(stopAt + 120_000, idleDue));
   const resetLane = (lane: Lane) => {
     clearTimeout(lane.timer);
     lane.at = lane.floor = lane.failures = 0;
@@ -397,7 +379,7 @@ export function startExternalCall({
     const ack = () => {
       spool.ack(head);
       resetLane(lane);
-      resetIdle(Date.now());
+      idleDue = Date.now() + UPLOAD_MS;
       armDrain();
     };
     const event = await spool.read(head);
@@ -407,7 +389,7 @@ export function startExternalCall({
       resumeAfter ?? startedAtMs,
       resumeAfter !== undefined,
       signal,
-      { due: drainDue(), hardDue: hardDue(), uploadMs: UPLOAD_MS, trackVad }
+      stopVad.signal
     );
     if (!current()) return;
     if (!prepared) {
@@ -572,7 +554,8 @@ export function startExternalCall({
     finish(stoppedAt = Date.now()) {
       if (!ending) {
         stopAt = stoppedAt;
-        resetIdle(stoppedAt);
+        idleDue = stoppedAt + UPLOAD_MS;
+        stopVad.abort();
         if (!spool.hasPending()) stopStartRetry.abort();
         armDrain();
         ending = Promise.resolve().then(finish);

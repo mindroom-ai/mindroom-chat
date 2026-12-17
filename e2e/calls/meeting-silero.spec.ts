@@ -123,11 +123,12 @@ test('filters completed macOS meeting candidates with the bundled model before p
         const onGap = () => {
           gaps += 1;
         };
+        const spool = createMeetingSpool(session, onGap);
         const call = startExternalCall({
           session,
           authorize: () => true,
           personalOnly: true,
-          spool: createMeetingSpool(session, onGap),
+          spool,
           onGap,
           onFailure: () => {
             throw new Error('Unexpected external call failure');
@@ -179,7 +180,14 @@ test('filters completed macOS meeting candidates with the bundled model before p
               wav: Uint8Array.from(atob(wav), (value) => value.charCodeAt(0)),
             });
           });
-          const receipt = await call.finish(); // Stop before admission or either source has finished scoring.
+          while (spool.hasPending()) {
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          }
+          const livePosts = posts.length;
+          const liveGaps = gaps;
+          const receipt = await call.finish();
+          if (posts.length !== livePosts || gaps !== liveGaps)
+            throw new Error('Stop changed delivery after the live drain');
           return { posts, gaps, leaves, receipt, ms: Math.round(performance.now() - start) };
         } finally {
           call.dispose();
