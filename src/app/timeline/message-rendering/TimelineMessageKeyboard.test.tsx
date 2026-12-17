@@ -74,8 +74,12 @@ const mountKeyboard = async (
     onStartEdit,
     switchThread: (threadId?: string) =>
       act(() => renderer.update(<Harness threadId={threadId} />)),
-    pressUp: () => {
-      const event = { key: 'ArrowUp', preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    pressUp: (modifiers: Partial<Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'metaKey'>> = {}) => {
+      const event = {
+        key: 'ArrowUp',
+        ...modifiers,
+        preventDefault: vi.fn(),
+      } as unknown as KeyboardEvent;
       const calls = vi.mocked(useKeyDown).mock.calls;
       act(() => calls[calls.length - 1]![1](event));
       return { editingEventId: feature.editingEventId, prevented: event.preventDefault };
@@ -171,6 +175,16 @@ describe('Up-arrow message editing', () => {
     const keyboard = await mountKeyboard([message('$reply')], '$root');
     keyboard.editor.children = [{ type: BlockType.Paragraph, children: [{ text: 'draft' }] }];
     const result = keyboard.pressUp();
+    expect(result.editingEventId).toBeUndefined();
+    expect(result.prevented).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ctrlKey: true, altKey: true },
+    { metaKey: true, altKey: true },
+  ])('does not treat Previous Thread (%j) as Edit Last', async (modifiers) => {
+    const keyboard = await mountKeyboard([message('$reply')], '$root');
+    const result = keyboard.pressUp(modifiers);
     expect(result.editingEventId).toBeUndefined();
     expect(result.prevented).not.toHaveBeenCalled();
   });

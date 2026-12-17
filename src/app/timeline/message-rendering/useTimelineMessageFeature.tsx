@@ -29,6 +29,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useImagePackRooms } from '../../emoji/useImagePackRooms';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
+import { matchesShortcut } from '../../shortcuts/shortcuts';
 import { usePowerLevelsContext } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
@@ -519,7 +520,7 @@ export const useTimelineMessageFeature = ({
   // composer is this timeline's own (they share the editor): another view of the room has its own.
   const editLatestOnArrowUp = useCallback(
     (evt: KeyboardEvent) => {
-      if (evt.key !== 'ArrowUp') return;
+      if (!matchesShortcut(evt, 'editLast')) return;
       if (!ReactEditor.isFocused(editor)) return;
       if (!isEmptyEditor(editor)) return;
       const target = findLatestEditableEvent();

@@ -69,14 +69,13 @@ test('full-screen threads step by keyboard only without stacking history', async
     await expect.poll(() => openThread(page)).toBe(second);
     await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
     await expect.poll(() => openThread(page)).toBe(first);
-    // Move focus from the destination composer to Back. An unhandled Up in the empty
-    // composer can otherwise start editing its last message at the edge.
-    await composer(page).focus();
-    await back.press('ControlOrMeta+Alt+ArrowUp');
+    // Previous Thread at the boundary is not Edit Last in the empty composer.
+    await expect.poll(() => composerText(page)).toBe('');
+    await composer(page).press('ControlOrMeta+Alt+ArrowUp');
     await settle(page);
     expect(openThread(page)).toBe(first);
     await expect(page.getByRole('textbox', { name: 'Edit Message', exact: true })).toHaveCount(0);
-    await back.press('ControlOrMeta+Alt+ArrowDown');
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await expect.poll(() => openThread(page)).toBe(second);
   });
 
