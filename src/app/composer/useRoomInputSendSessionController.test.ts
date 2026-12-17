@@ -917,8 +917,8 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     expect(sentBodies(mx)).toEqual(['other']);
   });
 
-  it('keeps the sends of two composers mounted at once apart', async () => {
-    const { api, mx, mountAgain } = renderHarness();
+  it('keeps the sends of two composers mounted for the same thread apart', async () => {
+    const { api, mx, mountAgain } = renderHarness({ threadId: '$shared' });
     // A second view of the same thread, mounted beside the first, with files of its own.
     const other = mountAgain();
     const slow = createFile('slow.txt');
@@ -934,7 +934,46 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
       await other.api.startSendSession();
     });
     expect(sentBodies(mx)).toEqual(['own.txt']);
+    expect(relationOf(mx, 0)).toEqual(threadFallback('$shared'));
+    expect(api.selectedFilesRef.current.map((item) => item.file)).toEqual([slow]);
+    expect(other.api.selectedFilesRef.current).toEqual([]);
     expect(other.current().joinedSendPending).toBe(false);
+  });
+
+  it('keeps the first offer for a shared thread without later offering the hidden send', async () => {
+    const { mx, mountAgain, unmount } = renderHarness({ threadId: '$shared' });
+    unmount();
+    const first = mountAgain();
+    const second = mountAgain();
+    const slow = createFile('slow.txt');
+    const offered = createFile('offered.txt');
+    first.api.selectedFilesRef.current = [createUploadItem(slow)];
+    first.api.uploadsRef.current = [loadingUpload(slow)];
+    second.api.selectedFilesRef.current = [createUploadItem(offered)];
+    second.api.uploadsRef.current = [loadingUpload(offered)];
+    await act(async () => {
+      await first.api.startSendSession();
+      await second.api.startSendSession();
+    });
+    // The send that started second makes the first offer.
+    second.unmount();
+    first.unmount();
+    const replacement = mountAgain();
+    expect(replacement.current().joinedSendPending).toBe(true);
+    expect(replacement.api.selectedFilesRef.current.map((item) => item.file)).toEqual([offered]);
+    replacement.api.uploadsRef.current = [successUpload(offered)];
+    await act(async () => {
+      await replacement.api.processSendSession();
+    });
+    expect(replacement.current().joinedSendPending).toBe(false);
+    expect(replacement.api.selectedFilesRef.current).toEqual([]);
+
+    first.api.uploadsRef.current = [successUpload(slow)];
+    await act(async () => {
+      getDefaultStore().set(roomUploadAtomFamily(slow), { mxc: 'mxc://mindroom/slow.txt' });
+    });
+    expect(sentBodies(mx)).toEqual(['offered.txt', 'slow.txt']);
+    expect(relationOf(mx, 1)).toEqual(threadFallback('$shared'));
   });
 
   it('sends a file once when the composer moves to another thread before it goes', async () => {
