@@ -18,7 +18,7 @@ import { prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import {
   getHistoryReplies,
   getShownHistoryReplies,
-  takePageThreadEvents,
+  takePageHistoryEvents,
 } from './classicHistoryReplies';
 import { paginateRoomHistory } from '../sdk/roomHistoryPageSdk';
 
@@ -121,7 +121,7 @@ describe('paginateRoomHistory', () => {
       expect(edge.getEvents().map((event) => event.getId())).toEqual(['$kept']);
       expect(live.getEvents().map((event) => event.getId())).toEqual(['$barrier']);
       expect(getHistoryReplies([edge]).map((event) => event.getId())).toEqual(['$keptReply']);
-      expect(takePageThreadEvents(edge).map((event) => event.getId())).toEqual(['$keptReply']);
+      expect(takePageHistoryEvents(edge).map((event) => event.getId())).toEqual(['$keptReply']);
       expect(edge.getBackwardPaginationTokenForCache()).toBeUndefined();
     }
   );
@@ -172,7 +172,7 @@ describe('paginateRoomHistory', () => {
     expect(request).not.toHaveBeenCalled();
     expect(edge.getEvents()).toEqual([]);
     expect(getHistoryReplies([edge])).toEqual([]);
-    expect(takePageThreadEvents(edge)).toEqual([]);
+    expect(takePageHistoryEvents(edge)).toEqual([]);
   });
 
   it('keeps no replies for the other views, and a redaction of an older event stays out quietly', async () => {
@@ -215,12 +215,12 @@ describe('paginateRoomHistory', () => {
   });
 });
 
-describe('takePageThreadEvents', () => {
+describe('takePageHistoryEvents', () => {
   it('hands the cache each page thread events once, with a reaction that came before its reply', async () => {
     const { mx, room, edge, request } = setup([reactionTo('$reply'), raw('$b', 4)]);
     await paginateRoomHistory(mx, room, edge, true, 50, true);
     // The reaction's reply, and so its thread, is not known yet.
-    expect(takePageThreadEvents(edge)).toEqual([]);
+    expect(takePageHistoryEvents(edge)).toEqual([]);
 
     request.mockImplementation(async () => ({
       chunk: [raw('$edit', 3, editOf('$reply')), raw('$reply', 2, inThread), raw('$root', 1)],
@@ -229,13 +229,13 @@ describe('takePageThreadEvents', () => {
     }));
     await paginateRoomHistory(mx, room, edge, true, 50, true);
 
-    const held = takePageThreadEvents(edge);
+    const held = takePageHistoryEvents(edge);
     expect(held.map((event) => [event.getId(), event.threadRootId])).toEqual([
       ['$edit', '$root'],
       ['$reply', '$root'],
       ['$reaction', '$root'],
     ]);
-    expect(takePageThreadEvents(edge)).toEqual([]);
+    expect(takePageHistoryEvents(edge)).toEqual([]);
   });
 
   it.each(['thread', 'room'])('restores the winning answer when Classic caches a %s question from an older page', async (scope) => {
@@ -281,7 +281,7 @@ describe('takePageThreadEvents', () => {
     const persist = (ids: string[]) =>
       persistRoomEventCache([
         ...edge.getEvents().filter((event) => ids.includes(event.getId() ?? '')),
-        ...takePageThreadEvents(edge),
+        ...takePageHistoryEvents(edge),
       ]);
     await paginateRoomHistory(mx, room, edge, true, 50, true);
     expect(pageIds(edge)).toEqual(['$newer']);

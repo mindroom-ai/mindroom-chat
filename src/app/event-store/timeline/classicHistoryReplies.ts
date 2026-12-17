@@ -64,20 +64,20 @@ export const keepHistoryReplies = (
 };
 
 /**
- * The thread events (replies and their relations) of the server pages each timeline took,
- * until the cache saves them: the room's own save takes only what its timelines hold.
+ * Events of a server page that bypassed the timeline, held until the cache saves them.
  */
 const unsavedByTimeline = new WeakMap<EventTimeline, MatrixEvent[]>();
 
 /**
- * Holds a server page's thread events for the cache, including reactions and answers to `kept`
- * replies that arrived on a newer page before their thread was known.
+ * Holds a page's thread events and out-of-timeline answers for the cache.
+ * Relations can have arrived on a newer page before the parent was known.
  */
-export const holdPageThreadEvents = (
+export const holdPageHistoryEvents = (
   room: Room,
   timeline: EventTimeline,
   threadedEvents: MatrixEvent[],
-  kept: MatrixEvent[]
+  kept: MatrixEvent[],
+  placed: MatrixEvent[]
 ): void => {
   const timelineSet = room.getUnfilteredTimelineSet();
   const lateRelations = kept.flatMap((reply) => {
@@ -93,17 +93,25 @@ export const holdPageThreadEvents = (
       return true;
     });
   });
+  const roomAnswers = placed.flatMap((parent) => {
+    const id = parent.getId();
+    if (!id) return [];
+    return (getQuestionAnswerRelations(timelineSet, id)?.getRelations() ?? []).filter(
+      (answer) => !timelineSet.findEventById(answer.getId()!)
+    );
+  });
   // A thread's root is a room event as well, saved with the room's own.
   const events = [
     ...threadedEvents.filter((event) => event.threadRootId !== event.getId()),
     ...lateRelations,
+    ...roomAnswers,
   ];
   if (events.length === 0) return;
   unsavedByTimeline.set(timeline, [...(unsavedByTimeline.get(timeline) ?? []), ...events]);
 };
 
-/** The thread events held for the cache with `timeline`, handed out once. */
-export const takePageThreadEvents = (timeline: EventTimeline): MatrixEvent[] => {
+/** The out-of-timeline events held for the cache with `timeline`, handed out once. */
+export const takePageHistoryEvents = (timeline: EventTimeline): MatrixEvent[] => {
   const events = unsavedByTimeline.get(timeline) ?? [];
   unsavedByTimeline.delete(timeline);
   return events;

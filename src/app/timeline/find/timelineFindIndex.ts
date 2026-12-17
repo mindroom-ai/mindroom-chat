@@ -11,7 +11,10 @@ import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
-import { readLiveQuestion, type InteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
+import {
+  readInteractiveQuestion,
+  type InteractiveQuestion,
+} from '../../matrix/protocol/interactiveQuestion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getCachedLongTextContent } from '../../matrix/protocol/longText';
 import { sanitizeContentForSender } from '../../matrix/protocol/untrustedContent';
@@ -194,11 +197,13 @@ export function extractSearchableFields(
         ? withTextBodyHtmlFallback(content, fromAgent)
         : content;
     const agentReply = fromAgent && (!!sidecar || isText);
-    const question = agentReply ? readLiveQuestion({ event, edit, content }) : undefined;
+    const question = agentReply
+      ? readInteractiveQuestion(content, event.getOriginalContent())
+      : undefined;
     const body = visibleBodyText(
       display,
       content,
-      question?.prompt,
+      question,
       agentReply,
       !!chronologicalRoom && (!!sidecar || isText),
       sanitizeOptions

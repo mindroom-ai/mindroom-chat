@@ -268,12 +268,14 @@ is the failed reply's Matrix event ID (not its edit); `run_id` is included when 
 provides one. Only the viewer's own sent messages in the loaded conversation with matching
 metadata restore the card's receipt. The normal text, mentions, and thread relation are unchanged.
 
-A question card and Activity keep their displayed choices with the original event ID and the exact
-revision ID. Search only displays a snapshot, and can show its committed choice only with evidence for
-the original and the revision it displays. The agent's same-author `m.reference` receipt identifies the
-revision and numeric choice, taking precedence over reactions. A live click resolves the current
-revision and choices before reacting; a snapshot cannot send. The Matrix SDK indexes relation-only
-references for redaction by exact ID, while Chat decides what an answer receipt means.
+A question card and Activity keep their displayed choices with the original event ID and the exact revision ID.
+Search only displays a snapshot, and can show its committed choice only with evidence for the original and the revision it displays.
+The agent's same-author `m.reference` receipt identifies the revision and numeric choice, taking precedence over reactions.
+A live click resolves the current revision and choices before reacting; a snapshot cannot send.
+On a click for a bundle-only Activity question in an unopened thread, Chat loads the thread's first page before rechecking; passive Activity does not fetch it.
+Classic saves a known answer with its question even if the answer arrived on a newer page and was never placed in the timeline.
+Neither path guarantees recovery of answers outside the loaded history or without the keys to decrypt them.
+The Matrix SDK indexes relation-only references for redaction by exact ID, while Chat decides what an answer receipt means.
 
 A room's MindRoom server, the one call transcripts and plugin routes use (`computer/useRoomMindroomServer.ts`), is the deployment's `mindroom.computers.apiUrl` unless the room's agents publish an origin the deployment trusts: `apiUrl` itself, or one on `mindroom.computers.trustedApiUrls` (`trustedServerOrigins` in `computer/agentServer.ts`). Published state alone vouches for nothing: the client reads `io.mindroom.server` from any account on the viewer's homeserver whose name starts with `mindroom_`, under that account's own user ID, and rooms made in the client let every member write it, so an account of another deployment, or one a person registers, could otherwise name its own server and receive the requests meant for the room's. The servers offered outside a room (`useAgentServerUrls`) follow the same list. Without either key, as in a client for any deployment, every published origin counts, since nothing else names that deployment's server, and the console says so once; the sign-in token is still bound to the origin it is requested for. Each agent's own computer server stays the one it published, a claim only about itself.
 

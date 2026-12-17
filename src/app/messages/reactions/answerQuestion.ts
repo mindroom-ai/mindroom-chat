@@ -25,6 +25,20 @@ export const answerQuestion = async (
   projection?: { bundle?: ThreadBundleEvidence }
 ): Promise<AnswerQuestionResult> => {
   const { eventId, senderId, revisionId, event } = question.revision;
+  // A bundle alone can advertise a question whose answer is outside room sync.
+  // Only the Activity click opens the first page; re-read the revision after it arrives.
+  if (projection && threadId && !room.findEventById?.(eventId)) {
+    const unopened = room.getThread?.(threadId);
+    if (unopened && !unopened.initialEventsFetched) {
+      await unopened.initialize();
+      if (
+        !unopened.initialEventsFetched ||
+        mx.getRoom(room.roomId) !== room ||
+        room.getThread(threadId) !== unopened
+      )
+        return 'stale';
+    }
+  }
   const { bundle } = projection ?? {};
   const thread = threadId ? room.getThread?.(threadId) : undefined;
   const root = thread?.rootEvent ?? (threadId ? room.findEventById?.(threadId) : undefined);
@@ -45,7 +59,11 @@ export const answerQuestion = async (
     thread?.timelineSet ?? room.getUnfilteredTimelineSet()
   );
   if (!revision?.event || !revision.content) return 'stale';
-  const current = readLiveQuestion({ event: revision.event, edit: revision.shown, content: revision.content });
+  const current = readLiveQuestion({
+    event: revision.event,
+    edit: revision.shown,
+    content: revision.content,
+  });
   const viewerId = mx.getUserId() ?? undefined;
   if (
     !current ||
@@ -64,7 +82,10 @@ export const answerQuestion = async (
     prompt.options.some(({ key: currentKey, label, value, selectionKey }, index) => {
       const option = question.prompt.options[index];
       return (
-        option?.key !== currentKey || option.label !== label || option.value !== value || option.selectionKey !== selectionKey
+        option?.key !== currentKey ||
+        option.label !== label ||
+        option.value !== value ||
+        option.selectionKey !== selectionKey
       );
     })
   )

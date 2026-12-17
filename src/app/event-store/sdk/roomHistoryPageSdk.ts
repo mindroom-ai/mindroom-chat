@@ -7,7 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
-import { holdPageThreadEvents, keepHistoryReplies } from '../timeline/classicHistoryReplies';
+import { holdPageHistoryEvents, keepHistoryReplies } from '../timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../timeline/linkedTimelines';
 
 /**
@@ -38,7 +38,8 @@ export const splitTimelinePage = (
  * loads it, with two differences: events the timeline would refuse are kept as relations only
  * (`splitTimelinePage`), and with `keepReplies` (the Classic view) the page's thread replies,
  * which the SDK drops, are kept with `edge`, and decrypted in an encrypted room; they wait there
- * for the cache (`takePageThreadEvents`). Resolves to whether more history lies that way.
+ * for the cache with out-of-timeline question answers (`takePageHistoryEvents`).
+ * Resolves to whether more history lies that way.
  */
 export const paginateRoomHistory = (
   mx: MatrixClient,
@@ -118,7 +119,7 @@ export const paginateRoomHistory = (
           if (!edge.canApplyPagination(dir, appliedToken)) return false;
         }
         const kept = keepHistoryReplies(room, edge, threadedEvents);
-        holdPageThreadEvents(room, edge, threadedEvents, kept);
+        holdPageHistoryEvents(room, edge, threadedEvents, kept, placed);
       }
       return complete && !atEnd;
     })
