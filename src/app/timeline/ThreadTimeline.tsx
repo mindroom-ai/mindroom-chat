@@ -1270,7 +1270,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const decideOpening = useLatestRef((deadline = false) => {
     if (!openingPending || !bottomFollow.isOpeningThread(visit) || !threadEvents.length)
       return false;
-    if (!deadline && !serverSyncApplied) return false;
+    if (!deadline && (!open.settled || !serverSyncApplied)) return false;
     const eventId = viewerId
       ? firstUnreadThreadRow({
           room,
@@ -1279,7 +1279,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           viewerId,
           events: ownThreadEvents,
           historyStartsAtRoot: history.backwardBoundaryConfirmed,
-          serverSyncApplied,
           visibleRow: (event) => {
             const id = event.getId();
             if (!id) return undefined;
@@ -1289,9 +1288,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           },
         })
       : undefined;
-    if (!deadline && !open.settled && !(timelineAtLiveEnd && eventId === null)) return false;
     const snapshot = {
-      eventId: eventId ?? undefined,
+      eventId,
       events: ownThreadEvents,
       target: threadOpeningReceiptTarget(room, threadId, ownThreadEvents),
     };
@@ -1372,7 +1370,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     atLiveEndRef
   );
   const readerSees = useReaderSees();
-  const receiptsReady = !bareOpening || serverSyncApplied;
   const opened = useViewScopedFlag(visit);
   useLayoutEffect(() => {
     if (hideOpeningThreadRows || !opening || opened.current.value) return;
@@ -1380,7 +1377,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       opened.current.viewKey === visit && !!scrollRef.current?.clientHeight && readerSees();
     opened.current.value = true;
     bottomFollow.disarm();
-    if (receiptsReady && visible()) {
+    if (visible()) {
       void markThreadAsRead(
         mx,
         room.roomId,
@@ -1399,14 +1396,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     bottomFollow,
     scrollRef,
     readerSees,
-    receiptsReady,
     mx,
     room,
     threadId,
     settings.hideActivity,
   ]);
-  const readableLiveEnd =
-    timelineAtLiveEnd && !restoring && !hideOpeningThreadRows && receiptsReady;
+  const readableLiveEnd = timelineAtLiveEnd && !restoring && !hideOpeningThreadRows;
   const readableLiveEndRef = useLatestRef(readableLiveEnd);
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
@@ -1414,7 +1409,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const replyAbove = useThreadReplyAbove({
     viewKey,
-    enabled: !hideOpeningThreadRows && !forkAt && !restoring && receiptsReady,
+    enabled: !hideOpeningThreadRows && !forkAt && !restoring,
     viewerId,
     scrollElement,
     list:
