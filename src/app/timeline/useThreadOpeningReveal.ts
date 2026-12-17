@@ -83,7 +83,7 @@ export const useThreadOpeningReveal = ({
       lastTileIndex >= 0 &&
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&
       !!scrollArea.querySelector(`[data-index="${lastTileIndex + indexOffset}"]`);
-    if (atEnd || readerTookOver()) reveal.current(viewKey, false, atEnd);
+    if (atEnd || !opensAtLatest || readerTookOver()) reveal.current(viewKey, false, atEnd);
   }, [
     viewKey,
     revealed,
@@ -97,6 +97,7 @@ export const useThreadOpeningReveal = ({
     rangeEnd,
     readerScrolled,
     readerTookOver,
+    opensAtLatest,
     reveal,
     waitingToLand,
   ]);

@@ -290,8 +290,8 @@ const seenReceipts = (room: Room, userId: string, threadId: string): SeenReceipt
 
 const unthreadedReceipts = (room: Room, userId: string, acknowledgedOnly = false) => {
   const receipts: { eventId: string | undefined; ts: number }[] = seenReceipts(room, userId, '');
-  const sdk = room?.getLastUnthreadedReceiptFor?.(userId);
-  if (sdk && !acknowledgedOnly) receipts.push({ eventId: unthreadedReceiptEvents.get(sdk), ts: sdk.ts });
+  const sdk = acknowledgedOnly ? undefined : room?.getLastUnthreadedReceiptFor?.(userId);
+  if (sdk) receipts.push({ eventId: unthreadedReceiptEvents.get(sdk), ts: sdk.ts });
   return receipts;
 };
 

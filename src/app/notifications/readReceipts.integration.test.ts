@@ -108,7 +108,7 @@ describe('thread receipt unread state with SDK models', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps only accepted scoped receipts across SDK replay, including the identity of a tied finish', async () => {
+  it('keeps accepted scoped positions and tied finish identity across replay', async () => {
     const { mx, thread, requests } = await setupRoom();
     thread.rootEvent!.event.sender = USER_ID;
     const reply = message('$reply', 3000, '$root');
