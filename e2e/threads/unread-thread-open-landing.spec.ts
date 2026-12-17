@@ -14,9 +14,17 @@ import {
   postReadReceipt,
   registerAgentAccount,
   sendRoomMessage,
+  threadRelation,
   type MatrixSession,
 } from '../helpers/matrix';
-import { deferred, threadPath } from '../helpers/threadHistory';
+import {
+  deferred,
+  gapBelow,
+  observeThreadReceipts,
+  pointAtScroller,
+  scrollBox,
+  threadPath,
+} from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // First useful frames and real receipt requests for bare thread links, on desktop and phone.
@@ -61,13 +69,6 @@ const aiRun = () => ({
   session_id: `session-${Math.random().toString(36).slice(2)}`,
   status: 'completed',
   model: { config: 'default', display_name: 'Fast', id: 'fast-model', provider: 'openai' },
-});
-
-const inThread = (rootId: string, lastId: string) => ({
-  rel_type: 'm.thread',
-  event_id: rootId,
-  is_falling_back: true,
-  'm.in_reply_to': { event_id: lastId },
 });
 
 /** A thread of REPLIES replies, agent and people in turn; the newest mentions the reader. */
@@ -128,7 +129,7 @@ const seedThread = async (
     // eslint-disable-next-line no-await-in-loop
     last = await sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
       ...content,
-      'm.relates_to': inThread(rootId, last),
+      ...threadRelation(rootId, last),
     });
     if (!index) firstId = last;
   }
@@ -150,7 +151,6 @@ type Frame = {
   dividerTop: number | null;
   wholeAnswerLoaded: boolean;
 };
-type Receipt = { id: string; rootId?: string; status: number };
 const TARGETS_KEY = 'e2e-opening-targets';
 
 const recordFrames = (key: string) => {
@@ -237,13 +237,13 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   const shortRoot = await send(reader, { body: 'Quick confirmation' });
   const shortId = await send(people[0], {
     body: 'The checklist is signed.',
-    'm.relates_to': inThread(shortRoot, shortRoot),
+    ...threadRelation(shortRoot),
   });
   const tallRoot = await send(reader, { body: 'Walk me through the verification' });
   const answer = await send(agent, {
     body: 'Checking the evidence.',
     'io.mindroom.stream_status': 'streaming',
-    'm.relates_to': inThread(tallRoot, tallRoot),
+    ...threadRelation(tallRoot),
   });
   const firstParagraph = 'First, inspect the entry for the release candidate.';
   const lastParagraph = 'Finally, record the decision in the handoff.';
@@ -313,18 +313,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await expect(page.getByRole('link', { name: roomName }).first()).toBeVisible({ timeout: 60_000 });
 
-  const receipts: Receipt[] = [];
-  page.on('response', (response) => {
-    const request = response.request();
-    const target = /\/receipt\/[^/]+\/([^/?]+)/.exec(request.url())?.[1];
-    if (!target || request.method() !== 'POST') return;
-    const { thread_id: rootId } = (request.postDataJSON() ?? {}) as { thread_id?: string };
-    receipts.push({
-      id: decodeURIComponent(target),
-      ...(rootId && { rootId }),
-      status: response.status(),
-    });
-  });
+  const receipts = observeThreadReceipts(page);
   // The browser's fetch probe samples geometry at dispatch, not after the server responds.
   await page.addInitScript(() => {
     const sendRequest = window.fetch.bind(window);
@@ -342,8 +331,6 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       return sendRequest(input, init);
     };
   });
-  const forThread = (thread: Opening) =>
-    receipts.filter((receipt) => receipt.rootId === thread.rootId);
   const open = async (thread: Opening) => {
     await page.evaluate(({ key, thread }) => localStorage.setItem(key, JSON.stringify(thread)), {
       key: TARGETS_KEY,
@@ -385,7 +372,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   };
   const waitForEndReceipt = async (thread: Opening) => {
     const id = thread.finishId ?? thread.newestId;
-    await expect.poll(() => forThread(thread).map((r) => [r.id, r.status])).toEqual([[id, 200]]);
+    await expect.poll(() => receipts(thread.rootId).responses).toEqual([[id, 200]]);
     const dispatches = await page.evaluate(
       () => Reflect.get(window, 'dispatched') as Array<{ id: string; view: Frame | null }>
     );
@@ -393,9 +380,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       { view: { newestShown: true, wholeAnswerLoaded: true } },
     ]);
   };
-  const scroller = page
-    .locator('[data-thread-header-scroller]')
-    .filter({ has: page.locator('[data-thread-count]') });
+  const scroller = scrollBox(page);
   const phone = browserName === 'phone' || browserName === 'chromium-phone';
   // Playwright's wheel API rejects mobile WebKit. Pair phone scroll movement with touch input.
   const touchScroll = (distance: number | 'end') =>
@@ -429,13 +414,13 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     );
     const newestId = await send(people[1], {
       body: 'One more note arrived while you were reading.',
-      'm.relates_to': inThread(backlog.rootId, backlog.newestId),
+      ...threadRelation(backlog.rootId, backlog.newestId),
     });
     const postArrivalFrames = await checkStart('backlog-new-arrival');
     expect(Math.min(...postArrivalFrames.map((frame) => frame.threadCount))).toBeGreaterThan(
       previousCount
     );
-    expect(forThread(backlog)).toEqual([]);
+    expect(receipts(backlog.rootId).dispatched).toEqual([]);
     await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
     await waitForEndReceipt({ ...backlog, newestId });
   });
@@ -446,38 +431,32 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       const answerRow = page.locator(`[data-message-id="${answer}"]`);
       await expect(answerRow).toContainText(firstParagraph);
       await expect(answerRow).toBeVisible();
-      expect(forThread(tall)).toEqual([]);
+      expect(receipts(tall.rootId).dispatched).toEqual([]);
     } finally {
       releaseSidecar();
     }
     await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
     await expect(page.getByText(lastParagraph, { exact: true })).toBeAttached();
     await checkStart('long-answer');
-    expect(forThread(tall)).toEqual([]);
+    expect(receipts(tall.rootId).dispatched).toEqual([]);
     await page.reload();
     await checkStart('long-answer-reopen');
-    expect(forThread(tall)).toEqual([]);
+    expect(receipts(tall.rootId).dispatched).toEqual([]);
     const position = () => scroller.evaluate((node) => node.scrollTop);
     const start = await position();
     if (phone) await touchScroll(450);
     else {
-      const view = await scroller.boundingBox();
-      if (!view) throw new Error('Missing thread scroller');
-      await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+      await pointAtScroller(page);
       await page.mouse.wheel(0, 450);
     }
     await expect.poll(position).toBeGreaterThan(start + 200);
     await expect(page.getByText(lastParagraph, { exact: true })).not.toBeInViewport();
-    expect(forThread(tall)).toEqual([]);
+    expect(receipts(tall.rootId).dispatched).toEqual([]);
     if (phone) await touchScroll('end');
     else {
       await scroller.hover();
       await page.mouse.wheel(0, 10_000);
-      await expect
-        .poll(() =>
-          scroller.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)
-        )
-        .toBeLessThanOrEqual(2);
+      await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
     }
     await expect(page.getByText(lastParagraph, { exact: true })).toBeInViewport();
     await waitForEndReceipt(tall);
@@ -495,7 +474,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
       expect(frame.gap).toBeLessThanOrEqual(LANDED_PX);
     }
-    expect(forThread(short)).toHaveLength(1);
+    expect(receipts(short.rootId).dispatched).toHaveLength(1);
   });
 };
 

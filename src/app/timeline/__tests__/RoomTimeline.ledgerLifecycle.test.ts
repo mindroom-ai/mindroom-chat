@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import * as deepTrace from '../../diagnostics/deepTrace';
 import * as timelineDebug from '../../diagnostics/timelineDebug';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import type { ThreadReadingMemory } from '../roomTimelineScroll';
 import { THREAD_REVEAL_AFTER_MS } from '../useThreadOpeningReveal';
 
@@ -173,13 +174,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       tailLoaded: true,
     });
 
-    let releaseOpen!: () => void;
-    refreshGates.set(
-      threadId,
-      new Promise<void>((resolve) => {
-        releaseOpen = resolve;
-      })
-    );
+    const { promise: refresh, resolve: releaseOpen } = deferred<void>();
+    refreshGates.set(threadId, refresh);
     const { scrollElement, createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
     const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
     const recording = vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(true);
@@ -325,10 +321,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     const { initialEvents, model } = buildThread(threadId, '$partial-');
     const available = initialEvents.slice(0, 2);
     const timeline = makeTimeline(available);
-    let releasePage!: () => void;
-    const page = new Promise<void>((resolve) => {
-      releasePage = resolve;
-    });
+    const { promise: page, resolve: releasePage } = deferred<void>();
     Object.assign(model, {
       events: available,
       length: initialEvents.length - 1,
@@ -452,7 +445,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
             : []
         );
       const scrollToEnd = roomTimelineVirtualizerState.scrollToEndMock;
-      if (!startsUnread) scrollElement.scrollTop = 3400;
+      if (!reading) scrollElement.scrollTop = 3400;
       scrollElement.querySelector.mockImplementation((selector) =>
         selector === '[data-index="2"]' ? {} : undefined
       );
@@ -480,8 +473,6 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
             offset: 24,
             readProtection: { arrived: false },
           });
-        }
-        if (startsUnread) {
           expect(viewport().tiles.readUptoAbsoluteIndex).toBe(1);
           const owner = viewport().scroll.bottomFollow;
 
@@ -491,8 +482,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
             scrollElement.dispatch(new Event('scroll'));
             await flushAsyncWork();
           });
-          reading?.capture?.();
-          expect(reading?.place?.readProtection).toMatchObject({ arrived: true });
+          reading.capture?.();
+          expect(reading.place?.readProtection).toMatchObject({ arrived: true });
           expect(viewport().atBottom).toBe(false);
           scrollToEnd.mockClear();
           await act(async () => {
@@ -506,8 +497,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
             renderer!.update(renderThread(threadId));
             await flushAsyncWork(15);
           });
-          reading?.capture?.();
-          expect(reading?.place?.readProtection).toBe(
+          reading.capture?.();
+          expect(reading.place?.readProtection).toBe(
             arrival === 'gap unread' ? 'gap' : arrival === 'changed unread' ? 'unreached' : 'end'
           );
           if (arrival === 'gap unread') expect(viewport().incompleteUnread).toBe('top');
@@ -663,13 +654,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
     let renderer: ReturnType<typeof create> | undefined;
     // Hold A’s cache read until B is committed.
-    let releaseThreadAOpen!: () => void;
-    threadOpenGates.set(
-      threadA,
-      new Promise<void>((resolve) => {
-        releaseThreadAOpen = resolve;
-      })
-    );
+    const { promise: open, resolve: releaseThreadAOpen } = deferred<void>();
+    threadOpenGates.set(threadA, open);
     try {
       await act(async () => {
         renderer = create(renderThread(threadA), { createNodeMock });

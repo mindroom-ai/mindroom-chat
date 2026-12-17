@@ -8,7 +8,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
-import { settlePaint, threadPath } from '../helpers/threadHistory';
+import { deferred, gapBelow, observeThreadReceipts, settlePaint, threadPath } from '../helpers/threadHistory';
 
 test.use({ viewport: { width: 1920, height: 1080 }, launchOptions: CHROMIUM_WITH_SCROLLBARS });
 
@@ -71,10 +71,7 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up' | 'held-r
         'm.new_content': { ...complete, 'io.mindroom.stream_status': 'completed' },
         'm.relates_to': { rel_type: 'm.replace', event_id: reply },
       });
-  let releaseMain!: () => void;
-  const mainHeld = new Promise<void>((resolve) => {
-    releaseMain = resolve;
-  });
+  const { promise: mainHeld, resolve: releaseMain } = deferred<void>();
   let mainPosted = false;
   if (heldRoot)
     await page.route(`**/receipt/m.read/${encodeURIComponent(root)}`, async (route) => {
@@ -82,14 +79,7 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up' | 'held-r
       await mainHeld;
       await route.continue();
     });
-  const dispatched: string[] = [];
-  page.on('request', (request) => {
-    const id = /\/receipt\/[^/]+\/([^/?]+)/.exec(request.url())?.[1];
-    if (id && request.method() === 'POST') {
-      const { thread_id: threadId } = request.postDataJSON() as { thread_id?: string };
-      if (threadId === root) dispatched.push(decodeURIComponent(id));
-    }
-  });
+  const { dispatched } = observeThreadReceipts(page)(root);
   await loginWithPassword(page, { homeserver, ...reader });
   await expect(page.getByRole('link', { name }).first()).toBeVisible({ timeout: 30_000 });
   await page.goto(threadPath(room, root));
@@ -97,8 +87,7 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up' | 'held-r
   const main = page.getByTestId('thread-column');
   const side = page.getByTestId('second-thread-panel');
   const scroller = (pane: Locator) => pane.locator('[data-thread-header-scroller]');
-  const gap = (pane: Locator) =>
-    scroller(pane).evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+  const gap = (pane: Locator) => gapBelow(page, scroller(pane));
   const moveAside = async () => {
     await main.getByRole('button', { name: 'Thread options', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();

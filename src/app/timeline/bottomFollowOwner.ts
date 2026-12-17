@@ -93,7 +93,8 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       opening = false;
       if (kind !== 'own-send') contact = undefined;
       rowLayers.clear();
-      intent = kind === 'own-send' ? 'own-send' : 'explicit';
+      // A protected send still gets its one-shot request, not a lease on later growth.
+      intent = kind === 'own-send' && !canFollowEdge() ? undefined : (kind ?? 'explicit');
     },
     disarm: () => {
       opening = false;

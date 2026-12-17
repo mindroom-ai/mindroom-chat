@@ -509,9 +509,8 @@ export const markThreadAsRead = async (
     if (live && wholeThreadTail(room, live).target?.getId() === targetId)
       markedRead.forEach((notify) => notify(room, rootId));
   };
-  if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent)) {
-    if (explicit && threadReceiptReads(room, current, mx.getUserId(), target, parent, true))
-      confirm();
+  if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent, explicit)) {
+    confirm();
     return;
   }
   const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);

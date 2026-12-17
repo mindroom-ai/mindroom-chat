@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises';
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -12,6 +12,10 @@ import { joinRoom, postReadReceipt, sendRoomMessage } from '../helpers/matrix';
 import {
   deferred,
   filterWithheldEvents,
+  gapBelow,
+  observeThreadReceipts,
+  pointAtScroller,
+  scrollBox,
   settlePaint,
   threadPath,
   threadRelations,
@@ -87,26 +91,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest' | 'delaye
     }
     await route.continue();
   });
-  const receiptTarget = (request: Request) => {
-    const id = /\/receipt\/[^/]+\/([^/?]+)/.exec(request.url())?.[1];
-    if (
-      id &&
-      request.method() === 'POST' &&
-      (request.postDataJSON() as { thread_id: string }).thread_id === root
-    )
-      return decodeURIComponent(id);
-    return undefined;
-  };
-  const dispatched: string[] = [];
-  const acknowledged: string[] = [];
-  page.on('request', (request) => {
-    const id = receiptTarget(request);
-    if (id) dispatched.push(id);
-  });
-  page.on('response', (response) => {
-    const id = receiptTarget(response.request());
-    if (id && response.ok()) acknowledged.push(id);
-  });
+  const { dispatched, acknowledged } = observeThreadReceipts(page)(root);
   if (receipt === 'recent' || receipt === 'latest') {
     await page.addInitScript(
       ([first, last]) => {
@@ -178,18 +163,6 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest' | 'delaye
   };
 };
 
-const scrollBox = (page: Page) =>
-  page
-    .locator('[data-thread-header-scroller]')
-    .filter({ has: page.locator('[data-thread-count]') });
-const pointAtScroller = async (page: Page) => {
-  const box = await scrollBox(page).boundingBox();
-  if (!box) throw new Error('Missing thread scroller');
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-};
-const gapBelow = (page: Page) =>
-  scrollBox(page).evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
-
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
 });
@@ -243,13 +216,13 @@ test('Load Older retires the gap warning and manual reading restores acknowledge
       .toBeGreaterThanOrEqual(0);
     await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
     await settlePaint(page);
-    expect(thread.acknowledged).toEqual([]);
+    expect(thread.dispatched).toEqual([]);
     await thread.loadOlder.click();
     thread.releaseOlder();
     await expect(thread.loadOlder).toHaveCount(0);
     await expect(thread.warning).toHaveCount(0);
     await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
-    expect(thread.acknowledged).toEqual([]);
+    expect(thread.dispatched).toEqual([]);
     expect(await gapBelow(page)).toBeGreaterThan(4);
     await pointAtScroller(page);
     await page.mouse.wheel(0, 10_000);

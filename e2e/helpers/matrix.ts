@@ -243,12 +243,12 @@ export const createPrivateSpace = async (
     },
   });
 
-export const threadRelation = (rootId: string) => ({
+export const threadRelation = (rootId: string, replyTo = rootId) => ({
   'm.relates_to': {
     rel_type: 'm.thread',
     event_id: rootId,
     is_falling_back: true,
-    'm.in_reply_to': { event_id: rootId },
+    'm.in_reply_to': { event_id: replyTo },
   },
 });
 

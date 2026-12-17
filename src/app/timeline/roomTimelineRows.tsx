@@ -904,11 +904,7 @@ export const renderTimelineTiles = (p: {
             p.windowStart ?? 0,
             (event) => isRowHidden(event) || !rowOwnsDate(event, isUndatedBreak(foldAt(event)))
           ),
-    getAbsoluteIndex: threadId
-      ? p.readUptoAbsoluteIndex === undefined
-        ? undefined
-        : (index) => index
-      : getRoomAbsoluteIndex,
+    getAbsoluteIndex: threadId ? (index) => index : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: p.readUptoAbsoluteIndex,
     groupStartIndex: p.forkDivider?.index,
     showFirstDate: p.showFirstDate,

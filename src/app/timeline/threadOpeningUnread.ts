@@ -88,7 +88,10 @@ export const readThreadOpeningEvidence = ({
   unresolved &&= !(receiptInTail && !unreadReplies.length);
   const tail = replies.at(-1);
   const tailAlreadyRead =
-    !!tail && !unreadReplies.length && !isAfterThreadReceipt(evidence, tail.event, tail.finish);
+    !unresolved &&
+    !!tail &&
+    !unreadReplies.length &&
+    !isAfterThreadReceipt(evidence, tail.event, tail.finish);
   const root = events.find((event) => event.getId() === threadId);
   return {
     unreadRoot:
@@ -96,17 +99,11 @@ export const readThreadOpeningEvidence = ({
         ? { id: threadId, event: root }
         : undefined,
     unreadReplies,
-    previewTailTs,
     previewWindow:
       checkPreviewWindow && JSON.stringify(replies.map(({ id, finish }) => [id, finish?.getId()])),
-    tailAlreadyRead: tailAlreadyRead && !unresolved,
+    tailAlreadyRead,
     incomplete:
-      unresolved ||
-      !(
-        (backwardBoundaryConfirmed && tailComplete) ||
-        receiptInTail ||
-        (tailComplete && tailAlreadyRead)
-      ),
+      unresolved || !tailComplete || !(backwardBoundaryConfirmed || receiptInTail || tailAlreadyRead),
     unresolved,
     receiptInTail,
   };
@@ -139,7 +136,7 @@ export const resolveThreadOpening = ({
   }
   if (!unresolved) {
     for (const { id, event } of unreadReplies) {
-      const eventId = evidence.previewTailTs !== undefined ? id : visibleRow(id, event);
+      const eventId = visibleRow(id, event);
       if (eventId) return unread(eventId);
     }
   }

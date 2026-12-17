@@ -22,6 +22,9 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { getFinishingEdit } from '../event-store/threads/streamFinish';
+import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
+import { isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
 import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { markThreadFinishAsRead, onThreadMarkedRead } from '../notifications/readReceipts';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
@@ -929,9 +932,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (!needsThreadHistory(proof) || !viewerId || !threadEvents.length) return false;
     if (!deadline && !serverSyncApplied) return false;
     // A missing forward cursor before bootstrap does not prove the tail is loaded.
-    const tailComplete = threadTailLoaded && !open.firstPaintHeld;
     const preview = typeof proof === 'object' ? proof.preview : undefined;
-    if (!tailComplete && (proof === 'gap' || preview)) return false;
+    if (!threadTailLoaded && (proof === 'gap' || preview)) return false;
     const evidence = readThreadOpeningEvidence({
       room,
       thread,
@@ -939,7 +941,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       viewerId,
       events: ownThreadEvents,
       backwardBoundaryConfirmed: history.backwardBoundaryConfirmed,
-      tailComplete,
+      tailComplete: threadTailLoaded,
       connectedTail: thread && connectedTail ? getThreadTimelineEvents(thread) : [],
       previewTailTs: preview?.tailTs,
       checkPreviewWindow: !!preview || !serverSyncApplied,
@@ -955,11 +957,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       visibleRow: (id, event) => {
         const anchor = attachmentSends.anchorByTail.get(id);
         if (anchor && threadEventIndexMap.has(anchor)) return anchor;
-        return threadEventIndexMap.has(id) &&
-          !silentRuns?.breaks.has(id) &&
-          !shelfRows.isHidden(event)
-          ? id
-          : undefined;
+        if (silentRuns?.breaks.has(id) || shelfRows.isHidden(event)) return undefined;
+        // A new reply may precede its row projection. It still invalidates a saved landing.
+        return preview || threadEventIndexMap.has(id) ? id : undefined;
       },
     });
     if (!choice) return false;
@@ -1337,8 +1337,21 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const hasOpeningPreview = useCallback(
     (scroller: HTMLElement) =>
-      hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex),
-    [threadEventIndexMap, unreadIndex]
+      hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex, (index) => {
+        const event = threadEvents[index];
+        if (!viewerId || !event) return false;
+        if (event.getId() === threadId) return !isMainTimelineMessageUnread(room, event, viewerId);
+        if (event.threadRootId !== threadId || event.getSender() === viewerId) return true;
+        const finish = getFinishingEdit(event, thread ?? undefined);
+        const state = exactThreadReceiptState(room, viewerId, threadId, {
+          thread,
+          knownEvents: [event, finish],
+          includeUnresolvedUnthreaded: false,
+          realOnly: true,
+        });
+        return !isAfterThreadReceipt(state, event, finish);
+      }),
+    [room, thread, threadEventIndexMap, threadEvents, threadId, unreadIndex, viewerId]
   );
   const openingRevealed = (): boolean => !hideOpeningThreadRows;
   const followRepairedEdits = useTimelineLiveEnd({
@@ -1422,7 +1435,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     hideOpeningThreadRows,
     history.backwardBoundaryConfirmed,
     layoutRevision,
-    open.firstPaintHeld,
     ownThreadEvents,
     placement,
     readProtection,
@@ -1434,11 +1446,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     visit,
   ]);
   const showsReadableRows = edgeReadAllowed && !hideOpeningThreadRows;
-  const checksPreview = !!readProtection || !!unreadOpening;
   const canReadOpening = useCallback(() => {
     const scroller = scrollRef.current;
-    return showsReadableRows && !(checksPreview && scroller && hasOpeningPreview(scroller));
-  }, [checksPreview, hasOpeningPreview, scrollRef, showsReadableRows]);
+    return showsReadableRows && !(scroller && hasOpeningPreview(scroller));
+  }, [hasOpeningPreview, scrollRef, showsReadableRows]);
   const protectedLiveView =
     !edgeReadAllowed && !hideOpeningThreadRows && connectedTail && !restoring;
   useLayoutEffect(() => {
