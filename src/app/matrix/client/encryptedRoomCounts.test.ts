@@ -19,6 +19,7 @@ import { closeClient } from './closeClient';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { clearScopedReceiptAcks } from '../scopedReceiptAcks';
 import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
@@ -338,6 +339,7 @@ const threadWithReadReply = async (keep: boolean) => {
 describe('unread counts of an encrypted room', () => {
   afterEach(() => {
     clearThreadReceiptTargets(ME);
+    clearScopedReceiptAcks(ME);
     stopCounts.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     vi.restoreAllMocks();

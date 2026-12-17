@@ -24,7 +24,8 @@ A connected window can identify a first unread row when it reaches the root or c
 An unresolved receipt is not evidence of an empty read history.
 The opening can use the SDK's replayed receipts without waiting for unrelated live sync traffic.
 
-The receipt layer bridges the gap between a successful local receipt request and its appearance in saved sync.
+Thread opening and receipt send deduplication bridge the gap between a successful local receipt request and its appearance in saved sync.
+Unread counts, Activity and thread lists keep using their existing read state.
 Keep a bounded, account-scoped lower bound for the exact room and receipt scope, using the acknowledged event identity and event time, not the request time.
 A main receipt must never read a thread reply, and a thread receipt must never read another thread.
 An attempted send, a synthetic echo or a remembered target alone cannot create this durable evidence.
@@ -35,7 +36,7 @@ A read on another device that has not arrived yet can still change the next visi
 The timeline maps the decision to a visible row and freezes the opening target once.
 The existing viewport owner places the divider or Latest and gives way to reader actions.
 The existing 1,500 ms cutoff always reveals available content and ends unread selection without a speculative opening receipt.
-If nothing has arrived yet, ordinary Latest placement must still work when the first page arrives.
+Ordinary Latest placement still owns a caught-up opening when an answer grows after reveal or when the first page arrives after the cutoff.
 No second timer, full-history fetch, extra sync request or post-reveal unread jump is needed.
 
 ## Proof

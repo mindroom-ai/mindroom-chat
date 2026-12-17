@@ -12,7 +12,8 @@ import {
 import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { readThreadSignals } from '../threads/cross-room/threadSignals';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds } from './threadTurnFolds';
@@ -110,6 +111,7 @@ const renderViewport = (
 };
 
 const setupBundledFinish = async (corrected = false) => {
+  onTestFinished(() => clearScopedReceiptAcks(VIEWER));
   const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });

@@ -7,7 +7,7 @@
 
 **Goal:** Open a thread at its first unread message even if the first live sync is still waiting for activity.
 
-**Architecture:** The thread session reports a usable opening window, and the existing receipt readers include successful local acknowledgements that saved sync may not contain yet.
+**Architecture:** The thread session reports a usable opening window, and only thread opening and send deduplication consult successful local acknowledgements that saved sync may not contain yet.
 The viewport consumes one decision without waiting for a global network signal.
 
 **Tech stack:** React, TypeScript, matrix-js-sdk, Vitest and Playwright with Tuwunel.
@@ -33,7 +33,7 @@ Do not add polling, another timeout, unbounded storage, a new network request or
 Keep bounded acknowledgement persistence beside the other Matrix receipt helpers, separate from unacknowledged event facts.
 
 **Interfaces:** Expose opening readiness in `ThreadSessionSnapshot.open` independently of `settled` and leave existing callers of `settled` alone.
-Use the existing `exactThreadReceiptState` and `getMainTimelineReadTs` entry points for receipt evidence.
+Use the existing `exactThreadReceiptState` and `getMainTimelineReadTs` entry points without changing their default read state.
 
 - [ ] In `e2e/threads/unread-thread-open-landing.spec.ts`, hold the next live sync across an opening with real history and check `firstShown: true`, `newestShown: false` and a visible divider before releasing sync.
 - [ ] Cover immediate reload after Jump with stale replay, checking `newestShown: true`, `dividerTop: null` and no duplicate receipt.

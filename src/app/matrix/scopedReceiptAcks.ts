@@ -59,6 +59,9 @@ const accountOf = (user: string) => {
 export const scopedReceiptAcks = (user: string, roomId: string, scope: string) =>
   accountOf(user).byScope.get(scopeKey(roomId, scope)) ?? [];
 
+export const mainReceiptAckTs = (user: string, roomId: string) =>
+  scopedReceiptAcks(user, roomId, MAIN_ROOM_TIMELINE)[0]?.[3] ?? -Infinity;
+
 export const clearScopedReceiptAcks = (user: string) => {
   accounts.delete(user);
   removeStorageItemSafe(getSafeLocalStorage(), keyOf(user));

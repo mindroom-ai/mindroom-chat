@@ -1381,9 +1381,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useLayoutEffect(() => {
     if (hideOpeningThreadRows || opening === null || opening?.revealed) return;
     setOpening(opening ? { ...opening, revealed: true } : null);
-    if (!opening) return;
-    if (bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
-    if (hasUnreadableThreadReplies) return;
+    if (!opening || hasUnreadableThreadReplies) return;
     // The divider is emitted by the message renderer, not by the virtual row shell.
     const presented = opening.eventId
       ? unreadMarkerRef.current
@@ -1411,8 +1409,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     setOpening,
     hasUnreadableThreadReplies,
     ledger.virtualInnerRef,
-    bottomFollow,
-    visit,
     scrollRef,
     readerSees,
     mx,

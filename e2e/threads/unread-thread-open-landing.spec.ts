@@ -275,7 +275,10 @@ const seedSidecar = async (room: string, reader: MatrixSession, agent: MatrixSes
     'm.new_content': preview,
     'm.relates_to': { rel_type: 'm.replace', event_id: answer },
   });
-  return { tall: { rootId: tallRoot, firstId: answer, newestId: answer, finishId, lastParagraph }, url };
+  return {
+    tall: { rootId: tallRoot, firstId: answer, newestId: answer, finishId, lastParagraph },
+    url,
+  };
 };
 
 const holdSidecar = async (page: Page, url: string) => {

@@ -14,7 +14,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
 import { markClientDeactivated } from '../matrix/client/closeClient';
-import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
+import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import { SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
@@ -23,6 +23,7 @@ import * as roomUnread from '../matrix/state/roomToUnread';
 import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { deferred } from '../threads/open/test-utils/deferred';
+import { firstUnreadThreadRow } from '../timeline/threadOpeningUnread';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
 const ROOM_ID = '!receipts:example.org';
@@ -55,6 +56,17 @@ const editReply = (id: string, ts: number, target: string, status?: string) =>
         'io.mindroom.stream_status': status,
       },
     },
+  });
+
+const openingRow = (room: Room, threadId: string, ...events: MatrixEvent[]) =>
+  firstUnreadThreadRow({
+    room,
+    thread: room.getThread(threadId),
+    threadId,
+    viewerId: USER_ID,
+    events,
+    historyStartsAtRoot: true,
+    visibleRow: (event) => event.getId(),
   });
 
 const setupRoom = async (pendingEventOrdering = PendingEventOrdering.Chronological) => {
@@ -115,7 +127,8 @@ describe('thread receipt unread state with SDK models', () => {
     const finish = editReply('$finish', 3000, '$reply', 'completed');
     reply.makeReplaced(finish);
     const replay = new Room(ROOM_ID, mx, USER_ID);
-    const read = (root = '$root') => exactThreadReceiptState(replay, USER_ID, root);
+    const read = () =>
+      exactThreadReceiptState(replay, USER_ID, '$root', { acknowledgedOnly: true });
     const dispatch = () =>
       markThreadAsRead(mx, ROOM_ID, '$root', true, undefined, [reply], { target: finish });
     const pending = deferred<Record<string, never>>();
@@ -126,6 +139,7 @@ describe('thread receipt unread state with SDK models', () => {
     pending.reject(new Error('receipt not accepted'));
     await rejected;
     expect(read().readUpToTs).toBeUndefined();
+    expect(openingRow(replay, '$root', reply)).toBe('$reply');
 
     const older = message('$older', 2500, '$root');
     const delayed = deferred<Record<string, never>>();
@@ -153,34 +167,50 @@ describe('thread receipt unread state with SDK models', () => {
     );
     expect(read().readPositions.get('$finish')).toBe(3000);
     expect(isAfterThreadReceipt(read(), reply, finish)).toBe(false);
-    expect(read('$other').readUpToTs).toBeUndefined();
-    const nextReplay = new Room(ROOM_ID, mx, USER_ID);
-    expect(getMainTimelineReadTs(nextReplay, USER_ID)).toBe(-Infinity);
+    expect(openingRow(replay, '$root', reply)).toBeNull();
+    expect(exactThreadReceiptState(replay, USER_ID, '$root').readUpToTs).toBeUndefined();
+    expect(openingRow(replay, '$other', message('$other-reply', 2500, '$other'))).toBe(
+      '$other-reply'
+    );
     vi.spyOn(mx, 'getRoom').mockReturnValue(replay);
     await jump();
     expect(requests).toHaveBeenCalledTimes(3);
-    replay.getUnfilteredTimelineSet().addLiveEvent(message('$main', 4000), { addToState: false });
+    const main = message('$main', 4000);
+    replay.getUnfilteredTimelineSet().addLiveEvent(main, { addToState: false });
     await markMainTimelineAsRead(mx, ROOM_ID, false);
-    expect(getMainTimelineReadTs(nextReplay, USER_ID)).toBe(4000);
+    expect(requests).toHaveBeenCalledTimes(4);
+    const nextReplay = new Room(ROOM_ID, mx, USER_ID);
+    nextReplay.getUnfilteredTimelineSet().addLiveEvent(main, { addToState: false });
+    expect(getMainTimelineReadTs(nextReplay, USER_ID)).toBe(-Infinity);
+    expect(isMainTimelineMessageUnread(nextReplay, main, USER_ID)).toBe(true);
+    expect(openingRow(nextReplay, '$main', main)).toBeNull();
+    expect(openingRow(nextReplay, '$other', message('$other-reply', 2500, '$other'))).toBe(
+      '$other-reply'
+    );
     expect(read().readUpToTs).toBe(3000);
+    vi.mocked(mx.getRoom).mockReturnValue(nextReplay);
+    await markThreadAsRead(mx, ROOM_ID, '$main', false, undefined, [], { target: undefined });
+    expect(requests).toHaveBeenCalledTimes(4);
   });
 
   it('does not carry a guest echo or a late signout response into a reload', async () => {
-    const { mx, requests } = await setupRoom();
-    const replay = () => getMainTimelineReadTs(new Room(ROOM_ID, mx, USER_ID), USER_ID);
+    const { mx, room, requests } = await setupRoom();
+    const root = room.findEventById('$root')!;
+    const replay = () => openingRow(new Room(ROOM_ID, mx, USER_ID), '$root', root);
     vi.spyOn(mx, 'isGuest').mockReturnValue(true);
     await markMainTimelineAsRead(mx, ROOM_ID, false);
     expect(requests).not.toHaveBeenCalled();
-    expect(replay()).toBe(-Infinity);
+    expect(replay()).toBe('$root');
     vi.mocked(mx.isGuest).mockReturnValue(false);
     const pending = deferred<Record<string, never>>();
     requests.mockReturnValueOnce(pending.promise);
     const sent = markMainTimelineAsRead(mx, ROOM_ID, false);
     await vi.waitFor(() => expect(requests).toHaveBeenCalled());
+    expect(openingRow(room, '$root', root)).toBe('$root');
     markClientDeactivated(mx);
     pending.resolve({});
     await sent;
-    expect(replay()).toBe(-Infinity);
+    expect(replay()).toBe('$root');
   });
 
   it('never posts a main receipt on live link metadata with its referenced root loaded', async () => {

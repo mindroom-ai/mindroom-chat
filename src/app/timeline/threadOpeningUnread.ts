@@ -1,9 +1,10 @@
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import { isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
 import { collectThreadReceiptEvents, getFinishingEdit } from '../event-store/threads/streamFinish';
-import { isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
+import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { getEditedEvent } from '../matrix/room';
+import { mainReceiptAckTs } from '../matrix/scopedReceiptAcks';
 
 /** The first unread row, null for Latest, or undefined while the boundary is unknown. */
 export const firstUnreadThreadRow = ({
@@ -25,7 +26,13 @@ export const firstUnreadThreadRow = ({
 }): string | null | undefined => {
   const root = events.find((event) => event.getId() === threadId);
   const rootRow = root && visibleRow(root);
-  if (root && rootRow && isMainTimelineMessageUnread(room, root, viewerId)) return rootRow;
+  if (root && rootRow) {
+    const readTs = Math.max(
+      getMainTimelineReadTs(room, viewerId, undefined, true),
+      mainReceiptAckTs(viewerId, room.roomId)
+    );
+    if (isMainTimelineMessageUnread(room, root, viewerId, readTs)) return rootRow;
+  }
   const replies = events.flatMap((event) => {
     const id = event.getId();
     if (!id || event.status || event.threadRootId !== threadId || !isUnreadWorthyReply(event, room))

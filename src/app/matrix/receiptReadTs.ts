@@ -309,13 +309,17 @@ export const unthreadedReceiptReadTs = (
   );
 
 /** Main-timeline and unthreaded receipts only. */
-export const contextReceiptReadTs = (room: Room, userId: string, lookup?: RoomReceiptLookup) =>
+export const contextReceiptReadTs = (
+  room: Room,
+  userId: string,
+  lookup?: RoomReceiptLookup,
+  acknowledgedOnly = false
+) =>
   maxOf(
-    unthreadedReceiptReadTs(room, userId, room, lookup),
-    ...scopedReceiptAcks(userId, room?.roomId, MAIN_ROOM_TIMELINE).map((ack) => ack[3]),
-    ...seenReceipts(room, userId, MAIN_ROOM_TIMELINE).map(({ eventId, ts }) =>
-      receiptReadTs(room, room, eventId, ts, lookup, userId)
-    )
+    ...[
+      ...unthreadedReceipts(room, userId, acknowledgedOnly),
+      ...seenReceipts(room, userId, MAIN_ROOM_TIMELINE),
+    ].map(({ eventId, ts }) => receiptReadTs(room, room, eventId, ts, lookup, userId))
   );
 
 /** Only the user's acknowledged receipts in this scope, not the SDK's local echoes. */
@@ -360,6 +364,7 @@ export const exactThreadReceiptState = (
     knownTargets?: ReadonlyMap<string, MatrixEvent> | undefined;
     /** Display can estimate with receipt time; sending must use actual event positions. */
     includeUnresolvedUnthreaded?: boolean;
+    /** Opening and send deduplication use accepted POSTs instead of synthetic echoes. */
     acknowledgedOnly?: boolean;
     onUnresolved?: () => void;
   } = {}
@@ -382,11 +387,11 @@ export const exactThreadReceiptState = (
   }
   const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
-  if (roomId) {
+  if (acknowledgedOnly && roomId) {
     for (const [, , id, ts] of scopedReceiptAcks(userId, roomId, threadId)) advance(id, ts);
   }
   for (const id of threadedReceiptEventIds(room, userId, threadId, thread, acknowledgedOnly)) {
-    if (readPositions.has(id)) continue;
+    if (acknowledgedOnly && readPositions.has(id)) continue;
     const raw = find(id);
     const owner = receiptTargetThreadId(roomId, raw, find);
     const ts =
