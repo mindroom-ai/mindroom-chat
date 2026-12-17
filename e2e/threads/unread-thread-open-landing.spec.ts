@@ -222,8 +222,7 @@ const paragraphs = [
   firstParagraph,
   ...Array.from(
     { length: 52 },
-    (_, i) =>
-      `Step ${i + 1}. Compare this result against the independent record before moving on.`
+    (_, i) => `Step ${i + 1}. Compare this result against the independent record before moving on.`
   ),
   lastParagraph,
 ];
