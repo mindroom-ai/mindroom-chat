@@ -74,12 +74,11 @@ final class MeetingSession {
         if inventory?.topology != self.inventory?.topology { proposal = nil }
         self.inventory = inventory
         self.menu = menu
-        if let inventory, !inventory.unresolved {
+        if let inventory {
             let present = Set(inventory.inputs.map(\.uid))
-            tokens = tokens.filter { present.contains($0.key) }
-        } else if let inventory {
-            // An unreadable device isn't an unplug. Retain tokens only within the HAL list bound.
-            if tokens.count + inventory.inputs.count > 16_384 { tokens.removeAll() }
+            tokens = tokens.filter { present.contains($0.key) || inventory.mayHaveUnreadableInput(uid: $0.key) }
+            // Unknown UIDs can keep otherwise stale tokens alive, within the HAL list bound.
+            if inventory.unresolvedUIDs.contains(nil), tokens.count + inventory.inputs.count > 16_384 { tokens.removeAll() }
         }
         let choices = menu.inputs.map { input -> MeetingLiveInput.Choice in
             let id = tokens[input.uid] ?? UUID().uuidString

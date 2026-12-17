@@ -83,9 +83,9 @@ struct MeetingHelperTests {
         let duplex = MeetingInput(object: 2, uid: "headset", label: "Desk", transport: bt)
         let moved = MeetingInput(object: 5, uid: mic.uid, label: mic.label, transport: mic.transport)
         let reused = MeetingInput(object: 1, uid: "different", label: mic.label, transport: mic.transport)
-        func inventory(_ inputs: [MeetingInput], output: UInt32? = nil) -> MeetingInputInventory {
+        func inventory(_ inputs: [MeetingInput], output: UInt32? = nil, unresolvedUIDs: Set<String?> = []) -> MeetingInputInventory {
             MeetingInputInventory(topology: .init(input: 1, output: 3, available: [1, 2, 3, 4]), inputs: inputs,
-                                  unresolved: false, outputTransport: output, directions: [
+                                  unresolvedUIDs: unresolvedUIDs, outputTransport: output, directions: [
                                       1: .init(input: true, output: false), 2: .init(input: true, output: true),
                                       3: .init(input: false, output: true), 6: .init(input: true, output: false),
                                   ])
@@ -112,6 +112,14 @@ struct MeetingHelperTests {
         }
         precondition(inventory([moved, reused]).resolve(mic.pin) == moved)
         precondition(inventory([duplex, reused]).resolve(mic.pin) == nil)
+        let unplugged = inventory([duplex], unresolvedUIDs: ["unreadable-headphone"])
+        precondition(unplugged.confirmsLoss(of: mic.pin))
+        precondition(!inventory([duplex], unresolvedUIDs: [mic.uid]).confirmsLoss(of: mic.pin))
+        precondition(!inventory([duplex], unresolvedUIDs: [nil]).confirmsLoss(of: mic.pin))
+        let replacement = inventory([moved, duplex], unresolvedUIDs: ["unreadable-headphone", nil])
+        precondition(replacement.resolve(mic.pin) == moved && !replacement.confirmsLoss(of: mic.pin))
+        let changedTransport = MeetingInput(object: mic.object, uid: mic.uid, label: mic.label, transport: bt)
+        precondition(inventory([changedTransport], unresolvedUIDs: [nil]).confirmsLoss(of: mic.pin))
         precondition(meetingUniqueInputs([mic, moved, duplex], counts: [mic.uid: 2, duplex.uid: 1]) == [duplex])
         let named = meetingUniqueInputs([mic, duplex], counts: [mic.uid: 1, duplex.uid: 1])
         precondition(named.map(\.label) == ["Desk (1)", "Desk (2)"])
@@ -135,10 +143,12 @@ struct MeetingHelperTests {
         sample([mic, duplex], hint: duplex)
         precondition(active.revision == 2 && active.proposal == nil && active.choice(proposed, revision: 1) == nil)
         precondition(active.live?.selected == selection && active.pin == mic.pin)
+        // The fast timer may already have discarded and closed the route before the HAL observation.
+        active.rebuildRoute(now: 20, final: nil)
+        precondition(active.audio == nil && active.recoverBy == 23 && unplugged.confirmsLoss(of: active.pin))
         active.paused = true
         active.pin = nil
-        active.closeAudio()
-        sample([duplex, reused])
+        active.updateChoices(unplugged, menu: .init(unplugged, selected: active.pin, suggested: nil))
         precondition(active.live?.selected == nil && active.deviceFields?["selectedId"] is NSNull)
         sample([mic, duplex])
         precondition(active.paused && active.audio == nil && active.pin == nil && active.choice(selection, revision: active.revision) == nil)

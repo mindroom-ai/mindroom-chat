@@ -174,13 +174,20 @@ struct MeetingInputInventory {
 
     let topology: MeetingDevices
     let inputs: [MeetingInput]
-    let unresolved: Bool
+    let unresolvedUIDs: Set<String?> // nil means an unreadable device whose UID is unknown.
     let outputTransport: UInt32?
     let directions: [AudioObjectID: Direction]
 
     var defaultInput: MeetingInput? { inputs.first { $0.object == topology.input } }
 
     func resolve(_ pin: MeetingInputPin?) -> MeetingInput? { inputs.first { $0.pin == pin } }
+
+    func mayHaveUnreadableInput(uid: String) -> Bool { unresolvedUIDs.contains(nil) || unresolvedUIDs.contains(uid) }
+
+    func confirmsLoss(of pin: MeetingInputPin?) -> Bool {
+        guard let pin, resolve(pin) == nil else { return false }
+        return !mayHaveUnreadableInput(uid: pin.uid) || inputs.contains { $0.uid == pin.uid }
+    }
 
     func suggested(_ app: MeetingApp?, snapshot: MeetingSnapshot, excluding aggregate: AudioObjectID?) -> MeetingInput? {
         guard let app, let processObjects = snapshot.hintObjects(for: app) else { return nil }
@@ -224,29 +231,30 @@ struct MeetingInputReader {
         let now = ProcessInfo.processInfo.systemUptime
         if now >= refreshAt { labels.removeAll(keepingCapacity: true); refreshAt = now + 2 }
         let outputTransport = topology.output.flatMap { property($0, kAudioDevicePropertyTransportType, UInt32(0)) }
-        var unresolved = false
+        var unresolvedUIDs = Set<String?>()
         var directions = [AudioObjectID: MeetingInputInventory.Direction]()
         var counts = [String: Int]()
         var names = [AudioObjectID: (uid: String, label: String)]()
         var inputs = [MeetingInput]()
         for object in Set(available).sorted() {
-            guard let alive = property(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) else {
-                unresolved = true; continue
+            let alive = property(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))
+            guard alive != 0 else { continue }
+            let uid: String? = stringProperty(object, kAudioDevicePropertyDeviceUID).flatMap { value in
+                value.utf8.count <= 1024 && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    value.rangeOfCharacter(from: .controlCharacters) == nil ? value : nil
             }
-            guard alive == 1 else { continue }
+            guard alive == 1 else { unresolvedUIDs.insert(uid); continue }
             let input = hasChannels(object, scope: kAudioObjectPropertyScopeInput)
             let output = hasChannels(object, scope: kAudioObjectPropertyScopeOutput)
             directions[object] = .init(input: input, output: output)
-            guard let uid = stringProperty(object, kAudioDevicePropertyDeviceUID), uid.utf8.count <= 1024,
-                  !uid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  uid.rangeOfCharacter(from: .controlCharacters) == nil else {
-                if input != false { unresolved = true }
+            guard let uid else {
+                if input != false { unresolvedUIDs.insert(nil) }
                 continue
             }
             counts[uid, default: 0] += 1
             guard input != false else { continue }
             guard let input, let transport = property(object, kAudioDevicePropertyTransportType, UInt32(0)) else {
-                unresolved = true; continue
+                unresolvedUIDs.insert(uid); continue
             }
             guard input, MeetingInputPin(uid: uid, transport: transport).physical else { continue }
             let label = labels[object].flatMap { $0.uid == uid ? $0.label : nil }
@@ -256,7 +264,7 @@ struct MeetingInputReader {
         }
         labels = names
         return MeetingInputInventory(topology: topology, inputs: meetingUniqueInputs(inputs, counts: counts),
-                                     unresolved: unresolved, outputTransport: outputTransport, directions: directions)
+                                     unresolvedUIDs: unresolvedUIDs, outputTransport: outputTransport, directions: directions)
     }
 
     private func hasChannels(_ object: AudioObjectID, scope: AudioObjectPropertyScope) -> Bool? {

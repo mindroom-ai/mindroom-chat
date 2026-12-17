@@ -50,6 +50,7 @@ private final class MeetingSurface: NSView {
     private var moved = false
     var dragging: Bool { dragStart != nil }
     var saveAnchor: ((CGPoint?) -> Void)?
+    var rowWidths = [NSLayoutConstraint]()
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -427,10 +428,14 @@ final class MeetingPanel {
             stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 12),
             stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -12),
         ])
-        for view in views {
-            (view as? NSTextField)?.preferredMaxLayoutWidth = width - 28
-            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        // Hidden arranged views can detach. Keep each width constraint on the row itself.
+        surface.rowWidths = views.map { view in
+            let constraint = view.widthAnchor.constraint(equalToConstant: width - 28)
+            // Allow compression while dragging onto a narrower screen, before the next refit.
+            constraint.priority = NSLayoutConstraint.Priority(999)
+            return constraint
         }
+        NSLayoutConstraint.activate(surface.rowWidths)
         panel.contentView = surface
         self.width = width
         remembersAnchor = remember
@@ -457,10 +462,10 @@ final class MeetingPanel {
                                              visibleFrames: frames) else { return }
         let limit = surface.widthAnchor.constraint(equalToConstant: fitted.width)
         limit.isActive = true
-        if let stack = surface.subviews.last as? NSStackView {
-            for case let label as NSTextField in stack.arrangedSubviews {
-                label.preferredMaxLayoutWidth = max(1, fitted.width - 28)
-            }
+        let rowWidth = max(1, fitted.width - 28)
+        for constraint in surface.rowWidths {
+            constraint.constant = rowWidth
+            (constraint.firstItem as? NSTextField)?.preferredMaxLayoutWidth = rowWidth
         }
         let height = ceil(surface.fittingSize.height)
         limit.isActive = false

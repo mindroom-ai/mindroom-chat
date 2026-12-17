@@ -511,7 +511,7 @@ private final class MeetingHelper {
             if active.shouldAutoEnd(snapshot: snapshot, now: now) { finish(active, reason: "auto-end"); return }
             let inventory = inputReader.read(excluding: active.audio?.aggregate)
             if !active.paused { pump(active, snapshot: snapshot, inventory: inventory) }
-            else if knownLost(active, inventory: inventory) { disconnected(active) }
+            else if inventory?.confirmsLoss(of: active.pin) == true { disconnected(active) }
             if session === active { reconcile(active, snapshot: snapshot, inventory: inventory) }
             return
         }
@@ -529,11 +529,6 @@ private final class MeetingHelper {
         showPrompt(target, manual: false, snapshot: snapshot)
     }
 
-    private func knownLost(_ active: MeetingSession, inventory: MeetingInputInventory?) -> Bool {
-        guard let pin = active.pin, let inventory, inventory.resolve(pin) == nil else { return false }
-        return !inventory.unresolved || inventory.inputs.contains { $0.uid == pin.uid }
-    }
-
     private func disconnected(_ active: MeetingSession) {
         active.pin = nil
         active.pauseNote = "Mic disconnected. Choose a microphone, then Resume."
@@ -544,8 +539,10 @@ private final class MeetingHelper {
                       approval: MeetingInputPin? = nil) {
         let now = self.now
         let scope = snapshot.scope(active.app)
-        let lost = knownLost(active, inventory: inventory)
-        if lost && now >= (active.wakeUntil ?? now) { disconnected(active); return }
+        if inventory?.confirmsLoss(of: active.pin) == true, now >= (active.wakeUntil ?? now) {
+            disconnected(active)
+            return
+        }
         let input = inventory?.resolve(active.pin)
         let devices = inventory?.topology ?? MeetingDevices(input: nil, output: nil, available: nil)
         if let audio = active.audio, let input, input.object == audio.boundInput?.object,
