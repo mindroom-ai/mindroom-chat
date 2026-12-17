@@ -362,9 +362,7 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
 test('full-screen stepping leaves the kept thread recovery control alone', async ({ page }) => {
   test.setTimeout(180_000);
   const [first, neighbor] = (await openOrchard(page, 'recovery', 1600)) as [string, string];
-  await card(page, neighbor).click();
-  await banner(page).getByRole('button', { name: 'Thread options', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
+  await card(page, neighbor).click({ modifiers: ['ControlOrMeta'] });
   await expect(page.getByTestId('second-thread-panel')).toBeVisible();
   await card(page, first).click();
   await page.setViewportSize({ width: 790, height: 780 });
@@ -401,10 +399,12 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await choose('Attach files', 'orchard-original.png');
   await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
   await column.getByRole('button', { name: 'Send message', exact: true }).click();
-  const row = column.locator('[data-message-id]').filter({
+  const original = column.locator('[data-message-id]').filter({
     has: page.getByRole('img', { name: 'orchard-original.png', exact: true }),
   });
-  await expect(row).toBeVisible({ timeout: 30_000 });
+  await expect(original).toBeVisible({ timeout: 30_000 });
+  const id = await original.getAttribute('data-message-id');
+  const row = column.locator(`[data-message-id="${id}"]`);
   await row.hover();
   await row.getByRole('button', { name: 'Edit Message', exact: true }).click();
   const caption = row.locator('[data-editable-name="MediaMessageEditor"]');
@@ -414,6 +414,7 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await expect(replacement).toBeVisible();
 
   await nextThread(page).evaluate((button: HTMLButtonElement) => button.click());
+  await expect.poll(() => openThread(page)).toBe(first);
   await banner(page).getByRole('button', { name: 'Thread options', exact: true }).focus();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await settle(page);
