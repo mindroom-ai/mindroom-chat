@@ -1336,7 +1336,7 @@ describe('useToolTraceMarkerParserOptions', () => {
     );
     let renderer!: ReactTestRenderer;
     act(() => {
-      renderer = create(parse(html, opts));
+      renderer = create(React.createElement(React.Fragment, null, parse(html, opts)));
     });
 
     const toggle = renderer.root.findByType('button');
