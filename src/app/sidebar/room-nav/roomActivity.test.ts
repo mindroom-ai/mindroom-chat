@@ -173,6 +173,33 @@ describe('roomActivity helpers', () => {
     expect(getRoomActivityTimestamp(summaryRoom)).toBe(750);
   });
 
+  it('retains the bundled public activity when the SDK points at a newer quiet reply', async () => {
+    const room = makeRealRooms('!quiet:example.org').rooms[0]!;
+    const id = room.roomId;
+    const route = rel('m.thread', '$root');
+    const publicReply = msg(id, '$public', 200, route);
+    const root = msg(id, '$root', 100, undefined, {
+      'm.relations': { 'm.thread': { latest_event: publicReply.event, count: 1 } },
+    });
+    const draft = msg(id, '$draft', 300, {
+      ...route,
+      msgtype: 'm.notice',
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+    });
+    await addLive(room, root);
+    const thread = room.createThread('$root', root, [], false);
+    setKnownMindroomAgents(room.myUserId, new Set([draft.getSender()!]));
+    try {
+      expect(getRoomActivityTimestamp(room)).toBe(200);
+      thread.replyToEvent = draft;
+      expect(getRoomActivityTimestamp(room)).toBe(200);
+    } finally {
+      setKnownMindroomAgents(room.myUserId, new Set());
+    }
+  });
+
   it('lifts parent rooms by descendant sub-room activity and breaks ties by input order', () => {
     const fakeList = [
       fakeRoom('!a', 100),

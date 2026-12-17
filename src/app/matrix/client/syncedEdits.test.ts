@@ -13,6 +13,7 @@ import {
   getFinishingEdit,
   getSyncedEdit,
   hasStreamEnded,
+  isQuietBeforeDelivery,
   keepSyncedEdits,
   onSyncedEditForgotten,
 } from './syncedEdits';
@@ -72,6 +73,35 @@ const decrypt = async (
   } as never);
   return event;
 };
+
+it('keeps an encrypted draft quiet when its checkpoint decrypts first', async () => {
+  const viewer = '@viewer:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const room = new Room('!room:example.org', mx, viewer);
+  mx.store.storeRoom(room);
+  const flags = {
+    'io.mindroom.stream_status': 'streaming',
+    'io.mindroom.quiet_progress': true,
+    'io.mindroom.suppress_push': true,
+  };
+  const parent = new MatrixEvent({ ...reply.event, content: { ...reply.event.content, ...flags } });
+  const checkpoint = edit('$checkpoint', 2, 'streaming');
+  const stop = keepSyncedEdits(mx);
+  try {
+    expect(isQuietBeforeDelivery(parent, room)).toBe(true);
+    await decrypt(checkpoint, {
+      ...checkpoint.getWireContent(),
+      ...flags,
+      msgtype: 'm.notice',
+      'm.new_content': { msgtype: 'm.notice', body: 'Draft', ...flags },
+    });
+    mx.emit(MatrixEventEvent.Decrypted, checkpoint);
+    expect(parent.getClearContent()).toBeFalsy();
+    expect(isQuietBeforeDelivery(parent, room)).toBe(true);
+  } finally {
+    stop();
+  }
+});
 
 describe('reply status from the event content guard', () => {
   const streaming = { msgtype: 'm.text', body: 'Hello', 'io.mindroom.stream_status': 'streaming' };

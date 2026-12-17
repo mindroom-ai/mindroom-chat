@@ -83,6 +83,27 @@ describe('getRoomUnreadInfo', () => {
     }
   );
 
+  it('offers a jump only when there is public news after the receipt', () => {
+    trustAgentsOfViewer('@reader:x');
+    const draft = new MatrixEvent({
+      event_id: '$draft',
+      sender: '@mindroom_notifier:x',
+      type: 'm.room.message',
+      content: {
+        msgtype: 'm.notice',
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.quiet_progress': true,
+        'io.mindroom.suppress_push': true,
+      },
+    });
+    expect(getRoomUnreadInfo(makeRoom(['$read'], '$read', [], draft), true)).toBeUndefined();
+    expect(getRoomUnreadInfo(makeRoom(['$read', '$public'], '$read', [], draft), true)).toEqual({
+      readUptoEventId: '$read',
+      inLiveTimeline: true,
+      scrollTo: true,
+    });
+  });
+
   it.each(['io.mindroom.scheduled.run', 'm.room.encrypted'])(
     'does not add a New messages marker for a trailing %s silent audit after my message',
     (type) => {

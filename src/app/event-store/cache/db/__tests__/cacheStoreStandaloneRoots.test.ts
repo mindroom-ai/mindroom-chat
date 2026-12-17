@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { createClient, Room, type IEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache, saveThreadEventsToCache } from '..';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../cacheStoreStandaloneRoots';
 import { clearRoomTailDiscontinuity, markRoomTailDiscontinuity } from '../cacheStoreDiscontinuity';
 import { updateRoomOfflineProgress } from '../cacheStoreMeta';
+import { isZeroReplyStandaloneThreadRootCandidate } from '../../../threads/compactThreadRootData';
 
 const sessionId = 'standalone-cache-test';
 const roomId = '!room:example.org';
@@ -67,6 +68,26 @@ it('skips marked encrypted carriers from the scheduler, not ordinary senders', (
       room
     )
   ).toBe(true);
+});
+
+it('does not create standalone cards for encrypted quiet notices from managed senders', () => {
+  const viewer = '@reader:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const room = new Room(roomId, mx, viewer);
+  const sealed = {
+    ...message('$sealed', 1),
+    type: 'm.room.encrypted',
+    content: {
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+    },
+  };
+  const draft = { ...sealed, sender: '@mindroom_router_test:example.org' };
+  expect(isRawStandaloneRootCandidate(sealed, roomId, room)).toBe(true);
+  expect(isZeroReplyStandaloneThreadRootCandidate(new MatrixEvent(sealed), 2, room)).toBe(true);
+  expect(isRawStandaloneRootCandidate(draft, roomId, room)).toBe(false);
+  expect(isZeroReplyStandaloneThreadRootCandidate(new MatrixEvent(draft), 2, room)).toBe(false);
 });
 
 it('scans bounded room-scope chunks, with durable progress independent of room pagination', async () => {

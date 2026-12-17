@@ -518,6 +518,14 @@ describe('live silent replies', () => {
     expect(dateTile).not.toBeNull();
     expect(dateTile).not.toBe(live.closest('[data-index]'));
     expect(dateTile).toBe(auditLabel.closest('[data-index]'));
+    const estimate = (prior: MatrixEvent[]) => {
+      const { rows, view } = projectThreadSilentRuns(
+        [event(ROOT, -100), ...prior], [audit], ROOT, undefined, new Set(), room
+      );
+      return threadTimelineRowSizing({ threadEvents: rows, compactLayout: false, silentRuns: view })
+        .estimateSize(rows.indexOf(audit));
+    };
+    expect(estimate([parent])).toBe(estimate([]));
   });
 
   it('only presents clear quiet notices from trusted, non-ignored agents in the owning room', async () => {

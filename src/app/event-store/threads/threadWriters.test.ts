@@ -102,6 +102,27 @@ describe('readRawThreadReplies', () => {
     expect(collectThreadWriterIds(events, ROOT)).toEqual([ADA]);
   });
 
+  it('counts a quiet reply for completeness without adding its sender to People', () => {
+    const room = new Room('!room:example.org', createClient({ baseUrl: 'https://example.org', userId: ADA }), ADA);
+    const visible = reply(BEN);
+    const draft = reply(CY, ROOT, {
+      msgtype: 'm.notice',
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+    });
+    setKnownMindroomAgents(ADA, new Set([CY]));
+    try {
+      expect(readRawThreadReplies([visible.event, draft.event], ROOT, undefined, room)).toEqual({
+        replyCount: 2,
+        writerIds: [BEN],
+      });
+      expect(collectThreadWriterIds([visible, draft], ROOT, room)).toEqual([BEN]);
+    } finally {
+      setKnownMindroomAgents(ADA, new Set());
+    }
+  });
+
   it('counts a trusted silent wake without recording its sender from raw or SDK replies', () => {
     const client = createClient({ baseUrl: 'https://example.org', userId: ADA });
     const room = new Room('!room:example.org', client, ADA);

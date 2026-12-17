@@ -742,10 +742,10 @@ describe('a page with a redaction by someone who may not redact the event', () =
       content,
       unsigned: prevContent ? { prev_content: prevContent } : {},
     });
-  const moderatedRoom = () => {
+  const moderatedRoom = (roomVersion = '10') => {
     const live = new Room(ROOM, client, ALICE, { timelineSupport: true });
     live.currentState.setStateEvents([
-      state('m.room.create', '', { creator: ALICE, room_version: '10' }),
+      state('m.room.create', '', { creator: ALICE, room_version: roomVersion }),
       ...[ALICE, OTHER, MODERATOR].map((userId) =>
         state('m.room.member', userId, { membership: 'join' })
       ),
@@ -762,6 +762,34 @@ describe('a page with a redaction by someone who may not redact the event', () =
   const target = () => makeMessageEvent('$target', 1000, ALICE, 'visible');
   const redactionBy = (sender: string) =>
     makeRedactionEvent(`$redaction-${sender}`, 2000, '$target', sender);
+
+  const contentRedaction = (sender: string) => {
+    const { redacts, ...raw } = redactionBy(sender).event;
+    return new MatrixEvent({ ...raw, content: { redacts } });
+  };
+
+  it.each(['10', '11'])('hydrates a content-only retirement according to room v%s', (version) => {
+    const { live } = moderatedRoom(version);
+    const draft = target();
+    Object.assign(draft.getOriginalContent(), {
+      msgtype: 'm.notice',
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
+    });
+    hydrateCachedEvents({ room: live, events: [draft, contentRedaction(ALICE)] });
+    expect(draft.isRedacted()).toBe(version === '11');
+  });
+
+  it('cannot revive a rejected room-v11 redaction from a cached copy', async () => {
+    const { live, add } = moderatedRoom('11');
+    const original = target();
+    await add(original, contentRedaction(OTHER));
+    expect(original.isRedacted()).toBe(false);
+    const copy = target();
+    hydrateCachedEvents({ room: live, events: [copy, contentRedaction(OTHER)] });
+    expect(copy.isRedacted()).toBe(false);
+  });
 
   it('takes a redaction only in the page, though its moderator has left since', async () => {
     const { live, add } = moderatedRoom();

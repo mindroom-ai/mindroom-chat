@@ -17,6 +17,7 @@ import {
   getLongTextSource,
   hydrateLongTextSource,
 } from '../matrix/protocol/longText';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import { getSubagentRunStore } from '../messages/live/subagentRunStore';
@@ -166,6 +167,25 @@ describe('ThreadLiveStatusRows', () => {
     const { mx, room } = await setup([reply('$plain', 2000, {})]);
 
     expect(textOf(render(mx, room, false))).toEqual([]);
+  });
+
+  it('shows public running tools but not those inside a quiet disclosure', async () => {
+    setKnownMindroomAgents(ME, new Set([AGENT]));
+    try {
+      const draft = reply('$quiet', 4000, {
+        msgtype: 'm.notice',
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.quiet_progress': true,
+        'io.mindroom.suppress_push': true,
+        'io.mindroom.tool_trace': { version: 2, events: [started('private_sensor')] },
+      });
+      const { mx, room } = await setup([streamingReply, draft]);
+      const text = textOf(render(mx, room, true)).join(' ');
+      expect(text).toContain('shell, grep');
+      expect(text).not.toContain('private_sensor');
+    } finally {
+      setKnownMindroomAgents(ME, new Set());
+    }
   });
 
   it('shows what a busy thread runs and what it cost', async () => {

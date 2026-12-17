@@ -17,6 +17,7 @@ import {
 } from '../../matrix/protocol/secretRequest.test.shared';
 import { getBundledThreadPreviews, getThreadPreviewRevisionTs } from './threadBundledPreviews';
 import { hasLoadedEveryThreadReply } from './threadUtils';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { buildThreadHeaderViewModelFromRecord } from '../../threads/threadHeaderViewModel';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
@@ -331,6 +332,29 @@ describe('fresh-device bundled thread presentation', () => {
     const value = presentation(room, root);
     expect(value.summaryText).toBeUndefined();
     expect(value.latestReplyPreviewText).toBeUndefined();
+  });
+
+  it('keeps the only bundled public reply while a newer quiet reply is working', () => {
+    const earlier = reply('$earlier', 'Public finding', 2000);
+    const { room, root } = fixture({ latest_event: earlier, 'io.mindroom.latest_reply': earlier });
+    const raw = reply('$quiet', 'Private draft', 3000);
+    const draft = new MatrixEvent({
+      ...raw,
+      room_id: roomId,
+      content: {
+        ...raw.content,
+        msgtype: 'm.notice',
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.quiet_progress': true,
+        'io.mindroom.suppress_push': true,
+      },
+    });
+    setKnownMindroomAgents(userId, new Set([author]));
+    try {
+      expect(presentation(room, root, [draft]).latestReplyPreviewText).toBe('Public finding');
+    } finally {
+      setKnownMindroomAgents(userId, new Set());
+    }
   });
 
   it('drops a bundled reply once the device knows newer thread events than the bundle', () => {
