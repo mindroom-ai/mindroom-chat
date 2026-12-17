@@ -401,7 +401,7 @@ describe('fresh-device bundled thread presentation', () => {
     const draft = new MatrixEvent({ ...quietReply(), room_id: roomId });
     try {
       room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
-      room.createThread(rootId, root, [draft], false);
+      const thread = room.createThread(rootId, root, [draft], false);
       const writer = '@writer:example.org';
       const record = () =>
         buildThreadRecord({
@@ -426,11 +426,14 @@ describe('fresh-device bundled thread presentation', () => {
       expect(after.presentation.replyParticipantIds).toEqual([writer]);
       expect(matchesThreadPeopleFilter(after, [author])).toBe(false);
       expect(matchesThreadPeopleFilter(after, [writer])).toBe(true);
-      expect(after.status.replyCount).toBe(1);
-      expect(after.presentation.messageCount).toBe(1);
+      // One reported reply plus the SDK's newly loaded quiet reply still count as two.
+      expect(thread.length).toBe(2);
+      expect(after.status.replyCount).toBe(2);
+      expect(after.presentation.messageCount).toBe(2);
 
       const publicReply = new MatrixEvent({
-        ...reply('$public', 'Public finding', 4000), room_id: roomId,
+        ...reply('$public', 'Public finding', 4000),
+        room_id: roomId,
       });
       await room.addLiveEvents([publicReply], { addToState: false });
       const posted = record();
