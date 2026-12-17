@@ -193,6 +193,32 @@ describe('thread receipt unread state with SDK models', () => {
     expect(requests).toHaveBeenCalledTimes(4);
   });
 
+  it.each([true, false])(
+    'opens from an explicit room read only if accepted (%s)',
+    async (accepted) => {
+      const { mx, room, thread, requests } = await setupRoom();
+      const card = message('$card', 4000);
+      room.getUnfilteredTimelineSet().addLiveEvent(card, { addToState: false });
+      if (!accepted) requests.mockRejectedValueOnce(new Error('Receipt failed'));
+      await markRoomAndThreadsAsRead(mx, ROOM_ID, true);
+      expect(requests).toHaveBeenCalledExactlyOnceWith(
+        'POST',
+        expect.stringMatching(/m\.read\.private\/%24card$/),
+        undefined,
+        {}
+      );
+
+      const replay = new Room(ROOM_ID, mx, USER_ID);
+      const reply = message('$reply', 3000, '$root');
+      const later = message('$later', 5000, '$root');
+      expect(openingRow(replay, '$root', thread.rootEvent!)).toBe(accepted ? null : '$root');
+      expect(openingRow(replay, '$root', reply, later)).toBe(accepted ? '$later' : '$reply');
+      expect(exactThreadReceiptState(replay, USER_ID, '$root').readUpToTs).toBeUndefined();
+      const otherRoom = new Room('!other:example.org', mx, USER_ID);
+      expect(getMainTimelineReadTs(otherRoom, USER_ID, undefined, true)).toBe(-Infinity);
+    }
+  );
+
   it('does not carry a guest echo or a late signout response into a reload', async () => {
     const { mx, room, requests } = await setupRoom();
     const root = room.findEventById('$root')!;

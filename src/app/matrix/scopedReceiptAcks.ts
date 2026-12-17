@@ -12,6 +12,7 @@ import { confirmedReceiptTarget } from './receiptTargets';
 import { boundedReceiptFacts } from './threadReceiptTargets';
 
 // A successful POST can precede saved sync. Keep its exact position, not the SDK's local echo.
+// An empty scope is room-wide, distinct from the main timeline and each thread.
 type Ack = [roomId: string, scope: string, eventId: string, ts: number];
 const keyOf = (user: string) => `mindroom.scopedReceiptAcks:${encodeURIComponent(user)}`;
 const scopeKey = (roomId: string, scope: string) => `${roomId}\n${scope}`;
@@ -23,7 +24,7 @@ const valid = (value: unknown): value is Ack =>
   Array.isArray(value) &&
   value.length === 4 &&
   isRoomId(value[0]) &&
-  (value[1] === MAIN_ROOM_TIMELINE || isEventId(value[1])) &&
+  (value[1] === '' || value[1] === MAIN_ROOM_TIMELINE || isEventId(value[1])) &&
   isEventId(value[2]) &&
   Number.isFinite(value[3]);
 const parse = (raw: string | null): Ack[] => {
@@ -60,7 +61,10 @@ export const scopedReceiptAcks = (user: string, roomId: string, scope: string) =
   accountOf(user).byScope.get(scopeKey(roomId, scope)) ?? [];
 
 export const mainReceiptAckTs = (user: string, roomId: string) =>
-  scopedReceiptAcks(user, roomId, MAIN_ROOM_TIMELINE)[0]?.[3] ?? -Infinity;
+  Math.max(
+    scopedReceiptAcks(user, roomId, MAIN_ROOM_TIMELINE)[0]?.[3] ?? -Infinity,
+    scopedReceiptAcks(user, roomId, '')[0]?.[3] ?? -Infinity
+  );
 
 export const clearScopedReceiptAcks = (user: string) => {
   accounts.delete(user);
@@ -83,7 +87,9 @@ export const sendScopedReceipt = async (
   // Register before the SDK emits its synchronous optimistic echo.
   if (valid(ack)) pending.add(ack);
   try {
-    const posted = mx.sendReceipt(event, type, { thread_id: scope });
+    const posted = scope
+      ? mx.sendReceipt(event, type, { thread_id: scope })
+      : mx.sendReadReceipt(event, type, true);
     await posted;
     if (
       posted === undefined ||

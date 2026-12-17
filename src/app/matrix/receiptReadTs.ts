@@ -372,12 +372,19 @@ export const exactThreadReceiptState = (
   const readPositions = new Map<string | undefined, number>();
   const advance = (id: string | undefined, ts: number) =>
     readPositions.set(id, Math.max(readPositions.get(id) ?? -Infinity, ts));
+  const roomId = room?.roomId ?? thread?.roomId;
+  if (acknowledgedOnly && roomId) {
+    for (const scope of ['', threadId]) {
+      for (const [, , id, ts] of scopedReceiptAcks(userId, roomId, scope)) advance(id, ts);
+    }
+  }
   const findHeld = (id: string) =>
     thread?.findEventById?.(id) ??
     findRoomReceiptEvent(room, id, lookup) ??
     knownEvents.find((event) => event?.getId() === id) ??
     knownTargets?.get(id);
   for (const { eventId, ts } of unthreadedReceipts(room, userId, acknowledgedOnly)) {
+    if (acknowledgedOnly && readPositions.has(eventId)) continue;
     const resolved = eventId
       ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
       : undefined;
@@ -385,11 +392,7 @@ export const exactThreadReceiptState = (
     else if (includeUnresolvedUnthreaded) advance(eventId, ts);
     else onUnresolved?.();
   }
-  const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
-  if (acknowledgedOnly && roomId) {
-    for (const [, , id, ts] of scopedReceiptAcks(userId, roomId, threadId)) advance(id, ts);
-  }
   for (const id of threadedReceiptEventIds(room, userId, threadId, thread, acknowledgedOnly)) {
     if (acknowledgedOnly && readPositions.has(id)) continue;
     const raw = find(id);

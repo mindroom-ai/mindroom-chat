@@ -27,7 +27,14 @@ import {
   markThreadFinishAsRead,
   threadOpeningReceiptTarget,
 } from '../notifications/readReceipts';
-import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
+import {
+  getEditedEvent,
+  getLatestMessageContent,
+  getMemberDisplayName,
+  isReadableEdit,
+} from '../matrix/room';
+import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { scheduleReconcile } from '../event-store/engine';
 import { ThreadTimelineHeader } from '../threads/ThreadTimelineHeader';
 import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
@@ -1641,25 +1648,44 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { paginateBack: paginateThreadBack } = threadPagination;
   const handleLoadOlderThread = useCallback(() => void paginateThreadBack(), [paginateThreadBack]);
 
-  const openingEvents = useLatestRef(opening?.events);
+  const yieldOpeningForRepair = useLatestRef((reply: MatrixEvent, finish: MatrixEvent) => {
+    if (
+      !opening?.revealed ||
+      !bottomFollow.isOpeningThread(visit) ||
+      ledger.hasThreadReaderChoice() ||
+      !viewerId ||
+      reply.getSender() === viewerId ||
+      reply.threadRootId !== threadId ||
+      !opening.events.some((event) => event.getId() === reply.getId()) ||
+      !hasOwnTerminalStreamMetadata(finish.getContent()) ||
+      !isReadableEdit(finish)
+    )
+      return false;
+    const state = exactThreadReceiptState(room, viewerId, threadId, {
+      thread: threadState.thread,
+      knownEvents: [reply, finish],
+      includeUnresolvedUnthreaded: false,
+      acknowledgedOnly: true,
+    });
+    if (isAfterThreadReceipt(state, reply) || !isAfterThreadReceipt(state, reply, finish))
+      return false;
+    // The read placeholder fit at Latest; do not carry that landing into the unread answer.
+    bottomFollow.disarm();
+    return true;
+  });
   const onEditsApplied = useCallback(
-    (repaired: readonly MatrixEvent[]) => {
-      // A backfill may have started before the opening was visible.
-      const snapshot = openingEvents.current;
-      if (
-        !snapshot ||
-        readerScrolledRef.current.value ||
-        bottomFollow.isArmed() ||
-        repaired.some((event) => !snapshot.some((row) => row.getId() === event.getId()))
-      ) {
-        followRepairedEdits();
-      }
+    (keepPosition: boolean) => {
+      if (!keepPosition) followRepairedEdits();
       forceDataRender();
     },
-    [bottomFollow, followRepairedEdits, openingEvents, readerScrolledRef]
+    [followRepairedEdits]
   );
   useThreadEditBackfillController({
     eventId,
+    onBeforeEditApplied: useCallback(
+      (reply, edit) => yieldOpeningForRepair.current(reply, edit),
+      [yieldOpeningForRepair]
+    ),
     onEditsApplied,
     mx,
     beginThreadCacheWrite,

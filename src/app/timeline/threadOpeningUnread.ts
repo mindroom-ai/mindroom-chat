@@ -4,7 +4,6 @@ import { collectThreadReceiptEvents, getFinishingEdit } from '../event-store/thr
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { getEditedEvent } from '../matrix/room';
-import { mainReceiptAckTs } from '../matrix/scopedReceiptAcks';
 
 /** The first unread row, null for Latest, or undefined while the boundary is unknown. */
 export const firstUnreadThreadRow = ({
@@ -27,10 +26,7 @@ export const firstUnreadThreadRow = ({
   const root = events.find((event) => event.getId() === threadId);
   const rootRow = root && visibleRow(root);
   if (root && rootRow) {
-    const readTs = Math.max(
-      getMainTimelineReadTs(room, viewerId, undefined, true),
-      mainReceiptAckTs(viewerId, room.roomId)
-    );
+    const readTs = getMainTimelineReadTs(room, viewerId, undefined, true);
     if (isMainTimelineMessageUnread(room, root, viewerId, readTs)) return rootRow;
   }
   const replies = events.flatMap((event) => {

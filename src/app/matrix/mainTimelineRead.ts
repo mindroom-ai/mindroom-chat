@@ -3,6 +3,7 @@ import { isSeenThreadRoot } from './seenThreadRoots';
 import { isUnmarkedNotice } from './protocol/conversationNotice';
 import { hasActiveRoomMindroomAgent } from './protocol/agentTrustStore';
 import { contextReceiptReadTs, receiptReadTs, type RoomReceiptLookup } from './receiptReadTs';
+import { mainReceiptAckTs } from './scopedReceiptAcks';
 
 /**
  * When the user last read the room's main timeline: the newest of the events their main and
@@ -18,6 +19,7 @@ export const getMainTimelineReadTs = (
   acknowledgedOnly = false
 ): number => {
   let readTs = contextReceiptReadTs(room, userId, lookup, acknowledgedOnly) ?? -Infinity;
+  if (acknowledgedOnly) readTs = Math.max(readTs, mainReceiptAckTs(userId, room.roomId));
   for (const type of [ReceiptType.Read, ReceiptType.ReadPrivate]) {
     for (const ignoreSynthesized of acknowledgedOnly ? [true] : [false, true]) {
       // Optional call: room stand-ins in tests often have no receipts.

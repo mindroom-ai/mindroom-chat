@@ -22,6 +22,7 @@ const MAX_CONCURRENT_THREAD_EDIT_REPAIRS = 4;
 
 export const useThreadEditBackfillController = ({
   eventId,
+  onBeforeEditApplied,
   onEditsApplied,
   mx,
   beginThreadCacheWrite,
@@ -35,7 +36,9 @@ export const useThreadEditBackfillController = ({
   threadTailLoaded,
 }: {
   eventId?: string;
-  onEditsApplied: (events: readonly MatrixEvent[]) => void;
+  /** Yield Latest placement before an edit changes the row's geometry. */
+  onBeforeEditApplied?: (reply: MatrixEvent, edit: MatrixEvent) => boolean;
+  onEditsApplied: (keepPosition: boolean) => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
@@ -141,7 +144,8 @@ export const useThreadEditBackfillController = ({
 
     const loadMissingThreadEdits = async () => {
       const persistThreadEventCache = beginThreadCacheWrite();
-      const repaired: MatrixEvent[] = [];
+      let repaired = 0;
+      let keepPosition = false;
       const concurrency = MAX_CONCURRENT_THREAD_EDIT_REPAIRS - inFlight.size;
       let cursor = 0;
 
@@ -240,8 +244,9 @@ export const useThreadEditBackfillController = ({
               continue;
             }
 
+            if (onBeforeEditApplied?.(mEvent, latestEdit)) keepPosition = true;
             mEvent.makeReplaced(latestEdit);
-            repaired.push(mEvent);
+            repaired += 1;
             logEditDebug('threadBackfill:applied', {
               threadId,
               eventId: targetEventId,
@@ -269,7 +274,7 @@ export const useThreadEditBackfillController = ({
 
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-      if (repaired.length && !isStale()) {
+      if (repaired && !isStale()) {
         const currentThread = room.getThread(threadId);
         const currentThreadTimelineSet = currentThread?.getUnfilteredTimelineSet();
         const firstThreadTimeline = currentThreadTimelineSet
@@ -278,7 +283,7 @@ export const useThreadEditBackfillController = ({
 
         logEditDebug('threadBackfill:updated', {
           threadId,
-          updatedCount: repaired.length,
+          updatedCount: repaired,
         });
         persistThreadEventCache(
           threadId,
@@ -287,7 +292,7 @@ export const useThreadEditBackfillController = ({
           firstThreadTimeline?.getBackwardPaginationTokenForCache(),
           threadTailLoaded
         );
-        onEditsApplied(repaired);
+        onEditsApplied(keepPosition);
         notifyThreadEventsChanged();
       } else {
         logEditDebug('threadBackfill:noUpdate', {
@@ -306,6 +311,7 @@ export const useThreadEditBackfillController = ({
   }, [
     approvalRepairOwned,
     eventId,
+    onBeforeEditApplied,
     onEditsApplied,
     mx,
     beginThreadCacheWrite,

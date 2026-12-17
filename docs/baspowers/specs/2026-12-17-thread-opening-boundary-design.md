@@ -28,6 +28,7 @@ Thread opening and receipt send deduplication bridge the gap between a successfu
 Unread counts, Activity and thread lists keep using their existing read state.
 Keep a bounded, account-scoped lower bound for the exact room and receipt scope, using the acknowledged event identity and event time, not the request time.
 A main receipt must never read a thread reply, and a thread receipt must never read another thread.
+An accepted unthreaded Mark as Read covers the whole room under its own scope.
 An attempted send, a synthetic echo or a remembered target alone cannot create this durable evidence.
 Combine it with existing positions without moving backwards, including when a finishing edit ties its reply.
 Clear it with the account and tolerate unavailable storage.
@@ -37,6 +38,7 @@ The timeline maps the decision to a visible row and freezes the opening target o
 The existing viewport owner places the divider or Latest and gives way to reader actions.
 The existing 1,500 ms cutoff always reveals available content and ends unread selection without a speculative opening receipt.
 Ordinary Latest placement still owns a caught-up opening when an answer grows after reveal or when the first page arrives after the cutoff.
+A recovered unread finish on a revealed read placeholder instead keeps the start of the answer in view until the reader reaches the end.
 No second timer, full-history fetch, extra sync request or post-reveal unread jump is needed.
 
 ## Proof

@@ -672,7 +672,7 @@ export const markRoomAndThreadsAsRead = async (
   const target = newer(latestLocal, remote?.ok ? remote.event : undefined);
   if (!target) return;
   const sendReceipt = () =>
-    mx.sendReadReceipt(inRoom(target, roomId), receiptTypeFor(hideActivity), true);
+    sendScopedReceipt(mx, inRoom(target, roomId), receiptTypeFor(hideActivity), '');
   try {
     await (remote?.ok === false ? sendReceipt() : sendOwnReceipt(sendReceipt));
   } catch {

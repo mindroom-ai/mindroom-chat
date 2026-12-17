@@ -388,11 +388,11 @@ const recoverFinish = async (page: Page, returnToEdge: boolean) => {
   await threadHistory.settlePaint(page);
   await expect(box.getByText(firstParagraph)).toBeInViewport();
   await expect(box.getByText(lastParagraph)).not.toBeInViewport();
-  expect(dispatched).not.toContain(finish);
+  expect(dispatched).toEqual([]);
   await threadHistory.pointAtScroller(page);
   await page.mouse.wheel(0, 450);
   await expect(box.getByText(firstParagraph)).not.toBeInViewport();
-  expect(dispatched).not.toContain(finish);
+  expect(dispatched).toEqual([]);
   await page
     .getByTestId('thread-column')
     .getByRole('button', { name: 'Thread options', exact: true })
@@ -403,7 +403,7 @@ const recoverFinish = async (page: Page, returnToEdge: boolean) => {
   await expect(sideBox.getByText(lastParagraph)).toBeAttached();
   await expect(sideBox.getByText(lastParagraph)).not.toBeInViewport();
   await threadHistory.settlePaint(page);
-  expect(dispatched).not.toContain(finish);
+  expect(dispatched).toEqual([]);
   await side.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
   await expect(sideBox.getByText(lastParagraph)).toBeInViewport();
   await expect.poll(() => acknowledged).toContain(finish);
@@ -492,6 +492,9 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
   const short = { rootId: shortRoot, firstId: shortId, newestId: shortId };
   // Use a real main-scoped receipt, which must not read any replies.
   await postReadReceipt(HOMESERVER, reader.accessToken, roomId, tall.rootId, 'main');
+  const terminalId = holdSync
+    ? await send(people[0], { body: 'End of room for Mark as Read' })
+    : undefined;
   const sidecar = await holdSidecar(page, url);
   await page.addInitScript(recordFrames, TARGETS_KEY);
   await page.addInitScript(() => {
@@ -539,7 +542,7 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
     }
     return data;
   };
-  if (holdSync) {
+  if (terminalId) {
     await expect.poll(() => readJoinedRoomFromSavedSync(page, roomId)).toBeDefined();
     const sync = threadHistory.deferred<void>();
     let incremental = 0;
@@ -592,6 +595,29 @@ const threadOpenLandings = async (page: Page, browserName: string, holdSync = fa
         expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
       }
       expect(read.dispatched).toEqual(Array<string>(3).fill(backlog.newestId));
+      await test.step('an accepted room read covers a different thread before sync', async () => {
+        const response = page.waitForResponse((response) => {
+          const path = decodeURIComponent(new URL(response.url()).pathname);
+          const request = response.request();
+          return (
+            request.method() === 'POST' &&
+            path.includes(`/rooms/${roomId}/receipt/`) &&
+            path.endsWith(`/${terminalId}`) &&
+            (request.postDataJSON() as { thread_id?: string }).thread_id === undefined
+          );
+        });
+        await page.getByRole('link', { name: roomName }).first().click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Mark as Read', exact: true }).click();
+        const accepted = await response;
+        expect(accepted.ok()).toBe(true);
+        await accepted.finished();
+        await threadHistory.settlePaint(page);
+        await open(short);
+        for (const frame of await frames('stale-sync-after-room-read')) {
+          expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
+        }
+        expect(receipts(short.rootId).dispatched).toEqual([]);
+      });
     } finally {
       sync.resolve();
     }
