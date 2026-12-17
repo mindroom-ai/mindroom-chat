@@ -4,6 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import { MatrixClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import {
+  dragBack,
+  finishBack,
+  liftFinger,
+  mockSwipeWidth,
+} from '../../navigation/__tests__/swipeTouch';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
 import { MINDROOM_FAVICON_SRC } from '../../ui/branding/branding';
@@ -91,20 +98,27 @@ describe('room and space settings dialog', () => {
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
+    renderSettings();
+  });
+
+  const renderSettings = (size: ScreenSize = ScreenSize.Desktop) => {
     act(() =>
       root.render(
         <Provider store={createStore()}>
-          <Opener />
-          <RoomSettingsRenderer />
+          <ScreenSizeProvider value={size}>
+            <Opener />
+            <RoomSettingsRenderer />
+          </ScreenSizeProvider>
         </Provider>
       )
     );
-  });
+  };
 
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
     rooms.clear();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -190,4 +204,21 @@ describe('room and space settings dialog', () => {
     expect(dialogs()).toHaveLength(1);
     expect(parts()).toEqual({ permissions: 'false' });
   });
+
+  it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
+    'swipes back to the menu only on phones (%s)',
+    async (size) => {
+      renderSettings(size);
+      mockSwipeWidth();
+      act(() => openSettings(ROOM, RoomSettingsPage.PermissionsPage));
+      const detail = host.querySelector('[data-part="permissions"]')!;
+      dragBack(detail);
+      liftFinger(detail);
+      await finishBack();
+
+      expect(dialogs()).toHaveLength(1);
+      expect(menuEntry('General')).toBeTruthy();
+      expect(detail.isConnected).toBe(size === ScreenSize.Desktop);
+    }
+  );
 });

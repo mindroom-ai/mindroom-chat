@@ -9,6 +9,7 @@ import { PageNav, PageNavContent, PageNavHeader, PageRoot } from '../../ui/page/
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
+import { PhoneSwipeBackStage } from '../../navigation/PhoneSwipeBackStage';
 import { RoomSettingsMenuTitle, SettingsMenu, SettingsMenuRow } from '../../ui/settings/frame.css';
 import { SettingsCard } from '../../ui/settings/SettingsCard';
 import { SettingsPageFrame } from '../../ui/settings/SettingsPageFrame';
@@ -193,18 +194,29 @@ export function RoomSettings(props: {
     </PageNav>
   );
 
-  return (
-    <PageRoot nav={(!phone || page === undefined) && nav}>
-      {page !== undefined && (
-        <SelectedPage
-          key={page}
-          page={page}
-          room={room}
-          space={space}
-          requestClose={closePage}
-          closeDialog={requestClose}
-        />
-      )}
+  const detail =
+    page === undefined ? undefined : (
+      <SelectedPage
+        key={page}
+        page={page}
+        room={room}
+        space={space}
+        requestClose={closePage}
+        closeDialog={requestClose}
+      />
+    );
+
+  return phone ? (
+    <PageRoot nav={null}>
+      <PhoneSwipeBackStage
+        enabled={page !== undefined}
+        activeKey={page}
+        under={nav}
+        detail={detail}
+        onBack={closePage}
+      />
     </PageRoot>
+  ) : (
+    <PageRoot nav={nav}>{detail}</PageRoot>
   );
 }
