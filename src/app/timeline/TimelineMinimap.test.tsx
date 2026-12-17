@@ -2,17 +2,26 @@
 import { type ComponentProps, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createClient, MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import * as attachmentRepository from '../event-store/cache/attachmentRepository';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
+import {
+  createPasteMarker,
+  formatPasteMarkerAsHtml,
+  getPasteFileName,
+  withPasteAttachmentMetadata,
+} from '../matrix/protocol/pasteAttachmentMarker';
+import { SUBMISSION_CONTENT_KEY, type SubmissionPart } from '../matrix/protocol/submission';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { attachmentSendRows, EMPTY_ATTACHMENT_SEND_ROWS } from './attachmentSendRows';
 import { TimelineMinimap as Rail, useTimelineMinimapInView } from './TimelineMinimap';
 import * as css from './TimelineMinimap.css';
 import {
   TIMELINE_MINIMAP_MAX_SLOTS,
   TimelineMinimapItem,
+  deriveTimelineMinimapItems,
   resolveTimelineMinimapSlotIndex,
   resolveTimelineMinimapTopPercent,
 } from './timelineMinimapViewModel';
@@ -103,33 +112,37 @@ function InViewHarness({ items }: { items: readonly TimelineMinimapItem[] }) {
 describe('TimelineMinimap', () => {
   it('mounts only the selected message, shows its formatted edit and never activates its links or disclosures', () => {
     const bodyEvent = message('$root', { body: 'Original route' });
-    const items = [
-      { id: '$root', bodyEvent },
-      item('$b', 'Second turn\nBring https://example.org/checklist'),
-    ];
-    const show = () => <TimelineMinimap items={items} stripMap={new Map()} onSelect={vi.fn()} />;
-    const { container, rerender } = render(show());
+    const next = message('$b', { body: 'Second turn\nBring https://example.org/checklist' });
+    const show = (events: MatrixEvent[]) => (
+      <TimelineMinimap
+        items={deriveTimelineMinimapItems(events, EMPTY_ATTACHMENT_SEND_ROWS, () => false)}
+        stripMap={new Map()}
+        onSelect={vi.fn()}
+      />
+    );
+    const { container, rerender } = render(show([bodyEvent, next]));
     const rail = screen.getByRole('slider');
     expect(screen.queryByText('Original route')).toBeNull();
     fireEvent.focus(rail);
     expect(rail.getAttribute('aria-valuetext')).toBe('Original route');
 
-    bodyEvent.makeReplaced(
-      message('$edit', {
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
-        'm.new_content': {
-          msgtype: 'm.text',
-          body: '> <@other:example.org> Quoted history\n\nPlain fallback, Closed notes, Hidden stop',
-          format: 'org.matrix.custom.html',
-          formatted_body:
-            '<mx-reply>Quoted history</mx-reply><p>Check the <strong>route</strong>.</p>' +
-            '<p>See <a href="https://example.org/route">the map</a> or https://example.org/backup.</p>' +
-            '<pre><code>next_stop()</code></pre><img src="mxc://example.org/file" alt="map sketch">' +
-            '<details><summary>Notes</summary>Closed notes</details><span data-mx-spoiler>Hidden stop</span>',
-        },
-      })
-    );
-    rerender(show());
+    const replacement = message('$edit', {
+      body: '* Check the route.',
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: '> <@other:example.org> Quoted history\n\nPlain fallback, Closed notes, Hidden stop',
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<mx-reply>Quoted history</mx-reply><p>Check the <strong>route</strong>.</p>' +
+          '<p>See <a href="https://example.org/route">the map</a> or https://example.org/backup.</p>' +
+          '<pre><code>next_stop()</code></pre><img src="mxc://example.org/file" alt="map sketch">' +
+          '<details><summary>Notes</summary>Closed notes</details><span data-mx-spoiler>Hidden stop</span>',
+      },
+    });
+    bodyEvent.makeReplaced(replacement);
+    // Thread bootstrap can load the replacement alongside the two actual messages.
+    rerender(show([bodyEvent, replacement, next]));
     const preview = container.querySelector(`.${css.MinimapPreviewBody}`);
     expect(preview?.querySelector('strong')?.textContent).toBe('route');
     expect(preview?.querySelector('pre code')?.textContent).toBe('next_stop()');
@@ -194,6 +207,59 @@ describe('TimelineMinimap', () => {
       'Use the south pier instead?'
     );
     expect(rail.getAttribute('aria-valuetext')).toBe('Use the south pier instead?');
+  });
+
+  it('shows a static paste badge in a grouped composer caption, not the serialized marker', () => {
+    const id = 'paste-a3f19c';
+    const paste = { id, chars: 33727, fileName: getPasteFileName(id) };
+    const raw = createPasteMarker(paste);
+    const part = (index: number, role: SubmissionPart['role']): SubmissionPart => ({
+      version: 2,
+      id: 'paste-send',
+      index,
+      total: 2,
+      more: index === 0,
+      role,
+    });
+    const anchor = message(
+      '$file',
+      withPasteAttachmentMetadata(
+        {
+          msgtype: 'm.file',
+          body: paste.fileName,
+          url: 'mxc://example.org/paste',
+          info: { mimetype: 'text/plain' },
+          [SUBMISSION_CONTENT_KEY]: part(0, 'attachment'),
+        },
+        paste
+      )
+    );
+    const caption = message('$caption', {
+      body: `${raw}\n\nCan you check this route?`,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>${formatPasteMarkerAsHtml({ ...paste, raw })}</p><p>Can you check this route?</p>`,
+      [SUBMISSION_CONTENT_KEY]: part(1, 'caption'),
+    });
+    const rows = [anchor, caption, message('$b', { body: 'Next question' })];
+    const room = new Room(anchor.getRoomId()!, mx, ME);
+    const groups = attachmentSendRows({ room, rows });
+    const items = deriveTimelineMinimapItems(rows, groups, () => false);
+    expect(items[0]).toEqual({ id: '$file', bodyEvent: caption });
+    const { container } = render(
+      <TimelineMinimap items={items} stripMap={new Map()} onSelect={vi.fn()} />
+    );
+    const rail = screen.getByRole('slider');
+    fireEvent.focus(rail);
+    const preview = container.querySelector(`.${css.MinimapPreviewBody}`);
+    expect(preview?.querySelector('[data-mindroom-paste-badge]')?.textContent).toBe(
+      'Pasted text · 33.7K chars'
+    );
+    for (const text of [preview?.textContent ?? '', rail.getAttribute('aria-valuetext') ?? '']) {
+      expect(text).toContain('Can you check this route?');
+      expect(text).toContain('Pasted text');
+      expect(text).not.toMatch(/mindroom-paste|paste-a3f19c/);
+    }
+    expect(container.querySelectorAll('button')).toHaveLength(1);
   });
 
   it.each(['warm', 'cold'] as const)(

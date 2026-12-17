@@ -21,7 +21,6 @@ import {
   takeLeadingToolRefs,
   trimLeadingToolRefBoundary,
 } from '../agent-run/toolRefDom';
-import type { PasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { PasteInlinePreview } from '../content/PasteInlinePreview';
 import * as htmlCss from '../../rich-text/CustomHtml.css';
 import {
@@ -46,6 +45,7 @@ import {
   type InlineSecretRequest,
 } from '../inlineSecretRequests';
 import { SecretRequestLine } from '../../approvals/SecretRequestLine';
+import { PasteMarkerBadge } from './PasteMarkerBadge';
 import * as css from './HtmlBlocks.css';
 import * as activityCss from '../../ui/ThreadActivity.css';
 import { hasReplyEnded } from '../../matrix/protocol/compactions';
@@ -107,24 +107,6 @@ const MINDROOM_BLOCK_META: Record<BlockTagName, { icon: IconSrc }> = {
     icon: Icons.Explore,
   },
 };
-
-function PasteMarkerBadge({ marker }: { marker: PasteMarker }) {
-  const { t } = useTranslation();
-  const language = useAppLanguageCode();
-  const chars = new Intl.NumberFormat(language, {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(marker.chars);
-  return (
-    <span className={css.PasteMarkerBadge} data-mindroom-paste-badge contentEditable={false}>
-      <Text as="span" size="T200" truncate>
-        {t('mindroomUi.messages.mindroomHtmlBlocks.pastedText')}
-        {' · '}
-        {t('mindroomUi.messages.pasteInline.chars', { formattedCount: chars })}
-      </Text>
-    </span>
-  );
-}
 
 function CollapsibleBlock({
   icon,

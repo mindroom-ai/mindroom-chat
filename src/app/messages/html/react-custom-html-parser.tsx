@@ -28,6 +28,8 @@ import * as footnoteCss from '../../rich-text/Footnote.css';
 import * as taskListCss from '../../rich-text/TaskList.css';
 import * as disclosureCss from './RevealDetails.css';
 import { renderCustomHtmlElement } from './customHtmlRenderers';
+import { getPasteMarkerFromNode } from '../pasteAttachments';
+import { PasteMarkerBadge } from './PasteMarkerBadge';
 import { InlineImage } from './InlineImage';
 import { renderRoomMentions } from './roomMentions';
 import { MermaidBlock } from './MermaidBlock';
@@ -783,6 +785,9 @@ export const getReactCustomHtmlParser = (
           </Spoiler>
         );
       }
+
+      const pasteMarker = params.noninteractive && getPasteMarkerFromNode(domNode);
+      if (pasteMarker) return <PasteMarkerBadge marker={pasteMarker} />;
 
       const customElement =
         !params.noninteractive &&

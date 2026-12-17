@@ -1,4 +1,5 @@
 import { EventType, type MatrixEvent } from 'matrix-js-sdk';
+import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { AttachmentSendRows } from './attachmentSendRows';
@@ -75,6 +76,7 @@ export const deriveTimelineMinimapItems = (
     if (
       !id ||
       !matchesEnum(event.getType(), EventType.RoomMessage) ||
+      isRowlessTimelineEvent(event) ||
       event.isRedacted() ||
       isTrustedAgentSender(event.getSender(), event.getRoomId()) ||
       attachmentSends.hiddenEventIds.has(id) ||
