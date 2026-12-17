@@ -28,7 +28,11 @@ import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import { exactThreadReceiptState } from '../matrix/receiptReadTs';
 import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
 import { getThreadRootReadAction } from '../matrix/room';
-import { inFlightScopedReceipts, mainReceiptAckTs, sendScopedReceipt } from '../matrix/scopedReceiptAcks';
+import {
+  inFlightScopedReceipts,
+  mainReceiptAckTs,
+  sendScopedReceipt,
+} from '../matrix/scopedReceiptAcks';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { rememberThreadReceiptTargets } from '../matrix/threadReceiptTargets';
@@ -408,7 +412,8 @@ const markThreadRootAsRead = async (
 ): Promise<void> => {
   const userId = mx.getUserId();
   const root = room.findEventById(rootId) ?? room.getThread(rootId)?.rootEvent;
-  if (!userId || !isConfirmed(root) || root.getTs() <= mainReceiptAckTs(userId, room.roomId)) return;
+  if (!userId || !isConfirmed(root) || root.getTs() <= mainReceiptAckTs(userId, room.roomId))
+    return;
   const action = getThreadRootReadAction(mx, room, root);
   if (action === 'seen') {
     rememberSeenThreadRoot(userId, room.roomId, root, getMainTimelineReadTs(room, userId));

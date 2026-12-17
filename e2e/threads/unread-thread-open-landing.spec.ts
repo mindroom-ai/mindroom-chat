@@ -440,12 +440,14 @@ test('a caught-up thread follows Latest when a held answer expands', async ({ pa
     await openThread(page, room, tall);
     await expect.poll(sidecar.requested).toBe(true);
     await expect(box.getByText(firstParagraph, { exact: true })).toBeInViewport();
-    await expect.poll(async () => (await readFrames(page)).at(-1)).toMatchObject({
-      firstShown: true,
-      newestShown: true,
-      wholeAnswerLoaded: false,
-      dividerTop: null,
-    });
+    await expect
+      .poll(async () => (await readFrames(page)).at(-1))
+      .toMatchObject({
+        firstShown: true,
+        newestShown: true,
+        wholeAnswerLoaded: false,
+        dividerTop: null,
+      });
     await expect(jump).toHaveCount(0);
   } finally {
     sidecar.release();
