@@ -219,7 +219,8 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
   useThreadStreamingState: () => false,
 }));
 vi.mock('../../models/ModelPicker', () => ({ ThreadModelPicker: () => null }));
-vi.mock('../useRoomInputSendSessionController', () => ({
+vi.mock('../useRoomInputSendSessionController', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../useRoomInputSendSessionController')>()),
   useRoomInputSendSessionController: () => ({
     startSendSession: layoutState.startSendSession,
     restoreText: vi.fn(),
