@@ -10,6 +10,8 @@ export const HUD_STOP_ACCELERATOR = 'CommandOrControl+Shift+Escape';
 const HIDDEN_STATE = { visible: false, label: '', stopHint: '' } as const;
 const MAX_APP_LENGTH = 40;
 const LABEL_PREFIX = 'Controlling ';
+export const STOPPING = 'Stopping control…';
+export const PAUSED = 'Paused: you have control';
 
 export type DesktopControlHudState = { visible: boolean; label: string; stopHint: string };
 
@@ -67,13 +69,13 @@ const extractActiveActionTarget = (
   return appId ? formatAppTargetName(appId, appNamesById) : undefined;
 };
 
-const listStatusesWithActiveControl = (snapshot: DesktopAccessSnapshot) =>
-  Object.values(snapshot.accounts)
-    .map(({ status }) => status)
-    .filter((status) => hasActiveControlAuthority({ ...snapshot, status }));
+const activeAccounts = (snapshot: DesktopAccessSnapshot) =>
+  Object.values(snapshot.accounts).filter(({ status }) =>
+    hasActiveControlAuthority({ ...snapshot, status })
+  );
 
 export const hasDesktopControlHudAuthority = (snapshot: DesktopAccessSnapshot): boolean =>
-  listStatusesWithActiveControl(snapshot).length > 0;
+  activeAccounts(snapshot).length > 0;
 
 const formatControlTarget = (
   status: DesktopAccessHelperStatus,
@@ -104,17 +106,31 @@ const formatControlTarget = (
 
 export const deriveDesktopControlHudState = (
   snapshot: DesktopAccessSnapshot,
-  options?: { platform?: NodeJS.Platform; appNamesById?: Readonly<Record<string, string>> }
+  options?: {
+    platform?: NodeJS.Platform;
+    appNamesById?: Readonly<Record<string, string>>;
+    yielding?: ReadonlySet<string>;
+    stopping?: boolean;
+  }
 ): DesktopControlHudState => {
   const platform = options?.platform ?? process.platform;
+  if (options?.stopping)
+    return { visible: true, label: STOPPING, stopHint: stopHintForPlatform(platform) };
   const targets = new Set<string>();
-  for (const status of listStatusesWithActiveControl(snapshot)) {
+  let paused = false;
+  for (const { accountKey, status } of activeAccounts(snapshot)) {
+    if (options?.yielding?.has(accountKey)) {
+      paused = true;
+      continue;
+    }
     const action = status.bridge.active_action;
     if (hasActiveAction(action)) {
       targets.add(formatControlTarget(status, action, platform, options?.appNamesById));
     }
   }
   const [firstTarget] = targets;
+  if (firstTarget === undefined && paused)
+    return { visible: true, label: PAUSED, stopHint: stopHintForPlatform(platform) };
   if (firstTarget === undefined) return { ...HIDDEN_STATE };
   return {
     visible: true,
@@ -136,7 +152,12 @@ export const makeHudViewState = (
   stopHint: string,
   collapsed: boolean
 ): HudViewState => {
-  const ariaLabel = `MindRoom is controlling ${label.slice(LABEL_PREFIX.length)}`;
+  const ariaLabel =
+    label === PAUSED
+      ? 'MindRoom paused: you have control'
+      : label === STOPPING
+        ? 'MindRoom is stopping control'
+        : `MindRoom is controlling ${label.slice(LABEL_PREFIX.length)}`;
   return {
     label,
     ariaLabel,

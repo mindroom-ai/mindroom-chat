@@ -1,0 +1,28 @@
+diff --git a/node_modules/livekit-client/dist/livekit-client.esm.mjs b/node_modules/livekit-client/dist/livekit-client.esm.mjs
+index 6d5ee3cac..c72a5ac4a 100644
+--- a/node_modules/livekit-client/dist/livekit-client.esm.mjs
++++ b/node_modules/livekit-client/dist/livekit-client.esm.mjs
+@@ -21928,6 +21928,7 @@
+           }
+           const decryptedPacket = EncryptedPacketPayload.fromBinary(decryptedData.payload);
+           const newDp = new DataPacket({
++            kind: dp.kind,
+             value: decryptedPacket.value,
+             participantIdentity: dp.participantIdentity,
+             participantSid: dp.participantSid
+@@ -23509,6 +23510,7 @@
+           packet.value = {
+             case: 'encryptedPacket',
+             value: new EncryptedPacket({
++              encryptionType: Encryption_Type.GCM,
+               encryptedValue: encryptedData.payload,
+               iv: encryptedData.iv,
+               keyIndex: encryptedData.keyIndex
+@@ -27696,6 +27698,7 @@
+         });
+         const packet = new DataPacket({
+           kind: dataPacketKind,
++          destinationIdentities,
+           value: {
+             case: 'user',
+             value: userPacket

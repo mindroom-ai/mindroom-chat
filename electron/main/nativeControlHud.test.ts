@@ -48,6 +48,7 @@ describe.skipIf(process.platform === 'win32')('native HUD transport', () => {
   let hud: ReturnType<typeof startNativeControlHud> | undefined;
   let pid: number | undefined;
   const onEvent = vi.fn();
+  const onWindows = vi.fn();
   const onFailure = vi.fn();
   const exited = () => {
     if (!pid) return true;
@@ -69,7 +70,7 @@ log({ pid: process.pid, args: process.argv.slice(2) });
 `,
       { mode: 0o755 }
     );
-    hud = startNativeControlHud(binary, '/test/icon.png', { onEvent, onFailure });
+    hud = startNativeControlHud(binary, '/test/icon.png', { onEvent, onWindows, onFailure });
     await vi.waitFor(() => {
       const first: { pid: number } = JSON.parse(readFileSync(log, 'utf8').split('\n')[0] ?? '');
       pid = first.pid;
@@ -82,6 +83,7 @@ log({ pid: process.pid, args: process.argv.slice(2) });
     binary = path.join(dir, 'hud');
     log = path.join(dir, 'log');
     onEvent.mockClear();
+    onWindows.mockClear();
     onFailure.mockClear();
   });
   afterEach(async () => {
@@ -102,6 +104,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   const cmd = JSON.parse(line);
   log(cmd);
   if (cmd.type === 'show' && !cmd.collapsed) {
+    process.stdout.write('{"type":"hud_windows","windowIds":[-1]}\\n{"type":"hud_windows","windowIds":[33]}\\n');
     process.stdout.write('garbage\\n{"type":"unknown"}\\n{"type":');
     setImmediate(() => process.stdout.write('"toggle-collapse"}\\n{"type":"drag-start"}\\n{"type":"drag-end"}\\n{"type":"stop"}\\n'));
   }
@@ -118,6 +121,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         'stop',
       ])
     );
+    expect(onWindows).toHaveBeenCalledExactlyOnceWith([33]);
     helper.hide();
     expect(helper.pid()).toBe(pid);
     helper.show({ ...state, collapsed: true });
@@ -179,7 +183,11 @@ setInterval(() => {}, 10000);
     );
     helper.show(state);
     await vi.waitFor(() =>
-      expect(onFailure).toHaveBeenCalledExactlyOnceWith(new Error('Native HUD exited (12)'))
+      expect(onFailure).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: expect.stringMatching(/Native HUD (output closed|exited \(12\))/),
+        })
+      )
     );
     expect(helper.pid()).toBeUndefined();
   });
