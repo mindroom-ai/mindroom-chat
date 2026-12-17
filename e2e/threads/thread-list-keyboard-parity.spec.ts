@@ -35,7 +35,7 @@ test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 async function openThreadList(
   page: Page,
   scope: (typeof SCOPES)[number],
-  scenario: 'keyboard' | 'geometry'
+  scenario: 'keyboard' | 'geometry' | 'entry'
 ) {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
   const { accessToken, userId, username, password } = await registerDisposableUser(
@@ -43,9 +43,9 @@ async function openThreadList(
     'thread-key-parity-e2e-password'
   );
   const agent =
-    scenario === 'geometry'
+    scenario !== 'keyboard'
       ? await registerDisposableUser(
-          `mindroom_parity_${scope}_${RUN}`,
+          `mindroom_parity_${scenario}_${scope}_${RUN}`,
           'thread-key-parity-e2e-password'
         )
       : undefined;
@@ -59,7 +59,8 @@ async function openThreadList(
   });
   await addRoomToSpace(HOMESERVER, accessToken, spaceId, roomId);
   const roots: string[] = [];
-  for (let index = 0; index < COUNT; index += 1) {
+  const count = scenario === 'entry' ? 6 : COUNT;
+  for (let index = 0; index < count; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     const thread = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
       rootBody: `Review item ${index}`,
@@ -77,8 +78,96 @@ async function openThreadList(
   };
   await page.goto(paths[scope]);
   const list = page.locator(scope === 'compact' ? COMPACT_VIEW : '[data-space-threads-list]');
-  await expectCompactCardCount(list, COUNT, { timeout: 25_000 });
-  return { list, roomId, roots };
+  await expectCompactCardCount(list, count, { timeout: 25_000 });
+  return { list, roomId, spaceId, roots };
+}
+
+for (const scope of ['all', 'space'] as const) {
+  test(`${scope}: enter the thread list before a card has focus`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 780 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { list, roomId, spaceId, roots } = await openThreadList(page, scope, 'entry');
+    const bar = threadOverview(page);
+    const cards = list.locator('[data-thread-root-id]');
+    const banner = page.locator('[data-thread-context-banner]');
+    const composer = page.locator('[data-space-composer] [contenteditable="true"]');
+    const sidebarLink = page.getByRole('link', { name: 'All threads in Thread parity space' });
+    const start =
+      scope === 'space' ? sidebarLink : page.getByRole('button', { name: 'Home', exact: true });
+
+    for (const layout of ['columns', 'group', 'list'] as const) {
+      // eslint-disable-next-line no-await-in-loop
+      await test.step(layout, async () => {
+        await selectThreadLayout(bar, layout);
+        await expect(list.locator('[data-compact-columns-board]')).toHaveCount(
+          layout === 'columns' ? 1 : 0
+        );
+        if (scope === 'space' && layout === 'columns') {
+          await page.goto(`/${encodeURIComponent(spaceId)}/${encodeURIComponent(roomId)}/`);
+          await sidebarLink.click();
+          await expect(list.locator('[data-compact-columns-board]')).toBeVisible();
+          await expectCompactCardCount(list, roots.length, { timeout: 25_000 });
+        } else await start.focus();
+        await expect(start).toBeFocused();
+
+        const first = cards.first();
+        await page.keyboard.press('Alt+ArrowRight');
+        await expect(first, 'Alt+Right enters cards without opening a thread').toBeFocused({
+          timeout: 3_000,
+        });
+        await expect(first).toHaveAttribute('data-key-focus', '');
+        await expect(banner).toHaveCount(0);
+        const id = await first.getAttribute('data-thread-root-id');
+        await page.keyboard.press('Alt+ArrowRight');
+        await expect(banner).toBeVisible();
+        expect(new URL(page.url()).searchParams.get('threadId')).toBe(id);
+        await page.keyboard.press('Alt+ArrowLeft');
+        await expect(first).toBeFocused();
+        await page.keyboard.press('Alt+ArrowLeft');
+        await expect(composer).toBeFocused();
+        if (layout === 'columns') {
+          await composer.fill('An unsent draft');
+          await page.keyboard.press('Alt+ArrowRight');
+          await expect(composer, 'Alt+Right still belongs to text editing').toBeFocused();
+          await composer.fill('');
+          await page.keyboard.press('Alt+ArrowRight');
+          await expect(first).toBeFocused();
+          await page.keyboard.press('Alt+ArrowLeft');
+          await expect(composer).toBeFocused();
+        }
+
+        await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+        await expect(first).toBeFocused();
+        await page.keyboard.press('ArrowDown');
+        const second = cards.nth(1);
+        await expect(second).toBeFocused();
+        if (layout === 'columns') {
+          const menu = second
+            .locator('xpath=ancestor::*[@data-scroll-anchor]')
+            .locator('[aria-haspopup="menu"]');
+          await menu.focus();
+          await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+          await expect(menu, 'a card action is not a list entry point').toBeFocused();
+        }
+        await start.focus();
+        await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+        await expect(first).toBeFocused();
+      });
+    }
+
+    const nextId = (await cards.nth(1).getAttribute('data-thread-root-id'))!;
+    const next = list.locator(cardSelector(nextId));
+    await page.keyboard.press('ControlOrMeta+Shift+Enter');
+    await expect(next, 'resolve advances after entering the list by keyboard').toBeFocused();
+
+    await page.keyboard.press('ControlOrMeta+Enter');
+    const sideComposer = page
+      .getByTestId('second-thread-panel')
+      .locator('[contenteditable="true"]');
+    await expect(sideComposer).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await expect(sideComposer, 'a side thread keeps its own keyboard focus').toBeFocused();
+  });
 }
 
 for (const scope of SCOPES) {

@@ -184,6 +184,13 @@ const firstCardInView = (cards: readonly HTMLElement[]): HTMLElement | undefined
   return cards.find((card) => card.getBoundingClientRect().top >= top - 1) ?? cards[0];
 };
 
+/** Enters the visible list without scrolling cards out from behind its chrome. */
+export const focusFirstVisibleCompactCard = (view: HTMLElement): boolean =>
+  focusCompactCard(
+    firstCardInView(compactCardsIn(view).filter((card) => isVisibleCompactCard(card, view))),
+    { preventScroll: true }
+  );
+
 /** Focuses a logical neighbour, including one outside the mounted window. */
 export const focusCardBeside = (
   root: HTMLElement | null,

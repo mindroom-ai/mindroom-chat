@@ -3,33 +3,41 @@ import { useStore } from 'jotai';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { phoneLayerOpenAtom } from '../../navigation/phoneNavDrawer';
+import { getSecondThreadKeyTarget } from '../../navigation/secondThread';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import {
   compactCardKey,
+  compactViewOf,
   focusCardBeside,
+  focusFirstVisibleCompactCard,
   isVisibleCompactCard,
   navigationIn,
 } from './compactCardKeys';
 
-/** Remappable chords are owned by the visible primary card, not its nested actions. */
-export function useFocusedThreadCardKeys({
+/** Remappable list chords leave nested card controls to their own keys. */
+export function useThreadListKeys({
   hostRef,
   listSelector,
   blocked,
   pins,
   prepareResolve,
+  focusComposer,
 }: {
   hostRef: RefObject<HTMLElement | null>;
   listSelector: string;
   blocked: boolean;
   pins: ReadonlySet<string>;
   prepareResolve: (id: string) => (() => void) | undefined;
+  /** Enables standalone entry and gives focus to the composer if there is one. */
+  focusComposer?: () => boolean;
 }): void {
   const paused = usePanePaused();
   const store = useStore();
-  const focusedCard = (event: KeyboardEvent) => {
-    if (blocked || paused || store.get(phoneLayerOpenAtom)) return undefined;
-    const view = hostRef.current?.querySelector<HTMLElement>(listSelector) ?? null;
+  const activeView = () =>
+    blocked || paused || store.get(phoneLayerOpenAtom)
+      ? null
+      : (hostRef.current?.querySelector<HTMLElement>(listSelector) ?? null);
+  const focusedCard = (event: KeyboardEvent, view = activeView()) => {
     const card = view?.ownerDocument.activeElement;
     // Covers make the hidden subtree inert, but a side-panel list can still be visible.
     if (!view || (event.target && event.target !== card) || !isVisibleCompactCard(card, view))
@@ -38,12 +46,38 @@ export function useFocusedThreadCardKeys({
     const id = compactCardKey(card, nav?.idOf);
     return { card, view, id, nav };
   };
+  // Every list needs a way in before a card has focus. Rooms own entry relative to their
+  // open or last-exited thread; standalone lists enter at the first visible card.
+  const enter = (event: KeyboardEvent, view: HTMLElement | null) => {
+    if (!focusComposer || !view || getSecondThreadKeyTarget(event)) return false;
+    const focused = view.ownerDocument.activeElement;
+    if ((event.target && event.target !== focused) || (focused !== view && compactViewOf(focused)))
+      return false;
+    return focusFirstVisibleCompactCard(view);
+  };
   const stepCard = (event: KeyboardEvent, direction: -1 | 1) => {
-    const from = focusedCard(event);
-    return !!from && focusCardBeside(from.view, from.id, direction, true);
+    const view = activeView();
+    const from = focusedCard(event, view);
+    return from ? focusCardBeside(from.view, from.id, direction, true) : enter(event, view);
   };
   useShortcut('previousThread', (event) => stepCard(event, -1));
   useShortcut('nextThread', (event) => stepCard(event, 1));
+  useShortcut(
+    'openThread',
+    (event) => {
+      const view = activeView();
+      const from = focusedCard(event, view);
+      if (!from) return enter(event, view);
+      from.card.click();
+      return true;
+    },
+    !!focusComposer
+  );
+  useShortcut(
+    'leaveThread',
+    (event) => !!focusedCard(event) && !!focusComposer?.(),
+    !!focusComposer
+  );
   useShortcut('resolveThread', (event) => {
     const from = focusedCard(event);
     if (!from) return false;

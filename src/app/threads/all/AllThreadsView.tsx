@@ -327,6 +327,14 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           onViewport={onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}
+          focusComposer={() => {
+            const editor = pageRef.current?.querySelector<HTMLElement>(
+              '[data-space-composer] [contenteditable="true"]'
+            );
+            if (!editor || editor.closest('[inert], [hidden], [aria-hidden="true"]')) return false;
+            editor.focus();
+            return editor.ownerDocument.activeElement === editor;
+          }}
         />
 
         {showComposer && (

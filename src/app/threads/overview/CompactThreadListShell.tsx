@@ -46,7 +46,7 @@ import {
 import { ThreadCardDetails } from './ThreadCardDetails';
 import type { CompactBodyCards } from './useCompactBodyCards';
 import { useCompactListLayout } from './useCompactListLayout';
-import { useFocusedThreadCardKeys } from './useFocusedThreadCardKeys';
+import { useThreadListKeys } from './useThreadListKeys';
 import { usePointerPressOverCards } from './useCompactScrollFallback';
 import type { ThreadListFindHandle } from './useThreadListFind';
 
@@ -116,6 +116,7 @@ type CompactThreadListShellProps = {
   onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
   prepareResolve: (id: string) => (() => void) | undefined;
+  focusComposer?: () => boolean;
 };
 
 function getMenuSummaryText(
@@ -227,12 +228,13 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const hoverHeld = !passive && mouseHovering;
   const orderHeld = hardHeld || hoverHeld;
   const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
-  useFocusedThreadCardKeys({
+  useThreadListKeys({
     hostRef: resolvedHostRef,
     listSelector,
     blocked: !!(passive || menu),
     pins,
     prepareResolve: props.prepareResolve,
+    focusComposer: props.focusComposer,
   });
   const pinsRef = useRef(pins);
   useLayoutEffect(() => {
