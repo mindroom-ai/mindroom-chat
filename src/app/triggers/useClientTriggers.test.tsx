@@ -22,6 +22,7 @@ import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import {
   clientTriggersOptions,
@@ -197,6 +198,36 @@ it.each([
     expect(invalidation()).toEqual([invalidates, invalidates]);
   }
 );
+
+it('invalidates trigger queries when the first live delta clears a cached run', async () => {
+  vi.useFakeTimers();
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!cached-run:example.org');
+  vi.spyOn(mx, 'getSyncStateData').mockReturnValue({ fromCache: true });
+  const runState = (id: string, threads: { thread_id: string }[]) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: room.roomId,
+      sender: agent,
+      state_key: agent,
+      type: MINDROOM_ACTIVE_RUNS_EVENT,
+      origin_server_ts: Date.now(),
+      content: { version: 1, updated_at: Date.now(), ttl_ms: 30_000, threads },
+    });
+  room.currentState.setStateEvents([runState('$cached', [{ thread_id: '$root' }])]);
+  const queryClient = new QueryClient();
+  const key = roomTriggersQueryKey(mx, primary, room.roomId);
+  queryClient.setQueryData(key, []);
+  renderHook(() => useTriggerInvalidation(mx, true), {
+    wrapper: makeWrapper(queryClient, () => mx),
+  });
+  expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+
+  // The SDK applies state from the delta before reporting its first live sync.
+  room.currentState.setStateEvents([runState('$cleared', [])]);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+});
 
 it('shares room-route requests, including for unloaded publishers but not for publishers who left', async () => {
   const mx = createMatrixClient();
