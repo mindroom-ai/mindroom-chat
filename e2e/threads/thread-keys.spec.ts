@@ -352,7 +352,17 @@ test('full-screen stepping leaves an invalid title draft available to correct', 
   expect(openThread(page)).toBe(first);
   await expect(nextThread(page)).toBeDisabled();
   await expect(field).toHaveValue(draft);
-  await field.press('Escape');
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Hide thread details', exact: true }).click();
+  const showDetails = banner(page).getByRole('button', {
+    name: 'Show thread details',
+    exact: true,
+  });
+  await expect(showDetails).toBeFocused();
+  await expect(nextThread(page)).toBeEnabled();
+  await showDetails.click();
+  await expect(field).toHaveCount(0);
+  await expect(more).toBeFocused();
   await nextThread(page).click();
   await expect.poll(() => openThread(page)).toBe(second);
 });
