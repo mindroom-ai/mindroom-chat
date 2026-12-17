@@ -1,0 +1,275 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MatrixEvent, type IContent } from 'matrix-js-sdk';
+import { createEditor } from 'slate';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import '../test-utils/RoomTimeline.test.shared';
+import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import { ClientConfigProvider } from '../../config/useClientConfig';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
+import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
+import { agentId, makeUiRoom, roomId } from '../../ui-actions/testUtils';
+import type { TimelineMessageData } from './types';
+
+// Keep the timeline harness's app-shell stubs, not its message or protocol stubs.
+vi.doUnmock('folds');
+vi.doUnmock('jotai');
+vi.doUnmock('../../composer/roomInputDrafts');
+vi.doUnmock('../../matrix/state/roomToParents');
+vi.doUnmock('../../matrix/state/roomToUnread');
+vi.doUnmock('../../threads/cross-room/roomThreadEntries');
+vi.doUnmock('../../matrix/hooks/useMatrixClient');
+vi.doUnmock('../../lib/time');
+vi.doUnmock('../../matrix/matrix');
+vi.doUnmock('../../matrix/room');
+vi.doUnmock('../../messages/Message');
+vi.doUnmock('../../messages/Time');
+vi.doUnmock('../../messages/html/react-custom-html-parser');
+vi.doUnmock('../../rich-text/CustomHtml.css');
+vi.doUnmock('../../notifications/readReceipts');
+vi.doUnmock('../../messages/content/RenderMessageContent');
+vi.doUnmock('../../messages/content/MsgTypeRenderers');
+vi.doUnmock('../../messages/content/FallbackContent');
+vi.doUnmock('../../messages/layout/layout');
+vi.doUnmock('../../messages/reactions/Reactions');
+vi.doUnmock('../CollapsibleMessage');
+vi.doUnmock('../../preferences/settings');
+vi.doUnmock('../../preferences/useSetting');
+vi.mock('../../plugins/messageBodyFormatters', () => ({
+  useMessageBodyFormatter: () => undefined,
+}));
+
+const ROOT = '$garden';
+const HINT = 'io.mindroom.start_collapsed';
+const live = (body: string, hint: unknown = true): IContent => ({
+  msgtype: 'm.text',
+  body,
+  'io.mindroom.stream_status': 'streaming',
+  [HINT]: hint,
+});
+const reply = (id: string, content: IContent, threadId?: string, sender = agentId) =>
+  new MatrixEvent({
+    room_id: roomId,
+    event_id: id,
+    type: 'm.room.message',
+    sender,
+    origin_server_ts: 10_000,
+    content: {
+      ...content,
+      ...(threadId && { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } }),
+    },
+  });
+const replace = (parent: MatrixEvent, ts: number, content: IContent) =>
+  parent.makeReplaced(
+    new MatrixEvent({
+      room_id: roomId,
+      event_id: `${parent.getId()}-edit-${ts}`,
+      type: 'm.room.message',
+      sender: parent.getSender(),
+      origin_server_ts: ts,
+      content: {
+        ...content,
+        body: `* ${content.body}`,
+        'm.relates_to': { rel_type: 'm.replace', event_id: parent.getId() },
+        'm.new_content': content,
+      },
+    })
+  );
+
+const loadFeature = () => import('./useTimelineMessageFeature');
+importBeforeTests(loadFeature);
+beforeEach(async () => (await import('../../../test/utils/showToolCalls')).showToolCalls());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function mount(events: MatrixEvent[], threadId?: string, stopFor?: string) {
+  const { MatrixClientProvider } = await import('../../matrix/hooks/useMatrixClient');
+  const { MessageLayout } = await import('../../preferences/settings');
+  const { useTimelineMessageFeature } = await loadFeature();
+  const { mx, room } = makeUiRoom();
+  mx.store.storeRoom(room);
+  vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop-request' });
+  const timelineSet = room.getUnfilteredTimelineSet();
+  if (stopFor) {
+    timelineSet.relations.aggregateChildEvent(
+      new MatrixEvent({
+        room_id: roomId,
+        event_id: '$stop-marker',
+        type: 'm.reaction',
+        sender: agentId,
+        origin_server_ts: 11_000,
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: stopFor, key: '🛑' } },
+      }),
+      timelineSet
+    );
+  }
+  const editor = createEditor();
+  const data: TimelineMessageData = {
+    threadRecordMap: new Map(),
+    handleOpenReply: vi.fn(),
+    approvalTimeline: {
+      hiddenEventIds: new Set(),
+      historyByResponseId: new Map(),
+      fallbackGroupsByEventId: new Map(),
+    },
+    threadSummaryTimeline: { hiddenEventIds: new Set(), markersByEventId: new Map() },
+    secretRequestTimeline: { hiddenEventIds: new Set() },
+    voiceTranscripts: NO_VOICE_TRANSCRIPTS,
+    modelChanges: NO_MODEL_CHANGES,
+  };
+  function Rows({ parents }: { parents: MatrixEvent[] }) {
+    const feature = useTimelineMessageFeature({
+      room,
+      editor,
+      threadId,
+      showThreadRepliesInRoom: false,
+      messageLayout: threadId ? MessageLayout.Modern : MessageLayout.Compact,
+      messageSpacing: '400',
+      hideActivity: false,
+    });
+    return feature.wrapExpansion(
+      <>
+        {parents.map((event, index) =>
+          feature.renderEvent(
+            {
+              event,
+              eventId: event.getId()!,
+              index,
+              timelineSet,
+              collapse: false,
+              highlighted: false,
+            },
+            data
+          )
+        )}
+      </>
+    );
+  }
+  const view = (parents: MatrixEvent[]) => (
+    <MatrixClientProvider value={mx}>
+      <ClientConfigProvider value={{}}>
+        <ScreenSizeProvider value={threadId ? ScreenSize.Mobile : ScreenSize.Desktop}>
+          <Rows parents={parents} />
+        </ScreenSizeProvider>
+      </ClientConfigProvider>
+    </MatrixClientProvider>
+  );
+  const { rerender } = render(view(events));
+  return { mx, update: (parents = events) => rerender(view(parents)) };
+}
+
+const working = (expanded: boolean) =>
+  screen.getByRole('button', { name: /Working.*mindroom_helper/i, expanded });
+
+it.each([
+  { view: 'a compact room', threadId: undefined },
+  { view: 'a phone thread', threadId: ROOT },
+])('opens the ordinary reply and stays open across edits in $view', async ({ threadId }) => {
+  const first = reply('$check-one', live('Looking at the beds.'), threadId);
+  const other = reply('$check-two', live('Checking the shed.'), threadId);
+  const { mx, update } = await mount([first, other], threadId, first.getId());
+  const controls = screen.getAllByRole('button', {
+    name: /Working.*mindroom_helper/i,
+    expanded: false,
+  });
+  expect(controls).toHaveLength(2);
+  expect(screen.queryByText('Looking at the beds.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
+
+  const control = controls[0]!;
+  expect(control.tagName).toBe('BUTTON');
+  const panel = document.getElementById(control.getAttribute('aria-controls') ?? '');
+  expect(panel?.hidden).toBe(true);
+  control.focus();
+  fireEvent.click(control);
+  expect(working(true)).toBe(document.activeElement);
+  expect(panel?.hidden).toBe(false);
+  expect(screen.getByText('Looking at the beds.')).toBeTruthy();
+  expect(working(false)).toBe(controls[1]);
+  expect(screen.queryByText('Checking the shed.')).toBeNull();
+
+  replace(first, 20_000, {
+    ...live('I checked the beds.'),
+    format: 'org.matrix.custom.html',
+    formatted_body: '<p>I checked the beds.</p><p>🔧 <code>read_file</code> [1]</p>',
+    'io.mindroom.tool_trace': {
+      version: 2,
+      events: [{ type: 'tool_call_completed', tool_name: 'read_file', tool_call_id: 'call_1' }],
+    },
+  });
+  update();
+  expect(working(true)).toBe(control);
+  expect(screen.getByText('I checked the beds.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /read_file/ })).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop reply' })));
+  expect(mx.sendEvent).toHaveBeenCalledExactlyOnceWith(
+    roomId,
+    threadId ?? null,
+    'm.reaction',
+    { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$check-one', key: '🛑' } },
+    expect.any(String)
+  );
+
+  update([other]);
+  expect(working(false)).toBeTruthy();
+  update([first, other]);
+  expect(working(true)).toBeTruthy();
+  expect(screen.getByText('I checked the beds.')).toBeTruthy();
+
+  replace(other, 30_000, {
+    msgtype: 'm.text',
+    body: 'The shed needs a latch.',
+    'io.mindroom.stream_status': 'completed',
+  });
+  update();
+  expect(
+    screen
+      .getByText('The shed needs a latch.')
+      .closest('[data-message-id]')
+      ?.getAttribute('data-message-id')
+  ).toBe('$check-two');
+  expect(
+    screen.queryByRole('button', { name: /Working.*mindroom_helper/i, expanded: false })
+  ).toBeNull();
+});
+
+it('cold-opens a folded durable checkpoint without any live frames', async () => {
+  const parent = reply(
+    '$cold',
+    { msgtype: 'm.text', body: 'Queued', 'io.mindroom.stream_status': 'pending' },
+    ROOT
+  );
+  replace(parent, 20_000, live('Watering the seedlings.'));
+  await mount([parent], ROOT);
+  expect(screen.queryByText('Watering the seedlings.')).toBeNull();
+  fireEvent.click(working(false));
+  expect(screen.getByText('Watering the seedlings.')).toBeTruthy();
+});
+
+it.each([
+  ['untrusted sender', live('A normal row.'), '@robin:example.org'],
+  ['string hint', live('A normal row.', 'true'), agentId],
+  ['false hint', live('A normal row.', false), agentId],
+  [
+    'ordinary visible automation',
+    { msgtype: 'm.text', body: 'A normal row.', 'io.mindroom.stream_status': 'streaming' },
+    agentId,
+  ],
+  [
+    'paused approval',
+    { ...live('A normal row.'), 'io.mindroom.stream_status': 'approval_pending' },
+    agentId,
+  ],
+  [
+    'settled reply',
+    { ...live('A normal row.'), 'io.mindroom.stream_status': 'completed' },
+    agentId,
+  ],
+] as const)('keeps %s visible', async (_case, content, sender) => {
+  await mount([reply('$ordinary', content, undefined, sender)]);
+  expect(screen.getByText('A normal row.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Working.*mindroom_helper/i })).toBeNull();
+});

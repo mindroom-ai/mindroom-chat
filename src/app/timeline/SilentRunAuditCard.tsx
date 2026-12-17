@@ -24,8 +24,8 @@ import {
   StepCopyButton,
 } from '../messages/agent-run/LiveStepRow';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
-import { DashedTimelineDisclosure } from './MembershipBreak';
-import * as css from './TurnBreak.css';
+import { TimelineDisclosure } from './TimelineDisclosure';
+import * as css from './SilentRunAuditCard.css';
 
 const DEFAULT_RUNS = 10;
 const summarizeAudit = (run: SilentRun, viewerId?: string) => {
@@ -256,8 +256,8 @@ export function SilentRunBreak({
   );
   return (
     <>
-      <DashedTimelineDisclosure
-        variant="silent"
+      <TimelineDisclosure
+        kind="silent"
         label={label}
         open={open}
         onToggle={() => setOpen(!open)}

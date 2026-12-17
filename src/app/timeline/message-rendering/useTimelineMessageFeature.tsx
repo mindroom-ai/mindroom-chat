@@ -70,6 +70,7 @@ import {
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
+import { getAiRunInfo, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
@@ -120,6 +121,7 @@ import {
 } from '../../event-store/timeline/timelineRowTypes';
 import { ManualExpansionStateContext } from '../../messages/manualExpansionState';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
+import { CollapsedTurn } from './CollapsedTurn';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from './types';
@@ -1008,7 +1010,11 @@ export const useTimelineMessageFeature = ({
               includeRecentSummaryData: true,
             });
 
-      return (
+      const replyTiming =
+        kind === 'message' && isAgentReply
+          ? getReplyTiming(event.getTs(), content, editedEvent)
+          : undefined;
+      const message = (
         <React.Fragment key={eventId}>
           <Message
             data-message-id={!shelved || shelved.showEventId ? eventId : undefined}
@@ -1081,11 +1087,7 @@ export const useTimelineMessageFeature = ({
               ) : undefined
             }
             resolvedMessageContent={content}
-            replyTiming={
-              kind === 'message' && isAgentReply
-                ? getReplyTiming(event.getTs(), content, editedEvent)
-                : undefined
-            }
+            replyTiming={replyTiming}
             messageLayout={messageLayout}
             messageSpacing={messageSpacing}
             onReplyClick={readOnly ? undefined : handleReplyClick}
@@ -1170,6 +1172,29 @@ export const useTimelineMessageFeature = ({
           )}
         </React.Fragment>
       );
+      if (
+        !options &&
+        !historicalActivity &&
+        event.getType() === 'm.room.message' &&
+        isAgentReply &&
+        content['io.mindroom.start_collapsed'] === true &&
+        readReplyPhase(content) === 'live'
+      ) {
+        return (
+          <CollapsedTurn
+            key={`${eventRoom.roomId}:${eventId}`}
+            roomId={eventRoom.roomId}
+            eventId={eventId}
+            rowIndex={row.index}
+            displayName={contentProps.displayName}
+            timing={replyTiming}
+            toolCount={getAiRunInfo(content)?.toolCount}
+          >
+            {message}
+          </CollapsedTurn>
+        );
+      }
+      return message;
     },
     [
       canPinEvent,

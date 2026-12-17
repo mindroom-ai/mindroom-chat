@@ -1,8 +1,6 @@
-import type { ReactNode } from 'react';
-import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { MembershipFoldSummary } from './membershipFolds';
-import * as css from './TurnBreak.css';
+import { TimelineDisclosure } from './TimelineDisclosure';
 
 type MembershipBreakProps = {
   summary: MembershipFoldSummary;
@@ -57,58 +55,5 @@ export function MembershipBreak({ summary, open, onToggle }: MembershipBreakProp
     }
   }
 
-  return <DashedTimelineDisclosure label={label} open={open} onToggle={onToggle} />;
-}
-
-export function DashedTimelineDisclosure({
-  label,
-  suffix,
-  open,
-  onToggle,
-  variant = 'membership',
-}: {
-  label: ReactNode;
-  suffix?: ReactNode;
-  open?: boolean;
-  onToggle?: () => void;
-  variant?: 'membership' | 'silent' | 'pins';
-}) {
-  const silent = variant === 'silent';
-  const Control = onToggle ? 'button' : 'span';
-  return (
-    <div
-      className={silent ? css.SilentBreak : css.MembershipBreak}
-      data-membership-break={variant === 'membership' ? true : undefined}
-      data-silent-run-break={silent ? '' : undefined}
-    >
-      <span className={css.Line} />
-      <Control
-        type={onToggle ? 'button' : undefined}
-        className={
-          silent ? css.SilentPill : variant === 'pins' ? css.PinBatchPill : css.MembershipPill
-        }
-        data-message-disclosure-toggle={onToggle ? '' : undefined}
-        aria-expanded={onToggle ? open : undefined}
-        onClick={onToggle}
-      >
-        {silent ? (
-          <span className={css.PillLabelText}>
-            <span className={css.SilentLabel}>{label}</span>
-            {suffix}
-          </span>
-        ) : (
-          <span className={css.PillLabel}>{label}</span>
-        )}
-        {onToggle && (
-          <Icon
-            className={css.Chevron}
-            size="50"
-            src={open ? Icons.ChevronTop : Icons.ChevronBottom}
-            aria-hidden
-          />
-        )}
-      </Control>
-      <span className={css.Line} />
-    </div>
-  );
+  return <TimelineDisclosure kind="membership" label={label} open={open} onToggle={onToggle} />;
 }
