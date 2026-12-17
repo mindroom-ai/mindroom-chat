@@ -1,11 +1,5 @@
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
-import {
-  EventType,
-  RelationType,
-  type MatrixClient,
-  MatrixEvent,
-  type Room,
-} from 'matrix-js-sdk';
+import { EventType, RelationType, type MatrixClient, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
