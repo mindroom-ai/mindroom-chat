@@ -260,49 +260,46 @@ it.each(['off', 'noRoom'] as const)(
   }
 );
 
-it('keeps observing when an overlapping SDK choice must be verified after local opt-out', async () => {
-  const x = rig();
-  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
-  x.controller.setWatcher(suggestedRooms);
-  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
-  const armed = x.host.setWatcherConfig.mock.lastCall![0];
-  expect(armed.destinations).toHaveLength(1);
-  let finishVerification!: () => void;
-  x.request.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishVerification = () => resolve(undefined);
-      })
-  );
+it('keeps observing and retries a settled SDK failure after an overlapping local opt-out', async () => {
+  vi.useFakeTimers();
+  try {
+    const x = rig();
+    x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+    x.controller.setWatcher(suggestedRooms);
+    await vi.advanceTimersByTimeAsync(0);
+    const armed = x.host.setWatcherConfig.mock.lastCall![0];
+    expect(armed.destinations).toHaveLength(1);
+    x.request.mockResolvedValueOnce(undefined);
 
-  x.controller.setLocalWatcher({ enabled: false, roomId: shared.id });
-  const holding = x.host.setWatcherConfig.mock.lastCall?.[0];
-  expect(holding).toMatchObject({
-    enabled: false,
-    observeOnly: true,
-    defaultDestinationId: null,
-    destinations: armed.destinations,
-  });
-  expect(holding?.offerId).not.toBe(armed.offerId);
-  x.consent(shared.id, 'stale', armed.offerId);
-  expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale');
-  await vi.waitFor(() => expect(finishVerification).toBeTypeOf('function'));
-  expect(x.resolveDispatch).toHaveBeenLastCalledWith(shared.id, expect.any(AbortSignal), false);
-  finishVerification();
-  x.controller.recheckRoom(shared.id);
-  await vi.waitFor(() => expect(x.controller.get().status?.watcherEnabled).toBe(true));
-  expect(x.host.setWatcherConfig.mock.calls).toEqual([
-    [armed],
-    [holding],
-    [expect.objectContaining({ enabled: true })],
-  ]);
-  expect(x.posts()).toEqual([]);
-  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
-    enabled: true,
-    destinations: armed.destinations,
-  });
-  expect(x.host.setWatcherConfig.mock.lastCall?.[0].offerId).not.toBe(armed.offerId);
-  expect(x.controller.getLocalWatcherStatus().phase).toBe('off');
+    x.controller.setLocalWatcher({ enabled: false, roomId: shared.id });
+    const holding = x.host.setWatcherConfig.mock.lastCall?.[0];
+    expect(holding).toMatchObject({
+      enabled: false,
+      observeOnly: true,
+      defaultDestinationId: null,
+      destinations: armed.destinations,
+    });
+    expect(holding?.offerId).not.toBe(armed.offerId);
+    x.consent(shared.id, 'stale', armed.offerId);
+    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(x.resolveDispatch).toHaveBeenLastCalledWith(shared.id, expect.any(AbortSignal), false);
+    expect(x.host.setWatcherConfig.mock.calls).toEqual([[armed], [holding]]);
+    expect(x.controller.get().status?.watcherEnabled).toBe(false);
+
+    x.controller.recheckRoom(shared.id);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(x.host.setWatcherConfig.mock.calls).toEqual([
+      [armed],
+      [holding],
+      [expect.objectContaining({ enabled: true, destinations: armed.destinations })],
+    ]);
+    expect(x.posts()).toEqual([]);
+    expect(x.controller.get().status?.watcherEnabled).toBe(true);
+    expect(x.controller.getLocalWatcherStatus().phase).toBe('off');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('retries an unavailable local choice without replacing healthy SDK consent', async () => {
@@ -310,6 +307,18 @@ it('retries an unavailable local choice without replacing healthy SDK consent', 
   try {
     const x = rig();
     x.controller.setWatcher({ ...suggestedRooms, roomIds: [personal.id] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(x.controller.get().status?.watcherEnabled).toBe(true);
+    const sdkOfferId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
+    const request = x.request.getMockImplementation()!;
+    const sdkQuery = new URLSearchParams({ roomId: personal.id }).toString();
+    let sdkUnavailable = true;
+    x.request.mockImplementation((path, init) =>
+      sdkUnavailable && path.endsWith(`/destination?${sdkQuery}`)
+        ? Promise.reject(new Error('Transient SDK destination failure'))
+        : request(path, init)
+    );
+
     x.setDestination();
     x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
     await vi.advanceTimersByTimeAsync(0);
@@ -319,18 +328,22 @@ it('retries an unavailable local choice without replacing healthy SDK consent', 
       roomId: shared.id,
       reason: 'verificationFailed',
     });
-    const sdkOfferId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
 
-    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    x.controller.recheckLocalWatcher();
+    await vi.advanceTimersByTimeAsync(0);
     expect(x.resolveDispatch.mock.calls.filter(([id]) => id === shared.id)).toHaveLength(3);
     expect(x.host.setWatcherConfig).toHaveBeenCalledOnce();
     expect(x.host.setWatcherConfig.mock.lastCall?.[0].offerId).toBe(sdkOfferId);
+    expect(x.resolveDispatch.mock.calls.filter(([id]) => id === personal.id)).toHaveLength(1);
 
+    sdkUnavailable = false;
     x.changeAuthority();
     await vi.advanceTimersByTimeAsync(60_000);
     const reverifiedOfferId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
     expect(reverifiedOfferId).not.toBe(sdkOfferId);
 
+    sdkUnavailable = true;
     x.setDestination(shared);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
@@ -338,6 +351,16 @@ it('retries an unavailable local choice without replacing healthy SDK consent', 
       destinations: [{ id: shared.id }, { id: personal.id }],
     });
     expect(x.host.setWatcherConfig.mock.lastCall?.[0].offerId).not.toBe(reverifiedOfferId);
+    const sdkReads = () => x.request.mock.calls.filter(([path]) => path.endsWith(sdkQuery));
+    expect(sdkReads()).toHaveLength(2);
+
+    sdkUnavailable = false;
+    const dispatchReads = x.resolveDispatch.mock.calls.length;
+    x.consent(personal.id);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(x.controller.get().recording?.phase).toBe('live');
+    expect(sdkReads()).toHaveLength(3);
+    expect(x.resolveDispatch).toHaveBeenCalledTimes(dispatchReads);
   } finally {
     vi.useRealTimers();
   }

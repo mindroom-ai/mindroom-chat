@@ -10,6 +10,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { getMeetingDetectionAtom } from '../../preferences/meetingDetection';
+import { isolateInSentence } from '../../ui/directional';
 import { SettingTile } from '../../ui/SettingTile';
 import { KitButton } from '../../ui/kit/Button';
 import { Select } from '../../ui/kit/Select';
@@ -23,25 +24,40 @@ import {
 const copy = 'featureUi.settings.meetingDetection';
 const audioKinds = ['microphone', 'systemAudio'] as const;
 
-const useDestinationOptions = (client: MatrixClient) => {
+const useDestinationOptions = (client: MatrixClient, roomId: string | null) => {
   const roomIds = useAtomValue(navigationRoomsAtom);
   const deployment = useMindroomDeploymentRoute(client);
   const revision = useRoomRoutingRevision(client, true, true);
   return useMemo(() => {
     void revision;
     const hasSignal = deployment ? undefined : roomMindroomSignals(client);
-    return roomIds
+    const rooms = roomIds
       .map((id) => client.getRoom(id))
       .filter(meetingRoomEligible)
       .filter((room) => !hasSignal || hasSignal(room))
       .map((room) => ({
         value: room.roomId,
         label: room.name,
-        detail: room.roomId,
         ts: room.getLastActiveTimestamp(),
       }))
       .sort((a, b) => b.ts - a.ts || a.label.localeCompare(b.label));
-  }, [client, deployment, revision, roomIds]);
+    const unlisted = !!roomId && !rooms.some(({ value }) => value === roomId);
+    const options = unlisted
+      ? [{ value: roomId, label: client.getRoom(roomId)?.name ?? roomId, disabled: true }, ...rooms]
+      : rooms;
+    const counts = new Map<string, number>();
+    for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);
+    return {
+      unlisted,
+      options: options.map((option) => ({
+        ...option,
+        label:
+          (counts.get(option.label) ?? 0) > 1
+            ? `${isolateInSentence(option.label)} (${isolateInSentence(option.value)})`
+            : option.label,
+      })),
+    };
+  }, [client, deployment, revision, roomIds, roomId]);
 };
 
 type Props = {
@@ -57,12 +73,11 @@ export function MeetingDetectionSettings({ permissions, permission }: Props) {
     getMeetingDetectionAtom(userId ? createSessionId(client.getHomeserverUrl(), userId) : '')
   );
   const { enabled, roomId } = pref;
-  const options = useDestinationOptions(client);
+  const { options, unlisted } = useDestinationOptions(client, roomId);
   const status = useLocalMeetingWatcherStatus();
   const local = status?.roomId === roomId ? status : undefined;
   const phase = !enabled ? 'off' : !roomId ? 'noRoom' : (local?.phase ?? 'checking');
   const destination = phase === 'ready' ? local?.destination : undefined;
-  const unlisted = roomId && !options.some(({ value }) => value === roomId);
   const title = t(`${copy}.title`);
   const pickerLabel = t(`${copy}.destination`);
   return (
@@ -92,18 +107,7 @@ export function MeetingDetectionSettings({ permissions, permission }: Props) {
             ariaLabel={pickerLabel}
             value={roomId ?? undefined}
             placeholder={t(`${copy}.phase.noRoom`)}
-            options={
-              unlisted
-                ? [
-                    {
-                      value: roomId,
-                      label: client.getRoom(roomId)?.name ?? roomId,
-                      disabled: true,
-                    },
-                    ...options,
-                  ]
-                : options
-            }
+            options={options}
             searchable
             clearable
             onChange={(id) => setPref({ ...pref, roomId: id })}

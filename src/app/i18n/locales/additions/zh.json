@@ -822,7 +822,7 @@
           "off": "关闭",
           "noRoom": "选择会话",
           "checking": "正在检查…",
-          "ready": "就绪",
+          "ready": "保存位置已就绪",
           "unavailable": "不可用"
         },
         "reason": {

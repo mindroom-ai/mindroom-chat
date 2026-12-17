@@ -19,6 +19,7 @@ const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:exampl
 const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
 const work = '!work:example.org';
 const recent = '!recent:example.org';
+const notes = '!notes:example.org';
 const agentId = '@mindroom_helper:example.org';
 const saved = '!saved:example.org';
 const capture = vi.hoisted(() => ({
@@ -40,20 +41,31 @@ afterEach(() => {
   capture.retry.mockClear();
 });
 
-function rig(initial?: { enabled: boolean; roomId: string | null }) {
+function rig(initial?: { enabled: boolean; roomId: string | null }, savedName?: string) {
   const store = createStore();
   const pref = getMeetingDetectionAtom(sessionId);
   if (initial) store.set(pref, initial);
-  const rooms = [work, recent, '!ordinary:example.org', '!encrypted:example.org'].map((id) => {
+  const ids = [work, recent, notes, '!ordinary:example.org', '!encrypted:example.org'];
+  const names: Record<string, string> = {
+    [work]: 'Work project',
+    [recent]: 'Work project',
+    [notes]: 'Meeting notes',
+  };
+  if (savedName) {
+    ids.push(saved);
+    names[saved] = savedName;
+  }
+  const rooms = ids.map((id) => {
     const room = new Room(id, mx, mx.getSafeUserId());
     const agent = new RoomMember(id, agentId);
     agent.membership = 'join';
     return Object.assign(room, {
-      name: id === work || id === recent ? 'Work project' : id,
+      name: names[id] ?? id,
       getLastActiveTimestamp: () => (id === recent ? 2 : 1),
       getMyMembership: () => 'join',
       hasEncryptionStateEvent: () => id.startsWith('!encrypted:'),
-      getJoinedMembers: () => (id === work || id.startsWith('!encrypted:') ? [agent] : []),
+      getJoinedMembers: () =>
+        id === work || id === notes || id.startsWith('!encrypted:') ? [agent] : [],
     });
   });
   vi.spyOn(mx, 'getRoom').mockImplementation(
@@ -90,11 +102,18 @@ it('does not select a conversation for you; it lists only eligible candidates wi
   fireEvent.click(toggle);
   expect(store.get(pref)).toEqual({ enabled: true, roomId: null });
   fireEvent.click(screen.getByRole('button', { name: 'Transcript destination' }));
-  expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
-    `Work project${recent}`,
-    `Work project${work}`,
+  const rows = screen.getAllByRole('menuitemradio');
+  expect(rows.map((item) => item.textContent)).toEqual([
+    expect.stringContaining(recent),
+    'Meeting notes',
+    expect.stringContaining(work),
   ]);
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'project' } });
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: recent } });
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(1);
+  expect(screen.getByRole('menuitemradio').textContent).toContain(recent);
+  fireEvent.change(search, { target: { value: 'project' } });
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(2);
   fireEvent.click(screen.getByRole('menuitemradio', { name: /!work:example.org/ }));
   expect(store.get(pref)).toEqual({ enabled: true, roomId: work });
   expect(network).not.toHaveBeenCalled();
@@ -117,6 +136,17 @@ it('keeps a missing saved destination visible and offers clear, retry and permis
   expect(store.get(pref)).toEqual({ enabled: true, roomId: null });
 });
 
+it('disambiguates an unlisted saved room with the same name as eligible rooms', () => {
+  rig({ enabled: true, roomId: saved }, 'Work project');
+  const picker = screen.getByRole('button', { name: 'Transcript destination' });
+  expect(picker.textContent).toContain(saved);
+  fireEvent.click(picker);
+  const current = screen.getByRole<HTMLButtonElement>('menuitemradio', { checked: true });
+  expect(current.textContent).toContain(saved);
+  expect(current.disabled).toBe(true);
+  expect(screen.getByRole('menuitemradio', { name: /!work:example.org/ })).toBeTruthy();
+});
+
 it.each([true, false])('explains the verified audience (private: %s)', (personal) => {
   capture.status = {
     phase: 'ready',
@@ -125,5 +155,6 @@ it.each([true, false])('explains the verified audience (private: %s)', (personal
   };
   rig({ enabled: true, roomId: work });
   expect(screen.getByText(personal ? /^Private/ : /^Shared.*Confirm/)).toBeTruthy();
-  expect(screen.getByText('Ready')).toBeTruthy();
+  expect(screen.getByRole('status').textContent).toBe('Destination ready');
+  expect(screen.getAllByRole('button', { name: 'Open System Settings' })).toHaveLength(2);
 });

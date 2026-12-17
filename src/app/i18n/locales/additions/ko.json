@@ -822,7 +822,7 @@
           "off": "끔",
           "noRoom": "대화 선택",
           "checking": "확인 중…",
-          "ready": "준비됨",
+          "ready": "저장 위치 준비 완료",
           "unavailable": "사용할 수 없음"
         },
         "reason": {

@@ -817,6 +817,30 @@ it('does not reuse an explicit manual dispatch for the same automatic room', asy
   ]);
 });
 
+it.each([undefined, personal.id])(
+  'honors SDK exclusions for manual prompts while passive SDK detection is off (%s)',
+  async (roomId) => {
+    const x = rig();
+    const ignored = ['org.example.app'];
+    x.controller.setWatcher({ ...suggestedRooms, enabled: false, ignored });
+    await x.controller.start(roomId);
+    expect(x.host.requestManualPrompt).toHaveBeenCalledOnce();
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+      enabled: false,
+      ignoredBundleIds: ignored,
+    });
+    x.consent(roomId, 'ignored');
+    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('ignored');
+    expect(x.posts()).toEqual([]);
+
+    x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+    await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].ignoredBundleIds).toBeUndefined();
+    x.consent();
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  }
+);
+
 it('stops a start racing the live newly ignored policy before admitting a call', async () => {
   const x = rig();
   const options = { enabled: true, preferred: null, ignored: [], roomIds: [shared.id] };

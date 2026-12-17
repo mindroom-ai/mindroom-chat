@@ -822,7 +822,7 @@
           "off": "オフ",
           "noRoom": "会話を選択",
           "checking": "確認中…",
-          "ready": "準備完了",
+          "ready": "保存先の準備完了",
           "unavailable": "利用不可"
         },
         "reason": {
