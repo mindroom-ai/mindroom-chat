@@ -1253,7 +1253,8 @@ describe('attachment staging ownership', () => {
       const release = access.protectPasteItems([item]);
       resetEditor(harness.editor);
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([item]);
+      expect(access.snapshot().staged).toEqual([]);
       access.remove(ROOM_ID, [item.file]);
       expect(access.snapshot().staged).toEqual([]);
       release();
@@ -1275,7 +1276,8 @@ describe('attachment staging ownership', () => {
       Transforms.insertText(harness.editor, 'Draft for the next message');
       harness.onEditorChange();
     });
-    expect(harness.feature.access.snapshot().staged).toEqual([item]);
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([item]);
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
     act(() => access.clearEnrollment([item.file]));
     act(harness.onEditorChange);
     expect(harness.feature.access.snapshot().staged).toEqual([]);
@@ -1289,7 +1291,7 @@ describe('attachment staging ownership', () => {
       access.append(ROOM_ID, [item]);
       const release = access.protectPasteItems([item]);
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([item]);
       release();
       harness.feature.onEditorChange();
       expect(access.snapshot().staged).toEqual([]);
@@ -1307,7 +1309,7 @@ describe('attachment staging ownership', () => {
       releaseFirst();
       releaseFirst();
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([item]);
       releaseSecond();
       harness.feature.onEditorChange();
       expect(access.snapshot().staged).toEqual([]);

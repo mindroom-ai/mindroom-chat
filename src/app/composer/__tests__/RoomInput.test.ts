@@ -17,6 +17,7 @@ import {
 } from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
 import * as idb from 'idb';
+import * as editorOutput from '../../editor/output';
 import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
@@ -46,6 +47,7 @@ import {
   pendingVoiceSendDraftAtom,
   composerUploadItemsAtom,
   composerOfferAtom,
+  detachedDictationSendsAtom,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
   spaceThreadsDestinationAtomFamily,
@@ -2541,6 +2543,81 @@ describe('RoomInput', () => {
     expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toEqual([]);
 
     renderer.unmount();
+  });
+
+  it('keeps a failed Finish & Send attachment for its retry after Back, reopen and a new Send', async () => {
+    const store = createStore();
+    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
+    const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
+    const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
+    const raw = createPasteMarker(marker);
+    const item = createUploadItem(file, {
+      metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
+    });
+    store.set(board, { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/pasted' });
+    const session = {
+      getJournalId: () => undefined,
+      getSnapshot: () => ({ elapsedMs: 1000 }),
+      finish: vi.fn(async () => ({
+        status: 'failed' as const,
+        failedSegments: 1,
+        completedSegments: 0,
+        errorMessage: 'Transcription unavailable',
+      })),
+      retryFailed: vi.fn(async () => ({
+        status: 'completed' as const,
+        text: 'Original dictation',
+      })),
+    };
+    dictationState.canSend = true;
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+    const { renderer } = await renderRoomInput(store, props);
+    stageComposerText(`Paste: ${raw}`);
+    setEditorText('Paste: ');
+    customEditorState.editor!.children[0]!.children.push(
+      createRoomInputPasteMarkerElement({ ...marker, raw })
+    );
+    resetEditorOnNextSend();
+    await submitComposer();
+    expect(session.finish).toHaveBeenCalledOnce();
+    const failed = store.get(detachedDictationSendsAtom).get(key);
+    expect(failed?.status).toBe('failed');
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(store.get(board)).toEqual([item]);
+    await act(async () => renderer.unmount());
+
+    dictationState.canSend = false;
+    dictationState.getLiveStatus.mockReturnValue('idle');
+    const reopened = await renderRoomInput(store, props);
+    stageComposerText('Unrelated text');
+    editorOutputState.emptyEditor = false;
+    await submitComposer();
+    const bodies = () =>
+      mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body);
+    const sentBeforeRetry = bodies();
+    const filesBeforeRetry = store.get(board);
+    const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+    const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+    try {
+      await act(async () => failed!.retryAndSend());
+    } finally {
+      serializer.mockRestore();
+    }
+    expect(session.retryFailed).toHaveBeenCalledOnce();
+    expect(sentBeforeRetry).toEqual(['Unrelated text']);
+    expect(filesBeforeRetry).toEqual([item]);
+    expect(bodies()).toEqual([
+      'Unrelated text',
+      file.name,
+      expect.stringContaining(`Paste: ${raw}`),
+    ]);
+    expect(store.get(board)).toEqual([]);
+    expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false);
+    act(() => reopened.renderer.unmount());
   });
 
   it('delivers a claimed voice paste once when the thread is reopened and edited mid-send', async () => {

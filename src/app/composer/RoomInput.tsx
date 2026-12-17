@@ -879,10 +879,7 @@ export function RoomInput({
         (voiceOnly || voice.hasVoice || store.get(liveCaptureAtom)?.kind === 'voice')
       )
         return refuseModelSend();
-      const getDraftAttachments = () => {
-        const { staged, enrolled } = attachments.access.snapshot();
-        return staged.filter((item) => !enrolled.some((entry) => entry.file === item.file));
-      };
+      const getDraftAttachments = () => attachments.access.snapshot().staged;
       if (!waited && liveDictation === 'sendable') {
         const startKey = dictationHandoffRef.current.composerKey;
         if (modelChange && getDraftAttachments().length > 0) return refuseModelSend();

@@ -462,23 +462,26 @@ export const useRoomInputVoice = ({
         const stillStaged = (item: TUploadItem): boolean =>
           !!composerBundle &&
           store.get(composerBundle.stagedList).some((staged) => staged.file === item.file);
-        const getEligibleCompanionItems = (): TUploadItem[] =>
-          (composerBundle?.companionItems ?? []).filter(
-            (item) =>
-              stillStaged(item) &&
-              isUploadItemReady(item) &&
-              Boolean(item.encInfo) === liveRoomEncrypted &&
-              store.get(roomUploadAtomFamily(item.file)).status !== UploadStatus.Error &&
-              item.file.size < allowUploadSize
-          );
+        const canSendCompanion = (item: TUploadItem) =>
+          isUploadItemReady(item) &&
+          Boolean(item.encInfo) === liveRoomEncrypted &&
+          store.get(roomUploadAtomFamily(item.file)).status !== UploadStatus.Error &&
+          item.file.size < allowUploadSize;
+        const getEligibleCompanionItems = () =>
+          composerBundle?.companionItems.filter(
+            (item) => stillStaged(item) && canSendCompanion(item)
+          ) ?? [];
         let eligibleCompanionItems = getEligibleCompanionItems();
         if (
           composerBundle &&
-          (composerBundle.textContent || eligibleCompanionItems.length > 0) &&
-          hasActiveSendSession()
+          hasActiveSendSession() &&
+          (composerBundle.textContent ||
+            eligibleCompanionItems.length > 0 ||
+            store
+              .get(composerBundle.stagedList)
+              .some((item) => hasActiveSendSession(item.file) && canSendCompanion(item)))
         ) {
-          // Give a previously failed attachment session one chance to finish after its
-          // upload cards were retried or removed before parking this new voice bundle.
+          // Retry this slot's earlier files without claiming them for the new voice bundle.
           await startSendSession();
           ensureSameAccount();
           eligibleCompanionItems = getEligibleCompanionItems();
@@ -647,6 +650,7 @@ export const useRoomInputVoice = ({
       const content = pastesMissing ? undefined : takeText(midTurnMode);
       const staged = pastesMissing ? [] : attachmentAccess.snapshot().staged;
       if (!recorder || hasFailedPasteMarkerInText(content, staged)) return Promise.resolve();
+      const companionItems = staged.filter(isUploadItemReady);
 
       pendingVoiceComposerBundleRef.current = {
         roomId: context.roomId,
@@ -654,11 +658,9 @@ export const useRoomInputVoice = ({
         textContent: content,
         midTurnMode,
         composerFallback: content ? snapshotText() : undefined,
-        companionItems: staged.filter(isUploadItemReady),
+        companionItems,
         stagedList,
-        releasePasteProtection: attachmentAccess.protectPasteItems(
-          staged.filter(isUploadItemReady)
-        ),
+        releasePasteProtection: attachmentAccess.protectPasteItems(companionItems),
         composerReset: false,
         handedOff: false,
         pastesMissing,

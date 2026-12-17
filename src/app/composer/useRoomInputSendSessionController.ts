@@ -564,7 +564,7 @@ export const useRoomInputSendSessionController = ({
   takeRootModelDraft,
   stagedDraftKey,
 }: UseRoomInputSendSessionControllerOptions): {
-  hasActiveSendSession: () => boolean;
+  hasActiveSendSession: (file?: TUploadContent) => boolean;
   /** A send this composer took over from one that unmounted is still going out. */
   joinedSendPending: boolean;
   processSendSession: () => Promise<void>;
@@ -1099,16 +1099,15 @@ export const useRoomInputSendSessionController = ({
         return;
       }
 
-      const { staged, enrolled, uploads } = attachments.snapshot(context?.roomId);
+      // An explicit batch is already captured by its sender; an implicit send can only take free files.
+      const { staged, uploads } = attachments.snapshot(context?.roomId, !batch);
       const uploadByFile = new Map(
         (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
       );
-      // A file goes with one send at a time: one another send or background handoff holds stays
-      // with that one.
-      const heldFiles = new Set([
-        ...[...busySlotsOf(mx)].flatMap((busy) => busy.session?.orderedFiles ?? []),
-        ...(batch ? [] : enrolled.map((item) => item.file)),
-      ]);
+      // Even a captured batch cannot send a file an active slot is already delivering.
+      const heldFiles = new Set(
+        [...busySlotsOf(mx)].flatMap((busy) => busy.session?.orderedFiles ?? [])
+      );
       const candidateItems = (batch?.fileItems ?? staged).filter(
         (fileItem) => (pending || isUploadItemReady(fileItem)) && !heldFiles.has(fileItem.file)
       );
@@ -1408,7 +1407,13 @@ export const useRoomInputSendSessionController = ({
     () => slot.adopted
   );
 
-  const hasActiveSendSession = useCallback(() => slotRef.current.session !== undefined, [slotRef]);
+  const hasActiveSendSession = useCallback(
+    (file?: TUploadContent) => {
+      const session = slotRef.current.session;
+      return !!session && (file === undefined || session.orderedFiles.includes(file));
+    },
+    [slotRef]
+  );
 
   return {
     hasActiveSendSession,

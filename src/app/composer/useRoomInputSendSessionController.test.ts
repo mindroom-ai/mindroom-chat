@@ -202,8 +202,12 @@ const TestHarness = ({
 
   const attachments = useMemo<RoomInputAttachmentAccess>(
     () => ({
-      snapshot: () => ({
-        staged: selectedFilesRef.current,
+      snapshot: (targetRoomId, unclaimedOnly = targetRoomId === undefined) => ({
+        staged: unclaimedOnly
+          ? selectedFilesRef.current.filter(
+              (item) => !sendSessionUploadItemsRef.current.some((held) => held.file === item.file)
+            )
+          : selectedFilesRef.current,
         enrolled: sendSessionUploadItemsRef.current,
         uploads: uploadsRef.current,
       }),

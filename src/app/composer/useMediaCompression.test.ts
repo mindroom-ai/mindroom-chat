@@ -126,7 +126,7 @@ const renderHook = (
       sendingDeferred,
       maxUploadSize: limit,
       owners: ownersRef,
-      enrolled: enrolledRef,
+      isClaimed: (item) => enrolledRef.current.some((entry) => entry.file === item.file),
       getTargetAtom,
       keepNames,
       syncUploadWatches,

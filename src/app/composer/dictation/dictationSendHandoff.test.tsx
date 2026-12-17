@@ -306,8 +306,10 @@ const expectFailed = async (
 const makeAttachmentAccess = (staged: TUploadItem[] = []) => {
   let enrolled: TUploadItem[] = [];
   const access: RoomInputAttachmentAccess = {
-    snapshot: () => ({
-      staged: [...staged],
+    snapshot: (roomId, unclaimedOnly = roomId === undefined) => ({
+      staged: staged.filter(
+        (item) => !unclaimedOnly || !enrolled.some((held) => held.file === item.file)
+      ),
       enrolled: [...enrolled],
       uploads: staged.map((i) => ({ file: i.file, status: UploadStatus.Idle })),
     }),
@@ -370,13 +372,15 @@ const renderRealSendControllerHarness = (opts: {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
   const access: RoomInputAttachmentAccess = {
-    snapshot: () => {
+    snapshot: (roomId, unclaimedOnly = roomId === undefined) => {
       const tracked = [
         ...staged,
         ...enrolled.filter((item) => !staged.some((sItem) => sItem.file === item.file)),
       ];
       return {
-        staged: [...staged],
+        staged: staged.filter(
+          (item) => !unclaimedOnly || !enrolled.some((held) => held.file === item.file)
+        ),
         enrolled: [...enrolled],
         uploads: (opts.getUploads
           ? opts.getUploads()
@@ -1235,7 +1239,7 @@ describe('dictationSendHandoff', () => {
     // The next Send can claim the first file while the cancelled preparation is still pending.
     act(() => access.enroll([encryptedFirst]));
     await act(async () => preparingSecond.resolve([encrypt(second)]));
-    const { staged, enrolled } = access.snapshot();
+    const { staged, enrolled } = access.snapshot(room.roomId);
     expect(staged).toHaveLength(2);
     expect(staged[0]?.file).toBe(encryptedFirst.file);
     expect(staged[1]?.file).toBe(second.file);

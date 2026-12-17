@@ -242,11 +242,7 @@ export const handoffComposerDictationSend = (
   const pendingMarks = editor.marks ? { ...editor.marks } : null;
   const savedSelection =
     params.savedSelection ?? (editor.selection ? structuredClone(editor.selection) : null);
-  const { staged, enrolled } = attachments.snapshot();
-  const enrolledFiles = new Set(enrolled.map((item) => item.file));
-  const stagedSnapshot = staged.filter(
-    (item) => isUploadItemReady(item) && !enrolledFiles.has(item.file)
-  );
+  const stagedSnapshot = attachments.snapshot().staged.filter(isUploadItemReady);
   const rootModel =
     !ask &&
     !params.forkFrom &&

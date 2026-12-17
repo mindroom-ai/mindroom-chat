@@ -237,7 +237,7 @@ export const useRoomInputAttachments = ({
   // Which draft owns a staged paste file.
   const owners = useRef(new WeakMap<TUploadContent, string | undefined>());
   const enrolled = useRef<TUploadItem[]>([]);
-  const [enrolledFiles, setEnrolledFiles] = useState<ReadonlySet<TUploadContent>>(() => new Set());
+  const [, setEnrollmentSize] = useState(0);
   const listeners = useRef(new Set<() => void>());
   const notifyQueued = useRef(false);
   const mounted = useRef(true);
@@ -249,14 +249,17 @@ export const useRoomInputAttachments = ({
   const syncEnrolled = useCallback(() => {
     if (enrolled.current.length > 0) claims.add(claimEntry.current);
     else claims.delete(claimEntry.current);
-    if (!mounted.current) return;
-    setEnrolledFiles((prev) => {
-      const next = enrolled.current;
-      if (prev.size === next.length && next.every((entry) => prev.has(entry.file))) return prev;
-      return new Set(next.map((entry) => entry.file));
-    });
+    if (mounted.current) setEnrollmentSize(enrolled.current.length);
   }, []);
   claimEntry.current.sync = syncEnrolled;
+
+  const isClaimed = useCallback(
+    (item: TUploadItem) =>
+      store.get(claimedUploadFilesAtom).has(item.file) ||
+      pasteLeases.has(item.originalFile) ||
+      [...claims].some(({ ref }) => ref.current.some((entry) => entry.file === item.file)),
+    [store]
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -334,13 +337,13 @@ export const useRoomInputAttachments = ({
   const access = useMemo<RoomInputAttachmentAccess>(() => {
     const uploadOf = (item: TUploadItem): Upload => store.get(roomUploadAtomFamily(item.file));
 
-    const snapshot = (targetRoomId?: string): AttachmentSnapshot => {
+    const snapshot = (
+      targetRoomId?: string,
+      unclaimedOnly = targetRoomId === undefined
+    ): AttachmentSnapshot => {
       const all = store.get(getTargetAtom(targetRoomId));
-      const claimed = store.get(claimedUploadFilesAtom);
-      const staged =
-        targetRoomId === undefined
-          ? all.filter((item) => ownedByCurrent(item) && !claimed.has(item.file))
-          : all;
+      const visible = targetRoomId === undefined ? all.filter(ownedByCurrent) : all;
+      const staged = unclaimedOnly ? visible.filter((item) => !isClaimed(item)) : visible;
       const files = new Set(staged.map((item) => item.file));
       const tracked = [...staged, ...enrolled.current.filter((item) => !files.has(item.file))];
       return { staged, enrolled: [...enrolled.current], uploads: tracked.map(uploadOf) };
@@ -474,6 +477,7 @@ export const useRoomInputAttachments = ({
   }, [
     active,
     getTargetAtom,
+    isClaimed,
     keepNames,
     listKey,
     mx,
@@ -494,15 +498,14 @@ export const useRoomInputAttachments = ({
   const onEditorChange = useCallback(() => {
     const { roomId: activeRoomId, editor: activeEditor } = current.current;
     const present = getRoomInputPasteMarkerFileNames(activeEditor.children);
-    const orphans = access.snapshot().staged.filter(
-      (item) =>
-        isPasteItem(item) &&
-        !item.prepError &&
-        !present.has(item.metadata.mindroomPasteAttachment!.fileName) &&
-        !pasteLeases.has(item.originalFile) &&
-        // An earlier mount may still be sending this board's file.
-        ![...claims].some(({ ref }) => ref.current.some((entry) => entry.file === item.file))
-    );
+    const orphans = access
+      .snapshot()
+      .staged.filter(
+        (item) =>
+          isPasteItem(item) &&
+          !item.prepError &&
+          !present.has(item.metadata.mindroomPasteAttachment!.fileName)
+      );
     access.remove(
       activeRoomId,
       orphans.map((item) => item.file)
@@ -516,7 +519,7 @@ export const useRoomInputAttachments = ({
   const pasteRestores = useRef(Promise.resolve(true));
   // The paste chips in the editor whose file is not staged.
   const missingPastes = useCallback((): string[] => {
-    const staged = new Set(access.snapshot().staged.map(pasteFileNameOf));
+    const staged = new Set(access.snapshot(undefined, false).staged.map(pasteFileNameOf));
     return [...getRoomInputPasteMarkerFileNames(current.current.editor.children)].filter(
       (fileName) => !staged.has(fileName)
     );
@@ -627,7 +630,7 @@ export const useRoomInputAttachments = ({
     sendingDeferred: deferUpload && !!pendingUpload,
     maxUploadSize,
     owners,
-    enrolled,
+    isClaimed,
     getTargetAtom,
     keepNames,
     syncUploadWatches,
@@ -687,12 +690,9 @@ export const useRoomInputAttachments = ({
       options?: DeferredPreparation
     ): Promise<TUploadItem[]> => {
       const targetAtom = composerUploadItemsAtom(listKey(targetRoom.roomId), view);
-      const enrolledSet = new Set(enrolled.current.map((entry) => entry.file));
       const readyForPrep = (item: TUploadItem) =>
         isUploadItemReady(options?.retry ? { ...item, prepError: undefined } : item);
-      const candidates = (
-        explicitItems ?? access.snapshot().staged.filter((item) => !enrolledSet.has(item.file))
-      ).filter(readyForPrep);
+      const candidates = (explicitItems ?? access.snapshot().staged).filter(readyForPrep);
       if (options?.allOrNothing && candidates.length !== explicitItems?.length) return [];
       if (candidates.length === 0) return candidates;
 
@@ -1149,7 +1149,7 @@ export const useRoomInputAttachments = ({
       access.remove(
         current.current.roomId,
         access
-          .snapshot()
+          .snapshot(undefined, false)
           .staged.filter((item) => canceled.has(item.file))
           .map((item) => item.file)
       );
@@ -1192,7 +1192,7 @@ export const useRoomInputAttachments = ({
                 onRemove={(file) => access.remove(current.current.roomId, [file])}
                 onUseOriginal={(fileItem) => void restoreOriginal(fileItem)}
                 onCompressToZip={(fileItem) => void compressToZip(fileItem)}
-                canUseOriginal={!enrolledFiles.has(item.file)}
+                canUseOriginal={!isClaimed(item)}
                 onDeferredRetry={
                   deferUpload && uploadItem
                     ? () => {
