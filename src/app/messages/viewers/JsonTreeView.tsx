@@ -3,8 +3,6 @@ import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Icon, Icons } from 'folds';
 import '../../theme/codeTokenStyles.css';
-import { isComposingKey } from '../../lib/keyboard';
-import { TextField } from '../../ui/kit/TextField';
 import { IsolatedText, revealDirectionControls } from '../../ui/directional';
 import {
   LONG_STRING_THRESHOLD,
@@ -21,30 +19,6 @@ import {
 } from './jsonSourceTree';
 import * as css from './JsonTreeView.css';
 
-type TreeStyles = Pick<
-  typeof css,
-  | 'ToolbarButton'
-  | 'FilterGroup'
-  | 'FilterField'
-  | 'FilterCount'
-  | 'TreeRoot'
-  | 'TreeLine'
-  | 'TreeGutter'
-  | 'FoldButton'
-  | 'TreeText'
-  | 'TreeChildren'
-  | 'FoldPill'
-  | 'StringPreviewBtn'
-  | 'StringLenPill'
-  | 'StringPillWrap'
-  | 'TimestampHint'
-  | 'MatchMark'
-  | 'RowCopyBtn'
-  | 'RowCopyBtnCopied'
-  | 'RowCopyIcon'
-  | 'EmptyFilter'
->;
-const TreeStylesContext = React.createContext<TreeStyles>(css);
 const MAX_INDENT_DEPTH = 6;
 
 const CopyMiniIcon = ({ className }: { className: string }) => (
@@ -61,10 +35,10 @@ const CopyMiniIcon = ({ className }: { className: string }) => (
   </svg>
 );
 
-const renderHighlights = (segments: HighlightSegment[] | undefined, markClass: string) =>
+const renderHighlights = (segments: HighlightSegment[] | undefined) =>
   segments?.map((seg, i) =>
     seg.match ? (
-      <mark key={i} className={markClass}>
+      <mark key={i} className={css.MatchMark}>
         {seg.text}
       </mark>
     ) : (
@@ -79,24 +53,23 @@ type TreeRowProps = {
 };
 
 const TreeRow = ({ gutter, copy, children }: TreeRowProps) => {
-  const styles = useContext(TreeStylesContext);
   return (
-    <div className={styles.TreeLine}>
-      <span className={styles.TreeGutter} aria-hidden={gutter ? undefined : true}>
+    <div className={css.TreeLine}>
+      <span className={css.TreeGutter} aria-hidden={gutter ? undefined : true}>
         {gutter}
       </span>
-      <span className={styles.TreeText}>{children}</span>
+      <span className={css.TreeText}>{children}</span>
       {copy && (
         <button
           type="button"
-          className={classNames(styles.RowCopyBtn, copy.copied && styles.RowCopyBtnCopied)}
+          className={classNames(css.RowCopyBtn, copy.copied && css.RowCopyBtnCopied)}
           onClick={(e) => copy.onClick(e.currentTarget)}
           aria-label={copy.label}
         >
           {copy.copied ? (
             <Icon src={Icons.Check} size="50" />
           ) : (
-            <CopyMiniIcon className={styles.RowCopyIcon} />
+            <CopyMiniIcon className={css.RowCopyIcon} />
           )}
         </button>
       )}
@@ -134,7 +107,6 @@ function JsonTreeNode({
 }) {
   const { t } = useTranslation();
   const ctx = useContext(JsonTreeContext);
-  const styles = useContext(TreeStylesContext);
   const foldBtnRef = useRef<HTMLButtonElement>(null);
   if (!ctx || (ctx.filter && !ctx.filter.visiblePaths.has(path))) return null;
 
@@ -144,8 +116,7 @@ function JsonTreeNode({
     <>
       <span className="token property">
         &quot;
-        {renderHighlights(ctx.filter?.keyHighlights.get(path), styles.MatchMark) ??
-          formatJsonStringInner(keyName)}
+        {renderHighlights(ctx.filter?.keyHighlights.get(path)) ?? formatJsonStringInner(keyName)}
         &quot;
       </span>
       <span className="token punctuation">: </span>
@@ -163,7 +134,7 @@ function JsonTreeNode({
     <button
       ref={foldBtnRef}
       type="button"
-      className={styles.FoldButton}
+      className={css.FoldButton}
       disabled={disabled}
       aria-expanded={!collapsed}
       aria-label={t(
@@ -213,7 +184,7 @@ function JsonTreeNode({
             <span className="token punctuation">{open}</span>
             <button
               type="button"
-              className={styles.FoldPill}
+              className={css.FoldPill}
               aria-expanded={false}
               onClick={() => unfoldKeepingFocus(ctx.toggleContainer)}
             >
@@ -237,7 +208,7 @@ function JsonTreeNode({
           {keyPrefix}
           <span className="token punctuation">{open}</span>
         </TreeRow>
-        <div className={depth < MAX_INDENT_DEPTH ? styles.TreeChildren : undefined}>
+        <div className={depth < MAX_INDENT_DEPTH ? css.TreeChildren : undefined}>
           {visible.map((e, i) => (
             <JsonTreeNode
               key={e.segment}
@@ -273,7 +244,7 @@ function JsonTreeNode({
           : 'token string';
   const quoted = tokenClass === 'token string';
   const leafText =
-    renderHighlights(ctx.filter?.valueHighlights.get(path), styles.MatchMark) ??
+    renderHighlights(ctx.filter?.valueHighlights.get(path)) ??
     (quoted ? formatJsonStringInner(String(value)) : String(value));
   const hint =
     ctx.eventDefaults && typeof value === 'number' && isTimestampField(keyName, value)
@@ -293,7 +264,7 @@ function JsonTreeNode({
       {folded && typeof value === 'string' ? (
         <button
           type="button"
-          className={styles.StringPreviewBtn}
+          className={css.StringPreviewBtn}
           onClick={() => unfoldKeepingFocus(ctx.toggleString)}
           aria-expanded={false}
         >
@@ -307,10 +278,10 @@ function JsonTreeNode({
         </span>
       )}
       {isLong && typeof value === 'string' ? (
-        <span className={styles.StringPillWrap}>
+        <span className={css.StringPillWrap}>
           <button
             type="button"
-            className={styles.StringLenPill}
+            className={css.StringLenPill}
             disabled={!folded && matched}
             aria-expanded={!folded}
             aria-label={t(
@@ -334,7 +305,7 @@ function JsonTreeNode({
         comma
       )}
       {hint && (
-        <span className={classNames('token comment', styles.TimestampHint)}>
+        <span className={classNames('token comment', css.TimestampHint)}>
           {' // '}
           <bdi>{hint}</bdi>
         </span>
@@ -353,7 +324,7 @@ export const INITIAL_TREE_VIEW: TreeViewState = {
   foldStrings: true,
   overrides: {},
 };
-type UpdateTreeView = (updater: (state: TreeViewState) => TreeViewState) => void;
+export type UpdateTreeView = (updater: (state: TreeViewState) => TreeViewState) => void;
 
 export function treeToggles(updateView: UpdateTreeView, structure: TreeStructureMeta) {
   const toggleContainer = (path: string) =>
@@ -375,137 +346,20 @@ export function treeToggles(updateView: UpdateTreeView, structure: TreeStructure
   return { toggleContainer, toggleString };
 }
 
-export function JsonTreeActions({
-  foldStrings,
-  structure,
-  updateView,
-  isRaw = false,
-  styles = css,
-}: {
-  foldStrings: boolean;
-  structure: TreeStructureMeta;
-  updateView: UpdateTreeView;
-  isRaw?: boolean;
-  styles?: TreeStyles;
-}) {
-  const { t } = useTranslation();
-  return (
-    <>
-      {' '}
-      <button
-        type="button"
-        className={styles.ToolbarButton}
-        disabled={isRaw}
-        onClick={() =>
-          updateView((s) => ({
-            ...s,
-            collapsed: new Set(structure.allCollapsibleAtDepthGte1),
-            foldStrings: true,
-            overrides: {},
-          }))
-        }
-      >
-        {t('sharedUi.eventSourceViewer.collapseAll')}
-      </button>
-      <button
-        type="button"
-        className={styles.ToolbarButton}
-        disabled={isRaw}
-        onClick={() =>
-          updateView((s) => ({ ...s, collapsed: new Set(), foldStrings: false, overrides: {} }))
-        }
-      >
-        {t('sharedUi.eventSourceViewer.expandAll')}
-      </button>
-      <button
-        type="button"
-        className={styles.ToolbarButton}
-        aria-pressed={foldStrings}
-        disabled={isRaw}
-        onClick={() => updateView((s) => ({ ...s, foldStrings: !s.foldStrings, overrides: {} }))}
-      >
-        {t('sharedUi.eventSourceViewer.foldStrings')}
-      </button>
-    </>
-  );
-}
-
-export function JsonTreeFilter({
-  filter,
-  filterQuery,
-  setFilterQuery,
-  isRaw = false,
-  styles = css,
-}: {
-  filter: TreeFilterResult | null;
-  filterQuery: string;
-  setFilterQuery: (query: string) => void;
-  isRaw?: boolean;
-  styles?: TreeStyles;
-}) {
-  const { t } = useTranslation();
-  const filterInputRef = useRef<HTMLInputElement>(null);
-  return (
-    <div
-      className={styles.FilterGroup}
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || isRaw || !filterQuery || isComposingKey(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setFilterQuery('');
-        filterInputRef.current?.focus();
-      }}
-    >
-      <TextField
-        ref={filterInputRef}
-        type="search"
-        className={styles.FilterField}
-        value={filterQuery}
-        disabled={isRaw}
-        placeholder={t('sharedUi.eventSourceViewer.filterPlaceholder')}
-        ariaLabel={t('sharedUi.eventSourceViewer.filterPlaceholder')}
-        clear={
-          !isRaw && filterQuery
-            ? { label: t('commandPalette.clearSearch'), onClear: () => setFilterQuery('') }
-            : undefined
-        }
-        onChange={(e) => setFilterQuery(e.target.value)}
-      />
-      {filter && (
-        <span className={styles.FilterCount} aria-live="polite">
-          <IsolatedText
-            text={t('sharedUi.eventSourceViewer.matchCount', { count: filter.matchCount })}
-          />
-        </span>
-      )}
-    </div>
-  );
-}
-
-export function JsonTreeView({
-  value,
-  context,
-  styles = css,
-}: {
-  value: unknown;
-  context: TreeCtx;
-  styles?: TreeStyles;
-}) {
+export function JsonTreeView({ value, context }: { value: unknown; context: TreeCtx }) {
   const { t } = useTranslation();
   const { filter } = context;
   if (filter?.matchCount === 0)
     return (
-      <div className={styles.EmptyFilter}>
+      <div className={css.EmptyFilter}>
         <IsolatedText text={t('sharedUi.eventSourceViewer.noMatches', { query: filter.query })} />
       </div>
     );
   return (
-    <div className={styles.TreeRoot}>
-      <TreeStylesContext value={styles}>
-        <JsonTreeContext value={context}>
-          <JsonTreeNode value={value} path="" depth={0} hasTrailingComma={false} />
-        </JsonTreeContext>
-      </TreeStylesContext>
+    <div className={css.TreeRoot}>
+      <JsonTreeContext value={context}>
+        <JsonTreeNode value={value} path="" depth={0} hasTrailingComma={false} />
+      </JsonTreeContext>
     </div>
   );
 }

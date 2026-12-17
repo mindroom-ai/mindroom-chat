@@ -25,13 +25,12 @@ import {
 } from './jsonSourceTree';
 import {
   INITIAL_TREE_VIEW,
-  JsonTreeActions,
-  JsonTreeFilter,
   JsonTreeView,
   treeToggles,
   type TreeCtx,
   type TreeViewState,
 } from './JsonTreeView';
+import { JsonTreeFilter, JsonTreeToolbar } from './JsonTreeControls';
 import * as css from './EventSourceViewer.css';
 import { useCopyFeedback } from './useViewerCopyFeedback';
 
@@ -314,12 +313,11 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
             </div>
           )}
 
-          <JsonTreeActions
+          <JsonTreeToolbar
             foldStrings={view.foldStrings}
             structure={structure}
             updateView={updateTreeView}
             isRaw={isRaw}
-            styles={css}
           />
           <button
             type="button"
@@ -338,7 +336,6 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
             filterQuery={filterQuery}
             setFilterQuery={setFilterQuery}
             isRaw={isRaw}
-            styles={css}
           />
         </div>
 
@@ -357,7 +354,7 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
               )}
             </pre>
           ) : (
-            <JsonTreeView value={activeDoc.data} context={treeCtx} styles={css} />
+            <JsonTreeView value={activeDoc.data} context={treeCtx} />
           )}
         </PageScroll>
       </Box>

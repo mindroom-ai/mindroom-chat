@@ -1,13 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TextAttachmentViewer, type TextAttachmentSourceProps } from './TextAttachmentViewer';
-import {
-  INITIAL_TREE_VIEW,
-  JsonTreeActions,
-  JsonTreeFilter,
-  JsonTreeView,
-  treeToggles,
-} from './JsonTreeView';
+import { JsonTreeFilter, JsonTreeToolbar } from './JsonTreeControls';
+import { INITIAL_TREE_VIEW, JsonTreeView, treeToggles } from './JsonTreeView';
 import {
   analyzeTreeStructure,
   computeTreeFilter,
@@ -43,7 +38,7 @@ function RenderedJson({ value, ...props }: TextAttachmentSourceProps & { value: 
       langName="json"
       renderedAction={
         <>
-          <JsonTreeActions
+          <JsonTreeToolbar
             foldStrings={view.foldStrings}
             structure={structure}
             updateView={setView}
