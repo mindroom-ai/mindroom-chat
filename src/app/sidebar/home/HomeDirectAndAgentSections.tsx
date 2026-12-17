@@ -224,10 +224,9 @@ export function HomeAgentsSection({
         if (!dmRoom) {
           return <HomeAgentStartRow key={agent.userId} agent={agent} onStart={handleStartAgent} />;
         }
-        // Keep room-specific menus and dialogs with their room, not the agent's changing slot.
         return (
           <RoomNavItem
-            key={dmRoom.roomId}
+            key={agent.userId}
             room={dmRoom}
             linkPath={homeRoomPath(dmRoom.roomId)}
             selected={dmRoom.roomId === selectedRoomId}
