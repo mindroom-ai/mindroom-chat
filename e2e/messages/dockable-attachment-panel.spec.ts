@@ -236,11 +236,11 @@ test('previews structured files and keeps the data table usable when docked, zoo
   const jsonl = 'records.ndjson';
   const xlsx = 'reports.xlsx';
   const book = fixtureZip(workbookParts, { deflate: true, descriptor: true });
-  const headers = 'Reading,Speed,Temperature,Humidity,Pressure,Observation,Technician';
-  const rows = Array.from(
-    { length: 1200 },
-    (_, i) => `reading-${i + 1},${i},100,20,80,steady,Operator`
-  );
+  const headers = 'Reading,Speed,Temperature,Humidity,Pressure,"Observation\r\nNotes",Technician';
+  const rows = Array.from({ length: 1200 }, (_, i) => {
+    const observation = i === 0 ? '"steady\r\n\r\nclear"' : 'steady';
+    return `reading-${i + 1},${i},100,20,80,${observation},Operator`;
+  });
   for (const [name, mime, body] of [
     [csv, 'text/csv', Buffer.from(`\ufeff${[headers, ...rows].join('\r\n')}`)],
     [json, 'application/json', Buffer.from('{"details":{"condition":"Nominal"}}')],
@@ -283,6 +283,8 @@ test('previews structured files and keeps the data table usable when docked, zoo
   const csvDialog = await open(csv);
   const modalTable = csvDialog.getByRole('table', { name: csv });
   await expect(modalTable.getByRole('cell', { name: 'reading-1', exact: true })).toBeVisible();
+  await expect(modalTable.getByRole('columnheader', { name: 'Observation ↵ Notes' })).toBeVisible();
+  await expect(modalTable.getByRole('cell', { name: 'steady ↵ ↵ clear' })).toBeVisible();
   const filter = csvDialog.getByRole('searchbox', { name: 'Filter rows…' });
   await filter.fill('reading-1200');
   await expect(modalTable).toHaveAttribute('aria-rowcount', '2');

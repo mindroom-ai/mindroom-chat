@@ -94,6 +94,17 @@ it('bounds cell display without losing the original text for filtering or copyin
   await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(value, cell));
 });
 
+it('shows line breaks in headers and cells without changing what cell copy writes', async () => {
+  const value = 'first\r\n\r\n\n\rlast';
+  const data = { headers: ['Line\nnotes'], rows: [[value]] };
+  render(<DataTable name="measurements" data={data} />);
+  expect(headings()[0]?.textContent).toBe('Line ↵ notes');
+  const cell = cells()[0]!;
+  expect(cell.textContent).toBe('first ↵  ↵  ↵  ↵ last');
+  fireEvent.keyDown(cell, { key: 'Enter' });
+  await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(value, cell));
+});
+
 it('moves one cell tab stop in RTL and copies original values without a button tab stop', async () => {
   document.documentElement.dir = 'rtl';
   render(

@@ -23,9 +23,12 @@ const cellId = (cell: Cell) => `${cell.row}:${cell.column}`;
 const MAX_CELL_DISPLAY_CHARS = 4_096;
 
 function displayCellText(value: string): string {
-  if (value.length <= MAX_CELL_DISPLAY_CHARS) return revealDirectionControls(value);
-  const prefix = value.slice(0, MAX_CELL_DISPLAY_CHARS).replace(/[\uD800-\uDBFF]$/u, '');
-  return `${revealDirectionControls(prefix)}…`;
+  const clipped = value.length > MAX_CELL_DISPLAY_CHARS;
+  const preview = clipped
+    ? value.slice(0, MAX_CELL_DISPLAY_CHARS).replace(/[\uD800-\uDBFF]$/u, '')
+    : value;
+  const singleLine = revealDirectionControls(preview).replace(/\r\n|[\r\n\u2028\u2029]/g, ' ↵ ');
+  return clipped ? `${singleLine}…` : singleLine;
 }
 
 function visibleIndices(
@@ -56,7 +59,7 @@ function columnTracks(data: TableData, showRowNumbers: boolean): string {
   const tracks = data.headers.map((header, index) => {
     const chars = Math.max(
       6,
-      revealDirectionControls(header).length,
+      displayCellText(header).length,
       ...sample.map((row) => row[index]?.length ?? 0)
     );
     return `clamp(6ch, calc(${Math.min(40, chars)}ch + 1.5rem), 40ch)`;
@@ -283,7 +286,7 @@ export function DataTable({
                     }}
                   >
                     <span dir="auto" className={css.CellText}>
-                      {revealDirectionControls(label || columnLetter(column))}
+                      {displayCellText(label || columnLetter(column))}
                     </span>
                     <span aria-hidden="true">
                       {direction === 'ascending' ? '↑' : direction === 'descending' ? '↓' : ''}

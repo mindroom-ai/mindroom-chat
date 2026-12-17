@@ -114,6 +114,8 @@ vi.mock('../../viewers/PdfViewer', () => ({
   PdfViewer: () => null,
 }));
 
+vi.mock('../../viewers/AttachmentViewer', () => ({ AttachmentViewer: () => null }));
+
 vi.mock('../renderAgentMessageContent', () => ({
   renderAgentMessageContent: renderAgentMessageContentMock,
 }));
