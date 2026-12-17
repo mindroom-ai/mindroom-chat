@@ -396,10 +396,29 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   const scroller = page
     .locator('[data-thread-header-scroller]')
     .filter({ has: page.locator('[data-thread-count]') });
-  const scrollToEnd = () =>
-    scroller.evaluate((node) => {
-      node.scrollTop = node.scrollHeight;
-    });
+  const phone = browserName === 'phone' || browserName === 'chromium-phone';
+  // Playwright's wheel API rejects mobile WebKit. Pair phone scroll movement with touch input.
+  const touchScroll = (distance: number | 'end') =>
+    scroller.evaluate((node, distance) => {
+      const box = node.getBoundingClientRect();
+      const startY = box.top + box.height * 0.7;
+      const endY = box.top + box.height * 0.3;
+      const touch = (type: string, clientY: number) => {
+        const finger = { identifier: 0, target: node, clientX: box.left + box.width / 2, clientY };
+        const touches = type === 'touchend' ? [] : [finger];
+        node.dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), {
+            touches,
+            targetTouches: touches,
+            changedTouches: [finger],
+          })
+        );
+      };
+      touch('touchstart', startY);
+      touch('touchmove', endY);
+      node.scrollBy({ top: distance === 'end' ? node.scrollHeight : distance });
+      touch('touchend', endY);
+    }, distance);
 
   await test.step('a backlog lands on the first unread, without reading the mention at the end', async () => {
     await open(backlog);
@@ -438,18 +457,23 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     await page.reload();
     await checkStart('long-answer-reopen');
     expect(forThread(tall)).toEqual([]);
-    if (browserName === 'chromium' || browserName === 'webkit') {
+    const position = () => scroller.evaluate((node) => node.scrollTop);
+    const start = await position();
+    if (phone) await touchScroll(450);
+    else {
       const view = await scroller.boundingBox();
       if (!view) throw new Error('Missing thread scroller');
-      const position = () => scroller.evaluate((node) => node.scrollTop);
-      const start = await position();
       await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
       await page.mouse.wheel(0, 450);
-      await expect.poll(position).toBeGreaterThan(start + 200);
-      await expect(page.getByText(lastParagraph, { exact: true })).not.toBeInViewport();
-      expect(forThread(tall)).toEqual([]);
     }
-    await scrollToEnd();
+    await expect.poll(position).toBeGreaterThan(start + 200);
+    await expect(page.getByText(lastParagraph, { exact: true })).not.toBeInViewport();
+    expect(forThread(tall)).toEqual([]);
+    if (phone) await touchScroll('end');
+    else
+      await scroller.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
     await expect(page.getByText(lastParagraph, { exact: true })).toBeInViewport();
     await waitForEndReceipt(tall);
   });
