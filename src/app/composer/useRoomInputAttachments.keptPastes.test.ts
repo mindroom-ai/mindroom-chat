@@ -11,6 +11,7 @@ import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
   composerUploadItemsAtom,
+  getBlockedCaptionDraftKey,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
   roomIdToMsgDraftAtomFamily,
@@ -88,8 +89,13 @@ afterEach(async () => {
 });
 
 /** A composer opened on the draft a reload restores, with nothing staged. */
-const openRestoredDraft = async (draft = draftWithPaste(), store = createStore()) => {
-  store.set(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER, ROOM_ID)), draft);
+const openRestoredDraft = async (
+  draft = draftWithPaste(),
+  store = createStore(),
+  threadId?: string
+) => {
+  const key = getRoomInputDraftKey(USER, ROOM_ID, threadId);
+  store.set(roomIdToMsgDraftAtomFamily(key), draft);
   // The composer's editor treats a paste chip as an inline void element.
   const editor = withInlineElements(withHistory(createEditor()));
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
@@ -101,12 +107,13 @@ const openRestoredDraft = async (draft = draftWithPaste(), store = createStore()
   const mx = { cancelUpload: vi.fn() } as unknown as MatrixClient;
   let feature!: ReturnType<typeof useRoomInputAttachments>;
   const Harness = () => {
-    useRoomInputDraft(editor, getRoomInputDraftKey(USER, ROOM_ID));
+    useRoomInputDraft(editor, key);
     feature = useRoomInputAttachments({
       mx,
       userId: USER,
       room,
       roomId: ROOM_ID,
+      draftKey: threadId ? key : undefined,
       editor,
       isMarkdown: true,
       fileDropContainerRef: createRef<HTMLElement>(),
@@ -114,8 +121,22 @@ const openRestoredDraft = async (draft = draftWithPaste(), store = createStore()
     });
     return null;
   };
+  const content = React.createElement(Harness);
+  const view = threadId
+    ? React.createElement(
+        ConversationDraftViewContext,
+        {
+          value: {
+            view: threadId,
+            getDraftKey: () => key,
+            composerWork: createComposerWorkSignal(),
+          },
+        },
+        content
+      )
+    : content;
   await act(async () => {
-    renderers.push(create(React.createElement(Provider, { store }, React.createElement(Harness))));
+    renderers.push(create(React.createElement(Provider, { store }, view)));
   });
   // The kept text is read from IndexedDB.
   await act(async () => {
@@ -189,6 +210,29 @@ describe('large pastes in a draft restored after a reload', () => {
         (await readKeptPasteTexts(USER, [marker.fileName], threadKey)).get(marker.fileName)
       )
       .toBe(LOG);
+  });
+
+  it('does not prune the paste in a blocked caption while the newer thread draft is open', async () => {
+    const threadId = '$file1';
+    const key = getRoomInputDraftKey(USER, ROOM_ID, threadId);
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    const store = createStore();
+    const orphan = 'mindroom-paste-000001.txt';
+    store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), draftWithPaste());
+    await keepPasteText(USER, key, marker.fileName, LOG);
+    await keepPasteText(USER, key, orphan, LOG);
+    const newer = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
+    const { editor, feature } = await openRestoredDraft(newer, store, threadId);
+    await expect.poll(async () => (await readKeptPasteTexts(USER, [orphan], key)).size).toBe(0);
+    expect(store.get(draft)).toEqual(newer);
+    expect(
+      (await readKeptPasteTexts(USER, [marker.fileName], key)).get(marker.fileName)?.length
+    ).toBe(LOG.length);
+
+    await act(async () => store.set(draft, []));
+    expect([...getRoomInputPasteMarkerFileNames(editor.children)]).toEqual([marker.fileName]);
+    await act(async () => expect(await feature.settlePastes()).toBe(true));
+    expect(await feature.access.snapshot().staged[0]?.file.text()).toBe(LOG);
   });
 
   it('keeps a leading mention and trailing paste staged and serialized after a whole-draft AI edit', async () => {

@@ -800,6 +800,14 @@ export const useRoomInputAttachments = ({
         }
         const keptDraftKey = draftKey ?? getRoomInputDraftKey(userId, roomId);
         const held = getRoomInputPasteMarkerFileNames(activeEditor.children);
+        // A failed caption can be blocked or already adopted but not yet visible in Slate.
+        if (draftKey) {
+          for (const key of [draftKey, getBlockedCaptionDraftKey(draftKey)]) {
+            getRoomInputPasteMarkerFileNames(store.get(roomIdToMsgDraftAtomFamily(key))).forEach(
+              (name) => held.add(name)
+            );
+          }
+        }
         // A pending send can still need its pastes after clearing the editor.
         for (const item of store.get(pendingUploadSendsAtom).get(keptDraftKey)?.items ?? []) {
           const fileName = pasteFileNameOf(item);
