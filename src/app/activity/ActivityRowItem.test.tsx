@@ -99,6 +99,7 @@ it.each([
           'm.relates_to': { rel_type: RelationType.Replace, event_id: '$q' },
         },
       });
+    const reference = { rel_type: RelationType.Reference, event_id: '$q' };
     const receipt = (rev = '$q') =>
       event('$accepted', -1000, {
         type: 'io.mindroom.interactive_answer',
@@ -108,7 +109,7 @@ it.each([
           selection_key: rev === '$edit' ? '3' : '1',
           answerer_user_id: '@bob:example.org',
           'io.mindroom.suppress_push': true,
-          'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+          'm.relates_to': reference,
         },
       });
     const fetch = vi.spyOn(mx, 'fetchRelations');
@@ -144,7 +145,7 @@ it.each([
       expect(!!room.findEventById('$q')).toBe(cachedReply);
       const encrypted = {
         type: 'm.room.encrypted',
-        content: { 'm.relates_to': receipt().getRelation(), ciphertext: 'opaque' },
+        content: { 'm.relates_to': reference, ciphertext: 'opaque' },
       };
       const history = decrypting
         ? [
