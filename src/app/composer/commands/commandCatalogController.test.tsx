@@ -394,6 +394,47 @@ describe('room command discovery', () => {
     expect(result.current).toEqual([brew]);
   });
 
+  it('binds once across composers and removes every discovery listener on client close', async () => {
+    const agent = device('alpha');
+    const h = setup([agent]);
+    client = h.mx;
+    const onFocus = vi.spyOn(window, 'addEventListener');
+    const offFocus = vi.spyOn(window, 'removeEventListener');
+    const onVisibility = vi.spyOn(document, 'addEventListener');
+    const offVisibility = vi.spyOn(document, 'removeEventListener');
+    const one = renderHook(() => useRoomMindroomCommands(h.room));
+    const two = renderHook(() => useRoomMindroomCommands(h.otherRoom));
+    await h.flush();
+    await h.reply(agent, [brew]);
+
+    const matrixEvents = [
+      ClientEvent.ReceivedToDeviceMessage,
+      ClientEvent.Sync,
+      RoomMemberEvent.Membership,
+      CryptoEvent.DevicesUpdated,
+      ClientEvent.Event,
+      MatrixEventEvent.Decrypted,
+      RoomEvent.LocalEchoUpdated,
+    ];
+    expect(matrixEvents.map((event) => h.events.listenerCount(event))).toEqual(
+      matrixEvents.map(() => 1)
+    );
+    const focus = onFocus.mock.calls.filter(([type]) => type === 'focus');
+    const visibility = onVisibility.mock.calls.filter(([type]) => type === 'visibilitychange');
+    expect(focus).toHaveLength(1);
+    expect(visibility).toHaveLength(1);
+
+    two.unmount();
+    expect(one.result.current).toEqual([brew]);
+    act(() => closeClient(h.mx));
+    expect(h.events.eventNames()).toEqual([]);
+    expect(offFocus).toHaveBeenCalledWith('focus', focus[0]![1]);
+    expect(offVisibility).toHaveBeenCalledWith('visibilitychange', visibility[0]![1]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(one.result.current).toBe(LEGACY_MINDROOM_COMMANDS);
+    one.unmount();
+  });
+
   it('stops periodic revalidation while hidden or unwatched and catches up on visibility', async () => {
     const agent = device('alpha');
     const h = setup([agent]);
