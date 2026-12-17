@@ -119,9 +119,8 @@ type SessionComposer = {
 
 /**
  * The sends of one composer: the session going out, the sends queued behind it, and the texts
- * sent beside one that waits for the person. It outlives the composer: as the composer unmounts
- * with a send under way, the slot is parked under the composer's key (`voiceComposerKey`), and
- * the next composer mounting for that key takes it over.
+ * sent beside one that waits for the person. A detached slot can offer its send to a matching
+ * idle composer without giving up delivery or its queue.
  */
 type SendSlot = {
   session?: SendSession;
@@ -130,13 +129,11 @@ type SendSlot = {
   textsBeside: Promise<void>;
   /** Ends the session's watch of its uploads. */
   stopWatching?: () => void;
-  listeners: Set<() => void>;
-  /** The session came from a composer that unmounted. */
-  adopted: boolean;
-  /** Takes the slot out of the parked ones. */
-  unpark?: () => void;
-  /** Parks the slot again under the key of the session it holds now. */
-  repark?: () => void;
+  /** The slot has no presenting composer; later sends can offer themselves too. */
+  detached?: boolean;
+  offerKey?: string;
+  /** The current session came from another composer. */
+  adopted?: boolean;
   /** Starts a send with the composer holding the slot, for the sends queued in it. */
   start?: (options: StartRoomInputSendSessionOptions, slot: SendSlot) => Promise<void>;
 };
@@ -177,27 +174,27 @@ const createSendSlot = (): SendSlot => ({
   processing: false,
   queued: [],
   textsBeside: Promise.resolve(),
-  listeners: new Set(),
-  adopted: false,
 });
 
-// Per client: the slots parked by composer key, and the slots with a session going out.
-const parkedSlots = new WeakMap<MatrixClient, Map<string, SendSlot>>();
-const busySlots = new WeakMap<MatrixClient, Set<SendSlot>>();
-
-const ofClient = <T>(map: WeakMap<MatrixClient, T>, mx: MatrixClient, create: () => T): T => {
-  if (!map.has(mx)) map.set(mx, create());
-  return map.get(mx) as T;
+// Sends are client-scoped even when their boards use different Jotai stores.
+type ClientSends = {
+  slots: Set<SendSlot>;
+  listeners: Set<(finished?: SendSlot) => void>;
 };
-const parkedSlotsOf = (mx: MatrixClient) => ofClient(parkedSlots, mx, () => new Map());
-// Per client: the composers to tell when a slot parks for another composer, so a mounted one can
-// take it over.
-const parkListeners = new WeakMap<MatrixClient, Set<() => void>>();
-const parkListenersOf = (mx: MatrixClient) => ofClient(parkListeners, mx, () => new Set());
-const parkVersions = new WeakMap<MatrixClient, number>();
-const busySlotsOf = (mx: MatrixClient) => ofClient(busySlots, mx, () => new Set());
+// Fast Refresh replaces this module while mounted slots and in-flight sends stay alive.
+const hotData = import.meta.hot?.data as { sends?: WeakMap<MatrixClient, ClientSends> } | undefined;
+const sendsByClient = hotData?.sends ?? new WeakMap<MatrixClient, ClientSends>();
+if (hotData) hotData.sends = sendsByClient;
+const sendsOf = (mx: MatrixClient): ClientSends => {
+  let sends = sendsByClient.get(mx);
+  if (!sends) sendsByClient.set(mx, (sends = { slots: new Set(), listeners: new Set() }));
+  return sends;
+};
 
-const notifySlot = (slot: SendSlot) => slot.listeners.forEach((listener) => listener());
+const offeredSlot = ({ slots }: ClientSends, key: string) => {
+  for (const slot of slots) if (slot.offerKey === key) return slot;
+  return undefined;
+};
 
 const sameComposerContext = (a: ComposerContext, b: ComposerContext): boolean =>
   a.roomId === b.roomId && a.threadId === b.threadId;
@@ -563,10 +560,10 @@ export const useRoomInputSendSessionController = ({
   restoreText: (context: ComposerContext, fragment: Descendant[]) => void;
 } => {
   const store = useStore();
+  const sends = sendsOf(mx);
   const threadView = useInConversationView();
   const [slot, setSlot] = useState(createSendSlot);
   const slotRef = useRef(slot);
-  slotRef.current = slot;
   // A fork draft keeps its text, and its sends' text to put back, apart from its thread's. Its sends
   // share one start (ThreadView keeps the draft's reference as one object while it shows).
   const composerThreadId = forkFrom ? threadForkDraftId(forkFrom) : threadId;
@@ -755,18 +752,19 @@ export const useRoomInputSendSessionController = ({
   const clearSendSession = useCallback(
     (sendSlot: SendSlot) => {
       const session = sendSlot.session;
+      if (!session) return;
       sendSlot.session = undefined;
-      busySlotsOf(mx).delete(sendSlot);
+      sendSlot.offerKey = undefined;
+      sends.slots.delete(sendSlot);
       sendSlot.stopWatching?.();
       sendSlot.stopWatching = undefined;
       sendSlot.adopted = false;
-      if (sendSlot.queued.length === 0) sendSlot.unpark?.();
-      session?.composer.attachments.clearEnrollment(session.orderedFiles);
-      if (session && !session.textPending) consumeSessionText(session);
-      session?.pending?.finish();
-      notifySlot(sendSlot);
+      session.composer.attachments.clearEnrollment(session.orderedFiles);
+      if (!session.textPending) consumeSessionText(session);
+      session.pending?.finish();
+      sends.listeners.forEach((listener) => listener(sendSlot));
     },
-    [mx]
+    [sends]
   );
 
   const processSendSession = useCallback(
@@ -864,35 +862,28 @@ export const useRoomInputSendSessionController = ({
 
   const parkSlot = useCallback(
     (target: SendSlot, notifyAlways: boolean) => {
-      target.unpark?.();
-      const { session: held } = target;
-      let key = held?.originParkKey ?? composerKeyRef.current;
-      // A send whose root opened its thread goes on with a view of that thread that is there
-      // (one that mounts as this composer goes has listed itself already); else with the room's.
-      const threadKey =
-        held?.openedThreadId &&
-        openedThreadParkKey(
-          held.room,
-          held.roomId,
-          held.openedThreadId,
-          store.get(threadViewVoiceComposersAtom).map((entry) => entry.key)
-        );
-      if (threadKey) key = threadKey;
-      // A key another send still waits under stays that send's.
-      const parked = parkedSlotsOf(mx);
-      if (parked.get(key)?.session) return;
-      parked.set(key, target);
-      target.unpark = () => {
-        if (parked.get(key) === target) parked.delete(key);
-      };
-      // A send handed to another composer (a thread's view, back to the room's, or started after
-      // unmount) finds it mounted already: tell it.
+      target.detached = true;
+      target.offerKey = undefined;
+      const { session } = target;
+      if (!session) return;
+      // Prefer the thread the send opened, if its view is mounted, or fall back to its origin.
+      const threadKey = session.openedThreadId
+        ? openedThreadParkKey(
+            session.room,
+            session.roomId,
+            session.openedThreadId,
+            store.get(threadViewVoiceComposersAtom).map((entry) => entry.key)
+          )
+        : undefined;
+      const key = threadKey ?? session.originParkKey ?? composerKeyRef.current;
+      // Only the first offer is visible. A collision doesn't queue a later offer for this send.
+      if (offeredSlot(sends, key)) return;
+      target.offerKey = key;
       if (notifyAlways || key !== composerKeyRef.current) {
-        parkVersions.set(mx, (parkVersions.get(mx) ?? 0) + 1);
-        parkListenersOf(mx).forEach((listener) => listener());
+        sends.listeners.forEach((listener) => listener());
       }
     },
-    [composerKeyRef, mx, store]
+    [composerKeyRef, sends, store]
   );
 
   const startSendSession = useCallback(
@@ -951,6 +942,7 @@ export const useRoomInputSendSessionController = ({
         activeSlot === slotRef.current
       ) {
         activeSlot = createSendSlot();
+        activeSlot.start = sendSlot.start;
         slotRef.current = activeSlot;
         setSlot(activeSlot);
       }
@@ -965,7 +957,7 @@ export const useRoomInputSendSessionController = ({
             (batch?.fileItems.length ?? 0) > 0))
       ) {
         activeSlot = createSendSlot();
-        activeSlot.repark = () => parkSlot(activeSlot, true);
+        activeSlot.detached = true;
       }
       const restoreResetFallback = () => {
         if (!composerAlreadyReset || !composerFallback) return;
@@ -1086,7 +1078,7 @@ export const useRoomInputSendSessionController = ({
       // A file goes with one send at a time: one another send or background handoff holds stays
       // with that one.
       const heldFiles = new Set([
-        ...[...busySlotsOf(mx)].flatMap((busy) => busy.session?.orderedFiles ?? []),
+        ...[...sends.slots].flatMap((busy) => busy.session?.orderedFiles ?? []),
         ...(batch ? [] : enrolled.map((item) => item.file)),
       ]);
       const candidateItems = (batch?.fileItems ?? staged).filter(
@@ -1160,7 +1152,7 @@ export const useRoomInputSendSessionController = ({
           else restoreComposerFallback(session);
           clearSendSession(activeSlot);
         };
-      busySlotsOf(mx).add(activeSlot);
+      sends.slots.add(activeSlot);
       // The session wakes on its own uploads, with or without its composer.
       const unsubscribes = sendFiles.map((file) =>
         store.sub(roomUploadAtomFamily(file), () =>
@@ -1182,7 +1174,7 @@ export const useRoomInputSendSessionController = ({
         }
       }
       // A send queued in a parked slot or started off-context waits under its own key.
-      activeSlot.repark?.();
+      if (activeSlot.detached) parkSlot(activeSlot, true);
       try {
         await processSendSession(activeSlot);
       } catch (error) {
@@ -1220,6 +1212,7 @@ export const useRoomInputSendSessionController = ({
       reportSent,
       showsContext,
       mx,
+      sends,
       store,
       parkSlot,
       processSendSession,
@@ -1253,40 +1246,44 @@ export const useRoomInputSendSessionController = ({
 
   slot.start = startSendSession;
 
-  // A composer showing the key of one that unmounted with a send under way, as it mounts, moves
-  // there or the send parks there, takes that send over: its board shows the files still to go,
-  // which it can cancel or retry, and its sends follow that one.
-  const parkVersion = useSyncExternalStore(
+  // Observe offers synchronously so a replacement can take over before the outgoing composer's
+  // cleanup microtask retires a stalled send. The snapshot comes entirely from the live slots.
+  const handoff = useSyncExternalStore(
     useCallback(
       (listener: () => void) => {
-        const listeners = parkListenersOf(mx);
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+        const onChange = (finished?: SendSlot) => {
+          if (!finished || finished === slotRef.current) listener();
+        };
+        sends.listeners.add(onChange);
+        return () => sends.listeners.delete(onChange);
       },
-      [mx]
+      [sends]
     ),
-    () => parkVersions.get(mx) ?? 0
+    () => {
+      if (slot.adopted) return 'adopted';
+      if (slot.session || slot.queued.length > 0) return 'busy';
+      return offeredSlot(sends, composerKey);
+    }
   );
-  // A composer with a send of its own takes another over once its own is done.
-  const ownBusy = useSyncExternalStore(
-    useCallback(
-      (listener: () => void) => {
-        slot.listeners.add(listener);
-        return () => slot.listeners.delete(listener);
-      },
-      [slot]
-    ),
-    () => !!slot.session || slot.queued.length > 0
+
+  // Even an idle slot may be used by a captured starter after the composer goes.
+  useEffect(
+    () => () => {
+      // Fast Refresh reconnects RoomInput's layout effect before passive cleanup. A departing
+      // composer stays disconnected.
+      if (!mountedRef || !showsContext()) parkSlot(slotRef.current, false);
+    },
+    [mountedRef, parkSlot, showsContext]
   );
+
   useEffect(() => {
     const own = slotRef.current;
     if (own.session || own.queued.length > 0) return;
-    const parked = parkedSlotsOf(mx).get(composerKey);
+    const parked = offeredSlot(sends, composerKey);
     const session = parked?.session;
     if (!parked || !session || session.failFast) return;
-    parked.unpark?.();
-    parked.unpark = undefined;
-    parked.repark = undefined;
+    parked.offerKey = undefined;
+    parked.detached = false;
     const previous = session.composer.attachments;
     const items = [...trackedAttachments(previous.snapshot(session.roomId)).values()].filter(
       (item) => session.orderedFiles.includes(item.file) && !session.sentFiles.has(item.file)
@@ -1309,39 +1306,16 @@ export const useRoomInputSendSessionController = ({
     attachments.append(session.roomId, items);
     attachments.enroll(items);
     parked.adopted = true;
+    parked.start = own.start;
     slotRef.current = parked;
     setSlot(parked);
-  }, [attachments, composerKey, mx, ownBusy, parkVersion, reportSent, restoreText, showsContext]);
-
-  // Unmounting with a send under way parks it for the next composer of the same key.
-  // Always bind repark so a post-unmount send (such as background dictation) can park too.
-  useEffect(
-    () => () => {
-      const current = slotRef.current;
-      current.repark = () => parkSlot(current, true);
-      if (current.session || current.queued.length > 0) {
-        parkSlot(current, false);
-      }
-    },
-    [parkSlot]
-  );
-
-  const joinedSendPending = useSyncExternalStore(
-    useCallback(
-      (listener: () => void) => {
-        slot.listeners.add(listener);
-        return () => slot.listeners.delete(listener);
-      },
-      [slot]
-    ),
-    () => slot.adopted
-  );
+  }, [attachments, composerKey, sends, handoff, reportSent, restoreText, showsContext]);
 
   const hasActiveSendSession = useCallback(() => slotRef.current.session !== undefined, []);
 
   return {
     hasActiveSendSession,
-    joinedSendPending,
+    joinedSendPending: handoff === 'adopted',
     processSendSession,
     startSendSession,
     restoreText,
