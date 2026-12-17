@@ -2975,7 +2975,7 @@ describe('RoomInput', () => {
     act(() => reopened.renderer.unmount());
   });
 
-  it.each(['switch', 'client close', 'logout'] as const)(
+  it.each(['switch', 'switch with queued attachment', 'client close', 'logout'] as const)(
     'settles a queued Full-thread follow-up without sending it during %s',
     async (exit) => {
       const store = createStore();
@@ -3012,11 +3012,22 @@ describe('RoomInput', () => {
         dictationState.canSend = false;
         dictationState.getLiveStatus.mockReturnValue('idle');
         const followUp = 'Independent typed follow-up';
+        const hasAttachment = exit === 'switch with queued attachment';
+        if (hasAttachment) {
+          const later = createUploadItem(new File(['file'], 'later.txt'));
+          act(() => {
+            store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item: later });
+            store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
+          });
+        }
         stageComposerText(followUp);
         resetEditorOnNextSend();
         await submitComposer();
         expect(getEditorText()).toBe('');
         expect(mxState.sendMessage).not.toHaveBeenCalled();
+        const queued = [...store.get(pendingUploadSendsAtom).values()];
+        expect(queued).toHaveLength(Number(hasAttachment));
+        expect(queued[0]?.abortSession).toBeUndefined();
 
         const newer = 'Newer work';
         stageComposerText(newer);
@@ -3032,9 +3043,12 @@ describe('RoomInput', () => {
         await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
         expect(mxState.cancelUpload).toHaveBeenCalledExactlyOnceWith(upload.promise);
         expect(mxState.sendMessage).not.toHaveBeenCalled();
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
         const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+        // The queued batch restores when its row is disposed, before the upload slot wakes.
+        const captions = hasAttachment ? [followUp, typed] : [typed, followUp];
         expect(store.get(draft)).toEqual(
-          (exit === 'logout' ? [newer] : [newer, typed, followUp]).map((text) => ({
+          (exit === 'logout' ? [newer] : [newer, ...captions]).map((text) => ({
             type: 'paragraph',
             children: [{ text }],
           }))
@@ -3224,6 +3238,100 @@ describe('RoomInput', () => {
           outcome === 'accepts'
             ? []
             : [{ type: 'paragraph', children: [{ text: 'pending caption' }] }]
+        );
+      } finally {
+        act(() => renderer.unmount());
+        useClient.mockRestore();
+        storedSessions.active = undefined;
+        storedSessions.list = [];
+      }
+    }
+  );
+
+  it.each(['accepts', 'rejects'] as const)(
+    'settles the caption for the original account after a partial thread send (%s)',
+    async (outcome) => {
+      const store = createStore();
+      const alice = { userId: USER_ID, sessionId: 'partial-caption-owner' };
+      const bob = { userId: '@bob:example.org', sessionId: 'partial-caption-other' };
+      storedSessions.active = alice;
+      storedSessions.list = [alice, bob];
+      const threadId = '$partial-caption';
+      const { renderer, view, mx, room, useClient } = await renderFullThreadComposer(
+        store,
+        threadId
+      );
+      room.getEventForTxnId = () => undefined;
+      try {
+        const uploads = ['sent.txt', 'failed.txt'].map((name) => new File([name], name));
+        const board = composerUploadItemsAtom(ROOM_ID, view);
+        act(() => {
+          uploads.forEach((file) => {
+            store.set(board, { type: 'PUT', item: createUploadItem(file) });
+            store.set(roomUploadAtomFamily(file), { mxc: `mxc://mindroom/${file.name}` });
+          });
+        });
+        const secondFile = createDeferred<{ event_id: string }>();
+        const captionDelivery = createDeferred<{ event_id: string }>();
+        mxState.sendMessage
+          .mockResolvedValueOnce({ event_id: '$accepted-file' })
+          .mockReturnValueOnce(secondFile.promise)
+          .mockReturnValueOnce(captionDelivery.promise);
+        const caption = 'The caption for the partly delivered batch';
+        stageComposerText(caption);
+        resetEditorOnNextSend();
+        let sending!: Promise<void>;
+        await act(async () => {
+          sending = getPrimarySendButton(renderer).props.onClick();
+        });
+        await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(2));
+        expect(store.get(pendingUploadSendsAtom).size).toBe(1);
+        await act(async () => {
+          secondFile.reject(new Error('second file rejected by Matrix'));
+        });
+
+        await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(3));
+
+        // The completed file is gone; the failed file still has the ordinary in-place retry.
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+        expect(store.get(board)).toMatchObject([
+          { file: uploads[1], deliveryError: expect.any(String) },
+        ]);
+        const newerText = 'A newer draft typed in the same thread';
+        const newer = [{ type: 'paragraph', children: [{ text: newerText }] }];
+        const originalDraft = roomIdToMsgDraftAtomFamily(
+          getRoomInputDraftKey(alice.userId, ROOM_ID, threadId)
+        );
+        const nextDraft = roomIdToMsgDraftAtomFamily(
+          getRoomInputDraftKey(bob.userId, ROOM_ID, threadId)
+        );
+        act(() => {
+          stageComposerText(newerText);
+          editorOutputState.emptyEditor = false;
+          customEditorState.props!.onChange?.();
+        });
+        expect(store.get(originalDraft)).toEqual(newer);
+        await act(async () => {
+          storedSessions.active = bob;
+          forgetComposerStateOfSession(store);
+          markClientDeactivated(mx);
+          renderer.unmount();
+        });
+
+        expect(store.get(originalDraft)).toEqual(newer);
+        await act(async () => {
+          if (outcome === 'accepts') captionDelivery.resolve({ event_id: '$caption' });
+          else captionDelivery.reject(new Error('caption rejected by Matrix'));
+          await sending;
+        });
+        expect(
+          mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+        ).toEqual(['sent.txt', 'failed.txt', caption]);
+        expect(store.get(nextDraft)).toEqual([]);
+        expect(store.get(originalDraft)).toEqual(
+          outcome === 'accepts'
+            ? newer
+            : [...newer, { type: 'paragraph', children: [{ text: caption }] }]
         );
       } finally {
         act(() => renderer.unmount());

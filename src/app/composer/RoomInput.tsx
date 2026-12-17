@@ -1042,22 +1042,24 @@ export function RoomInput({
       };
       if (items.length > 0) {
         if (modelChange) return refuseModelSend();
-        let pendingFallback = textContent ? composer.snapshotText() : undefined;
         let pendingRootModel: ThreadModelContent | undefined;
         const release = attachments.access.protectPasteItems(items);
-        const restorePendingFallback = (disposed: boolean) => {
-          if (!pendingFallback) return;
-          if (!disposed && sameAccount()) sessions.restoreText(composerContext, pendingFallback);
-          else restoreForRetainedSession(pendingFallback);
-          pendingFallback = undefined;
-        };
         const pending = claimPendingUpload(
           store,
           textKey,
           mx,
-          { room, caption: textContent?.body, items },
-          (stop, awaitingDelivery) => {
-            if (stop && !awaitingDelivery) restorePendingFallback(stop === 'dispose');
+          {
+            room,
+            caption: textContent?.body,
+            captionDraft: textContent ? composer.snapshotText() : undefined,
+            items,
+          },
+          (stop, fragment) => {
+            if (fragment) {
+              if (stop === 'restore' && sameAccount())
+                sessions.restoreText(composerContext, fragment);
+              else restoreForRetainedSession(fragment);
+            }
             if (sameAccount()) {
               if (pendingRootModel && stop !== 'dispose')
                 getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
@@ -1070,7 +1072,7 @@ export function RoomInput({
         clearModelSendBlocked(textContent !== undefined);
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
-        if (pendingFallback) {
+        if (pending.captionDraft?.fragment) {
           composer.resetText();
           saveDraft();
           sendTypingStatus(false);
@@ -1115,13 +1117,9 @@ export function RoomInput({
             rootModel: pendingRootModel ?? null,
             batch: { fileItems: pending.items },
             completeWithinCall: deferredDraft,
-            composerFallback: pendingFallback,
             composerAlreadyReset: true,
             onUploadSent: () => {
               pendingRootModel = undefined;
-            },
-            onTextConsumed: () => {
-              pendingFallback = undefined;
             },
           });
         } catch (error) {

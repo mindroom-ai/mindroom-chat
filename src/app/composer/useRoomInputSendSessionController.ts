@@ -23,7 +23,11 @@ import {
   threadViewVoiceComposersAtom,
   voiceComposerKey,
 } from './roomInputDrafts';
-import type { PendingUploadSend } from './pendingUploadSend';
+import {
+  takeSendDraftSnapshot,
+  type SendDraftSnapshot,
+  type PendingUploadSend,
+} from './pendingUploadSend';
 import { captureAccountGuard } from './capture/liveCapture';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { getActiveSession, listSessions } from '../matrix/session/sessions';
@@ -83,7 +87,8 @@ type SendSession = RoomInputSendSessionState & {
   textContent?: IContent;
   midTurnMode?: MidTurnMode;
   rootModel?: ThreadModelContent;
-  composerFallback?: Descendant[];
+  /** The pending row can leave after a partial failure; this snapshot can still be recovered. */
+  composerFallback?: SendDraftSnapshot;
   composerContext: ComposerContext;
   replyCleared: boolean;
   signalBridgedRoom: boolean;
@@ -444,6 +449,7 @@ const consumeSessionText = (
   restoredDraft?: Descendant[],
   stop?: 'dispose'
 ) => {
+  takeSendDraftSnapshot(session.composerFallback);
   const callback = session.onTextConsumed;
   session.onTextConsumed = undefined;
   if (stop) callback?.(restoredDraft, stop);
@@ -466,8 +472,7 @@ const restoreComposerFallback = (session: SendSession) => {
   // composer instead of parking in the session: by then the uploads have left the board, so
   // the board's Send-again affordance that resumes a blocked session no longer exists.
   session.textPending = false;
-  const fragment = session.composerFallback;
-  session.composerFallback = undefined;
+  const fragment = takeSendDraftSnapshot(session.composerFallback);
   if (fragment) session.composer.restoreText(session.composerContext, fragment);
   consumeSessionText(session, fragment);
 };
@@ -478,7 +483,7 @@ const disposeSessionText = (session: SendSession) => {
   else
     consumeSessionText(
       session,
-      session.textPending ? session.composerFallback : undefined,
+      session.textPending ? session.composerFallback?.fragment : undefined,
       'dispose'
     );
 };
@@ -843,7 +848,7 @@ export const useRoomInputSendSessionController = ({
 
       session.sentFiles.add(file);
       const paste = fileItem.metadata.mindroomPasteAttachment;
-      if (paste) forgetDeliveredPaste(session.composerFallback, paste.fileName);
+      if (paste) forgetDeliveredPaste(session.composerFallback?.fragment, paste.fileName);
       session.failedFiles.delete(file);
       if (isRoot) {
         // A root that joined a fork another message started keeps that thread for the rest.
@@ -1132,7 +1137,9 @@ export const useRoomInputSendSessionController = ({
         }
         // The composer takes the message now, as it does any message; the reply draft the earlier
         // message took stays with that one.
-        const nextFallback = composerFallback ?? structuredClone(editor.children);
+        const nextFallback = pending?.captionDraft
+          ? undefined
+          : (composerFallback ?? structuredClone(editor.children));
         if (!composerAlreadyReset) {
           resetEditor(editor);
           resetEditorHistory(editor);
@@ -1158,7 +1165,7 @@ export const useRoomInputSendSessionController = ({
             textContent,
             midTurnMode: resolvedMidTurnMode,
             rootModel: nextRootModel,
-            composerFallback: nextFallback,
+            composerFallback: { fragment: nextFallback },
             composerContext: targetComposerContext,
             failFast: false,
             beforeSend,
@@ -1178,7 +1185,10 @@ export const useRoomInputSendSessionController = ({
         }
         // Otherwise it follows the message still going out, in order.
         activeSlot.queued.push((stop) => {
-          if (stop) return onTextConsumed?.(textContent ? nextFallback : undefined, stop);
+          if (stop) {
+            if (pending?.captionDraft) return pending.finish(stop);
+            return onTextConsumed?.(textContent ? nextFallback : undefined, stop);
+          }
           activeSlot
             .start?.(
               {
@@ -1293,9 +1303,10 @@ export const useRoomInputSendSessionController = ({
             const userId = mx.getUserId() ?? '';
             const key = getRoomInputDraftKey(userId, target, root ?? origin.threadId);
             const unsent = session.orderedFiles.filter((file) => !session.sentFiles.has(file));
-            const caption = root
-              ? (session.textPending && session.composerFallback) || []
-              : undefined;
+            const caption =
+              root && session.textPending
+                ? takeSendDraftSnapshot(session.composerFallback)
+                : undefined;
             let offeredCaption: Descendant[] | undefined;
             if (root && caption?.length) {
               if (!unsent.length) restoreTextToDraft(store, key, caption);
@@ -1330,7 +1341,9 @@ export const useRoomInputSendSessionController = ({
         // session has snapshotted the text instead of when the text event goes out. Keep a
         // clone of the composer content so a caption that never gets a row of its own can be
         // restored (slate mutates editor.children in place).
-        session.composerFallback = composerFallback ?? structuredClone(editor.children);
+        session.composerFallback = pending?.captionDraft ?? {
+          fragment: composerFallback ?? structuredClone(editor.children),
+        };
         if (!composerAlreadyReset) {
           // Start the editor over, and stop the typing indicator, now that its text is captured.
           resetEditor(editor);
