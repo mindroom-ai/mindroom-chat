@@ -134,7 +134,9 @@ describe('SDK redactions by someone who may not redact the event', () => {
       content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: '$detached' } },
     });
     room.relations.aggregateChildEvent(reference);
-    const copy = held ? room.addKnownEvent(event({ ...reference.event })) : undefined;
+    const copy = held
+      ? room.addKnownEvent(event({ ...reference.event, type: 'm.room.encrypted' }))
+      : undefined;
     expect(room.findEventById('$reference')).toBe(copy);
     const wire = (sender: string) => {
       const redactionEvent = redaction('$reference', sender);

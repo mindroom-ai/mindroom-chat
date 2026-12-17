@@ -364,6 +364,14 @@ describe('QuestionCard', () => {
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       const room = new Room(ROOM_ID, mx, VIEWER);
       onTestFinished(aggregateSyncedQuestionAnswers(mx));
+      room.currentState.setStateEvents([new MatrixEvent({
+        event_id: '$create',
+        room_id: ROOM_ID,
+        sender: VIEWER,
+        type: 'm.room.create',
+        state_key: '',
+        content: { room_version: '11' },
+      })]);
       const rootEvent = new MatrixEvent({
         event_id: '$root',
         room_id: ROOM_ID,
@@ -429,6 +437,18 @@ describe('QuestionCard', () => {
       );
       expect(room.relations.getAllChildEventsForEvent('$q')).toContain(sealed);
       expect(card()?.dataset.questionCard).toBe('answered');
+      const withdraw = (sender: string) => room.addLiveEvents([new MatrixEvent({
+        event_id: `$redaction-${sender}`,
+        room_id: ROOM_ID,
+        sender,
+        type: 'm.room.redaction',
+        origin_server_ts: 4,
+        content: { redacts: '$winner' },
+      })], { addToState: false });
+      await act(async () => withdraw('@outsider:elsewhere.org'));
+      expect(card()?.dataset.questionCard).toBe('answered');
+      await act(async () => withdraw(AGENT));
+      expect(card()?.dataset.questionCard).toBe('waiting');
     }
   );
 

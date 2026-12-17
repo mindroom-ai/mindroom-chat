@@ -133,6 +133,14 @@ it.each(['unchanged', 'answered', 'edited and answered', 'reordered', 'deleted']
     }
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Bad' })));
     expect(send).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
+    if (change === 'unchanged')
+      expect(send).toHaveBeenCalledWith(
+        roomId,
+        '$root',
+        'm.reaction',
+        { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$q', key: '❌' } },
+        expect.any(String)
+      );
     if (won || change === 'unchanged') {
       expect(screen.queryByRole('button', { name: 'Bad' })).toBeNull();
       expect(screen.getByText(won ? 'Answered' : 'Answered: Bad')).toBeTruthy();

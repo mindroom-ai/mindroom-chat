@@ -485,14 +485,15 @@ describe('readThreadSignals', () => {
   it('finds an unanswered agent question with its emoji options', async () => {
     const { room } = await setup(ME, [question('$q', 2000)]);
 
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toEqual({
-      eventId: '$q',
-      senderId: AGENT,
-      text: 'Which deck should I polish?',
-      options: [
-        { key: '✅', label: 'v3 final', selectionKey: '1' },
-        { key: '📄', label: 'v4 draft', selectionKey: '2' },
-      ],
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toMatchObject({
+      revision: { eventId: '$q', revisionId: '$q', senderId: AGENT },
+      prompt: {
+        text: 'Which deck should I polish?',
+        options: [
+          { key: '✅', label: 'v3 final', value: 'v3', selectionKey: '1' },
+          { key: '📄', label: 'v4 draft', value: 'v4', selectionKey: '2' },
+        ],
+      },
     });
   });
 
@@ -575,7 +576,7 @@ describe('readThreadSignals', () => {
     });
     expect(
       readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS - 1).pendingQuestion
-    ).toMatchObject({ eventId: '$q' });
+    ).toMatchObject({ revision: { eventId: '$q' } });
     // It lapses at waitsUntil itself, when a view's timer reads it again, as an approval does.
     const lapsed = readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS);
     expect(lapsed.pendingQuestion).toBeUndefined();
@@ -648,7 +649,7 @@ describe('readThreadSignals', () => {
     expect(after.newCount).toBe(before.newCount);
     expect(after.lastReply).toEqual(before.lastReply);
     const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$loser' });
-    await answerQuestion(mx, room, ROOT, before.pendingQuestion!, '✅');
+    await answerQuestion(mx, room, ROOT, before.pendingQuestion!, '✅', {});
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -696,13 +697,13 @@ describe('readThreadSignals', () => {
       expect(rejected.event.content?.redacts).toBeUndefined();
       expect(read()).toBeUndefined();
       await redact('$right-server', AGENT);
-      expect(read()?.eventId).toBe('$q');
+      expect(read()?.revision.eventId).toBe('$q');
       expect(winner.isRedacted()).toBe(true);
       await room.addLiveEvents([new MatrixEvent(structuredClone(committedAnswer))], {
         addToState: false,
         fromCache: true,
       });
-      expect(read()?.eventId).toBe('$q');
+      expect(read()?.revision.eventId).toBe('$q');
     }
   );
 
@@ -731,14 +732,14 @@ describe('readThreadSignals', () => {
     await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
     expect(room.findEventById('$q')).toBeUndefined();
     const pending = readThreadSignals(room, ROOT, ME, NOW).pendingQuestion!;
-    expect(pending.eventId).toBe('$q');
+    expect(pending.revision.eventId).toBe('$q');
     const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$sent' });
-    expect(await answerQuestion(mx, room, ROOT, pending, '✅')).toBe('sent');
+    expect(await answerQuestion(mx, room, ROOT, pending, '✅', {})).toBe('sent');
     expect(send).toHaveBeenCalledOnce();
     const winner = new MatrixEvent(structuredClone(committedAnswer));
     await room.addLiveEvents([winner], { addToState: false, fromCache: true });
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
-    expect(await answerQuestion(mx, room, ROOT, pending, '✅')).toBe('answered');
+    expect(await answerQuestion(mx, room, ROOT, pending, '✅', {})).toBe('answered');
     expect(send).toHaveBeenCalledOnce();
   });
 
@@ -1593,14 +1594,14 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     });
     const { room, thread } = await setup(ME, [original, finish], { opened: true });
     const activityQuestion = () => readThreadSignals(room, ROOT, ME, NOW).pendingQuestion;
-    expect(activityQuestion()?.recommendedKey).toBe('📄');
+    expect(activityQuestion()?.prompt.recommendedKey).toBe('📄');
 
     const correction = edit('$q-corrected', '$q', 4000, { body: 'Which deck should I update?' });
     thread.addEvents([correction], false);
     await vi.waitFor(() => expect(thread.findEventById('$q-corrected')).toBeDefined());
     // Activity's detached revision resolver, before the timeline can mutate the replacement.
-    expect(activityQuestion()?.options.map((option) => option.key)).toEqual(['✅', '📄']);
-    expect(activityQuestion()?.recommendedKey).toBeUndefined();
+    expect(activityQuestion()?.prompt.options.map((option) => option.key)).toEqual(['✅', '📄']);
+    expect(activityQuestion()?.prompt.recommendedKey).toBeUndefined();
 
     const shown = getEditedEvent('$q', original, thread.timelineSet);
     const content = getLatestMessageContent(original, shown);
