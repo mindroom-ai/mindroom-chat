@@ -30,6 +30,7 @@ it.each([
   'deleted',
   'cold with winner',
   'cold with edit',
+  'cold fetch failed',
   'cold unchanged',
 ])(
   'labels only the actual answer when the mounted question is %s',
@@ -115,9 +116,17 @@ it.each([
       expect(room.getThread('$root')?.initialEventsFetched).toBe(false);
       expect(room.findEventById('$q')).toBeUndefined();
       vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
-      const history = change === 'cold with winner' ? receipt() :
-        change === 'cold with edit' ? replacement(options) : undefined;
-      request.mockResolvedValue({ chunk: [history?.event, question.event].filter(Boolean) });
+      const history =
+        change === 'cold with winner'
+          ? receipt()
+          : change === 'cold with edit'
+            ? replacement(options)
+            : undefined;
+      if (change === 'cold fetch failed') request.mockRejectedValueOnce(new Error('offline'));
+      else
+        request.mockResolvedValue({
+          chunk: history ? [history.event, question.event] : [question.event],
+        });
     } else {
       room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
       room.createThread('$root', root, [], false);
@@ -145,11 +154,13 @@ it.each([
     const edit = change === 'edited and answered' || change === 'reordered';
     const won = change === 'answered' || change === 'edited and answered';
     if (edit) {
-      await sync(replacement(
-        change === 'reordered'
-          ? { '✅': 'Good', '2': 'Good', '❌': 'Bad', '1': 'Bad' }
-          : { ...options, '➖': 'Mixed', '3': 'Mixed' }
-      ));
+      await sync(
+        replacement(
+          change === 'reordered'
+            ? { '✅': 'Good', '2': 'Good', '❌': 'Bad', '1': 'Bad' }
+            : { ...options, '➖': 'Mixed', '3': 'Mixed' }
+        )
+      );
     }
     if (won) {
       await sync(receipt(edit ? '$edit' : '$q'));
@@ -166,7 +177,11 @@ it.each([
     expect(send).toHaveBeenCalledTimes(sends ? 1 : 0);
     if (cold) {
       expect(fetch).toHaveBeenCalledExactlyOnceWith(
-        roomId, '$root', null, null, expect.objectContaining({ recurse: true })
+        roomId,
+        '$root',
+        null,
+        null,
+        expect.objectContaining({ recurse: true })
       );
     }
     if (sends)

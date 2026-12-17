@@ -715,6 +715,7 @@ describe('readThreadSignals', () => {
       sender: AGENT,
       content: {
         msgtype: 'm.notice',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
         body: 'Trip planning',
         'io.mindroom.thread_summary': { version: 1, summary: 'Trip planning' },
       },
@@ -729,12 +730,15 @@ describe('readThreadSignals', () => {
       },
     });
     const { mx, room, thread } = await setup(root, []);
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+    vi.mocked(mx.http.authedRequest).mockResolvedValue({ chunk: [title.event], next_batch: 'older' });
     await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
     expect(room.findEventById('$q')).toBeUndefined();
     const pending = readThreadSignals(room, ROOT, ME, NOW).pendingQuestion!;
     expect(pending.revision.eventId).toBe('$q');
     const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$sent' });
     expect(await answerQuestion(mx, room, ROOT, pending, '✅', {})).toBe('sent');
+    expect(room.findEventById('$q')).toBeUndefined();
     expect(send).toHaveBeenCalledOnce();
     const winner = new MatrixEvent(structuredClone(committedAnswer));
     await room.addLiveEvents([winner], { addToState: false, fromCache: true });
