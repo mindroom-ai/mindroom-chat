@@ -23,7 +23,7 @@ import { applyAppTheme } from '../theme/appliedTheme';
 import { CONNECT_PATH } from '../routes/paths';
 import * as nativeSso from '../native/nativeSso';
 import App, { AppTheme } from './App';
-import { AUTH_ROUTE_ID } from './Router';
+import { AUTH_ROUTE_ID } from '../routes/brandedRoutes';
 
 vi.mock('@capacitor/splash-screen', () => ({ SplashScreen: { hide: vi.fn() } }));
 
@@ -32,7 +32,6 @@ vi.mock('../theme/appliedTheme', () => ({
 }));
 
 vi.mock('./Router', () => ({
-  AUTH_ROUTE_ID: 'authentication',
   createRouter: vi.fn(),
 }));
 

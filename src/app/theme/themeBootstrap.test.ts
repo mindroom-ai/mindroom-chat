@@ -484,49 +484,41 @@ describe('themeBootstrap', () => {
   });
 
   it.each([
-    { hash: '#login' },
-    { hash: '#/login' },
-    { hash: '#/mindroom/register' },
-    { hash: '#/reset-password' },
-  ])('ignores an active session theme on hash-router unauth route $hash', ({ hash }) => {
+    { url: '/LOGIN/', branded: true },
+    { url: '/mindroom/%6Cogin/?addAccount=1', basename: '/mindroom', branded: true },
+    { url: '/elsewhere/login', basename: '/mindroom', branded: false },
+    { url: '/home/login/next', branded: false },
+    { url: '/home/#/login?addAccount=1', branded: false },
+    { url: '/home/#/pairing/login?addAccount=1', hashBasename: '/pairing', branded: true },
+    { url: '/login/#/home/', hashBasename: '/', branded: false },
+    { url: '/#login', hashBasename: '/', branded: true },
+    { url: '/#/login?loginToken=abc', hashBasename: '/', branded: true },
+    { url: '/#/register?email=test@example.com', hashBasename: '/', branded: true },
+    { url: '/#/reset-password?email=test@example.com', hashBasename: '/', branded: true },
+    { url: '/login?return_to=/foo', branded: true },
+  ])('uses the active router’s address at $url', ({ url, basename, hashBasename, branded }) => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
-    setStoredSettings({
-      useSystemTheme: false,
-      themeId: 'silver-theme',
+    setStoredSettings({ useSystemTheme: false, themeId: 'silver-theme' });
+    setCachedConfig({
+      defaultTheme: 'green',
+      ...(hashBasename === undefined
+        ? {}
+        : { hashRouter: { enabled: true, basename: hashBasename } }),
     });
-
-    window.location.hash = hash;
-    expectInitialTheme('light-theme');
-
-    setMatchMedia(true);
-    expectInitialTheme('dark-theme');
-  });
-
-  it.each([
-    { pathname: '/', hash: '#/login?addAccount=1' },
-    { pathname: '/', hash: '#/login?loginToken=abc' },
-    { pathname: '/', hash: '#/register?email=test@example.com' },
-    { pathname: '/', hash: '#/reset-password?email=test@example.com' },
-    { pathname: '/', hash: '#/mindroom/login?addAccount=1' },
-    { pathname: '/login?return_to=/foo', hash: '' },
-  ])(
-    'ignores an active session theme on query-bearing unauth route pathname=$pathname hash=$hash',
-    ({ pathname, hash }) => {
-      setStoredSessionStore(ACTIVE_SESSION_STORE);
-      setStoredSettings({
-        useSystemTheme: false,
-        themeId: 'silver-theme',
-      });
-      const getItem = vi.spyOn(Storage.prototype, 'getItem');
-
-      expectInitialTheme('light-theme', pathname, hash);
-
-      setMatchMedia(true);
-      expectInitialTheme('dark-theme', pathname, hash);
-      expect(getItem).not.toHaveBeenCalledWith(SESSION_STORE_KEY);
-      expect(getItem).not.toHaveBeenCalledWith('settings');
+    vi.stubGlobal('__APP_BASE_PATH__', basename ?? '/');
+    window.history.replaceState(null, '', url);
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
+    try {
+      expectInitialTheme(branded ? GreenTheme.id : SilverTheme.id);
+      if (branded) {
+        expect(getItem).not.toHaveBeenCalledWith(SESSION_STORE_KEY);
+        expect(getItem).not.toHaveBeenCalledWith('settings');
+      }
+    } finally {
+      window.history.replaceState(null, '', '/');
+      vi.unstubAllGlobals();
     }
-  );
+  });
 
   it.each(THEMES)('applies $id to the DOM before syncing native bars and notifying', (theme) => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
