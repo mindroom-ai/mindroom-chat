@@ -5,6 +5,7 @@ import {
   isAllThreadsEventRemoved,
   subscribeAllThreadsInvalidation,
 } from '../event-store/cache/eventRepository';
+import { hasCompactThreadActivity } from '../event-store/threads/compactThreadRootData';
 import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import {
@@ -27,10 +28,14 @@ export const threadListNeighbor = (
     const entry = order[i]!;
     const { roomId, threadId } = entry;
     const room = mx.getRoom(roomId);
-    if (!room || !isJoinedRoom(room) || isAllThreadsEventRemoved(sessionId, roomId, threadId))
-      continue;
-    // An absent root may just be outside the loaded timelines. Only skip known removals.
-    if (!getThreadRootCandidate(room, threadId)?.isRedacted()) return entry;
+    if (!room || !isJoinedRoom(room)) continue;
+    const thread = room.getThread(threadId);
+    const root = getThreadRootCandidate(room, threadId, thread);
+    // A redacted root may still have a discussion; an unloaded root is not a deletion.
+    const canOpen = root?.isRedacted()
+      ? thread && hasCompactThreadActivity(thread, root)
+      : !isAllThreadsEventRemoved(sessionId, roomId, threadId);
+    if (canOpen) return entry;
   }
   return undefined;
 };

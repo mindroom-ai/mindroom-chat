@@ -81,9 +81,9 @@ it('skips removed discussions and unjoined rooms, but keeps surviving replies an
   });
   reply.setThreadId('$redacted');
   const thread = { rootEvent: redacted, room: roomA, events: [reply], length: 1 } as Thread;
-  const threads = vi.spyOn(roomA, 'getThread').mockImplementation((id) =>
-    id === '$redacted' ? thread : null
-  );
+  const threads = vi
+    .spyOn(roomA, 'getThread')
+    .mockImplementation((id) => (id === '$redacted' ? thread : null));
   expect.soft(threadListNeighbor(mx, sessionId, order, 0, 1)).toBe(order[1]);
   await deleteRoomEventsFromCache(sessionId, roomA.roomId, ['$redacted']);
   expect(isAllThreadsEventRemoved(sessionId, roomA.roomId, '$redacted')).toBe(true);
