@@ -15,6 +15,7 @@ struct MeetingHelperTests {
         onlyWatcherAutoEndsWhenMuted()
         emptyScopeUsesAutoEndClock()
         separateSpeechAndHardCap()
+        try MeetingBleedTests.run()
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
         try stopFlushesConverterTail()
@@ -403,6 +404,13 @@ struct MeetingHelperTests {
         precondition(wav.count == 800_044 && String(decoding: wav.prefix(4), as: UTF8.self) == "RIFF")
         precondition(String(decoding: wav[8..<12], as: UTF8.self) == "WAVE")
         precondition(Array(wav[22..<28]) == [1, 0, 128, 62, 0, 0]) // mono, 16 kHz little endian
+
+        for frames in [19, 20] {
+            var short = MeetingStretcher()
+            for i in 0..<frames { _ = short.append(speech, atMs: Int64(i * 20)) }
+            precondition(short.hasPendingSpeech == (frames == 20))
+            precondition(short.finish()?.durationMs == (frames == 20 ? 400 : nil))
+        }
     }
 
     // Synthetic RAM-only PCM buffers. No engine, device, tap, watcher or permission API is instantiated.
@@ -424,7 +432,9 @@ struct MeetingHelperTests {
         finishing.seal(discard: false)
         finishing.push(buffer.audioBufferList, hostTime: 0)
         let final = finishing.take()
-        precondition(final.count == 1 && final[0].0.floatChannelData?[0][0] == 0.125)
+        withExtendedLifetime(final) { // The PCM buffer owns the channel pointer, also in optimized builds.
+            precondition(final.count == 1 && final[0].hostTimeSec == nil && final[0].pcm.floatChannelData?[0][0] == 0.125)
+        }
     }
 
     static func routeRebuildFlushesAuthorizedAudio() throws {
