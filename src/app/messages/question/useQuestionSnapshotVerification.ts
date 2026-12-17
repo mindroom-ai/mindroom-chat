@@ -6,7 +6,9 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
+import { abortDeadline } from '../../lib/combineAbortSignals';
 import { isEventId } from '../../lib/matrixIds';
+import { getRedactionTargetId } from '../../matrix/eventRevision';
 import type { ShownQuestion } from '../../matrix/protocol/interactiveQuestion';
 
 /** A sync redaction of an unseen event is only a hint. Check the exact IDs with the homeserver. */
@@ -31,7 +33,7 @@ export function useQuestionSnapshotVerification(
       setVerified(undefined);
       pending?.abort();
       pending = new AbortController();
-      const abortSignal = AbortSignal.any([pending.signal, AbortSignal.timeout(10_000)]);
+      const { signal: abortSignal, stop } = abortDeadline(10_000, pending.signal);
       const intact = await Promise.all(
         ids.map(async (id) => {
           const raw = await mx.fetchRoomEvent(room.roomId, id, { abortSignal });
@@ -44,16 +46,17 @@ export function useQuestionSnapshotVerification(
             typeof raw.content.body === 'string'
           );
         })
-      ).then(
-        (results) => results.every(Boolean),
-        () => false
-      );
+      )
+        .then(
+          (results) => results.every(Boolean),
+          () => false
+        )
+        .finally(stop);
       if (!abortSignal.aborted && intact) setVerified({ room, key });
     };
     const onRedaction = (event: MatrixEvent) => {
-      if (!event.isRedaction() || event.getRoomId() !== room.roomId) return;
-      const target: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
-      if (typeof target === 'string' && ids.includes(target)) void check();
+      const target = getRedactionTargetId(event);
+      if (target && event.getRoomId() === room.roomId && ids.includes(target)) void check();
     };
     mx.on(ClientEvent.Event, onRedaction);
     void check();

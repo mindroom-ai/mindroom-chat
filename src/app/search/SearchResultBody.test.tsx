@@ -424,7 +424,12 @@ describe('SearchResultBody', () => {
       }
       let finishStaleRead: ((event: IEventWithRoomId) => void) | undefined;
       if (target === '$revision') {
-        fetch.mockImplementationOnce(() => new Promise((resolve) => (finishStaleRead = resolve)));
+        fetch.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishStaleRead = resolve;
+            })
+        );
         await sync(redaction(target, '@another:elsewhere.org'));
         expect(finishStaleRead).toBeDefined();
         expect(questionCard()?.textContent).not.toContain('You chose');
