@@ -24,6 +24,7 @@ import {
   getImageCompressionSpec,
   type MediaCompressionPreset,
 } from '../preferences/mediaCompression';
+import { reconcileAndShouldSkipDraftReopenRemoval } from '../threads/tags/threadTagPending';
 import type { CaptureErrorCode, CapturePosted } from './captureProtocol';
 
 export type CaptureSendOptions = {
@@ -227,11 +228,18 @@ export const setCaptureResolved = async (
   resolved: boolean
 ): Promise<void> => {
   try {
+    const stateKey = buildPerTagStateKey(threadId, RESOLVED_TAG);
+    if (
+      !resolved &&
+      reconcileAndShouldSkipDraftReopenRemoval(room, threadId, RESOLVED_TAG, stateKey)
+    ) {
+      return;
+    }
     await mx.sendStateEvent(
       room.roomId,
       MINDROOM_THREAD_TAGS_EVENT as never,
       (resolved ? buildPerTagEventContent(mx.getSafeUserId()) : {}) as never,
-      buildPerTagStateKey(threadId, RESOLVED_TAG)
+      stateKey
     );
   } catch (error) {
     throw new CaptureError(isForbidden(error) ? 'forbidden' : 'send-failed', error);
