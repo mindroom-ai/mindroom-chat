@@ -27,20 +27,23 @@ struct MeetingStretcher {
     static let rate = 16_000
     static let frameSize = rate / 50
     static let voiceRMS = 328
-    enum FrameDisposition { case pass, suppress, echoCandidate, protectSpeech }
+    enum FrameDisposition { case pass, suppress, echoCandidate }
     typealias Preprocess = ([Int16], Double?) -> (pcm: [Int16], disposition: FrameDisposition)
     private static let zeroFrame = [Int16](repeating: 0, count: frameSize)
     private static let minFrames = 20 // 400 ms on the wire.
+    private static let prerollFrames = 15
+    private static let prerollMask = UInt16((1 << prerollFrames) - 1)
     private var pending = [Int16]()
     private var pendingAt: Int64 = 0
     private var pendingHost: Double?
     private var nextAt: Int64?
     private var preroll = [Int16]()
+    private var prerollEcho: UInt16 = 0 // One bit per preroll frame of loud, matched echo.
     private var samples = [Int16]()
     private var start: Int64 = 0
     private var speechFrames = 0
     private var quietFrames = 0
-    private var protectedSpeech = false
+    private var echoContextFrames = 0
     private var peakEnergy: Int64 = 0
 
     mutating func takeEnergy() -> Int64 {
@@ -49,7 +52,9 @@ struct MeetingStretcher {
     }
 
     var hasPendingSpeech: Bool {
-        speechFrames >= Self.minFrames || (protectedSpeech && samples.count >= Self.minFrames * Self.frameSize)
+        // Require passed speech. Loud echo can restore the old admission budget, but never vote
+        // for local speech, open a stretch, or keep one open. A residual alone is not speech.
+        speechFrames > 0 && speechFrames + echoContextFrames >= Self.minFrames
     }
 
     mutating func append(_ input: [Int16], atMs: Int64?, hostTimeSec: Double? = nil,
@@ -83,27 +88,36 @@ struct MeetingStretcher {
 
     private mutating func processFrame(_ preprocess: Preprocess?) -> MeetingStretch? {
         let result = preprocess?(pending, pendingHost) ?? (pcm: pending, disposition: .pass)
-        let pcm = result.disposition == .suppress ? Self.zeroFrame : result.pcm
-        precondition(pcm.count == Self.frameSize, "A frame transform must preserve time")
-        let energy = pcm.reduce(Int64(0)) { $0 + Int64($1) * Int64($1) }
+        precondition(result.pcm.count == Self.frameSize, "A frame transform must preserve time")
+        let suppressed = result.disposition == .suppress
+        let pcm = suppressed ? Self.zeroFrame : result.pcm
+        // Keep the pre-mute level only for admission context. The meter and VAD are post-gate.
+        let rawEnergy = result.pcm.reduce(Int64(0)) { $0 + Int64($1) * Int64($1) }
+        let energy = suppressed ? 0 : rawEnergy
         peakEnergy = max(peakEnergy, energy)
-        // An RMS of 1% full scale is roughly -40 dBFS. Acquisition echo still drives the meter, not VAD.
-        let protect = result.disposition == .protectSpeech
-        let voiced = protect || (result.disposition == .pass && energy >= Int64(pcm.count * Self.voiceRMS * Self.voiceRMS))
+        // An RMS of 1% full scale is roughly -40 dBFS.
+        let voiceFloor = Int64(Self.frameSize * Self.voiceRMS * Self.voiceRMS)
+        let voiced = result.disposition == .pass && energy >= voiceFloor
+        let echoContext = result.disposition != .pass && rawEnergy >= voiceFloor
         if samples.isEmpty {
             if !voiced {
                 preroll.append(contentsOf: pcm)
-                if preroll.count > 15 * Self.frameSize { preroll.removeFirst(Self.frameSize) }
+                if preroll.count > Self.prerollFrames * Self.frameSize { preroll.removeFirst(Self.frameSize) }
+                prerollEcho = ((prerollEcho << 1) | (echoContext ? 1 : 0)) & Self.prerollMask
                 return nil
             }
             start = pendingAt - Int64(preroll.count * 1000 / Self.rate)
             samples = preroll
             preroll.removeAll(keepingCapacity: true)
+            echoContextFrames = prerollEcho.nonzeroBitCount
+            prerollEcho = 0
         }
         samples.append(contentsOf: pcm)
-        protectedSpeech = protectedSpeech || protect
         if voiced { speechFrames += 1; quietFrames = 0 }
-        else { quietFrames += 1 }
+        else {
+            quietFrames += 1
+            if echoContext { echoContextFrames += 1 }
+        }
         return quietFrames >= 75 || samples.count >= 25 * Self.rate ? cut() : nil
     }
 
@@ -116,7 +130,7 @@ struct MeetingStretcher {
     }
 
     private mutating func cut() -> MeetingStretch? {
-        defer { samples.removeAll(keepingCapacity: true); speechFrames = 0; quietFrames = 0; protectedSpeech = false }
+        defer { samples.removeAll(keepingCapacity: true); speechFrames = 0; quietFrames = 0; echoContextFrames = 0 }
         guard hasPendingSpeech else { return nil }
         // For a short interruption, use real preroll/tail context to meet the wire minimum.
         samples.removeLast(min(quietFrames * Self.frameSize, samples.count - Self.minFrames * Self.frameSize))

@@ -107,45 +107,34 @@ final class MeetingBleedGate {
         return shallowest + (last - best) * Self.step
     }
 
-    private func match(_ mic: [Int16], at index: Int, near center: Int, lags: ClosedRange<Int>, locked: Bool)
-        -> (delay: Int, gain: Double, elevatedResidual: Bool)? {
+    private func match(_ mic: [Int16], at index: Int, near center: Int, lags: ClosedRange<Int>) -> (delay: Int, gain: Double)? {
         var best = Moments(), correlation = 0.0, delay = center
         for candidate in max(lags.lowerBound, center - Self.step)...min(lags.upperBound, center + Self.step) {
             var stats = Moments()
             for i in 0..<Self.size { stats.add(Double(mic[i]), sample(index - candidate + i)) }
             stats.demean(Self.size)
             let score = stats.correlation
-            if score > correlation || (candidate == center && correlation == 0) {
+            if score > correlation {
                 best = stats; correlation = score; delay = candidate
             }
         }
-        let speechEnergy = Double(Self.size * Self.refEnergy)
-        guard best.rr >= speechEnergy else { return nil }
+        guard correlation >= 0.90, best.rr >= Double(Self.size * Self.refEnergy) else { return nil }
         let coupling = best.mr / best.rr
-        let stable = (0.015...2).contains(coupling) &&
-            (hits == 0 || (abs(delay - lag) <= Self.step && abs(coupling - gain) <= 0.15 * gain))
-        let unexplained = best.mm - coupling * best.mr
-        // Even allowing a gain change, the residual can exceed both the speech floor and the
-        // echo power predicted by the trusted lock. This admits speech, never suppression.
-        let dominantSpeech = locked && unexplained > max(speechEnergy, gain * gain * best.rr)
-        // Before lock, require a strong echo fit to attribute a residual to near-end speech.
-        guard dominantSpeech || (stable && correlation >= (locked ? 0.5 : 0.90)) else { return nil }
+        guard (0.015...2).contains(coupling), best.mm - coupling * best.mr <= 0.05 * best.mm,
+              hits == 0 || (abs(delay - lag) <= Self.step && abs(coupling - gain) <= 0.15 * gain) else { return nil }
         // Absolute veto below the speech floor, also over short windows to catch a quiet onset.
-        var error = 0.0, elevatedResidual = dominantSpeech
+        var error = 0.0
         for i in 0..<Self.size {
             let ref = sample(index - delay + i)
-            guard abs(ref) < 32_000 else { return nil }
             let residual = Double(mic[i]) - coupling * ref
-            if abs(residual) >= 192 { elevatedResidual = true }
+            guard abs(ref) < 32_000, abs(residual) < 192 else { return nil }
             error += residual * residual
             if i % 80 == 79 {
-                if error > Double(80 * Self.quietEnergy) { elevatedResidual = true }
+                guard error <= Double(80 * Self.quietEnergy) else { return nil }
                 error = 0
             }
         }
-        if elevatedResidual { return (delay, coupling, true) }
-        guard stable, correlation >= 0.90, unexplained <= 0.05 * best.mm else { return nil }
-        return (delay, coupling, false)
+        return (delay, coupling)
     }
 
     private func jointlyQuiet(_ mic: [Int16], at index: Int) -> Bool {
@@ -195,24 +184,19 @@ final class MeetingBleedGate {
             if !locked || hostTime - lastMatch > Self.maxQuietSec || !jointlyQuiet(mic, at: index) { hits = 0 }
             return .pass
         }
-        var result: MeetingStretcher.FrameDisposition = .pass
         if let center = locked ? lag : coarsePeak(at: index, lags: lags),
-           let match = match(mic, at: index, near: center, lags: lags, locked: locked),
+           let match = match(mic, at: index, near: center, lags: lags),
            !periodic(),
            (!locked || coarsePeak(at: index, lags: lags, tracking: match.delay) != nil) {
-            if !match.elevatedResidual {
-                if hits == 0 { gain = match.gain; lag = match.delay }
-                if locked { lag = match.delay } else { hits += 1 }
-                lastMatch = hostTime
-                // One clean match is evidence against a self-lane voice vote, not permission to zero PCM.
-                return hits >= Self.lockFrames ? .suppress : .echoCandidate
-            }
-            // A credible echo fit cannot explain all of the mic PCM, even during acquisition.
-            result = .protectSpeech
+            if hits == 0 { gain = match.gain; lag = match.delay }
+            if locked { lag = match.delay } else { hits += 1 }
+            lastMatch = hostTime
+            // One clean match is evidence against a self-lane voice vote, not permission to zero PCM.
+            return hits >= Self.lockFrames ? .suppress : .echoCandidate
         }
         hits = 0
         retry = 3 // No hangover; pass this frame and avoid a wide search on every miss.
-        return result
+        return .pass
     }
 
     // A tone can start after lock. Veto repetition inside the current window without searching all delays again.
