@@ -17,6 +17,7 @@ import {
   sendStateEvent,
   sendThreadInRoom,
   setAccountData,
+  threadRelation,
 } from '../helpers/matrix';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 
@@ -56,6 +57,75 @@ const captureShot = async (page: Page, name: string) => {
   await page.waitForTimeout(250);
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
+
+test('Home opens the same newest agent DM that Direct Messages lists first', async ({ page }) => {
+  const [viewer, agent] = await Promise.all([
+    registerDisposableUser(`hda_recency_${RUN}`, PASSWORD),
+    registerAgentAccount(HOMESERVER, `recency_${RUN}`),
+  ]);
+  await setDisplayName(agent.accessToken, agent.userId, 'Review Agent');
+  const createDm = (name: string) =>
+    createPrivateRoom(HOMESERVER, viewer.accessToken, {
+      name,
+      preset: 'trusted_private_chat',
+      invite: [agent.userId],
+      isDirect: true,
+    });
+  const [older, newer] = await Promise.all([createDm('Earlier DM'), createDm('Thread reply DM')]);
+  await Promise.all([
+    joinRoom(HOMESERVER, agent.accessToken, older),
+    joinRoom(HOMESERVER, agent.accessToken, newer),
+    setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'm.direct', {
+      [agent.userId]: [older, newer],
+    }),
+  ]);
+  const root = await sendRoomMessage(HOMESERVER, agent.accessToken, newer, {
+    msgtype: 'm.text',
+    body: 'Review thread root',
+  });
+  await sendRoomMessage(HOMESERVER, agent.accessToken, older, {
+    msgtype: 'm.text',
+    body: 'A newer message than the other thread root',
+  });
+  await sendRoomMessage(HOMESERVER, agent.accessToken, newer, {
+    msgtype: 'm.text',
+    body: 'The latest real message is a thread reply',
+    ...threadRelation(root),
+  });
+  await sendStateEvent(HOMESERVER, viewer.accessToken, older, 'm.room.topic', '', {
+    topic: 'A later topic change is not conversation activity',
+  });
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
+  const nav = homeNav(page);
+  await nav.getByRole('tab', { name: /^Agents(?:,|$)/ }).click();
+  const agents = nav.getByTestId('home-agents-section');
+  const latestAgentDm = roomLink(agents, newer);
+  await expect(latestAgentDm).toBeVisible();
+  await expect(roomLink(agents, older)).toHaveCount(0);
+  await latestAgentDm.click();
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname)).toBe(`/home/${newer}`);
+  await captureShot(page, 'agent-dm-by-message');
+
+  await nav.getByRole('tab', { name: /^DMs(?:,|$)/ }).click();
+  const dms = nav.getByTestId('home-direct-section');
+  await expect(roomLink(dms, older)).toBeVisible();
+  await expect(roomLink(dms, newer)).toHaveCount(0);
+
+  await railNav(page).getByRole('button', { name: 'Direct Messages', exact: true }).click();
+  const direct = page.getByRole('navigation', { name: 'Direct Messages', exact: true });
+  await expect
+    .poll(() =>
+      direct.getByRole('link').evaluateAll((links) =>
+        links.map((link) =>
+          decodeURIComponent(link.getAttribute('href') ?? '')
+            .split('/')
+            .at(-1)
+        )
+      )
+    )
+    .toEqual([newer, older]);
+});
 
 test('browses and filters Home lists without losing conversations or Direct Messages rail preferences', async ({
   page,

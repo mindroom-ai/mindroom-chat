@@ -25,12 +25,18 @@ import {
 } from '../../matrix/client/unopenedThreadEdits';
 import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
 import { useDirectRooms } from './useDirectRooms';
+import { useHomePeople } from '../home/useHomePeople';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
 const { client } = vi.hoisted(() => ({ client: { current: undefined as unknown } }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client.current }));
+vi.mock('../home/homeAgents', () => ({
+  useHomeAgents: () => [],
+  agentNameIn: (room: Room) => room.name,
+}));
 
 const wireEvent = (
   roomId: string,
@@ -160,6 +166,107 @@ describe('useDirectRooms', () => {
       rooms.get('!bo')!.replies.push(reply);
     });
     expect(order()).toEqual(['!bo', '!ada', '!cy']);
+  });
+
+  describe('Home agent DMs use the same activity as Direct', () => {
+    const viewer = '@ada:example.org';
+    const makeAgentDm = (id: string, ts: number, partner: string, name: string) =>
+      Object.assign(fakeRoom(id, ts), {
+        myUserId: viewer,
+        name,
+        getJoinedMemberCount: () => 2,
+        getAvatarFallbackMember: () => ({ userId: partner, getMxcAvatarUrl: () => null }),
+      });
+
+    const mountBoth = (rooms: readonly ReturnType<typeof makeAgentDm>[]) => {
+      setKnownMindroomAgents(
+        viewer,
+        new Set(rooms.map((room) => room.getAvatarFallbackMember().userId))
+      );
+      const emitter = new EventEmitter();
+      const ids = rooms.map((room) => room.roomId);
+      client.current = Object.assign(emitter, {
+        getRoom: (id: string) => rooms.find((room) => room.roomId === id),
+      });
+      const store = createStore();
+      store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: ids });
+      store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set(ids) });
+      let direct: string[] = [];
+      let agents: string[] = [];
+      let otherDms: string[] = [];
+      let homeRenders = 0;
+      function DirectProbe() {
+        direct = useDirectRooms().map((room) => room.roomId);
+        return null;
+      }
+      function HomeProbe() {
+        homeRenders += 1;
+        const people = useHomePeople();
+        agents = people.agentDmRoomIds;
+        otherDms = people.humanDms.map((room) => room.roomId);
+        return null;
+      }
+      act(() => {
+        renderer = create(
+          <Provider store={store}>
+            <DirectProbe />
+            <HomeProbe />
+          </Provider>
+        );
+      });
+      return {
+        read: () => ({ direct, agents, otherDms }),
+        homeRenders: () => homeRenders,
+        reply: (room: ReturnType<typeof makeAgentDm>, next: MatrixEvent) =>
+          act(() => {
+            room.replies.push(next);
+            emitter.emit(RoomEvent.Timeline, next, room, false, false, { liveEvent: true });
+          }),
+      };
+    };
+
+    afterEach(() => {
+      act(() => setKnownMindroomAgents(viewer, new Set()));
+    });
+
+    it('uses the newest thread reply to pick one agent DM, leaving the other reachable', () => {
+      const partner = '@dev:example.org';
+      const older = makeAgentDm('!older', 2000, partner, 'Dev');
+      const newer = makeAgentDm('!newer', 1000, partner, 'Dev');
+      older.main.push(event('!older', 9000, 'm.room.topic', {}, ''));
+      newer.replies.push(
+        event('!newer', 4000, 'm.room.message', related(RelationType.Thread, '$1000'))
+      );
+
+      expect(mountBoth([older, newer]).read()).toEqual({
+        direct: ['!newer', '!older'],
+        agents: ['!newer'],
+        otherDms: ['!older'],
+      });
+    });
+
+    it('updates agent rank when a live reply breaks a tie without changing Direct order', () => {
+      const zebra = makeAgentDm('!zebra', 3000, '@zebra:example.org', 'Zebra');
+      const alpha = makeAgentDm('!alpha', 3000, '@alpha:example.org', 'Alpha');
+      const { read, reply, homeRenders } = mountBoth([zebra, alpha]);
+      expect(read()).toEqual({
+        direct: ['!zebra', '!alpha'],
+        agents: ['!alpha', '!zebra'],
+        otherDms: [],
+      });
+
+      reply(zebra, event('!zebra', 4000, 'm.room.message', related(RelationType.Thread, '$3000')));
+
+      expect(read()).toEqual({
+        direct: ['!zebra', '!alpha'],
+        agents: ['!zebra', '!alpha'],
+        otherDms: [],
+      });
+
+      const renders = homeRenders();
+      reply(zebra, event('!zebra', 5000, 'm.room.message', related(RelationType.Thread, '$3000')));
+      expect(homeRenders()).toBe(renders);
+    });
   });
 
   it('does not promote a conversation on live state events, reactions or edits', () => {

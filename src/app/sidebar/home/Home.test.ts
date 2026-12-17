@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
-import { RelationType, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -1773,10 +1773,7 @@ describe('Home', () => {
     expect(customDm.listenerCount(RoomEvent.Summary)).toBe(0);
   });
 
-  it('ranks live agent DMs above room-only agents, promotes on live RoomEvent.Timeline, and skips re-splits once already first', () => {
-    const client = getMockClient();
-    let dmLastActive = 1000;
-    let lastActiveReads = 0;
+  it('ranks live agent DMs above room-only agents', () => {
     const firstDm = makeDm('!dm-first:example.org', '@mindroom_first:example.org', 2, 2000);
     const unlistedMembers = [
       { userId: '@alice:example.org', membership: 'join' },
@@ -1788,10 +1785,7 @@ describe('Home', () => {
       myUserId: '@alice:example.org',
       getJoinedMemberCount: () => 2,
       getInvitedMemberCount: () => 0,
-      getLastActiveTimestamp: () => {
-        lastActiveReads += 1;
-        return dmLastActive;
-      },
+      getLastActiveTimestamp: () => 1000,
       getAvatarFallbackMember: () => ({
         userId: '@mindroom_unlisted:example.org',
         getMxcAvatarUrl: () => null,
@@ -1834,68 +1828,7 @@ describe('Home', () => {
       '@mindroom_shared:example.org',
     ]);
 
-    // State events and edits on the DM do not trigger a re-split.
-    lastActiveReads = 0;
-    act(() => {
-      client.emit(
-        RoomEvent.Timeline,
-        { isState: () => true, getRelation: () => null },
-        unlistedDm,
-        false,
-        false,
-        { liveEvent: true }
-      );
-      client.emit(
-        RoomEvent.Timeline,
-        { isState: () => false, getRelation: () => ({ rel_type: RelationType.Replace }) },
-        unlistedDm,
-        false,
-        false,
-        { liveEvent: true }
-      );
-    });
-    expect(lastActiveReads).toBe(0);
-
-    // A newer live reply in the second DM promotes it to #1 above the other live DM.
-    dmLastActive = 3000;
-    act(() => {
-      client.emit(
-        RoomEvent.Timeline,
-        { isState: () => false, getRelation: () => null },
-        unlistedDm,
-        false,
-        false,
-        { liveEvent: true }
-      );
-    });
-    expect(agentOrder()).toEqual([
-      '!dm-unlisted:example.org',
-      '!dm-first:example.org',
-      '@mindroom_shared:example.org',
-    ]);
-
-    // Once already #1 in Agents, a subsequent live reply does not trigger an extra re-split.
-    lastActiveReads = 0;
-    dmLastActive = 4000;
-    act(() => {
-      client.emit(
-        RoomEvent.Timeline,
-        { isState: () => false, getRelation: () => null },
-        unlistedDm,
-        false,
-        false,
-        { liveEvent: true }
-      );
-    });
-    expect(lastActiveReads).toBe(0);
-    expect(agentOrder()).toEqual([
-      '!dm-unlisted:example.org',
-      '!dm-first:example.org',
-      '@mindroom_shared:example.org',
-    ]);
-
     act(() => renderer.unmount());
-    expect(client.listenerCount(RoomEvent.Timeline)).toBe(0);
   });
 
   it('isolates filters on a live account switch', () => {
