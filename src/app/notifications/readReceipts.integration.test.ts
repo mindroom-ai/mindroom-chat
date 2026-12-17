@@ -13,6 +13,9 @@ import {
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
+import { markClientDeactivated } from '../matrix/client/closeClient';
+import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
+import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import { SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
@@ -101,6 +104,58 @@ describe('thread receipt unread state with SDK models', () => {
     clearThreadReceiptTargets(USER_ID);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
+  });
+
+  it('keeps only accepted scoped receipts across SDK replay, including the identity of a tied finish', async () => {
+    const { mx, requests } = await setupRoom();
+    const reply = message('$reply', 3000, '$root');
+    const finish = editReply('$finish', 3000, '$reply', 'completed');
+    reply.makeReplaced(finish);
+    const replay = new Room(ROOM_ID, mx, USER_ID);
+    const read = (root = '$root') => exactThreadReceiptState(replay, USER_ID, root);
+    const dispatch = () =>
+      markThreadAsRead(mx, ROOM_ID, '$root', true, undefined, [reply], { target: finish });
+    const pending = deferred<Record<string, never>>();
+    requests.mockReturnValueOnce(pending.promise);
+    const rejected = dispatch();
+    await vi.waitFor(() => expect(requests).toHaveBeenCalled());
+    expect(read().readUpToTs).toBeUndefined();
+    pending.reject(new Error('receipt not accepted'));
+    await rejected;
+    expect(read().readUpToTs).toBeUndefined();
+
+    // Use a fresh SDK room so the first send's optimistic echo cannot hide the retry.
+    vi.spyOn(mx, 'getRoom').mockReturnValue(replay);
+    await dispatch();
+    expect(requests).toHaveBeenLastCalledWith(
+      'POST',
+      expect.stringMatching(/m\.read\.private\/%24finish$/),
+      undefined,
+      { thread_id: '$root' }
+    );
+    expect(read().readPositions.get('$finish')).toBe(3000);
+    expect(isAfterThreadReceipt(read(), reply, finish)).toBe(false);
+    expect(read('$other').readUpToTs).toBeUndefined();
+    expect(getMainTimelineReadTs(new Room(ROOM_ID, mx, USER_ID), USER_ID)).toBe(-Infinity);
+
+  });
+
+  it('does not carry a guest echo or a late signout response into a reload', async () => {
+    const { mx, requests } = await setupRoom();
+    const replay = () => getMainTimelineReadTs(new Room(ROOM_ID, mx, USER_ID), USER_ID);
+    vi.spyOn(mx, 'isGuest').mockReturnValue(true);
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    expect(requests).not.toHaveBeenCalled();
+    expect(replay()).toBe(-Infinity);
+    vi.mocked(mx.isGuest).mockReturnValue(false);
+    const pending = deferred<Record<string, never>>();
+    requests.mockReturnValueOnce(pending.promise);
+    const sent = markMainTimelineAsRead(mx, ROOM_ID, false);
+    await vi.waitFor(() => expect(requests).toHaveBeenCalled());
+    markClientDeactivated(mx);
+    pending.resolve({});
+    await sent;
+    expect(replay()).toBe(-Infinity);
   });
 
   it('never posts a main receipt on live link metadata with its referenced root loaded', async () => {

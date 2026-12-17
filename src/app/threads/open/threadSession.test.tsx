@@ -695,6 +695,7 @@ describe('thread session opening', () => {
       expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
       expect(view.session.snapshot.open.settled).toBe(false);
+      expect(view.session.snapshot.open.windowReady).toBe(true);
       await act(async () => pending.resolve(fixture.cache()));
       expect(view.session.snapshot.open.settled).toBe(true);
     } finally {
@@ -736,6 +737,7 @@ describe('thread session opening', () => {
     expect(view.session.snapshot.history.tailLoaded).toBe(true);
     expect(view.session.snapshot.timelineRevision).toBe(1);
     expect(view.session.snapshot.open.sdkReady).toBe(true);
+    expect(view.session.snapshot.open.windowReady).toBe(false);
     expect(fixture.bootstrap).not.toHaveBeenCalled();
     expect(fixture.context).not.toHaveBeenCalled();
     expect(fixture.runtime.reconcile).toHaveBeenCalledTimes(1);
@@ -1673,6 +1675,7 @@ describe('thread session first paint', () => {
     try {
       await act(async () => undefined);
       expect(view.session.snapshot.open.firstPaintHeld).toBe(true);
+      expect(view.session.snapshot.open.windowReady).toBe(false);
       await act(async () => {
         Object.assign(thread, {
           events: [

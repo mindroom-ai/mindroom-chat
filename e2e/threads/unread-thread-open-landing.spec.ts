@@ -17,6 +17,7 @@ import {
   threadRelation,
   type MatrixSession,
 } from '../helpers/matrix';
+import { readJoinedRoomFromSavedSync } from '../helpers/storage';
 import * as threadHistory from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
@@ -350,7 +351,7 @@ test('a delayed repair follows Latest after the reader deliberately returns to t
   page,
 }) => recoverFinish(page, true));
 
-const threadOpenLandings = async (page: Page, browserName: string) => {
+const threadOpenLandings = async (page: Page, browserName: string, holdSync = false) => {
   const reader = await registerDisposableUser(`utol_reader_${browserName}_${RUN}`, PASSWORD);
   const people: [DisposableUser, DisposableUser] = [
     await registerDisposableUser(`utol_dana_${browserName}_${RUN}`, PASSWORD),
@@ -479,6 +480,49 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     }
     return data;
   };
+  if (holdSync) {
+    await expect.poll(() => readJoinedRoomFromSavedSync(page, roomId)).toBeDefined();
+    const sync = threadHistory.deferred<void>();
+    let incremental = 0;
+    await page.route(/\/_matrix\/client\/.*\/sync(?:\?|$)/, async (route) => {
+      if (new URL(route.request().url()).searchParams.has('since')) incremental += 1;
+      await sync.promise;
+      await route.continue().catch(() => undefined);
+    });
+    const read = receipts(backlog.rootId);
+    let failReceipt = true;
+    await page.route(/\/receipt\//, async (route) => {
+      const { thread_id: scope } = route.request().postDataJSON() as { thread_id?: string };
+      if (scope === backlog.rootId && failReceipt) {
+        await route.fulfill({ status: 403, json: { errcode: 'M_FORBIDDEN' } });
+      } else await route.continue();
+    });
+    try {
+      await open(backlog);
+      await expect.poll(() => incremental).toBeGreaterThan(0);
+      await checkStart('held-sync');
+      await expect.poll(() => read.responses).toEqual([[backlog.newestId, 403]]);
+      failReceipt = false;
+
+      await page.evaluate(() => localStorage.setItem('e2e-unfocused-opening', 'true'));
+      await page.reload();
+      await checkStart('failed-receipt-reload');
+      expect(read.dispatched).toEqual([backlog.newestId]);
+      await page.evaluate(() => localStorage.removeItem('e2e-unfocused-opening'));
+      await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
+      await expect.poll(() => read.acknowledged).toEqual([backlog.newestId]);
+      // Wait for the browser to consume the successful response, not for saved sync to flush.
+      await threadHistory.settlePaint(page);
+      await page.reload();
+      for (const frame of await frames('stale-sync-after-jump')) {
+        expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
+      }
+      expect(read.dispatched).toEqual([backlog.newestId, backlog.newestId]);
+    } finally {
+      sync.resolve();
+    }
+    return;
+  }
   if (browserName === 'chromium') {
     await test.step('focus regained halfway through an opening does not acknowledge it', async () => {
       await page.evaluate(() => localStorage.setItem('e2e-unfocused-opening', 'true'));
@@ -627,4 +671,9 @@ test(`${title} (phone, Chromium)`, async ({ browser, baseURL }) => {
   } finally {
     await context.close();
   }
+});
+
+test('a held incremental sync cannot choose a bare thread landing', async ({ page }) => {
+  test.setTimeout(120_000);
+  await threadOpenLandings(page, 'held-sync', true);
 });
