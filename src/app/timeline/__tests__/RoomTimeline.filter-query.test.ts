@@ -50,7 +50,11 @@ vi.mock('../../matrix/protocol/agentTrustStore', async (importOriginal) => ({
 }));
 vi.mock('../SilentRunLiveCard', () => ({
   SilentRunLiveCard: ({ event }: { event: { getId: () => string } }) =>
-    React.createElement('button', { 'data-quiet-target': event.getId() }, `Working ${event.getId()}`),
+    React.createElement(
+      'button',
+      { 'data-quiet-target': event.getId() },
+      `Working ${event.getId()}`
+    ),
 }));
 
 const makeLiveRun = (id: string, ts: number, sender: string) =>

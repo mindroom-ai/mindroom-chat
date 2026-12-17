@@ -4,10 +4,7 @@ import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import {
-  readSilentRun,
-  type SilentRun,
-} from '../matrix/protocol/silentScheduleRun';
+import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -48,10 +45,11 @@ export const liveSilentRunFold = (live: MatrixEvent, room: Room): LiveSilentRunF
 
 /** Standalone slot for views whose ordinary rows omit room-mode notices. */
 export const roomQuietNotices = (room: Room, events: readonly MatrixEvent[]) =>
-  events.filter((event) =>
-    event.getRelation?.()?.rel_type !== RelationType.Thread &&
-    !isThreadReplyEvent(event.getId() ?? '', event.threadRootId) &&
-    isQuietLiveReply(event, room)
+  events.filter(
+    (event) =>
+      event.getRelation?.()?.rel_type !== RelationType.Thread &&
+      !isThreadReplyEvent(event.getId() ?? '', event.threadRootId) &&
+      isQuietLiveReply(event, room)
   );
 
 export type MembershipFoldRules = {

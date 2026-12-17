@@ -42,7 +42,10 @@ const isActivityMessageEvent = (event: MatrixEvent | null | undefined, room: Roo
 
 const isActivityPromotion = (event: MatrixEvent, room: Room): boolean => {
   const relation = event.getRelation?.();
-  const target = relation?.rel_type === 'm.replace' && relation.event_id ? room.findEventById?.(relation.event_id) : undefined;
+  const target =
+    relation?.rel_type === 'm.replace' && relation.event_id
+      ? room.findEventById?.(relation.event_id)
+      : undefined;
   return !!target && getQuietPromotionEdit(target, room)?.getId() === event.getId();
 };
 
@@ -55,9 +58,14 @@ const latestActivityMessageTs = (
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
     if (!event) continue;
-    if (isActivityPromotion(event, room)) promotionTs = Math.max(promotionTs, validTs(event.getTs()));
+    if (isActivityPromotion(event, room))
+      promotionTs = Math.max(promotionTs, validTs(event.getTs()));
     if (!isActivityMessageEvent(event, room)) continue;
-    const ts = Math.max(validTs(event.getTs?.()), validTs(getQuietPromotionEdit(event, room)?.getTs()), promotionTs);
+    const ts = Math.max(
+      validTs(event.getTs?.()),
+      validTs(getQuietPromotionEdit(event, room)?.getTs()),
+      promotionTs
+    );
     if (ts > 0) return ts;
   }
   return promotionTs;
@@ -81,7 +89,11 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
       maxTs = Math.max(maxTs, latestActivityMessageTs(thread.events ?? thread.timeline, room));
       const reply = thread.replyToEvent;
       if (reply && isActivityMessageEvent(reply, room)) {
-        maxTs = Math.max(maxTs, validTs(reply.getTs?.()), validTs(getQuietPromotionEdit(reply, room)?.getTs()));
+        maxTs = Math.max(
+          maxTs,
+          validTs(reply.getTs?.()),
+          validTs(getQuietPromotionEdit(reply, room)?.getTs())
+        );
       } else if (
         reply
           ? reply.isRedacted?.() || isThreadSummaryEvent(reply)

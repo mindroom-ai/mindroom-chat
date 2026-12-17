@@ -23,8 +23,13 @@ export function SilentRunLiveCard({ room, event }: { room: Room; event: MatrixEv
   const mx = room.client;
   const id = event.getId()!;
   const sender = event.getSender()!;
-  const threadId = event.getRelation()?.rel_type === RelationType.Thread ? event.threadRootId : undefined;
-  const edited = getEditedEvent(id, event, event.getThread()?.timelineSet ?? room.getUnfilteredTimelineSet());
+  const threadId =
+    event.getRelation()?.rel_type === RelationType.Thread ? event.threadRootId : undefined;
+  const edited = getEditedEvent(
+    id,
+    event,
+    event.getThread()?.timelineSet ?? room.getUnfilteredTimelineSet()
+  );
   const durable = getLatestMessageContent(event, edited);
   const quiet = isTrustedQuietProgress(event, room, durable);
   const { content } = useLiveReplyContent(mx, quiet ? event : undefined, durable);

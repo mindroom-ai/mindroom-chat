@@ -62,7 +62,9 @@ export function CompactRoomSurface({
         findListRef={state.findListRef}
         leadingContent={
           runs.length
-            ? runs.map((event) => <SilentRunLiveCard key={event.getId()} room={room} event={event} />)
+            ? runs.map((event) => (
+                <SilentRunLiveCard key={event.getId()} room={room} event={event} />
+              ))
             : undefined
         }
         room={room}

@@ -61,7 +61,7 @@ function ReplyBody({ room, replyEvent, timelineSet }: ReplyBodyProps) {
     const content = getLatestMessageContent(replyEvent, edit);
     body = isTrustedQuietProgress(replyEvent, room, content)
       ? t('thread.workflow.working')
-      : getReplyPreviewText(room, content, t) ?? '';
+      : (getReplyPreviewText(room, content, t) ?? '');
   }
 
   return (

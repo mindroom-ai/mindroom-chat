@@ -80,7 +80,11 @@ export const useMembershipFolds = ({
   useEffect(() => {
     const onDecrypted = (event: MatrixEvent) => {
       if (event.getRoomId() !== roomId) return;
-      if (isRowlessTimelineEvent(event) || isSkippedRef.current(event) || isQuietLiveReply(event, room)) {
+      if (
+        isRowlessTimelineEvent(event) ||
+        isSkippedRef.current(event) ||
+        isQuietLiveReply(event, room)
+      ) {
         setDecryptions((count) => count + 1);
       }
     };
@@ -94,7 +98,9 @@ export const useMembershipFolds = ({
     void rowRevision;
     void decryptions;
     return room && !overviewEvents
-      ? events.filter((event) => isQuietLiveReply(event, room)).map((event) => liveSilentRunFold(event, room))
+      ? events
+          .filter((event) => isQuietLiveReply(event, room))
+          .map((event) => liveSilentRunFold(event, room))
       : [];
   }, [decryptions, events, overviewEvents, room, rowRevision]);
   const overviewLiveRuns = room && overviewEvents ? roomQuietNotices(room, overviewEvents) : [];

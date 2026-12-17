@@ -331,7 +331,12 @@ const liveRun = (id = '$live', body = 'Checking sample sensor', offset = 0) =>
 function ThreadLiveHistory({ room, events }: { room: Room; events: MatrixEvent[] }) {
   const audits = useThreadSilentRuns(room, ROOT);
   const { rows, view } = projectThreadSilentRuns(
-    [event(ROOT, -100), ...events], audits, ROOT, undefined, new Set(), room
+    [event(ROOT, -100), ...events],
+    audits,
+    ROOT,
+    undefined,
+    new Set(),
+    room
   );
   return (
     <MatrixClientProvider value={room.client}>
@@ -389,13 +394,19 @@ describe('live silent replies', () => {
     expect(document.activeElement).toBe(toggle);
     expect(screen.queryByRole('button', { name: /stop/i })).toBeNull();
 
-    parent.makeReplaced(event('$finish', 20, 'm.room.message', {
-      msgtype: 'm.text',
-      body: '* Found something',
-      'io.mindroom.stream_status': 'completed',
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$ordinary' },
-      'm.new_content': { msgtype: 'm.text', body: 'Found something', 'io.mindroom.stream_status': 'completed' },
-    }));
+    parent.makeReplaced(
+      event('$finish', 20, 'm.room.message', {
+        msgtype: 'm.text',
+        body: '* Found something',
+        'io.mindroom.stream_status': 'completed',
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$ordinary' },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: 'Found something',
+          'io.mindroom.stream_status': 'completed',
+        },
+      })
+    );
     view.rerender(<ThreadLiveHistory room={room} events={[parent]} />);
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     expect(screen.getAllByText('$ordinary')).toHaveLength(1);
@@ -412,7 +423,9 @@ describe('live silent replies', () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     try {
       fireEvent(document, new Event('visibilitychange'));
-      expect(button.querySelector('[data-animation-paused="true"]')?.textContent).toMatch(/^(Working)+$/);
+      expect(button.querySelector('[data-animation-paused="true"]')?.textContent).toMatch(
+        /^(Working)+$/
+      );
       hidden.mockReturnValue(false);
       fireEvent(document, new Event('visibilitychange'));
       expect(button.querySelector('[data-animation-paused]')).toBeNull();
@@ -440,13 +453,20 @@ describe('live silent replies', () => {
     expect(screen.getByText('Sample checkpoint')).toBeTruthy();
     expect(screen.getByRole('button', { name: /working .* 1 tool$/i })).toBe(button);
     expect(document.activeElement).toBe(button);
-    expect(within(button.closest<HTMLElement>('[data-silent-live-run]')!).queryByRole('button', { name: /stop/i })).toBeNull();
+    expect(
+      within(button.closest<HTMLElement>('[data-silent-live-run]')!).queryByRole('button', {
+        name: /stop/i,
+      })
+    ).toBeNull();
 
     await act(async () => {
       parent.makeRedacted(event('$redaction', 20, 'm.room.redaction'), room);
       view.rerender(<ThreadLiveHistory room={room} events={[parent]} />);
       for (const offset of [30, 40])
-        mx.emit(ClientEvent.Event, run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference()));
+        mx.emit(
+          ClientEvent.Event,
+          run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference())
+        );
     });
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
@@ -456,30 +476,50 @@ describe('live silent replies', () => {
     const { room } = fixture();
     const parent = liveRun();
     const older = event('$previous', -1, 'm.room.message', {
-      msgtype: 'm.text', body: 'Earlier result',
+      msgtype: 'm.text',
+      body: 'Earlier result',
       'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
     });
     const thread = { id: ROOT, room, events: [older, parent] } as Thread;
-    const revision = (id: string, offset: number, content: object) => event(id, offset, 'm.room.message', {
-      ...content,
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$live' },
-      'm.new_content': content,
-    });
+    const revision = (id: string, offset: number, content: object) =>
+      event(id, offset, 'm.room.message', {
+        ...content,
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$live' },
+        'm.new_content': content,
+      });
     const checkpoint = revision('$checkpoint', 10, {
-      ...parent.getOriginalContent(), body: 'Draft sensor readings',
-      'io.mindroom.tool_trace': { version: 3, events: [{ type: 'tool_call_started', tool_name: 'private_sensor' }] },
+      ...parent.getOriginalContent(),
+      body: 'Draft sensor readings',
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: [{ type: 'tool_call_started', tool_name: 'private_sensor' }],
+      },
     });
-    const finish = revision('$promotion', 20, { msgtype: 'm.text', body: 'Public finding', 'io.mindroom.stream_status': 'completed' });
+    const finish = revision('$promotion', 20, {
+      msgtype: 'm.text',
+      body: 'Public finding',
+      'io.mindroom.stream_status': 'completed',
+    });
     const timelineSet = room.getUnfilteredTimelineSet();
     await room.addLiveEvents([parent, checkpoint], { addToState: false });
-    const preview = () => resolveThreadPresentationSnapshot({ room, threadRootId: ROOT, thread }).latestReplyPreviewText;
-    const readParent = { readUpToTs: parent.getTs(), readPositions: new Map([['$live', parent.getTs()]]) };
-    expect(isReplyUnread(thread, ME, parent, { readUpToTs: older.getTs(), readPositions: new Map() })).toBe(false);
+    const preview = () =>
+      resolveThreadPresentationSnapshot({ room, threadRootId: ROOT, thread })
+        .latestReplyPreviewText;
+    const readParent = {
+      readUpToTs: parent.getTs(),
+      readPositions: new Map([['$live', parent.getTs()]]),
+    };
+    expect(
+      isReplyUnread(thread, ME, parent, { readUpToTs: older.getTs(), readPositions: new Map() })
+    ).toBe(false);
     expect(preview()).toBe('Earlier result');
     await room.addLiveEvents([finish], { addToState: false });
     expect(isReplyUnread(thread, ME, parent, readParent)).toBe(true);
     expect(preview()).toBe('Public finding');
-    const publicContent = getLatestMessageContent(parent, getEditedEvent('$live', parent, timelineSet));
+    const publicContent = getLatestMessageContent(
+      parent,
+      getEditedEvent('$live', parent, timelineSet)
+    );
     expect(publicContent['io.mindroom.tool_trace']).toBeUndefined();
     expect(publicContent['io.mindroom.quiet_progress']).toBeUndefined();
   });
@@ -503,8 +543,14 @@ describe('live silent replies', () => {
     const { mx, room } = fixture();
     const parent = liveRun();
     const forged = new MatrixEvent({ ...wire(liveRun('$forged')), sender: MEMBER });
-    const foreign = new MatrixEvent({ ...wire(liveRun('$foreign')), room_id: '!elsewhere:example.org' });
-    const ignored = new MatrixEvent({ ...wire(liveRun('$ignored')), sender: '@mindroom_ignored:example.org' });
+    const foreign = new MatrixEvent({
+      ...wire(liveRun('$foreign')),
+      room_id: '!elsewhere:example.org',
+    });
+    const ignored = new MatrixEvent({
+      ...wire(liveRun('$ignored')),
+      sender: '@mindroom_ignored:example.org',
+    });
     vi.spyOn(mx, 'isUserIgnored').mockImplementation((id) => id === ignored.getSender());
     const visible = liveRun('$suppress-only');
     delete visible.getOriginalContent()['io.mindroom.quiet_progress'];
@@ -521,7 +567,9 @@ describe('live silent replies', () => {
     for (const candidate of events.slice(1)) expect(isQuietLiveReply(candidate, room)).toBe(false);
     await act(async () => {
       await encrypted.attemptDecryption({
-        decryptEvent: async () => ({ clearEvent: liveRun('$encrypted', 'Private sample', 30).event }),
+        decryptEvent: async () => ({
+          clearEvent: liveRun('$encrypted', 'Private sample', 30).event,
+        }),
       } as never);
       view.rerender(<ThreadLiveHistory room={room} events={events} />);
     });

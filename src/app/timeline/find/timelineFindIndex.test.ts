@@ -409,32 +409,42 @@ it('indexes sender names visible in the layout or after an inserted notice', () 
 it.each(['audit', 'quiet notice'])(
   'skips a %s silent fold in Find and unread positions',
   (kind) => {
-    const room = { roomId: '!room:example.org', myUserId: '@reader:example.org', getMember: () => null } as unknown as Room;
+    const room = {
+      roomId: '!room:example.org',
+      myUserId: '@reader:example.org',
+      getMember: () => null,
+    } as unknown as Room;
     trustAgentsOfViewer(room.myUserId);
     const fold = message(
       '$silent',
-      kind === 'quiet notice' ? {
-        msgtype: 'm.notice',
-        body: 'Silent detail',
-        'io.mindroom.quiet_progress': true,
-        'io.mindroom.suppress_push': true,
-        'io.mindroom.stream_status': 'streaming',
-      } : {
-        body: 'Silent detail',
-        'io.mindroom.silent_scheduled': true,
-        'io.mindroom.suppress_push': true,
-        'io.mindroom.stream_status': 'streaming',
-        'io.mindroom.scheduled_run': {
-          version: 1,
-          outcome: 'no_report',
-          task_id: 'sample',
-          trigger_event_id: '$trigger',
-          agent_name: 'sample-agent',
-          started_at_ms: 0,
-          ended_at_ms: 1,
-        },
-      },
-      { type: kind === 'audit' ? SILENT_SCHEDULE_RUN_EVENT_TYPE : 'm.room.message', sender: '@mindroom_sample:example.org', room_id: room.roomId }
+      kind === 'quiet notice'
+        ? {
+            msgtype: 'm.notice',
+            body: 'Silent detail',
+            'io.mindroom.quiet_progress': true,
+            'io.mindroom.suppress_push': true,
+            'io.mindroom.stream_status': 'streaming',
+          }
+        : {
+            body: 'Silent detail',
+            'io.mindroom.silent_scheduled': true,
+            'io.mindroom.suppress_push': true,
+            'io.mindroom.stream_status': 'streaming',
+            'io.mindroom.scheduled_run': {
+              version: 1,
+              outcome: 'no_report',
+              task_id: 'sample',
+              trigger_event_id: '$trigger',
+              agent_name: 'sample-agent',
+              started_at_ms: 0,
+              ended_at_ms: 1,
+            },
+          },
+      {
+        type: kind === 'audit' ? SILENT_SCHEDULE_RUN_EVENT_TYPE : 'm.room.message',
+        sender: '@mindroom_sample:example.org',
+        room_id: room.roomId,
+      }
     );
     const getAbsoluteIndex = vi.fn((index: number) => index);
     const entries = timelineFindEntries({

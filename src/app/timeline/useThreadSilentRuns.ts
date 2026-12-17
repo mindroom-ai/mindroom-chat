@@ -26,7 +26,12 @@ import {
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
 import { isQuietLiveReply } from '../matrix/client/syncedEdits';
-import { liveSilentRunFold, planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
+import {
+  liveSilentRunFold,
+  planSilentRunFolds,
+  projectRoomRows,
+  viewMembershipFolds,
+} from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
 // Count only detached targets installed by this hook, not other users of the room lookup.

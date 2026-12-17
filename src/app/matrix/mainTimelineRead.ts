@@ -60,6 +60,9 @@ export const isMainTimelineMessageUnread = (
     return false;
   const promotion = getQuietPromotionEdit(event, room);
   if (promotion) return promotion.getTs() > readTs;
-  return event.getTs() > readTs && !isUnlistedNotice(room, event) &&
-    !isSeenThreadRoot(userId, room.roomId, event.getId());
+  return (
+    event.getTs() > readTs &&
+    !isUnlistedNotice(room, event) &&
+    !isSeenThreadRoot(userId, room.roomId, event.getId())
+  );
 };

@@ -116,10 +116,15 @@ export const getCompletedAgentReply = (
   if (!reply || !isUnfinishedReply(reply.getOriginalContent())) return undefined;
   if (reply.getSender() !== edit.getSender()) return undefined;
   const status = finished[STREAM_STATUS_KEY];
-  if (status !== 'completed' && !(
-    status === 'error' && finished.msgtype === MsgType.Text &&
-    isTrustedQuietProgress(reply, room, reply.getOriginalContent())
-  )) return undefined;
+  if (
+    status !== 'completed' &&
+    !(
+      status === 'error' &&
+      finished.msgtype === MsgType.Text &&
+      isTrustedQuietProgress(reply, room, reply.getOriginalContent())
+    )
+  )
+    return undefined;
   return { reply, content: finished };
 };
 

@@ -306,9 +306,17 @@ export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean => {
   if (!original || !isTrustedQuietProgress(event, room, original)) return false;
   const latest = latestRevision(event);
   for (const edit of [latest, event.replacingEvent?.()]) {
-    if (!edit || edit === event || !isReadable(edit) || edit.isRedacted() ||
-        !isSameSenderEditEvent(event, edit) || edit.getType() !== EventType.RoomMessage ||
-        (edit.getRoomId() && edit.getRoomId() !== room?.roomId) || replacementTarget(edit) !== event.getId()) continue;
+    if (
+      !edit ||
+      edit === event ||
+      !isReadable(edit) ||
+      edit.isRedacted() ||
+      !isSameSenderEditEvent(event, edit) ||
+      edit.getType() !== EventType.RoomMessage ||
+      (edit.getRoomId() && edit.getRoomId() !== room?.roomId) ||
+      replacementTarget(edit) !== event.getId()
+    )
+      continue;
     const replacement: unknown = edit.getContent()['m.new_content'];
     if (isRecord(replacement)) return isTrustedQuietProgress(event, room, replacement);
   }
@@ -316,7 +324,8 @@ export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean => {
 };
 
 export const isQuietBeforeDelivery = (event: MatrixEvent, room?: Room): boolean =>
-  isQuietLiveReply(event, room) || (hasPendingQuietDecryption(event, room) && !getFinishingEdit(event));
+  isQuietLiveReply(event, room) ||
+  (hasPendingQuietDecryption(event, room) && !getFinishingEdit(event));
 
 /** A quiet start can become news at an edit, even after its original position was read. */
 export const getQuietPromotionEdit = (event: MatrixEvent, room: Room): MatrixEvent | undefined => {
@@ -324,8 +333,13 @@ export const getQuietPromotionEdit = (event: MatrixEvent, room: Room): MatrixEve
   if (!original || !isTrustedQuietProgress(event, room, original) || isQuietLiveReply(event, room))
     return undefined;
   const edit = getFinishingEdit(event);
-  if (!edit || edit.getType() !== EventType.RoomMessage || replacementTarget(edit) !== event.getId() ||
-      (edit.getRoomId() && edit.getRoomId() !== room.roomId)) return undefined;
+  if (
+    !edit ||
+    edit.getType() !== EventType.RoomMessage ||
+    replacementTarget(edit) !== event.getId() ||
+    (edit.getRoomId() && edit.getRoomId() !== room.roomId)
+  )
+    return undefined;
   const content: unknown = edit.getContent()['m.new_content'];
   if (!isRecord(content) || content.msgtype !== MsgType.Text) return undefined;
   const status = getStreamStatusFromContent(content);

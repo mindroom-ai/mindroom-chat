@@ -54,7 +54,8 @@ export function timelineFindEntries({
 }: Options): TimelineFindEntry[] {
   // Neither silent fold is searchable; both end the preceding group, but only audits own a date.
   const isSilentFold = (event: MatrixEvent) =>
-    !!isFoldBreak?.(event) && (isSilentScheduledEvent(event, roomFor(event)) || isQuietLiveReply(event, roomFor(event)));
+    !!isFoldBreak?.(event) &&
+    (isSilentScheduledEvent(event, roomFor(event)) || isQuietLiveReply(event, roomFor(event)));
   const isDatedFold = (index: number) => {
     const event = events[index];
     return !!event && isSilentFold(event) && !!readSilentRun(event);
@@ -62,7 +63,8 @@ export function timelineFindEntries({
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    isSkipped: (event) => !isSilentFold(event) && (isSkipped(event) || isQuietLiveReply(event, roomFor(event))),
+    isSkipped: (event) =>
+      !isSilentFold(event) && (isSkipped(event) || isQuietLiveReply(event, roomFor(event))),
     hasContentAfter,
     breaksAuthorGroup: readHistoricalActivity
       ? (event) => readHistoricalActivity(event) !== undefined

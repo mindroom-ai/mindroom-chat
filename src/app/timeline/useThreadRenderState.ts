@@ -503,9 +503,10 @@ export const useThreadRenderState = ({
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
   const quietPresent = events.some((event) => isQuietLiveReply(event, room));
   const audits = useMemo(
-    () => events.length > 0 && (silentAudits.length > 0 || quietPresent)
-      ? projectThreadSilentRuns(events, silentAudits, threadId, forkEnd, ignoredUsersSet, room)
-      : undefined,
+    () =>
+      events.length > 0 && (silentAudits.length > 0 || quietPresent)
+        ? projectThreadSilentRuns(events, silentAudits, threadId, forkEnd, ignoredUsersSet, room)
+        : undefined,
     [events, forkEnd, ignoredUsersSet, quietPresent, room, silentAudits, threadId, timelineRevision]
   );
   const threadEvents = audits?.rows ?? events;

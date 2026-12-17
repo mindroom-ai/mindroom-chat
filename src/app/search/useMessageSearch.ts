@@ -195,8 +195,13 @@ export const useMessageSearch = ({
       const response = await mx.search({ body, next_batch: pageParam }, signal);
       const roomEvents = response.search_categories.room_events;
       const results = roomEvents.results ?? [];
-      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm).filter(({ result }) =>
-        !isTrustedQuietRawEvent(result, getSearchResultEffectiveContent(result), mx.getRoom(result.room_id) ?? undefined)
+      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm).filter(
+        ({ result }) =>
+          !isTrustedQuietRawEvent(
+            result,
+            getSearchResultEffectiveContent(result),
+            mx.getRoom(result.room_id) ?? undefined
+          )
       );
       return {
         highlights: roomEvents.highlights ?? [],

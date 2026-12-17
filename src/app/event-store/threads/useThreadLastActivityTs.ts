@@ -42,7 +42,8 @@ export const getThreadEventActivityTs = (
   room: Room,
   getSentTs: (event: MatrixEvent) => number = (event) => event.getTs()
 ): number | undefined => {
-  if (!event || isSilentScheduledEvent(event, room) || isQuietBeforeDelivery(event, room)) return undefined;
+  if (!event || isSilentScheduledEvent(event, room) || isQuietBeforeDelivery(event, room))
+    return undefined;
 
   return Math.max(
     getSentTs(event),
@@ -67,7 +68,13 @@ export const getBundledThreadLatestEventTs = (bundle: unknown, room: Room): numb
 
   const latestEventTs = getPositiveTs(latestEvent.origin_server_ts);
   const latestEdit = getSameSenderBundledEdit(latestEvent);
-  if (isTrustedQuietRawEvent(latestEvent, latestEdit ? latestEdit.content?.['m.new_content'] : latestEvent.content, room))
+  if (
+    isTrustedQuietRawEvent(
+      latestEvent,
+      latestEdit ? latestEdit.content?.['m.new_content'] : latestEvent.content,
+      room
+    )
+  )
     return undefined;
   // As for an edit put on a loaded reply: one that still streams moves no
   // card. The stream status stays outside an encrypted edit's payload.

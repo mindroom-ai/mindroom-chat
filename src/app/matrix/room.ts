@@ -481,7 +481,9 @@ const fillMetadataFromOlderEdits = (
 ): void => {
   if (older.length === 0) return;
   // Quiet checkpoints may contain drafts or hidden tools that were never published.
-  const borrowFrom = (hasQuietProgress(newContent) ? older : older.filter((edit) => !isQuietCheckpoint(edit)));
+  const borrowFrom = hasQuietProgress(newContent)
+    ? older
+    : older.filter((edit) => !isQuietCheckpoint(edit));
   const borrowed = getBorrowableMetadata(borrowFrom.map((edit) => edit.getContent()));
   Object.entries(borrowed).forEach(([key, value]) => {
     if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
@@ -716,7 +718,11 @@ export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly Ma
   const older = olderEdits(shown, readable);
   const aiRunSource = carriesMetadata(shown, AI_RUN_METADATA_KEY)
     ? shown
-    : older.find((edit) => (hasQuietProgress(content) || !isQuietCheckpoint(edit)) && carriesMetadata(edit, AI_RUN_METADATA_KEY));
+    : older.find(
+        (edit) =>
+          (hasQuietProgress(content) || !isQuietCheckpoint(edit)) &&
+          carriesMetadata(edit, AI_RUN_METADATA_KEY)
+      );
   fillMetadataFromOlderEdits(content, shown.getContent(), older);
   return { shown, content, pending, aiRunSource };
 };

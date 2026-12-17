@@ -25,29 +25,47 @@ const notice = {
 
 const fixture = () => {
   trustAgentsOfViewer(VIEWER);
-  const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER, store: new MemoryStore() });
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: VIEWER,
+    store: new MemoryStore(),
+  });
   const room = new Room(ROOM, mx, VIEWER, { timelineSupport: true });
   mx.store.storeRoom(room);
-  const event = (type: string, id: string, content: object, offset = 0) => new MatrixEvent({
-    type,
-    event_id: id,
-    room_id: ROOM,
-    sender: AGENT,
-    origin_server_ts: Date.now() + offset,
-    content,
-  });
+  const event = (type: string, id: string, content: object, offset = 0) =>
+    new MatrixEvent({
+      type,
+      event_id: id,
+      room_id: ROOM,
+      sender: AGENT,
+      origin_server_ts: Date.now() + offset,
+      content,
+    });
   const parent = event('m.room.message', '$quiet', notice);
   const checkpoint = (body: string) => {
     const content = { ...notice, body, 'io.mindroom.stream_status': 'streaming' };
-    return event('m.room.message', '$edit', {
-      ...content,
-      body: `* ${body}`,
-      'm.new_content': content,
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$quiet' },
-    }, 10);
+    return event(
+      'm.room.message',
+      '$edit',
+      {
+        ...content,
+        body: `* ${body}`,
+        'm.new_content': content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$quiet' },
+      },
+      10
+    );
   };
   const cards = () => {
-    const events = getRenderableEvents(getLinkedTimelines(room.getLiveTimeline()), room, undefined, new Set(), false, false, false);
+    const events = getRenderableEvents(
+      getLinkedTimelines(room.getLiveTimeline()),
+      room,
+      undefined,
+      new Set(),
+      false,
+      false,
+      false
+    );
     return (
       <MatrixClientProvider value={mx}>
         <ClientConfigProvider value={{}}>
@@ -75,7 +93,9 @@ it('opens room-mode quiet progress from ordinary sync history without a lease or
 
 it('does not invent a room row across a limited sync without the parent; normal history restores it', async () => {
   const { mx, room, parent, checkpoint, cards } = fixture();
-  const fetchParent = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('Unexpected parent lookup'));
+  const fetchParent = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockRejectedValue(new Error('Unexpected parent lookup'));
   await room.addLiveEvents([parent], { addToState: false });
   room.resetLiveTimeline('gap', 'forward');
   const edit = checkpoint('Post-gap checkpoint');
@@ -104,18 +124,29 @@ it('shows live frames only in expanded Working and retires the disclosure on ord
       seq: 0,
       snapshot: { md: 'Frame draft', reasoning: '', tools: [], status: 'streaming', activity: '' },
     });
-    await act(async () => { mx.emit(ClientEvent.Event, frame); });
+    await act(async () => {
+      mx.emit(ClientEvent.Event, frame);
+    });
     expect(screen.queryByText('Frame draft')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /working/i }));
     expect(await screen.findByText('Frame draft')).toBeTruthy();
 
-    room.currentState.setStateEvents([new MatrixEvent({
-      ...event('m.room.create', '$create', { room_version: '11' }).event,
-      state_key: '',
-    })]);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...event('m.room.create', '$create', { room_version: '11' }).event,
+        state_key: '',
+      }),
+    ]);
+    const map = mx.getEventMapper();
     const raw = event('m.room.redaction', '$retire', { redacts: '$quiet' });
-    const redaction = mx.getEventMapper()(raw.event);
-    await room.addLiveEvents([redaction], { addToState: false });
+    const forbidden = map({
+      ...raw.event,
+      event_id: '$forbidden',
+      sender: '@visitor:elsewhere.org',
+    });
+    await room.addLiveEvents([forbidden], { addToState: false });
+    expect(parent.isRedacted()).toBe(false);
+    await room.addLiveEvents([map(raw.event)], { addToState: false });
     expect(parent.isRedacted()).toBe(true);
     view.rerender(cards());
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();

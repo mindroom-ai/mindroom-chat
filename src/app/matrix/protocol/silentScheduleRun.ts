@@ -157,8 +157,11 @@ export type SilentRun = NonNullable<ReturnType<typeof readSilentRun>>;
 
 const hasQuietLiveStatus = (content: Record<string, unknown>): boolean => {
   const status = getStreamStatusFromContent(content);
-  return (status === 'pending' || status === 'streaming') &&
-    content[QUIET_PROGRESS_KEY] === true && content[SUPPRESS_PUSH_KEY] === true;
+  return (
+    (status === 'pending' || status === 'streaming') &&
+    content[QUIET_PROGRESS_KEY] === true &&
+    content[SUPPRESS_PUSH_KEY] === true
+  );
 };
 
 /** Live quiet progress is a property of this revision, not of the message's identity. */
@@ -183,8 +186,11 @@ export const isTrustedQuietProgress = (
 
 /** A hint for delivery accounting only, while there is no clear content to consult. */
 export const hasPendingQuietDecryption = (event: MatrixEvent, room?: Room): boolean =>
-  !!event.isEncrypted?.() && (!event.getClearContent?.() || event.isDecryptionFailure?.()) && !event.isRedacted() &&
-  hasQuietLiveStatus(event.getWireContent()) && isQuietSender(event.getSender(), event.getRoomId(), room);
+  !!event.isEncrypted?.() &&
+  (!event.getClearContent?.() || event.isDecryptionFailure?.()) &&
+  !event.isRedacted() &&
+  hasQuietLiveStatus(event.getWireContent()) &&
+  isQuietSender(event.getSender(), event.getRoomId(), room);
 
 /** Search and activity bundles contain serialized clear events, not SDK events. */
 export const isTrustedQuietRawEvent = (
@@ -192,5 +198,8 @@ export const isTrustedQuietRawEvent = (
   content: unknown,
   room?: Room
 ): boolean =>
-  event.type === EventType.RoomMessage && event.state_key === undefined &&
-  isRecord(content) && hasQuietProgress(content) && isQuietSender(event.sender, event.room_id, room);
+  event.type === EventType.RoomMessage &&
+  event.state_key === undefined &&
+  isRecord(content) &&
+  hasQuietProgress(content) &&
+  isQuietSender(event.sender, event.room_id, room);
