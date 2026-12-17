@@ -341,7 +341,14 @@ export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean =>
 
 /** Wire hints help accounting until clear content is available; they cannot create Working. */
 export const isQuietBeforeDelivery = (event: MatrixEvent, room?: Room): boolean => {
-  if (!hasPendingQuietDecryption(event, room)) return isQuietReply(event, room);
+  if (!hasPendingQuietDecryption(event, room)) {
+    if (!event.isRelation?.(RelationType.Replace)) return isQuietReply(event, room);
+    const original = event.getOriginalContent();
+    const content: unknown = original['m.new_content'];
+    return (
+      isTrustedQuietProgress(event, room, original) && isRecord(content) && hasQuietProgress(content)
+    );
+  }
   const replacement = quietReplacementContent(event, room);
   return !replacement || hasQuietProgress(replacement);
 };

@@ -6,7 +6,6 @@ import { getShallowSerializedReplacementEvent } from '../../matrix/editEvent';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { parseMatrixToUser } from '../../matrix/matrix-to';
 import { isPendingLocalEchoEvent } from '../../matrix/protocol/pendingLocalEcho';
-import { hasQuietProgress, isTrustedQuietProgress } from '../../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { getLatestEdit, trimReplyFromBody } from '../../matrix/room';
@@ -63,13 +62,7 @@ const canWake = (room: Room, event: MatrixEvent): boolean => {
     !event.isDecryptionFailure() &&
     !(id && isKnownRedactedEventId(room, id)) &&
     !isThreadSummaryContent(event.getOriginalContent()) &&
-    !isQuietBeforeDelivery(event, room) &&
-    // A checkpoint may arrive without its parent. It must not trigger a mention lookup.
-    !(
-      event.isRelation(RelationType.Replace) &&
-      isTrustedQuietProgress(event, room, event.getOriginalContent()) &&
-      hasQuietProgress(editContent(event) ?? {})
-    )
+    !isQuietBeforeDelivery(event, room)
   );
 };
 
