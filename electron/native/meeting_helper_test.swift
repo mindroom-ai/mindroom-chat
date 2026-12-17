@@ -145,7 +145,7 @@ struct MeetingHelperTests {
         precondition(active.live?.selected == selection && active.pin == mic.pin)
         // The fast timer may already have discarded and closed the route before the HAL observation.
         active.rebuildRoute(now: 20, final: nil)
-        precondition(active.audio == nil && active.recoverBy == 23 && unplugged.confirmsLoss(of: active.pin))
+        precondition(active.audio == nil && active.recoverBy == 23 && active.observeInput(unplugged, now: 21) == .disconnected)
         active.paused = true
         active.pin = nil
         active.updateChoices(unplugged, menu: .init(unplugged, selected: active.pin, suggested: nil))
@@ -175,12 +175,27 @@ struct MeetingHelperTests {
 
         let app = MeetingApp(identity: .init(pid: 42, birth: 1), bundle: "example.app", name: "App")
         let active = MeetingSession(app: app, destination: .init(id: "room", label: "Room"), manual: true, usingMic: false)
+        let headset = MeetingInput(object: 2, uid: "headset", label: "Headset", transport: kAudioDeviceTransportTypeBluetooth)
+        let missing = MeetingInputInventory(topology: .init(input: 1, output: 1, available: [1]), inputs: [],
+                                            unresolvedUIDs: [], outputTransport: nil, directions: [:])
+        let present = MeetingInputInventory(topology: .init(input: 1, output: 1, available: [1, 2]), inputs: [headset],
+                                            unresolvedUIDs: [], outputTransport: nil, directions: [:])
+        active.pin = headset.pin
         active.interruptedBySleep = true
         active.prepareWake(now: 40)
+        precondition(active.observeInput(missing, now: 40) == .reconnecting)
+        active.rebuildRoute(now: 40, final: nil)
         active.prepareWake(now: 42)
-        active.rebuildRoute(now: 42, final: nil)
-        active.rebuildRoute(now: 46, final: nil)
         precondition(active.wakeUntil == 50 && active.recoverBy == 50)
+        precondition(active.observeInput(missing, now: 40.25) == .reconnecting)
+        guard case .available(let returned, _) = active.observeInput(present, now: 41) else {
+            preconditionFailure("A headset that returns during the grace period must retain its pin")
+        }
+        precondition(returned.pin == active.pin && !returned.pin.mayOpen(approval: nil), "Wake requires native confirmation")
+        // The same deadline also covers a headset that never reappears.
+        precondition(active.observeInput(missing, now: 49.99) == .reconnecting)
+        precondition(active.observeInput(missing, now: 50) == .disconnected)
+        precondition(active.observeInput(nil, now: 50) == .unavailable)
         active.clearRepair()
         active.rebuildRoute(now: 60, final: nil)
         active.prepareWake(now: 62)
@@ -397,6 +412,11 @@ struct MeetingHelperTests {
         let app = MeetingApp(identity: .init(pid: 42, birth: 100), bundle: "org.example.call", name: "Example")
         let active = MeetingSession(app: app, destination: .init(id: "!test:example", label: "Test"),
                                     manual: true, usingMic: false)
+        let input = MeetingInput(object: 1, uid: "mic", label: "Mic", transport: kAudioDeviceTransportTypeUSB)
+        let devices = MeetingDevices(input: 1, output: 2, available: [1, 2])
+        let restored = MeetingInputInventory(topology: devices, inputs: [input], unresolvedUIDs: [],
+                                             outputTransport: nil, directions: [:])
+        active.pin = input.pin
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         func pcm(_ level: Float) -> AVAudioPCMBuffer {
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3_840)!
@@ -408,7 +428,8 @@ struct MeetingHelperTests {
         let second = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 0.24)
         let first = second - AVAudioTime.hostTime(forSeconds: 0.24)
         for (paused, permitted) in [(false, true), (true, true), (false, false)] {
-            active.recoverBy = nil
+            active.clearRepair()
+            active.discardedDuringRepair = false
             active.paused = paused
             let mic = try MeetingSource(format), remote = try MeetingSource(format)
             let audio = MeetingAudio(mic: mic, remote: remote)
@@ -418,8 +439,11 @@ struct MeetingHelperTests {
             try audio.drain { _, _ in preconditionFailure("Speech should still be pending") }
             mic.inbox.push(selfPCM.audioBufferList, hostTime: second)
             remote.inbox.push(remotePCM.audioBufferList, hostTime: second)
+            try audio.drain { _, _ in preconditionFailure("Speech should still be pending") }
+            precondition(mic.hasPendingSpeech && remote.hasPendingSpeech)
 
             var output: [String: MeetingStretch] = [:]
+            precondition(active.observeInput(nil, now: 200) == .reconnecting)
             active.rebuildRoute(now: 200, final: permitted ? { source, stretch in
                 precondition(output.updateValue(stretch, forKey: source) == nil)
             } : nil)
@@ -428,8 +452,10 @@ struct MeetingHelperTests {
             if permitted && !paused {
                 precondition(output.count == 2 && output["self"]?.durationMs == 480 && output["remote"]?.durationMs == 480)
                 precondition(output["self"]!.samples.max()! < output["remote"]!.samples.max()!)
+                precondition(!active.discardedDuringRepair)
+                precondition(active.observeInput(restored, now: 200.25) == .available(input, devices))
             } else {
-                precondition(output.isEmpty)
+                precondition(output.isEmpty && active.discardedDuringRepair)
             }
             mic.inbox.push(selfPCM.audioBufferList, hostTime: second)
             remote.inbox.push(remotePCM.audioBufferList, hostTime: second)

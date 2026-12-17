@@ -357,7 +357,7 @@ private final class MeetingHelper {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.sleep.sleeping, let active = self.session, active.audio?.id == id,
                       self.validate(active) else { return }
-                self.recover(active, preserveAudio: true)
+                self.recover(active)
             }
         }
         guard micPermission() == "granted", process.alive(active.app) else {
@@ -474,14 +474,14 @@ private final class MeetingHelper {
             if approval == nil { active.proposal = proposal }
             return
         }
-        recover(active, preserveAudio: true)
+        recover(active)
         active.pin = input.pin
         do { try startAudio(active, scope: scope, approval: approved ? input.pin : nil) }
         catch { handleRepairError(error, active: active, deadline: active.recoverBy ?? now) }
         if session === active { reconcile(active, snapshot: snapshot, inventory: inventory) }
     }
 
-    private func recover(_ active: MeetingSession, preserveAudio: Bool,
+    private func recover(_ active: MeetingSession, preserveAudio: Bool = true,
                          scope: [AudioObjectID]? = nil, devices: MeetingDevices? = nil) {
         active.proposal = nil
         active.rebuildRoute(now: now, scope: scope, devices: devices, final: finalAudio(active, allowed: preserveAudio))
@@ -537,36 +537,33 @@ private final class MeetingHelper {
 
     private func pump(_ active: MeetingSession, snapshot: MeetingSnapshot, inventory: MeetingInputInventory?,
                       approval: MeetingInputPin? = nil) {
-        let now = self.now
-        let scope = snapshot.scope(active.app)
-        if inventory?.confirmsLoss(of: active.pin) == true, now >= (active.wakeUntil ?? now) {
-            disconnected(active)
+        let input: MeetingInput, devices: MeetingDevices
+        switch active.observeInput(inventory, now: now) {
+        case .available(let resolved, let topology): (input, devices) = (resolved, topology)
+        case .disconnected: disconnected(active); return
+        case .unavailable: finish(active, reason: "error", error: .unavailable, flush: false); return
+        case .reconnecting:
+            // A failed inventory read doesn't invalidate the independently checked old binding.
+            if active.recoverBy == nil { recover(active) }
             return
         }
-        let input = inventory?.resolve(active.pin)
-        let devices = inventory?.topology ?? MeetingDevices(input: nil, output: nil, available: nil)
-        if let audio = active.audio, let input, input.object == audio.boundInput?.object,
+        let scope = snapshot.scope(active.app)
+        if let audio = active.audio, input.object == audio.boundInput?.object,
            audio.trustedBinding, scope?.isEmpty == false, scope == active.scope {
             // Default and unrelated device changes need not disturb a still-bound input and tap.
             active.devices = devices
             return
         }
-        if active.recoverBy == nil {
-            let bound = active.audio?.boundInput
-            if input == nil || (bound != nil && (bound?.object != input?.object || active.audio?.trustedBinding != true)) ||
-                active.needsRouteRebuild(scope: scope, devices: devices) {
-                recover(active, preserveAudio: input != nil, scope: input == nil ? nil : scope, devices: devices)
-            }
+        if active.recoverBy == nil, active.audio != nil || active.needsRouteRebuild(scope: scope, devices: devices) {
+            recover(active, scope: scope, devices: devices)
         }
         guard active.audio == nil, let deadline = active.recoverBy else { return }
-        if let input, !input.pin.mayOpen(approval: approval) {
+        if !input.pin.mayOpen(approval: approval) {
             pause(active, true)
             return
         }
-        do {
-            guard input != nil else { throw MeetingAudioError.unavailable }
-            try startAudio(active, scope: scope, approval: approval)
-        } catch { handleRepairError(error, active: active, deadline: deadline) }
+        do { try startAudio(active, scope: scope, approval: approval) }
+        catch { handleRepairError(error, active: active, deadline: deadline) }
     }
 
     private func handleRepairError(_ error: Error, active: MeetingSession, deadline: TimeInterval) {

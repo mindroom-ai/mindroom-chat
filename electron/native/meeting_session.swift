@@ -115,6 +115,18 @@ final class MeetingSession {
         interruptedBySleep = false
     }
 
+    enum InputObservation: Equatable {
+        case available(MeetingInput, MeetingDevices)
+        case reconnecting, disconnected, unavailable
+    }
+
+    func observeInput(_ inventory: MeetingInputInventory?, now: TimeInterval) -> InputObservation {
+        if let inventory, let input = inventory.resolve(pin) { return .available(input, inventory.topology) }
+        if inventory?.confirmsLoss(of: pin) == true, now >= (wakeUntil ?? now) { return .disconnected }
+        if let deadline = recoverBy ?? wakeUntil, now >= deadline { return .unavailable }
+        return .reconnecting
+    }
+
     func clearRepair() {
         recoverBy = nil
         wakeUntil = nil
