@@ -35,6 +35,7 @@ const room = (liveEvents: number, threadEvents: number[]) => {
   return {
     getLiveTimeline: vi.fn(unfiltered.getLiveTimeline),
     getTimelineSets: () => [unfiltered, filtered],
+    threadsTimelineSets: [],
     getThreads: vi.fn(() => threads),
   };
 };
@@ -65,5 +66,34 @@ describe('matrix memory gauges', () => {
     });
     unregister();
     expect(groups.size).toBe(0);
+  });
+
+  it.each([
+    { overlap: false, timelines: 5, events: 24, pending: 7 },
+    { overlap: true, timelines: 4, events: 13, pending: 6 },
+  ])('counts thread-list timelines and live pagination once (overlap: $overlap)', (expected) => {
+    const entry = room(10, [3]);
+    const live = {
+      getEvents: () => ({ length: 100 }),
+      paginationRequests: { b: Promise.resolve(true), f: Promise.resolve(true) },
+    };
+    const all = {
+      getLiveTimeline: () => live,
+      getTimelines: () => [timeline(7, true), live],
+    };
+    const mine = expected.overlap ? entry.getTimelineSets()[1]! : timelineSet(50, 11);
+    const mx = {
+      getRooms: () => [{ ...entry, threadsTimelineSets: [all, mine] }],
+    } as unknown as MatrixClient;
+
+    registerMatrixMemoryGauges(mx);
+
+    expect(groups.get('matrix')?.()).toMatchObject({
+      room_live_events: 10,
+      thread_events: 3,
+      sdk_non_live_timelines: expected.timelines,
+      sdk_non_live_events: expected.events,
+      sdk_pending_pagination: expected.pending,
+    });
   });
 });

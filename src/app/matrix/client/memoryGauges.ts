@@ -24,7 +24,11 @@ export const registerMatrixMemoryGauges = (mx: MatrixClient): (() => void) =>
     };
     for (const room of rooms) {
       roomLiveEvents += room.getLiveTimeline().getEvents().length;
-      room.getTimelineSets().forEach(countRetained);
+      const timelineSets = room.getTimelineSets();
+      timelineSets.forEach(countRetained);
+      for (const set of room.threadsTimelineSets) {
+        if (!timelineSets.includes(set)) countRetained(set);
+      }
       const roomThreads = room.getThreads();
       threads += roomThreads.length;
       for (const thread of roomThreads) {
