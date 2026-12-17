@@ -543,19 +543,20 @@ private final class MeetingHelper {
         }
         if micPermission() != microphone { status() }
         guard episodes.tracking || session != nil || prompt != nil else { return }
-        if let active = session, active.ending != nil {
-            // The selected app may have exited to trigger Stop. Recheck consent and mic access.
-            // Core Audio reports app-audio denials on route operations; there is no public
-            // approval query or revocation notification for a stopped process tap.
-            guard validateConsent(active) else { return }
-            releaseReady(active)
-            if session === active { updateSession(active) }
-            return
-        }
         let snapshot = process.snapshot(ignoring: config.ignored)
         let inputs = snapshot.micInputs
+        // Observe mic episodes even while the stopped session owns a private tail.
         if let inputs { episodes.update(users: inputs.users, unknown: inputs.unknown, now: now) }
         if let active = session {
+            if active.ending != nil {
+                // The selected app may have exited to trigger Stop. Recheck consent and mic access.
+                // Core Audio reports app-audio denials on route operations; there is no public
+                // approval query or revocation notification for a stopped process tap.
+                guard validateConsent(active) else { return }
+                releaseReady(active)
+                if session === active { updateSession(active) }
+                return
+            }
             guard validate(active) else { return }
             if active.shouldAutoEnd(snapshot: snapshot, now: now) { finish(active, reason: "auto-end"); return }
             let inventory = inputReader.read(excluding: active.audio?.aggregate)
@@ -703,7 +704,7 @@ private final class MeetingHelper {
 
     private func finish(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil) {
         guard session === active, active.ending == nil, validateConsent(active) else { return }
-        active.beginEnding(reason: reason, error: error)
+        active.beginEnding(reason: reason, error: error, episodes: &episodes)
         updateActivity() // Release the recording assertion before closing into the final drain.
         do { try active.closeAudio(final: finalAudio(active, allowed: !sleep.sleeping)) }
         catch {
@@ -724,11 +725,11 @@ private final class MeetingHelper {
 
     private func end(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil) {
         guard session === active else { return }
+        active.finishEpisode(&episodes, reason: reason)
         active.discardAudio()
         session = nil
         inputReader = MeetingInputReader()
         updateActivity()
-        episodes.finish(active.app.identity, automatically: reason == "auto-end")
         panel.hide()
         if ended.count == 16 { ended.removeFirst() }
         ended.append((active.id, active.destination))

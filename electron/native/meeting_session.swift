@@ -168,18 +168,22 @@ final class MeetingSession {
         else { release(source, completed) }
     }
 
-    func beginEnding(reason: String, error: MeetingAudioError?) {
+    func finishEpisode(_ episodes: inout MeetingEpisodes, reason: String) {
+        // A held tail belongs to delivery, not to the mic episode that ended at Stop.
+        if ending == nil { episodes.finish(app.identity, automatically: reason == "auto-end") }
+    }
+
+    func beginEnding(reason: String, error: MeetingAudioError?, episodes: inout MeetingEpisodes) {
+        finishEpisode(&episodes, reason: reason)
         ending = Ending(reason: reason, error: error)
         proposal = nil
         clearRepair()
     }
 
     func releasePrivate(_ release: (String, MeetingStretch) -> Bool) -> Ending? {
-        guard !paused else { return nil }
+        guard !paused, privacy?.hasPending == true else { return nil }
         privacy?.releaseReady(release)
-        guard privacy?.hasPending == false else { return nil }
-        defer { ending = nil }
-        return ending
+        return privacy?.hasPending == false ? ending : nil
     }
 
     func discardAudio() {

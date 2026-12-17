@@ -16,6 +16,7 @@ struct MeetingPrivacyTests {
         try routeAndStop(discard: false)
         try routeAndStop(discard: true)
         try failedFinalDrainDiscardsBothLanes()
+        watcherObservesDuringHold()
         noFlushEdges()
     }
 
@@ -95,7 +96,8 @@ struct MeetingPrivacyTests {
         precondition(active.audio == nil && completed.count == 2)
         try openRoute()
         clock.now = 1
-        active.beginEnding(reason: "user-stop", error: nil)
+        var episodes = MeetingEpisodes()
+        active.beginEnding(reason: "user-stop", error: nil, episodes: &episodes)
         try active.closeAudio(final: accept)
         active.privacy?.freeze()
         precondition(active.audio == nil && active.privacy?.remainingMs == 10_000 && completed.count == 4)
@@ -162,7 +164,8 @@ struct MeetingPrivacyTests {
                 do {
                     if rebuild { try active.rebuildRoute(now: clock.now, final: accept) }
                     else {
-                        active.beginEnding(reason: "user-stop", error: nil)
+                        var episodes = MeetingEpisodes()
+                        active.beginEnding(reason: "user-stop", error: nil, episodes: &episodes)
                         try active.closeAudio(now: clock.now, final: accept)
                     }
                     preconditionFailure("A protected final drain failure must abort the session")
@@ -170,6 +173,46 @@ struct MeetingPrivacyTests {
                 precondition(active.audio == nil && !converter.failNext && accepted == ["remote"])
                 assertEmpty(active, clock: clock)
             }
+        }
+    }
+
+    private static func watcherObservesDuringHold() {
+        for reason in ["user-stop", "auto-end"] {
+            let clock = Clock(), active = session(clock), id = active.app.identity
+            let config = MeetingConfig(enabled: true, destinations: [active.destination])
+            var episodes = MeetingEpisodes()
+            episodes.configure(config, idle: true)
+            episodes.update(users: [id], now: 1)
+            episodes.captureStarted()
+            episodes.suppress(id)
+            if reason == "auto-end" { episodes.update(users: [], now: 12) }
+
+            clock.now = 20
+            active.acceptPCM("self", .init(startedAtMs: active.startedAt,
+                samples: .init(repeating: 1234, count: MeetingStretcher.minimumSamples))) { _, _ in
+                preconditionFailure("Private PCM bypassed hold")
+            }
+            active.beginEnding(reason: reason, error: nil, episodes: &episodes)
+            active.privacy?.freeze()
+            precondition(episodes[id].dismissed == (reason == "user-stop"))
+            episodes.update(users: [], now: 21)
+            episodes.update(users: [id], now: reason == "user-stop" ? 29 : 21)
+            precondition(!episodes.ready(id, now: 32), "Never prompt while the tail is held")
+
+            let result: String
+            if reason == "user-stop" {
+                clock.now = 30
+                guard let ending = active.releasePrivate({ _, _ in true }) else {
+                    preconditionFailure("Expected an authorized release at the deadline")
+                }
+                result = ending.reason
+            } else {
+                active.discardAudio()
+                result = "discarded"
+            }
+            active.finishEpisode(&episodes, reason: result)
+            episodes.configure(config, idle: true)
+            precondition(episodes.ready(id, now: 32), "Delivery must not suppress the next mic episode")
         }
     }
 

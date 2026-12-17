@@ -350,13 +350,16 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
         />
       )}
       {(recording || next) && (
-        <div className={css.Actions}>
+        <div className={message === 'holding' ? css.HoldActions : css.Actions}>
           {message === 'holding' ? (
             <KitButton
               className={css.Action}
               size="sm"
               tone="critical"
-              onClick={() => controller.control('discardAndEnd')}
+              onClick={({ detail }) => {
+                // Also guard against a reflow putting discard under a repeated click.
+                if (detail <= 1) controller.control('discardAndEnd');
+              }}
             >
               {t(`${copy}.discardRemaining`)}
             </KitButton>

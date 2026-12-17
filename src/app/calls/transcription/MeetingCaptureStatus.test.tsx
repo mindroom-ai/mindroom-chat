@@ -356,3 +356,23 @@ it('uses one privacy-aware pause action and allows discard throughout the countd
   expect(ui.controller.control).toHaveBeenLastCalledWith('discardAndEnd');
   expect(screen.queryByRole('button', openTranscript)).toBeNull();
 });
+
+it('does not turn a repeated Stop click across the holding acknowledgment into discard', () => {
+  const recording = { ...live.recording, privacyWindowMs: 10_000 };
+  ui.state = { ...live, recording };
+  const view = render(strip());
+  const stop = screen.getByRole('button', { name: 'Stop transcription' });
+  fireEvent.click(stop, { detail: 1 });
+  ui.state = {
+    ...live,
+    stopping: true,
+    recording: { ...recording, phase: 'holding', holdingUntil: performance.now() + 10_000 },
+  };
+  view.rerender(strip());
+  const discard = screen.getByRole('button', { name: 'Discard remaining' });
+  expect(discard).not.toBe(stop);
+  fireEvent.click(discard, { detail: 2 });
+  expect(ui.controller.control.mock.calls).toEqual([['stop']]);
+  fireEvent.click(discard, { detail: 1 });
+  expect(ui.controller.control.mock.calls).toEqual([['stop'], ['discardAndEnd']]);
+});

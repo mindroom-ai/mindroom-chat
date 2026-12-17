@@ -30,6 +30,8 @@ export const Strip = style([
 // Controls can move to their own trailing line instead of squeezing out the status.
 export const Details = style([wrap, { flex: `1 1 ${toRem(200)}`, minInlineSize: 0 }]);
 export const Actions = style([wrap, { marginInlineStart: 'auto', justifyContent: 'flex-end' }]);
+// Keep the newly enabled discard action away from the trailing Stop target.
+export const HoldActions = style([wrap, { flexBasis: '100%' }]);
 export const Action = style({ selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.25 } } });
 
 const inline = { display: 'flex', alignItems: 'center', minInlineSize: 0 } as const;
