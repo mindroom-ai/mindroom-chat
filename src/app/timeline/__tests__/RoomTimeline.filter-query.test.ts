@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
+import { render, screen } from '@testing-library/react';
+import { RoomEvent } from 'matrix-js-sdk';
 import React from 'react';
 import { act } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   createDefaultRoomThreadFilterState,
   createDefaultThreadFilterState,
@@ -59,8 +62,28 @@ vi.mock('../silentRunPresentation', async (importOriginal) => ({
 }));
 vi.mock('../SilentRunLiveCard', () => ({
   SilentRunLiveCard: ({ run }: { run: { id: string } }) =>
-    React.createElement('div', { 'data-quiet-target': run.id }),
+    React.createElement('button', { 'data-quiet-target': run.id }, `Working ${run.id}`),
 }));
+
+const makeLiveRun = (id: string, ts: number, sender: string) =>
+  makeEvent(id, {
+    sender,
+    ts,
+    type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+    content: {
+      'io.mindroom.silent_scheduled': true,
+      'io.mindroom.suppress_push': true,
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.scheduled_run': {
+        version: 1,
+        outcome: 'running',
+        task_id: 'plants',
+        trigger_event_id: 'opaque-trigger',
+        agent_name: 'gardener',
+        started_at_ms: ts,
+      },
+    },
+  });
 
 const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[], noRoots: boolean) => {
   const streaming = makeEvent('$streaming-root', { isThreadRoot: true, ts: 1 });
@@ -102,7 +125,7 @@ const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[], noRoots: bo
   };
 };
 
-const setup = async (
+const makeHarness = async (
   hasMindroomAgents = true,
   isAgentDm = false,
   extraEvents: ReturnType<typeof makeEvent>[] = [],
@@ -143,7 +166,11 @@ const setup = async (
       })
     );
   };
-  const roomState = makeThreadRoom(extraEvents, !!options.noRoots);
+  return { ...makeThreadRoom(extraEvents, !!options.noRoots), Harness, onToggleForMe };
+};
+
+const setup = async (...args: Parameters<typeof makeHarness>) => {
+  const { Harness, ...roomState } = await makeHarness(...args);
   let renderer: ReturnType<typeof create>;
   await act(async () => {
     renderer = create(React.createElement(Harness, { room: roomState.room }));
@@ -165,7 +192,7 @@ const setup = async (
       vi.advanceTimersByTime(300);
       await flushAsyncWork(2);
     });
-  return { ...roomState, renderer: renderer!, overview, type, update, settle, onToggleForMe };
+  return { ...roomState, renderer: renderer!, overview, type, update, settle };
 };
 
 importBeforeTests(() => import('../RoomTimeline'));
@@ -183,23 +210,7 @@ describe('RoomTimeline filter query wiring', () => {
   it.each(['threaded', 'compact'] as const)(
     'keeps one Working disclosure without sorting it as an ordinary %s row',
     async (viewMode) => {
-      const live = makeEvent('$room-live', {
-        ts: 4,
-        type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
-        content: {
-          'io.mindroom.silent_scheduled': true,
-          'io.mindroom.suppress_push': true,
-          'io.mindroom.stream_status': 'streaming',
-          'io.mindroom.scheduled_run': {
-            version: 1,
-            outcome: 'running',
-            task_id: 'plants',
-            trigger_event_id: 'opaque-trigger',
-            agent_name: 'gardener',
-            started_at_ms: 4,
-          },
-        },
-      });
+      const live = makeLiveRun('$room-live', 4, '@mindroom_gardener:example.org');
       const { RoomRowsTimeline } = await import('../RoomRowsTimeline');
       const noRoots = viewMode === 'compact';
       const { renderer, update, settle, streamingId } = await setup(true, false, [live], {
@@ -239,6 +250,50 @@ describe('RoomTimeline filter query wiring', () => {
       }
     }
   );
+
+  it('keeps focus on Working when another run comes and goes', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+    });
+    roomTimelineVirtualizerState.virtualIndexes = [0];
+    const first = makeLiveRun('$first-run', 4, '@mindroom_gardener:example.org');
+    const second = makeLiveRun('$second-run', 5, '@mindroom_planner:example.org');
+    const { Harness, room } = await makeHarness(true, false, [first]);
+    const { unmount } = render(React.createElement(Harness, { room }));
+    try {
+      await act(async () => flushAsyncWork());
+      const button = screen.getByRole('button', { name: 'Working $first-run' });
+      expect(button.closest('[data-virtual-index="0"]')).not.toBeNull();
+      button.focus();
+      expect(document.activeElement).toBe(button);
+
+      const timeline = room.getLiveTimeline();
+      const events = timeline.getEvents();
+      const notify = (removed: boolean) =>
+        act(async () => {
+          room.__listeners.get(RoomEvent.Timeline)?.(second, room, false, removed, {
+            liveEvent: true,
+            timeline,
+          });
+          await flushAsyncWork();
+        });
+      events.push(second);
+      await notify(false);
+      expect(screen.getByRole('button', { name: 'Working $second-run' })).toBeTruthy();
+      expect(document.activeElement).toBe(button);
+
+      events.splice(events.indexOf(second), 1);
+      await notify(true);
+      expect(screen.queryByRole('button', { name: 'Working $second-run' })).toBeNull();
+      expect(document.activeElement).toBe(button);
+    } finally {
+      unmount();
+    }
+  });
 
   it('passes the For me action to the bar so it can render the button', async () => {
     const { overview, onToggleForMe, renderer } = await setup();

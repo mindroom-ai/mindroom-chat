@@ -672,11 +672,8 @@ export function RoomRowsTimeline({
     state.liveTimelineLinked && activeTimelineRange.start === 0 && !hasOlderRoomHistory;
   const leadingPinRows = activeTimelineRange.start === 0 ? renderAfterRoomRow() : undefined;
   const overviewLiveRuns = membershipFolds.overviewLiveRuns;
-  // Variable-height leading content belongs in the measured list, not an unmeasured sibling.
-  const workingTileKey =
-    latestAtTop && overviewLiveRuns.length
-      ? `__room_working__:${JSON.stringify(overviewLiveRuns.map(({ id }) => id))}`
-      : undefined;
+  // Keep the measured tile mounted when runs change so a surviving disclosure keeps focus.
+  const workingTileKey = latestAtTop && overviewLiveRuns.length ? '__room_working__' : undefined;
   const hasRoomLeadingTile = latestAtTop ? !!workingTileKey : showRoomIntro || !!leadingPinRows;
   const roomLeadingOffset = hasRoomLeadingTile ? 1 : 0;
   const roomLeadingOffsetRef = useLatestRef(roomLeadingOffset);
