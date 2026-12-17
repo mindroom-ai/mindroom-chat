@@ -20,7 +20,7 @@ export type ThreadSummaryHistory = {
   hasMoreCachedBack: boolean;
 };
 
-type PlanOptions = {
+export type ThreadSummaryPlanOptions = {
   history: ThreadSummaryHistory;
   /** Events the route or a jump opened stay visible even when they repeat the previous summary. */
   revealedEventIds?: ReadonlySet<string>;
@@ -45,7 +45,7 @@ export const planThreadSummaryTimeline = (
     getContent = (event) => event.getContent(),
     isHidden = (event) => event.isRedacted(),
     isFoldBreak,
-  }: PlanOptions
+  }: ThreadSummaryPlanOptions
 ): ThreadSummaryTimelinePlan => {
   // Only then is the earliest summary given also the thread's first.
   const historyStartLoaded =

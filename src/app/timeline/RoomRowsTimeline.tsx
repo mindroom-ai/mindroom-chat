@@ -300,12 +300,7 @@ export function RoomRowsTimeline({
         state.overviewRefreshCounter,
         decryptRevision,
       ] as const,
-    [
-      state.timeline,
-      feature.rowRepaintRevision,
-      state.overviewRefreshCounter,
-      decryptRevision,
-    ]
+    [state.timeline, feature.rowRepaintRevision, state.overviewRefreshCounter, decryptRevision]
   );
   // Outside Find, a transcript stays readable when its voice message is outside the window.
   const voiceEvents = findSearching ? loadedRoomRows : state.loadedWindowRows;

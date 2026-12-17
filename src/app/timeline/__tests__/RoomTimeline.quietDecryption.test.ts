@@ -43,8 +43,9 @@ it('folds an already loaded thread reply when its decryption key arrives', async
     type: 'm.room.encrypted',
     content: { ciphertext: 'opaque', ...relation, ...flags },
   });
-  const thread = room.createThread('$root', root, [draft as unknown as typeof root]);
-  thread.initialEventsFetched = true;
+  Object.assign(room.createThread('$root', root, [draft as unknown as typeof root]), {
+    initialEventsFetched: true,
+  });
   roomTimelineVirtualizerState.virtualIndexes = [0, 1];
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
   let renderer: ReturnType<typeof create> | undefined;

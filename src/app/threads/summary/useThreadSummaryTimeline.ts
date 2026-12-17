@@ -2,15 +2,10 @@ import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
 import {
   planThreadSummaryTimeline,
-  type ThreadSummaryHistory,
+  type ThreadSummaryPlanOptions,
 } from '../../event-store/threads/threadSummaryTimeline';
 
-type ThreadSummaryTimelineOptions = {
-  history: ThreadSummaryHistory;
-  /** The content an event's row shows, after its latest edit; keep it stable. */
-  getContent?: (event: MatrixEvent) => Record<string, unknown>;
-  isHidden?: (event: MatrixEvent) => boolean;
-  isFoldBreak?: (eventId: string) => boolean;
+type ThreadSummaryTimelineOptions = Omit<ThreadSummaryPlanOptions, 'revealedEventIds'> & {
   routeId?: string;
   focusId?: string;
 };

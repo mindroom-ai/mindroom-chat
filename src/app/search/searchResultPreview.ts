@@ -95,11 +95,7 @@ const getSerializedReplacementContent = (
   if (!replacement || !isRecord(replacement.content)) return undefined;
 
   const replacementNewContent = replacement.content['m.new_content'];
-  if (isRecord(replacementNewContent)) {
-    return replacementNewContent;
-  }
-
-  return replacement.content;
+  return isRecord(replacementNewContent) ? replacementNewContent : replacement.content;
 };
 
 export const getRawSearchResultContent = (event: IEventWithRoomId): IEventWithRoomId['content'] => {
@@ -109,16 +105,10 @@ export const getRawSearchResultContent = (event: IEventWithRoomId): IEventWithRo
     return inlineNewContent;
   }
 
-  const serializedReplacementContent = getSerializedReplacementContent(event);
-  if (serializedReplacementContent) {
-    return serializedReplacementContent;
-  }
-
-  if (isRecord(inlineNewContent)) {
-    return inlineNewContent;
-  }
-
-  return event.content;
+  return (
+    getSerializedReplacementContent(event) ??
+    (isRecord(inlineNewContent) ? inlineNewContent : event.content)
+  );
 };
 
 /**
