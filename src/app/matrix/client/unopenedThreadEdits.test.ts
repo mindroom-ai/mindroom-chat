@@ -27,6 +27,8 @@ import {
   getThreadReadState,
 } from '../../event-store/threads/roomThreadList';
 import { getRootThreadBundle } from '../../event-store/threads/threadBundledPreviews';
+import { getThreadLastActivityTs } from '../../event-store/threads/useThreadLastActivityTs';
+import { getRoomActivityTimestamp } from '../../sidebar/room-nav/roomActivity';
 import { getThreadStreamingReplies } from '../../event-store/threads/useThreadStreamingState';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import { readThreadSignals } from '../../threads/cross-room/threadSignals';
@@ -444,6 +446,7 @@ describe('edits of unopened threads', () => {
         },
         status: { isUnread: true, lastActivityTs: 100 },
       });
+      expect.soft(getRoomActivityTimestamp(f.room())).toBe(100);
       expect.soft(getLatestVisibleReply(f.thread())?.getId()).toBe('$public');
       expect.soft(readThreadSignals(f.room(), rootId, otherId).lastReply?.eventId).toBe('$public');
     };
@@ -482,6 +485,14 @@ describe('edits of unopened threads', () => {
     expect.soft(getThreadReadState(f.thread(), otherId)?.readPositions.get('$public')).toBe(100);
     expect(card().status.isUnread).toBe(false);
 
+    await f.deliver([{ ...redaction('$public', 220), sender: guestId }]);
+    expect(f.room().redactedBundledEdits.has('$public')).toBe(false);
+    expect(card().presentation.latestReplyPreviewText).toBe('Earlier public finding');
+    await f.deliver([redaction('$public', 230)]);
+    expect.soft(f.room().redactedBundledEdits.has('$public')).toBe(true);
+    expect.soft(card().presentation.latestReplyPreviewText).toBeUndefined();
+    expect.soft(getRoomActivityTimestamp(f.room())).toBe(1);
+
     read('$quiet');
     const fresh = {
       ...finding,
@@ -495,25 +506,52 @@ describe('edits of unopened threads', () => {
       presentation: { latestReplyPreviewText: 'New public finding' },
       status: { isUnread: true, lastActivityTs: 250 },
     });
+    expect(getRoomActivityTimestamp(f.room())).toBe(250);
     expect(getRetainedThreadSummaryReply(f.thread())?.getId()).toBe('$fresh');
     expect(f.thread().initialEventsFetched).toBe(false);
     expect(f.loadedThread()).toBe(false);
     expect(fetchEvent).not.toHaveBeenCalled();
   });
 
-  it('does not keep a withdrawn summary or use the only remaining quiet notice as public evidence', async () => {
+  it('keeps the public reply from a title bundle through a quiet-only listing and edit redaction', async () => {
     const f = fixture(() => []);
+    const finding = {
+      ...reply(),
+      unsigned: { 'm.relations': { 'm.replace': edit('The build passed', 150, 'completed') } },
+    };
+    const card = () =>
+      buildThreadRecord({ room: f.room(), threadRootId: rootId, currentUserId: otherId });
+    const list = async (latest: IEvent) => {
+      const listed = { ...withSummary(latest), sender: otherId };
+      f.room().processListedThreadRoots([new MatrixEvent(listed)], true, [listed]);
+      await settle();
+    };
     await f.start();
-    await f.deliver([withSummary(reply())]);
-    expect(getThreadSummaryReply(f.thread())?.getId()).toBe('$reply');
+    await f.deliver([{ ...withSummary(title(160), finding), sender: otherId }]);
+    expect(f.thread().replyToEvent?.getId()).toBe('$title-160');
+    expect(card().presentation.latestReplyPreviewText).toBe('The build passed');
 
-    await f.deliver([quiet()]);
-    // The SDK can prove this redaction from the original root bundle, even after live Q arrived.
-    await f.deliver([redaction('$reply', 230)]);
-    expect(f.room().redactedBundledEdits.has('$reply')).toBe(true);
-    expect.soft(getRetainedThreadSummaryReply(f.thread())?.getId()).toBeUndefined();
-    expect.soft(getThreadSummaryReply(f.thread())?.getId()).toBeUndefined();
-    expect(f.card().preview).toBeUndefined();
+    const draft = quiet();
+    await f.deliver([draft]);
+    await list(draft);
+    expect(f.thread().replyToEvent?.getId()).toBe('$quiet');
+    expect.soft(card()).toMatchObject({
+      presentation: { latestReplyPreviewText: 'The build passed' },
+      status: { isUnread: true },
+    });
+    await f.deliver([redaction('$edit-150', 220)]);
+    expect.soft(f.room().redactedBundledEdits.has('$edit-150')).toBe(true);
+    expect.soft(card().presentation.latestReplyPreviewText).toBe('Thinking about it');
+
+    // A server-redacted latest_event keeps its timestamp but no longer carries the quiet flags.
+    const gone = { ...redaction('$quiet', 230), sender: draft.sender };
+    await f.deliver([gone]);
+    await list({ ...draft, content: {}, unsigned: { redacted_because: gone } });
+    expect(getRootThreadBundle(f.thread().rootEvent)).toMatchObject({
+      latest_event: { unsigned: { redacted_because: { event_id: '$redaction-230' } } },
+    });
+    expect.soft(getThreadLastActivityTs(f.room(), rootId)).toBe(100);
+    expect.soft(getRoomActivityTimestamp(f.room())).toBe(100);
     expect(f.loadedThread()).toBe(false);
   });
 
