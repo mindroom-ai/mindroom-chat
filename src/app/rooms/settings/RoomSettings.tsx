@@ -206,17 +206,15 @@ export function RoomSettings(props: {
       />
     );
 
-  return phone ? (
-    <PageRoot nav={null}>
+  return (
+    <PageRoot nav={phone ? null : nav}>
       <PhoneSwipeBackStage
-        enabled={page !== undefined}
+        enabled={phone && page !== undefined}
         activeKey={page}
-        under={nav}
+        under={phone ? nav : null}
         detail={detail}
         onBack={closePage}
       />
     </PageRoot>
-  ) : (
-    <PageRoot nav={nav}>{detail}</PageRoot>
   );
 }

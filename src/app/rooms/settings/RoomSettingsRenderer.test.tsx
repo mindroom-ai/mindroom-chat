@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import { MatrixClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
@@ -23,7 +24,10 @@ const SPACE = '!space:test';
 const rooms = vi.hoisted(() => new Map<string, Room>());
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getRoom: (roomId?: string) => rooms.get(roomId ?? '') ?? null }),
+  useMatrixClient: () => ({
+    getRoom: (roomId?: string) => rooms.get(roomId ?? '') ?? null,
+    getSafeUserId: () => ME,
+  }),
 }));
 vi.mock('../../ui/Modal500', () => ({
   Modal500: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div>,
@@ -37,7 +41,6 @@ const { marker } = vi.hoisted(() => ({
       React.createElement('div', { 'data-part': name, 'data-space': String(Boolean(space)) }),
 }));
 vi.mock('./general/OfflineRoomSettings', () => ({ OfflineRoomSettings: marker('offline') }));
-vi.mock('./general/RoomProfileEditor', () => ({ RoomProfileEditor: marker('profile') }));
 vi.mock('./general/RoomAvatarTile', () => ({ RoomAvatarTile: marker('avatar') }));
 vi.mock('./general/RoomAccessOptions', () => ({ RoomAccessOptions: marker('access') }));
 vi.mock('./general/RoomAddresses', () => ({ RoomAddresses: marker('addresses') }));
@@ -61,7 +64,7 @@ const makeRoom = (mx: MatrixClient, roomId: string, type?: string) => {
       sender: ME,
       room_id: roomId,
       event_id: `$create${roomId}`,
-      content: type ? { type } : {},
+      content: { room_version: '12', ...(type && { type }) },
     }),
   ]);
   rooms.set(roomId, room);
@@ -78,6 +81,7 @@ function Opener() {
 describe('room and space settings dialog', () => {
   let host: HTMLDivElement;
   let root: Root;
+  let store: ReturnType<typeof createStore>;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -98,13 +102,14 @@ describe('room and space settings dialog', () => {
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
+    store = createStore();
     renderSettings();
   });
 
   const renderSettings = (size: ScreenSize = ScreenSize.Desktop) => {
     act(() =>
       root.render(
-        <Provider store={createStore()}>
+        <Provider store={store}>
           <ScreenSizeProvider value={size}>
             <Opener />
             <RoomSettingsRenderer />
@@ -221,4 +226,30 @@ describe('room and space settings dialog', () => {
       expect(detail.isConnected).toBe(size === ScreenSize.Desktop);
     }
   );
+
+  it('preserves a draft room name when rotating out of and back into phone layout', () => {
+    renderSettings(ScreenSize.Mobile);
+    act(() => openSettings(ROOM, RoomSettingsPage.GeneralPage));
+    const dialog = within(host).getByRole('dialog');
+    const settings = within(dialog);
+    fireEvent.click(settings.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(settings.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Draft room name' },
+    });
+
+    renderSettings(ScreenSize.Tablet);
+    expect(within(host).getByRole('dialog')).toBe(dialog);
+    expect(settings.getByRole('navigation')).toBeTruthy();
+    expect(settings.getByRole('textbox', { name: 'Name' })).toHaveProperty(
+      'value',
+      'Draft room name'
+    );
+
+    renderSettings(ScreenSize.Mobile);
+    expect(settings.queryByRole('navigation')).toBeNull();
+    expect(settings.getByRole('textbox', { name: 'Name' })).toHaveProperty(
+      'value',
+      'Draft room name'
+    );
+  });
 });

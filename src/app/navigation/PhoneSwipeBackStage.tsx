@@ -116,8 +116,9 @@ export function PhoneSwipeBackStage({
     begin,
   });
 
+  // Keep the same detail subtree across breakpoints without adding boxes to the split pane.
   return (
-    <div ref={stageRef} className={css.Stage}>
+    <div ref={stageRef} className={canSwipe ? css.Stage : css.PassThrough}>
       {showPreview && (
         <div ref={underRef} className={css.UnderLayer}>
           {under}
@@ -126,7 +127,7 @@ export function PhoneSwipeBackStage({
       {detail === undefined ? (
         under
       ) : (
-        <div ref={detailRef} className={css.DetailLayer}>
+        <div ref={detailRef} className={canSwipe ? css.DetailLayer : css.PassThrough}>
           {detail}
         </div>
       )}

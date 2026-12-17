@@ -372,17 +372,15 @@ export function Settings({
       </div>
     );
 
-  return isMobile ? (
-    <PageRoot nav={null}>
+  return (
+    <PageRoot nav={isMobile ? null : nav}>
       <PhoneSwipeBackStage
-        enabled={activePage !== undefined}
+        enabled={isMobile && activePage !== undefined}
         activeKey={activePage}
-        under={nav}
+        under={isMobile ? nav : null}
         detail={detail}
         onBack={handlePageRequestClose}
       />
     </PageRoot>
-  ) : (
-    <PageRoot nav={nav}>{detail}</PageRoot>
   );
 }

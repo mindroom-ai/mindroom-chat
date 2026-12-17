@@ -5,6 +5,8 @@ import { surfaceContainer } from '../ui/styles/Glass.css';
 const row = { display: 'flex', flexDirection: 'row', minInlineSize: 0, minBlockSize: 0 } as const;
 const fill = { ...row, position: 'relative', flex: '1 1 auto', inlineSize: '100%' } as const;
 
+export const PassThrough = style({ display: 'contents' });
+
 export const Stage = style({ ...fill, overflow: 'hidden' });
 
 export const UnderLayer = style({

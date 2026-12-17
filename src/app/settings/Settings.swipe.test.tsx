@@ -49,12 +49,13 @@ const openSettings = (size: ScreenSize, initialPage?: 'chats') => {
   const client = new MatrixClient({ baseUrl, userId: '@me:test.invalid' });
   const close = vi.fn();
   const onActivePageChange = vi.fn();
-  render(
-    <Provider store={createStore()}>
+  const store = createStore();
+  const view = (viewport: ScreenSize) => (
+    <Provider store={store}>
       <ClientConfigProvider value={{}}>
         <MatrixClientProvider value={client}>
           <AutoDiscoveryInfoProvider value={{ 'm.homeserver': { base_url: baseUrl } }}>
-            <ScreenSizeProvider value={size}>
+            <ScreenSizeProvider value={viewport}>
               <Modal500 requestClose={close}>
                 <Settings
                   initialPage={initialPage}
@@ -68,7 +69,12 @@ const openSettings = (size: ScreenSize, initialPage?: 'chats') => {
       </ClientConfigProvider>
     </Provider>
   );
-  return { dialog: screen.getByRole('dialog', { name: 'Settings' }), onActivePageChange };
+  const { rerender } = render(view(size));
+  return {
+    dialog: screen.getByRole('dialog', { name: 'Settings' }),
+    onActivePageChange,
+    resize: (viewport: ScreenSize) => rerender(view(viewport)),
+  };
 };
 
 it('swipes a search-opened page back to its menu without duplicating the dialog title', async () => {
@@ -136,4 +142,28 @@ it('steps back from a personal image pack to Chats before returning to the menu'
   liftFinger(chats);
   await finishBack();
   expect(within(dialog).getByRole('navigation')).toBeTruthy();
+});
+
+it('preserves an unapplied image pack edit when rotating out of and back into phone layout', async () => {
+  const { dialog, resize } = openSettings(ScreenSize.Mobile, 'chats');
+  const settings = within(dialog);
+  fireEvent.click(settings.getByRole('button', { name: 'View' }));
+  fireEvent.click(settings.getByRole('button', { name: 'Edit' }));
+  fireEvent.change(settings.getByLabelText('Name'), { target: { value: 'Draft pack name' } });
+  fireEvent.click(settings.getByRole('button', { name: 'Save' }));
+
+  resize(ScreenSize.Tablet);
+  expect(settings.getByRole('navigation')).toBeTruthy();
+  expect(settings.getByText('Draft pack name')).toBeTruthy();
+  expect(settings.getByRole('button', { name: 'Apply Changes' })).toBeTruthy();
+
+  resize(ScreenSize.Mobile);
+  expect(settings.queryByRole('navigation')).toBeNull();
+  expect(settings.getByText('Draft pack name')).toBeTruthy();
+  const pack = settings.getByRole('heading', { name: 'Emojis & Stickers' });
+  dragBack(pack, 80, 270);
+  liftFinger(pack);
+  await finishBack();
+  expect(settings.getByRole('heading', { name: 'Chats' })).toBeTruthy();
+  expect(settings.queryByRole('navigation')).toBeNull();
 });
