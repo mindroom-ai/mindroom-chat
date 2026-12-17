@@ -1,22 +1,33 @@
 import { useState } from 'react';
-import { isBundledApp } from '../lib/nativeShell';
+import { openConnectionsSystemBrowser } from './connectionsExternalBrowser';
+import { externalOpenProps, isBundledApp, isCapacitorApp } from '../lib/nativeShell';
+import { KitButton } from '../ui/kit/Button';
 import { Box, Button, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
-import { useComputerApiUrls } from '../computer/useComputerApiUrl';
+import { ConnectionsConfigStatus } from './ConnectionsConfigStatus';
+import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
+import type { ConnectionsView } from '../routes/pathUtils';
+import { connectionsBrowserPath } from './openConnections';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 /** Tile for opening the MindRoom Connections portal on the active server(s). */
-export function ConnectedAccountsTile() {
+function ConnectedAccountsTile() {
   const { t } = useTranslation();
-  const { urls: backendUrls, discovered } = useComputerApiUrls();
-  const openPortal = useOpenConnectionsPortal(discovered);
-  const [blocked, setBlocked] = useState(false);
+  const {
+    urls: backendUrls,
+    discovered,
+    pending,
+    retry,
+  } = useConnectionsHandoffServers(true, 'personal');
+  const openPortal = useOpenConnectionsPortal();
+  const [failure, setFailure] = useState<'blocked' | 'unavailable'>();
 
   // The window must open inside the click itself, so nothing here awaits before the call.
   const open = (backendUrl: string) => {
-    setBlocked(openPortal(backendUrl) === 'blocked');
+    const result = openPortal(backendUrl);
+    setFailure(result === 'opened' ? undefined : result);
   };
 
   return (
@@ -48,14 +59,20 @@ export function ConnectedAccountsTile() {
             {backendUrl && discovered && <Text size="T200">{backendUrl}</Text>}
           </Box>
         ))}
-        {backendUrls.length === 0 && (
-          <Text size="T200" role="note">
-            {t('settings.general.connections.noBackend')}
-          </Text>
-        )}
-        {blocked && (
+        <ConnectionsConfigStatus {...{ pending, retry }}>
+          {backendUrls.length === 0 && (
+            <Text size="T200" role="note">
+              {t('settings.general.connections.noBackend')}
+            </Text>
+          )}
+        </ConnectionsConfigStatus>
+        {failure && (
           <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-            {t('settings.general.connections.blocked')}
+            {t(
+              failure === 'blocked'
+                ? 'settings.general.connections.blocked'
+                : 'mindroomUi.connectionsHost.unavailable'
+            )}
           </Text>
         )}
       </Box>
@@ -63,7 +80,7 @@ export function ConnectedAccountsTile() {
   );
 }
 
-export function ConnectionsSettings({ className }: { className?: string }) {
+export function ConnectionsSettings() {
   const { t } = useTranslation();
 
   // The native shells have no pop-up window to hand a token to.
@@ -74,9 +91,48 @@ export function ConnectionsSettings({ className }: { className?: string }) {
       <Text size="L400" data-settings-heading="">
         {t('settings.general.connections.sectionTitle')}
       </Text>
-      <SequenceCard className={className} variant="SurfaceVariant" direction="Column" gap="400">
+      <SequenceCard variant="SurfaceVariant" direction="Column" gap="400">
         <ConnectedAccountsTile />
       </SequenceCard>
     </Box>
+  );
+}
+
+/** Manual fallback for the selected eligible origin, never an automatic handoff. */
+export function ConnectionsBrowserFallback(props: {
+  origin: string;
+  view: ConnectionsView;
+  agentName?: string;
+}) {
+  const { origin, view, agentName } = props;
+  const { t } = useTranslation();
+  const openPortal = useOpenConnectionsPortal('handoff');
+  const [failure, setFailure] = useState<'blocked' | 'unavailable' | 'browserFailed'>();
+  const portalPath = connectionsBrowserPath(view, agentName);
+  const url = new URL(portalPath, origin).href;
+  const open = () => {
+    setFailure(undefined);
+    if (isCapacitorApp()) {
+      void openConnectionsSystemBrowser(url).catch(() => setFailure('browserFailed'));
+    } else if (!isBundledApp()) {
+      const result = openPortal(origin, { portalPath });
+      if (result !== 'opened') setFailure(result);
+    }
+  };
+  return (
+    <>
+      <KitButton {...externalOpenProps(url)} onClick={open}>
+        {t('sharedUi.userChips.openInBrowser')}
+      </KitButton>
+      {failure && (
+        <Text size="T200" role="alert">
+          {t(
+            failure === 'blocked'
+              ? 'settings.general.connections.blocked'
+              : `mindroomUi.connectionsHost.${failure}`
+          )}
+        </Text>
+      )}
+    </>
   );
 }

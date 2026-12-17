@@ -191,6 +191,32 @@ describe('opt-in deep diagnostic trace', () => {
     }
   });
 
+  it('exports only the page-local counter and allowlisted viewport metrics', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
+    logTimelineDebug(
+      'thread-open#7#private-room#private-thread',
+      'thread-viewport-contact',
+      {
+        scrollTop: 0,
+        scrollHeight: 2100,
+        openingActive: false,
+        clientHeight: -1,
+        rowCount: 2,
+        privateId: 42,
+      },
+      { deepTraceOnly: true }
+    );
+    expect(getItem).not.toHaveBeenCalled();
+    const { events } = await readDeepTraceSnapshot();
+    expect(events.find(({ name }) => name === 'thread.viewport.contact')?.data).toEqual({
+      trace_id: 7,
+      scroll_top: 0,
+      scroll_height: 2100,
+      opening_active: false,
+    });
+  });
+
   it('exports attempted and committed thread state without identifiers or message text', async () => {
     await setDeepTraceEnabled(true, storage);
     logTimelineDebug('thread-open#7#private-room#private-thread', 'thread-render-snapshot', {

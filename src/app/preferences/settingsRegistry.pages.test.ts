@@ -42,7 +42,7 @@ const PAGE_FILES: Record<Exclude<SettingsPageId, 'sidebar'>, string[]> = {
   language: ['settings/pages/LanguageRegion.tsx', 'settings/pages/DateFormatSetting.tsx'],
   mindroom: [
     'settings/pages/AgentSettingsPages.tsx',
-    'connections/ConnectionsSettings.tsx',
+    'connections/ConnectionsShortcutTile.tsx',
     'computer/ComputerSettings.tsx',
   ],
   thisMac: ['desktop-access/ThisMacSettingsPage.tsx', 'desktop-access/BrowserControlSection.tsx'],

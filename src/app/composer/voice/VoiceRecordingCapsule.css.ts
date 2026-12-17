@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import {
   glassDenseOverBackdrop,
   glassFloating,
@@ -31,7 +32,7 @@ export const Capsule = style([
     gap: config.space.S200,
     minWidth: 0,
     minBlockSize: CAPSULE_MIN_HEIGHT,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.composer,
     paddingBlock: config.space.S100,
     paddingInline: config.space.S200,
   },

@@ -3,7 +3,8 @@
 
 Usage: python3 scripts/agent-stack/stack.py <slot 0-99> up|down|status|usage [--model stub|real|live]
        [--transcription stub|real] [--calls SERVICE_URL [--calls-profile realtime|live]] [--client-sessions]
-       [--computers [--computer-image IMAGE] [--computer-tools LIST]] [--terminals] [--checkout DIR] [--ref REV]
+       [--computers [--computer-image IMAGE] [--computer-tools LIST]] [--terminals] [--connections]
+       [--checkout DIR] [--ref REV]
 
   up      start the stack, or reuse the one already running for this slot, and print its state as JSON
   down    stop the slot's stack and delete its storage and worker containers (a real-model stack first saves its
@@ -577,8 +578,8 @@ def provider_keys() -> dict[str, str]:
     return {name: os.environ[name] for name in PROVIDER_KEYS if os.environ.get(name)}
 
 
-def option_env(slot: int, client_sessions: bool, image: str | None) -> list[str]:
-    """The .env lines of --client-sessions, and of --computers (which implies it), whose Docker workers run `image`."""
+def option_env(slot: int, client_sessions: bool, image: str | None, *, connections: bool = False) -> list[str]:
+    """The .env lines of --client-sessions and the features that use its public origin."""
     if not client_sessions:
         return []
     port = ports(slot)
@@ -588,6 +589,11 @@ def option_env(slot: int, client_sessions: bool, image: str | None) -> list[str]
         f"MINDROOM_PUBLIC_URL=http://127.0.0.1:{port['api']}",
         f'MINDROOM_COMPUTER_ALLOWED_ORIGINS=["http://127.0.0.1:{port["app"]}"]',
     ]
+    if connections:
+        lines += [
+            f'MINDROOM_CONNECTIONS_ALLOWED_ORIGINS=["http://127.0.0.1:{port["app"]}"]',
+            "MINDROOM_MCP_GATEWAY_ENABLED=true",
+        ]
     if image:
         lines += [
             "MINDROOM_WORKER_BACKEND=docker",
@@ -900,6 +906,7 @@ def config_yaml(
     consolidated_thread_tags: bool = False,
     consolidated_terminal: bool = False,
     consolidated_thread_resolution: bool = False,
+    connections: bool = False,
 ) -> str:
     plugin_dirs = plugin_dirs or []
     agent_tools = """      - shell
@@ -981,6 +988,7 @@ def config_yaml(
         models = stub_models_yaml(stub_url, reasoning_levels)
         stub_tools = agent_tools + ("\n      - temporary_secrets" if temporary_secrets else "")
         helper_delegate = "    delegate_to: [scout]\n" if delegate_to_scout else ""
+        helper_mcp = "    mcp_gateway_shared_credentials: true\n" if connections else ""
         agents = f"""  helper:
     display_name: Helper
     role: Test agent driven by a stub model
@@ -988,7 +996,7 @@ def config_yaml(
     rooms: [lobby]
     tools:
 {stub_tools}
-{helper_delegate}{helper_terminals}  scout:
+{helper_delegate}{helper_terminals}{helper_mcp}  scout:
     display_name: Scout
     role: Second test agent on the deep stub model
     model: deep
@@ -1319,6 +1327,7 @@ def started_with(
         and state.get("calls") == calls_setting(args)
         and state.get("transcription") == transcription
         and state.get("clientSessions", False) == args.client_sessions
+        and state.get("connections", False) == args.connections
         # Earlier starts recorded false without computers.
         and (state.get("computers") or None) == computers_setting(args, sha)
         and state.get("terminals", False) == args.terminals
@@ -1476,6 +1485,7 @@ def start(
             consolidated_thread_tags=consolidated_thread_tags,
             consolidated_terminal=consolidated_terminal,
             consolidated_thread_resolution=consolidated_thread_resolution,
+            connections=args.connections,
         )
     )
     api_url = f"http://127.0.0.1:{port['api']}"
@@ -1491,7 +1501,9 @@ def start(
                 *([] if keys else ["OPENAI_API_KEY=stub-key-no-model-is-called"]),
                 f"MINDROOM_API_KEY={secrets.token_hex(16)}",
                 "MINDROOM_AUTO_BUILD_FRONTEND=0",
-                *option_env(slot, args.client_sessions, computers["image"] if computers else None),
+                *option_env(
+                    slot, args.client_sessions, computers["image"] if computers else None, connections=args.connections,
+                ),
                 *(runner_env(slot, runner_token) if runner_token else []),
                 # Under the default domain, localhost: browsers send every *.localhost host to this machine.
                 *([f"MINDROOM_PLUGIN_ORIGIN_PORT={origin_port}"] if origin_port else []),
@@ -1522,6 +1534,7 @@ def start(
         "calls": calls,
         "transcription": transcription,
         "clientSessions": args.client_sessions,
+        "connections": args.connections,
         "computers": computers,
         "terminals": args.terminals,
         "extraAgents": args.agents,
@@ -1787,6 +1800,12 @@ def main() -> int:
         "$E2E_AGENT_CLIENT_SESSIONS=1; needs a homeserver that binds OpenID tokens)",
     )
     parser.add_argument(
+        "--connections",
+        action="store_true",
+        help="enable the stub helper's MCP exposure and permit browser Connections from the slot's Chat origin; "
+        "implies --client-sessions",
+    )
+    parser.add_argument(
         "--computers",
         action="store_true",
         help="the helper gets a Worker Computer, in a Docker worker built from the same commit; implies "
@@ -1846,8 +1865,9 @@ def main() -> int:
         return 1
     if args.terminals and args.computers:
         parser.error("--terminals and --computers need different worker backends; start them in separate stacks")
-    # Chat opens a computer, and reaches terminals, through the same origin settings as a client session.
-    args.client_sessions = args.client_sessions or args.computers or args.terminals
+    if args.connections and args.model != "stub":
+        parser.error("--connections requires --model stub")
+    args.client_sessions = args.client_sessions or args.computers or args.terminals or args.connections
     # A slot holds the stack's tokens and keys, so what this script and the stack's processes write is the owner's only.
     os.umask(0o077)
     signal.signal(signal.SIGTERM, exit_on_sigterm)

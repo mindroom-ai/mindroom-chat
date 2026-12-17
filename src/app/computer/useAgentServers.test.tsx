@@ -5,7 +5,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_SERVER_EVENT, type AgentServer } from './agentServer';
-import { useBindsOpenIdTokens, useAgentServerUrls, useRoomAgentServers } from './useAgentServers';
+import {
+  useBindsOpenIdTokens,
+  useAgentServerDiscovery,
+  useRoomAgentServers,
+} from './useAgentServers';
 
 const native = vi.hoisted(() => ({ isNativePlatform: false }));
 vi.mock('@capacitor/core', () => ({
@@ -145,7 +149,8 @@ type Computers = NonNullable<ClientConfig['mindroom']>['computers'];
 // A client whose one joined room has an agent with a server, re-emitting room state as the SDK does.
 const mountServerUrls = async (
   computers: Computers = { trustedApiUrls: ['http://localhost:8765'] },
-  initiallyOffline = false
+  initiallyOffline = false,
+  policy?: { computers: Computers }
 ) => {
   const mx = createClient({
     baseUrl: 'https://example.org',
@@ -168,7 +173,7 @@ const mountServerUrls = async (
   mx.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomStateEvent.Members]);
   const seen: string[][] = [];
   function Probe() {
-    seen.push(useAgentServerUrls());
+    seen.push(useAgentServerDiscovery(true, policy).urls);
     return null;
   }
   await act(async () => {
@@ -193,6 +198,11 @@ const afterSyncBatch = () =>
       setTimeout(resolve, 0);
     });
   });
+
+it('does not fall back to the displayed allowlist for a fresh unconfigured policy', async () => {
+  const { seen } = await mountServerUrls({ trustedApiUrls: [] }, false, { computers: undefined });
+  expect(seen.at(-1)).toEqual(['http://localhost:8765']);
+});
 
 it('renders the servers of all rooms again only when an agent membership changes them', async () => {
   const { room, joined, seen } = await mountServerUrls();

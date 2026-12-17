@@ -66,7 +66,9 @@ describe('pollLiveCall', () => {
       ROOM_ID,
       2_000,
       stop.signal,
-      (answer) => reads.push(answer),
+      (answer) => {
+        reads.push(answer);
+      },
       onFailure
     );
     await vi.advanceTimersByTimeAsync(0);
@@ -114,7 +116,9 @@ describe('pollLiveCall', () => {
       ROOM_ID,
       2_000,
       stop.signal,
-      (answer) => reads.push(answer),
+      (answer) => {
+        reads.push(answer);
+      },
       onFailure
     );
     await vi.advanceTimersByTimeAsync(9_999);

@@ -311,7 +311,8 @@ export function Space() {
   } = useSpaceRoomSections(space.roomId, selectedRoomId, parents[0]?.roomId);
   const spaceRoomPath = (roomId: string) =>
     getSpaceRoomPath(spaceIdOrAlias, getCanonicalAliasOrRoomId(client, roomId));
-  useRoomListShortcuts(shortcutRoomIds, selectedRoomId, spaceRoomPath);
+  const threadsPath = getSpaceThreadsPath(spaceIdOrAlias);
+  useRoomListShortcuts(shortcutRoomIds, selectedRoomId, spaceRoomPath, threadsPath);
 
   const rootNodes = sectionTree.filter((node) => node.section.isRoot);
   const subspaceNodes = sectionTree.filter((node) => !node.section.isRoot);
@@ -346,7 +347,7 @@ export function Space() {
                   icon={AllThreadsIcon}
                   label={t('home.recent.allThreads')}
                   scopedLabel={t('featureUi.spaceNav.allThreadsIn', { name: title })}
-                  to={getSpaceThreadsPath(spaceIdOrAlias)}
+                  to={threadsPath}
                   selected={threadsSelected}
                 />
                 <SpacePageLink

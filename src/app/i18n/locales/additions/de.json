@@ -418,7 +418,11 @@
       "forgotPassword": "Passwort vergessen?",
       "mayUseSso": "Dieses Konto nutzt möglicherweise die Anmeldung mit {{provider}}. Verwende die Schaltfläche {{provider}} oben."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Durch das Abmelden wird die Meeting-Transkription beendet. Noch nicht gesendete Audiodaten können verloren gehen."
+    },
     "partUnavailable": {
+      "finishMeeting": "Schließe die Meeting-Transkription ab, bevor du fortfährst.",
       "failed": "Das konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.",
       "retry": "Erneut versuchen",
       "reloadNeeded": "Dafür muss die Seite neu geladen werden. Nicht gesendete Nachrichten, angehängte Dateien und ein laufender Anruf gehen dabei verloren.",
@@ -866,6 +870,31 @@
       "subspaceOptions": "Optionen für {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Besprechung transkribieren",
+        "busy": "Eine Besprechung läuft bereits",
+        "checking": "Unterhaltung wird geprüft…",
+        "consent": "Bestätige die Besprechung im Mac-Dialog.",
+        "live": "Aufnahme läuft",
+        "paused": "Aufnahme pausiert",
+        "stopping": "Aufnahme wird beendet…",
+        "finishing": "Aufnahme beendet. Das Transkript wird fertiggestellt…",
+        "saved": "Transkript gespeichert",
+        "private": "Privat",
+        "shared": "Geteilt",
+        "gap": "Ein Teil der Audiodaten konnte nicht transkribiert werden.",
+        "pause": "Transkription pausieren",
+        "resume": "Transkription fortsetzen",
+        "stop": "Transkription beenden",
+        "open": "Transkript öffnen",
+        "issue": {
+          "ineligible": "Diese Unterhaltung konnte nicht für die Transkription verifiziert werden.",
+          "roomBusy": "In dieser Unterhaltung läuft bereits ein Anruf.",
+          "permission": "Der Audiozugriff wurde verweigert.",
+          "unconfirmed": "Das Transkript konnte nicht bestätigt werden.",
+          "failed": "Die Transkription konnte nicht fortgesetzt werden."
+        }
+      },
       "panel": {
         "title": "Anruf",
         "close": "Anrufansicht schließen",
@@ -933,6 +962,11 @@
       "access": {
         "membersCannotJoin": "Mitglieder dieses Raums können seinen Anrufen nicht beitreten.",
         "allowMembers": "Mitglieder beitreten lassen"
+      },
+      "external": {
+        "title": "Externer Anruf",
+        "inApp": "Anruf in {{appName}}",
+        "others": "Andere"
       },
       "transcript": {
         "title": "Sprachanruf",
@@ -1814,6 +1848,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Wähle einen vertrauenswürdigen MindRoom-Server und speichere ihn für dieses Konto auf diesem Gerät, bevor du Verbindungen verwaltest.",
+      "chooseServer": "Wähle einen MindRoom-Server, um seine Verbindungen zu verwalten.",
+      "untrustedServer": "Der Link verweist auf einen Server, der für dieses Konto nicht verfügbar ist. Wähle einen vertrauenswürdigen Server aus, um fortzufahren.",
+      "loading": "Verbindungen werden geladen…",
+      "unsupported": "Dieser MindRoom-Server unterstützt Verbindungen in Chat nicht. Öffne stattdessen das Portal im Browser.",
+      "denied": "Dieser Server hat Verbindungen für dieses Konto nicht zugelassen.",
+      "unavailable": "Verbindungen konnten von diesem Server nicht geladen werden.",
+      "browserFailed": "Der Browser konnte nicht geöffnet werden. Versuche es erneut."
+    },
+    "connectionsNav": {
+      "description": "Verwalte die Konten, Schlüssel, Kontakte und Apps, die deine Agenten verwenden.",
+      "sidebarLabel": "Verbindungen in der Seitenleiste anzeigen",
+      "sidebarDescription": "Ausgeblendet findest du Verbindungen weiterhin im ⋮-Menü auf der Startseite. Die Einstellung wird auf deinen Geräten synchronisiert.",
+      "manageAccounts": "Konten verwalten",
+      "agentServices": "Agentenverbindungen verwalten"
+    },
     "titlebar": {
       "back": "Zurück",
       "forward": "Vorwärts",

@@ -1,7 +1,15 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isBundledApp } from '../lib/nativeShell';
-import { type ClientConfig, useOptionalClientConfig } from './useClientConfig';
+import {
+  ClientConfigProvider,
+  type ClientConfig,
+  type ClientConfigAuthority,
+  useOptionalClientConfig,
+} from './useClientConfig';
 import { trimTrailingSlash } from '../lib/common';
+import { abortDeadline } from '../lib/combineAbortSignals';
+import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
+import { untilAborted } from '../lib/mindroomRequestError';
 import { markPageStartup } from '../lib/startupTimeline';
 import {
   authenticationConfigurationLoaded,
@@ -98,20 +106,29 @@ const isAuthenticationResponse = (response: Response): boolean =>
 export const fetchClientConfig = async (
   basePath: string = DEFAULT_BASE_PATH
 ): Promise<ClientConfig> => {
-  const response = await fetch(`${basePath}/config.json`, {
-    method: 'GET',
-    cache: 'no-store',
-    credentials: 'same-origin',
-    // An authenticating proxy answers with a redirect to its login page; keep it visible.
-    redirect: 'manual',
-  });
-  if (isAuthenticationResponse(response)) throw new ClientConfigAuthenticationError();
-  if (!response.ok) throw new ClientConfigHttpError(response.status);
-  const config: unknown = await response.json();
-  if (!isConfigObject(config)) throw new Error('Client configuration must be a JSON object.');
-  writeCachedClientConfig(basePath, config);
-  authenticationConfigurationLoaded();
-  return config;
+  const { signal, stop } = abortDeadline(DEFAULT_TIMEOUT_MS);
+  try {
+    const response = await untilAborted(
+      fetch(`${basePath}/config.json`, {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        // An authenticating proxy answers with a redirect to its login page; keep it visible.
+        redirect: 'manual',
+        signal,
+      }),
+      signal
+    );
+    if (isAuthenticationResponse(response)) throw new ClientConfigAuthenticationError();
+    if (!response.ok) throw new ClientConfigHttpError(response.status);
+    const config: unknown = await untilAborted(response.json(), signal);
+    if (!isConfigObject(config)) throw new Error('Client configuration must be a JSON object.');
+    writeCachedClientConfig(basePath, config);
+    authenticationConfigurationLoaded();
+    return config;
+  } finally {
+    stop();
+  }
 };
 
 /** The page address, or `undefined` outside a browser or when it does not parse. */
@@ -125,21 +142,6 @@ const readLocationUrl = (): URL | undefined => {
   }
 };
 
-/** Drops the marker a sign-in recovery navigation leaves in the URL, keeping history state. */
-const removeRecoveryNavigationMarker = () => {
-  const url = readLocationUrl();
-  if (!url?.searchParams.has(AUTHENTICATION_RECOVERY_NAVIGATION_PARAM)) return;
-  const { history } = window;
-  if (!history) return;
-  url.searchParams.delete(AUTHENTICATION_RECOVERY_NAVIGATION_PARAM);
-  const path = [url.pathname, url.search, url.hash].join('');
-  try {
-    history.replaceState(history.state, '', path);
-  } catch {
-    // A document that refuses history updates keeps the marker; it is harmless.
-  }
-};
-
 /** Without a recovery owner, a top-level navigation lets the proxy run its sign-in. */
 const navigateForSignIn = () => {
   const url = readLocationUrl();
@@ -150,7 +152,7 @@ const navigateForSignIn = () => {
 
 type LoaderState =
   | { status: 'loading' }
-  | { status: 'ready'; config: ClientConfig }
+  | { status: 'ready'; config: ClientConfig; authority: ClientConfigAuthority }
   | { status: 'error'; error: unknown; cached?: ClientConfig };
 
 type ClientConfigLoaderProps = {
@@ -178,7 +180,9 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
     // Native apps wait for a fresh configuration; the web starts from the cached one.
     const cached = isBundledApp() ? undefined : readCachedClientConfig();
     if (cached) markPageStartup('config.ready');
-    return cached ? { status: 'ready', config: cached } : { status: 'loading' };
+    return cached
+      ? { status: 'ready', config: cached, authority: 'pending' }
+      : { status: 'loading' };
   });
   const requestRef = useRef(0);
   const startedWithCacheRef = useRef(state.status === 'ready');
@@ -186,32 +190,42 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
   const load = useCallback((background: boolean) => {
     requestRef.current += 1;
     const request = requestRef.current;
-    if (!background) setState({ status: 'loading' });
+    if (background) {
+      setState((current) =>
+        current.status === 'ready' && current.authority === 'unavailable'
+          ? { ...current, authority: 'pending' }
+          : current
+      );
+    } else setState({ status: 'loading' });
     fetchClientConfig().then(
       (config) => {
         if (request !== requestRef.current) return;
         if (!background) {
           markPageStartup('config.ready');
-          setState({ status: 'ready', config });
+          setState({ status: 'ready', config, authority: config });
           return;
         }
         // Operator switches (canvases off, the auto-open allowlist, error reports) apply on this load.
         setState((current) => {
           if (current.status !== 'ready') return current;
           const shown = refreshed(current.config, config);
-          return shown === current.config ? current : { status: 'ready', config: shown };
+          return { status: 'ready', config: shown, authority: config };
         });
       },
       (loadError: unknown) => {
         if (request !== requestRef.current) return;
-        if (background && !(loadError instanceof ClientConfigAuthenticationError)) return;
+        if (background && !(loadError instanceof ClientConfigAuthenticationError)) {
+          setState((current) =>
+            current.status === 'ready' ? { ...current, authority: 'unavailable' } : current
+          );
+          return;
+        }
         setState({ status: 'error', error: loadError, cached: readCachedClientConfig() });
       }
     );
   }, []);
 
   useEffect(() => {
-    removeRecoveryNavigationMarker();
     load(startedWithCacheRef.current);
     return () => {
       requestRef.current += 1;
@@ -219,6 +233,7 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
   }, [load]);
 
   const retry = useCallback(() => load(false), [load]);
+  const retryRefresh = useCallback(() => load(true), [load]);
 
   const authenticate = useCallback(() => {
     requestRef.current += 1;
@@ -245,14 +260,26 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
     );
   }, [load]);
 
-  if (state.status === 'ready') return children(state.config);
+  const shown = state.status === 'ready' ? state.config : undefined;
+  // Authority-only updates must not rerun the router's render callback.
+  const content = useMemo(() => (shown === undefined ? null : children(shown)), [shown, children]);
+  if (state.status === 'ready') {
+    return (
+      <ClientConfigProvider
+        value={state.config}
+        authority={state.authority === 'unavailable' ? retryRefresh : state.authority}
+      >
+        {content}
+      </ClientConfigProvider>
+    );
+  }
   if (state.status === 'loading') return fallback?.() ?? null;
 
   const { cached } = state;
   const ignore = cached
     ? () => {
         markPageStartup('config.ready');
-        setState({ status: 'ready', config: cached });
+        setState({ status: 'ready', config: cached, authority: 'unavailable' });
       }
     : undefined;
   return error?.(state.error, retry, ignore, authenticate) ?? null;

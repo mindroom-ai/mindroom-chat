@@ -1,9 +1,11 @@
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import {
+  MATCH_SCORE,
   foldText,
   matchWord,
   originalRanges,
   prepareText,
+  startsWithUnspacedScript,
   type PreparedText,
   type TextRange,
 } from '../lib/fuzzyMatch';
@@ -16,6 +18,9 @@ import type {
 
 // Typed words a field holds together, in order, go above the same words found apart.
 const PHRASE_DETAIL = 2;
+
+/** A full scoped command scores below an exact ordinary name. */
+export const EXACT_SPACE_COMMAND_SCORE = MATCH_SCORE.exact * 0.95;
 
 type SearchableCommandPaletteItem = {
   id: string;
@@ -39,7 +44,8 @@ export type CommandPaletteSearchField<T> = {
   context?: boolean;
   /**
    * A field matched only by its start, of at least this many letters or all of it: "spa" is
-   * Space, "sp" and "pace" are not.
+   * Space, "sp" and "pace" are not. Infinity allows only the complete field, which can match
+   * the whole query without a separate command word.
    */
   shortest?: number;
 };
@@ -90,8 +96,46 @@ const personWord = (word: string): string => {
 export const commandPaletteSearchConfig = {
   actions: {
     fields: [
-      { key: 'title', get: (item) => item.title, weight: 1, name: true },
+      // For a scoped destination, search the command words and the space name separately, so
+      // the name is found in either order but on its own still finds the ordinary space row.
+      {
+        key: 'title',
+        get: (item) => (item.spaceName ? undefined : item.title),
+        weight: 1,
+        name: true,
+      },
       { key: 'keywords', get: (item) => item.keywords, weight: 0.7 },
+      { key: 'spaceName', get: (item) => item.spaceName, weight: 1, name: true, context: true },
+      // Exact command phrases beat a partial space name, without adding new fuzzy matches.
+      {
+        key: 'spaceCommand',
+        get: ({ spaceName, title, keywords }) => {
+          if (!spaceName) return undefined;
+          // Translations can isolate the name. Match both the typed and the copied label.
+          const visibleTitle = title.replace(/[\u2066-\u2069]/g, '');
+          const suffix = visibleTitle.startsWith(`${spaceName} `)
+            ? visibleTitle.slice(spaceName.length + 1)
+            : '';
+          return [
+            title,
+            ...(visibleTitle === title ? [] : [visibleTitle]),
+            ...(startsWithUnspacedScript(suffix) ? [spaceName + suffix] : []),
+            ...(keywords ?? []).flatMap((keyword) => [
+              `${keyword} ${spaceName}`,
+              `${spaceName} ${keyword}`,
+            ]),
+          ];
+        },
+        weight: EXACT_SPACE_COMMAND_SCORE / MATCH_SCORE.exact,
+        shortest: Number.POSITIVE_INFINITY,
+      },
+      // Words like "in" are useful in the full label, but never find a destination on their own.
+      {
+        key: 'title',
+        get: (item) => (item.spaceName ? item.title : undefined),
+        weight: 0.5,
+        context: true,
+      },
       { key: 'description', get: (item) => item.description, weight: 0.5 },
       // A choice's page or "Settings": "theme dracula" finds the theme, "theme" only the page.
       { key: 'tag', get: (item) => item.tag, weight: 0.5, context: true },
@@ -238,6 +282,23 @@ const scoreRow = <T>(
   words: readonly string[],
   phrase: string | undefined
 ): Scored<T> | undefined => {
+  const phraseMatch = (match: Found): Scored<T> => ({
+    item,
+    score: match.score,
+    detail: match.detail + PHRASE_DETAIL,
+    found: [match],
+    index,
+  });
+
+  // A complete exact-only phrase is an anchor even if its localized words cannot match alone.
+  if (phrase) {
+    const exact = findBest(
+      phrase,
+      texts.filter(({ shortest }) => shortest === Number.POSITIVE_INFINITY),
+      true
+    );
+    if (exact) return phraseMatch(exact);
+  }
   const found: Found[] = [];
   for (const word of words) {
     const best = findBest(word, texts);
@@ -260,15 +321,7 @@ const scoreRow = <T>(
   if (phrase) {
     // The typed words together, in order, in one field.
     const whole = findBest(phrase, texts, true);
-    if (whole && whole.score >= score) {
-      return {
-        item,
-        score: whole.score,
-        detail: whole.detail + PHRASE_DETAIL,
-        found: [whole],
-        index,
-      };
-    }
+    if (whole && whole.score >= score) return phraseMatch(whole);
   }
   return { item, score, detail: mean((entry) => entry.detail), found, index };
 };

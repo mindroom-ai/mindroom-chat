@@ -14,13 +14,10 @@ import { isMatrixHttpRoute } from '../matrix/isMatrixHttpRoute';
 import { isClientClosed } from '../matrix/client/closeClient';
 import { isLoopbackOrigin } from './agentServer';
 import { resolveComputerApiUrl } from './api';
+import { clientSessions, type ClientSessions } from './clientSessions';
 import {
   assertDispatchAuthorized,
-  clientSessions,
-  type ClientSessions,
   type DispatchAuthority,
-} from './clientSessions';
-import {
   isMindroomReadRequest,
   isMindroomReplayable,
   matrixPeerKey,
@@ -142,8 +139,11 @@ export class MindroomTransport {
     if (!direct || pinned === 'matrix') return 'matrix';
     const { state } = health;
     const waitForProbe = () =>
-      validateBeforeDispatch(this.stop.signal, init.signal, remaining(), (signal) =>
-        health.waitForProbe(direct, signal)
+      validateBeforeDispatch(
+        this.stop.signal,
+        init.signal,
+        Math.min(remaining(), init.probeTimeoutMs ?? Infinity),
+        (signal) => health.waitForProbe(direct, signal)
       );
     if (state.kind === 'matrix') {
       if (!canFallback && !init.skipDirectWhenDown) return 'direct';
@@ -230,7 +230,8 @@ export class MindroomTransport {
       checkDispatch(this.stop.signal, init.signal);
       if (!matrix || carrier === 'direct' || directRequired) throw noDirect();
       validateMindroomPath(path);
-      return matrix.send(path, dispatchInit());
+      const request = dispatchInit();
+      return authorize ? matrix.send(path, request, authorize) : matrix.send(path, request);
     };
     const consumeMatrix = (response: Response) =>
       untilAborted(Promise.resolve(consume(response)), init.signal ?? undefined);

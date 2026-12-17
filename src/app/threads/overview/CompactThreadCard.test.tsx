@@ -35,6 +35,7 @@ vi.mock('./CompactRoomView.css', () => ({
   ResolutionByline: 'ResolutionByline',
   ResolutionBylineLabel: 'ResolutionBylineLabel',
   ResolvedBadge: 'ResolvedBadge',
+  ResolveCueBadge: 'ResolveCueBadge',
   ScheduledIndicator: 'ScheduledIndicator',
   SnoozedBadge: 'SnoozedBadge',
   SnoozedIndicator: 'SnoozedIndicator',

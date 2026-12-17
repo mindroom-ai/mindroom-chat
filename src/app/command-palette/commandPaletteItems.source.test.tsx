@@ -5,7 +5,7 @@ import i18next, { createInstance } from 'i18next';
 import { Provider, createStore } from 'jotai';
 import { createClient, MatrixEvent, Room, type IContent } from 'matrix-js-sdk';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
 import {
@@ -15,9 +15,23 @@ import {
 } from '../event-store/threads/threadSummaryState';
 import ar from '../i18n/locales/ar.json';
 import de from '../i18n/locales/de.json';
+import ja from '../i18n/locales/ja.json';
+import zh from '../i18n/locales/zh.json';
+import zhTW from '../i18n/locales/zh-TW.json';
+import arAdditions from '../i18n/locales/additions/ar.json';
+import deAdditions from '../i18n/locales/additions/de.json';
+import jaAdditions from '../i18n/locales/additions/ja.json';
+import zhAdditions from '../i18n/locales/additions/zh.json';
+import zhTWAdditions from '../i18n/locales/additions/zh-TW.json';
+import { mergeLocaleTrees } from '../i18n/englishResources';
 import { putSession, removeSession } from '../matrix/session/sessions';
+import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
+import { replacedRoomsAtom } from '../matrix/state/replacedRooms';
+import { allRoomsAtom, isJoined } from '../matrix/state/roomList';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { tourAtom } from '../navigation/tourState';
 import { settingsAtom } from '../preferences/settings';
+import { getSpaceLobbyPath, getSpaceThreadsPath, getThreadsPath } from '../routes/pathUtils';
 import { deploymentThemesAtom, resolveDeploymentThemes } from '../theme/useTheme';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -27,6 +41,7 @@ import {
 import { CommandPalette } from './CommandPalette';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteSource } from './commandPaletteItems';
+import { getCommandPaletteLocalSections } from './commandPaletteResults';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 
 const client = createClient({
@@ -70,8 +85,11 @@ vi.mock('./useCommandPalettePeople', async (importOriginal) => ({
 
 afterEach(cleanup);
 
-const renderSource = (i18n = i18next, content?: IContent) => {
-  const store = createStore();
+const renderSource = (
+  i18n = i18next,
+  content?: IContent,
+  { store = createStore(), initialPath = '/' } = {}
+) => {
   if (content) {
     const room = new Room('!studio:example.org', client, client.getSafeUserId());
     const root = new MatrixEvent({ event_id: '$root', type: 'm.room.message', content });
@@ -87,13 +105,175 @@ const renderSource = (i18n = i18next, content?: IContent) => {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <I18nextProvider i18n={i18n}>
-        <MemoryRouter>{children}</MemoryRouter>
+        <MemoryRouter initialEntries={[initialPath]}>{children}</MemoryRouter>
       </I18nextProvider>
     </Provider>
   );
-  const { result } = renderHook(() => useCommandPaletteSource(), { wrapper });
-  return { store, ...result.current };
+  const { result } = renderHook(
+    () => ({ source: useCommandPaletteSource(), path: useLocation().pathname }),
+    { wrapper }
+  );
+  return { store, ...result.current.source, getPath: () => result.current.path };
 };
+
+it.each(['all', 'actions'] as const)(
+  'opens the global list from the localized label in %s',
+  async (tab) => {
+    const i18n = createInstance();
+    await i18n.init({
+      lng: 'de',
+      resources: { de: { translation: mergeLocaleTrees(de, deAdditions) } },
+    });
+    const source = renderSource(i18n, { msgtype: 'm.text', body: 'Alle Threads' });
+    if (tab === 'all') {
+      const [partial] = getCommandPaletteLocalSections({ source, tab, searchText: 'Alle' });
+      expect(partial?.items[0]).toMatchObject({ kind: 'thread', summaryText: 'Alle Threads' });
+    }
+    const [first] = getCommandPaletteLocalSections({ source, tab, searchText: 'Alle Threads' });
+    const item = first?.items[0];
+    expect(item).toMatchObject({ kind: 'action', title: 'Alle Threads' });
+    act(() => item?.onSelect?.());
+    expect(source.getPath()).toBe(getThreadsPath());
+  }
+);
+
+const makeSpace = (id: string, name: string, alias?: string) => {
+  const room = new Room(`!${id}:example.org`, client, client.getSafeUserId());
+  room.updateMyMembership(id === 'invited' ? 'invite' : 'join');
+  room.name = name;
+  vi.spyOn(room, 'isSpaceRoom').mockReturnValue(true);
+  if (alias) vi.spyOn(room, 'getCanonicalAlias').mockReturnValue(alias);
+  client.store.storeRoom(room);
+  return room;
+};
+
+const scopedCommandLocales = {
+  ar: [ar, arAdditions],
+  ja: [ja, jaAdditions],
+  zh: [zh, zhAdditions],
+  'zh-TW': [zhTW, zhTWAdditions],
+} as const;
+
+it.each([
+  ['en', 'threads Product Design', getSpaceThreadsPath],
+  ['en', 'Product Design threads', getSpaceThreadsPath],
+  ['en', 'All threads in Product Design', getSpaceThreadsPath],
+  ['en', 'overview Product Design', getSpaceLobbyPath],
+  ['ar', 'كل سلاسل الرسائل في Product Design', getSpaceThreadsPath],
+  ['ar', 'نظرة عامة على Product Design', getSpaceLobbyPath],
+  ['ja', '製品設計 のすべてのスレッド', getSpaceThreadsPath, '製品設計'],
+  ['ja', '製品設計 の概要', getSpaceLobbyPath, '製品設計'],
+  ['zh', '产品设计 中的所有话题', getSpaceThreadsPath, '产品设计'],
+  ['zh', '产品设计 的概览', getSpaceLobbyPath, '产品设计'],
+  ['zh-TW', 'Product Design 中的所有討論串', getSpaceThreadsPath],
+  ['zh-TW', 'Product Design 的概覽', getSpaceLobbyPath],
+] as const)(
+  'opens the exact named space in %s for "%s" ahead of the longer current name',
+  async (language, label, path, spaceName?: string) => {
+    const i18n = language === 'en' ? i18next : createInstance();
+    if (language !== 'en') {
+      const [base, additions] = scopedCommandLocales[language];
+      await i18n.init({
+        lng: language,
+        resources: { [language]: { translation: mergeLocaleTrees(base, additions) } },
+      });
+    }
+    const name = spaceName ?? 'Product Design';
+    const current = makeSpace('a-ops', `${name} Ops`);
+    const exact = makeSpace('z-design', name);
+    const roomIds = [current.roomId, exact.roomId];
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
+    try {
+      const source = renderSource(i18n, undefined, {
+        store,
+        initialPath: getSpaceLobbyPath(current.roomId),
+      });
+      const firstMatch = (text: string) =>
+        getCommandPaletteLocalSections({ source, tab: 'all', searchText: text })[0]?.items[0];
+      const searchText =
+        language === 'en' || language === 'ar' ? label : label.replace(`${name} `, name);
+      const item = firstMatch(searchText);
+      act(() => item?.onSelect?.());
+      expect(source.getPath()).toBe(path(exact.roomId));
+      if (language === 'ar') {
+        const title = searchText.replace('Product Design', '\u2068Product Design\u2069');
+        expect(item).toMatchObject({ kind: 'action', title });
+        expect(firstMatch(title)).toBe(item);
+      } else if (language !== 'en') {
+        expect(item).toMatchObject({ kind: 'action', title: label });
+        expect(firstMatch(label)).toBe(item);
+      }
+    } finally {
+      cleanup();
+      roomIds.forEach((roomId) => client.store.removeRoom(roomId));
+    }
+  }
+);
+
+it('finds named space list and overview shortcuts without replacing ordinary space results', () => {
+  const alias = '#cedar-lab:example.org';
+  const parent = makeSpace('a-parent', 'Cedar Lab');
+  const subspace = makeSpace('z-subspace', 'Cedar Lab', alias);
+  const archived = makeSpace('archived', 'Dormant');
+  const replaced = makeSpace('replaced', 'Obsolete');
+  const invited = makeSpace('invited', 'Unjoined');
+  const spaces = [parent, subspace, archived, replaced, invited];
+  const store = createStore();
+  store.set(allRoomsAtom, {
+    type: 'INITIALIZE',
+    rooms: spaces.filter(isJoined).map((room) => room.roomId),
+  });
+  store.set(archivedRoomsAtom, new Set([archived.roomId]));
+  store.set(replacedRoomsAtom, new Set([replaced.roomId]));
+  store.set(roomToParentsAtom, {
+    type: 'INITIALIZE',
+    roomToParents: new Map([[subspace.roomId, new Set([parent.roomId])]]),
+  });
+  try {
+    const source = renderSource(
+      i18next,
+      { msgtype: 'm.text', body: 'Finding all threads' },
+      {
+        store,
+        initialPath: getSpaceLobbyPath(subspace.roomId),
+      }
+    );
+    const search = (searchText: string, tab: 'all' | 'actions' = 'all') =>
+      getCommandPaletteLocalSections({ source, tab, searchText }).flatMap(({ items }) => items);
+    for (const query of ['threads Cedar Lab', 'Cedar Lab threads', 'All threads in Cedar Lab']) {
+      const [first, second] = search(query);
+      expect(first).toMatchObject({ kind: 'action', title: 'All threads in Cedar Lab' });
+      act(() => first?.onSelect?.());
+      expect(source.getPath()).toBe(getSpaceThreadsPath(alias));
+      act(() => second?.onSelect?.());
+      expect(source.getPath()).toBe(getSpaceThreadsPath(parent.roomId));
+    }
+    const [overview] = search('overview Cedar Lab');
+    expect(overview).toMatchObject({ kind: 'action', title: 'Overview of Cedar Lab' });
+    act(() => overview?.onSelect?.());
+    expect(source.getPath()).toBe(getSpaceLobbyPath(alias));
+    expect(search('All threads')[0]).toMatchObject({ kind: 'action', title: 'All threads' });
+    expect(search('Cedar Lab').map(({ kind }) => kind)).toEqual(['space', 'space']);
+    expect(search('saved', 'actions')[0]?.id).toBe('go-saved');
+    expect(search('in', 'actions').map(({ id }) => id)).not.toContain(
+      `space-threads:${subspace.roomId}`
+    );
+    expect(search('', 'actions')).not.toContainEqual(
+      expect.objectContaining({ title: 'All threads in Cedar Lab' })
+    );
+    expect(search('', 'actions')).not.toContainEqual(
+      expect.objectContaining({ title: 'Overview of Cedar Lab' })
+    );
+    for (const name of ['Dormant', 'Obsolete', 'Unjoined']) {
+      expect(search(`threads ${name}`, 'actions')).toEqual([]);
+      expect(search(`overview ${name}`, 'actions')).toEqual([]);
+    }
+  } finally {
+    cleanup();
+    spaces.forEach(({ roomId }) => client.store.removeRoom(roomId));
+  }
+});
 
 describe('useCommandPaletteSource tour actions', () => {
   it.each([

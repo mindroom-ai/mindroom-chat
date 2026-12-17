@@ -8,21 +8,24 @@ import {
   isActiveCallShownIn,
   useActiveCall,
   useInCall,
+  type ActiveCall,
 } from '../callStore';
 import {
   focusHandOffAtom,
   getCallWindowTranscriptAtom,
   useCallViewFloats,
 } from '../window/callWindowState';
-import { callTranscriptionAtom } from './transcriptionState';
+import { useCanShowCallTranscript } from './transcriptionState';
 
 type Store = ReturnType<typeof useStore>;
+type CallSlot = boolean | ActiveCall['call'];
 
 /**
  * The room whose live transcript shows in its side panel, and whether it took the place of that
- * room's call panel, which then comes back when it closes.
+ * room's call panel. An agent call can only come back as the same call, not the room's prescreen.
+ * An external row selects a specific call in that room, independently of this device's call.
  */
-export type TranscriptPanel = { roomId: string; replacedCall: boolean };
+export type TranscriptPanel = { roomId: string; replacedCall: CallSlot; externalCallId?: string };
 
 export const transcriptPanelAtom = atom<TranscriptPanel | undefined>(undefined);
 
@@ -31,25 +34,48 @@ export const transcriptPanelAtom = atom<TranscriptPanel | undefined>(undefined);
  * there; a call view that floats (`callFloats`) is no side panel, and stays. Opened again while it
  * shows, it still brings back the call panel it replaced.
  */
-export const openTranscriptPanel = (store: Store, roomId: string, callFloats = false): void => {
+export const openTranscriptPanel = (
+  store: Store,
+  roomId: string,
+  callFloats = false,
+  externalCallId?: string
+): void => {
   const shown = store.get(transcriptPanelAtom);
   const replacesCall = !callFloats && store.get(callPanelRoomAtom) === roomId;
   if (replacesCall) store.set(callPanelRoomAtom, undefined);
-  const replacedCall = replacesCall || (shown?.roomId === roomId && shown.replacedCall);
-  store.set(transcriptPanelAtom, { roomId, replacedCall });
+  const active = store.get(activeCallAtom);
+  const call = active?.kind === 'agent' && isActiveCallShownIn(active, roomId) ? active.call : true;
+  const replacedCall = replacesCall ? call : shown?.roomId === roomId && shown.replacedCall;
+  store.set(transcriptPanelAtom, { roomId, replacedCall, externalCallId });
 };
 
-/** Closes the room's live transcript; the call panel it replaced comes back. */
+export const restoresCallPanel = (store: Store): boolean => {
+  const call = store.get(transcriptPanelAtom)?.replacedCall;
+  if (!call || call === true) return call === true;
+  const { phase } = call.getState();
+  return store.get(activeCallAtom)?.call === call && phase !== 'ended' && phase !== 'failed';
+};
+
+/** Closes the room's live transcript; the call panel it replaced comes back if still valid. */
 export const closeTranscriptPanel = (store: Store, roomId: string): void => {
   const shown = store.get(transcriptPanelAtom);
   if (shown?.roomId !== roomId) return;
+  const restore = restoresCallPanel(store);
   store.set(transcriptPanelAtom, undefined);
-  if (shown.replacedCall) store.set(callPanelRoomAtom, roomId);
+  if (restore) store.set(callPanelRoomAtom, roomId);
 };
 
 /** Closes the room's live transcript for another panel, which keeps the place. */
 export const dismissTranscriptPanel = (store: Store, roomId: string): void => {
   if (store.get(transcriptPanelAtom)?.roomId === roomId) store.set(transcriptPanelAtom, undefined);
+};
+
+/** Closes this device's side transcript, leaving an external selection alone. */
+export const dismissCallTranscriptPanel = (store: Store, roomId: string): void => {
+  const shown = store.get(transcriptPanelAtom);
+  if (shown?.roomId === roomId && shown.externalCallId === undefined) {
+    store.set(transcriptPanelAtom, undefined);
+  }
 };
 
 /**
@@ -65,6 +91,9 @@ export const transcriptRoomId = (store: Store, roomId: string): string => {
     ? panelRoomId
     : callHomeRoomId(active);
 };
+
+export const transcriptTitleKey = (live: boolean) =>
+  live ? 'featureUi.calls.transcription.liveTranscript' : 'featureUi.calls.transcript.transcript';
 
 /** Whether the room shows its live transcript, and the ways to close or dismiss it. */
 export const useTranscriptPanel = (roomId: string) => {
@@ -93,8 +122,7 @@ export const useCallTranscript = (roomId: string) => {
   const active = useActiveCall();
   const live = useInCall();
   const floats = useCallViewFloats();
-  const transcription = useAtomValue(callTranscriptionAtom);
-  const transcribed = transcription?.roomId === roomId && transcription.status !== 'joining';
+  const transcribed = useCanShowCallTranscript(roomId);
   const inWindow = floats && live && transcribed && active?.call.room.roomId === roomId;
   const shown = useAtomValue(getCallWindowTranscriptAtom(userId));
   const open = useCallback(
@@ -108,7 +136,7 @@ export const useCallTranscript = (roomId: string) => {
       const show = toggle ? !store.get(shownAtom) : true;
       store.set(shownAtom, show);
       store.set(callPanelRoomAtom, panelRoomId);
-      if (show) dismissTranscriptPanel(store, panelRoomId);
+      if (show) dismissCallTranscriptPanel(store, panelRoomId);
       if (!toggle) store.set(focusHandOffAtom, { to: 'transcript', from: document.activeElement });
     },
     [floats, inWindow, roomId, store, userId]

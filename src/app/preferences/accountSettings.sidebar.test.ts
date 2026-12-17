@@ -10,6 +10,7 @@ const SIDEBAR_SWITCHES = [
   'showThreadsInSidebar',
   'showCanvasesInSidebar',
   'showUsageInSidebar',
+  'showConnectionsInSidebar',
   'showExploreInSidebar',
   'showCreateSpaceInSidebar',
   'showSearchInSidebar',

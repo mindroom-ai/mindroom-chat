@@ -246,6 +246,15 @@ describe('the live transcript in the floating window', () => {
     expect(store.get(focusHandOffAtom)).toBeUndefined();
   });
 
+  it('keeps the transcript readable without a live label during an outage', () => {
+    inCall('unavailable');
+    showTranscript();
+    render(windowWith({ width: 400, height: 480 }));
+    expect(screen.getByRole('group', { name: 'Transcript' })).toBeDefined();
+    expect(screen.queryByRole('group', { name: 'Live transcript' })).toBeNull();
+    expect(screen.getByText('Transcripts are unavailable')).toBeDefined();
+  });
+
   it("hands the focus the transcript had to the window's handle when it goes out of sight or away", () => {
     inCall();
     showTranscript();
@@ -300,9 +309,11 @@ describe('the live transcript in the floating window', () => {
     expect(store.get(transcriptPanelAtom)).toBeUndefined();
   });
 
-  it("leaves another room's side transcript open when it shows", () => {
+  it.each([
+    ['another room', { roomId: '!other:example.org', replacedCall: false }],
+    ['an external call', { roomId: ROOM_ID, replacedCall: false, externalCallId: 'meeting-1' }],
+  ] as const)('leaves the side transcript of %s open when it shows', (_kind, other) => {
     inCall();
-    const other = { roomId: '!other:example.org', replacedCall: false };
     store.set(transcriptPanelAtom, other);
     showTranscript();
     render(windowWith({ width: 400, height: 480 }));
@@ -399,6 +410,15 @@ describe('the live transcript in the floating window', () => {
     expect(box().hasAttribute('tabindex')).toBe(false);
     expect(box().getAttribute('role')).toBeNull();
     expect(screen.getByRole('log')).toBeTruthy();
+  });
+
+  it("does not label remote speech with the recorder's name in a short window", () => {
+    inCall('transcribing', [{ ...speech('l1', USER, 'From the other app.'), speaker: 'others' }]);
+    showTranscript();
+    render(windowWith({ width: 400, height: 300 }));
+    expect(document.querySelector('[data-call-window-subtitle]')?.textContent).toBe(
+      'Others From the other app.'
+    );
   });
 
   it('shows a gap as the latest line in the subtitle, and nothing before anyone spoke', () => {

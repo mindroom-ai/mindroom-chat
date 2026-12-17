@@ -2,6 +2,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
 import {
   isMindroomReadRequest,
+  type DispatchAuthority,
   type MatrixHttpTargetSpec,
   type MindroomCarrier,
 } from '../lib/mindroomHttp';
@@ -40,7 +41,7 @@ export const lazyMatrixHttpCarrier = (mx: MatrixClient, initialTarget: MatrixHtt
       if (stop.signal.aborted || signal?.aborted) throw cancelled();
       return active.discover(signal, background);
     },
-    async send(path, init) {
+    async send(path, init, ...authority: [authorize?: DispatchAuthority]) {
       if (stop.signal.aborted || init?.signal?.aborted) throw cancelled();
       if (!carrier && init && !isMindroomReadRequest(init) && Number.isFinite(init.timeoutMs)) {
         const startedAt = Date.now();
@@ -60,11 +61,11 @@ export const lazyMatrixHttpCarrier = (mx: MatrixClient, initialTarget: MatrixHtt
         if (stop.signal.aborted || init.signal?.aborted) throw cancelled();
         const remaining = requested - (Date.now() - startedAt);
         if (remaining <= 0) throw timedOut();
-        return active.send(path, { ...init, timeoutMs: remaining });
+        return active.send(path, { ...init, timeoutMs: remaining }, ...authority);
       }
       const active = carrier ?? (await load(init?.signal));
       if (stop.signal.aborted || init?.signal?.aborted) throw cancelled();
-      return active.send(path, init);
+      return active.send(path, init, ...authority);
     },
     async sendNow(path, init) {
       await carrier?.sendNow(path, init);

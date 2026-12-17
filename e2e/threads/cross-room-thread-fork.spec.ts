@@ -11,6 +11,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { links } from './threadLinkTestHelpers';
 
 // Cross-room thread fork: "Fork to room…" from the thread menu or from a middle message opens a
 // searchable room picker. Picking a target room navigates there under
@@ -227,6 +228,7 @@ test(
     await expect(forkedFrom).toBeVisible({ timeout: TIMEOUT });
     await expect(rowById(page, forkId)).toBeVisible({ timeout: TIMEOUT });
     await expect(rowById(page, forkId)).toContainText(BRANCH);
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
     await expect(rowById(page, rootId)).toBeVisible();
     await expect(rowById(page, firstId)).toBeVisible();
     await expect(rowById(page, secondId)).toBeVisible();
@@ -255,6 +257,7 @@ test(
       .toContain(encodeURIComponent(alphaRoomId));
     await expect.poll(() => params(page).get('threadId'), { timeout: TIMEOUT }).toBe(rootId);
     await expect(rowById(page, thirdId)).toBeVisible({ timeout: TIMEOUT });
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
     // Cross-room forks do not pollute Project Alpha's room-local fork chips.
     await expect(column(page).locator('[data-thread-forks-chip]')).toHaveCount(0);
   }

@@ -48,6 +48,7 @@ vi.mock('../ui/sidebar/SidebarItem.css', () => ({}));
 vi.mock('./rail/CanvasesTab', () => ({
   CanvasesTab: tab('canvases'),
 }));
+vi.mock('./rail/ConnectionsTab', () => ({ ConnectionsTab: tab('connections') }));
 vi.mock('./rail/UsageTab', () => ({
   UsageTab: tab('usage'),
 }));
@@ -132,7 +133,7 @@ const renderedTabs = (config: ClientConfig = CANVASES, screenSize = ScreenSize.D
     .findAll((node) => typeof node.props['data-tab'] === 'string')
     .map((node) => node.props['data-tab'] as string);
   const separators = renderer.root.findAllByType('hr').length;
-  renderer.unmount();
+  act(() => renderer.unmount());
   return { tabs, separators };
 };
 
@@ -141,6 +142,7 @@ const SWITCHES: Array<[string, keyof AccountSettings]> = [
   ['threads', 'showThreadsInSidebar'],
   ['canvases', 'showCanvasesInSidebar'],
   ['usage', 'showUsageInSidebar'],
+  ['connections', 'showConnectionsInSidebar'],
   ['explore', 'showExploreInSidebar'],
   ['createSpace', 'showCreateSpaceInSidebar'],
   ['search', 'showSearchInSidebar'],
@@ -186,6 +188,7 @@ describe('SidebarNav buttons a person can hide', () => {
       'threads',
       'canvases',
       'usage',
+      'connections',
       'spaces',
       'explore',
       'createSpace',
@@ -203,6 +206,7 @@ describe('SidebarNav buttons a person can hide', () => {
     expect(tabs.slice(tabs.indexOf('usage'), tabs.indexOf('spaces') + 1)).toEqual([
       'usage',
       'plugin',
+      'connections',
       'spaces',
     ]);
   });
@@ -211,7 +215,7 @@ describe('SidebarNav buttons a person can hide', () => {
     state.settings = { ...ALL_ON, [setting]: false };
     const { tabs } = renderedTabs();
     expect(tabs).not.toContain(button);
-    expect(tabs).toHaveLength(13);
+    expect(tabs).toHaveLength(14);
   });
 
   it.each(SWITCHES)('shows only %s when only its switch is on', (button, setting) => {

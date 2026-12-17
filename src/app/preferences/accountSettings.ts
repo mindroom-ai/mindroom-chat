@@ -17,6 +17,8 @@ export type AccountSettings = {
   showCanvasesInSidebar: boolean;
   /** Show the sidebar's Usage button (once a runtime reports provider usage). */
   showUsageInSidebar: boolean;
+  /** Show the sidebar's Connections button. */
+  showConnectionsInSidebar: boolean;
   /** Show the sidebar's Threads button where the deployment offers it. */
   showThreadsInSidebar: boolean;
   /** Show the sidebar's Explore Community button where the deployment offers it. */
@@ -55,6 +57,7 @@ export const DEFAULT_MINDROOM_ACCOUNT_SETTINGS: AccountSettings = {
   showDirectInSidebar: true,
   showCanvasesInSidebar: false,
   showUsageInSidebar: false,
+  showConnectionsInSidebar: false,
   showThreadsInSidebar: false,
   showExploreInSidebar: false,
   showCreateSpaceInSidebar: false,
@@ -143,6 +146,7 @@ export const sanitizeAccountSettings = (content: unknown): AccountSettings => {
         ? content.showCanvasesInSidebar
         : DEFAULT_MINDROOM_ACCOUNT_SETTINGS.showCanvasesInSidebar,
     showUsageInSidebar: storedSwitch(content, 'showUsageInSidebar'),
+    showConnectionsInSidebar: storedSwitch(content, 'showConnectionsInSidebar'),
     showThreadsInSidebar: storedSwitch(content, 'showThreadsInSidebar'),
     showExploreInSidebar: storedSwitch(content, 'showExploreInSidebar'),
     showCreateSpaceInSidebar: storedSwitch(content, 'showCreateSpaceInSidebar'),

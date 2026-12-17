@@ -763,11 +763,19 @@ describe('compaction seams in finished and live replies', () => {
     }
   );
 
-  it.each(['shown', 'hidden', 'header', 'inline'] as const)('folds seams (%s)', (scenario) => {
+  it.each([
+    ['shown', 1],
+    ['hidden', 1],
+    ['shown', 2],
+    ['hidden', 2],
+    ['header', 2],
+    ['inline', 2],
+  ] as const)('folds seams (%s, count: %i)', (scenario, count) => {
     const shown = scenario !== 'hidden';
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });
     const reasoning = 'Checking the sample.';
-    const content = reply(paragraphs(markerLines(1, 2), ANSWER), [entry('c1', 1), entry('c2', 2)], {
+    const compactions = [entry('c1', 1), entry('c2', 2)].slice(0, count);
+    const content = reply(paragraphs(markerLines(1, 2), ANSWER), compactions, {
       'io.mindroom.reasoning': { text: reasoning },
     });
     const tree = (current: Record<string, unknown>) => (
@@ -778,7 +786,7 @@ describe('compaction seams in finished and live replies', () => {
     );
     const { container, rerender } = renderDom(tree(content));
     const seamsInBody = () => container.querySelectorAll('[data-compaction-seam]');
-    expect(seamsInBody()).toHaveLength(2);
+    expect(seamsInBody()).toHaveLength(count);
     if (scenario === 'header' || scenario === 'inline') {
       const thinking = screen.getByRole('button', { name: /^Th(ought|inking)/ });
       domAct(() => thinking.focus());
@@ -799,31 +807,35 @@ describe('compaction seams in finished and live replies', () => {
     const worked = screen.getByRole('button', { name: /^Worked for / });
     expect(worked.getAttribute('aria-expanded')).toBe('false');
     expect(seamsInBody()).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /^Th(ought|inking)/ })).toBeNull();
+    expect(container.querySelectorAll('.activity-detail')).toHaveLength(0);
     expect(screen.getAllByText(ANSWER)).toHaveLength(1);
 
     fireEvent.click(worked);
     fireEvent.click(screen.getByRole('button', { name: /^Th(ought|inking)/ }));
-    expect(seamsInBody()).toHaveLength(2);
+    expect(seamsInBody()).toHaveLength(count);
     expect(container.querySelectorAll('.activity-detail')).toHaveLength(shown ? 2 : 0);
     expect(screen.getByText(reasoning)).toBeDefined();
+    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
   });
 
-  it('folds repeated seams above an answer without tools', () => {
-    const compactions = [entry('c1', 0), entry('c2', 0)];
+  it.each([1, 2])('folds seams above an answer without tools (count: %i)', (count) => {
+    const compactions = [entry('c1', 0), entry('c2', 0)].slice(0, count);
+    const states = Array.from({ length: count }, () => 'success');
     const content = (finished: boolean) =>
       reply(ANSWER, compactions, {
         'io.mindroom.tool_trace': undefined,
         ...(finished ? completed : undefined),
       });
     render(content(false));
-    expect(seamStates()).toEqual(['success', 'success']);
+    expect(seamStates()).toEqual(states);
     render(content(true));
     expect(seams()).toHaveLength(0);
     expect(textOf(renderer!.root).split(ANSWER)).toHaveLength(2);
     act(() => {
       workedRow().props.onClick();
     });
-    expect(seamStates()).toEqual(['success', 'success']);
+    expect(seamStates()).toEqual(states);
     expect(textOf(renderer!.root).split(ANSWER)).toHaveLength(2);
   });
 

@@ -836,6 +836,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
         {minimap && minimap.minimapItems.length > 0 && (
           <TimelineMinimap
             items={minimap.minimapItems}
+            getContent={minimap.getRowContent}
             stripMap={minimap.minimapStripMap}
             scrollRef={scroll.scrollRef}
             onSelect={minimap.handleMinimapSelect}

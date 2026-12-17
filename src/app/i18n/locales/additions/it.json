@@ -427,7 +427,11 @@
       "forgotPassword": "Password dimenticata?",
       "mayUseSso": "Questo account potrebbe usare l'accesso con {{provider}}. Usa il pulsante {{provider}} qui sopra."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "La disconnessione interrompe la trascrizione della riunione. L’audio non ancora inviato potrebbe andare perso."
+    },
     "partUnavailable": {
+      "finishMeeting": "Completa la trascrizione della riunione prima di continuare.",
       "failed": "Impossibile caricare questo elemento. Controlla la connessione e riprova.",
       "retry": "Riprova",
       "reloadNeeded": "Per caricarlo bisogna ricaricare la pagina. I messaggi non inviati, i file allegati e una chiamata in corso andrebbero persi.",
@@ -882,6 +886,31 @@
       "subspaceOptions": "Opzioni di {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Trascrivi una riunione",
+        "busy": "È già in corso una riunione",
+        "checking": "Verifica della conversazione…",
+        "consent": "Conferma la riunione nella finestra sul Mac.",
+        "live": "Registrazione in corso",
+        "paused": "Registrazione in pausa",
+        "stopping": "Arresto della registrazione…",
+        "finishing": "Registrazione terminata. Completamento della trascrizione…",
+        "saved": "Trascrizione salvata",
+        "private": "Privata",
+        "shared": "Condivisa",
+        "gap": "Non è stato possibile trascrivere parte dell’audio.",
+        "pause": "Metti in pausa la trascrizione",
+        "resume": "Riprendi la trascrizione",
+        "stop": "Interrompi la trascrizione",
+        "open": "Apri la trascrizione",
+        "issue": {
+          "ineligible": "Non è stato possibile verificare questa conversazione per la trascrizione.",
+          "roomBusy": "In questa conversazione è già in corso una chiamata.",
+          "permission": "L’accesso all’audio è stato negato.",
+          "unconfirmed": "Impossibile confermare la trascrizione.",
+          "failed": "Non è stato possibile proseguire la trascrizione."
+        }
+      },
       "panel": {
         "title": "Chiamata",
         "close": "Chiudi la vista della chiamata",
@@ -951,6 +980,11 @@
       "access": {
         "membersCannotJoin": "I membri di questa stanza non possono partecipare alle sue chiamate.",
         "allowMembers": "Consenti ai membri"
+      },
+      "external": {
+        "title": "Chiamata esterna",
+        "inApp": "Chiamata su {{appName}}",
+        "others": "Altre persone"
       },
       "transcript": {
         "title": "Chiamata vocale",
@@ -1844,6 +1878,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Scegli e salva un server MindRoom attendibile per questo account su questo dispositivo prima di gestire le connessioni.",
+      "chooseServer": "Scegli un server MindRoom per gestire le sue connessioni.",
+      "untrustedServer": "Questo link indica un server non disponibile per questo account. Scegli un server attendibile per continuare.",
+      "loading": "Caricamento di Connessioni…",
+      "unsupported": "Questo server MindRoom non supporta Connessioni all’interno di Chat. Apri il portale nel browser.",
+      "denied": "Questo server non ha autorizzato Connessioni per questo account.",
+      "unavailable": "Impossibile caricare Connessioni da questo server.",
+      "browserFailed": "Impossibile aprire il browser. Riprova."
+    },
+    "connectionsNav": {
+      "description": "Gestisci gli account, le chiavi, i contatti e le app usati dai tuoi agenti.",
+      "sidebarLabel": "Mostra Connessioni nella barra laterale",
+      "sidebarDescription": "Se nascondi Connessioni, lo trovi ancora nel menu ⋮ della Home. L’impostazione si sincronizza tra i tuoi dispositivi.",
+      "manageAccounts": "Gestisci account",
+      "agentServices": "Gestisci le connessioni dell’agente"
+    },
     "titlebar": {
       "back": "Indietro",
       "forward": "Avanti",

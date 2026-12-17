@@ -9,6 +9,7 @@ import { accountSettingsAtom } from '../../matrix/hooks/useAccountSettings';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { getSearchResultOpenTarget } from '../../search/searchResultOpenTarget';
+import { resolveMessageCopyTexts } from '../messageCopyText';
 import { RenderMessageContent } from './RenderMessageContent';
 
 // The sidecar of a long message, as the attachment cache hands it to the long-text renderer.
@@ -662,6 +663,62 @@ describe('a voice call transcript message', () => {
       act(() => toggle()?.click());
       expect(groups()).toHaveLength(2);
       expect(action()).not.toBeNull();
+    });
+
+    it('separates remote turns from the recorder in the card, copy text, and SDK action', () => {
+      enableActions();
+      const notes = 'The release is ready.';
+      const body = `${notes}\n\nTranscript (Others are unidentified, not the recorder):\nRobin Tester: Are we ready?\nOthers: Yes.`;
+      const content = {
+        ...notesContent({
+          duration_seconds: 720,
+          source: 'external',
+          app_name: 'Example Talk',
+          turns: [
+            { sender: CALLER, text: 'Are we ready?' },
+            { sender: CALLER, speaker: 'others', text: 'Yes.' },
+          ],
+        }),
+        body,
+        format: 'org.matrix.custom.html',
+        formatted_body: `<p>${notes}</p>`,
+      };
+      render(content, ROUTER);
+      expect(card()?.querySelector('[data-call-transcript-header]')?.textContent).toContain(
+        'Call in Example Talk'
+      );
+      expect(card()?.querySelector('[data-call-transcript-notes]')?.textContent).toBe(notes);
+      act(() => toggle()?.click());
+
+      const names = groups().map(
+        (group) => group.querySelector('[data-call-transcript-name]')?.textContent
+      );
+      expect(names).toEqual(['Robin Tester', 'Others']);
+      expect(groups()[1]?.getAttribute('data-user-id')).toBeNull();
+      expect(groups()[1]?.querySelector('[data-call-transcript-avatar] svg')).not.toBeNull();
+      expect(groups()[1]?.querySelector('[data-call-transcript-text]')?.textContent).toBe('Yes.');
+      const payload: CallTranscript | undefined = renderAction.mock.lastCall?.[0].transcript;
+      expect(payload?.turns.map(({ speaker }) => speaker)).toEqual([undefined, 'others']);
+      expect(resolveMessageCopyTexts(content, content, undefined, true)?.text).toBe(body);
+    });
+
+    it('shows an external summary only once, even when the plain body includes the turns', () => {
+      const heading = 'Call in Example Talk · 12 min';
+      render(
+        {
+          ...notesContent({ ...PEOPLE, source: 'external', app_name: 'Example Talk' }),
+          body: `${heading}\n\nTranscript (Others are unidentified, not the recorder):\nRobin Tester: Shall we ship it on Friday?`,
+          format: 'org.matrix.custom.html',
+          formatted_body: `<p>${heading}</p>`,
+        },
+        ROUTER
+      );
+      expect(card()?.querySelector('[data-call-transcript-notes]')).toBeNull();
+      expect(card()?.querySelector('[data-call-transcript-header]')?.textContent).toContain(
+        'Call in Example Talk'
+      );
+      act(() => toggle()?.click());
+      expect(groups()).toHaveLength(2);
     });
 
     it('shows the first turns of a transcript past the limits, then how many more there are', () => {

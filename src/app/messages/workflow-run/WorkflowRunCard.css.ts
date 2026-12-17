@@ -246,9 +246,10 @@ export const Toggle = style([
         zIndex: -1,
         borderRadius: 'inherit',
       },
-      '&:hover': { background: 'transparent' },
+      // Outrank the shared header in any CSS order so only ::before paints hover and focus.
+      [`${ReceiptHeader} > &:hover`]: { background: 'transparent' },
       '&:hover::before': { background: disclosure.HeaderHoverBackground },
-      '&:focus-visible': { outline: 'none' },
+      [`${ReceiptHeader} > &:focus-visible`]: { outline: 'none' },
       '&:focus-visible::before': {
         outline: `2px solid ${color.Primary.Main}`,
         outlineOffset: '-2px',

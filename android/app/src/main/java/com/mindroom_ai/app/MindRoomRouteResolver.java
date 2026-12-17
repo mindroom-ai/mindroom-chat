@@ -13,7 +13,7 @@ public final class MindRoomRouteResolver {
     private static final Set<String> SPA_ROOTS = Set.of(
         "home", "direct", "room", "explore", "threads", "activity", "quick-capture",
         "login", "register", "reset-password", "connect", "invite",
-        "shell-approval", "connections", "settings", "canvases", "usage", "audit", "p"
+        "shell-approval", "connections", "manage-connections", "settings", "canvases", "usage", "audit", "p"
     );
 
     private MindRoomRouteResolver() {}

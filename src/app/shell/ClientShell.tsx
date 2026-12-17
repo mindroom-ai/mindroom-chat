@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { autoDiscovery, type AutoDiscoveryInfo } from '../matrix/cs-api';
 import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
@@ -32,8 +32,13 @@ import { ThreadResolveUndoNotice } from '../threads/tags/ThreadResolveUndoNotice
 import { DesktopAccessModalRenderer } from '../desktop-access/DesktopAccessModal';
 import { IncomingPairInviteModal } from '../desktop-access/IncomingPairInviteModal';
 import { MacAppOffer } from './MacAppOffer';
+import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
+import { PluginAccountSlot } from '../plugins/PluginAccountSlot';
 import { SkipToContent } from './SkipToContent';
 import { PersonalCodexAvailability } from '../computer/PersonalCodexAvailability';
+import { desktopBridge } from '../lib/nativeShell';
+
+const MeetingCaptureOwner = lazy(() => import('../calls/transcription/MeetingCaptureOwner'));
 
 /**
  * The `/.well-known/matrix/client` document of the account's server name, for the MindRoom
@@ -71,6 +76,12 @@ export function ClientShell({ children }: { children: ReactNode }) {
       <ClientInitStorageAtom>
         <RoomsNotificationPreferencesProvider value={notificationPreferences}>
           <ClientNonUIFeatures />
+          {desktopBridge()?.meetingCapture && (
+            <Suspense fallback={null}>
+              <MeetingCaptureOwner />
+            </Suspense>
+          )}
+          <PluginAccountSlot reportFailure={reportBoundaryError} />
           <SkipToContent />
           <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
           <SettingsModalRenderer />

@@ -29,6 +29,8 @@ const state = vi.hoisted(() => {
   const rooms = {} as Record<string, unknown>;
   const makeClient = () => ({
     getSafeUserId: () => '@me:example.org',
+    getUserId: () => '@me:example.org',
+    getHomeserverUrl: () => 'https://example.org',
     getRoom: (roomId: string) => rooms[roomId] ?? null,
     sendStateEvent,
   });
@@ -36,6 +38,9 @@ const state = vi.hoisted(() => {
     canInvite: true,
     canListRooms: true,
     encrypted: false,
+    meetingSupported: false,
+    selectedRoom: '!room:example.org',
+    startMeeting: vi.fn(),
     notificationMode: 'unset',
     notificationChanging: false,
     members: [] as Array<{ userId: string; membership: string }>,
@@ -63,6 +68,12 @@ vi.mock('../spaces/lobby/spaceChildren', () => ({
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => state.client,
 }));
+vi.mock('../calls/transcription/meetingCaptureState', () => ({
+  useMeetingCapture: () => ({
+    state: { status: { supported: state.meetingSupported } },
+    controller: { start: state.startMeeting },
+  }),
+}));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
@@ -88,6 +99,7 @@ vi.mock('../matrix/matrix', async (importOriginal) => ({
 vi.mock('../navigation/useRoomSettingsState', () => ({
   useOpenRoomSettings: () => state.openSettings,
 }));
+vi.mock('../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => state.selectedRoom }));
 vi.mock('../matrix/hooks/useRoomsNotificationPreferences', () => ({
   getRoomNotificationMode: () => state.notificationMode,
   getRoomNotificationModeIcon: () => Icons.Bell,
@@ -156,6 +168,8 @@ const room = {
   myUserId: '@me:example.org',
   name: 'Orchard',
   isSpaceRoom: () => false,
+  getMyMembership: () => 'join',
+  hasEncryptionStateEvent: () => state.encrypted,
   client: { getRoom: (roomId: string) => state.rooms[roomId] ?? null },
 } as unknown as Room;
 
@@ -210,6 +224,8 @@ afterEach(() => {
   state.canInvite = true;
   state.canListRooms = true;
   state.encrypted = false;
+  state.meetingSupported = false;
+  state.selectedRoom = room.roomId;
   state.notificationMode = 'unset';
   state.notificationChanging = false;
   state.members = [];
@@ -223,13 +239,91 @@ afterEach(() => {
   getDefaultStore().set(roomToParentsAtom, { type: 'INITIALIZE', roomToParents: new Map() });
   getDefaultStore().set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set<string>() });
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('standalone meeting transcription', () => {
+  it('offers transcription for the open conversation, not another room in the sidebar', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    state.meetingSupported = true;
+    state.members = [{ userId: '@mindroom_helper:example.org', membership: 'join' }];
+    state.selectedRoom = '!other:example.org';
+    const { rerender } = render(<Harness />);
+    expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
+    state.selectedRoom = room.roomId;
+    rerender(<Harness />);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Transcribe a meeting' }));
+    expect(state.startMeeting).toHaveBeenCalledExactlyOnceWith(room.roomId);
+  });
+
+  it.each([
+    {},
+    {
+      homeserverList: ['example.org'],
+      mindroom: { computers: { apiUrl: 'https://api.example.org' } },
+    },
+  ])('requests consent for the exact room without a guarded deployment (%j)', (config) => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    state.meetingSupported = true;
+    state.members = [{ userId: '@mindroom_helper:example.org', membership: 'join' }];
+    const close = vi.fn();
+    render(
+      <ClientConfigProvider value={config}>
+        <Harness close={close} />
+      </ClientConfigProvider>
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Transcribe a meeting' }));
+    expect(state.startMeeting).toHaveBeenCalledExactlyOnceWith(room.roomId);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('does not offer a stock-room action when there is no joined MindRoom agent', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    state.meetingSupported = true;
+    render(<Harness />);
+    expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
+  });
+
+  it('does not mistake a configured API with a hostname list for an authorized route', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    state.meetingSupported = true;
+    render(
+      <ClientConfigProvider
+        value={{
+          homeserverList: ['example.org'],
+          mindroom: { computers: { apiUrl: 'https://api.example.org' } },
+        }}
+      >
+        <Harness />
+      </ClientConfigProvider>
+    );
+    expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
+  });
+
+  it('only offers transcription with a supported host and an unencrypted room, even with a joined agent', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    state.members = [{ userId: '@mindroom_helper:example.org', membership: 'join' }];
+    const { rerender } = render(<Harness />);
+    const entry = () => screen.queryByRole('menuitem', { name: 'Transcribe a meeting' });
+    expect(entry()).toBeNull();
+    state.meetingSupported = true;
+    rerender(<Harness />);
+    expect(entry()).not.toBeNull();
+    state.encrypted = true;
+    rerender(<Harness />);
+    expect(entry()).toBeNull();
+    state.encrypted = false;
+    vi.unstubAllGlobals();
+    rerender(<Harness />);
+    expect(entry()).toBeNull();
+  });
 });
 
 describe('the shared room actions', () => {
   it('lists every room action in one order, in four structured groups with section headings', () => {
     expect(ROOM_ACTIONS.map((group) => group.actions.map(({ id }) => id))).toEqual([
       ['markRead', 'search', 'jumpToTime'],
-      ['invite', 'newSubRoom', 'copyLink', 'settings', 'mindroomSettings'],
+      ['invite', 'newSubRoom', 'copyLink', 'transcribeMeeting', 'settings', 'mindroomSettings'],
       ['notifications', 'toolCalls'],
       ['takeOff', 'archive', 'leave'],
     ]);

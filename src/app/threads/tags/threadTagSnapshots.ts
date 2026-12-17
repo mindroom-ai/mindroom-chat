@@ -1,11 +1,16 @@
 import { EventTimeline, type Room, type RoomState } from 'matrix-js-sdk';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
+import {
+  getAgentTrustVersion,
+  isTrustedMindroomAgent,
+} from '../../matrix/protocol/agentTrustStore';
+import { getActiveSession } from '../../matrix/session/sessions';
 import {
   aggregateThreadTagEvents,
   getDisplayTags,
   isThreadResolved,
   MINDROOM_THREAD_TAGS_EVENT,
+  parsePerTagContent,
   parsePerTagStateKey,
   RESOLVED_TAG,
   type ThreadTagsContent,
@@ -14,7 +19,7 @@ import {
 export type ThreadTagSnapshot = {
   content: ThreadTagsContent;
   isResolved: boolean;
-  /** While resolved: when its tag was last written, by the server's clock. */
+  /** While resolved: the server time of the resolution, not of a trusted republication. */
   resolvedTs?: number;
   displayTags: string[];
 };
@@ -33,19 +38,38 @@ export const buildThreadTagSnapshot = (
 };
 
 /**
- * When each thread's resolved tag was last written: the time of its own state event, else of the
- * thread's legacy event, which holds every tag at once.
+ * Use the valid per-tag record's clock, including trusted provenance, or the legacy event's time.
  */
 const getResolvedTagTimes = (events: MatrixEvent[]): Map<string, number> => {
   const legacy = new Map<string, number>();
   const perTag = new Map<string, number>();
+  const viewerId = getActiveSession()?.userId;
   events.forEach((event) => {
     const stateKey = event.getStateKey();
     const ts: unknown = event.getTs();
     if (typeof stateKey !== 'string' || typeof ts !== 'number') return;
     const parsed = parsePerTagStateKey(stateKey);
-    if (!parsed) legacy.set(stateKey, ts);
-    else if (parsed.tagName === RESOLVED_TAG) perTag.set(parsed.threadRootId, ts);
+    if (!parsed) {
+      legacy.set(stateKey, ts);
+      return;
+    }
+    if (parsed.tagName !== RESOLVED_TAG) return;
+
+    const sender = event.getSender();
+    const content = event.getContent();
+    // Ignored per-tag records must not supply the clock for a surviving legacy resolution.
+    if (!sender || !parsePerTagContent(content)) return;
+
+    const originalTs: unknown = content['io.mindroom.original_ts'];
+    const resolvedTs =
+      typeof originalTs === 'number' &&
+      Number.isSafeInteger(originalTs) &&
+      originalTs >= 0 &&
+      originalTs <= ts &&
+      isTrustedMindroomAgent(sender, viewerId, event.getRoomId?.())
+        ? originalTs
+        : ts;
+    perTag.set(parsed.threadRootId, resolvedTs);
   });
   return new Map([...legacy, ...perTag]);
 };

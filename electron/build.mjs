@@ -91,6 +91,12 @@ if (process.platform === 'darwin') {
       'scripts/build-macos-swift-helper.sh',
     ]);
   }
+  buildWhenStale('mindroom-meeting-helper', 'scripts/build-meeting-helper.sh', [
+    'electron/native/meeting-helper-Info.plist',
+    ...['audio', 'helper', 'panel', 'presence', 'session', 'stretcher', 'wire'].map(
+      (name) => `electron/native/meeting_${name}.swift`
+    ),
+  ]);
   const screenshotHelper = 'mindroom-screenshot-helper';
   // Keep dev builds that already opted into Quick Capture compatible with its native CLI.
   if (fs.existsSync(path.join(shellDir, screenshotHelper))) {

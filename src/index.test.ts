@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
+import { createElement } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { createBrowserRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClientConfigLoader } from './app/config/ClientConfigLoader';
+import { isConnectionsHandoff } from './app/routes/pathUtils';
 import { importBeforeTests } from './test/utils/importBeforeTests';
 import { DEBUG_MODE_KEY } from './app/diagnostics/debugMode';
 
@@ -395,6 +400,61 @@ describe('application bootstrap', () => {
 
     expect(mocks.createRoot).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ['', '', true],
+    ['view=models&', '?view=models', false],
+  ])(
+    'routes a warm-cache recovery link before the config refresh (%s)',
+    async (query, search, handoff) => {
+      const originalUrl = window.location.href;
+      const originalState: unknown = window.history.state;
+      const historyState = { idx: 0, usr: { page: 'connections' } };
+      const cacheKey = 'io.mindroom.client-config:/config.json';
+      window.history.replaceState(
+        historyState,
+        '',
+        `/connections/?${query}authentication-recovery-navigation=1#report`
+      );
+      window.localStorage.setItem(cacheKey, '{}');
+      const fetchConfig = vi.fn().mockResolvedValue(Response.json({}));
+      vi.stubGlobal('fetch', fetchConfig);
+      let renderer: ReactTestRenderer | undefined;
+      let router: ReturnType<typeof createBrowserRouter> | undefined;
+      mocks.render.mockImplementationOnce(() => {
+        renderer = create(
+          // eslint-disable-next-line react/no-children-prop -- This child is a render function.
+          createElement(ClientConfigLoader, {
+            children: () => {
+              expect(fetchConfig).not.toHaveBeenCalled();
+              router = createBrowserRouter([{ path: '/connections/' }]);
+              return null;
+            },
+          })
+        );
+      });
+      try {
+        await act(async () => {
+          await import('./index');
+        });
+        expect(fetchConfig).toHaveBeenCalledOnce();
+        expect(window.location.search).toBe(search);
+        expect(window.history.state).toEqual(historyState);
+        expect(router?.state.location).toMatchObject({
+          pathname: '/connections/',
+          search,
+          hash: '#report',
+        });
+        const { pathname, search: routerSearch } = router!.state.location;
+        expect(isConnectionsHandoff(pathname, routerSearch, false)).toBe(handoff);
+      } finally {
+        act(() => renderer?.unmount());
+        router?.dispose();
+        window.localStorage.removeItem(cacheKey);
+        window.history.replaceState(originalState, '', originalUrl);
+      }
+    }
+  );
 
   it('mounts the app while service worker registration is pending', async () => {
     const never = new Promise<never>(() => {

@@ -1,16 +1,30 @@
 import type { IOpenIDToken } from 'matrix-js-sdk';
+import { decodeRouteParam, type ConnectionsView } from '../routes/pathUtils';
 
-const PORTAL_PATH = '/connections/';
+const PORTAL_ROOT = '/connections';
+const PORTAL_PATH = `${PORTAL_ROOT}/`;
+const PORTAL_CONTACTS_PATH = `${PORTAL_PATH}contacts`;
+const PORTAL_KEYS_PATH = `${PORTAL_PATH}egress`;
+const PORTAL_APPS_PATH = `${PORTAL_PATH}apps`;
+const PORTAL_MODELS_PATH = `${PORTAL_PATH}models`;
+const MODELS_HASH = '#model-accounts';
+const AGENT_PREFIX = '#agent-';
+const KEYS_AGENT_PREFIX = '#egress-agent-';
 const HANDOFF_PATH = '/api/connections/session/handoff';
 const PORTAL_WINDOW_NAME = 'mindroom-connections';
 const READY_MESSAGE_TYPE = 'mindroom:connections-ready';
 const OPENID_MESSAGE_TYPE = 'mindroom:connections-openid';
 const DEFAULT_POLL_MS = 1000;
 
+export class ConnectionsGrantRevoked extends Error {}
+
+/** Read the proof at its point of use, after checking its grant is still current. */
+export type ConnectionsProof = () => IOpenIDToken;
+
 export type OpenConnectionsPortalOptions = {
   backendUrl: string;
-  /** Requests a token bound to `audience`, the backend origin the portal window is answered at. */
-  getOpenIdToken: (audience: string) => Promise<IOpenIDToken>;
+  /** Request proof for `audience` (the popup origin), with a final check before delivery. */
+  getOpenIdToken: (audience: string) => Promise<ConnectionsProof>;
   /** An agent's connect or reset link, as a path on the backend, that the portal opens once signed in. */
   next?: string;
   /** A Connections portal path, optionally with a fragment. */
@@ -20,11 +34,57 @@ export type OpenConnectionsPortalOptions = {
 };
 
 /** The canonical pathname of a query-free Connections portal URL. */
-export const connectionsPortalPathname = ({ pathname, search }: URL): string | undefined => {
+const connectionsPortalPathname = ({ pathname, search }: URL): string | undefined => {
   if (search !== '') return undefined;
-  if (pathname === '/connections') return PORTAL_PATH;
+  if (pathname === PORTAL_ROOT) return PORTAL_PATH;
   return pathname.startsWith(PORTAL_PATH) ? pathname : undefined;
 };
+
+// Match StandaloneConnectionsHost's agent IDs and send it a literal ID it can read.
+const isPortalAgentName = (name: string): boolean => /^[\w-]+$/.test(name);
+
+const agentFromHash = (hash: string, prefix: string): string | undefined => {
+  const agent = hash.startsWith(prefix) ? decodeRouteParam(hash.slice(prefix.length)) : '';
+  return isPortalAgentName(agent) ? agent : undefined;
+};
+
+/** Intercept only known query-free portal links and keep their destination for browser handoff. */
+export function parseConnectionsPortalLink(
+  url: URL
+): { view: ConnectionsView; portalPath: string; agent?: string } | undefined {
+  const portalPathname = connectionsPortalPathname(url);
+  if (!portalPathname) return undefined;
+  const pathname = portalPathname.replace(/\/$/, '');
+  const { hash } = url;
+  const portalPath = `${portalPathname}${hash}`;
+  if (pathname === PORTAL_ROOT) {
+    if (!hash) return { view: 'agents', portalPath };
+    if (hash === MODELS_HASH) return { view: 'models', portalPath };
+    const agent = agentFromHash(hash, AGENT_PREFIX);
+    if (agent) {
+      return { view: 'agents', portalPath: connectionsBrowserPath('agents', agent), agent };
+    }
+  }
+  if (pathname === PORTAL_APPS_PATH && !hash) return { view: 'apps', portalPath };
+  if (pathname === PORTAL_MODELS_PATH && !hash) return { view: 'models', portalPath };
+  if (pathname === PORTAL_CONTACTS_PATH && !hash) return { view: 'contacts', portalPath };
+  if (pathname === PORTAL_KEYS_PATH) {
+    if (!hash) return { view: 'keys', portalPath };
+    const agent = agentFromHash(hash, KEYS_AGENT_PREFIX);
+    if (agent) return { view: 'keys', portalPath, agent };
+  }
+  return undefined;
+}
+
+/** Build the manual browser fallback using the standalone portal's section URLs. */
+export function connectionsBrowserPath(view: ConnectionsView, agentName?: string): string {
+  if (view === 'models') return `${PORTAL_PATH}${MODELS_HASH}`;
+  if (view === 'contacts') return PORTAL_CONTACTS_PATH;
+  if (view === 'apps') return PORTAL_APPS_PATH;
+  const agent = agentName && isPortalAgentName(agentName) ? agentName : '';
+  if (view === 'keys') return `${PORTAL_KEYS_PATH}${agent ? KEYS_AGENT_PREFIX + agent : ''}`;
+  return view === 'agents' && agent ? `${PORTAL_PATH}${AGENT_PREFIX}${agent}` : PORTAL_PATH;
+}
 
 const isReadyMessage = (data: unknown): boolean =>
   typeof data === 'object' &&
@@ -66,21 +126,22 @@ export function openConnectionsPortal({
 
   let stopped = false;
   const reply = async (): Promise<void> => {
-    const openidToken = await getOpenIdToken(backendOrigin);
+    const proof = await getOpenIdToken(backendOrigin);
     // A token requested before the session ended must not reach a window another account may now own.
     if (stopped) return;
     // The backend origin as target origin makes the browser drop the token if the window navigated elsewhere.
-    target.postMessage({ type: OPENID_MESSAGE_TYPE, openid_token: openidToken }, backendOrigin);
+    target.postMessage({ type: OPENID_MESSAGE_TYPE, openid_token: proof() }, backendOrigin);
   };
 
   const onMessage = (event: MessageEvent): void => {
     if (event.source !== target || event.origin !== backendOrigin) return;
     if (!isReadyMessage(event.data)) return;
     // A failed token request sends nothing; the portal shows its own sign-in message.
-    reply().catch(() => undefined);
+    reply().catch((error: unknown) => {
+      if (error instanceof ConnectionsGrantRevoked) stop();
+    });
   };
 
-  let interval: ReturnType<typeof setInterval> | undefined;
   const stop = (): void => {
     stopped = true;
     win.removeEventListener('message', onMessage);
@@ -89,7 +150,7 @@ export function openConnectionsPortal({
   };
 
   win.addEventListener('message', onMessage);
-  interval = setInterval(() => {
+  const interval = setInterval(() => {
     if (target.closed) stop();
   }, pollMs);
   activeSessions.set(target, stop);

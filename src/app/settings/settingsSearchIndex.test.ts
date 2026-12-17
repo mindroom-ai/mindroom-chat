@@ -68,6 +68,17 @@ describe('settings search', () => {
     expect(mention?.label).toBe('Mention User ID ("@alice:example.org")');
   });
 
+  it('finds Connected accounts under Agents & servers on bundled apps', () => {
+    const [result] = searchSettings(
+      'connected accounts',
+      getShownSettings({ ...WEB, native: true }),
+      english,
+      VALUES
+    );
+    expect(result?.setting.id).toBe('connectedAccounts');
+    expect(result?.location).toEqual(['Agents & servers', 'Connections & computers']);
+  });
+
   it('finds iOS Push Notifications on iOS and Android Push Notifications on configured Android', () => {
     const iosContext: SettingsContext = { ...WEB, native: true, capacitor: true, nativeIOS: true };
     const androidContext: SettingsContext = {

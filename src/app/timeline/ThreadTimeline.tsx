@@ -43,6 +43,8 @@ import { allowsThreadEdgeRead, isThreadReadProofPending } from './bottomFollowOw
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
 import { useTimelineDebugTraceIds } from './timelineDebugController';
+import { isDeepTraceRecording } from '../diagnostics/deepTrace';
+import { createThreadViewportTrace, type ThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
@@ -356,6 +358,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const needsOpeningEvidence = incompleteOpening || isThreadReadProofPending(readProtection);
   const edgeReadAllowed = allowsThreadEdgeRead(readProtection);
   const opensAtLatest = openingAtLatest && !forkAt;
+  const [openingTrace] = useViewScopedState<ThreadViewportTrace | undefined>(visit, () => {
+    if (forkAt || !threadDebugTraceId || !isDeepTraceRecording()) return undefined;
+    if (openingDestination !== 'latest' && openingDestination !== 'pending') return undefined;
+    const trace = createThreadViewportTrace(threadDebugTraceId);
+    // A pending visit can choose Latest during layout, before the next render.
+    return (...sample) => {
+      if (bottomFollow.threadDestination(visit) === 'latest') trace(...sample);
+    };
+  });
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, initialDestination, restoredProtection);
   }, [bottomFollow, visit, initialDestination, restoredProtection]);
@@ -1349,6 +1360,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     surface: 'thread',
     threadOpening: {
       visit,
+      trace: openingTrace,
       hasRows: threadEvents.length > 0,
       previewRevealed: openingRevealed,
       scrollThreadToEnd,
@@ -1413,6 +1425,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
     viewportSize: virtualizer.scrollRect?.height,
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
+    trace: openingTrace,
   });
   useLayoutEffect(() => {
     if (hideOpeningThreadRows) return;
@@ -1654,9 +1667,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       return handleOpenEvent(target, highlight, onScroll, options);
     };
   }, [handleOpenEvent, anchorByTail, scrollRef]);
+  const isMinimapRowHidden = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      // Plugin group members still have a jump target at their group anchor.
+      return isHiddenBeforeTurnFolds(event) || (threadHiddenIds.has(id) && !anchorByTail?.has(id));
+    },
+    [anchorByTail, isHiddenBeforeTurnFolds, threadHiddenIds]
+  );
   const minimap = useRoomTimelineMinimap({
     threadEvents,
     attachmentSends,
+    getRowContent,
+    isHidden: isMinimapRowHidden,
     scrollRef,
     contentRef,
     handleOpenEvent: openMinimapEvent,

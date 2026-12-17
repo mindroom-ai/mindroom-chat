@@ -2,6 +2,8 @@ import React from 'react';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import * as deepTrace from '../../diagnostics/deepTrace';
+import * as timelineDebug from '../../diagnostics/timelineDebug';
 import type { ThreadReadingMemory } from '../roomTimelineScroll';
 import { THREAD_REVEAL_AFTER_MS } from '../useThreadOpeningReveal';
 
@@ -455,6 +457,12 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       setThreadEvents(temperature === 'cold' ? [] : a.initialEvents);
       const { scrollElement, createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
       const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
+      const recording = vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(true);
+      const log = vi.spyOn(timelineDebug, 'logTimelineDebug');
+      const viewportPhases = () =>
+        log.mock.calls
+          .map(([, phase]) => phase)
+          .filter((phase) => phase.startsWith('thread-viewport-'));
       let renderer: ReturnType<typeof create> | undefined;
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const expireRevealBudget = () =>
@@ -483,6 +491,10 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           await expireRevealBudget();
         }
         expect(scrollToBottomMock).toHaveBeenCalled();
+        const firstVisitPhases = viewportPhases();
+        expect(
+          firstVisitPhases.filter((phase) => phase === 'thread-viewport-placement')
+        ).toHaveLength(1);
 
         scrollToBottomMock.mockClear();
         await act(async () => {
@@ -500,6 +512,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           await flushAsyncWork(5);
         });
         expect(scrollToBottomMock.mock.calls).toEqual([]);
+        expect(viewportPhases()).toEqual(firstVisitPhases);
 
         scrollElement.scrollTop = 1200;
         await act(async () => {
@@ -509,11 +522,16 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         });
         await expireRevealBudget();
         expect(scrollToBottomMock).toHaveBeenCalled();
+        expect(
+          viewportPhases().filter((phase) => phase === 'thread-viewport-placement')
+        ).toHaveLength(2);
       } finally {
         act(() => {
           renderer?.unmount();
         });
         vi.useRealTimers();
+        recording.mockRestore();
+        log.mockRestore();
       }
     }
   );
