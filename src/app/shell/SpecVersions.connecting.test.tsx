@@ -28,14 +28,11 @@ vi.mock('folds', async (original) => ({
 vi.mock('../ui/splash/SplashScreen', () => ({
   SplashScreen: ({ children }: { children?: ReactNode }) => <main>{children}</main>,
 }));
-vi.mock('../matrix/SpecVersionsLoader', () => ({
-  SpecVersionsLoader: ({ fallback }: { fallback: () => ReactNode }) => fallback(),
-}));
 vi.mock('../matrix/cachedSpecVersions', () => ({
   readCachedSpecVersions: () => undefined,
   writeCachedSpecVersions: vi.fn(),
 }));
-vi.mock('../matrix/cs-api', () => ({ specVersions: vi.fn() }));
+vi.mock('../matrix/cs-api', () => ({ specVersions: () => new Promise(() => {}) }));
 vi.mock('../account/lifecycle/sessionLifecycle', () => ({
   clearAllCacheAndReload: vi.fn(),
 }));
