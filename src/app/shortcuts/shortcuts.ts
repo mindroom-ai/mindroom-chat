@@ -164,8 +164,8 @@ const DEFINITIONS = {
     field: 'never',
     local: true,
   },
-  // In a room's Compact cards. ⌘ (Ctrl elsewhere) and Alt with the arrows have no text meaning,
-  // so these act from a composer with text too.
+  // Moves among Compact cards or, in a full-screen thread, through its opening list. Card
+  // navigation can also act from a composer with text; full-screen stepping leaves it alone.
   previousThread: {
     keys: 'mod+alt+up',
     labelKey: 'shortcuts.actions.previousThread',

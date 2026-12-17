@@ -10,6 +10,7 @@ import {
   sendWorkflowRunAnswer,
   type WorkflowRunQuestion,
 } from '../../matrix/protocol/workflowRunContent';
+import { useReportUnsavedAnswer } from '../../navigation/unsavedMessageAnswers';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import * as questionCss from '../question/QuestionCard.css';
 import * as css from './WorkflowRunCard.css';
@@ -54,6 +55,7 @@ export function WorkflowQuestionCard({
     !!eventId &&
     question.requester !== null &&
     viewerId === question.requester;
+  useReportUnsavedAnswer(isOpen && question.freeText && isRequester && !!draft.trim());
   const fail = useCallback((message: string) => {
     setSent(null);
     setFeedback(message);

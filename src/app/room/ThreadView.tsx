@@ -7,6 +7,7 @@ import {
   useId,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import { useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -34,6 +35,7 @@ import {
   ConversationViewContext,
   ConversationDraftViewContext,
   composerStateKey,
+  createComposerWorkSignal,
   useShownConversationView,
 } from '../navigation/conversationView';
 import {
@@ -174,6 +176,11 @@ export function ThreadView({
   const parentCollapsed = usePaneCollapsed();
   const { roomId } = room;
   const draft = useAppThreadDraft(client, room, threadId, appOwned && !sourceRoom && !forkAt);
+  const [composerWork] = useState(createComposerWorkSignal);
+  const draftView = useMemo(
+    () => ({ view: draft?.view, composerWork }),
+    [draft?.view, composerWork]
+  );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
   const composerInteractive = paneAvailable && !loadingRoot;
@@ -259,7 +266,7 @@ export function ThreadView({
   return (
     <PaneCollapsedContext.Provider value={folded || parentCollapsed}>
       <ConversationViewContext value={view}>
-        <ConversationDraftViewContext value={draft?.view}>
+        <ConversationDraftViewContext value={draftView}>
           <PowerLevelsContextProvider value={targetPowerLevels}>
             <MessageLinkCards roomId={readRoom.roomId}>
               <ConversationLayout

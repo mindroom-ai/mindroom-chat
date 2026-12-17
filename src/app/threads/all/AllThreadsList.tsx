@@ -10,9 +10,11 @@ import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getRoomStatePermissions } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
+import type { ThreadListOrder } from '../../navigation/threadListOrder';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndexKey';
 import type {
@@ -20,6 +22,7 @@ import type {
   CompactThreadSectionId,
 } from '../../threads/overview/compactThreadSections';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
+import { navigationIn } from '../overview/compactCardKeys';
 import { CompactThreadListShell } from '../overview/CompactThreadListShell';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -101,7 +104,7 @@ export type AllThreadsListProps = {
   onViewport?: ReportScrollViewport;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
-  onOpenThread: (roomId: string, threadRootId: string) => void;
+  onOpenThread: (roomId: string, threadRootId: string, order?: ThreadListOrder) => void;
   findListRef?: ComponentProps<typeof CompactThreadListShell>['findListRef'];
   freeText?: string;
 };
@@ -218,10 +221,23 @@ export function AllThreadsList({
     (id: string) => entryByKey.get(id)?.lastActivityTs,
     [entryByKey]
   );
-  const hasCard = (id: string) => {
+  const cardEntry = (id: string) => {
     const entry = entryByKey.get(id);
-    return !!entry && roomsById.has(entry.roomId);
+    return entry && roomsById.has(entry.roomId) ? entry : undefined;
   };
+  const listHost = useRef<HTMLDivElement>(null);
+  const listOpen = useLatestRef({ onOpenThread, cardEntry });
+  const openFromList = useCallback(
+    (roomId: string, rootId: string) => {
+      const current = listOpen.current;
+      const order = navigationIn(listHost.current)?.ids.flatMap((id) => {
+        const entry = current.cardEntry(id);
+        return entry ? [{ roomId: entry.roomId, threadId: entry.threadRootId }] : [];
+      });
+      current.onOpenThread(roomId, rootId, order);
+    },
+    [listOpen]
+  );
   const emptyMessage =
     emptyKey &&
     (appWide && emptyKey === 'no-rooms'
@@ -238,10 +254,11 @@ export function AllThreadsList({
 
   return (
     <CompactThreadListShell
+      hostRef={listHost}
       findListRef={findListRef}
       onOpenFindCard={(id) => {
         const entry = entryByKey.get(id);
-        if (entry) onOpenThread(entry.roomId, entry.threadRootId);
+        if (entry) openFromList(entry.roomId, entry.threadRootId);
       }}
       variant="page"
       hostClassName={css.ThreadListHost}
@@ -253,7 +270,7 @@ export function AllThreadsList({
       records={entryByKey}
       getRecord={getRecord}
       getActivityTs={getActivityTs}
-      hasCard={hasCard}
+      hasCard={(id) => !!cardEntry(id)}
       resolveRoom={resolveRoom}
       getRowId={getSpaceRowId}
       getCardId={getCrossRoomThreadIndexKey}
@@ -295,7 +312,7 @@ export function AllThreadsList({
         return () =>
           runThreadTask(entry.roomId, entry.threadRootId, !entry.threadRecord.status.isResolved);
       }}
-      onOpenThread={({ roomId, rootId }) => onOpenThread(roomId, rootId)}
+      onOpenThread={({ roomId, rootId }) => openFromList(roomId, rootId)}
       renderCard={(key, scrollRootRef, { pinned, menuOpen, openMenu }) => {
         const entry = entryByKey.get(key);
         const roomItem = entry && roomsById.get(entry.roomId);
@@ -321,7 +338,7 @@ export function AllThreadsList({
             passive={passive}
             snoozeNow={snoozeNow}
             metaVersion={metaVersion + loadedMembersVersion}
-            onOpenThread={onOpenThread}
+            onOpenThread={openFromList}
             onSetResolved={runThreadTask}
             onUnsnooze={runThreadTask}
             onPin={handlePin}

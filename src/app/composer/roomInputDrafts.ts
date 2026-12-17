@@ -518,7 +518,7 @@ const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
 
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
-  return atom<TUploadItem[], [TUploadListAction], void>(
+  const list = atom<TUploadItem[], [TUploadListAction], void>(
     (get) => get(itemsAtom),
     (get, set, action) => {
       const current = get(itemsAtom);
@@ -545,6 +545,8 @@ const createUploadListAtom = () => {
       if (next.length !== current.length) set(itemsAtom, next);
     }
   );
+  // Inline preparation has no list entry yet, but belongs to the same draft and lifetime.
+  return Object.assign(list, { pendingStaging: atom(0) });
 };
 
 /** Files staged in a room's composer, in the order they were added. */

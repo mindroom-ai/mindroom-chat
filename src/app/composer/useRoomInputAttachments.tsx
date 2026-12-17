@@ -583,28 +583,25 @@ export const useRoomInputAttachments = ({
   const restorePastesRef = useRef(restorePastes);
   restorePastesRef.current = restorePastes;
 
-  const pendingStagingRef = useRef(new Map<string, number>());
-  const [pendingStagingCounts, setPendingStagingCounts] = useState<ReadonlyMap<string, number>>(
-    () => new Map()
-  );
-  const updatePendingStaging = useCallback((key: string, delta: 1 | -1) => {
-    const next = (pendingStagingRef.current.get(key) ?? 0) + delta;
-    if (next > 0) pendingStagingRef.current.set(key, next);
-    else pendingStagingRef.current.delete(key);
-    if (mounted.current) setPendingStagingCounts(new Map(pendingStagingRef.current));
-  }, []);
-
-  const isPreparingNow = useCallback((): boolean => {
-    const key = listKey();
-    if ((pendingStagingRef.current.get(key) ?? 0) > 0) return true;
-    const items = store.get(composerUploadItemsAtom(key, view)).filter(ownedByCurrent);
-    return items.some((item) => item.compression?.status === 'compressing');
-  }, [listKey, ownedByCurrent, store, view]);
-
   const getTargetAtom = useCallback(
     (targetRoomId: string) => composerUploadItemsAtom(listKey(targetRoomId), view),
     [listKey, view]
   );
+  const beginStaging = useCallback(
+    (targetRoomId: string) => {
+      const { pendingStaging } = getTargetAtom(targetRoomId);
+      store.set(pendingStaging, (count) => count + 1);
+      return () => store.set(pendingStaging, (count) => count - 1);
+    },
+    [getTargetAtom, store]
+  );
+
+  const isPreparingNow = useCallback((): boolean => {
+    const target = getTargetAtom(current.current.roomId);
+    if (store.get(target.pendingStaging) > 0) return true;
+    const items = store.get(target).filter(ownedByCurrent);
+    return items.some((item) => item.compression?.status === 'compressing');
+  }, [getTargetAtom, ownedByCurrent, store]);
 
   const {
     compressInlineImages,
@@ -787,7 +784,6 @@ export const useRoomInputAttachments = ({
     async (files: File[], asked?: { roomId: string; draftKey?: string; alwaysZip?: boolean }) => {
       if (files.length === 0) return;
       const targetRoomId = asked?.roomId ?? current.current.roomId;
-      const targetKey = listKey(targetRoomId);
       const targetRoom =
         (asked && typeof mx.getRoom === 'function' ? mx.getRoom(targetRoomId) : undefined) ??
         current.current.room;
@@ -831,7 +827,7 @@ export const useRoomInputAttachments = ({
 
       let committed = false;
       const startGen = getMediaCompressionGeneration();
-      updatePendingStaging(targetKey, 1);
+      const finishStaging = beginStaging(targetRoomId);
       try {
         const compressed = await compressInlineImages(
           inlineFiles.map((entry) => entry.file),
@@ -847,19 +843,18 @@ export const useRoomInputAttachments = ({
         committed = commit();
       } finally {
         if (!committed) backgroundJobs.forEach(({ job }) => job.cancel());
-        updatePendingStaging(targetKey, -1);
+        finishStaging();
       }
     },
     [
       access,
+      beginStaging,
       compressInlineImages,
       createPendingAutoZip,
       createPendingVideo,
-      listKey,
       mx,
       prepareLocalItems,
       store,
-      updatePendingStaging,
     ]
   );
 
@@ -871,60 +866,76 @@ export const useRoomInputAttachments = ({
       const fileName = getPasteFileName(id);
       const marker = { id, chars: text.length, fileName };
       const file = new File([text], fileName, { type: 'text/plain' });
-      const items = await prepareLocalItems([file], () => ({
-        markedAsSpoiler: false,
-        mindroomPasteAttachment: marker,
-      }));
-      // A paste finishing after sign-out or unmount has nowhere left to go.
-      if (!mounted.current) return;
-      const [item] = items;
-      if (!item) return;
-      const node = item.prepError
-        ? { text }
-        : createRoomInputPasteMarkerElement({
-            ...marker,
-            raw: createPasteMarker(marker),
-          });
+      const finishStaging = beginStaging(pasteRoomId);
+      try {
+        const items = await prepareLocalItems([file], () => ({
+          markedAsSpoiler: false,
+          mindroomPasteAttachment: marker,
+        }));
+        // A paste finishing after sign-out or unmount has nowhere left to go.
+        if (!mounted.current) return;
+        const [item] = items;
+        if (!item) return;
+        const node = item.prepError
+          ? { text }
+          : createRoomInputPasteMarkerElement({
+              ...marker,
+              raw: createPasteMarker(marker),
+            });
 
-      // The text is kept with the draft too, so a reload does not lose it.
-      if (!item.prepError && userId) {
-        const keptDraftKey = pasteDraftKey ?? getRoomInputDraftKey(userId, pasteRoomId);
-        keepPasteText(userId, keptDraftKey, fileName, text).catch(() => undefined);
-      }
-
-      if (
-        (stagedListKey !== undefined || current.current.roomId === pasteRoomId) &&
-        current.current.draftKey === pasteDraftKey
-      ) {
-        access.append(pasteRoomId, items);
-        const activeEditor = current.current.editor;
-        if (item.prepError) activeEditor.insertText(text);
-        else {
-          activeEditor.insertNode(node);
-          moveCursor(activeEditor);
+        // The text is kept with the draft too, so a reload does not lose it.
+        if (!item.prepError && userId) {
+          const keptDraftKey = pasteDraftKey ?? getRoomInputDraftKey(userId, pasteRoomId);
+          keepPasteText(userId, keptDraftKey, fileName, text).catch(() => undefined);
         }
-        return;
+
+        if (
+          (stagedListKey !== undefined || current.current.roomId === pasteRoomId) &&
+          current.current.draftKey === pasteDraftKey
+        ) {
+          access.append(pasteRoomId, items);
+          const activeEditor = current.current.editor;
+          if (item.prepError) activeEditor.insertText(text);
+          else {
+            activeEditor.insertNode(node);
+            moveCursor(activeEditor);
+          }
+          return;
+        }
+        // The composer moved to another conversation meanwhile; the paste goes back to its own draft.
+        owners.current.set(
+          item.file,
+          pasteRoomId === current.current.roomId ? pasteDraftKey : undefined
+        );
+        if (item.prepError) {
+          store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
+        }
+        store.set(composerUploadItemsAtom(listKey(pasteRoomId), view), {
+          type: 'PUT',
+          item: items,
+        });
+        keepNames(pasteRoomId);
+        if (pasteDraftKey) {
+          const draftAtom = roomIdToMsgDraftAtomFamily(pasteDraftKey);
+          store.set(draftAtom, appendToDraft(store.get(draftAtom), node));
+        }
+        notify();
+      } finally {
+        finishStaging();
       }
-      // The composer moved to another conversation meanwhile; the paste goes back to its own draft.
-      owners.current.set(
-        item.file,
-        pasteRoomId === current.current.roomId ? pasteDraftKey : undefined
-      );
-      if (item.prepError) {
-        store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
-      }
-      store.set(composerUploadItemsAtom(listKey(pasteRoomId), view), {
-        type: 'PUT',
-        item: items,
-      });
-      keepNames(pasteRoomId);
-      if (pasteDraftKey) {
-        const draftAtom = roomIdToMsgDraftAtomFamily(pasteDraftKey);
-        store.set(draftAtom, appendToDraft(store.get(draftAtom), node));
-      }
-      notify();
     },
-    [access, keepNames, listKey, notify, prepareLocalItems, stagedListKey, store, userId, view]
+    [
+      access,
+      beginStaging,
+      keepNames,
+      listKey,
+      notify,
+      prepareLocalItems,
+      stagedListKey,
+      store,
+      userId,
+      view,
+    ]
   );
 
   const onPaste = useCallback(
@@ -993,7 +1004,8 @@ export const useRoomInputAttachments = ({
     // The export takes a moment, and this composer can move to another room or thread meanwhile:
     // the logs go only to the conversation they were asked for in.
     const { roomId, draftKey } = current.current;
-    buildDiagnosticsExport()
+    const finishStaging = beginStaging(roomId);
+    void buildDiagnosticsExport()
       .then(({ blob, fileName }) =>
         stageFiles([new File([blob], fileName, { type: 'application/json' })], {
           roomId,
@@ -1004,8 +1016,9 @@ export const useRoomInputAttachments = ({
       .catch((error: unknown) => {
         // eslint-disable-next-line no-console
         console.warn('[composer] could not attach app logs', error);
-      });
-  }, [stageFiles]);
+      })
+      .finally(finishStaging);
+  }, [beginStaging, stageFiles]);
 
   const pickFiles = useFilePicker(
     useCallback((files: File[]) => void stageFiles(files).catch(() => undefined), [stageFiles]),
@@ -1039,7 +1052,8 @@ export const useRoomInputAttachments = ({
     () => visibleItems.filter((item) => item.compression?.status === 'compressing').length,
     [visibleItems]
   );
-  const isPreparing = compressingCount > 0 || (pendingStagingCounts.get(listKey(roomId)) ?? 0) > 0;
+  const pendingStaging = useAtomValue(itemsAtom.pendingStaging);
+  const isPreparing = compressingCount > 0 || pendingStaging > 0;
   const hasSendableFiles = useAtomValue(
     useMemo(
       () =>
