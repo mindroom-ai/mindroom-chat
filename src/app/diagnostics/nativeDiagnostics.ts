@@ -1,4 +1,13 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import {
+  RESOURCE_GAUGES,
+  SAMPLE_REASONS,
+  getMindRoomDiagnosticsPlugin,
+  isFiniteNonNegative,
+  isNativeIOSDiagnosticsAvailable,
+  isNonNegativeInteger,
+  isResourceGaugeValue,
+  type ResourceSample,
+} from './nativeDiagnosticsBridge';
 
 export const NATIVE_DIAGNOSTICS_SCHEMA_VERSION = 1;
 
@@ -67,35 +76,8 @@ const TERMINATION_REASON =
 const WEB_CONTENT_EXIT_DOMAIN =
   /^(jetsam|signal|runningboard|guard|codesigning|dyld|libxpc|springboard|watchdog|none|other|unknown\(\d{1,19}\))$/;
 
-const RESOURCE_GAUGES = [
-  'room_live_events',
-  'thread_events',
-  'sdk_non_live_timelines',
-  'sdk_non_live_events',
-  'sdk_pending_pagination',
-  'thread_seed_events',
-  'cache_open_transactions',
-  'avatar_cache_entries',
-  'dom_nodes',
-  'shadow_dom_nodes',
-  'wasm_memory_mb',
-  'object_url_mb',
-  'image_decoded_mb',
-  'canvas_mb',
-] as const;
-const SAMPLE_REASONS = [
-  'start',
-  'interval',
-  'hidden',
-  'thread_open',
-  'plugin_panel_open',
-  'plugin_panel_close',
-] as const;
 const HOST_PRESSURE_LEVELS = ['normal', 'warning', 'critical'] as const;
 
-export type MemorySampleReason = (typeof SAMPLE_REASONS)[number];
-type ResourceGauges = Partial<Record<(typeof RESOURCE_GAUGES)[number], number>>;
-type ResourceSample = { reason: MemorySampleReason; gauges: ResourceGauges };
 type PreExitResources = {
   samples: Array<ResourceSample & { ageMs: number }>;
   hostPressure: Array<{ ageMs: number; level: (typeof HOST_PRESSURE_LEVELS)[number] }>;
@@ -157,14 +139,6 @@ export type NativeDiagnosticsSnapshot = Omit<
   currentSessionId: string | null;
 };
 
-type MindRoomDiagnosticsPlugin = {
-  read(): Promise<unknown>;
-  recordResourceSample(sample: ResourceSample): Promise<void>;
-  clearResourceSamples(): Promise<void>;
-};
-
-let mindRoomDiagnosticsPlugin: MindRoomDiagnosticsPlugin | undefined;
-
 export const createEmptyNativeDiagnosticsSnapshot = (
   status: Extract<
     NativeDiagnosticsSnapshot['status'],
@@ -181,18 +155,9 @@ export const createEmptyNativeDiagnosticsSnapshot = (
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isFiniteNonNegative = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0;
-
-const isNonNegativeInteger = (value: unknown): value is number =>
-  isFiniteNonNegative(value) && Number.isSafeInteger(value);
-
 const isUuid = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-
-const isResourceGaugeValue = (value: unknown): value is number =>
-  isNonNegativeInteger(value) && value <= 1_000_000_000;
 
 const hasValue = <T extends string>(values: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && (values as readonly string[]).includes(value);
@@ -352,45 +317,6 @@ const normalizeSnapshot = (value: unknown): NativeDiagnosticsSnapshot => {
       droppedEventCount + countOverflow + firstRetainedIndex
     ),
   };
-};
-
-const isNativeIOSDiagnosticsAvailable = (): boolean =>
-  Capacitor.isNativePlatform() &&
-  Capacitor.getPlatform() === 'ios' &&
-  Capacitor.isPluginAvailable('MindRoomDiagnostics');
-
-const getMindRoomDiagnosticsPlugin = (): MindRoomDiagnosticsPlugin => {
-  if (!mindRoomDiagnosticsPlugin) {
-    mindRoomDiagnosticsPlugin = registerPlugin<MindRoomDiagnosticsPlugin>('MindRoomDiagnostics');
-  }
-  return mindRoomDiagnosticsPlugin;
-};
-
-// The page does not send its own timestamp or identity. Native stamps the receipt before any reload.
-export const recordNativeResourceSample = (
-  reason: MemorySampleReason,
-  sample: Readonly<Record<string, unknown>>,
-  media?: Readonly<Record<string, number>>
-): void => {
-  if (!isNativeIOSDiagnosticsAvailable()) return;
-  const gauges: ResourceGauges = {};
-  for (const key of RESOURCE_GAUGES) {
-    const value = media?.[key] ?? sample[key];
-    const count = isFiniteNonNegative(value) ? Math.round(value) : undefined;
-    if (isResourceGaugeValue(count)) gauges[key] = count;
-  }
-  if (Object.keys(gauges).length === 0) return;
-  // An older iOS shell can have the read plugin but not the sample methods.
-  void getMindRoomDiagnosticsPlugin()
-    .recordResourceSample({ reason, gauges })
-    .catch(() => undefined);
-};
-
-export const clearNativeResourceSamples = (): void => {
-  if (!isNativeIOSDiagnosticsAvailable()) return;
-  void getMindRoomDiagnosticsPlugin()
-    .clearResourceSamples()
-    .catch(() => undefined);
 };
 
 export const readNativeDiagnostics = async (): Promise<NativeDiagnosticsSnapshot> => {

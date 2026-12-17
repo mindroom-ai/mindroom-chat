@@ -20,7 +20,7 @@ import {
   readAbnormalFlightRecorderSession,
   setFlightRecorderLastAction,
 } from './flightRecorder';
-import { clearNativeResourceSamples } from './nativeDiagnostics';
+import { clearNativeResourceSamples } from './nativeDiagnosticsBridge';
 
 export const DEEP_TRACE_SCHEMA_VERSION = 1;
 export const DEEP_TRACE_ENABLED_KEY = 'mindroom.diagnostics.deepTrace.enabled.v1';

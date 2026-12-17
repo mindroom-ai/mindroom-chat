@@ -10,7 +10,7 @@ import {
   clearNativeResourceSamples,
   recordNativeResourceSample,
   type MemorySampleReason,
-} from './nativeDiagnostics';
+} from './nativeDiagnosticsBridge';
 
 /**
  * Memory figures in the deep trace. The iOS app is killed for memory without a word in the web
