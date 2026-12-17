@@ -414,7 +414,7 @@ const fakeVerificationClock = () => {
 };
 
 it.each(['Matrix-only', 'hybrid'] as const)(
-  'waits for a valid slow Matrix hello and destination read before prompting (%s)',
+  'waits for slow Matrix verification both before and after consent (%s)',
   async (route) => {
     const hybrid = route === 'hybrid';
     const t = rig(hybrid ? hostnameConfig : undefined);
@@ -451,7 +451,7 @@ it.each(['Matrix-only', 'hybrid'] as const)(
     t.onHello.mockImplementation((...args) => {
       setTimeout(() => hello(...args), hybrid ? 14_500 : 13_000);
     });
-    t.onHttp.mockImplementation((...args) => {
+    t.onHttp.mockImplementationOnce((...args) => {
       // On hybrid, the cold probe and direct attempt run before both Matrix stages.
       setTimeout(() => http(...args), hybrid ? 29_500 : 18_000);
     });
@@ -469,11 +469,50 @@ it.each(['Matrix-only', 'hybrid'] as const)(
       ]);
       expect(t.host.requestManualPrompt).toHaveBeenCalledOnce();
       if (hybrid) expect(directTimedOut).toBe(true);
+
+      t.onHttp.mockImplementationOnce((...args) => {
+        setTimeout(() => http(...args), 18_000);
+      });
+      act(t.consent);
+      act(t.speech);
+      await act(() => vi.advanceTimersByTimeAsync(12_100));
+      expect(t.requests.map(({ method, path }) => [method, path])).toEqual([
+        ['GET', `${API}/destination`],
+        ['GET', `${API}/destination`],
+      ]);
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(t.requests.slice(2).map(({ method, path }) => [method, path])).toEqual([
+        ['POST', startPath],
+        ['POST', `${API}/calls/meeting-1/speech`],
+      ]);
+      expect(t.host.stop).not.toHaveBeenCalled();
+      if (hybrid) expect(stalledBody).toHaveBeenCalledOnce();
     } finally {
       timeout.mockRestore();
     }
   }
 );
+
+it('stops without admitting a call when the pinned Matrix read does not answer', async () => {
+  const t = rig();
+  await t.start();
+  const timeout = fakeVerificationClock();
+  t.onHttp.mockImplementationOnce(() => undefined);
+  try {
+    act(t.consent);
+    act(t.speech);
+    await act(() => vi.advanceTimersByTimeAsync(29_900));
+    expect(t.host.stop).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(t.host.stop).toHaveBeenCalledExactlyOnceWith('native-1');
+    expect(t.requests.map(({ method, path }) => [method, path])).toEqual([
+      ['GET', `${API}/destination`],
+      ['GET', `${API}/destination`],
+    ]);
+  } finally {
+    timeout.mockRestore();
+  }
+});
 
 const directRequests = (
   mx: MatrixClient,

@@ -24,6 +24,8 @@ export type MindroomRequestInit = RequestInit & {
   timeoutMs?: number;
   /** Override the direct attempt deadline for a buffered response, without shortening Matrix. */
   directTimeoutMs?: number;
+  /** Bound waiting for the direct health probe across link changes, without shortening either carrier. */
+  probeTimeoutMs?: number;
   /** Validated resource key for a GitHub read sent inside a proxy POST. */
   githubProxyReadPath?: string;
   /** Opt in to replay for stateless RPCs whose handler can safely run again across failover. */

@@ -3,15 +3,13 @@ import { getClientConfig } from '../../config/useClientConfig';
 import { resolveComputerApiUrl } from '../../computer/api';
 import { trustedServerOrigins } from '../../computer/agentServer';
 import { mindroomTransport } from '../../computer/mindroomTransport';
-import { DIRECT_HEALTH_PROBE_TIMEOUT_MS } from '../../computer/mindroomTransportLifecycle';
 import {
   resolveRoomMindroomTransport,
   roomPublishedMindroomOrigin,
 } from '../../computer/useRoomMindroomServer';
-import { DEFAULT_TIMEOUT_MS, readMindroomJson, responseTargetKeys } from '../../lib/mindroomHttp';
+import { readMindroomJson, responseTargetKeys } from '../../lib/mindroomHttp';
 import { MindroomServerError, untilAborted } from '../../lib/mindroomRequestError';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
-import { HELLO_TIMEOUT_MS } from '../../matrix/matrixHttpProtocol';
 import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { createSessionId, getActiveSession } from '../../matrix/session/sessions';
 import type { ExternalCallHttp } from './externalCall';
@@ -21,7 +19,7 @@ export const MEETING_VERIFICATION_TIMEOUT_MS = 12_000;
 export type MeetingDispatch = {
   http: ExternalCallHttp;
   authorize: () => boolean;
-  manualRequestTimeoutMs?: number;
+  usesMatrixVerification?: boolean;
 };
 type Deployment = { origin: string; authorize: () => boolean };
 
@@ -107,8 +105,7 @@ export async function resolveMeetingDispatch(
     : await resolveRoomMindroomTransport(client, room, signal);
   if (!route) return undefined;
   const { transport, authorizeTarget } = route;
-  const matrixPreflight = explicit && transport.hasMatrix;
-  const hybridPreflight = matrixPreflight && transport.hasDirect;
+  const hybrid = transport.hasMatrix && transport.hasDirect;
   let targetKey: string | undefined;
   const authorize = () => {
     const key = targetKey ?? transport.directOrigin;
@@ -127,14 +124,9 @@ export async function resolveMeetingDispatch(
   };
   return {
     authorize,
-    // A cold hybrid route can probe first, then use the full HTTPS verification window
-    // before falling back to Matrix discovery and the destination read.
-    ...(matrixPreflight && {
-      manualRequestTimeoutMs:
-        HELLO_TIMEOUT_MS +
-        DEFAULT_TIMEOUT_MS +
-        (hybridPreflight ? DIRECT_HEALTH_PROBE_TIMEOUT_MS + MEETING_VERIFICATION_TIMEOUT_MS : 0),
-    }),
+    get usesMatrixVerification() {
+      return targetKey ? targetKey !== transport.directOrigin : transport.hasMatrix;
+    },
     http: {
       request: <T>(path: string, init?: RequestInit) =>
         guarded(async () => {
@@ -150,7 +142,13 @@ export async function resolveMeetingDispatch(
           if (init?.method !== 'GET') throw denied();
           const { key, value } = await transport.withResponse(
             path,
-            hybridPreflight ? { ...init, directTimeoutMs: MEETING_VERIFICATION_TIMEOUT_MS } : init,
+            hybrid
+              ? {
+                  ...init,
+                  probeTimeoutMs: MEETING_VERIFICATION_TIMEOUT_MS,
+                  directTimeoutMs: MEETING_VERIFICATION_TIMEOUT_MS,
+                }
+              : init,
             async (response) => {
               if (!response.ok)
                 throw new MindroomServerError(

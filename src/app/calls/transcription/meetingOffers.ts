@@ -49,7 +49,9 @@ type Scope = {
   update: (patch: Partial<CaptureView>) => void;
 };
 
-type ManualCheck = { deadline?: AbortSignal; requesting?: boolean };
+type ManualCheck = {
+  stage: { phase: 'route' | 'request' | 'configure_or_prompt'; outerDeadline?: AbortSignal };
+};
 
 /** One account's verified offers. Discovery supplies hints, not routing or audience authority. */
 export function createMeetingOffers(
@@ -89,19 +91,16 @@ export function createMeetingOffers(
     manual?: ManualCheck
   ): Promise<VerifiedChoice> => {
     if (!roomIdValid(id) || !eligible(id)) throw new Error('Ineligible conversation');
-    const deadline = AbortSignal.timeout(MEETING_VERIFICATION_TIMEOUT_MS);
-    if (manual) manual.deadline = deadline;
-    let requestSignal = AbortSignal.any([signal, caller, deadline]);
-    const route = dispatch ?? (await resolveDispatch(id, requestSignal, manual !== undefined));
-    requestSignal.throwIfAborted();
+    const initialDeadline = AbortSignal.timeout(MEETING_VERIFICATION_TIMEOUT_MS);
+    const bounded = AbortSignal.any([signal, caller, initialDeadline]);
+    if (manual) manual.stage = { phase: 'route', outerDeadline: initialDeadline };
+    const route = dispatch ?? (await resolveDispatch(id, bounded, manual !== undefined));
+    bounded.throwIfAborted();
     if (!route?.authorize()) throw new Error('No trusted destination route');
-    if (manual) {
-      manual.requesting = true;
-      if (route.manualRequestTimeoutMs !== undefined) {
-        manual.deadline = AbortSignal.timeout(route.manualRequestTimeoutMs);
-        requestSignal = AbortSignal.any([signal, caller, manual.deadline]);
-      }
-    }
+    // Matrix discovery and the read are already bounded by the transport, even after consent.
+    const outerDeadline = route.usesMatrixVerification ? undefined : initialDeadline;
+    if (manual) manual.stage = { phase: 'request', outerDeadline };
+    const requestSignal = outerDeadline ? bounded : AbortSignal.any([signal, caller]);
     const result = await route.http.request(
       `/api/call-transcripts/v1/destination?${new URLSearchParams({ roomId: id })}`,
       { method: 'GET', signal: requestSignal, cache: 'no-store', redirect: 'error' }
@@ -246,9 +245,8 @@ export function createMeetingOffers(
     start: async (roomId?: string) => {
       if (busy() || get().status?.supported === false) return;
       const current = hints;
-      const manual: ManualCheck = {};
+      const manual: ManualCheck = { stage: { phase: 'route' } };
       const startedAt = performance.now();
-      let configuring = false;
       update({ roomId, pending: true, issue: undefined, result: undefined, gap: false });
       try {
         const rooms =
@@ -261,7 +259,7 @@ export function createMeetingOffers(
           (roomId === undefined && !sameManualIntent(current, hints))
         )
           return;
-        configuring = true;
+        manual.stage = { phase: 'configure_or_prompt' };
         if (!(await configure(rooms, false, roomId ?? current?.preferred ?? null)))
           throw new Error('No verified destinations');
         if (signal.aborted) return;
@@ -274,10 +272,8 @@ export function createMeetingOffers(
           const status = error instanceof MindroomServerError ? error.status : 0;
           recordDeepTraceEvent('calls.meeting.manual_verification_failed', {
             elapsed_ms: Math.round(performance.now() - startedAt),
-            route: !configuring && !manual.requesting,
-            request: !configuring && manual.requesting === true,
-            configure_or_prompt: configuring,
-            deadline_expired: !configuring && manual.deadline?.aborted === true,
+            [manual.stage.phase]: true,
+            outer_deadline_expired: manual.stage.outerDeadline?.aborted ?? null,
             ...(status > 0 && { http_status: status }),
           });
         }
