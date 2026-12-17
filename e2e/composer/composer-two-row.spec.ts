@@ -867,6 +867,8 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await checkAtMax(nav);
   await page.setViewportSize({ width: 1032, height: 900 });
   await nav.press('Home');
-  await page.getByRole('button', { name: 'Show Members', exact: true }).click();
+  // Widening the row can bring the saved Members panel back beside the room.
+  const showMembers = page.getByRole('button', { name: 'Show Members', exact: true });
+  if (await showMembers.isVisible()) await showMembers.click();
   await checkAtMax(page.getByRole('separator', { name: 'Resize member panel' }));
 });
