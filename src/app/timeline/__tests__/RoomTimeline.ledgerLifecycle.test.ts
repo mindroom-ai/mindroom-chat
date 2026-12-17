@@ -470,7 +470,15 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
-  it.each(['own', 'peer', 'lag', 'offline unread', 'changed unread', 'gap unread', 'read unread'] as const)(
+  it.each([
+    'own',
+    'peer',
+    'lag',
+    'offline unread',
+    'changed unread',
+    'gap unread',
+    'confirmed unread',
+  ] as const)(
     'keeps cached placement separate from follow until server catch-up (%s)',
     async (arrival) => {
       const { RoomTimeline } = await import('../RoomTimeline');
@@ -568,7 +576,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           expect(viewport().atBottom).toBe(false);
           scrollToEnd.mockClear();
           await act(async () => {
-            if (arrival === 'read unread') {
+            if (arrival === 'confirmed unread') {
               lastRead = visibleRowId;
               synthetic = lastRead;
             }
@@ -584,7 +592,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           });
           expect(scrollToEnd).not.toHaveBeenCalled();
           expect(scrollElement.scrollTop).toBe(3400);
-          if (arrival === 'read unread') {
+          if (arrival === 'confirmed unread') {
             expect(viewport().tiles.readUptoAbsoluteIndex).toBeUndefined();
             expect(owner.isFollowing(scrollElement)).toBe(true);
             return;

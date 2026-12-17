@@ -665,7 +665,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       pinRef.current = undefined;
       return;
     }
-    if (!bottomFollow.isArmed() && !pinRef.current?.followGrowth) pinRef.current = undefined;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
     // At the end of a held list, the row correction has already put the reader where the
     // list will end after shrink renders. Pinning to the current end would reveal a blank band.
@@ -678,6 +677,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         scrollToBottom(scrollElement, 'instant');
     }
     markPinned(scrollElement);
+    if (!bottomFollow.isArmed() && !pinRef.current?.followGrowth) {
+      pinRef.current = undefined;
+      bottomFollow.resampleEdge();
+    }
   });
 
   useLayoutEffect(() => {
@@ -727,10 +730,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       atObservedEdge = atEdge;
       framesAtGesture = roomFrameCount();
     };
-    // Sample the actual edge and frame baseline at dismissal, before another frame arrives.
-    const stopWatchingRowLayers = bottomFollow.onRowLayersClosed(() =>
-      resetGrowthFollow(isAtLatestEdge(scrollElement, latestRef.current.latestAtTop))
-    );
+    // A one-shot landing or dismissal can precede the browser's scroll event.
+    const stopWatchingEdge = bottomFollow.onEdgeReset(() => {
+      lastTop = scrollElement.scrollTop;
+      resetGrowthFollow(isAtLatestEdge(scrollElement, latestRef.current.latestAtTop));
+    });
     const release = (keepReaderChoice = false, scrollRelease = false) => {
       const cur = latestRef.current;
       if (cur.threadOpening?.trace && isOpening())
@@ -1066,7 +1070,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     }
     return () => {
       observer?.disconnect();
-      stopWatchingRowLayers();
+      stopWatchingEdge();
       listeners.abort();
       if (contact) bottomFollow.endContact(contact);
       READER_INTENT_EVENTS.forEach((name) => {

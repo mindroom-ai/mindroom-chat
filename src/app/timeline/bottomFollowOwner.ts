@@ -33,7 +33,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   const canFollowEdge = () => allowEdge?.() ?? true;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
-  let onRowLayersClosed: (() => void) | undefined;
+  let onEdgeReset: (() => void) | undefined;
   const hasActiveRowLayer = () => rowLayers.size > 0;
   const canAutoWrite = () => !contact && !hasActiveRowLayer();
   const cancelPins = () => {
@@ -78,13 +78,14 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       opening = false;
       cancelPins();
       return () => {
-        if (rowLayers.delete(layer) && rowLayers.size === 0) onRowLayersClosed?.();
+        if (rowLayers.delete(layer) && rowLayers.size === 0) onEdgeReset?.();
       };
     },
-    onRowLayersClosed: (notify: () => void) => {
-      onRowLayersClosed = notify;
+    resampleEdge: () => onEdgeReset?.(),
+    onEdgeReset: (notify: () => void) => {
+      onEdgeReset = notify;
       return () => {
-        onRowLayersClosed = undefined;
+        onEdgeReset = undefined;
       };
     },
     canAutoWrite,

@@ -1362,7 +1362,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       visit,
       trace: openingTrace,
       hasRows: threadEvents.length > 0,
-      placement: () => opening.placement(openingRevealed()),
+      placement: () => {
+        const next = opening.placement(openingRevealed());
+        if (next !== 'latest' || !openingRevealed() || bottomFollow.canFollowEdge()) return next;
+        bottomFollow.finishPlacement(visit);
+        return undefined;
+      },
       scrollThreadToEnd,
       setAtBottom: (value) => {
         setAtBottom(value);
