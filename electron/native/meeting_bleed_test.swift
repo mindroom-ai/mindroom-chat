@@ -2,6 +2,7 @@ import AVFoundation
 import CoreAudio
 import Darwin
 import Foundation
+import ObjectiveC
 
 enum MeetingBleedTests {
     private static let size = MeetingStretcher.frameSize
@@ -410,8 +411,28 @@ enum MeetingBleedTests {
     private final class FailingConverter: AVAudioConverter, @unchecked Sendable {
         var failNext = false
 
-        override func convert(to outputBuffer: AVAudioBuffer, error: NSErrorPointer,
-                              withInputFrom inputBlock: AVAudioConverterInputBlock) -> AVAudioConverterOutputStatus {
+        // Swift imports the input block with different escaping rules across SDKs.
+        // Install the override at the unchanged Objective-C selector on this test subclass only.
+        private static let installOverride: Void = {
+            let selector = #selector(AVAudioConverter.convert(to:error:withInputFrom:))
+            let method = class_getInstanceMethod(AVAudioConverter.self, selector)!
+            let convert: @convention(block) (
+                FailingConverter, AVAudioBuffer, NSErrorPointer, @escaping AVAudioConverterInputBlock
+            ) -> AVAudioConverterOutputStatus = { converter, output, error, input in
+                converter.convertOrFail(to: output, error: error, withInputFrom: input)
+            }
+            let installed = class_addMethod(FailingConverter.self, selector, imp_implementationWithBlock(convert),
+                                            method_getTypeEncoding(method))
+            precondition(installed)
+        }()
+
+        override init?(from fromFormat: AVAudioFormat, to toFormat: AVAudioFormat) {
+            Self.installOverride
+            super.init(from: fromFormat, to: toFormat)
+        }
+
+        private func convertOrFail(to outputBuffer: AVAudioBuffer, error: NSErrorPointer,
+                                   withInputFrom inputBlock: @escaping AVAudioConverterInputBlock) -> AVAudioConverterOutputStatus {
             if failNext { failNext = false; return .error }
             return super.convert(to: outputBuffer, error: error, withInputFrom: inputBlock)
         }
@@ -483,7 +504,8 @@ enum MeetingBleedTests {
         var stretcher = MeetingStretcher(), frameTimes = [Double?]()
         let probe: MeetingStretcher.Preprocess = { frameTimes.append($1); return ($0, .pass) }
         let half = [Int16](repeating: 2000, count: 160)
-        for (i, stamp) in [epoch, nil, epoch + 0.02, epoch + 0.03 + 1 / 16_000, epoch + 0.04, epoch + 0.05].enumerated() {
+        let stamps: [Double?] = [epoch, nil, epoch + 0.02, epoch + 0.03 + 1 / 16_000, epoch + 0.04, epoch + 0.05]
+        for (i, stamp) in stamps.enumerated() {
             _ = stretcher.append(half, atMs: Int64(i * 10), hostTimeSec: stamp, preprocess: probe)
         }
         precondition(frameTimes == [nil, nil, epoch + 0.04], "A partial frame must not bridge a missing stamp or one-sample gap")
