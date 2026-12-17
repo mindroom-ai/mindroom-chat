@@ -115,13 +115,19 @@ it.each([
     if (decrypting) {
       vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((candidate) => {
         if (!candidate.isEncrypted()) return Promise.resolve();
-        return candidate.getDecryptionPromise() ?? candidate.attemptDecryption({
-          decryptEvent: () => new Promise((resolve) => {
-            finishDecryptions.set(candidate.getId()!, () => resolve({
-              clearEvent: { type: receipt().getType(), content: receipt().getContent() },
-            }));
-          }),
-        });
+        return (
+          candidate.getDecryptionPromise() ??
+          candidate.attemptDecryption({
+            decryptEvent: () =>
+              new Promise((resolve) => {
+                finishDecryptions.set(candidate.getId()!, () =>
+                  resolve({
+                    clearEvent: { type: receipt().getType(), content: receipt().getContent() },
+                  })
+                );
+              }),
+          })
+        );
       });
     }
     const cachedReply = change === 'cold cached reply with winner';
@@ -142,7 +148,10 @@ it.each([
         content: { 'm.relates_to': receipt().getRelation(), ciphertext: 'opaque' },
       };
       const history = decrypting
-        ? [event('$accepted', -1000, encrypted), event('$other', -900, { ...encrypted, sender: viewer })]
+        ? [
+            event('$other', -900, { ...encrypted, sender: viewer }),
+            event('$accepted', -1000, encrypted),
+          ]
         : change === 'cold with winner' || cachedReply
           ? [receipt()]
           : change === 'cold with edit'
@@ -150,7 +159,10 @@ it.each([
             : [];
       if (change === 'cold fetch failed' || change === 'cold winner already synced')
         request.mockRejectedValueOnce(new Error('offline'));
-      else request.mockResolvedValue({ chunk: [...history.map((candidate) => candidate.event), question.event] });
+      else
+        request.mockResolvedValue({
+          chunk: [...history.map((candidate) => candidate.event), question.event],
+        });
     } else {
       room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
       await room.createThread('$root', root, [], false).initialize();
@@ -203,8 +215,9 @@ it.each([
       try {
         const loaded = room.getThread('$root')?.events ?? [];
         for (const id of ['$accepted', '$other']) {
-          expect(loaded.find((candidate) => candidate.getId() === id)?.getDecryptionPromise())
-            .toBeInstanceOf(Promise);
+          expect(
+            loaded.find((candidate) => candidate.getId() === id)?.getDecryptionPromise()
+          ).toBeInstanceOf(Promise);
         }
         expect(send).not.toHaveBeenCalled();
         await act(async () => finishDecryptions.get('$accepted')?.());
