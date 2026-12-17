@@ -1318,6 +1318,38 @@ describe('useToolTraceMarkerParserOptions', () => {
     expect(hydratedMarkup).toMatch(toolCountLabel(1));
   });
 
+  it.each([
+    ['loading', 'Still loading…'],
+    ['unavailable', 'Tool details unavailable.'],
+  ] as const)('keeps a %s trace distinct from running or completed calls', (status, hint) => {
+    const html = '<p>🔧 <code>read_file</code> [1] ⏳</p><p>🔧 <code>read_file</code> [2] ⏳</p>';
+    const opts = markerParserOptions(
+      createBaseOpts(),
+      {
+        formatted_body: html,
+        'io.mindroom.tool_trace': {
+          version: 2,
+          events: [{ type: 'tool_call_completed', tool_name: 'read_file', result_preview: 'Done' }],
+        },
+      },
+      status
+    );
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(parse(html, opts));
+    });
+
+    const toggle = renderer.root.findByType('button');
+    expect(collectTextContent(renderer.toJSON())).toContain('Used 2 tools');
+    act(() => {
+      toggle.props.onClick();
+    });
+    expect(toolRowText(renderer, 1)).toContain('Done');
+    expect(renderer.root.findAll((node) => node.props['data-tool-index'] === 2)).toEqual([]);
+    expect(collectTextContent(renderer.toJSON())).toContain(hint);
+    act(() => renderer.unmount());
+  });
+
   it('summarizes tool calls and lists each with its arguments and result', () => {
     const html = '<p>🔧 <code>web_search</code> [1]</p><p>🔧 <code>read_file</code> [2]</p>';
     const renderer = renderTreeWithToolTrace(html, {
