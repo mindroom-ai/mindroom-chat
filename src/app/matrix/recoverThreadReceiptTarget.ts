@@ -8,6 +8,7 @@ import {
   confirmedReceiptTarget,
   receiptTargetThreadId,
   threadTargetLookup,
+  type TargetLookup,
 } from './receiptTargets';
 import { getThreadReceiptTargetTs, rememberThreadReceiptTargets } from './threadReceiptTargets';
 
@@ -50,19 +51,19 @@ export const recoverThreadReceiptTarget = async (
   const local = findLocal(eventId);
   if (receiptTargetThreadId(roomId, local, findLocal) !== undefined) return;
 
-  const fetchExact = async (id: string) => {
+  const fetchInRoom = async (id: string) => {
     try {
       const raw = await mx.fetchRoomEvent(roomId, id, {
         abortSignal: signal,
         localTimeoutMs: 8000,
       });
-      if (confirmsTarget(raw, id) && raw.room_id === roomId) return raw;
+      if (isRecord(raw) && raw.room_id === roomId) return raw;
     } catch {
       // A failed read is not evidence. A later Activity visit can try again.
     }
     return undefined;
   };
-  const raw = local ?? (await fetchExact(eventId));
+  const raw = local ?? (await fetchInRoom(eventId));
   if (
     !confirmsTarget(raw, eventId) ||
     (raw.room_id !== undefined && raw.room_id !== roomId) ||
@@ -70,12 +71,12 @@ export const recoverThreadReceiptTarget = async (
   )
     return;
   const relation = isRecord(raw.content) && raw.content['m.relates_to'];
-  let parentId: string | undefined;
-  let parent: Record<string, unknown> | undefined;
+  let find: TargetLookup = () => undefined;
   if (isRecord(relation) && relation.rel_type === RelationType.Replace) {
-    parentId = isEventId(relation.event_id) ? relation.event_id : undefined;
-    if (!parentId || parentId === eventId || isKnownRedactedEventId(room, parentId)) return;
-    parent = findLocal(parentId) ?? (await fetchExact(parentId));
+    const parentId = relation.event_id;
+    if (!isEventId(parentId) || parentId === eventId || isKnownRedactedEventId(room, parentId))
+      return;
+    const parent = findLocal(parentId) ?? (await fetchInRoom(parentId));
     if (
       !confirmsTarget(parent, parentId) ||
       typeof raw.sender !== 'string' ||
@@ -83,12 +84,7 @@ export const recoverThreadReceiptTarget = async (
       !current(parentId)
     )
       return;
+    find = (id) => (id === parentId ? parent : undefined);
   }
-  rememberThreadReceiptTargets(userId, roomId, [
-    {
-      threadId,
-      raw,
-      find: (id) => (id === parentId ? parent : undefined),
-    },
-  ]);
+  rememberThreadReceiptTargets(userId, roomId, [{ threadId, raw, find }]);
 };

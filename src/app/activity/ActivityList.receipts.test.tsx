@@ -26,6 +26,7 @@ import {
   buildCrossRoomThreadIndexEntry,
   crossRoomThreadIndexAtom,
 } from '../threads/cross-room/crossRoomThreadIndex';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { ActivityList } from './ActivityList';
 import { ActivityRowsFeature } from './ActivityRowsFeature';
 import { activityUnreadOnlyAtom } from './activityState';
@@ -35,14 +36,6 @@ vi.mock('../agent-audit/useAgentAudit', () => ({ useAgentAuditAvailable: () => f
 const me = '@reader:example.org';
 const roomId = '!receipt-test:example.org';
 const now = Date.now();
-
-const deferredEvent = () => {
-  let resolve!: (event: IEvent) => void;
-  const promise = new Promise<IEvent>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
 
 const setup = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: me });
@@ -144,7 +137,7 @@ it.each([
   async ({ type, newer }) => {
     const { mx, room, mount, addThread } = setup();
     const { parent, finish, addNewerReply } = addThread('root', type);
-    const response = deferredEvent();
+    const response = deferred<IEvent>();
     const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (_roomId, id) => {
       if (id === finish.event_id) return response.promise;
       if (id === parent.event_id) return parent;
@@ -182,8 +175,8 @@ it('only requests visible, acknowledged targets and discards failed or late proo
   const failed = addThread('failed', ReceiptType.Read).finish;
   const late = addThread('late', ReceiptType.ReadPrivate).finish;
   addThread('synthetic', ReceiptType.Read, true);
-  const first = deferredEvent();
-  const last = deferredEvent();
+  const first = deferred<IEvent>();
+  const last = deferred<IEvent>();
   const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (_roomId, id) => {
     if (id === wrong.event_id) return first.promise;
     if (id === late.event_id) return last.promise;

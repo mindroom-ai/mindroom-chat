@@ -277,13 +277,18 @@ const maxOf = (...values: Array<number | undefined>): number | undefined => {
   return known.length > 0 ? Math.max(...known) : undefined;
 };
 
-const unthreadedReceipts = (room: Room, userId: string) => {
+const seenReceipts = (room: Room, userId: string, threadId: string): SeenReceipt[] => {
   const seen = namedEvents.get(room)?.seen;
-  const receipts: { eventId: string | undefined; ts: number }[] = [];
+  const receipts: SeenReceipt[] = [];
   for (const type of readTypes) {
-    const receipt = seen?.get(seenReceiptKey(userId, type, ''));
+    const receipt = seen?.get(seenReceiptKey(userId, type, threadId));
     if (receipt) receipts.push(receipt);
   }
+  return receipts;
+};
+
+const unthreadedReceipts = (room: Room, userId: string) => {
+  const receipts: { eventId: string | undefined; ts: number }[] = seenReceipts(room, userId, '');
   const sdk = room?.getLastUnthreadedReceiptFor?.(userId);
   if (sdk) receipts.push({ eventId: unthreadedReceiptEvents.get(sdk), ts: sdk.ts });
   return receipts;
@@ -303,27 +308,17 @@ export const unthreadedReceiptReadTs = (
   );
 
 /** Main-timeline and unthreaded receipts only. */
-export const contextReceiptReadTs = (room: Room, userId: string, lookup?: RoomReceiptLookup) => {
-  const seen = namedEvents.get(room)?.seen;
-  return maxOf(
+export const contextReceiptReadTs = (room: Room, userId: string, lookup?: RoomReceiptLookup) =>
+  maxOf(
     unthreadedReceiptReadTs(room, userId, room, lookup),
-    ...readTypes.map((type) => {
-      const main = seen?.get(seenReceiptKey(userId, type, MAIN_ROOM_TIMELINE));
-      return main && receiptReadTs(room, room, main.eventId, main.ts, lookup, userId);
-    })
+    ...seenReceipts(room, userId, MAIN_ROOM_TIMELINE).map(({ eventId, ts }) =>
+      receiptReadTs(room, room, eventId, ts, lookup, userId)
+    )
   );
-};
 
 /** Only the user's acknowledged receipts in this scope, not the SDK's local echoes. */
-export const acknowledgedThreadReceiptEventIds = (room: Room, userId: string, threadId: string) => {
-  const ids = new Set<string>();
-  const seen = namedEvents.get(room)?.seen;
-  for (const type of readTypes) {
-    const receipt = seen?.get(seenReceiptKey(userId, type, threadId));
-    if (receipt) ids.add(receipt.eventId);
-  }
-  return ids;
-};
+export const acknowledgedThreadReceiptEventIds = (room: Room, userId: string, threadId: string) =>
+  new Set(seenReceipts(room, userId, threadId).map(({ eventId }) => eventId));
 
 export const threadedReceiptEventIds = (
   room: Room,
