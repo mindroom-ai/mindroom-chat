@@ -6,8 +6,10 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
 import { LIVE_FRAME_EVENT_TYPE } from '../matrix/protocol/liveFrame';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { STREAM_IDLE_LIMIT_MS } from '../messages/replyTiming';
 import { bindLiveReplyFrames } from '../messages/live/bindLiveReplyFrames';
 import { roomQuietNotices } from './membershipFolds';
 import { SilentRunLiveCard } from './SilentRunLiveCard';
@@ -42,7 +44,7 @@ const fixture = () => {
       content,
     });
   const parent = event('m.room.message', '$quiet', notice);
-  const checkpoint = (body: string) => {
+  const checkpoint = (body: string, offset = 10) => {
     const content = { ...notice, body, 'io.mindroom.stream_status': 'streaming' };
     return event(
       'm.room.message',
@@ -53,7 +55,7 @@ const fixture = () => {
         'm.new_content': content,
         'm.relates_to': { rel_type: 'm.replace', event_id: '$quiet' },
       },
-      10
+      offset
     );
   };
   const cards = () => {
@@ -79,7 +81,10 @@ const fixture = () => {
   return { mx, room, event, parent, checkpoint, cards };
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 it('opens room-mode quiet progress from ordinary sync history without a lease or frames', async () => {
   const { room, parent, checkpoint, cards } = fixture();
@@ -155,4 +160,62 @@ it('shows live frames only in expanded Working and retires the disclosure on ord
   } finally {
     stopFrames();
   }
+});
+
+
+it('stops abandoned progress after the newest durable checkpoint ages out, including on reload', async () => {
+  vi.useFakeTimers();
+  const { room, parent, checkpoint, cards } = fixture();
+  const edit = checkpoint('Latest draft', STREAM_IDLE_LIMIT_MS - 60_000);
+  await room.addLiveEvents([parent, edit], { addToState: false });
+  vi.setSystemTime(parent.getTs() + STREAM_IDLE_LIMIT_MS + 1);
+  const view = render(cards());
+  fireEvent.click(screen.getByRole('button', { name: /working/i }));
+  expect(screen.getByText('Latest draft')).toBeTruthy();
+
+  // An already-mounted disclosure ages out on the existing shared clock, without a sync update.
+  vi.setSystemTime(edit.getTs() + STREAM_IDLE_LIMIT_MS);
+  act(() => vi.advanceTimersByTime(1_000));
+  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  expect(screen.queryByText('Latest draft')).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+
+  view.unmount();
+  render(cards());
+  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  expect(screen.getByText('Interrupted')).toBeTruthy();
+});
+
+it('keeps old room progress live only with a matching unexpired lease', async () => {
+  vi.useFakeTimers();
+  const { room, parent, cards, event } = fixture();
+  await room.addLiveEvents([parent], { addToState: false });
+  vi.setSystemTime(parent.getTs() + STREAM_IDLE_LIMIT_MS + 1);
+  const lease = (thread_id: string | null, sender = AGENT) => new MatrixEvent({
+    ...event(MINDROOM_ACTIVE_RUNS_EVENT, `$lease-${sender}-${thread_id}`, {
+      version: 1, updated_at: Date.now(), ttl_ms: 30_000, threads: [{ thread_id }],
+    }).event,
+    state_key: sender,
+    sender,
+  });
+  await room.addLiveEvents([lease('$other-thread'), lease(null, '@mindroom_other:example.org')], {
+    addToState: true,
+  });
+  render(cards());
+  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  await act(async () => room.addLiveEvents([lease(null)], { addToState: true }));
+  expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
+  act(() => vi.advanceTimersByTime(30_001));
+  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+});
+
+it('does not show fresh quiet progress from a sender known to have left', async () => {
+  const { room, parent, cards, event } = fixture();
+  await room.addLiveEvents([parent], { addToState: false });
+  await room.addLiveEvents([new MatrixEvent({
+    ...event('m.room.member', '$left', { membership: 'leave' }).event,
+    state_key: AGENT,
+  })], { addToState: true });
+  render(cards());
+  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
 });

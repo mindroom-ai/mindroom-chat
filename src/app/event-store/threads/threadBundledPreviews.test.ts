@@ -2,12 +2,14 @@ import {
   FeatureSupport,
   MatrixClient,
   MatrixEvent,
+  ReceiptType,
   Room,
   Thread,
   type IEvent,
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord } from './threadRecord';
+import { matchesThreadPeopleFilter } from './threadPeopleFilter';
 import { resolveThreadPresentationSnapshot } from './threadPresentation';
 import type { ThreadSource } from './threadRevision';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../../matrix/protocol/secretRequest';
@@ -334,25 +336,86 @@ describe('fresh-device bundled thread presentation', () => {
     expect(value.latestReplyPreviewText).toBeUndefined();
   });
 
-  it('keeps the only bundled public reply while a newer quiet reply is working', () => {
-    const earlier = reply('$earlier', 'Public finding', 2000);
-    const { room, root } = fixture({ latest_event: earlier, 'io.mindroom.latest_reply': earlier });
-    const raw = reply('$quiet', 'Private draft', 3000);
-    const draft = new MatrixEvent({
-      ...raw,
-      room_id: roomId,
-      content: {
-        ...raw.content,
-        msgtype: 'm.notice',
-        'io.mindroom.stream_status': 'streaming',
-        'io.mindroom.quiet_progress': true,
-        'io.mindroom.suppress_push': true,
-      },
+  const quietReply = () => {
+    const draft = reply('$quiet', 'Private draft', 3000);
+    Object.assign(draft.content, {
+      msgtype: 'm.notice',
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.quiet_progress': true,
+      'io.mindroom.suppress_push': true,
     });
+    return draft;
+  };
+
+  it('keeps the bundled unedited public reply visible and unread when the SDK only knows the quiet reply', () => {
+    const earlier = { ...reply('$earlier', 'Public finding', 2000), sender: '@writer:example.org' };
+    const { room, root, mx } = fixture({
+      count: 2,
+      latest_event: quietReply(),
+      'io.mindroom.latest_reply': earlier,
+    });
+    const support = Thread.hasServerSideSupport;
+    const threads = vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
     setKnownMindroomAgents(userId, new Set([author]));
     try {
-      expect(presentation(room, root, [draft]).latestReplyPreviewText).toBe('Public finding');
+      room.processThreadRoots([root], false);
+      const thread = room.getThread(rootId)!;
+      expect(thread.replyToEvent?.getId()).toBe('$quiet');
+      expect(thread.findEventById('$earlier')).toBeUndefined();
+      const card = () =>
+        buildCompactThreadCardViewModelFromRecord({
+          record: buildThreadRecord({ room, threadRootId: rootId, currentUserId: userId }),
+          room, mx, useAuthentication: false,
+        });
+      expect(card().previewText).toContain('Public finding');
+      expect(card().isUnread).toBe(true);
+      room.addReceipt(new MatrixEvent({
+        type: 'm.receipt',
+        room_id: roomId,
+        content: { $earlier: { [ReceiptType.Read]: { [userId]: { ts: 4100, thread_id: rootId } } } },
+      }));
+      expect(card().isUnread).toBe(false);
+      // The same wire flags on a non-agent's reply cannot hide that newer unread reply.
+      setKnownMindroomAgents(userId, new Set());
+      expect(card().isUnread).toBe(true);
+      expect(card().previewText).toContain('Private draft');
     } finally {
+      Thread.hasServerSideSupport = support;
+      threads.mockRestore();
+      setKnownMindroomAgents(userId, new Set());
+    }
+  });
+
+  it('does not make a quiet-only sender a contributor on a loaded thread card', () => {
+    const { room, root, mx } = fixture({});
+    const support = Thread.hasServerSideSupport;
+    const threads = vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    Thread.hasServerSideSupport = FeatureSupport.None;
+    const draft = new MatrixEvent({ ...quietReply(), room_id: roomId });
+    try {
+      room.createThread(rootId, root, [draft], false);
+      const writer = '@writer:example.org';
+      const record = () => buildThreadRecord({
+        room, threadRootId: rootId, fallbackParticipantIds: [writer],
+      });
+      const avatars = (value: ReturnType<typeof record>) =>
+        buildCompactThreadCardViewModelFromRecord({
+          record: value, room, mx, useAuthentication: false,
+        }).participants.map(({ userId: id }) => id);
+      const before = record();
+      expect(avatars(before)).toContain(author);
+      expect(matchesThreadPeopleFilter(before, [author])).toBe(true);
+      setKnownMindroomAgents(userId, new Set([author]));
+      const after = record();
+      expect(avatars(after)).toEqual([writer, userId]);
+      expect(after.presentation.replyParticipantIds).toEqual([writer]);
+      expect(matchesThreadPeopleFilter(after, [author])).toBe(false);
+      expect(matchesThreadPeopleFilter(after, [writer])).toBe(true);
+      expect(after.status.replyCount).toBe(before.status.replyCount);
+    } finally {
+      Thread.hasServerSideSupport = support;
+      threads.mockRestore();
       setKnownMindroomAgents(userId, new Set());
     }
   });
