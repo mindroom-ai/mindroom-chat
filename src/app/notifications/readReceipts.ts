@@ -478,10 +478,10 @@ export const markThreadAsRead = async (
   hideActivity: boolean,
   seen?: MatrixEvent,
   shown?: readonly MatrixEvent[],
-  opening?: { target: MatrixEvent | undefined; stillShown: () => boolean }
+  opening?: { target: MatrixEvent | undefined }
 ): Promise<void> => {
   // A thread still being created has nothing the server could acknowledge.
-  if (!isConfirmedMatrixEventId(rootId) || opening?.stillShown() === false) return;
+  if (!isConfirmedMatrixEventId(rootId)) return;
   const room = mx.getRoom(roomId);
   if (!room) return;
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
@@ -491,7 +491,6 @@ export const markThreadAsRead = async (
   const known = newer(tail?.target, isConfirmed(seen) ? seen : undefined);
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
-  if (opening?.stillShown() === false) return;
   const fetched =
     !opening && !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
   const target = opening

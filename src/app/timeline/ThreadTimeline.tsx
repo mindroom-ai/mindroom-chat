@@ -1368,17 +1368,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const readerSees = useReaderSees();
   const opened = useViewScopedFlag(visit);
   useLayoutEffect(() => {
-    const attempt = opened.current;
-    if (hideOpeningThreadRows || !opening || attempt.value) return;
-    const visible = () =>
-      opened.current === attempt && !!scrollRef.current?.clientHeight && readerSees();
-    attempt.value = true;
+    if (hideOpeningThreadRows || !opening || opened.current.value) return;
+    opened.current.value = true;
     bottomFollow.disarm();
     // The divider is emitted by the message renderer, not by the virtual row shell.
     const presented = opening.eventId
       ? unreadMarkerRef.current
       : ledger.virtualInnerRef.current?.querySelector('[data-message-id]');
-    if (presented && visible()) {
+    if (presented && scrollRef.current?.clientHeight && readerSees()) {
+      // Visibility is the commit point; Back cannot cancel the frozen scoped receipt.
       void markThreadAsRead(
         mx,
         room.roomId,
@@ -1386,7 +1384,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         settings.hideActivity,
         undefined,
         opening.events,
-        { target: opening.target, stillShown: visible }
+        { target: opening.target }
       );
     }
   }, [

@@ -162,7 +162,6 @@ it('acknowledges the opening finish on an older reply, not a replacement that ar
   const target = threadOpeningReceiptTarget(mx.getRoom() as never, THREAD_ID, shown);
   const read = markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, true, undefined, shown, {
     target,
-    stillShown: () => true,
   });
   tail.makeReplaced(editIn('$later-finish', 5, '$tail', 'completed'));
   await read;
