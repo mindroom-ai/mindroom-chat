@@ -12,8 +12,10 @@ export const FileCard = style([
   },
 ]);
 
+const compactInlineSize = '29rem';
+
 export const CompactFileCard = style({
-  inlineSize: '29rem',
+  inlineSize: compactInlineSize,
   maxInlineSize: '100%',
 });
 
@@ -27,6 +29,9 @@ export const FileRow = style({
   paddingBlock: config.space.S200,
   paddingInline: `${config.space.S300} ${config.space.S200}`,
 });
+
+// Only the drawer needs the extra width. Keep the row's actions at their collapsed positions.
+globalStyle(`${CompactFileCard} > ${FileRow}`, { maxInlineSize: compactInlineSize });
 
 export const FileIdentity = style({
   display: 'flex',
