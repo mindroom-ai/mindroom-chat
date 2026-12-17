@@ -1,8 +1,49 @@
 import { createClient, MemoryStore } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { closeClient, isClientClosed, markClientClosed, onClientClose } from './closeClient';
+import {
+  closeClient,
+  isClientClosed,
+  isClientDeactivated,
+  markClientClosed,
+  markClientDeactivated,
+  onClientClose,
+  onClientDeactivate,
+} from './closeClient';
 
 describe('closeClient', () => {
+  it('deactivates the account once while keeping the transport open until close', () => {
+    const client = createClient({ baseUrl: 'https://matrix.example' });
+    const calls: string[] = [];
+    onClientDeactivate(client, () => calls.push('deactivate'));
+    onClientClose(client, () => calls.push('close'));
+
+    markClientDeactivated(client);
+    onClientDeactivate(client, () => calls.push('late'));
+    expect(isClientDeactivated(client)).toBe(true);
+    expect(isClientClosed(client)).toBe(false);
+    expect(calls).toEqual(['deactivate', 'late']);
+
+    markClientClosed(client);
+    expect(calls).toEqual(['deactivate', 'late', 'close']);
+  });
+
+  it('marks both phases before deactivation hooks run during a direct close', () => {
+    const client = createClient({ baseUrl: 'https://matrix.example' });
+    const calls: string[] = [];
+    onClientClose(client, () => calls.push('close'));
+    const unsubscribe = onClientClose(client, () => calls.push('cancelled'));
+    onClientDeactivate(client, () => {
+      expect(isClientDeactivated(client)).toBe(true);
+      expect(isClientClosed(client)).toBe(true);
+      unsubscribe();
+      onClientClose(client, () => calls.push('late'));
+      calls.push('deactivated');
+    });
+
+    markClientClosed(client);
+    expect(calls).toEqual(['late', 'deactivated', 'close']);
+  });
+
   it('stops the client and then closes its sync store', () => {
     const calls: string[] = [];
     const client = {
