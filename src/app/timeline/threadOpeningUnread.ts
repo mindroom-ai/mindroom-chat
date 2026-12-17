@@ -5,7 +5,7 @@ import { isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { getEditedEvent } from '../matrix/room';
 
-/** The first unread row we can identify in the history available at opening. */
+/** The first unread row, null when caught up, or undefined when the boundary is unknown. */
 export const firstUnreadThreadRow = ({
   room,
   thread,
@@ -13,6 +13,7 @@ export const firstUnreadThreadRow = ({
   viewerId,
   events,
   historyStartsAtRoot,
+  serverSyncApplied,
   visibleRow,
 }: {
   room: Room;
@@ -21,11 +22,13 @@ export const firstUnreadThreadRow = ({
   viewerId: string;
   events: readonly MatrixEvent[];
   historyStartsAtRoot: boolean;
+  serverSyncApplied: boolean;
   visibleRow: (event: MatrixEvent) => string | undefined;
-}): string | undefined => {
+}): string | null | undefined => {
   const root = events.find((event) => event.getId() === threadId);
   const rootRow = root && visibleRow(root);
-  if (root && rootRow && isMainTimelineMessageUnread(room, root, viewerId)) return rootRow;
+  if (serverSyncApplied && root && rootRow && isMainTimelineMessageUnread(room, root, viewerId))
+    return rootRow;
   const replies = events.flatMap((event) => {
     const id = event.getId();
     if (!id || event.status || event.threadRootId !== threadId || !isUnreadWorthyReply(event, room))
@@ -47,7 +50,8 @@ export const firstUnreadThreadRow = ({
       unresolved = true;
     },
   });
-  if (unresolved) return undefined;
+  // An absent receipt in a cached preview is not evidence of an unread backlog.
+  if (unresolved || (!serverSyncApplied && state.readPositions.size === 0)) return undefined;
   // A receipt inside the loaded window can establish the boundary without older pages.
   if (!historyStartsAtRoot && !replies.some(({ event }) => !isAfterThreadReceipt(state, event)))
     return undefined;
@@ -56,5 +60,5 @@ export const firstUnreadThreadRow = ({
     const row = visibleRow(event);
     if (row) return row;
   }
-  return undefined;
+  return null;
 };
