@@ -210,7 +210,7 @@ A domain imports only domains in a strictly lower layer. Runtime, type-only and 
 
 Limits:
 
-- Inline type imports (`typeof import('...')`) are not checked by the rule. The one cross-domain use, `shell/Router.tsx` to `room/Room`, points downward.
+- Inline type imports (`typeof import('...')`) are not checked by the rule.
 - File-level cycles are checked separately: `threads/__tests__/featureOwnership.architecture.test.ts` requires the runtime import graph of `src/app` to be acyclic, apart from one listed cycle, `emoji/emojiData.ts` and `emoji/emoji.ts` (a lazy `import()` and the handover of the emoji tables back). Remove the allowance when that handshake goes.
 
 ## Client plugins

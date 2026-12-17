@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { Outlet, RouterProvider } from 'react-router-dom';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 import { createRouter } from './Router';
 
@@ -29,16 +29,6 @@ vi.mock('./clientPages', () => ({
 }));
 
 followRouterSignalsInNode();
-
-// As in Router.inbox.test.tsx: one render loads the mocked page module before the cases run.
-beforeAll(async () => {
-  window.history.replaceState(null, '', '/p/example/');
-  const router = createRouter({});
-  render(<RouterProvider router={router} />);
-  await act(async () => undefined);
-  cleanup();
-  router.dispose();
-});
 
 afterEach(() => {
   cleanup();
