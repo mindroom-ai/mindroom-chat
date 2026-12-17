@@ -136,17 +136,17 @@ const timelineConfirmsWrite = (room: Room, eventId: string) => {
   return !!(holder && timelines?.isTimelineInLiveChain(holder));
 };
 
+const receiptIsConfirmed = (room: Room, { stateKey, eventId }: TagWriteReceipt) =>
+  !!eventId &&
+  (stateConfirmsWrite(room, stateKey, eventId) || timelineConfirmsWrite(room, eventId));
+
 const pendingReceipt = (room: Room, threadRootId: string, tagName: string) =>
   pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName)?.receipt;
 
 /** Reconcile confirmed writes even when no index subscriber observed the sync. */
 const reconcilePendingThreadTagWrite = (room: Room, threadRootId: string, tagName: string) => {
   const receipt = pendingReceipt(room, threadRootId, tagName);
-  if (!receipt?.eventId) return;
-  if (
-    stateConfirmsWrite(room, receipt.stateKey, receipt.eventId) ||
-    timelineConfirmsWrite(room, receipt.eventId)
-  ) {
+  if (receipt && receiptIsConfirmed(room, receipt)) {
     clearPendingThreadTag(room, threadRootId, tagName, receipt, false);
   }
 };
@@ -176,7 +176,7 @@ export const observePendingThreadTagEcho = (room: Room, event: MatrixEvent, live
   if (
     receipt?.eventId &&
     stateKey === receipt.stateKey &&
-    (live ? eventId === receipt.eventId : stateConfirmsWrite(room, stateKey, receipt.eventId))
+    (live ? eventId === receipt.eventId : receiptIsConfirmed(room, receipt))
   ) {
     clearPendingThreadTag(room, threadRootId, tagName, receipt, false);
   }
@@ -240,7 +240,7 @@ export const reconcileAndShouldSkipDraftReopenRemoval = (
   return !getEffectiveThreadTags(room, threadRootId).tags[tagName];
 };
 
-/** Aggregate metadata matches additions only. Removals need proof of the acknowledged event ID. */
+/** The receipt is proof for a tracked write; only untracked additions can match aggregate metadata. */
 export const settlePendingThreadTags = (
   room: Room,
   threadRootId: string,
@@ -250,9 +250,13 @@ export const settlePendingThreadTags = (
   const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
   if (!writes) return;
   const before = writes.size;
-  writes.forEach(({ metadata }, tagName) => {
+  writes.forEach(({ metadata, receipt }, tagName) => {
     if (echoedTagName !== undefined && tagName !== echoedTagName) return;
-    if (metadata && isWriteInState(live.tags[tagName], metadata)) writes.delete(tagName);
+    // Undo can restore the same set_at as an older event. That event doesn't prove this PUT landed.
+    const confirmed = receipt
+      ? receiptIsConfirmed(room, receipt)
+      : metadata && isWriteInState(live.tags[tagName], metadata);
+    if (confirmed) writes.delete(tagName);
   });
   if (writes.size === before) return;
   if (writes.size === 0) deletePendingThread(room, threadRootId);

@@ -8,6 +8,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { usePowerLevelsContext } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
+import { deferred } from '../open/test-utils/deferred';
 import {
   getPendingThreadTagRootIds,
   resetPendingThreadTagsForTests,
@@ -286,7 +287,7 @@ describe('useThreadTags', () => {
     renderer?.unmount();
   });
 
-  it("shows another person's tag that syncs while this client's own tag is pending", () => {
+  it("shows another person's tag that syncs while this client's own tag is pending", async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(ISO_1));
     const room = makeRoom();
@@ -300,8 +301,8 @@ describe('useThreadTags', () => {
     });
     Object.defineProperty(root, 'isThreadRoot', { value: true });
     vi.spyOn(room, 'findEventById').mockReturnValue(root);
-    // The write stays in flight, so only sync can settle the tag.
-    const sendStateEvent = vi.fn(() => new Promise(() => undefined));
+    const put = deferred<{ event_id: string }>();
+    const sendStateEvent = vi.fn(() => put.promise);
     mockedUseMatrixClient.mockReturnValue({
       getSafeUserId: () => '@alice:example.org',
       sendStateEvent,
@@ -319,15 +320,19 @@ describe('useThreadTags', () => {
     });
     const sync = (events: MatrixEvent[]) => {
       mockedUseStateEvents.mockReturnValue(events);
-      act(() => renderer.update(React.createElement(Both)));
+      act(() => {
+        room.currentState.setStateEvents(events);
+        renderer.update(React.createElement(Both));
+      });
     };
     const bobsTag = makePerTagEvent('$root', 'y-tab', {
       set_by: '@bob:example.org',
       set_at: ISO_2,
     });
     try {
+      let writing!: Promise<void>;
       act(() => {
-        void mutate?.addTag('$root', 'x-desk');
+        writing = mutate!.addTag('$root', 'x-desk');
       });
       expect(sendStateEvent).toHaveBeenCalledTimes(1);
       expect(snapshot?.displayTags).toEqual(['x-desk']);
@@ -335,14 +340,27 @@ describe('useThreadTags', () => {
       sync([bobsTag]);
       expect(snapshot?.displayTags).toEqual(['x-desk', 'y-tab']);
 
-      sync([
-        bobsTag,
-        makePerTagEvent('$root', 'x-desk', { set_by: '@alice:example.org', set_at: ISO_1 }),
-      ]);
+      const ownEcho = makePerTagEvent('$root', 'x-desk', {
+        set_by: '@alice:example.org',
+        set_at: ISO_1,
+      });
+      sync([bobsTag, ownEcho]);
       expect(snapshot?.displayTags).toEqual(['x-desk', 'y-tab']);
+      expect(getPendingThreadTagRootIds(room)).toEqual(['$root']);
+      await act(async () => {
+        put.resolve({ event_id: ownEcho.getId()! });
+        await writing;
+      });
+      expect(getPendingThreadTagRootIds(room)).toEqual([]);
 
       // The own tag has settled, so a later removal by someone else shows at once.
-      sync([bobsTag, makePerTagTombstoneEvent('$root', 'x-desk')]);
+      sync([
+        bobsTag,
+        new MatrixEvent({
+          ...makePerTagTombstoneEvent('$root', 'x-desk').event,
+          event_id: '$removed-x-desk',
+        }),
+      ]);
       expect(snapshot?.displayTags).toEqual(['y-tab']);
     } finally {
       act(() => renderer.unmount());
