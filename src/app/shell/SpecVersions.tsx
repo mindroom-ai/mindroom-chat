@@ -27,9 +27,10 @@ import { clearAllCacheAndReload } from '../account/lifecycle/sessionLifecycle';
 const EMPTY_SPEC_VERSIONS: ServerSpecVersions = { versions: [] };
 
 type ProbeScope = { baseUrl: string; userId: string | undefined };
+type ProbeAttempt = { request: typeof fetch; cachedContentAtStart: boolean };
 type ProbeOutcome =
   | { status: 'ready'; versions: ServerSpecVersions }
-  | { status: 'failed'; hadCachedContent: boolean; continued: boolean; request: typeof fetch };
+  | ({ status: 'failed'; continued: boolean } & ProbeAttempt);
 
 type SpecVersionsProps = {
   baseUrl: string;
@@ -177,7 +178,7 @@ export function SpecVersions({
   const continued = outcome?.status === 'failed' && outcome.continued;
   const showWithoutProbe = canShowCachedContent || continued;
   // Continue changes presentation without consuming recovery on restore or credential rotation.
-  const canRecover = outcome?.status === 'failed' && !outcome.hadCachedContent;
+  const canRecover = outcome?.status === 'failed' && !outcome.cachedContentAtStart;
   const recoverAfterRestore = canShowCachedContent && canRecover;
   // Keep this reason if rooms arrive while the new credential's request is pending.
   const retryAfterCredentials = canRecover && outcome.request !== request;
@@ -192,24 +193,23 @@ export function SpecVersions({
             ? 'startup'
             : undefined;
 
+  // Sample cached content at launch without making restoration restart a pending request.
+  const snapshotAttempt = useEffectEvent((startedWith: typeof fetch): ProbeAttempt => {
+    return { request: startedWith, cachedContentAtStart: canShowCachedContent };
+  });
   const acceptProbe = useEffectEvent(
-    (scope: ProbeScope, startedWith: typeof fetch, result: ServerSpecVersions | null) => {
+    (scope: ProbeScope, attempt: ProbeAttempt, result: ServerSpecVersions | null) => {
       if (
         cancelling ||
         scope.baseUrl !== baseUrl ||
         scope.userId !== userId ||
-        startedWith !== request
+        attempt.request !== request
       )
         return;
       if (!result) {
         setProbe({
           ...scope,
-          outcome: {
-            status: 'failed',
-            hadCachedContent: canShowCachedContent,
-            continued,
-            request: startedWith,
-          },
+          outcome: { status: 'failed', ...attempt, continued },
         });
         return;
       }
@@ -224,8 +224,9 @@ export function SpecVersions({
   useEffect(() => {
     if (!probeReason) return undefined;
     const controller = new AbortController();
+    const attempt = snapshotAttempt(request);
     const settle = (result: ServerSpecVersions | null) => {
-      if (!controller.signal.aborted) acceptProbe({ baseUrl, userId }, request, result);
+      if (!controller.signal.aborted) acceptProbe({ baseUrl, userId }, attempt, result);
     };
     void specVersions(request, baseUrl, undefined, controller.signal).then(settle, () =>
       settle(null)
