@@ -1,16 +1,13 @@
 import { useCallback, useState } from 'react';
 import { useStore } from 'jotai';
-import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import i18n from '../../i18n/i18n';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getStateEvent } from '../../matrix/room';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
-  aggregateThreadTagEvents,
   buildPerTagEventContent,
   buildPerTagStateKey,
-  isDraftReopenTombstone,
   isThreadResolved,
   MINDROOM_THREAD_TAGS_EVENT,
   normalizeTagName,
@@ -28,10 +25,11 @@ import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/
 import { truncateRecentThreadSummaryText } from '../../event-store/threads/recentThreadSummaryUtils';
 import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import {
-  acknowledgePendingThreadTagRemoval,
+  acknowledgePendingThreadTagWrite,
   clearPendingThreadTag,
+  getEffectiveThreadTags,
   setPendingThreadTag,
-  withPendingThreadTags,
+  shouldSkipDraftReopenRemoval,
 } from './threadTagPending';
 import {
   BatchUndoError,
@@ -98,14 +96,7 @@ export async function writeThreadTag(
     throw new Error('Pinned threads cannot be snoozed.');
   }
   const normalizedTag = normalizeTagName(tagName);
-  // A redundant removal must not erase backend provenance, but can still cancel a pending add.
-  if (
-    !present &&
-    isDraftReopenTombstone(
-      getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey)?.getContent()
-    ) &&
-    !getEffectiveThreadTags(room, validThreadRootId).tags[normalizedTag]
-  ) {
+  if (!present && shouldSkipDraftReopenRemoval(room, validThreadRootId, normalizedTag, stateKey)) {
     return;
   }
   const content = present
@@ -127,18 +118,8 @@ export async function writeThreadTag(
     clearPendingThreadTag(room, ...pending, receipt);
     throw err;
   }
-  if (!present) acknowledgePendingThreadTagRemoval(room, ...pending, receipt, response.event_id);
+  acknowledgePendingThreadTagWrite(room, ...pending, receipt, response?.event_id);
 }
-
-const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
-  const events =
-    room
-      .getLiveTimeline()
-      .getState(EventTimeline.FORWARDS)
-      ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
-  const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
-  return withPendingThreadTags(room, threadRootId, live);
-};
 
 const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): string | undefined => {
   const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());

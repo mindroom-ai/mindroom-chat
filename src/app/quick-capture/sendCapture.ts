@@ -1,13 +1,11 @@
-import { EventTimeline, type IContent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { createEditor } from 'slate';
 import { composeTextMessage } from '../composer/composeTextMessage';
 import { createParagraphElement, withInlineElements } from '../editor/utils';
 import {
-  aggregateThreadTagEvents,
   buildPerTagEventContent,
   buildPerTagStateKey,
-  isDraftReopenTombstone,
   MINDROOM_THREAD_TAGS_EVENT,
   RESOLVED_TAG,
 } from '../event-store/threads/threadTags';
@@ -26,6 +24,7 @@ import {
   getImageCompressionSpec,
   type MediaCompressionPreset,
 } from '../preferences/mediaCompression';
+import { shouldSkipDraftReopenRemoval } from '../threads/tags/threadTagPending';
 import type { CaptureErrorCode, CapturePosted } from './captureProtocol';
 
 export type CaptureSendOptions = {
@@ -230,14 +229,7 @@ export const setCaptureResolved = async (
 ): Promise<void> => {
   try {
     const stateKey = buildPerTagStateKey(threadId, RESOLVED_TAG);
-    if (!resolved) {
-      const state = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
-      const canonical = state?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT, stateKey);
-      if (isDraftReopenTombstone(canonical?.getContent())) {
-        const events = state?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
-        if (!aggregateThreadTagEvents(events).get(threadId)?.tags[RESOLVED_TAG]) return;
-      }
-    }
+    if (!resolved && shouldSkipDraftReopenRemoval(room, threadId, RESOLVED_TAG, stateKey)) return;
     await mx.sendStateEvent(
       room.roomId,
       MINDROOM_THREAD_TAGS_EVENT as never,

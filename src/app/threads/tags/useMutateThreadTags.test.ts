@@ -14,6 +14,7 @@ import {
 } from '../../event-store/threads/threadSummaryState';
 import {
   hasPendingThreadTags,
+  observePendingThreadTagEcho,
   resetPendingThreadTagsForTests,
   setPendingThreadTag,
   withPendingThreadTags,
@@ -311,25 +312,65 @@ describe('useMutateThreadTags', () => {
       expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
     });
 
-    it.each(['live', 'pending'])(
-      'still writes an empty removal for a %s resolution',
-      async (source) => {
-        const resolved = { set_by: '@alice:example.org', set_at: ISO_1 };
-        const room = makeRoom([
-          source === 'live' ? makePerTagEvent('$root', 'resolved', resolved) : draftReopen,
-        ]);
-        if (source === 'pending') setPendingThreadTag(room, '$root', 'resolved', resolved);
+    it.each(['before acknowledgment', 'after acknowledgment', 'without an index observer'])(
+      'Undo preserves a same-sync draft reopen delivered %s',
+      async (delivery) => {
+        const userId = '@alice:example.org';
+        const sdk = new MatrixClient({ baseUrl: 'https://example.org', userId });
+        const room = new Room('!room:example.org', sdk, userId, { timelineSupport: true });
+        await room.addLiveEvents([makeStandaloneMessageEvent('$root')], { addToState: false });
+        const mx = makeClient(room);
+        const store = createStore();
+        const put = deferred<{ event_id: string }>();
+        sendStateEvent.mockReturnValueOnce(put.promise);
+        const resolving = setThreadResolved(mx, room, '$root', true, store);
+        const resolveEcho = new MatrixEvent({
+          ...draftReopen.event,
+          event_id: '$resolve',
+          content: projectedTags(room, '$root').tags.resolved,
+        });
+        const finishWrite = () => {
+          put.resolve({ event_id: '$resolve' });
+          return resolving;
+        };
+        if (delivery !== 'before acknowledgment') await finishWrite();
 
-        await setThreadResolved(makeClient(room), room, '$root', false);
-
-        expect(sendStateEvent).toHaveBeenCalledExactlyOnceWith(
-          room.roomId,
-          MINDROOM_THREAD_TAGS_EVENT,
-          {},
-          '["$root","resolved"]'
+        // state_after installs the tombstone; the earlier Resolve only appears in the timeline.
+        room.currentState.setStateEvents([new MatrixEvent({ ...draftReopen.event })]);
+        await room.addLiveEvents([resolveEcho], { addToState: false });
+        if (delivery !== 'without an index observer')
+          observePendingThreadTagEcho(room, resolveEcho, true);
+        if (delivery === 'before acknowledgment') {
+          expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(true);
+          await finishWrite();
+        }
+        expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(
+          delivery === 'without an index observer'
         );
+
+        await pop(mx, store);
+
+        expect(sendStateEvent).toHaveBeenCalledOnce();
+        expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(false);
       }
     );
+
+    it('Undo writes an empty removal for an unconfirmed Resolve over a draft reopen', async () => {
+      const room = makeRoom([draftReopen]);
+      const store = createStore();
+      const mx = makeClient(room);
+      await setThreadResolved(mx, room, '$root', true, store);
+
+      await pop(mx, store);
+
+      expect(sendStateEvent).toHaveBeenCalledTimes(2);
+      expect(sendStateEvent).toHaveBeenLastCalledWith(
+        room.roomId,
+        MINDROOM_THREAD_TAGS_EVENT,
+        {},
+        '["$root","resolved"]'
+      );
+    });
 
     it('preserves Undo order on duplicate resolves and removes manual reopens', async () => {
       const first = makeRoom();
