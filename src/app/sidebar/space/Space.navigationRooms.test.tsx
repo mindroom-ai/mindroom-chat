@@ -419,9 +419,6 @@ vi.mock('../../routes/useNavToActivePath', async () => {
   const lastPaths = atom(new Map());
   return { useNavToActivePathAtom: () => lastPaths };
 });
-vi.mock('../../routes/useNavToActivePathMapper', () => ({
-  useNavToActivePathMapper: () => undefined,
-}));
 vi.mock('../../matrix/hooks/usePowerLevels', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/hooks/usePowerLevels')>()),
   usePowerLevels: (room: { roomId: string }) => ({

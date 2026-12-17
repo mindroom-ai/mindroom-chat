@@ -40,6 +40,7 @@ import {
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
 import { closeClient } from '../matrix/client/closeClient';
+import { registerThreadSeedMemoryGauge } from '../event-store/cache/threadOpenSeedCache';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
@@ -590,6 +591,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   // The deep trace's memory samples count this client's rooms and events while it runs.
   useEffect(() => (mx ? registerMatrixMemoryGauges(mx) : undefined), [mx]);
+  useEffect(() => (mx ? registerThreadSeedMemoryGauge(() => mx.getRooms()) : undefined), [mx]);
 
   useEffect(() => observeUserInteraction(), []);
 

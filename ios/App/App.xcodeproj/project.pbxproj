@@ -42,6 +42,7 @@
 		D1A600000000000000000002 /* MindRoomDiagnosticsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A600000000000000000001 /* MindRoomDiagnosticsStore.swift */; };
 		D1A600000000000000000004 /* MindRoomDiagnosticsRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A600000000000000000003 /* MindRoomDiagnosticsRecorder.swift */; };
 		D1A600000000000000000006 /* MindRoomDiagnosticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A600000000000000000005 /* MindRoomDiagnosticsPlugin.swift */; };
+		D1A60000000000000000000A /* MindRoomDiagnosticsResources.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A600000000000000000009 /* MindRoomDiagnosticsResources.swift */; };
 		D1A600000000000000000008 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D1A600000000000000000007 /* PrivacyInfo.xcprivacy */; };
 		EB491C9CD9DEA9F13556F494 /* MindRoomWatchKit in Frameworks */ = {isa = PBXBuildFile; productRef = B3F1E4DD43D478CE24DDADAC /* MindRoomWatchKit */; };
 		EF6E5B83AB5780B777F8D61F /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F6C3E1F32E1DFBBE9CCBB9A3 /* Foundation.framework */; };
@@ -180,6 +181,7 @@
 		D1A600000000000000000001 /* MindRoomDiagnosticsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MindRoomDiagnosticsStore.swift; sourceTree = "<group>"; };
 		D1A600000000000000000003 /* MindRoomDiagnosticsRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MindRoomDiagnosticsRecorder.swift; sourceTree = "<group>"; };
 		D1A600000000000000000005 /* MindRoomDiagnosticsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MindRoomDiagnosticsPlugin.swift; sourceTree = "<group>"; };
+		D1A600000000000000000009 /* MindRoomDiagnosticsResources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MindRoomDiagnosticsResources.swift; sourceTree = "<group>"; };
 		D1A600000000000000000007 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F6C3E1F32E1DFBBE9CCBB9A3 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		FC68EB0AF532CFC21C3344DD /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
@@ -379,6 +381,7 @@
 				D1A600000000000000000001 /* MindRoomDiagnosticsStore.swift */,
 				D1A600000000000000000003 /* MindRoomDiagnosticsRecorder.swift */,
 				D1A600000000000000000005 /* MindRoomDiagnosticsPlugin.swift */,
+				D1A600000000000000000009 /* MindRoomDiagnosticsResources.swift */,
 				D1A600000000000000000007 /* PrivacyInfo.xcprivacy */,
 				C41100000000000000000001 /* ring.wav */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -718,6 +721,7 @@
 				D1A600000000000000000002 /* MindRoomDiagnosticsStore.swift in Sources */,
 				D1A600000000000000000004 /* MindRoomDiagnosticsRecorder.swift in Sources */,
 				D1A600000000000000000006 /* MindRoomDiagnosticsPlugin.swift in Sources */,
+				D1A60000000000000000000A /* MindRoomDiagnosticsResources.swift in Sources */,
 				00793D37691CA6A2C357C1DA /* MindRoomWatchPlugin.swift in Sources */,
 				9C13823873EFC353A8CAB26F /* MindRoomNotificationsPlugin.swift in Sources */,
 				D168FD4D04AB3645D2D41D60 /* MindRoomScreenSharePlugin.swift in Sources */,

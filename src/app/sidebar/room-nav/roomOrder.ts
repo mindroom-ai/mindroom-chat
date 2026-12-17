@@ -128,6 +128,12 @@ export const withRoomOrderChanges = (
   return next;
 };
 
+type SpaceOrderSection = {
+  spaceId: string;
+  inheritFrom: readonly string[] | undefined;
+  orderedTop: readonly string[];
+};
+
 export type RoomOrders = {
   orderOf: (listId: string, roomIds: readonly string[]) => string[];
   modeOf: (listId: string, inheritFrom?: readonly string[]) => RoomSortMode;
@@ -139,7 +145,7 @@ export type RoomOrders = {
     listId: string,
     mode: RoomSortMode,
     currentOrder?: readonly string[],
-    inheritedOrders?: Readonly<Record<string, readonly string[]>>
+    sections?: readonly SpaceOrderSection[]
   ) => void;
   setShowTimes: (show: boolean) => void;
   resetSubspaceOverride: (subspaceId: string) => void;
@@ -241,13 +247,21 @@ export const useRoomOrders = (): RoomOrders => {
       return hasSavedOrder(id) ? 'manual' : undefined;
     };
 
-    const modeOf = (id: string, inheritFrom?: readonly string[]): RoomSortMode => {
+    // Resolve against the proposed Custom choice before writing it, even when the
+    // target space itself previously inherited its mode.
+    const resolveMode = (
+      id: string,
+      inheritFrom?: readonly string[],
+      manualId?: string
+    ): { source: string; mode: RoomSortMode } | undefined => {
       for (const candidate of inheritFrom ? [id, ...inheritFrom] : [id]) {
-        const mode = explicitModeOf(candidate);
-        if (mode) return mode;
+        const mode = candidate === manualId ? 'manual' : explicitModeOf(candidate);
+        if (mode) return { source: candidate, mode };
       }
-      return 'name';
+      return undefined;
     };
+    const modeOf = (id: string, inheritFrom?: readonly string[]): RoomSortMode =>
+      resolveMode(id, inheritFrom)?.mode ?? 'name';
 
     return {
       orderOf: (id, roomIds) => applyRoomOrder(roomIds, lists[id]),
@@ -256,21 +270,19 @@ export const useRoomOrders = (): RoomOrders => {
       showTimes,
       hasSavedOrder,
       save: (id, order) => write({ lists: { [id]: order }, modes: { [id]: 'manual' } }),
-      setMode: (id, mode, currentOrder, inheritedOrders) => {
+      setMode: (id, mode, currentOrder, sections) => {
         const lists: Record<string, readonly string[]> = {};
         const modes: Record<string, StoredRoomSortMode> = { [id]: mode };
         if (mode === 'manual') {
           if (!hasSavedOrder(id) && currentOrder && currentOrder.length > 0) {
             lists[id] = currentOrder;
           }
-          if (inheritedOrders) {
-            Object.entries(inheritedOrders).forEach(([subId, order]) => {
-              if (subId === id || order.length === 0) return;
-              if (explicitModeOf(subId) !== undefined || hasSavedOrder(subId)) return;
-              lists[subId] = order;
-              modes[subId] = 'inherit';
-            });
-          }
+          sections?.forEach(({ spaceId, inheritFrom, orderedTop }) => {
+            if (spaceId === id || orderedTop.length === 0 || hasSavedOrder(spaceId)) return;
+            if (resolveMode(spaceId, inheritFrom, id)?.source !== id) return;
+            lists[spaceId] = orderedTop;
+            modes[spaceId] = 'inherit';
+          });
         }
         write({
           modes,

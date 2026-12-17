@@ -44,8 +44,10 @@ import {
   APP_VERSION_POLL_INTERVAL_MS,
   fetchPublishedAppVersion,
 } from './appVersion';
-import { createServiceWorkerUrl } from './serviceWorkerRegistration';
-import { ensureBasePathTrailingSlash, getAppBasePath } from '../lib/basePath';
+import {
+  getAppServiceWorkerRegistration,
+  registerAppServiceWorker,
+} from './serviceWorkerRegistration';
 import { isBundledApp, runIfMeetingCaptureIdle } from '../lib/nativeShell';
 import { leavePage } from '../../boot/inviteFragment';
 
@@ -248,7 +250,7 @@ const waitForNewController = (container: ServiceWorkerContainer, timeoutMs: numb
     container.addEventListener('controllerchange', onChange);
   });
 
-/** Whether `worker` runs the build of `version` (createServiceWorkerUrl names it). */
+/** Whether `worker` runs the build of `version` (its script URL names it). */
 const isWorkerFor = (worker: ServiceWorker, version: string): boolean =>
   new URL(worker.scriptURL).searchParams.get('version') === version;
 
@@ -262,8 +264,7 @@ const stageNewWorker = async (
   container: ServiceWorkerContainer,
   version: string | undefined
 ): Promise<ServiceWorker | null> => {
-  const scope = ensureBasePathTrailingSlash(getAppBasePath());
-  const registration = await container.getRegistration(scope);
+  const registration = await getAppServiceWorkerRegistration(container);
   if (!registration) return null;
   if (version === undefined) return registration.waiting ?? registration.installing;
   const workerFor = ({ waiting, installing }: ServiceWorkerRegistration) =>
@@ -271,13 +272,7 @@ const stageNewWorker = async (
   return (
     workerFor(registration) ??
     // The version monitor stages a new build every five minutes at most; this one cannot wait.
-    workerFor(
-      await container.register(createServiceWorkerUrl(version), {
-        scope,
-        type: 'classic',
-        updateViaCache: 'none',
-      })
-    )
+    workerFor(await registerAppServiceWorker(container, version))
   );
 };
 
@@ -325,9 +320,7 @@ const handOverToNewWorker = async (timeoutMs: number): Promise<boolean> => {
 const retireWorker = async (): Promise<void> => {
   const published = await fetchPublishedAppVersion();
   if (!published || published === APP_BUILD_VERSION) return;
-  const registration = await navigator.serviceWorker.getRegistration(
-    ensureBasePathTrailingSlash(getAppBasePath())
-  );
+  const registration = await getAppServiceWorkerRegistration(navigator.serviceWorker);
   await registration?.unregister();
 };
 

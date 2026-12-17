@@ -58,6 +58,9 @@ export const FilePreview = style({
   borderEndEndRadius: corner.composer,
 });
 
+// Width follows the mounted inline drawer (including loading), not the file type.
+globalStyle(`${CompactFileCard}:has(> ${FilePreview})`, { inlineSize: '100%' });
+
 export const FilePreviewLoading = style({
   display: 'grid',
   placeItems: 'center',

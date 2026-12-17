@@ -36,7 +36,10 @@ vi.mock('./app/event-store/engine/prefetchSettingsStorage', () => ({
   migratePrefetchSettingsStorage: vi.fn(),
 }));
 vi.mock('./app/notifications/push/iosPush', () => ({ migrateLegacyIOSPushEnabled: vi.fn() }));
-vi.mock('./app/config/runtimeConfig', () => ({ isServiceWorkerEnabled: () => true }));
+vi.mock('./app/config/runtimeConfig', () => ({
+  isServiceWorkerEnabled: () => true,
+  getServiceWorkerNavigationFallbackExcludePaths: () => [],
+}));
 vi.mock('./app/matrix/session/sessions', () => ({
   getActiveSession: mocks.getActiveSession,
   subscribeToSessionStore: vi.fn(),
@@ -50,7 +53,6 @@ vi.mock('./app/config/appVersion', () => ({
   APP_BUILD_VERSION: 'test-build',
   startAppVersionMonitor: vi.fn(),
 }));
-vi.mock('./app/config/serviceWorkerRegistration', () => ({ createServiceWorkerUrl: vi.fn() }));
 vi.mock('./app/shell/App', () => ({ default: () => null }));
 vi.mock('./app/matrix/hooks/useMediaAuthentication', () => ({
   markServiceWorkerUnavailable: mocks.markServiceWorkerUnavailable,
@@ -90,6 +92,7 @@ describe('service worker control recovery at startup', () => {
         get(target, property) {
           if (property === 'location') {
             return {
+              origin: target.location.origin,
               get href() {
                 return target.location.href;
               },
@@ -118,13 +121,14 @@ describe('service worker control recovery at startup', () => {
 
   const installServiceWorker = (active: object) => {
     container = { controller: null };
+    const registration = { active, scope: new URL('/', window.location.origin).href };
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: Object.assign(container, {
         addEventListener: vi.fn(),
         ready: new Promise(() => undefined),
-        register: vi.fn().mockResolvedValue({ active }),
-        getRegistration: vi.fn().mockResolvedValue({ active }),
+        register: vi.fn().mockResolvedValue(registration),
+        getRegistration: vi.fn().mockResolvedValue(registration),
       }),
     });
   };

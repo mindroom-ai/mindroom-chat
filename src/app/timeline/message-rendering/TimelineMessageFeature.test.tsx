@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { type ComponentProps, type ReactNode } from 'react';
+import { useContext, type ComponentProps, type ReactNode } from 'react';
 import {
   createClient,
   EventStatus,
@@ -46,6 +46,7 @@ import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
+import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { attachmentSendRows } from '../attachmentSendRows';
@@ -235,6 +236,7 @@ const mountFeature = async (
     tilePlacement?: { start: number };
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
+    pasteAttachments?: TimelineMessageData['pasteAttachments'];
   }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
@@ -258,6 +260,7 @@ const mountFeature = async (
     voiceTranscripts: NO_VOICE_TRANSCRIPTS,
     replyCards: options?.replyCards,
     attachmentSends: options?.attachmentSends,
+    pasteAttachments: options?.pasteAttachments,
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
   };
@@ -952,7 +955,8 @@ describe('timeline message feature', () => {
     expect(expanded()).toBe(true);
   });
 
-  it('shares one surface only across consecutive ordinary files in a send', async () => {
+  it('shares one surface only across consecutive ordinary files and suppresses auto-preview within the send', async () => {
+    settingsState.mediaAutoLoad = true;
     const names = ['tracks.zip', 'map.pdf', 'notes.txt', 'markers.xlsx', 'readme.docx'];
     const members = names.map(
       (name, index) =>
@@ -990,10 +994,137 @@ describe('timeline message feature', () => {
       ['$file0', '$file1'],
       ['$file3', '$file4'],
     ]);
-    expect(renderedContent(renderer).map((body) => body.props.eventId)).toEqual([
-      ...members.map((event) => event.getId()),
-      '$unrelated',
+    expect(
+      renderedContent(renderer).map(({ props }) => [props.eventId, props.autoPreview])
+    ).toEqual([...members.map((event) => [event.getId(), false]), ['$unrelated', true]]);
+  });
+
+  it.each(['room', 'thread'])(
+    'counts the readable file under an encrypted replacement in the %s timeline',
+    async (surface) => {
+      settingsState.mediaAutoLoad = true;
+      const files = ['notes.md', 'metrics.csv'].map(
+        (name, i) =>
+          new MatrixEvent({
+            event_id: `$file${i}`,
+            type: 'm.room.message',
+            sender: '@alice:example.org',
+            room_id: '!room:example.org',
+            origin_server_ts: 1_700_000_000_000 + i * 1000,
+            content: { msgtype: 'm.file', body: name, url: `mxc://example.org/${i}` },
+          })
+      );
+      files[0]!.makeReplaced(
+        new MatrixEvent({
+          ...files[0]!.event,
+          event_id: '$unreadable-edit',
+          type: 'm.room.encrypted',
+          content: {
+            ciphertext: 'sample',
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$file0' },
+          },
+        })
+      );
+      expect(files[0]!.getContent()).toEqual({});
+
+      const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+      const edited = vi
+        .spyOn(roomEdits, 'getEditedEvent')
+        .mockImplementation(actual.getEditedEvent);
+      const content = vi
+        .spyOn(roomEdits, 'getLatestMessageContent')
+        .mockImplementation(actual.getLatestMessageContent);
+      try {
+        const { renderer } = await mountFeature(
+          files.map((file, index) => rowFor(file, index)),
+          surface === 'thread' ? '$root' : undefined,
+          undefined,
+          { tilePlacement: { start: 0 } }
+        );
+        expect(
+          renderedContent(renderer).map(({ props }) => [
+            props.eventId,
+            props.msgType,
+            props.autoPreview,
+          ])
+        ).toEqual([
+          ['$file0', 'm.file', false],
+          ['$file1', 'm.file', false],
+        ]);
+      } finally {
+        edited.mockRestore();
+        content.mockRestore();
+      }
+    }
+  );
+
+  it('updates a mounted send with one visible file when a standalone attachment joins its author group', async () => {
+    settingsState.mediaAutoLoad = true;
+    function CaptionPaste() {
+      return <span data-paste-auto-preview={useContext(PasteAttachmentsContext)?.autoPreview} />;
+    }
+    messageContentMock.render = (id) => id === '$caption' && <CaptionPaste />;
+    const notes = makeEvent('$notes', {
+      content: { msgtype: 'm.file', body: 'notes.md', url: 'mxc://example.org/notes' },
+      ts: 1_700_000_000_000,
+    }) as unknown as MatrixEvent;
+    const caption = makeEvent('$caption', {
+      content: { msgtype: 'm.text', body: 'Sample notes' },
+      ts: notes.getTs(),
+    }) as unknown as MatrixEvent;
+    const metrics = makeEvent('$metrics', {
+      content: { msgtype: 'm.file', body: 'metrics.csv', url: 'mxc://example.org/metrics' },
+      ts: notes.getTs() + 1000,
+    }) as unknown as MatrixEvent;
+    const paste = makeEvent('$paste', {
+      content: { msgtype: 'm.file', body: 'paste.txt', url: 'mxc://example.org/paste' },
+      ts: notes.getTs(),
+    }) as unknown as MatrixEvent;
+    const rows = [rowFor(notes), rowFor(paste, 1)];
+    const { renderer, update } = await mountFeature(rows, undefined, undefined, {
+      tilePlacement: { start: 0 },
+      attachmentSends: {
+        byAnchor: new Map([
+          ['$notes', { anchor: notes, caption, members: [notes, paste, caption] }],
+        ]),
+        hiddenEventIds: new Set(['$caption', '$paste']),
+        anchorByTail: new Map([['$caption', '$notes']]),
+      },
+      pasteAttachments: {
+        hiddenEventIds: new Set(['$paste']),
+        byCaption: new Map([
+          [
+            '$caption',
+            new Map([
+              [
+                'sample',
+                {
+                  event: paste,
+                  attachment: {
+                    id: 'sample',
+                    fileName: 'paste.txt',
+                    mxcUri: 'mxc://example.org/paste',
+                    mimeType: 'text/plain',
+                  },
+                },
+              ],
+            ]),
+          ],
+        ]),
+      },
+    });
+    const files = () =>
+      renderedContent(renderer)
+        .filter(({ props }) => props.msgType === 'm.file')
+        .map(({ props }) => [props.eventId, props.autoPreview]);
+    expect(files()).toEqual([['$notes', true]]);
+    rows.push(rowFor(metrics, 2));
+    update();
+    expect(files()).toEqual([
+      ['$notes', false],
+      ['$metrics', false],
     ]);
+    expect(renderer.root.findByProps({ 'data-paste-auto-preview': true })).toBeTruthy();
   });
 
   it.each(['@alice:example.org', '@mindroom_helper:example.org'])(
@@ -1152,6 +1283,45 @@ describe('timeline message feature', () => {
       ).toMatchObject({ groupedAttachment: true });
     }
   );
+
+  it('uses a block fold for text-anchored related attachments', async () => {
+    const room = new Room(
+      '!room:example.org',
+      createClient({ baseUrl: 'https://example.org' }),
+      '@viewer:example.org'
+    );
+    const key = 'org.example.source_id';
+    const relatedMessage = (id: string, content: Record<string, string>) =>
+      new MatrixEvent({
+        event_id: id,
+        type: MessageEvent.RoomMessage,
+        room_id: room.roomId,
+        sender: '@member:example.org',
+        origin_server_ts: 1000,
+        content: { ...content, [key]: 'send' },
+      });
+    const caption = relatedMessage('$caption', { msgtype: 'm.text', body: 'Notes' });
+    const file = relatedMessage('$file', {
+      msgtype: 'm.file',
+      body: 'notes.txt',
+      url: 'mxc://example.org/file',
+    });
+    const anchorRow = rowFor(caption);
+    const { renderer: grouped } = await mountFeature([anchorRow], undefined, undefined, {
+      room,
+      attachmentSends: attachmentSendRows({
+        room,
+        rows: [caption, file],
+        relatedAttachments: { keys: [key] },
+      }),
+    });
+    expect(grouped.root.findAllByProps({ 'data-message-fold': 'block' })).toHaveLength(1);
+
+    const { renderer: standalone } = await mountFeature([anchorRow], undefined, undefined, {
+      room,
+    });
+    expect(standalone.root.findAllByProps({ 'data-message-fold': 'text' })).toHaveLength(1);
+  });
 
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
     // Keep the room state construction and sender profile update in the same millisecond.

@@ -668,7 +668,8 @@ describe('a voice call transcript message', () => {
     it('separates remote turns from the recorder in the card, copy text, and SDK action', () => {
       enableActions();
       const notes = 'The release is ready.';
-      const body = `${notes}\n\nTranscript (Others are unidentified, not the recorder):\nRobin Tester: Are we ready?\nOthers: Yes.`;
+      const body = `${notes}\n\nTranscript (Others are unidentified, not the recorder):\nRobin Tester: Are we ready?\nOthers: Yes. All set. Ready. Let's go. Thanks.`;
+      const remote = { sender: CALLER, speaker: 'others' };
       const content = {
         ...notesContent({
           duration_seconds: 720,
@@ -676,7 +677,11 @@ describe('a voice call transcript message', () => {
           app_name: 'Example Talk',
           turns: [
             { sender: CALLER, text: 'Are we ready?' },
-            { sender: CALLER, speaker: 'others', text: 'Yes.' },
+            { ...remote, remote_speaker: 1, text: 'Yes.' },
+            { ...remote, remote_speaker: 1, text: 'All set.' },
+            { ...remote, remote_speaker: 2, text: 'Ready.' },
+            { ...remote, remote_speaker: 1, text: "Let's go." },
+            { ...remote, text: 'Thanks.' },
           ],
         }),
         body,
@@ -693,12 +698,24 @@ describe('a voice call transcript message', () => {
       const names = groups().map(
         (group) => group.querySelector('[data-call-transcript-name]')?.textContent
       );
-      expect(names).toEqual(['Robin Tester', 'Others']);
-      expect(groups()[1]?.getAttribute('data-user-id')).toBeNull();
-      expect(groups()[1]?.querySelector('[data-call-transcript-avatar] svg')).not.toBeNull();
-      expect(groups()[1]?.querySelector('[data-call-transcript-text]')?.textContent).toBe('Yes.');
+      expect(names).toEqual(['Robin Tester', 'Speaker 1', 'Speaker 2', 'Speaker 1', 'Others']);
+      for (const group of groups().slice(1)) {
+        expect(group.getAttribute('data-user-id')).toBeNull();
+        expect(group.querySelector('[data-call-transcript-avatar] svg')).not.toBeNull();
+        expect(group.querySelector('[data-call-transcript-avatar] img')).toBeNull();
+      }
+      expect(
+        [...groups()[1]!.querySelectorAll('[data-call-transcript-text]')].map((p) => p.textContent)
+      ).toEqual(['Yes.', 'All set.']);
       const payload: CallTranscript | undefined = renderAction.mock.lastCall?.[0].transcript;
-      expect(payload?.turns.map(({ speaker }) => speaker)).toEqual([undefined, 'others']);
+      expect(payload?.turns.map(({ remoteSpeaker }) => remoteSpeaker)).toEqual([
+        undefined,
+        1,
+        1,
+        2,
+        1,
+        undefined,
+      ]);
       expect(resolveMessageCopyTexts(content, content, undefined, true)?.text).toBe(body);
     });
 

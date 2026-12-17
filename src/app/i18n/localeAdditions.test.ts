@@ -175,6 +175,9 @@ describe('i18n backend with a language overlay', () => {
     expect(i18n.t('sharedUi.passwordInput.hide')).toBe(
       germanText.get('sharedUi.passwordInput.hide')
     );
+    expect(i18n.t('sharedUi.attachmentViewer.peekShownRows', { shown: 5, rows: 12 })).toBe(
+      '5 von 12 Zeilen angezeigt'
+    );
     expect(i18n.t('featureUi.desktopAccess.computers.title')).toBe('Gekoppelte Computer');
     expect(i18n.t('featureUi.desktopAccess.computers.pairAgain')).toBe('Diesen Mac erneut koppeln');
     expect(i18n.t('mindroomUi.notifications.invitation.body', { count: 3 })).toBe(

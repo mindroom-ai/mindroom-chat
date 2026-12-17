@@ -1,18 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
-import {
-  type EventTimeline,
-  type MatrixEvent,
-  type Room,
-  RoomEvent,
-  type RoomEventHandlerMap,
-  RoomStateEvent,
-  type Thread,
-  ThreadEvent,
-} from 'matrix-js-sdk';
-import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { EventReaders } from '../messages/EventReaders';
-import { getJoinedEventReaders, sameReaders } from '../messages/receiptReaders';
+import {
+  getJoinedEventReaders,
+  observeReceiptReaders,
+  receiptLiveTimeline,
+  sameReaders,
+} from '../messages/receiptReaders';
 import { Modal500 } from '../ui/Modal500';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSetting } from '../preferences/useSetting';
@@ -22,33 +17,9 @@ import { getMxIdLocalPart } from '../matrix/matrix';
 import * as css from './RoomViewFollowing.css';
 import { NamesSentence } from './typing/NamesSentence';
 
-/** The live timeline the row follows: the open thread's, else the room's. */
-const shownTimeline = (room: Room, threadId?: string): EventTimeline | undefined =>
-  threadId ? room.getThread(threadId)?.liveTimeline : room.getLiveTimeline();
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object';
-
-/**
- * Whether a receipt event holds a receipt of the shown timeline: an unthreaded one, or one of the
- * open thread (of the main timeline in the room view). A thread's every event gives its sender a
- * receipt there, so while agents stream these come many a second.
- */
-const hasShownTimelineReceipt = (receiptEvent: MatrixEvent | undefined, threadId?: string) => {
-  // Without the event (the SDK always passes one) the receipt may be any.
-  if (!receiptEvent) return true;
-  const shown = threadId ?? MAIN_ROOM_TIMELINE;
-  const receipts = Object.values(receiptEvent.getContent())
-    .flatMap((byType) => (isRecord(byType) ? Object.values(byType) : []))
-    .flatMap((byUser) => (isRecord(byUser) ? Object.values(byUser) : []));
-  return receipts.some(
-    (receipt) => !isRecord(receipt) || !receipt.thread_id || receipt.thread_id === shown
-  );
-};
-
 /** The newest server-accepted event the followers row can use in the shown timeline. */
 const latestSyncedEvent = (room: Room, threadId?: string): MatrixEvent | undefined => {
-  const events = shownTimeline(room, threadId)?.getEvents() ?? [];
+  const events = receiptLiveTimeline(room, threadId)?.getEvents() ?? [];
   // A redaction or its redacted target can still have a thread ID without a relation.
   return events.findLast((event) => {
     if (!event.getId()?.startsWith('$') || event.isRedaction() || event.isRedacted()) return false;
@@ -85,56 +56,18 @@ const sameFollowing = (a: Following | undefined, b: Following | undefined): bool
 const useFollowers = (room: Room, threadId: string | undefined, myUserId: string | null) => {
   const [following, setFollowing] = useState(() => readFollowers(room, threadId, myUserId));
 
-  useEffect(() => {
-    let subscribed = true;
-    let readPending = false;
-    const refresh = () => {
-      const next = readFollowers(room, threadId, myUserId);
-      setFollowing((previous) => (sameFollowing(previous, next) ? previous : next));
-    };
-    // Each read asks every member's receipt. The SDK adds a page of older history, the events of a
-    // thread being opened, or a batch of members in one go, with an event for each: on a long
-    // thread they come by the hundred. They share one read once the SDK is done, which also sees
-    // what it sets after an event, such as a new member's membership.
-    const refreshSoon = () => {
-      if (readPending) return;
-      readPending = true;
-      queueMicrotask(() => {
-        readPending = false;
-        if (subscribed) refresh();
-      });
-    };
-    // The room passes on the events and receipts of all its threads, many a second while agents
-    // stream; only those of the shown timeline can change who has read its newest event.
-    const refreshForTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (...[, , , , data]) => {
-      if (data?.timeline && data.timeline !== shownTimeline(room, threadId)) return;
-      refreshSoon();
-    };
-    const refreshForThread = (thread: Thread) => {
-      if (thread.id === threadId) refreshSoon();
-    };
-    const refreshForReceipt = (receiptEvent: MatrixEvent | undefined) => {
-      if (hasShownTimelineReceipt(receiptEvent, threadId)) refreshSoon();
-    };
-    refresh();
-    room.on(RoomEvent.Receipt, refreshForReceipt);
-    room.on(RoomEvent.Timeline, refreshForTimeline);
-    // A pending redaction can be confirmed in place without a timeline event.
-    room.on(RoomEvent.Redaction, refreshSoon);
-    room.on(ThreadEvent.Update, refreshForThread);
-    // Members load lazily, so a follower may only be known once the member list arrives.
-    room.on(RoomStateEvent.NewMember, refreshSoon);
-    room.on(RoomStateEvent.Members, refreshSoon);
-    return () => {
-      subscribed = false;
-      room.removeListener(RoomEvent.Receipt, refreshForReceipt);
-      room.removeListener(RoomEvent.Timeline, refreshForTimeline);
-      room.removeListener(RoomEvent.Redaction, refreshSoon);
-      room.removeListener(ThreadEvent.Update, refreshForThread);
-      room.removeListener(RoomStateEvent.NewMember, refreshSoon);
-      room.removeListener(RoomStateEvent.Members, refreshSoon);
-    };
-  }, [room, threadId, myUserId]);
+  useEffect(
+    () =>
+      observeReceiptReaders(
+        room,
+        () => {
+          const next = readFollowers(room, threadId, myUserId);
+          setFollowing((previous) => (sameFollowing(previous, next) ? previous : next));
+        },
+        { threadId }
+      ),
+    [room, threadId, myUserId]
+  );
 
   return following;
 };

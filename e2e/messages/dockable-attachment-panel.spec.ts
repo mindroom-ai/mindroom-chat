@@ -45,8 +45,13 @@ async function uploadFiles(
   }
 }
 
-async function openAttachmentRoom(page: Page, roomId: string, reader: DisposableUser) {
-  await seedSettings(page, { mediaAutoLoad: false, pageZoom: 150 });
+async function openAttachmentRoom(
+  page: Page,
+  roomId: string,
+  reader: DisposableUser,
+  mediaAutoLoad = false
+) {
+  await seedSettings(page, { mediaAutoLoad, pageZoom: mediaAutoLoad ? 100 : 150 });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
@@ -346,4 +351,74 @@ test('previews structured files and keeps the data table usable when docked, zoo
   await dock(workbook);
   await expect(panel.getByRole('cell', { name: 'Revenue' })).toBeVisible();
   await expect(panel.getByRole('tab', { name: 'Raw', exact: true })).toHaveCount(0);
+});
+
+test('shows flat actions and a compact inline peek, then folds it on a live multi-file arrival', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
+  await page.setViewportSize({ width: 640, height: 900 });
+  const reader = await registerDisposableUser(`peek_${randomUUID()}`, 'attachment-peek-test');
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: 'Sample attachments' });
+  const csv = 'metrics.csv';
+  const records = [
+    'Sample,Reading,Condition,Temperature,Humidity,Pressure,Notes',
+    ...Array.from(
+      { length: 8 },
+      (_, i) => `sample-${i + 1},${i},nominal,20,40,100,Example observation`
+    ),
+  ];
+  await uploadFiles(reader.accessToken, roomId, [
+    [csv, 'text/csv', Buffer.from(records.join('\n'))],
+  ]);
+  await openAttachmentRoom(page, roomId, reader, true);
+
+  const open = (name: string) => page.getByRole('button', { name: `Open ${name}`, exact: true });
+  const actions = (name: string) => open(name).locator('..');
+  const preview = (name: string) =>
+    actions(name).getByRole('button', { name: /^(Hide preview|Preview)$/ });
+  const icon = (button: Locator) => button.locator('svg').innerHTML();
+  const peek = page.getByRole('region', { name: csv, exact: true });
+  const table = peek.getByRole('table');
+  await expect(table.getByRole('row')).toHaveCount(6);
+  await expect(page.getByText('Showing 5 of 8 rows')).toBeVisible();
+  await expect(page.getByRole('searchbox')).toHaveCount(0);
+  await expect(peek).toHaveCSS('overflow-y', 'hidden');
+  await expect.poll(() => peek.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await expect(preview(csv)).toHaveAttribute('aria-expanded', 'true');
+  await expect(preview(csv)).toHaveCSS('border-top-width', '0px');
+  await expect(open(csv)).toHaveCSS('border-top-width', '0px');
+  const up = await icon(preview(csv));
+
+  const footer = page.getByRole('button', { name: `Full view: ${csv}`, exact: true });
+  const dialog = page.getByRole('dialog', { name: csv, exact: true });
+  const filter = dialog.getByRole('searchbox', { name: 'Filter rows…' });
+  await footer.press('Enter');
+  await expect(filter).toBeVisible();
+  await filter.focus();
+  await uploadFiles(reader.accessToken, roomId, [[HTML, 'text/html', Buffer.from(HTML_SOURCE)]]);
+  await expect(preview(csv)).toHaveAttribute('aria-expanded', 'false');
+  await expect(table).toHaveCount(0);
+  await expect(footer).toHaveCount(0);
+  await expect(filter).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(open(csv)).toBeFocused();
+  expect(await icon(preview(csv))).not.toBe(up);
+
+  await uploadFiles(reader.accessToken, roomId, [
+    [PDF, 'application/pdf', textPdf([['Sample PDF']])],
+  ]);
+  await expect(open(HTML)).toBeVisible();
+  await expect(preview(HTML)).toHaveCount(0);
+  expect(await icon(open(HTML))).toEqual(await icon(open(PDF)));
+  expect(await icon(open(csv))).toEqual(await icon(open(PDF)));
+
+  await preview(csv).click();
+  await expect(table).toBeVisible();
+  await footer.click();
+  await expect(filter).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(footer).toBeFocused();
 });

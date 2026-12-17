@@ -9,7 +9,6 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap, type FocusTrapProps } from 'focus-trap-react';
-import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import {
   Box,
   Button,
@@ -25,7 +24,6 @@ import {
 import { Chip, Modal } from '../../ui/glass/GlassPrimitives';
 import { revealDirectionControls } from '../../ui/directional';
 import { useViewerFrame } from './viewerFrame';
-import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { bytesToSize } from '../../lib/common';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
 import { stopPropagation } from '../../lib/keyboard';
@@ -33,6 +31,7 @@ import type { IFileInfo } from '../../matrix/types/common';
 import { isNativeFileOpenAvailable } from '../../native/nativeFileSave';
 import {
   type AttachmentActionStatus,
+  type AttachmentSource,
   toPdfObjectUrl,
   useAttachmentAction,
   useAttachmentObjectUrl,
@@ -56,13 +55,7 @@ const isPdfFileMimeType = (mimeType: unknown): boolean =>
 const browserShowsPdfInline = (): boolean =>
   typeof navigator === 'undefined' || navigator.pdfViewerEnabled !== false;
 
-type AttachmentProps = {
-  owner?: EventAttachmentOwner;
-  body: string;
-  mimeType: string;
-  url: string;
-  encInfo?: EncryptedAttachmentInfo;
-};
+type AttachmentProps = AttachmentSource & { body: string };
 
 type ButtonOptions = {
   buttonText?: string;
@@ -84,6 +77,8 @@ type ViewerOverlayProps = {
   focusDialog?: boolean;
   /** The opener can lose focus while disabled during the download. */
   returnFocusTo?: RefObject<HTMLButtonElement | null>;
+  /** A persistent action when the opener was inside a drawer that has closed. */
+  fallbackFocusTo?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 };
 
@@ -116,6 +111,7 @@ export function ViewerOverlay({
   onClose,
   focusDialog = false,
   returnFocusTo,
+  fallbackFocusTo,
   children,
 }: ViewerOverlayProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -134,7 +130,9 @@ export function ViewerOverlay({
     setReturnFocus: (previous) => {
       if (!shouldReturnFocus.current) return false;
       const opener = returnFocusTo?.current;
-      return opener?.isConnected ? opener : previous;
+      if (opener?.isConnected) return opener;
+      const fallback = fallbackFocusTo?.current;
+      return fallback?.isConnected ? fallback : previous;
     },
   };
   const { centerClassName, modalClassName, modalStyle, modalAppearance } = useViewerFrame();

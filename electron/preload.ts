@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { LiveEvent } from '../src/app/lib/liveDesktop';
 import type {
   MeetingCaptureEvent,
   MeetingCaptureStatus,
@@ -141,6 +142,29 @@ const bridge = {
     return source === 'code' || source === 'vscode' ? source : 'none';
   },
   screenShare: process.argv.includes('--mindroom-screen-share=1'),
+  ...(process.argv.includes('--mindroom-copilot-capture=1')
+    ? {
+        copilotCapture: {
+          start: (request) =>
+            navigator.userActivation.isActive
+              ? ipcRenderer.invoke('desktop:copilot-start', request)
+              : Promise.reject(new Error('User activation required')),
+          openSettings: () =>
+            navigator.userActivation.isActive
+              ? ipcRenderer.invoke('desktop:copilot-settings')
+              : Promise.reject(new Error('User activation required')),
+          ready: (id) => ipcRenderer.invoke('desktop:copilot-ready', id),
+          frame: (id) => ipcRenderer.invoke('desktop:copilot-frame', id),
+          stop: (id) => ipcRenderer.invoke('desktop:copilot-stop', id),
+          onStop(listener) {
+            const receive = (_event: Electron.IpcRendererEvent, id: string, unavailable: boolean) =>
+              listener(id, unavailable);
+            ipcRenderer.on('desktop:copilot-stopped', receive);
+            return () => ipcRenderer.removeListener('desktop:copilot-stopped', receive);
+          },
+        },
+      }
+    : {}),
   customTitlebar: process.argv.includes('--mindroom-custom-titlebar=1'),
   ...(Number.isSafeInteger(titlebarControlsLeft) && titlebarControlsLeft > 0
     ? { titlebarControlsLeft }
@@ -211,6 +235,16 @@ const bridge = {
     : {}),
   ...(hasDesktopAccess
     ? {
+        liveDesktop: {
+          request: (request) => ipcRenderer.invoke('desktop:live', request),
+          listen: (listener) => {
+            const handle = (_: Electron.IpcRendererEvent, event: LiveEvent) => listener(event);
+            ipcRenderer.on('desktop:live-event', handle);
+            return () => {
+              ipcRenderer.removeListener('desktop:live-event', handle);
+            };
+          },
+        },
         desktopAccess: {
           status: (...args) => ipcRenderer.invoke('desktop:access-status', ...args),
           beginSetup: (accountKey) => ipcRenderer.invoke('desktop:access-begin-setup', accountKey),

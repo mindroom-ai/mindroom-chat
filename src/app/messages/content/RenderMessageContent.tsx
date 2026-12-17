@@ -336,7 +336,7 @@ function CoreMessageContent({
     );
   };
 
-  const renderFile = ({ autoPreview: auto = false, compact = false } = {}) => (
+  const renderFile = ({ autoPreview: auto = false, compact = true } = {}) => (
     <MFile
       content={content}
       outlined={outlineAttachment}
@@ -431,7 +431,7 @@ function CoreMessageContent({
           key={imageAttachmentKey(content)}
           content={content}
           outlined={outlineAttachment}
-          renderAsFile={renderFile}
+          renderAsFile={() => renderFile({ compact: albumMore === undefined })}
           keepViewerOnFallback={!!albumMore}
           renderImageContent={renderImageContent}
         />
@@ -492,7 +492,7 @@ function CoreMessageContent({
       );
     case MsgType.File:
       return withCaption(
-        renderFile({ autoPreview: Boolean(autoPreview) && !outlineAttachment, compact: true }),
+        renderFile({ autoPreview: Boolean(autoPreview) && !outlineAttachment }),
         wrapFileCaption
       );
     case MsgType.Location:

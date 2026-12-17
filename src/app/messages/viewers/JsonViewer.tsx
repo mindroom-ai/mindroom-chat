@@ -3,23 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { TextAttachmentViewer, type TextAttachmentSourceProps } from './TextAttachmentViewer';
 import { JsonTreeFilter, JsonTreeToolbar } from './JsonTreeControls';
 import { INITIAL_TREE_VIEW, JsonTreeView, createTreeContext } from './JsonTreeView';
-import { analyzeTreeStructure, computeTreeFilter, exceedsTreeNodeLimit } from './jsonSourceTree';
-import { sanitizeJsonValue } from './eventSourceDocuments';
+import { analyzeTreeStructure, computeTreeFilter } from './jsonSourceTree';
+import { readJson } from './readJson';
 import { useCopyFeedback } from './useViewerCopyFeedback';
-
-const MAX_JSON_CHARS = 2_000_000;
-
-function readJson(text: string): { value: unknown } | 'tooLarge' | 'invalid' {
-  if (text.length > MAX_JSON_CHARS) return 'tooLarge';
-  try {
-    const value: unknown = JSON.parse(text);
-    // Validate depth before sanitizing, formatting, or traversing the parsed value.
-    if (exceedsTreeNodeLimit(value)) return 'tooLarge';
-    return { value: sanitizeJsonValue(value) };
-  } catch {
-    return 'invalid';
-  }
-}
 
 function RenderedJson({ value, ...props }: TextAttachmentSourceProps & { value: unknown }) {
   const { i18n } = useTranslation();

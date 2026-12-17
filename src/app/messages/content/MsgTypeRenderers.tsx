@@ -43,7 +43,13 @@ import {
 import { MAX_HEIC_BYTES } from './imageOriginal';
 import { isRecord } from '../../lib/isRecord';
 import { isVoiceMessageContent } from './voiceMessageContent';
-import { isHtmlFile, isTextPreviewableFile, isXlsxFile } from './fileTextPreview';
+import {
+  getStructuredTextKind,
+  isHtmlFile,
+  isMarkdownFile,
+  isTextPreviewableFile,
+  isXlsxFile,
+} from './fileTextPreview';
 
 type MessageContent = Record<string, unknown>;
 
@@ -443,7 +449,7 @@ type RenderFileContentArgs = {
   size?: number;
 };
 
-/** Whether a file attachment can show a text drawer. */
+/** Whether a file uses the text viewer, including HTML opened only in the modal. */
 export const hasTextFilePreview = (content: MessageContent): boolean =>
   isTextPreviewableFile(readFileName(content), readMimeType(readInfo<IFileInfo>(content))) &&
   readMediaSource(content) !== undefined;
@@ -461,6 +467,9 @@ const useFileTypeLabel = () => {
     if (isXlsxFile(name, mime)) return 'XLSX';
     if (base.startsWith('image/')) return t('mindroomUi.message-search.searchResultPreview.image');
     if (isHtmlFile(name, mime)) return t('sharedUi.msgTypeRenderers.htmlDocument');
+    const structured = getStructuredTextKind(name, mime);
+    if (structured) return structured.toUpperCase();
+    if (isMarkdownFile(name, mime)) return 'Markdown';
     if (isTextPreviewableFile(name, mime)) return t('sharedUi.msgTypeRenderers.textFile');
     if (base.startsWith('video/')) return t('mindroomUi.message-search.searchResultPreview.video');
     if (base.startsWith('audio/')) return t('mindroomUi.message-search.searchResultPreview.audio');
@@ -521,10 +530,7 @@ export function MFile(props: MFileProps) {
       ref={cardRef}
       className={classNames(
         fileCss.FileCard,
-        compact &&
-          !outlined &&
-          !isTextPreviewableFile(fileName, mimeType) &&
-          fileCss.CompactFileCard,
+        compact && !outlined && fileCss.CompactFileCard,
         outlined && fileCss.FileRowOutlined
       )}
     >

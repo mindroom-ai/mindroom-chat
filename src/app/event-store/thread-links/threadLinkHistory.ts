@@ -24,7 +24,8 @@ async function readMarkerPage(
   mx: MatrixClient,
   room: Room,
   chunk: readonly IEvent[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  keyWaitSignal?: AbortSignal
 ) {
   if (signal.aborted) return [];
   const candidates = chunk
@@ -34,7 +35,7 @@ async function readMarkerPage(
     .filter((event) => !event.isState() && !event.isRedacted() && isThreadLinkCandidate(event));
   const encrypted = candidates.filter(isUnreadableYet);
   if (encrypted.length) {
-    const budget = abortDeadline(KEY_WAIT_MS, signal);
+    const budget = abortDeadline(KEY_WAIT_MS, signal, keyWaitSignal);
     const waits = createDecryptionWaits();
     try {
       await untilAborted(
@@ -99,8 +100,8 @@ export async function readThreadLinkRoot(
   }
 }
 
-/** Check the visited root, then scan a small recent window of joined rooms only if a counterpart
- * is missing. No persisted hints, foreign selectors, normal message intake, or room-history crawl. */
+/** Check the visited root and room first, then a small window of recent joined rooms only if
+ * a counterpart is still missing. */
 export async function discoverThreadLinks(
   mx: MatrixClient,
   room: Room,
@@ -112,11 +113,63 @@ export async function discoverThreadLinks(
   const source = { roomId: room.roomId, threadId };
   const sourceTimeline = room.getLiveTimeline();
   const lifetime = combineAbortSignals(signal, index.roomSignal(room.roomId));
+  const startedAt = performance.now();
   const deadline = abortDeadline(HISTORY_WAIT_MS, lifetime.signal);
+  const scanRoom = async (candidate: Room, localSignal?: AbortSignal) => {
+    const candidateTimeline = candidate.getLiveTimeline();
+    const lease = index.acquireRoomSignal(candidate.roomId);
+    const candidateLifetime = combineAbortSignals(lifetime.signal, lease.signal);
+    const request = combineAbortSignals(localSignal ?? deadline.signal, candidateLifetime.signal);
+    try {
+      const types = candidate.hasEncryptionStateEvent()
+        ? [MINDROOM_THREAD_LINK, EventType.RoomMessageEncrypted]
+        : [MINDROOM_THREAD_LINK];
+      const page = mx.http.authedRequest<{ chunk: IEvent[] }>(
+        Method.Get,
+        `/rooms/${encodeURIComponent(candidate.roomId)}/messages`,
+        { dir: Direction.Backward, limit: PAGE_SIZE, filter: JSON.stringify({ types }) },
+        undefined,
+        { abortSignal: request.signal }
+      );
+      const { chunk } = await untilAborted(page, request.signal);
+      const events = await readMarkerPage(
+        mx,
+        candidate,
+        chunk,
+        candidateLifetime.signal,
+        localSignal
+      );
+      // Do not republish a page read across a limited-sync gap in either room.
+      if (
+        candidateLifetime.signal.aborted ||
+        room.getLiveTimeline() !== sourceTimeline ||
+        candidate.getLiveTimeline() !== candidateTimeline
+      )
+        return;
+      events.forEach(index.record);
+    } finally {
+      request.cleanup();
+      candidateLifetime.cleanup();
+      lease.release();
+    }
+  };
+  const isDone = () =>
+    lifetime.signal.aborted ||
+    room.getLiveTimeline() !== sourceTimeline ||
+    index.unpairedIds(source).size === 0 ||
+    deadline.signal.aborted;
   try {
     await readThreadLinkRoot(mx, room, threadId, lifetime.signal, deadline.signal);
-    if (lifetime.signal.aborted || room.getLiveTimeline() !== sourceTimeline) return;
-    if (index.unpairedIds(source).size === 0 || deadline.signal.aborted) return;
+    if (isDone()) return;
+
+    // Leave half the remaining budget for other rooms, even after a slow root read.
+    const remaining = HISTORY_WAIT_MS - (performance.now() - startedAt);
+    const local = abortDeadline(remaining / 2, deadline.signal);
+    await scanRoom(room, local.signal)
+      .catch(() => undefined)
+      .finally(local.stop);
+    if (isDone()) return;
+
     const recent = mx
       .getRooms()
       .filter(
@@ -124,38 +177,7 @@ export async function discoverThreadLinks(
       )
       .sort((a, b) => b.getLastActiveTimestamp() - a.getLastActiveTimestamp());
     await Promise.allSettled(
-      [room, ...recent.slice(0, ROOM_LIMIT - 1)].map(async (candidate) => {
-        const candidateTimeline = candidate.getLiveTimeline();
-        const candidateLifetime = combineAbortSignals(
-          lifetime.signal,
-          index.roomSignal(candidate.roomId)
-        );
-        const candidateRequest = combineAbortSignals(deadline.signal, candidateLifetime.signal);
-        try {
-          const types = candidate.hasEncryptionStateEvent()
-            ? [MINDROOM_THREAD_LINK, EventType.RoomMessageEncrypted]
-            : [MINDROOM_THREAD_LINK];
-          const { chunk } = await mx.http.authedRequest<{ chunk: IEvent[] }>(
-            Method.Get,
-            `/rooms/${encodeURIComponent(candidate.roomId)}/messages`,
-            { dir: Direction.Backward, limit: PAGE_SIZE, filter: JSON.stringify({ types }) },
-            undefined,
-            { abortSignal: candidateRequest.signal }
-          );
-          const events = await readMarkerPage(mx, candidate, chunk, candidateLifetime.signal);
-          // Do not republish a page read across a limited-sync gap in either room.
-          if (
-            candidateLifetime.signal.aborted ||
-            room.getLiveTimeline() !== sourceTimeline ||
-            candidate.getLiveTimeline() !== candidateTimeline
-          )
-            return;
-          events.forEach(index.record);
-        } finally {
-          candidateRequest.cleanup();
-          candidateLifetime.cleanup();
-        }
-      })
+      recent.slice(0, ROOM_LIMIT - 1).map((candidate) => scanRoom(candidate))
     );
   } catch {
     // A failed or aborted history request must not affect thread opening or live links.

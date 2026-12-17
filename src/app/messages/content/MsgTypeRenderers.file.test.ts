@@ -6,7 +6,7 @@ import { MAudio, MFile, MImage, MVideo } from './MsgTypeRenderers';
 import { MAX_HEIC_BYTES } from './imageOriginal';
 import { FileContent } from './FileContent';
 import { FileDownloadButton } from './FileHeader';
-import { FileCard, FileIdentity } from './FileRow.css';
+import { CompactFileCard, FileCard, FileIdentity, FileRow, FileRowOutlined } from './FileRow.css';
 
 vi.mock('./FallbackContent', () => ({
   MessageBadEncryptedContent: () => null,
@@ -76,6 +76,28 @@ describe('file renderers', () => {
 });
 
 describe('MFile', () => {
+  it.each([
+    ['telemetry.csv', { compact: true }, [FileCard, CompactFileCard]],
+    ['archive.zip', { compact: true }, [FileCard, CompactFileCard]],
+    ['telemetry.csv', { compact: true, outlined: true }, [FileCard, FileRowOutlined]],
+    ['archive.zip', { compact: true, withinFileGroup: true }, [FileRow]],
+    ['archive.zip', { compact: false }, [FileCard]],
+  ])('applies the right card classes to %s with %o', (body, layout, classes) => {
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        React.createElement(MFile, {
+          content: { msgtype: MsgType.File, body, url: 'mxc://example.org/file' },
+          renderFileContent: (_, renderRow) => renderRow(null),
+          ...layout,
+        })
+      );
+    });
+    const [wrapper] = renderer.root.findByType(MFile).findAllByType('div');
+    expect(wrapper?.props.className).toBe(classes.join(' '));
+    act(() => renderer.unmount());
+  });
+
   it('shows the file metadata and its actions in one row without a drawer', () => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
@@ -139,6 +161,12 @@ describe('MFile', () => {
   it.each([
     ['quarterly-report.htm', 'application/octet-stream', 'generic', 'HTML document'],
     ['guide.md', 'text/html', 'document', 'Text file'],
+    ['metrics.csv', 'text/csv', 'sheet', 'CSV'],
+    ['metrics.tsv', 'application/octet-stream', 'sheet', 'TSV'],
+    ['config.json', 'application/json', 'document', 'JSON'],
+    ['config.jsonc', 'application/json', 'document', 'Text file'],
+    ['events.jsonl', 'application/json', 'document', 'JSONL'],
+    ['notes.md', 'text/plain', 'document', 'Markdown'],
     ['quarterly-report.pdf', 'application/pdf', 'pdf', 'PDF document'],
     ['quarterly-report.html', 'application/pdf', 'pdf', 'File'],
     ['report.pdf', 'application/zip', 'archive', 'File'],

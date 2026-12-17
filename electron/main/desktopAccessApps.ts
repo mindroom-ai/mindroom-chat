@@ -8,6 +8,8 @@ export const MINDROOM_APP_IDS: ReadonlySet<string> = new Set([
   'chat.mindroom.menubar',
   'chat.mindroom.desktophelper',
   'chat.mindroom.control-hud',
+  'chat.mindroom.overlay-hud',
+  'chat.mindroom.copilot-capture',
   'chat.mindroom.update-hud',
   'chat.mindroom.app',
   'chat.mindroom.app.helper',

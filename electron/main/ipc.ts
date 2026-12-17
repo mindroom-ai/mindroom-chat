@@ -18,6 +18,26 @@ export const isAuthorized = (
   );
 };
 
+/** A floating call survives app routing, not a replacement of its trusted document. */
+export const onMainFrameNavigation = (owner: Electron.WebContents, stop: () => void) => {
+  const senderFrame = owner.mainFrame;
+  const listener = (details: Electron.WebContentsDidStartNavigationEventParams) => {
+    if (details?.isMainFrame === false) return;
+    if (
+      details?.isMainFrame &&
+      details.isSameDocument &&
+      isAuthorized({ sender: owner, senderFrame }, owner) &&
+      !isShellApprovalUrl(senderFrame.url) &&
+      isAllowedAppPage(details.url) &&
+      !isShellApprovalUrl(details.url)
+    )
+      return;
+    stop();
+  };
+  owner.on('did-start-navigation', listener);
+  return () => owner.off('did-start-navigation', listener);
+};
+
 /** Deliver each status surface only to its own trusted main-frame route. */
 export const sendDesktopStatusEvent = (
   owner: Electron.WebContents | undefined,

@@ -14,6 +14,7 @@ import type { ClientConfig } from '../../config/useClientConfig';
 import type { AccountSettingsPatch } from '../../matrix/hooks/useAccountSettings';
 import type { PluginRailTabState } from '../../plugins/railTabs';
 import { DEFAULT_MINDROOM_ACCOUNT_SETTINGS } from '../../preferences/accountSettings';
+import { SETTINGS } from '../../preferences/settingsRegistry';
 import { translateFromEn } from '../../../test/utils/i18n';
 import { revealSetting } from '../revealSetting';
 import { searchSettings } from '../settingsSearchIndex';
@@ -167,6 +168,16 @@ describe('Settings > Sidebar', () => {
         'Show Local MindRoom in the sidebar',
       ],
     ]);
+  });
+
+  it('focuses each built-in switch from its Sidebar search result', () => {
+    const { container } = render({ mindroom: { canvas: { enabled: true } } });
+    const sidebar = SETTINGS.filter((setting) => setting.page === 'sidebar');
+    const results = searchSettings('sidebar', sidebar, translateFromEn);
+    expect(results).toHaveLength(screen.getAllByRole('switch').length);
+    for (const { setting, label } of results) {
+      expectReveal(container, setting.id, toggle(label));
+    }
   });
 
   it('leaves out the switches of buttons the deployment or the account cannot show', () => {

@@ -1,4 +1,6 @@
+import type { LiveDesktopBridge } from './liveDesktop';
 import type { MeetingCaptureEvent, MeetingCaptureHost } from './meetingCaptureTypes';
+
 /** Shell-level events pushed from the Electron main process to the page. */
 export type DesktopShellEvent =
   | { type: 'fullscreen'; value: boolean }
@@ -441,6 +443,16 @@ export type DesktopPasteSource = 'none' | 'code' | 'vscode';
 
 export type DesktopProvisioningResponse = { status: number; text: string };
 
+/** No source IDs or pixels flow into main from the page. Empty JPEG means privacy pause. */
+export type CopilotCaptureBridge = {
+  start(request: { agentId: string; mediaE2EE: boolean }): Promise<DesktopResult<string>>;
+  ready(shareId: string): Promise<DesktopResult<boolean>>;
+  frame(shareId: string): Promise<DesktopResult<string>>;
+  stop(shareId: string): Promise<DesktopResult<void>>;
+  openSettings(): Promise<DesktopResult<void>>;
+  onStop(listener: (shareId: string, unavailable: boolean) => void): () => void;
+};
+
 /**
  * The preload bridge exposed on `window.mindroomDesktop` in the Electron desktop app.
  * Later phases extend this type alongside `electron/preload.ts`.
@@ -456,6 +468,7 @@ export type DesktopBridge = {
   isWindowFocused: () => boolean;
   getPasteSource?: () => DesktopPasteSource;
   screenShare: boolean;
+  copilotCapture?: CopilotCaptureBridge;
   customTitlebar?: boolean;
   titlebarControlsLeft?: number;
   appUrl: AppUrlPlugin;
@@ -465,6 +478,7 @@ export type DesktopBridge = {
     req: DesktopProvisioningRequest
   ) => Promise<DesktopResult<DesktopProvisioningResponse>>;
   desktopAccess?: DesktopAccessBridge;
+  liveDesktop?: LiveDesktopBridge;
   shellApproval?: DesktopShellApprovalBridge;
   profiles?: DesktopProfilesBridge;
   meetingCapture?: MeetingCaptureHost;
