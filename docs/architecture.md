@@ -263,11 +263,12 @@ The initially collapsed disclosure uses normal edits and live frames, exposes dr
 progress only when expanded, and has no Stop action. Normal Stop is unchanged. Ordinary history
 brings the parent and edits; a limited sync containing only a replacement does not create a row.
 
-Quiet progress is not searchable chat, new activity, unread or a notification. A real finding or
-visible error is an ordinary unmarked `m.text` replacement of the same parent and can be unread
-at the edit's timestamp even if the placeholder was read. If there is no public reply, the writer
-retires the notice and records an immutable silent audit separately. `silent_scheduled` and
-`m.reference` still serve wakes/audits, not live progress. Upgrade Chat before the writer.
+Quiet progress is not searchable chat, new activity, unread or a notification. The first public
+finding, error or approval pause is a new ordinary message in the same room or thread. It counts
+like any other reply even if the notice was already read, and later edits use the public message's
+ID. The writer retires the notice by ordinary redaction and, when suppressing a run, records the
+immutable silent audit separately. `silent_scheduled` and `m.reference` still serve wakes/audits,
+not live progress. Upgrade Chat before the writer.
 
 **Room presentation default:** `io.mindroom.default_view_mode` is room state with an empty state key
 and content `{"mode":"threaded"}` or `{"mode":"compact"}`. Missing, cleared, and invalid values

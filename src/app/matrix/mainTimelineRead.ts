@@ -1,5 +1,5 @@
-import { getQuietPromotionEdit, isQuietBeforeDelivery } from './client/syncedEdits';
 import { ReceiptType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { isQuietBeforeDelivery } from './client/syncedEdits';
 import { isSeenThreadRoot } from './seenThreadRoots';
 import { isUnmarkedNotice } from './protocol/conversationNotice';
 import { hasActiveRoomMindroomAgent } from './protocol/agentTrustStore';
@@ -55,14 +55,10 @@ export const isMainTimelineMessageUnread = (
   event: MatrixEvent,
   userId: string,
   readTs = getMainTimelineReadTs(room, userId)
-): boolean => {
-  if (event.getSender() === userId || event.isRedacted() || isQuietBeforeDelivery(event, room))
-    return false;
-  const promotion = getQuietPromotionEdit(event, room);
-  if (promotion) return promotion.getTs() > readTs;
-  return (
-    event.getTs() > readTs &&
-    !isUnlistedNotice(room, event) &&
-    !isSeenThreadRoot(userId, room.roomId, event.getId())
-  );
-};
+): boolean =>
+  event.getSender() !== userId &&
+  !event.isRedacted() &&
+  event.getTs() > readTs &&
+  !isQuietBeforeDelivery(event, room) &&
+  !isUnlistedNotice(room, event) &&
+  !isSeenThreadRoot(userId, room.roomId, event.getId());

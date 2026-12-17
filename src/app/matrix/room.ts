@@ -35,7 +35,6 @@ import {
   AI_RUN_METADATA_KEY,
   hasOwnTerminalStreamMetadata,
   STREAM_STATUS_KEY,
-  SUPPRESS_PUSH_KEY,
 } from './protocol/aiRun';
 import { INTERACTIVE_QUESTION_KEY } from './protocol/metadata';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
@@ -45,7 +44,7 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from './mainTimelineRead';
 import { countSeenThreadRootsAfter, getSeenThreadRootIdsAfter } from './seenThreadRoots';
 import { isUnreadableYet } from './decryptionWaits';
-import { getQuietPromotionEdit, getSyncedEdit } from './client/syncedEdits';
+import { getSyncedEdit } from './client/syncedEdits';
 import { getPowersLevelFromMatrixEvent } from './hooks/usePowerLevels';
 import { getRoomCreators } from './hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from './hooks/useRoomPermissions';
@@ -438,10 +437,19 @@ export const getEditStreamFinishTs = (edit: {
 const carriesMetadata = (edit: MatrixEvent, key: string): boolean =>
   getNewContent(edit)?.[key] !== undefined || edit.getContent()[key] !== undefined;
 
-const olderEdits = (latest: MatrixEvent, candidates: readonly MatrixEvent[]) =>
-  candidates
-    .filter((edit) => edit !== latest && edit.getId() !== latest.getId())
+const isQuietCheckpoint = (edit: MatrixEvent): boolean =>
+  hasQuietProgress(getNewContent(edit) ?? edit.getContent());
+
+// Quiet checkpoints can supply metadata to other checkpoints, not to visible text.
+const olderEdits = (latest: MatrixEvent, candidates: readonly MatrixEvent[]) => {
+  const quiet = isQuietCheckpoint(latest);
+  return candidates
+    .filter(
+      (edit) =>
+        edit !== latest && edit.getId() !== latest.getId() && (quiet || !isQuietCheckpoint(edit))
+    )
     .sort((a, b) => (isEventOrderedAfter(a, b) ? -1 : 1));
+};
 
 /**
  * The MindRoom metadata a newer edit may borrow from `contents`, the first one's first. Never a
@@ -454,7 +462,6 @@ const getBorrowableMetadata = (
   const borrowable: Record<string, unknown> = {};
   copyResolvedEditMetadata(borrowable, contents);
   delete borrowable[COMPACTIONS_CONTENT_KEY];
-  delete borrowable[SUPPRESS_PUSH_KEY];
   // A revision may keep the older question and its choices, but not its suggested action.
   const question = borrowable[INTERACTIVE_QUESTION_KEY];
   if (isRecord(question) && Object.hasOwn(question, 'recommended_key')) {
@@ -463,9 +470,6 @@ const getBorrowableMetadata = (
   }
   return borrowable;
 };
-
-const isQuietCheckpoint = (edit: MatrixEvent): boolean =>
-  hasQuietProgress(getNewContent(edit) ?? edit.getContent());
 
 /**
  * A large streamed reply may leave its tool trace in an earlier edit (later ones carry it only in
@@ -480,17 +484,13 @@ const fillMetadataFromOlderEdits = (
   older: MatrixEvent[]
 ): void => {
   if (older.length === 0) return;
-  // Quiet checkpoints may contain drafts or hidden tools that were never published.
-  const borrowFrom = hasQuietProgress(newContent)
-    ? older
-    : older.filter((edit) => !isQuietCheckpoint(edit));
-  const borrowed = getBorrowableMetadata(borrowFrom.map((edit) => edit.getContent()));
+  const borrowed = getBorrowableMetadata(older.map((edit) => edit.getContent()));
   Object.entries(borrowed).forEach(([key, value]) => {
     if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
     newContent[key] = value;
     if (key === AI_RUN_METADATA_KEY) newContent[BORROWED_AI_RUN_KEY] = true;
     const source =
-      key === STREAM_STATUS_KEY ? borrowFrom.find((edit) => carriesMetadata(edit, key)) : undefined;
+      key === STREAM_STATUS_KEY ? older.find((edit) => carriesMetadata(edit, key)) : undefined;
     if (source) newContent[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
   });
 };
@@ -718,11 +718,7 @@ export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly Ma
   const older = olderEdits(shown, readable);
   const aiRunSource = carriesMetadata(shown, AI_RUN_METADATA_KEY)
     ? shown
-    : older.find(
-        (edit) =>
-          (hasQuietProgress(content) || !isQuietCheckpoint(edit)) &&
-          carriesMetadata(edit, AI_RUN_METADATA_KEY)
-      );
+    : older.find((edit) => carriesMetadata(edit, AI_RUN_METADATA_KEY));
   fillMetadataFromOlderEdits(content, shown.getContent(), older);
   return { shown, content, pending, aiRunSource };
 };
@@ -790,23 +786,18 @@ export const roomHaveUnread = (
   const timeline = room.getLiveTimeline().getEvents();
   const readUpToId = room.getEventReadUpTo(selfId);
   let readTs: number | undefined;
-  let pastRead = false;
 
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const event = timeline[index];
     if (!event) continue;
     const eventId = event.getId();
-    if (!isUnreadWorthy(event, room)) {
-      if (eventId === readUpToId) pastRead = true;
-      continue;
-    }
+    if (readUpToId && eventId === readUpToId) return false;
+    if (!isUnreadWorthy(event, room)) continue;
+    if (event.getSender() === selfId) return false;
     readTs ??= getMainTimelineReadTs(room, selfId);
-    if (eventId === readUpToId || event.getSender() === selfId || event.getTs() <= readTs) {
-      pastRead = true;
-      if (event.getSender() === selfId) readTs = Math.max(readTs, event.getTs());
-    }
+    // The timeline is in order, so everything older was read too.
+    if (event.getTs() <= readTs) return false;
     if (eventId && ignoredRootIds?.has(eventId)) continue;
-    if (pastRead && !getQuietPromotionEdit(event, room)) continue;
     if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return true;
   }
   return false;

@@ -145,7 +145,7 @@ const resolveRootSource = ({
   const event = revision?.event ?? rootEvent;
   if (
     event &&
-    (hasPendingQuietDecryption(event, room) ||
+    ((!revision?.shown && hasPendingQuietDecryption(event, room)) ||
       (revision?.content && isTrustedQuietProgress(event, room, revision.content)))
   )
     return undefined;
@@ -321,7 +321,7 @@ export const resolveThreadPresentationSources = ({
     if (
       event &&
       (!isVisibleThreadReplyEvent(event, room) ||
-        hasPendingQuietDecryption(event, room) ||
+        (!revision?.shown && hasPendingQuietDecryption(event, room)) ||
         (revision?.content && isTrustedQuietProgress(event, room, revision.content)) ||
         isFoldedSecretRequestEvent(event, viewerUserId, room, revision?.content) ||
         isThreadSummaryContent(revision?.content ?? {}))

@@ -368,58 +368,6 @@ function ThreadLiveHistory({ room, events }: { room: Room; events: MatrixEvent[]
 }
 
 describe('live silent replies', () => {
-  it('renders an ordinary thread notice as one collapsed Working row and promotes that same row', async () => {
-    const { mx, room } = fixture();
-    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    const content = {
-      msgtype: 'm.notice',
-      body: 'Checking sample sensor',
-      'io.mindroom.stream_status': 'streaming',
-      'io.mindroom.quiet_progress': true,
-      'io.mindroom.suppress_push': true,
-    };
-    const parent = event('$ordinary', 0, 'm.room.message', {
-      ...content,
-      'm.relates_to': {
-        rel_type: 'm.thread',
-        event_id: ROOT,
-        is_falling_back: true,
-        'm.in_reply_to': { event_id: ROOT },
-      },
-    });
-    const view = render(<ThreadLiveHistory room={room} events={[parent]} />);
-    const toggle = screen.getByRole('button', { name: /working/i });
-    expect(screen.queryByText('$ordinary')).toBeNull();
-    expect(screen.queryByText('Checking sample sensor')).toBeNull();
-    toggle.focus();
-    if (fireEvent.keyDown(toggle, { key: 'Enter' })) fireEvent.click(toggle, { detail: 0 });
-    expect(screen.getByText('Checking sample sensor')).toBeTruthy();
-    expect(document.activeElement).toBe(toggle);
-    expect(screen.queryByRole('button', { name: /stop/i })).toBeNull();
-
-    const checkpoint = event('$checkpoint', 10, 'm.room.message', {
-      ...content,
-      body: '* Checking sample sensor',
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$ordinary' },
-      'm.new_content': content,
-    });
-    const finish = event('$finish', 20, 'm.room.message', {
-      msgtype: 'm.text',
-      body: '* Found something',
-      'io.mindroom.stream_status': 'completed',
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$ordinary' },
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'Found something',
-        'io.mindroom.stream_status': 'completed',
-      },
-    });
-    parent.makeReplaced(finish);
-    view.rerender(<ThreadLiveHistory room={room} events={[parent, checkpoint, finish]} />);
-    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
-    expect(screen.getAllByText('$ordinary')).toHaveLength(1);
-  });
-
   it('keeps an expanded Working disclosure focused as standard edits and tool progress arrive, then shows the audit', async () => {
     const { mx, room } = fixture();
     const parent = liveRun();
@@ -428,6 +376,7 @@ describe('live silent replies', () => {
     const button = screen.getByRole('button', { name: /working/i });
     expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(button.hasAttribute('data-message-disclosure-toggle')).toBe(true);
+    expect(screen.queryByText('Checking sample sensor')).toBeNull();
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     try {
       fireEvent(document, new Event('visibilitychange'));
@@ -483,56 +432,77 @@ describe('live silent replies', () => {
     expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
   });
 
-  it('keeps thread drafts out of news and previews, and does not lend private tool trace to the answer', async () => {
-    const { room } = fixture();
+  it('keeps checkpoints out of previews and shows a fresh finding once after retiring progress', async () => {
+    const { mx, room } = fixture();
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     const parent = liveRun();
+    const relation = { rel_type: RelationType.Thread, event_id: ROOT };
     const older = event('$previous', -1, 'm.room.message', {
       msgtype: 'm.text',
       body: 'Earlier result',
-      'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+      'm.relates_to': relation,
     });
-    const thread = { id: ROOT, room, events: [older, parent] } as Thread;
-    const revision = (id: string, offset: number, content: object) =>
+    const content = { ...parent.getOriginalContent(), body: 'Draft checkpoint' };
+    const checkpoint = event('$checkpoint', 10, 'm.room.message', {
+      ...content,
+      body: '* Draft checkpoint',
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$live' },
+      'm.new_content': content,
+    });
+    parent.makeReplaced(checkpoint);
+    const events = [older, parent, checkpoint];
+    const thread = { id: ROOT, room, events } as Thread;
+    const preview = () =>
+      resolveThreadPresentationSnapshot({ room, threadRootId: ROOT, thread })
+        .latestReplyPreviewText;
+    const view = render(<ThreadLiveHistory room={room} events={events} />);
+    expect(screen.getAllByRole('button', { name: /working/i })).toHaveLength(1);
+    expect(screen.queryByText('Draft checkpoint')).toBeNull();
+    expect(preview()).toBe('Earlier result');
+    expect(
+      isReplyUnread(thread, ME, parent, { readUpToTs: older.getTs(), readPositions: new Map() })
+    ).toBe(false);
+
+    const answer = event('$answer', 20, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Public finding',
+      'io.mindroom.stream_status': 'completed',
+      'm.relates_to': relation,
+    });
+    events.push(answer);
+    const readParent = {
+      readUpToTs: parent.getTs(),
+      readPositions: new Map([['$live', parent.getTs()]]),
+    };
+    expect(isReplyUnread(thread, ME, answer, readParent)).toBe(true);
+    expect(preview()).toBe('Public finding');
+    parent.makeRedacted(event('$redaction', 30, 'm.room.redaction'), room);
+    view.rerender(<ThreadLiveHistory room={room} events={events} />);
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+    expect(screen.getAllByText('$answer')).toHaveLength(1);
+  });
+
+  it('does not inherit quiet flags or draft tools over a newer visible revision', async () => {
+    const { room } = fixture();
+    const parent = liveRun();
+    const replace = (id: string, offset: number, content: object) =>
       event(id, offset, 'm.room.message', {
         ...content,
         'm.relates_to': { rel_type: RelationType.Replace, event_id: '$live' },
         'm.new_content': content,
       });
-    const checkpoint = revision('$checkpoint', 10, {
+    const draft = replace('$draft', 10, {
       ...parent.getOriginalContent(),
-      body: 'Draft sensor readings',
-      'io.mindroom.tool_trace': {
-        version: 3,
-        events: [{ type: 'tool_call_started', tool_name: 'private_sensor' }],
-      },
+      'io.mindroom.tool_trace': { version: 3, events: [{ tool_name: 'private_sensor' }] },
     });
-    const finish = revision('$promotion', 20, {
+    const visible = replace('$visible', 20, { msgtype: 'm.text', body: 'Visible correction' });
+    await room.addLiveEvents([parent, draft, visible], { addToState: false });
+    expect(isQuietLiveReply(parent, room)).toBe(false);
+    const edit = getEditedEvent('$live', parent, room.getUnfilteredTimelineSet());
+    expect(getLatestMessageContent(parent, edit)).toEqual({
       msgtype: 'm.text',
-      body: 'Public finding',
-      'io.mindroom.stream_status': 'completed',
+      body: 'Visible correction',
     });
-    const timelineSet = room.getUnfilteredTimelineSet();
-    await room.addLiveEvents([parent, checkpoint], { addToState: false });
-    const preview = () =>
-      resolveThreadPresentationSnapshot({ room, threadRootId: ROOT, thread })
-        .latestReplyPreviewText;
-    const readParent = {
-      readUpToTs: parent.getTs(),
-      readPositions: new Map([['$live', parent.getTs()]]),
-    };
-    expect(
-      isReplyUnread(thread, ME, parent, { readUpToTs: older.getTs(), readPositions: new Map() })
-    ).toBe(false);
-    expect(preview()).toBe('Earlier result');
-    await room.addLiveEvents([finish], { addToState: false });
-    expect(isReplyUnread(thread, ME, parent, readParent)).toBe(true);
-    expect(preview()).toBe('Public finding');
-    const publicContent = getLatestMessageContent(
-      parent,
-      getEditedEvent('$live', parent, timelineSet)
-    );
-    expect(publicContent['io.mindroom.tool_trace']).toBeUndefined();
-    expect(publicContent['io.mindroom.quiet_progress']).toBeUndefined();
   });
 
   it('lets the first historical audit own the date after undated live progress', async () => {

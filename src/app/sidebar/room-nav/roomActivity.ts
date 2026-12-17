@@ -1,4 +1,3 @@
-import { getQuietPromotionEdit, isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { useEffect, useRef } from 'react';
 import {
   MatrixEventEvent,
@@ -15,6 +14,7 @@ import {
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
+import { isQuietBeforeDelivery } from '../../matrix/client/syncedEdits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isHiddenReferenceEvent, reactionOrEditEvent } from '../../matrix/room';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
@@ -33,20 +33,11 @@ const isActivityMessageEvent = (event: MatrixEvent | null | undefined, room: Roo
   if (event.getStateKey?.() !== undefined) return false;
   const type = event.getType?.();
   if (!type || !getTimelineMessageKind(type) || isSilentScheduledEvent(event, room)) return false;
-  if (event.isRedacted?.() || isQuietBeforeDelivery(event, room)) return false;
+  if (event.isRedacted?.()) return false;
   if (reactionOrEditEvent(event)) return false;
   if (isHiddenReferenceEvent(event)) return false;
   if (type === 'm.room.message' && isThreadSummaryEvent(event)) return false;
-  return true;
-};
-
-const isActivityPromotion = (event: MatrixEvent, room: Room): boolean => {
-  const relation = event.getRelation?.();
-  const target =
-    relation?.rel_type === 'm.replace' && relation.event_id
-      ? room.findEventById?.(relation.event_id)
-      : undefined;
-  return !!target && getQuietPromotionEdit(target, room)?.getId() === event.getId();
+  return !isQuietBeforeDelivery(event, room);
 };
 
 const latestActivityMessageTs = (
@@ -54,21 +45,13 @@ const latestActivityMessageTs = (
   room: Room
 ): number => {
   if (!events) return 0;
-  let promotionTs = 0;
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
-    if (!event) continue;
-    if (isActivityPromotion(event, room))
-      promotionTs = Math.max(promotionTs, validTs(event.getTs()));
-    if (!isActivityMessageEvent(event, room)) continue;
-    const ts = Math.max(
-      validTs(event.getTs?.()),
-      validTs(getQuietPromotionEdit(event, room)?.getTs()),
-      promotionTs
-    );
+    if (!event || !isActivityMessageEvent(event, room)) continue;
+    const ts = validTs(event.getTs?.());
     if (ts > 0) return ts;
   }
-  return promotionTs;
+  return 0;
 };
 
 /**
@@ -89,11 +72,7 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
       maxTs = Math.max(maxTs, latestActivityMessageTs(thread.events ?? thread.timeline, room));
       const reply = thread.replyToEvent;
       if (reply && isActivityMessageEvent(reply, room)) {
-        maxTs = Math.max(
-          maxTs,
-          validTs(reply.getTs?.()),
-          validTs(getQuietPromotionEdit(reply, room)?.getTs())
-        );
+        maxTs = Math.max(maxTs, validTs(reply.getTs?.()));
       } else if (
         reply
           ? reply.isRedacted?.() || isThreadSummaryEvent(reply)
@@ -241,8 +220,7 @@ export const useRoomActivityListener = (
       removed,
       data
     ) => {
-      if (!room || !isTrackedRoom(room.roomId)) return;
-      if (!isActivityMessageEvent(event, room) && !isActivityPromotion(event, room)) return;
+      if (!room || !isTrackedRoom(room.roomId) || !isActivityMessageEvent(event, room)) return;
       if (!toStartOfTimeline && data.liveEvent) {
         refreshTrackedSections(room.roomId);
         return;

@@ -71,7 +71,7 @@ export const getBundledThreadLatestEventTs = (bundle: unknown, room: Room): numb
   if (
     isTrustedQuietRawEvent(
       latestEvent,
-      latestEdit ? latestEdit.content?.['m.new_content'] : latestEvent.content,
+      latestEdit?.content?.['m.new_content'] ?? latestEvent.content,
       room
     )
   )

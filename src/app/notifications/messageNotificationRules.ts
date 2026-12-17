@@ -1,4 +1,3 @@
-import { isTrustedQuietProgress } from '../matrix/protocol/silentScheduleRun';
 /**
  * Which incoming messages notify on this device, and how: a desktop notification, a chime, or
  * both. The account's push rules decide (client-server API, "Push Rules"), evaluated here by the
@@ -109,22 +108,12 @@ export const getCompletedAgentReply = (
     return undefined;
   }
   const finished: unknown = edit.getContent()['m.new_content'];
-  if (!isRecord(finished)) return undefined;
+  if (!isRecord(finished) || finished[STREAM_STATUS_KEY] !== 'completed') return undefined;
   if (finished.msgtype === MsgType.Notice) return undefined;
   const reply = room.findEventById(relation.event_id);
   // An edit of a message that was sent finished already (an approval, a correction) is no news.
   if (!reply || !isUnfinishedReply(reply.getOriginalContent())) return undefined;
   if (reply.getSender() !== edit.getSender()) return undefined;
-  const status = finished[STREAM_STATUS_KEY];
-  if (
-    status !== 'completed' &&
-    !(
-      status === 'error' &&
-      finished.msgtype === MsgType.Text &&
-      isTrustedQuietProgress(reply, room, reply.getOriginalContent())
-    )
-  )
-    return undefined;
   return { reply, content: finished };
 };
 

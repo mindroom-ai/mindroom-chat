@@ -111,26 +111,21 @@ const text = (value: unknown): string | undefined =>
 const timestamp = (value: unknown): value is number =>
   typeof value === 'number' && value >= 0 && value <= 8.64e15;
 
-const readRunBase = (event: MatrixEvent, content: Record<string, unknown>) => {
-  const id = event.getId();
-  const sender = event.getSender();
-  const run = content[RUN_KEY];
-  if (!id || !sender || !isRecord(run) || run.version !== 1) return undefined;
-  const taskId = text(run.task_id);
-  const agent = text(run.agent_name);
-  const startedAt = run.started_at_ms;
-  if (!taskId || !agent || !text(run.trigger_event_id) || !timestamp(startedAt)) return undefined;
-  return { id, sender, taskId, agent, startedAt, run };
-};
-
 export const readSilentRun = (event: MatrixEvent) => {
   if (event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE || event.isRedacted()) return undefined;
+  const id = event.getId();
+  const sender = event.getSender();
   const content = event.getContent<Record<string, unknown>>();
-  const base = readRunBase(event, content);
-  if (!base) return undefined;
-  const { id, sender, taskId, agent, startedAt, run } = base;
-  const { outcome, ended_at_ms: endedAt } = run;
+  const run = content[RUN_KEY];
+  if (!id || !sender || !isRecord(run) || run.version !== 1) return undefined;
+  const { outcome, started_at_ms: startedAt, ended_at_ms: endedAt } = run;
+  const taskId = text(run.task_id);
+  const agent = text(run.agent_name);
   if (
+    !taskId ||
+    !agent ||
+    !text(run.trigger_event_id) ||
+    !timestamp(startedAt) ||
     !timestamp(endedAt) ||
     endedAt < startedAt ||
     (outcome !== 'no_report' && outcome !== 'suppressed')
@@ -193,14 +188,21 @@ export const hasPendingQuietDecryption = (event: MatrixEvent, room?: Room): bool
   hasQuietLiveStatus(event.getWireContent()) &&
   isQuietSender(event.getSender(), event.getRoomId(), room);
 
-/** Search and activity bundles contain serialized clear events, not SDK events. */
+/** Delivery accounting for serialized search results and bundled replies. */
 export const isTrustedQuietRawEvent = (
-  event: { type?: unknown; sender?: unknown; room_id?: unknown; state_key?: unknown },
+  event: {
+    type?: unknown;
+    sender?: unknown;
+    room_id?: unknown;
+    state_key?: unknown;
+    content?: unknown;
+  },
   content: unknown,
   room?: Room
 ): boolean =>
-  event.type === EventType.RoomMessage &&
   event.state_key === undefined &&
   isRecord(content) &&
-  hasQuietProgress(content) &&
+  ((event.type === EventType.RoomMessage && hasQuietProgress(content)) ||
+    (event.type === EventType.RoomMessageEncrypted &&
+      (content === event.content ? hasQuietLiveStatus(content) : hasQuietProgress(content)))) &&
   isQuietSender(event.sender, event.room_id, room);

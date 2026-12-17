@@ -201,7 +201,7 @@ export function ThreadPeek({
       return undefined;
     const content = revision?.content ?? reply.getContent();
     if (
-      hasPendingQuietDecryption(reply, room) ||
+      (!revision?.shown && hasPendingQuietDecryption(reply, room)) ||
       isTrustedQuietProgress(reply, room, content) ||
       isThreadSummaryContent(content) ||
       isFoldedSecretRequestEvent(reply, mx.getUserId() ?? undefined, room, revision?.content)
