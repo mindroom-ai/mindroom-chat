@@ -156,20 +156,24 @@ export function createSpeechUploader() {
       cutoff: number,
       resumed: boolean,
       parent: AbortSignal,
-      drainBy = Infinity
+      drain?: { due: number; trackVad: () => () => void }
     ): Promise<Preparation | undefined> {
       parent.throwIfAborted();
       const event = trimBefore(queued, cutoff);
       if (!event) return undefined;
       const clipped = event !== queued;
       const scorable = event.durationMs <= 25_000 && canonical(event);
+      // Zero padding can finish a partial frame, but cannot supply a missing evidence frame.
+      const frames = Math.ceil((event.wav.byteLength - HEADER) / (2 * SILERO_FRAME_SAMPLES));
       let silent = false;
       // Near either Stop cutoff, leave the existing codec and upload path time to run.
       if (
         !vadTimedOut &&
         scorable &&
-        drainBy - Date.now() > VAD_MS + ENCODE_MS + POST_HEADROOM_MS
+        frames >= SILERO_MIN_SPEECH_FRAMES &&
+        (drain?.due ?? Infinity) - Date.now() > VAD_MS + ENCODE_MS + POST_HEADROOM_MS
       ) {
+        const endVad = drain?.trackVad();
         const budget = abortDeadline(VAD_MS, parent);
         try {
           silent = !(await hasSpeech(event.wav, budget.signal));
@@ -179,6 +183,7 @@ export function createSpeechUploader() {
           if (budget.expired()) vadTimedOut = true;
         } finally {
           budget.stop();
+          endVad?.();
         }
       }
       parent.throwIfAborted();

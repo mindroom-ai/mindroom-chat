@@ -86,7 +86,9 @@ export function startExternalCall({
   let control: Promise<void> | undefined;
   let ending: Promise<FinishResult> | undefined;
   let stopAt: number | undefined;
-  let lastAckAt = 0;
+  let idleDue = 0;
+  let activeVad = 0;
+  let vadSince: number | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let wakeDrain: (() => void) | undefined;
   let possibleLines = 0;
@@ -108,8 +110,23 @@ export function startExternalCall({
       /* Observers cannot strand posting or cleanup. */
     }
   };
+  // Exclude time spent scoring from the idle clock, counting overlapping lanes only once.
+  const vadElapsed = () => (vadSince === undefined ? 0 : Math.max(0, Date.now() - vadSince));
+  const trackVad = () => {
+    activeVad++;
+    vadSince ??= Date.now();
+    return () => {
+      if (--activeVad !== 0) return;
+      idleDue += vadElapsed();
+      vadSince = undefined;
+    };
+  };
+  const resetIdle = (at: number) => {
+    idleDue = at + UPLOAD_MS;
+    if (vadSince !== undefined) vadSince = Math.max(at, vadSince);
+  };
   const drainDue = () =>
-    stopAt === undefined ? Infinity : Math.min(stopAt + 120_000, lastAckAt + UPLOAD_MS);
+    stopAt === undefined ? Infinity : Math.min(stopAt + 120_000, idleDue + vadElapsed());
   const resetLane = (lane: Lane) => {
     clearTimeout(lane.timer);
     lane.at = lane.floor = lane.failures = 0;
@@ -379,7 +396,7 @@ export function startExternalCall({
     const ack = () => {
       spool.ack(head);
       resetLane(lane);
-      lastAckAt = Date.now();
+      resetIdle(Date.now());
       armDrain();
     };
     const event = await spool.read(head);
@@ -389,7 +406,7 @@ export function startExternalCall({
       resumeAfter ?? startedAtMs,
       resumeAfter !== undefined,
       signal,
-      drainDue()
+      { due: drainDue(), trackVad }
     );
     if (!current()) return;
     if (!prepared) {
@@ -553,7 +570,8 @@ export function startExternalCall({
     pause,
     finish(stoppedAt = Date.now()) {
       if (!ending) {
-        stopAt = lastAckAt = stoppedAt;
+        stopAt = stoppedAt;
+        resetIdle(stoppedAt);
         if (!spool.hasPending()) stopStartRetry.abort();
         armDrain();
         ending = Promise.resolve().then(finish);
