@@ -121,6 +121,7 @@ const stubLocks = () => {
 
 it.each([
   'companion accepted',
+  'companion accepted while away',
   'voice accepted',
   'returning client deactivated',
   'journal already deleted',
@@ -221,12 +222,17 @@ it.each([
       });
       await settle();
       expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
-      act(() => {
-        setActiveSession(alice.sessionId);
-        renderer.update(page(currentClient, 'returned'));
-      });
-      await settle();
-      expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+      const returnToOwner = () =>
+        act(async () => {
+          setActiveSession(alice.sessionId);
+          renderer.update(page(currentClient, 'returned'));
+        });
+      const settleWhileAway = outcome === 'companion accepted while away';
+      if (!settleWhileAway) {
+        await returnToOwner();
+        await settle();
+        expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+      }
       if (outcome === 'returning client deactivated') markClientDeactivated(currentClient);
       if (outcome === 'journal already deleted') {
         await journal.deleteCapture(record.id);
@@ -245,12 +251,17 @@ it.each([
       await settle();
       expect(oldSend).toHaveBeenCalledOnce();
       expect(newSend).not.toHaveBeenCalled();
+      if (settleWhileAway) {
+        expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+        await returnToOwner();
+        await settle();
+      }
       if (outcome === 'other draft in slot') {
         expect(store.get(pendingVoiceSendDraftAtom)?.file).toBe(source.file);
         act(() => store.set(pendingVoiceSendDraftAtom, undefined));
         await settle();
       }
-      if (outcome !== 'companion accepted') {
+      if (outcome !== 'companion accepted' && !settleWhileAway) {
         expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
         return;
       }

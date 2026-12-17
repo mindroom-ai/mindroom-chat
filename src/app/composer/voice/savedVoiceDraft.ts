@@ -4,7 +4,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isJoined } from '../../matrix/state/roomList';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
-import { getActiveSession } from '../../matrix/session/sessions';
+import { getActiveSession, listSessions } from '../../matrix/session/sessions';
 import { isMidTurnMode, type MidTurnMode } from '../../preferences/midTurnModes';
 import {
   pendingVoiceSendDraftAtom,
@@ -126,16 +126,18 @@ const voiceSlotTaken = (store: ReturnType<typeof useStore>) =>
   store.get(voiceAutoSendPendingAtom) ||
   store.get(captureDiscardsInFlightAtom) > 0;
 
-/** A late failed send can make the journal recoverable after its account has already returned. */
+/** A late failed send lets its retained account retry recovery, now or on return. */
 export const releaseVoiceDraftOnExit = (store: ReturnType<typeof useStore>) => {
   const { sessionId, deviceId } = getActiveSession() ?? {};
   return (id: string, userId: string) =>
     releaseCapture(id, () => {
-      const active = getActiveSession();
-      const returned = active?.sessionId === sessionId && active?.deviceId === deviceId;
-      if (!returned || active?.userId !== userId || voiceSlotTaken(store)) return;
       const restores = store.get(voiceDraftRestoresAtom);
       if (restores.get(userId) !== null) return;
+      // The journal and marker use Matrix user IDs, not session IDs. Don't rearm a shared key.
+      const owners = listSessions().filter((session) => session.userId === userId);
+      const [owner] = owners;
+      if (owners.length !== 1 || owner?.sessionId !== sessionId || owner?.deviceId !== deviceId)
+        return;
       const retry = new Map(restores);
       retry.delete(userId);
       store.set(voiceDraftRestoresAtom, retry);
@@ -162,8 +164,19 @@ export const useSavedVoiceDraft = (
   useEffect(() => {
     if (!restore || !userId || restoreStarted || isClientDeactivated(mx)) return;
     if (store.get(voiceDraftRestoresAtom).has(userId)) return;
+    const active = getActiveSession();
+    if (active && active.userId !== userId) return;
     const sameAccount = captureAccountGuard(store);
-    const slotTaken = () => !sameAccount() || isClientDeactivated(mx) || voiceSlotTaken(store);
+    const slotTaken = () => {
+      const current = getActiveSession();
+      return (
+        !sameAccount() ||
+        isClientDeactivated(mx) ||
+        current?.sessionId !== active?.sessionId ||
+        current?.deviceId !== active?.deviceId ||
+        voiceSlotTaken(store)
+      );
+    };
     const pending = withDraftDb((db) => db.get('drafts', userId))
       .then(async (saved) => {
         if (slotTaken()) return;
