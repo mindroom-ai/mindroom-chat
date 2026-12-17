@@ -20,12 +20,8 @@ import { markClientClosed, markClientDeactivated } from '../../matrix/client/clo
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
 import { deferred } from '../open/test-utils/deferred';
-import {
-  addThreadLink,
-  observeNewForkLinks,
-  resolvePastedThread,
-  unlinkThreads,
-} from './threadLinkActions';
+import { observeNewForkLinks } from './observeNewForkLinks';
+import { addThreadLink, resolvePastedThread, unlinkThreads } from './threadLinkActions';
 
 const sender = '@casey:example.org';
 const first = { roomId: '!planning:example.org', threadId: '$planning' };
@@ -154,9 +150,11 @@ it.each([false, true])(
       mx['cryptoBackend'] = crypto as CryptoBackend;
 
       room.updatePendingEvent(echo, EventStatus.SENT, fork.threadId);
-      expect(fetch).toHaveBeenCalledWith(fork.roomId, fork.threadId, {
-        abortSignal: expect.any(AbortSignal),
-      });
+      await vi.waitFor(() =>
+        expect(fetch).toHaveBeenCalledWith(fork.roomId, fork.threadId, {
+          abortSignal: expect.any(AbortSignal),
+        })
+      );
       await vi.waitFor(() => expect(decryptEvent).toHaveBeenCalledOnce());
       const [fetched] = decryptEvent.mock.calls[0]!;
       expect(fetched).not.toBe(echo);
@@ -179,6 +177,7 @@ it.each([false, true])(
     fetch.mockClear();
     send.mockClear();
     room.handleRemoteEcho(remoteEcho(), echo);
+    await vi.dynamicImportSettled();
     expect(fetch).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   }
@@ -236,6 +235,7 @@ it('does not link a historical fork, a pasted URL, or an edit of a fork root', a
     'm.relates_to': { rel_type: 'm.replace', event_id: '$existing' },
   });
   room.updatePendingEvent(edit, EventStatus.SENT, '$edit');
+  await vi.dynamicImportSettled();
   expect(fetch).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });

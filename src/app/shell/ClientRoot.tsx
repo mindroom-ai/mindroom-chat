@@ -41,7 +41,7 @@ import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
 import { closeClient } from '../matrix/client/closeClient';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
-import { observeNewForkLinks } from '../threads/links/threadLinkActions';
+import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
 import {
