@@ -401,9 +401,9 @@ test('beside its thread, the keys reach the cards and open the next thread', asy
   await expect.poll(() => openThread(page)).toBe(third);
 });
 
-const openAcrossRooms = async (page: Page, scope: 'all' | 'space') => {
+const openAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string = scope) => {
   const { accessToken, username, userId } = await registerDisposableUser(
-    `thread_keys_${scope}_${RUN}`,
+    `thread_keys_${tag}_${RUN}`,
     PASSWORD
   );
   // Workflow layouts are offered to spaces with an agent.
@@ -454,6 +454,72 @@ const openAcrossRooms = async (page: Page, scope: 'all' | 'space') => {
   await expect(listCards).toHaveCount(TOPICS.length, { timeout: 30_000 });
   return { accessToken, roots, list, order, listed, origin: page.url() };
 };
+
+test('cross-room stepping waits for attachment preparation', async ({ page }) => {
+  test.setTimeout(180_000);
+  const { roots, order, listed } = await openAcrossRooms(page, 'all', 'preparing');
+  const initial = await order();
+  const boundary = initial.findIndex(
+    (id, i) => i + 1 < initial.length && roots.get(id) !== roots.get(initial[i + 1]!)
+  );
+  expect(boundary).toBeGreaterThanOrEqual(0);
+  const from = initial[boundary]!;
+  const neighbor = initial[boundary + 1]!;
+  await listed(from).click();
+  await expect(nextThread(page)).toBeEnabled();
+
+  // Hold the compressor's PNG header read before it can stage a file. Pad a tiny PNG to reach
+  // the compression threshold without a large fixture.
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    'base64'
+  );
+  await page.evaluate(() => {
+    const slice = File.prototype.slice;
+    const hold = new Promise<void>((resolve) => {
+      document.addEventListener('release-orchard-photo', () => resolve(), { once: true });
+    });
+    File.prototype.slice = function (this: File, ...args: Parameters<Blob['slice']>) {
+      const chunk = slice.apply(this, args);
+      if (this.name === 'orchard-photo.png') {
+        const read = chunk.arrayBuffer.bind(chunk);
+        chunk.arrayBuffer = async () => {
+          document.documentElement.dataset.orchardPhotoPreparing = 'true';
+          await hold;
+          return read();
+        };
+      }
+      return chunk;
+    };
+  });
+  const column = page.getByTestId('thread-column');
+  const attachment = column.getByText(/^orchard-photo\.(png|webp|jpg)$/);
+  try {
+    const chooser = page.waitForEvent('filechooser');
+    await column.getByRole('button', { name: 'Attach files' }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'orchard-photo.png',
+      mimeType: 'image/png',
+      buffer: Buffer.concat([image, Buffer.alloc(64 * 1024)]),
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-orchard-photo-preparing', 'true');
+    await expect(attachment).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await settle(page);
+    expect(openThread(page)).toBe(from);
+    await expect(nextThread(page)).toBeDisabled();
+  } finally {
+    await page.evaluate(() => document.dispatchEvent(new Event('release-orchard-photo')));
+  }
+
+  await expect(attachment).toBeVisible();
+  await expect(nextThread(page)).toBeDisabled();
+  await column.getByRole('button', { name: 'Remove All', exact: true }).click();
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(neighbor);
+});
 
 test('All threads steps across rooms in its opening order and returns to the reordered list', async ({
   page,

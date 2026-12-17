@@ -805,6 +805,8 @@ describe('attachment staging ownership', () => {
           preventDefault: vi.fn(),
         } as never);
       });
+      expect(harness.feature.isPreparingNow()).toBe(true);
+      expect(harness.feature.isPreparing).toBe(true);
       harness.changeThread('$paste-other');
       await act(async () => {
         Transforms.insertText(harness.editor, 'Keep this draft');
@@ -812,6 +814,7 @@ describe('attachment staging ownership', () => {
         finish(prepared);
         await Promise.resolve();
       });
+      expect(harness.feature.isPreparing).toBe(false);
       expect(harness.editor.children).toEqual([
         { type: 'paragraph', children: [{ text: 'Keep this draft' }] },
       ]);
