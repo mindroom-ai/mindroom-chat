@@ -62,6 +62,26 @@ describe('parseDelimitedText', () => {
     });
   });
 
+  it.each([';', '\t'])('infers %j when only the header has unquoted commas', (separator) => {
+    const pear = `Pear, green${separator} fresh`;
+    const text = [
+      ['Item', 'Price, EUR', 'Qty'].join(separator),
+      [`"${pear}"`, '10', '2'].join(separator),
+      ['Plum', '20', '3'].join(separator),
+    ].join('\n');
+    expect(csv(text)).toEqual({
+      status: 'ok',
+      data: {
+        headers: ['Item', 'Price, EUR', 'Qty'],
+        rows: [
+          [pear, '10', '2'],
+          ['Plum', '20', '3'],
+        ],
+        truncated: false,
+      },
+    });
+  });
+
   it('does not claim a malformed quoted record or an oversized source is a table', () => {
     expect(csv('a,b\n"unterminated')).toEqual({ status: 'invalid' });
     expect(csv('a,b\n"quoted"unexpected')).toEqual({ status: 'invalid' });

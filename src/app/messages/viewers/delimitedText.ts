@@ -45,8 +45,9 @@ function sniffDelimiter(text: string): Delimiter {
   if (!quoted && end === text.length && recordStart < end && records.length < 20)
     records.push(counts);
   const header = records[0];
-  // A comma in the header wins even if some records are ragged. An explicit sep= can override it.
-  if (!header || records.length < 2 || header[0]) return ',';
+  if (!header || records.length < 2) return ',';
+  // Prefer comma when both the header and data use it, even if records are ragged.
+  if (header[0] && records.slice(1).some((record) => record[0])) return ',';
   // Infer alternatives only when every sampled record agrees.
   const consistent = DELIMITERS.findIndex(
     (_, i) => (header[i] ?? 0) > 0 && records.every((record) => record[i] === header[i])
