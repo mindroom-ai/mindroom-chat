@@ -122,7 +122,8 @@ export const resolveThreadOpening = ({
   requireReceiptInTail?: boolean;
   evidence: ReturnType<typeof readThreadOpeningEvidence>;
 }): ThreadOpeningChoice | undefined => {
-  const { unreadRoot, unreadReplies, incomplete, unresolved, receiptInTail, previewWindow } = evidence;
+  const { unreadRoot, unreadReplies, incomplete, unresolved, receiptInTail, previewWindow } =
+    evidence;
   // While older history is still loading, only a verified position in the live window
   // can establish the opening before the session settles.
   if (requireReceiptInTail && (!receiptInTail || unresolved)) return undefined;

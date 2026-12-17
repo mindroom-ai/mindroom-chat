@@ -1,4 +1,4 @@
-import type { ThreadPlacement } from './threadOpeningVisit';
+import type { ThreadPlacement } from './timelineLiveEnd';
 import { type RefObject, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -78,7 +78,7 @@ export const useThreadOpeningReveal = ({
     if (revealed) return;
     const scrollArea = scrollRef.current;
     const atEnd =
-      (placement === 'latest' || placement === 'gap') &&
+      (placement === 'latest' || placement === 'end') &&
       !!scrollArea &&
       lastTileIndex >= 0 &&
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&

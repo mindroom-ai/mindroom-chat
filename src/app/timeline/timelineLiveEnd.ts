@@ -1,4 +1,3 @@
-import type { ThreadPlacement } from './threadOpeningVisit';
 import {
   useCallback,
   useEffect,
@@ -251,6 +250,9 @@ const followDirectLiveEnd = (
   return written;
 };
 
+/** Only Latest keeps the end pinned after reveal. */
+export type ThreadPlacement = 'latest' | 'end' | 'wait' | 'divider' | undefined;
+
 export interface TimelineLiveEndOptions {
   /** Scroll movement owned by row measurement, including already rendered corrections. */
   readMeasurementCorrectionPx?: () => number;
@@ -420,7 +422,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const opening = cur.threadOpening;
       if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
       const destination = opening.placement();
-      if (!destination || destination === 'pending') return;
+      if (!destination || destination === 'wait') return;
       if (isDisclosureRevealActive(element)) {
         opening.trace?.('loss', element);
         bottomFollow.disarm();
@@ -777,8 +779,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll)
         release(false, true);
       else if (atEdge || pendingShrink) {
-        if (atEdge && top > lastTop && !layoutScroll && !grew && atLiveEndRef?.current)
-          latestRef.current.threadOpening?.onReaderReachedEdge?.();
+        if (atEdge && top > lastTop && !layoutScroll && !grew && atLiveEndRef?.current) {
+          if (!bottomFollow.isArmed()) latestRef.current.threadOpening?.onReaderReachedEdge?.();
+        }
         markPinned(scrollElement);
       }
       if (!grew && (top !== lastTop || !heldByContact())) atObservedEdge = atEdge;

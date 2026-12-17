@@ -251,6 +251,38 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
+  it('carries explicit Latest only to the intended permalink replacement', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const { TimelineViewport } = await import('../TimelineViewport');
+    const threadId = '$permalink';
+    const { initialEvents, model } = buildThread(threadId, '$link-');
+    const room = makeRoom({ liveEvents: [model.rootEvent] });
+    room.getThread = () => model;
+    setThreadEvents(initialEvents);
+    matrixClientMock.getSyncState.mockReturnValue('RECONNECTING');
+    const { createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
+    let renderer: ReturnType<typeof create> | undefined;
+    const viewport = () => renderer!.root.findByType(TimelineViewport).props;
+    const show = (target?: string) =>
+      act(async () => {
+        const view = renderThread(threadId, target);
+        if (renderer) renderer.update(view);
+        else renderer = create(view, { createNodeMock });
+        await flushAsyncWork(5);
+      });
+    try {
+      await show('$link-150');
+      act(() => viewport().onJumpToLatest());
+      await show();
+      expect(viewport().scroll.bottomFollow.canFollowEdge()).toBe(true);
+      await show('$link-150');
+      await show();
+      expect(viewport().scroll.bottomFollow.canFollowEdge()).toBe(false);
+    } finally {
+      act(() => renderer?.unmount());
+    }
+  });
+
   it('pages on an upward wheel after moving a short caught-up thread to another pane', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const probe = vi.spyOn(await import('../../event-store/cache/cacheProbe'), 'countCacheProbe');

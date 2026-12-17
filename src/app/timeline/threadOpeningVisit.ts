@@ -1,3 +1,4 @@
+import type { ThreadPlacement } from './timelineLiveEnd';
 import type { BottomFollowOwner } from './bottomFollowOwner';
 import type { ThreadOpeningChoice } from './threadOpeningUnread';
 
@@ -11,7 +12,6 @@ export const needsThreadHistory = (proof?: ThreadReadProtection) =>
 export const allowsThreadEdgeRead = (proof?: ThreadReadProtection): proof is 'end' | undefined =>
   proof === undefined || proof === 'end';
 
-export type ThreadPlacement = 'latest' | 'gap' | 'pending' | 'divider' | undefined;
 type Start = 'pending' | 'latest' | 'target' | 'restore' | 'none';
 const incomplete = (choice: ThreadOpeningChoice) =>
   choice === 'gap' || (typeof choice === 'object' && choice.incomplete);
@@ -41,9 +41,8 @@ export const createThreadOpeningVisit = (
     placement(revealed = false): ThreadPlacement {
       if (!placing() || (revealed && preview())) return undefined;
       if (typeof destination === 'object') return 'divider';
-      if (destination === 'latest' || destination === 'gap' || destination === 'pending')
-        return destination;
-      return undefined;
+      if (destination === 'gap') return 'end';
+      return destination === 'latest' ? 'latest' : 'wait';
     },
     rechecking: () => typeof destination === 'object' && !!destination.previewWindow && !preview(),
     resolve(choice: ThreadOpeningChoice, tailTs?: number) {

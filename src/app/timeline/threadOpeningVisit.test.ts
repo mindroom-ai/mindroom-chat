@@ -15,7 +15,7 @@ describe('thread opening visit', () => {
   it('waits for a measured unread landing rather than following a provisional bottom', () => {
     const { owner, opening } = start();
     expect(opening.placing()).toBe(true);
-    expect(opening.placement()).toBe('pending');
+    expect(opening.placement()).toBe('wait');
     expect(owner.isFollowing(edge)).toBe(false);
     expect(opening.resolve(first)).toBe(true);
     expect(opening.resolve('latest')).toBe(false);
@@ -113,6 +113,7 @@ describe('thread opening visit', () => {
     const visit = createThreadOpeningVisit(owner, 'a', place, 'end');
     visit.commit();
     owner.commitThreadVisit('a', true);
+    expect(visit.automatic).toBe(false);
     expect(visit.destination()).toBe(place);
     expect(visit.placing()).toBe(false);
     expect(visit.protection()).toBe(place === 'restore' ? 'end' : undefined);

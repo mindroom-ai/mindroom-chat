@@ -1397,7 +1397,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             (opening.destination() !== 'pending' || decideOpening.current(true))
           )
             return true;
-          if (placement === 'latest' || placement === 'pending') bottomFollow.disarm();
+          if (placement === 'latest' || placement === 'wait') bottomFollow.disarm();
           return false;
         },
     rows: threadEvents,
@@ -1414,7 +1414,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   useLayoutEffect(() => {
     if (hideOpeningThreadRows || readProtection !== 'gap') return;
-    if (placement === 'gap') bottomFollow.finishPlacement(visit);
+    if (placement === 'end') bottomFollow.finishPlacement(visit);
     decideOpening.current();
   }, [
     bottomFollow,
