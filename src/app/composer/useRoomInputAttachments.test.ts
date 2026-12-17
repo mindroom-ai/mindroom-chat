@@ -1117,15 +1117,29 @@ describe('attachment staging ownership', () => {
     });
   });
 
-  it('releases a file removed in one composer from the sends of every other', () => {
+  it('releases a handoff locally but removes a file from every send, even after unmount', () => {
     const holder = renderHarness();
+    const detached = renderHarness();
     const other = renderHarness();
     const item = createUploadItem('cancelled.txt');
+    const card = () => holder.renderer.root.findByType(UploadCardRenderer);
     act(() => {
+      holder.feature.access.append(ROOM_ID, [item]);
       holder.feature.access.enroll([item]);
-      other.feature.access.remove(ROOM_ID, [item.file]);
+      detached.feature.access.enroll([item]);
+      other.feature.access.enroll([item]);
+      other.feature.access.release(ROOM_ID, [item.file]);
     });
+    expect(other.feature.access.snapshot().enrolled).toEqual([]);
+    expect(holder.feature.access.snapshot().enrolled).toEqual([item]);
+    expect(card().props.canUseOriginal).toBe(false);
+    act(() => detached.renderer.unmount());
+    expect(detached.feature.access.snapshot().enrolled).toEqual([item]);
+
+    act(() => other.feature.access.remove(ROOM_ID, [item.file]));
+    expect(detached.feature.access.snapshot().enrolled).toEqual([]);
     expect(holder.feature.access.snapshot().enrolled).toEqual([]);
+    expect(card().props.canUseOriginal).toBe(true);
   });
 
   it('keeps a file a send claimed as the board changes it', async () => {
