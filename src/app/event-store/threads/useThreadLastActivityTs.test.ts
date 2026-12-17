@@ -1,6 +1,6 @@
 import { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { getThreadLastActivityTs } from './useThreadLastActivityTs';
+import { getBundledThreadLatestEventTs, getThreadLastActivityTs } from './useThreadLastActivityTs';
 
 const THREAD_ROOT_ID = '$root';
 
@@ -368,6 +368,32 @@ describe('getThreadLastActivityTs', () => {
     const getSnapshot = () => getThreadLastActivityTs(room, THREAD_ROOT_ID);
 
     expect(getSnapshot()).toBe(100);
+  });
+
+  it('does not move the thread for a trusted quiet bundle even when the sender is ignored', () => {
+    const room = {
+      roomId: '!room:example.org',
+      myUserId: '@reader:example.org',
+      client: { isUserIgnored: () => true },
+    } as unknown as Room;
+    const latest_event = {
+      room_id: room.roomId,
+      type: 'm.room.encrypted',
+      origin_server_ts: 220,
+      sender: '@mindroom_fixture:example.org',
+      content: {
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.quiet_progress': true,
+        'io.mindroom.suppress_push': true,
+      },
+    };
+    expect(getBundledThreadLatestEventTs({ latest_event }, room)).toBeUndefined();
+    expect(
+      getBundledThreadLatestEventTs(
+        { latest_event: { ...latest_event, sender: '@untrusted:elsewhere.org' } },
+        room
+      )
+    ).toBe(220);
   });
 
   it('uses bundled latest_event replacement timestamps when they are newer', () => {
