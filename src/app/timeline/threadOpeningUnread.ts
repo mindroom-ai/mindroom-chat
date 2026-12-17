@@ -20,6 +20,7 @@ type OpeningHistory = {
   connectedTail: readonly MatrixEvent[];
   previewTailTs?: number;
   checkPreviewWindow?: boolean;
+  pendingEdit?: (event: MatrixEvent) => boolean;
 };
 
 export const readThreadOpeningEvidence = ({
@@ -33,6 +34,7 @@ export const readThreadOpeningEvidence = ({
   connectedTail,
   previewTailTs,
   checkPreviewWindow,
+  pendingEdit,
 }: OpeningHistory) => {
   const replies = events.flatMap((event) => {
     const id = event.getId();
@@ -92,6 +94,9 @@ export const readThreadOpeningEvidence = ({
     !!tail &&
     !unreadReplies.length &&
     !isAfterThreadReceipt(evidence, tail.event, tail.finish);
+  const pendingRepair = replies.some(
+    ({ event, finish }) => !finish && event.getSender() !== viewerId && pendingEdit?.(event)
+  );
   const root = events.find((event) => event.getId() === threadId);
   return {
     unreadRoot:
@@ -99,8 +104,10 @@ export const readThreadOpeningEvidence = ({
         ? { id: threadId, event: root }
         : undefined,
     unreadReplies,
+    pendingRepair,
     previewWindow:
-      checkPreviewWindow && JSON.stringify(replies.map(({ id, finish }) => [id, finish?.getId()])),
+      (checkPreviewWindow || pendingRepair) &&
+      JSON.stringify(replies.map(({ id, finish }) => [id, finish?.getId()])),
     tailAlreadyRead,
     incomplete:
       unresolved ||

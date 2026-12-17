@@ -962,12 +962,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       connectedTail: thread && connectedTail ? getThreadTimelineEvents(thread) : [],
       previewTailTs: preview?.tailTs,
       checkPreviewWindow: !!preview || !serverSyncApplied,
+      pendingEdit,
     });
     if (proof === 'gap') {
       // A prepend can leave the reader at an inherited edge. Retire only the warning.
       if (!evidence.incomplete && opening.confirmCoverage()) forceLayoutRender();
       return false;
     }
+    if (evidence.pendingRepair && !deadline) return false;
     const choice = resolveThreadOpening({
       evidence,
       requireReceiptInTail: !deadline && !open.settled,
@@ -981,7 +983,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     });
     if (!choice) return false;
     const provisional =
-      !serverSyncApplied || (deadline && choice === 'gap' && evidence.tailAlreadyRead);
+      !serverSyncApplied ||
+      evidence.pendingRepair ||
+      (deadline && choice === 'gap' && evidence.tailAlreadyRead);
     if (!opening.resolve(choice, provisional ? ownThreadEvents.at(-1)?.getTs() : undefined))
       return false;
     forceLayoutRender();
@@ -1704,8 +1708,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     followRepairedEdits();
     forceDataRender();
   }, [followRepairedEdits]);
-  useThreadEditBackfillController({
+  const pendingEdit = useThreadEditBackfillController({
     eventId,
+    onOpeningRepairSettled: typeof readProtection === 'object' ? forceLayoutRender : undefined,
     onEditsApplied,
     mx,
     beginThreadCacheWrite,

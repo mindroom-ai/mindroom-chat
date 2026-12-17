@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import {
   Direction,
   RelationType,
@@ -7,6 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
@@ -23,6 +24,7 @@ const MAX_CONCURRENT_THREAD_EDIT_REPAIRS = 4;
 export const useThreadEditBackfillController = ({
   eventId,
   onEditsApplied,
+  onOpeningRepairSettled,
   mx,
   beginThreadCacheWrite,
   room,
@@ -36,6 +38,7 @@ export const useThreadEditBackfillController = ({
 }: {
   eventId?: string;
   onEditsApplied: () => void;
+  onOpeningRepairSettled?: () => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
@@ -46,7 +49,8 @@ export const useThreadEditBackfillController = ({
   threadId: string | undefined;
   threadIdRef: MutableRefObject<string | undefined>;
   threadTailLoaded: boolean;
-}): void => {
+}): ((event: MatrixEvent) => boolean) => {
+  const recheckOpening = useLatestRef(onOpeningRepairSettled);
   const threadEditFetchAttemptedRef = useRef(new WeakMap<MatrixEvent, number>());
   const resetEpochRef = useRef(editResetEpoch);
   const approvals = useThreadApprovals();
@@ -88,13 +92,17 @@ export const useThreadEditBackfillController = ({
     },
     []
   );
-  useEffect(() => {
+  const readAttempts = useCallback(() => {
     // Opening resets before this effect in the same commit, before React publishes its snapshot.
     const currentEpoch = readEditResetEpoch();
     if (resetEpochRef.current !== currentEpoch) {
       resetEpochRef.current = currentEpoch;
       threadEditFetchAttemptedRef.current = new WeakMap<MatrixEvent, number>();
     }
+    return threadEditFetchAttemptedRef.current;
+  }, [readEditResetEpoch]);
+  useEffect(() => {
+    readAttempts();
     if (!threadId || threadEvents.length === 0) return undefined;
     rescanRequestedRef.current = false;
     const targetedOpen = !!eventId;
@@ -169,6 +177,7 @@ export const useThreadEditBackfillController = ({
           const release = () => {
             if (inFlight.get(targetEventId) !== token) return;
             inFlight.delete(targetEventId);
+            if (!isStale()) recheckOpening.current?.();
             // Capacity belongs to the mounted controller, even for stale results.
             if (rescanRequestedRef.current && !unmountedRef.current) {
               rescanRequestedRef.current = false;
@@ -191,6 +200,8 @@ export const useThreadEditBackfillController = ({
             continue;
           }
           if (relErr) {
+            // The opening has its answer (unavailable), but the next scan can still retry.
+            threadEditFetchAttemptedRef.current.set(mEvent, -1);
             logEditDebug('threadBackfill:fetchError', {
               threadId,
               eventId: targetEventId,
@@ -315,10 +326,19 @@ export const useThreadEditBackfillController = ({
     slotRevision,
     notifyThreadEventsChanged,
     editResetEpoch,
-    readEditResetEpoch,
+    readAttempts,
+    recheckOpening,
     threadEvents,
     threadId,
     threadIdRef,
     threadTailLoaded,
   ]);
+
+  // Include queued placeholders before the passive effect starts, even on a cached preview.
+  // A targeted fetch or an approval repair is not evidence about a streaming answer.
+  return (event) => {
+    if (eventId || event.getType() === MINDROOM_TOOL_APPROVAL_EVENT) return false;
+    const attempts = readAttempts();
+    return !attempts.has(event) && shouldFetchThreadEditBackfill(event, attempts, true, false);
+  };
 };
