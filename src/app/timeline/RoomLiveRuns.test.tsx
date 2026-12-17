@@ -105,8 +105,8 @@ it.each([true, false])(
       state('m.room.member', '$agent-joined', AGENT, { membership: 'join' }),
       state('m.room.member', '$visitor-joined', visitor, { membership: 'join' }),
       state('m.room.power_levels', '$levels', '', {
-      events: { [MINDROOM_ACTIVE_RUNS_EVENT]: 50 },
-    }),
+        events: { [MINDROOM_ACTIVE_RUNS_EVENT]: 50 },
+      }),
     ]);
     vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
     vi.spyOn(mx, 'getSyncStateData').mockReturnValue({ fromCache: false });
