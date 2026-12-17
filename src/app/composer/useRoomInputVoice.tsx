@@ -252,12 +252,15 @@ export const useRoomInputVoice = ({
   //      cannot render and the user has no way to retry/discard. Treat
   //      "not joined" the same as "not present".
   // A recovered recording names no room, so only the first case drops it. The disk copy of a
-  // dropped draft stays, unlocked, for its account to recover on a later page load.
+  // dropped draft stays for its account to recover. An in-flight retry owns its lock until it
+  // settles; releasing it here would let recovery offer audio that might still be delivered.
   useEffect(() => {
     if (!pendingVoiceSendDraft) return;
     const sourceRoom = mx.getRoom(pendingVoiceSendDraft.context.roomId);
     if (!draftBelongsToCurrentSession || (!recovered && (!sourceRoom || !isJoined(sourceRoom)))) {
-      if (pendingVoiceSendDraft.recordingId) releaseCapture(pendingVoiceSendDraft.recordingId);
+      if (pendingVoiceSendDraft.recordingId && !pendingVoiceSendDraft.inFlight) {
+        releaseCapture(pendingVoiceSendDraft.recordingId);
+      }
       setPendingVoiceSendDraft(undefined);
     }
   }, [

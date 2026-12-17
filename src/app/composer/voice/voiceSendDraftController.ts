@@ -145,7 +145,13 @@ export const createVoiceSendDraftController = (
           attempt.onFailure();
           return false;
         }
-        if (!current || !ours) return false;
+        if (!current || !ours) {
+          // The room may have become unavailable and hidden the draft during the retry.
+          if (draft.recordingId && current?.recordingId !== draft.recordingId) {
+            releaseUnsent(draft.recordingId);
+          }
+          return false;
+        }
         drafts.write({
           ...current,
           // A recovered recording whose send failed waits where that Send was pressed.

@@ -13,7 +13,7 @@ import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import { isSignalBridgeRoom } from '../../matrix/bridgeDetection';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
-import { listSessions } from '../../matrix/session/sessions';
+import { getActiveSession, listSessions } from '../../matrix/session/sessions';
 import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import { needsUploadEncryption } from '../../matrix/send/roomInputUploadPreparation';
@@ -304,6 +304,7 @@ export const startDetachedDictationSend = (
   const { modelChange } = input;
   const { roomId, replyDraft } = sendContext;
   const sameAccount = captureAccountGuard(store);
+  const { sessionId, deviceId } = getActiveSession() ?? {};
   const destinationAtom =
     parseSpaceThreadsDraftKey(ownerKey) === undefined
       ? undefined
@@ -330,6 +331,19 @@ export const startDetachedDictationSend = (
   };
   const isUnsentCompanion = (item: TUploadItem): boolean =>
     !sentCompanionFiles.has(item.file) && !sentCompanionFiles.has(item.originalFile);
+  const hasUnsentStaged = (
+    stillStaged: readonly TUploadItem[],
+    readyOrigs?: ReadonlySet<TUploadContent>,
+    captured = currentStaged
+  ): boolean => {
+    const stillStagedOrigs = new Set(stillStaged.map((entry) => entry.originalFile));
+    return captured.some(
+      (item) =>
+        isUnsentCompanion(item) &&
+        stillStagedOrigs.has(item.originalFile) &&
+        !readyOrigs?.has(item.originalFile)
+    );
+  };
 
   const getActiveStaged = (): TUploadItem[] => {
     if (currentStaged.length === 0) return [];
@@ -381,15 +395,20 @@ export const startDetachedDictationSend = (
     }
   };
 
-  const restoreDocOnAccountSwitch = (fragment = input.docSnapshot) => {
-    if (discarded || accountRestored || sendSessionOwnsDraft || !hasDocContent(fragment)) {
-      return;
-    }
+  const restoreDocOnAccountSwitch = (lateCaption?: Descendant[]) => {
+    if (discarded || accountRestored || sendSessionOwnsDraft || !input.ownUserId) return;
+    const owners = listSessions().filter((entry) => entry.userId === input.ownUserId);
+    if (owners.length === 0) return;
+    const [owner] = owners;
+    // The already-typed draft keeps its existing lifetime. New transcript text can only go
+    // into the shared MXID draft if the originating session and device are its sole owner.
+    const retainCaption =
+      owners.length === 1 && owner?.sessionId === sessionId && owner?.deviceId === deviceId;
+    const fragment = (retainCaption && lateCaption) || input.docSnapshot;
+    if (!hasDocContent(fragment)) return;
     accountRestored = true;
-    if (input.ownUserId && listSessions().some((entry) => entry.userId === input.ownUserId)) {
-      if (destinationAtom) store.set(destinationAtom, roomId);
-      restoreTextToDraft(store, input.draftKey, fragment);
-    }
+    if (destinationAtom) store.set(destinationAtom, roomId);
+    restoreTextToDraft(store, input.draftKey, fragment);
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
@@ -596,18 +615,6 @@ export const startDetachedDictationSend = (
         ? { status: 'missingPaste' }
         : { status: 'ready', items };
     }
-    const hasUnsentStaged = (
-      stillStaged: readonly TUploadItem[],
-      uploadedOrigs?: ReadonlySet<TUploadContent>
-    ): boolean => {
-      const stillStagedOrigs = new Set(stillStaged.map((entry) => entry.originalFile));
-      return currentStaged.some(
-        (item) =>
-          isUnsentCompanion(item) &&
-          stillStagedOrigs.has(item.originalFile) &&
-          !uploadedOrigs?.has(item.originalFile)
-      );
-    };
     if (activeStaged.length > 0) {
       let failedUpload = false;
       const stillStagedLive = (item: TUploadItem) =>
@@ -909,6 +916,18 @@ export const startDetachedDictationSend = (
 
     let sendStaged: TUploadItem[] | undefined;
     const activeStaged = getActiveStaged();
+    // Ordinary room uploads may send partially. But a file dropped from enrollment by late
+    // encryption prep must not disappear from the next press while its original is still staged.
+    if (
+      !isDeferredSend &&
+      hasUnsentStaged(
+        attachments.snapshot(roomId).staged,
+        new Set(activeStaged.map((item) => item.originalFile)),
+        input.stagedSnapshot.filter((item) => needsUploadEncryption(liveRoom, item))
+      )
+    ) {
+      return markFailed('Could not upload attachment.');
+    }
     if (isDeferredSend || activeStaged.some((item) => needsUploadEncryption(liveRoom, item))) {
       // Prepare companions that need it before the WAV so a preparation failure doesn't
       // re-upload the recording on every retry.
@@ -1005,7 +1024,7 @@ export const startDetachedDictationSend = (
                 if (stop !== 'dispose' || unsent === undefined) return;
                 sendSessionOwnsDraft = false;
                 // Once the WAV is delivered, the caption is the only copy of those missing words.
-                restoreDocOnAccountSwitch(voiceCommitted ? mergedFallback : input.docSnapshot);
+                restoreDocOnAccountSwitch(voiceCommitted ? mergedFallback : undefined);
               }
             : undefined,
           onUploadSent: isDeferredSend

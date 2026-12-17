@@ -1280,7 +1280,7 @@ describe('attachment staging ownership', () => {
     expect(harness.feature.access.snapshot().staged).toEqual([]);
     act(() => access.clearEnrollment([item.file]));
     act(harness.onEditorChange);
-    expect(harness.feature.access.snapshot().staged).toEqual([]);
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([]);
   });
 
   it('cleans orphan paste items after protection is released', () => {

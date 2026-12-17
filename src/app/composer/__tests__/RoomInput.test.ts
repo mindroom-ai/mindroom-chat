@@ -6971,8 +6971,8 @@ describe("RoomInput as Home's ask field", () => {
     const failedCard = renderer.root
       .findAllByType(UploadCardRenderer)
       .find((card) => card.props.fileItem === second);
-    expect(failedCard?.props.onDeferredRetry).toBeTypeOf('function');
-    await act(async () => failedCard?.props.onDeferredRetry());
+    expect(failedCard?.props.onPrepareRetry).toBeTypeOf('function');
+    await act(async () => failedCard?.props.onPrepareRetry());
     await vi.waitFor(() =>
       expect(store.get(roomUploadAtomFamily(store.get(staged)[1]!.file)).status).toBe(
         UploadStatus.Success

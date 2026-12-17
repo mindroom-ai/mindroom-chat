@@ -1187,13 +1187,18 @@ export const useRoomInputAttachments = ({
                 onUseOriginal={(fileItem) => void restoreOriginal(fileItem)}
                 onCompressToZip={(fileItem) => void compressToZip(fileItem)}
                 canUseOriginal={!isClaimed(item)}
-                onDeferredRetry={
-                  deferUpload && uploadItem
+                onPrepareRetry={
+                  (deferUpload && uploadItem) || (durable && item.prepError && isPasteItem(item))
                     ? () => {
-                        const isAborted = () => current.current.room !== room;
+                        const isAborted = () =>
+                          !isLiveView() ||
+                          current.current.room !== room ||
+                          current.current.draftKey !== draftKey;
                         void prepareForSend(room, [item], { isAborted, retry: true })
                           .then(([prepared]) =>
-                            prepared && !isAborted() ? uploadItem(prepared) : undefined
+                            deferUpload && prepared && !isAborted()
+                              ? uploadItem?.(prepared)
+                              : undefined
                           )
                           .catch(() => undefined);
                       }

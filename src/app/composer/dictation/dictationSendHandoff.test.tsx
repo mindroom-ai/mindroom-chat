@@ -2,7 +2,7 @@
 import React, { createRef, useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
-import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MatrixError, MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { createEditor, Node, Transforms, type Descendant, type Editor } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,12 @@ import { createMentionElement, resetEditor, withInlineElements } from '../../edi
 import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
 import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { createSessionId } from '../../matrix/session/sessions';
+import {
+  createSessionId,
+  listSessions,
+  putSession,
+  removeSession,
+} from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
@@ -78,7 +83,6 @@ import {
 import { useRoomInputDictation, type RoomInputDictationFeature } from './useRoomInputDictation';
 
 const mocks = vi.hoisted(() => ({
-  sessionsList: [{ userId: '@alice:example.org' }] as Array<{ userId: string }>,
   dictationServer: {
     mode: 'server',
     available: true,
@@ -107,10 +111,6 @@ vi.mock('react-i18next', async (importOriginal) => ({
     t: (key: string, params?: Record<string, unknown>) =>
       params ? `${key}:${Object.values(params).join(':')}` : key,
   }),
-}));
-vi.mock('../../matrix/session/sessions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../matrix/session/sessions')>()),
-  listSessions: () => mocks.sessionsList,
 }));
 vi.mock('./useDictationServer', () => ({ useDictationServer: () => mocks.dictationServer }));
 vi.mock('../../messages/content/voice/VoiceWaveform', () => ({
@@ -524,8 +524,15 @@ const makeStartInput = (
   };
 };
 
+const aliceLogin = {
+  userId: '@alice:example.org',
+  baseUrl: 'https://example.org',
+  deviceId: 'ALICE',
+  accessToken: 'test',
+};
+
 beforeEach(() => {
-  mocks.sessionsList = [{ userId: '@alice:example.org' }];
+  putSession(aliceLogin);
   mocks.deleteCapture.mockClear();
   mocks.releaseCapture.mockClear();
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function rects(
@@ -535,7 +542,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  listSessions().forEach(({ sessionId }) => removeSession(sessionId));
+});
 
 describe('dictationAudioCapture immediate mic release', () => {
   const outcomes = ['flush', 'track ended', 'processor error', 'stalled startup'];
@@ -1355,17 +1365,22 @@ describe('dictationSendHandoff', () => {
   });
 
   it.each([
-    ['text', true, 'paste'],
-    ['text', false, 'none'],
-    ['voice', true, 'paste'],
-    ['voice', false, 'none'],
-    ['voice', true, 'voice'],
-    ['voice', true, 'caption'],
+    ['text', true, 'paste', undefined],
+    ['text', false, 'none', undefined],
+    ['voice', true, 'paste', undefined],
+    ['voice', false, 'none', undefined],
+    ['voice', true, 'voice', undefined],
+    ['voice', true, 'caption', undefined],
+    ['voice', true, 'voice', 'ambiguous owner'],
+    ['voice', true, 'voice', 'different homeserver'],
+    ['voice', true, 'voice', 'replacement device'],
   ] as const)(
-    'only restores unsent draft content after a dictation %s send exits (paste accepted: %s, last delivery: %s)',
-    async (mode, accepted, lastDelivery) => {
+    'only restores unsent draft content after a dictation %s send exits (paste accepted: %s, last delivery: %s, owner change: %s)',
+    async (mode, accepted, lastDelivery, ownerChange) => {
       const store = createStore();
-      const room = makeRoom(`!paste-${mode}-${lastDelivery}:example.org`);
+      const room = makeRoom(
+        `!paste-${mode}-${accepted ? 'accepted' : 'unsent'}-${lastDelivery}-${ownerChange?.replaceAll(' ', '-') ?? 'retained'}:example.org`
+      );
       const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
       const draft = roomIdToMsgDraftAtomFamily(key);
       const paste = { id: 'paste-a3f19c', chars: 100, fileName: 'mindroom-paste-a3f19c.txt' };
@@ -1427,12 +1442,20 @@ describe('dictationSendHandoff', () => {
       }
       await vi.waitFor(() => expect(handoff).toHaveBeenCalledOnce());
       expect(handoff.mock.calls[0]![0]?.batch?.fileItems).toContain(item);
+      if (ownerChange === 'replacement device') {
+        putSession({ ...aliceLogin, deviceId: 'REPLACEMENT' });
+      } else if (ownerChange) {
+        putSession({ ...aliceLogin, baseUrl: 'https://another.example.org' });
+        if (ownerChange === 'different homeserver') {
+          removeSession(createSessionId(aliceLogin.baseUrl, aliceLogin.userId));
+        }
+      }
       forgetComposerStateOfSession(store);
       expect(store.get(draft)).toEqual([]);
       await act(async () => put.resolve());
       const restored = store.get(draft);
       const typed = lastDelivery === 'caption' ? '' : 'Typed note ';
-      const missingAudio = lastDelivery === 'voice' ? transcript : '';
+      const missingAudio = lastDelivery === 'voice' && !ownerChange ? transcript : '';
       expect(restored.map(Node.string).join('')).toBe(typed + missingAudio);
       expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
         new Set(accepted ? [] : [paste.fileName])
@@ -2645,7 +2668,7 @@ describe('dictationSendHandoff', () => {
       await act(async () => {
         if (exit === 'logout') {
           // The real logout deactivates first, then removes the session and clears its UI data.
-          mocks.sessionsList = [];
+          removeSession(createSessionId(aliceLogin.baseUrl, userId));
           clearRoomInputDrafts(userId);
         }
         if (exit === 'forget') deactivate();
@@ -3434,64 +3457,78 @@ describe('dictationSendHandoff', () => {
     expect(mocks.releaseCapture).not.toHaveBeenCalledWith('j-normal-settle');
   });
 
-  it('keeps failing across repeated Home Send as voice presses while an oversized PDF remains staged and excluded from prepared', async () => {
-    const store = createStore();
-    const room = makeRoom('!home-oversized:example.org', 'Home Oversized');
-    const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
-    const pdfItem = makeFileItem('huge.pdf', 'application/pdf', 'big-pdf');
-    const { access } = makeAttachmentAccess([pdfItem]);
-    access.enroll([pdfItem]);
+  it.each(['Home', 'encrypted room'] as const)(
+    'blocks repeated Send as voice presses with a failed staged PDF (%s)',
+    async (surface) => {
+      const store = createStore();
+      const home = surface === 'Home';
+      const room = makeRoom('!failed-pdf:example.org', 'Failed PDF', !home);
+      const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
+      const pdfItem = makeFileItem('huge.pdf', 'application/pdf', 'big-pdf');
+      const { access } = makeAttachmentAccess([pdfItem]);
+      access.enroll([pdfItem]);
 
-    const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
-      name: 'voice.wav',
-    });
-    const s = makeMockSession('recording', 'j-home-oversized', voiceAudio);
-    // Home's prepareForSend omits the oversized PDF from prepared while leaving it staged on the board.
-    const prepareAttachmentsForSend = vi.fn(async () => []);
-    const uploadItem = vi.fn(async () => 'mxc://example.org/voice');
-    const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
-      opts?.onUploadSent?.(voiceItem.file);
-    });
+      const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
+        name: 'voice.wav',
+      });
+      const s = makeMockSession('recording', 'j-home-oversized', voiceAudio);
+      const prepareAttachmentsForSend = vi.fn<
+        NonNullable<StartDetachedDictationSendInput['prepareAttachmentsForSend']>
+      >(async (_room, _items, options) => {
+        if (!home) {
+          const failed = { ...pdfItem, prepError: new MatrixError({ error: 'Encryption failed' }) };
+          // Failed encryption replaces the staged item and drops its enrollment.
+          access.remove(room.roomId, [pdfItem.file]);
+          access.append(room.roomId, [failed]);
+          options?.onReplace?.(pdfItem, failed);
+        }
+        return [];
+      });
+      const uploadItem = vi.fn(async () => 'mxc://example.org/voice');
+      const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
+        opts?.onUploadSent?.(voiceItem.file);
+      });
 
-    startDetachedDictationSend(
-      makeStartInput({
-        store,
-        room,
-        session: s.session,
-        ownerKey: key,
-        stagedSnapshot: [pdfItem],
-        tracksEnrollment: true,
-        attachments: access,
-        ask: HOME_ASK,
-        prepareAttachmentsForSend,
-        sessions: { startSendSession, restoreText: vi.fn() },
-        createVoiceUploadItems,
-        uploadItem,
-      })
-    );
-    await failFinish(s);
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          session: s.session,
+          ownerKey: key,
+          stagedSnapshot: [pdfItem],
+          tracksEnrollment: true,
+          attachments: access,
+          ask: home ? HOME_ASK : undefined,
+          prepareAttachmentsForSend,
+          sessions: { startSendSession, restoreText: vi.fn() },
+          createVoiceUploadItems,
+          uploadItem,
+        })
+      );
+      await failFinish(s);
 
-    // Presses 1 & 2 (without removing huge.pdf): fail immediately without preparing or uploading the voice WAV.
-    for (const attempt of [1, 2]) {
+      // Neither press should prepare the WAV while the failed PDF is still staged.
+      for (const attempt of [1, 2]) {
+        getDetached(store, key)!.sendAsVoice();
+        await expectFailed(store, key, 'Could not upload attachment.');
+        expect(prepareAttachmentsForSend).toHaveBeenCalledTimes(home ? attempt : 1);
+        expect(createVoiceUploadItems).not.toHaveBeenCalled();
+        expect(uploadItem).not.toHaveBeenCalled();
+        expect(startSendSession).not.toHaveBeenCalled();
+        expect(mocks.deleteCapture).not.toHaveBeenCalled();
+      }
+
+      // Once user removes huge.pdf, voice sends once and deletes the journal.
+      access.remove(room.roomId, [pdfItem.file]);
       getDetached(store, key)!.sendAsVoice();
-      await vi.waitFor(() => expect(prepareAttachmentsForSend).toHaveBeenCalledTimes(attempt));
-      await expectFailed(store, key, 'Could not upload attachment.');
-      expect(createVoiceUploadItems).not.toHaveBeenCalled();
-      expect(uploadItem).not.toHaveBeenCalled();
-      expect(startSendSession).not.toHaveBeenCalled();
-      expect(mocks.deleteCapture).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
+      expect(createVoiceUploadItems).toHaveBeenCalledTimes(1);
+      expect(uploadItem).toHaveBeenCalledTimes(1);
+      expect(uploadItem).toHaveBeenCalledWith(voiceItem);
+      expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
+      expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-oversized');
     }
-
-    // Once user removes huge.pdf, Press 3 uploads voice once, sends cleanly, and deletes journal.
-    access.remove(room.roomId, [pdfItem.file]);
-    getDetached(store, key)!.sendAsVoice();
-    await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
-    expect(createVoiceUploadItems).toHaveBeenCalledTimes(1);
-    expect(uploadItem).toHaveBeenCalledTimes(1);
-    expect(uploadItem).toHaveBeenCalledWith(voiceItem);
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
-    expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-oversized');
-  });
+  );
 
   it.each(['home', 'room'] as const)(
     'reuses a companion-created thread on voice retry but links back to the %s composer',

@@ -5,8 +5,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, type Descendant } from 'slate';
 import { isEmptyEditor, withInlineElements } from '../editor/utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixError, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { TUploadItem, TUploadMetadata } from '../matrix/state/upload';
+import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
   composerUploadItemsAtom,
@@ -25,6 +26,7 @@ import {
   getRoomInputPasteMarkerFileNames,
 } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
+import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import {
   ConversationDraftViewContext,
@@ -42,8 +44,8 @@ vi.mock('../messages/ThreadIndicator', () => ({ ThreadIndicator: () => null }));
 vi.mock('./voice/VoiceRecorderDialog', () => ({ VoiceRecorderComposer: () => null }));
 vi.mock('./upload/UploadCardRenderer', () => ({ UploadCardRenderer: () => null }));
 vi.mock('./upload/UploadBoard', () => ({
-  UploadBoard: () => null,
-  UploadBoardContent: () => null,
+  UploadBoard: ({ children }: { children: React.ReactNode }) => children,
+  UploadBoardContent: ({ children }: { children: React.ReactNode }) => children,
   UploadBoardHeader: () => null,
 }));
 
@@ -252,7 +254,7 @@ describe('large pastes in a draft restored after a reload', () => {
     await expect.poll(async () => (await readKeptPasteTexts(USER, [name])).get(name)).toBe(text);
   });
 
-  it('restores a large encrypted-thread paste prepared after Back without keeping its plaintext on disk', async () => {
+  it('retries a retained encrypted-thread paste that failed to prepare after Back, without keeping plaintext on disk', async () => {
     const store = createStore();
     const view = 'app-thread';
     const draftKey = getRoomInputDraftKey(USER, ROOM_ID, '$root');
@@ -277,10 +279,11 @@ describe('large pastes in a draft restored after a reload', () => {
         fileDropContainerRef: createRef<HTMLElement>(),
         createUploadItems: async (files, metadata) => {
           await hold;
-          return prepare(files, metadata);
+          const [item] = await prepare(files, metadata);
+          return [{ ...item!, prepError: new MatrixError({ error: 'Encryption failed' }) }];
         },
       });
-      return null;
+      return feature.board;
     };
     const tree = React.createElement(
       Provider,
@@ -314,6 +317,7 @@ describe('large pastes in a draft restored after a reload', () => {
       renderers.push(create(tree));
     });
     const [item] = feature.access.snapshot().staged;
+    expect(item?.prepError).toBeDefined();
     const name = item?.metadata.mindroomPasteAttachment?.fileName;
     expect(name).toBeDefined();
     expect(await item?.originalFile.text()).toBe(LOG);
@@ -322,6 +326,29 @@ describe('large pastes in a draft restored after a reload', () => {
     ).toEqual(new Set([name]));
     expect((await readKeptPasteTexts(USER, [name!])).size).toBe(0);
     expect(await feature.settlePastes()).toBe(true);
+    const recovered = {
+      ...item!,
+      file: new File(['ciphertext'], 'encrypted'),
+      encInfo: {} as NonNullable<TUploadItem['encInfo']>,
+      prepError: undefined,
+    };
+    const retry = vi
+      .spyOn(uploadPreparation, 'createRoomUploadItems')
+      .mockResolvedValue([recovered]);
+    try {
+      const card = renderers.at(-1)!.root.findByType(UploadCardRenderer);
+      const { onPrepareRetry } = card.props as React.ComponentProps<typeof UploadCardRenderer>;
+      await act(async () => onPrepareRetry!());
+      expect(retry).toHaveBeenCalledExactlyOnceWith(
+        [item?.originalFile],
+        room,
+        expect.any(Function)
+      );
+      expect(feature.access.snapshot().staged).toEqual([recovered]);
+      expect((await readKeptPasteTexts(USER, [name!])).size).toBe(0);
+    } finally {
+      retry.mockRestore();
+    }
   });
 
   it('leaves a room draft kept paste intact when Home ask opens targeting that room', async () => {

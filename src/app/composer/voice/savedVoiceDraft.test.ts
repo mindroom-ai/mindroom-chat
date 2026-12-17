@@ -13,7 +13,8 @@ import {
   type PendingVoiceSendDraft,
   watchComposerAccount,
 } from '../roomInputDrafts';
-import { restoreLiveCapture } from '../capture/liveCapture';
+import { restoreLiveCapture, trackCaptureDiscard } from '../capture/liveCapture';
+import type { DictationSession } from '../dictation/dictationSession';
 import { clearSavedVoiceDraft, useSavedVoiceDraft } from './savedVoiceDraft';
 import { useVoiceRecorder } from './useVoiceRecorder';
 import type { VoiceCaptureSession, VoiceCaptureSnapshot } from './voiceCaptureSession';
@@ -53,8 +54,7 @@ function Harness() {
 }
 
 /** A page: its own store, as after a reload. */
-const openPage = () => {
-  const store = createStore();
+const openPage = (store = createStore()) => {
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(React.createElement(Provider, { store }, React.createElement(Harness)));
@@ -72,6 +72,14 @@ const settle = async () => {
       });
     });
   }
+};
+
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((finish) => {
+    resolve = finish;
+  });
+  return { promise, resolve };
 };
 
 let reloaded: typeof pendingVoiceSendDraftAtom | undefined;
@@ -101,12 +109,15 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const stubLocks = () => {
+const stubLocks = (onUnavailable?: () => Promise<void>) => {
   const held = new Set<string>();
   vi.stubGlobal('navigator', {
     locks: {
       request: async <T>(name: string, _options: LockOptions, callback: LockGrantedCallback<T>) => {
-        if (held.has(name)) return callback(null);
+        if (held.has(name)) {
+          if (onUnavailable) await onUnavailable();
+          return callback(null);
+        }
         held.add(name);
         try {
           return await callback({ name, mode: 'exclusive' });
@@ -122,6 +133,7 @@ const stubLocks = () => {
 it.each([
   'companion accepted',
   'companion accepted while away',
+  'companion accepted during return scan',
   'voice accepted',
   'returning client deactivated',
   'journal already deleted',
@@ -130,7 +142,17 @@ it.each([
   'only offers unsent voice to the returned account after delivery settles (%s)',
   async (outcome) => {
     const journal = await import('../capture/captureJournal');
-    stubLocks();
+    const settlesDuringScan = outcome === 'companion accepted during return scan';
+    const scanning = deferred();
+    const resumeScan = deferred();
+    stubLocks(
+      settlesDuringScan
+        ? () => {
+            scanning.resolve();
+            return resumeScan.promise;
+          }
+        : undefined
+    );
     const items = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => items.get(key) ?? null,
@@ -163,7 +185,7 @@ it.each([
         client === oldClient
           ? source.context
           : { ...returned, ownerSessionId: client.getUserId()! };
-      useSavedVoiceDraft(client, context);
+      useSavedVoiceDraft(client, context, !settlesDuringScan || client !== oldClient);
       recorder = useVoiceRecorder({
         ownsPendingVoiceDraft: !!useAtomValue(pendingVoiceSendDraftAtom),
         onSendRecording: client === oldClient ? oldSend : newSend,
@@ -230,6 +252,7 @@ it.each([
       const settleWhileAway = outcome === 'companion accepted while away';
       if (!settleWhileAway) {
         await returnToOwner();
+        if (settlesDuringScan) await scanning.promise;
         await settle();
         expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
       }
@@ -248,6 +271,7 @@ it.each([
         acceptPut();
         expect(await delivery).toBe(outcome === 'voice accepted');
       });
+      resumeScan.resolve();
       await settle();
       expect(oldSend).toHaveBeenCalledOnce();
       expect(newSend).not.toHaveBeenCalled();
@@ -261,7 +285,7 @@ it.each([
         act(() => store.set(pendingVoiceSendDraftAtom, undefined));
         await settle();
       }
-      if (outcome !== 'companion accepted' && !settleWhileAway) {
+      if (outcome !== 'companion accepted' && !settleWhileAway && !settlesDuringScan) {
         expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
         return;
       }
@@ -278,6 +302,7 @@ it.each([
       expect(newSend).toHaveBeenCalledExactlyOnceWith(recovered?.file, 4_200, undefined, returned);
       expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
     } finally {
+      resumeScan.resolve();
       act(() => renderer?.unmount());
       unwatch();
       await journal.clearCaptureJournal(userId);
@@ -384,6 +409,52 @@ it.each(['send', 'discard'])(
 );
 
 describe('useSavedVoiceDraft', () => {
+  it.each(['paused dictation', 'pending discard', 'active voice'] as const)(
+    'keeps parked voice recovery independent of %s',
+    async (capture) => {
+      const first = openPage();
+      act(() => first.store.set(pendingVoiceSendDraftAtom, failedDraft()));
+      await settle();
+      act(() => first.renderer.unmount());
+
+      const store = createStore();
+      const deletion = deferred();
+      const discarding =
+        capture === 'pending discard' ? trackCaptureDiscard(store, () => deletion.promise) : null;
+      const session = {
+        getSnapshot: () => ({ phase: 'paused' }),
+        subscribe: () => () => undefined,
+      };
+      if (capture === 'paused dictation') {
+        restoreLiveCapture(store, {
+          kind: 'dictation',
+          session: session as unknown as DictationSession,
+        });
+      } else if (capture === 'active voice') {
+        restoreLiveCapture(store, {
+          kind: 'voice',
+          session: session as unknown as VoiceCaptureSession,
+        });
+      }
+      const { renderer } = openPage(store);
+      try {
+        await settle();
+        if (capture !== 'paused dictation') {
+          expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+        }
+        if (capture === 'active voice') return;
+        await act(async () => {
+          deletion.resolve();
+          await discarding;
+        });
+        if (discarding) await settle();
+        expect(store.get(pendingVoiceSendDraftAtom)?.context.threadId).toBe('$thread');
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
+
   it('keeps a failed voice message across a reload, where it was meant to go', async () => {
     const first = openPage();
     await settle();
