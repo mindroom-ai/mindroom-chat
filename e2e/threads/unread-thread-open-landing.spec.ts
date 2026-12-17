@@ -458,8 +458,12 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     }
     await waitForEndReceipt(short);
     await page.reload();
-    for (const frame of await frames('caught-up')) {
-      expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
+    // The cache can predate the POST. The first verified Latest retires its provisional marker.
+    await expect.poll(async () => (await readFrames(page)).at(-1)?.dividerTop).toBeNull();
+    const caughtUp = await frames('caught-up');
+    expect(caughtUp.at(-1)?.dividerTop).toBeNull();
+    for (const frame of caughtUp) {
+      expect(frame.newestShown).toBe(true);
       expect(frame.gap).toBeLessThanOrEqual(LANDED_PX);
     }
     expect(receipts(short.rootId).dispatched).toEqual([shortId]);
