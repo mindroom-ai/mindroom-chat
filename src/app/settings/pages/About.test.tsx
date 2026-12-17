@@ -4,6 +4,7 @@ import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DesktopShellEvent } from '../../lib/desktopBridge';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { tourAtom } from '../../navigation/tourState';
 import {
@@ -158,7 +159,8 @@ vi.mock('../../native/nativeUpdate', () => ({
   checkNativeUpdate: mocks.checkNativeUpdate,
 }));
 
-vi.mock('../../config/appUpdate', () => ({
+vi.mock('../../config/appUpdate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../config/appUpdate')>()),
   getReadyVersion: mocks.getReadyVersion,
   subscribeToNewVersion: mocks.subscribeToNewVersion,
   reloadForNewVersion: mocks.reloadForNewVersion,
@@ -1171,6 +1173,121 @@ describe('About app updates', () => {
     expect(mocks.reloadForNewVersion).toHaveBeenCalledTimes(2);
     expect(statusText(renderer)).toBe("Couldn't restart to install the update. Try again.");
     act(() => renderer.unmount());
+  });
+
+  const FIRST = '2026.11.20';
+  const REPLACEMENT = '2026.11.21';
+  const ready = (version: string) => `Version ${version} is ready to install.`;
+  const restartFailed = "Couldn't restart to install the update. Try again.";
+
+  it.each([
+    {
+      name: 'shows a restart timeout when a veto restores the same staged version',
+      changes: [undefined, FIRST],
+      description: restartFailed,
+    },
+    {
+      name: 'does not show the first timeout on a replacement staged version',
+      changes: [undefined, REPLACEMENT],
+      description: ready(REPLACEMENT),
+    },
+    {
+      name: 'does not revive the timeout on the first version after an intervening replacement',
+      changes: [REPLACEMENT, undefined, FIRST],
+      description: ready(FIRST),
+    },
+    {
+      name: 'does not reveal a timeout that settled while no version was staged',
+      changes: [undefined],
+      description: 'Updates download automatically in the background.',
+    },
+    {
+      name: 'does not revive a timeout if the version returns before the row renders the result',
+      changes: [undefined],
+      restoreWithSettlement: true,
+      description: ready(FIRST),
+    },
+  ])('$name', async ({ changes, description, restoreWithSettlement }) => {
+    vi.useFakeTimers();
+    const appUpdate =
+      await vi.importActual<typeof import('../../config/appUpdate')>('../../config/appUpdate');
+    const nativeUpdate = await vi.importActual<typeof import('../../native/nativeUpdate')>(
+      '../../native/nativeUpdate'
+    );
+    mocks.getReadyVersion.mockImplementation(appUpdate.getReadyVersion);
+    mocks.subscribeToNewVersion.mockImplementation(appUpdate.subscribeToNewVersion);
+    mocks.reloadForNewVersion.mockImplementation(appUpdate.reloadForNewVersion);
+    mocks.isNativeUpdateAvailable.mockImplementation(nativeUpdate.isNativeUpdateAvailable);
+
+    let version: string | undefined = FIRST;
+    let shellListener: ((event: DesktopShellEvent) => void) | undefined;
+    const install = vi.fn(async () => undefined);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    vi.stubGlobal('mindroomDesktop', {
+      update: { status: async () => ({ version }), install },
+      onShellEvent: (listener: typeof shellListener) => {
+        shellListener = listener;
+        return () => {
+          shellListener = undefined;
+        };
+      },
+    });
+    const publish = (next: string | undefined) => {
+      version = next;
+      shellListener?.({ type: 'update-status' });
+    };
+    const stage = (next: string | undefined) => act(async () => publish(next));
+
+    let renderer: ReactTestRenderer | undefined;
+    const stop = nativeUpdate.watchNativeUpdate();
+    try {
+      await act(async () => {
+        renderer = create(<About requestClose={vi.fn()} />);
+      });
+      if (!renderer) throw new Error('About did not render');
+      const row = renderer;
+      expect(statusText(row)).toBe(ready(FIRST));
+      await act(async () => updateButton(row).props.onClick());
+      expect(install).toHaveBeenCalledTimes(1);
+
+      // Electron stops reporting a ready version while installing. A quit veto restores it
+      // even though the renderer still awaits a restart after the bridge resolved successfully.
+      for (const next of changes) {
+        // eslint-disable-next-line no-await-in-loop
+        await stage(next);
+        expect(appUpdate.getReadyVersion()).toBe(next);
+        expect(updateButton(row).props.disabled).toBe(true);
+        expect(labelOf(updateButton(row))).toBe(next ? 'Updating…' : 'Check for updates');
+      }
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(appUpdate.TAKE_OVER_TIMEOUT_MS);
+        if (restoreWithSettlement) publish(FIRST);
+      });
+      expect(statusText(row)).toBe(description);
+      const currentVersion = restoreWithSettlement ? FIRST : changes.at(-1);
+      if (currentVersion === undefined) {
+        await stage(FIRST);
+        expect(statusText(row)).toBe(ready(FIRST));
+      }
+      expect(updateButton(row).props.disabled).toBe(false);
+      expect(labelOf(updateButton(row))).toBe('Restart to update');
+
+      await act(async () => updateButton(row).props.onClick());
+      expect(install).toHaveBeenCalledTimes(2);
+      expect(statusText(row)).toBe(ready(currentVersion ?? FIRST));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(appUpdate.TAKE_OVER_TIMEOUT_MS);
+      });
+      expect(statusText(row)).toBe(restartFailed);
+    } finally {
+      act(() => renderer?.unmount());
+      stop();
+      appUpdate.setAppUpdate();
+      visibility.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it('drops the result of a check that started before a staged version appeared and cleared', async () => {

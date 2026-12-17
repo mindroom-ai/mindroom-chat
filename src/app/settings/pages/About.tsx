@@ -331,9 +331,9 @@ function AppUpdateSetting() {
   const checking = operation?.kind === 'checking';
   const restarting = operation?.kind === 'restarting';
 
-  if (scope.version !== readyVersion) {
-    // A running restart still occupies the native installer, even if it no longer owns the row.
-    // Drop any old result and give the new offer its own scope, including when a version returns.
+  // The installer hides its staged version while restarting. A quit veto can restore that same
+  // version without superseding the attempt. A concrete replacement still starts a new scope.
+  if (scope.version !== readyVersion && (!restarting || readyVersion !== undefined)) {
     setState({
       scope: { version: readyVersion },
       operation: checking || restarting ? operation : undefined,
@@ -363,7 +363,10 @@ function AppUpdateSetting() {
 
   const handleRestart = () => {
     const finish = start('restarting');
-    void reloadForNewVersion().catch(() => finish({ kind: 'restartFailed' }));
+    void reloadForNewVersion().catch(() => {
+      // Sample at rejection: a version restored after the timeout must not inherit it.
+      finish(getReadyVersion() === readyVersion ? { kind: 'restartFailed' } : undefined);
+    });
   };
 
   const checkOutcome = operation?.kind === 'checked' ? operation.outcome : undefined;
