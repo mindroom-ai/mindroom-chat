@@ -3,8 +3,13 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Box, Icon, IconButton, Icons } from 'folds';
+import { useAtomValue } from 'jotai';
+import { composerReplyDraftAtom, composerUploadItemsAtom } from '../composer/roomInputDrafts';
+import { useConversationDraftView } from '../navigation/conversationView';
+import { getSecondThreadKeyTarget } from '../navigation/secondThread';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
-import type { ShortcutId } from '../shortcuts/shortcuts';
+import { fieldStateOf, type ShortcutId } from '../shortcuts/shortcuts';
+import { useShortcut } from '../shortcuts/useShortcut';
 import { IconTooltip } from '../ui/IconTooltip';
 import { ExpandIcon, SplitIcon, SwapIcon } from '../ui/panels/panelIcons';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
@@ -58,8 +63,25 @@ export function ThreadBannerBackButton({
 
 export type ThreadStepActions = { previous?: () => boolean; next?: () => boolean };
 
-export function ThreadBannerStepButtons({ previous, next }: ThreadStepActions) {
+export function ThreadBannerStepButtons({
+  roomId,
+  previous,
+  next,
+}: ThreadStepActions & { roomId: string }) {
   const { t } = useTranslation();
+  const view = useConversationDraftView();
+  const uploads = useAtomValue(composerUploadItemsAtom(roomId, view));
+  const reply = useAtomValue(composerReplyDraftAtom(roomId, view));
+  // Text survives a route replacement; a staged file or selected reply goes with the view.
+  const canStep = !reply && uploads.length === 0;
+  const step = (event: KeyboardEvent, run?: () => boolean) =>
+    canStep &&
+    !getSecondThreadKeyTarget(event) &&
+    fieldStateOf(event.target) !== 'text' &&
+    (run?.() ?? false);
+  useShortcut('previousThread', (event) => step(event, previous));
+  useShortcut('nextThread', (event) => step(event, next));
+
   const buttons = [
     {
       shortcut: 'previousThread',
@@ -84,8 +106,8 @@ export function ThreadBannerStepButtons({ previous, next }: ThreadStepActions) {
           fill="None"
           aria-label={label}
           {...shortcutAttributes(shortcut)}
-          disabled={!run}
-          onClick={run}
+          disabled={!canStep || !run}
+          onClick={canStep ? run : undefined}
         >
           <Icon src={icon} size="100" />
         </IconButton>

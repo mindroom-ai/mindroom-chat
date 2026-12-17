@@ -572,7 +572,7 @@ export function ThreadContextBanner({
     threadSteps && !onClose ? (
       <Box alignItems="Center" gap="100" shrink="No" className={css.LeadingActions}>
         {backButton}
-        <ThreadBannerStepButtons {...threadSteps} />
+        <ThreadBannerStepButtons roomId={room.roomId} {...threadSteps} />
       </Box>
     ) : (
       backButton

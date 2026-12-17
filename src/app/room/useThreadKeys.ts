@@ -7,9 +7,7 @@ import {
 } from '../navigation/conversationCover';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { getSecondThreadKeyTarget } from '../navigation/secondThread';
-import { fieldStateOf } from '../shortcuts/shortcuts';
 import { useShortcut } from '../shortcuts/useShortcut';
-import type { ThreadStepActions } from '../threads/ThreadBannerChrome';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   compactCardsIn,
@@ -24,7 +22,6 @@ type UseThreadKeysOptions = {
   areaRef: RefObject<HTMLElement | null>;
   openThreadId: string | undefined;
   viewMode: RoomViewMode;
-  threadSteps?: ThreadStepActions;
   onOpenThread: (threadId: string) => void;
   onExitThread: (byKey?: true) => void;
   onFocusComposer: () => void;
@@ -39,8 +36,8 @@ type UseThreadKeysOptions = {
  * thread to its card, and from a focused card to the composer. Where no cards show, Alt and the
  * right arrow opens the thread just left again. ⌘ (Ctrl elsewhere), Alt and the up or down arrow
  * moves the focus through the cards, from outside them to the card beside the open thread's or
- * that of the thread just left. In a full-page thread opened from a list, they step through the
- * order from that visit instead, without taking the keys from a composer with text.
+ * that of the thread just left. Full-page stepping belongs to the thread banner, which shares
+ * the composer draft's scope.
  *
  * Returns how the page gives away the focus a closed thread left: `otherwise` runs unless the
  * card of a thread these keys left takes it, at once or after the pass that card shows in.
@@ -50,7 +47,6 @@ export const useThreadKeys = ({
   areaRef,
   openThreadId,
   viewMode,
-  threadSteps,
   onOpenThread,
   onExitThread,
   onFocusComposer,
@@ -66,10 +62,6 @@ export const useThreadKeys = ({
   };
 
   const step = (event: KeyboardEvent, direction: -1 | 1): boolean => {
-    if (threadSteps) {
-      if (getSecondThreadKeyTarget(event) || fieldStateOf(event.target) === 'text') return false;
-      return (direction < 0 ? threadSteps.previous : threadSteps.next)?.() ?? false;
-    }
     const area = areaRef.current;
     const roomView = area?.querySelector('[data-compact-room-view]');
     const focused = area?.ownerDocument.activeElement;

@@ -15,7 +15,6 @@ import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { resolveRecordedOverviewOrigin } from '../navigation/threadNavigation';
-import { threadListNeighbor, threadListOrderAt } from '../navigation/threadListOrder';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
@@ -39,7 +38,6 @@ import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import type { ThreadStepActions } from '../threads/ThreadBannerChrome';
-import { getCrossRoomThreadIndexKey } from '../threads/cross-room/crossRoomThreadIndexKey';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   getLocationRoomThreadExitTarget,
@@ -95,6 +93,7 @@ import { getRoomThreadMode } from '../matrix/protocol/roomThreadMode';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { rekeyRoomThreadExitTarget } from './rekeyRoomThreadExitTarget';
 import { useRecordRecentThread } from './useRecordRecentThread';
+import { useThreadListSteps } from './useThreadListSteps';
 
 export type LiveRoomPeekFocus = {
   eventId: string;
@@ -510,26 +509,14 @@ export const useRoomViewThreadState = ({
     [navigateRoomThread, preserveOverviewOnOpen, roomId, threadId]
   );
 
-  const listOrder = threadListOrderAt(mx, locationState);
-  const listIndex =
-    listOrder?.findIndex(
-      (entry) => entry.roomId === roomId && entry.threadId === effectiveThreadId
-    ) ?? -1;
-  const step = (direction: -1 | 1) => {
-    if (!listOrder || listIndex < 0 || !threadListNeighbor(mx, listOrder, listIndex, direction))
-      return undefined;
-    return () => {
-      const next = threadListNeighbor(mx, listOrder, listIndex, direction);
-      if (!next) return false;
-      navigateRoomThread(next.roomId, next.threadId, undefined, {
-        replace: true,
-        listOrder,
-        overviewCard: getCrossRoomThreadIndexKey(next.roomId, next.threadId),
-      });
-      return true;
-    };
-  };
-  const threadSteps = listIndex < 0 ? undefined : { previous: step(-1), next: step(1) };
+  const threadSteps = useThreadListSteps(
+    mx,
+    sessionId,
+    locationState,
+    roomId,
+    effectiveThreadId,
+    navigateRoomThread
+  );
 
   const handleSwipeForwardToThread = useCallback(() => {
     if (effectiveViewMode === 'classic') return;

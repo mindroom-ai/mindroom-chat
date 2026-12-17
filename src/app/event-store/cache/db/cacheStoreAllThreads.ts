@@ -62,6 +62,13 @@ const roomFence = (lease: CacheStoreWriteLease, roomId: string) => {
   return next;
 };
 const subscribers = new Map<string, Set<() => void>>();
+/** Removal evidence already seen by the cache, not an estimate from what's loaded or listed. */
+export const isAllThreadsEventRemoved = (sessionId: string, roomId: string, eventId: string) => {
+  const fence = roomFences.get(roomLeaseKey(sessionId, roomId));
+  return (
+    !!fence?.removed.has(eventId) && !fence.discarded && isCacheStoreWriteLeaseCurrent(fence.lease)
+  );
+};
 export const getAllThreadsRevision = (sessionId: string, roomIds: Iterable<string>) => {
   let roomRevision = 0;
   // Each room revision only increases. For a fixed room set its sum detects any change.

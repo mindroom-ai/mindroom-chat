@@ -535,7 +535,6 @@ export function RoomView(props: RoomViewProps) {
     areaRef,
     openThreadId: openThreadId ?? crossRoomFork?.threadId,
     viewMode,
-    threadSteps,
     onOpenThread: threadState.handleOpenThread,
     onExitThread: exitThreadColumn,
     onFocusComposer: focusConversation,

@@ -310,6 +310,55 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
   });
 });
 
+test('full-screen stepping cannot drop an attachment or reply draft', async ({ page }) => {
+  test.setTimeout(180_000);
+  const [, second, third] = (await openOrchard(page, 'staged', 1280)) as [string, string, string];
+  await card(page, second).click();
+  await expect(nextThread(page)).toBeEnabled();
+
+  const column = page.getByTestId('thread-column');
+  const attachment = column.getByText('orchard-notes.txt', { exact: true });
+  const cancelReply = column.getByRole('button', { name: 'Cancel reply' });
+  const chooser = page.waitForEvent('filechooser');
+  await column.getByRole('button', { name: 'Attach files' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'orchard-notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Orchard notes'),
+  });
+  await expect(attachment).toBeVisible();
+  await composer(page).click();
+  expect(await composerText(page)).toBe('');
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await settle(page);
+  expect(openThread(page)).toBe(second);
+  await expect(nextThread(page)).toBeDisabled();
+  await expect(previousThread(page)).toBeDisabled();
+  await expect(attachment).toBeVisible();
+
+  const reply = column.locator('[data-message-id]').filter({ hasText: 'A first note on:' });
+  await reply.hover();
+  await reply.getByRole('button', { name: 'Reply', exact: true }).click();
+  await expect(cancelReply).toBeVisible();
+  await column.getByRole('button', { name: 'Remove All', exact: true }).click();
+  await expect(attachment).toHaveCount(0);
+  await expect(nextThread(page)).toBeDisabled();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+  await settle(page);
+  expect(openThread(page)).toBe(second);
+  await expect(cancelReply).toBeVisible();
+
+  await cancelReply.click();
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(third);
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+  await expect.poll(() => openThread(page)).toBe(second);
+  await expect(cancelReply).toHaveCount(0);
+  await expect(attachment).toHaveCount(0);
+});
+
 test('beside its thread, the keys reach the cards and open the next thread', async ({ page }) => {
   test.setTimeout(180_000);
   const order = await openOrchard(page, 'beside', 1600);
