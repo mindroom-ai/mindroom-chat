@@ -7,6 +7,7 @@ import { IconTooltip } from '../ui/IconTooltip';
 import { SplitIcon } from '../ui/panels/panelIcons';
 import { Tab, TabLabel } from '../ui/panels/PanelFrame.css';
 import { useSecondThreadFocus } from './SecondThreadPanel';
+import { noteThreadViewKey } from './useRoomEscapeReadReceipts';
 import * as css from './SecondThreadRecovery.css';
 
 /** The kept thread when the row cannot support two live timelines. */
@@ -32,6 +33,7 @@ export function SecondThreadRecovery({
       data-testid="second-thread-recovery"
       alignItems="Center"
       direction="Column"
+      onKeyDown={(event) => noteThreadViewKey(event, room.roomId, threadId)}
       onFocus={onFocus}
       onBlur={onBlur}
     >

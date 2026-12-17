@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import { useStore } from 'jotai';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
+import { hasOpenOverlay } from '../../lib/openOverlay';
 import { phoneLayerOpenAtom } from '../../navigation/phoneNavDrawer';
 import { getSecondThreadKeyTarget } from '../../navigation/secondThread';
 import { useShortcut } from '../../shortcuts/useShortcut';
@@ -53,7 +54,8 @@ export function useThreadListKeys({
     const focused = view.ownerDocument.activeElement;
     if ((event.target && event.target !== focused) || (focused !== view && compactViewOf(focused)))
       return false;
-    return focusFirstVisibleCompactCard(view);
+    // The shortcut root blocks portal overlays, but the toolbar popovers are inline.
+    return !hasOpenOverlay() && focusFirstVisibleCompactCard(view);
   };
   const stepCard = (event: KeyboardEvent, direction: -1 | 1) => {
     const view = activeView();

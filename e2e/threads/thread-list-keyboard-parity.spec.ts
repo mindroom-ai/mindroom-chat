@@ -142,6 +142,16 @@ for (const scope of ['all', 'space'] as const) {
         const second = cards.nth(1);
         await expect(second).toBeFocused();
         if (layout === 'columns') {
+          const info = bar.locator('[data-info-popover]');
+          await bar.locator('[data-thread-count]').click();
+          await expect(info).toBeFocused();
+          await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+          await expect
+            .soft(info, 'the thread count stays open and focused')
+            .toBeFocused({ timeout: 3_000 });
+          await page.keyboard.press('Escape');
+          await expect(info).toHaveCount(0);
+
           const menu = second
             .locator('xpath=ancestor::*[@data-scroll-anchor]')
             .locator('[aria-haspopup="menu"]');
@@ -167,6 +177,22 @@ for (const scope of ['all', 'space'] as const) {
     await expect(sideComposer).toBeFocused();
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await expect(sideComposer, 'a side thread keeps its own keyboard focus').toBeFocused();
+
+    await page.setViewportSize({ width: 790, height: 780 });
+    const recovery = page.getByTestId('second-thread-recovery');
+    const restore = recovery.getByRole('button', { name: /^Open side thread:/ });
+    const close = recovery.getByRole('button', { name: 'Close thread' });
+    await expect(restore).toBeVisible();
+    await restore.focus();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await expect
+      .soft(restore, 'the side thread recovery button keeps focus')
+      .toBeFocused({ timeout: 3_000 });
+    await close.focus();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await expect
+      .soft(close, 'the side thread close button keeps focus in recovery')
+      .toBeFocused({ timeout: 3_000 });
   });
 }
 
