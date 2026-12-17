@@ -474,6 +474,7 @@ struct ClickGate {
 @available(macOS 15.2, *) @MainActor
 private final class Share: NSObject {
     private let agent: String
+    private let mediaE2EE: Bool
     private let parent: pid_t
     private let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
     private let hint = NSTextField(wrappingLabelWithString: "")
@@ -489,7 +490,8 @@ private final class Share: NSObject {
     private var nextFrame: TimeInterval = 0
     private let output = DispatchQueue(label: "chat.mindroom.capture-output")
 
-    init(agent: String, parent: pid_t) {
+    init(agent: String, parent: pid_t, mediaE2EE: Bool) {
+        self.mediaE2EE = mediaE2EE
         self.agent = agent
         self.parent = parent
     }
@@ -701,11 +703,16 @@ private final class Share: NSObject {
             title = "Share this display?"
             detail = "All supported app windows on this display, including new and covered windows. Other apps and menus are omitted."
         }
-        let body = NSView(frame: NSRect(x: 0, y: 0, width: 496, height: 136))
-        row(choice, frame: NSRect(x: 0, y: 82, width: 496, height: 54), in: body, selectable: false)
-        label(detail, frame: NSRect(x: 0, y: 32, width: 496, height: 40), in: body)
+        let warning: CGFloat = mediaE2EE ? 0 : 40
+        let body = NSView(frame: NSRect(x: 0, y: 0, width: 496, height: 136 + warning))
+        row(choice, frame: NSRect(x: 0, y: 82 + warning, width: 496, height: 54), in: body, selectable: false)
+        label(detail, frame: NSRect(x: 0, y: 32 + warning, width: 496, height: 40), in: body)
         label("The agent can see sensitive text. No control is granted.",
-              frame: NSRect(x: 0, y: 4, width: 496, height: 20), in: body, font: .systemFont(ofSize: 13, weight: .medium))
+              frame: NSRect(x: 0, y: 4 + warning, width: 496, height: 20), in: body, font: .systemFont(ofSize: 13, weight: .medium))
+        if !mediaE2EE {
+            label("This call isn’t end-to-end encrypted. The call server can see what you share and hear call audio.",
+                  frame: NSRect(x: 0, y: 0, width: 496, height: warning), in: body, font: .systemFont(ofSize: 13, weight: .medium))
+        }
         let share = PhysicalButton(frame: NSRect(x: 416, y: 15, width: 102, height: 36))
         share.title = "Share"
         share.controlSize = .large
@@ -753,12 +760,13 @@ private final class Share: NSObject {
 #if !COPILOT_CAPTURE_TEST
 private let launch: Void = MainActor.assumeIsolated {
     let args = CommandLine.arguments
-    guard #available(macOS 15.2, *), args.count == 5, args[1] == "--parent-pid",
+    guard #available(macOS 15.2, *), args.count == 5 || (args.count == 6 && args[5] == "--no-media-e2ee"),
+          args[1] == "--parent-pid",
           let parent = pid_t(args[2]), parent > 1, parent == getppid(), args[3] == "--agent", validAgent(args[4])
         else { exit(2) }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    let share = Share(agent: args[4], parent: parent)
+    let share = Share(agent: args[4], parent: parent, mediaE2EE: args.count == 5)
     share.start()
     withExtendedLifetime(share) { app.run() }
 }

@@ -145,9 +145,9 @@ const bridge = {
   ...(process.argv.includes('--mindroom-copilot-capture=1')
     ? {
         copilotCapture: {
-          start: (agentId) =>
+          start: (request) =>
             navigator.userActivation.isActive
-              ? ipcRenderer.invoke('desktop:copilot-start', agentId)
+              ? ipcRenderer.invoke('desktop:copilot-start', request)
               : Promise.reject(new Error('User activation required')),
           openSettings: () =>
             navigator.userActivation.isActive

@@ -1658,12 +1658,18 @@ const remoteAudioTrack = () => {
 };
 
 /** A device on the media server that publishes one audio track, and its subscription to it. */
-const remoteDevice = (media: FakeMediaRoom, identity: string) => {
+const remoteDevice = (media: FakeMediaRoom, identity: string, encrypted = true) => {
   const track = remoteAudioTrack();
-  const publication = { trackSid: `TR_${identity}`, track };
+  const publication = { trackSid: `TR_${identity}`, track, isEncrypted: encrypted };
   const participant = {
     identity,
-    isEncrypted: true,
+    trackPublications: new Map<string, { isEncrypted: boolean }>([
+      [publication.trackSid, publication],
+    ]),
+    get isEncrypted() {
+      const tracks = [...this.trackPublications.values()];
+      return tracks.length > 0 && tracks.every((p) => p.isEncrypted);
+    },
     audioTrackPublications: new Map([[publication.trackSid, publication]]),
     getTrackPublication: () => undefined,
   };
@@ -3051,7 +3057,7 @@ describe('opt-in live desktop relay', () => {
   const payload = new TextEncoder().encode(JSON.stringify(envelope));
 
   async function liveCall() {
-    const { call, session, mx } = setup({ encrypted: true });
+    const { call, session, mx } = setup({ encrypted: true, agentUserId });
     Object.assign(mx, { getHomeserverUrl: () => 'https://calls.test' });
     await call.join();
     const media = defined(mediaRooms()[0], 'media');
@@ -3070,12 +3076,10 @@ describe('opt-in live desktop relay', () => {
       publishData,
     });
     media.localParticipant.trackPublications.set('screen_share', publication);
-    const peer = {
-      identity,
-      getTrackPublication: () => undefined,
-      audioTrackPublications: new Map(),
-    };
-    media.remoteParticipants.set(identity, peer);
+    const { participant: peer } = remoteDevice(media, identity);
+    Object.assign(media.localParticipant.getTrackPublication('microphone'), { isEncrypted: true });
+    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
+    await settle();
     session.setMemberships([membership(ME, DEVICE), membership(agentUserId, agentDeviceId)]);
     // The publisher exposes this only after the authenticated track becomes healthy.
     const changeShare = (copilotShare?: typeof share) =>
@@ -3279,19 +3283,21 @@ describe('agent-only screen publishing', () => {
     Reflect.deleteProperty(HTMLCanvasElement.prototype, 'captureStream');
   });
 
-  async function fixture(encrypted = true) {
+  async function fixture(encrypted = true, liveDesktop?: LiveDesktopBridge) {
     const { call, mx, session, room } = setup({ encrypted, agentUserId: OTHER });
     const events = new EventEmitter();
     const signed = vi.fn(async () => ({ signedByOwner: true }));
+    const getIdentityKey = vi.fn(() => 'signed-key');
     Object.assign(mx, {
       clientRunning: true,
+      getHomeserverUrl: () => 'https://calls.test',
       getRoom: () => room,
       on: events.on.bind(events),
       off: events.off.bind(events),
       getCrypto: () => ({
         getDeviceVerificationStatus: signed,
         getUserDeviceInfo: async () =>
-          new Map([[OTHER, new Map([[OTHER_DEVICE, { getIdentityKey: () => 'signed-key' }]])]]),
+          new Map([[OTHER, new Map([[OTHER_DEVICE, { getIdentityKey }]])]]),
       }),
     });
     const envelope = {
@@ -3343,7 +3349,10 @@ describe('agent-only screen publishing', () => {
     await call.join();
     const media = onlyMediaRoom();
     Object.assign(media, { isE2EEEnabled: encrypted });
-    const { participant } = remoteDevice(media, OTHER_IDENTITY);
+    const { participant } = remoteDevice(media, OTHER_IDENTITY, encrypted);
+    const mic = Object.assign(media.localParticipant.getTrackPublication('microphone'), {
+      isEncrypted: encrypted,
+    });
     const pair = [membership(ME, DEVICE), membership(OTHER, OTHER_DEVICE)];
     session.setMemberships(pair);
     const track = Object.assign(inputTrack('safe-video'), { stop: vi.fn(), requestFrame: vi.fn() });
@@ -3363,7 +3372,7 @@ describe('agent-only screen publishing', () => {
     );
     const publication = {
       source: 'screen_share',
-      isEncrypted: true,
+      isEncrypted: encrypted,
       isMuted: false,
       trackSid: 'TR_screen',
       trackName: `mindroom.screen.v1:${shareId}`,
@@ -3394,7 +3403,7 @@ describe('agent-only screen publishing', () => {
       onStop: vi.fn((_fn: (id: string) => void) => vi.fn()),
     };
     Object.assign(window, {
-      mindroomDesktop: { copilotCapture: capture, onShellEvent: () => vi.fn() },
+      mindroomDesktop: { copilotCapture: capture, liveDesktop, onShellEvent: () => vi.fn() },
     });
     return {
       call,
@@ -3403,11 +3412,13 @@ describe('agent-only screen publishing', () => {
       media,
       pair,
       participant,
+      mic,
       ack,
       events,
       roomEvents,
       rules,
       envelope,
+      getIdentityKey,
       signed,
       track,
       ctx,
@@ -3419,16 +3430,124 @@ describe('agent-only screen publishing', () => {
     };
   }
 
-  it('cannot fall back to a generic share on an unencrypted agent call or a missing frame key', async () => {
-    for (const encrypted of [false, true]) {
-      const { call, media, capture } = await fixture(encrypted);
+  it('never downgrades an encrypted call without a frame key or opens a generic picker', async () => {
+    const { call, media, capture } = await fixture();
+    await call.setScreenShare(true);
+    expect(media.localParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
+    expect(capture.start).not.toHaveBeenCalled();
+    expect(call.getState().copilotStatus).toBe('unavailable');
+    await call.leave();
+  });
+
+  it('shares without media E2EE, requires the signed ACK and a separate opt-in, then stops both', async () => {
+    const request = vi
+      .fn<LiveDesktopBridge['request']>()
+      .mockResolvedValue({ ok: true, value: undefined });
+    const listen = vi.fn<LiveDesktopBridge['listen']>(() => vi.fn());
+    const { call, media, capture, participant, ack, envelope, track } = await fixture(false, {
+      request,
+      listen,
+    });
+    const publishData = vi.fn(async () => undefined);
+    Object.assign(media.localParticipant, { publishData });
+    await call.setScreenShare(true);
+    expect(capture.start).toHaveBeenCalledWith({ agentId: OTHER, mediaE2EE: false });
+    expect(media.setE2EEEnabled).not.toHaveBeenCalled();
+    expect(media.localParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
+    ack({}, { ...envelope, senderDevice: 'OTHER' });
+    await settle();
+    call.setLiveDesktop(true);
+    expect(call.getState().copilotShare).toBeUndefined();
+    ack();
+    await settle();
+    expect(call.getState().screenShare).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+    call.setLiveDesktop(true);
+    await settle();
+    expect(call.getState().liveDesktop?.state).toBe('on');
+    const topic = 'mindroom.desktop.live.v1';
+    const packet = 'YWJj';
+    const data = new TextEncoder().encode(JSON.stringify({ v: 1, share_id: shareId, packet }));
+    const emit = (mode?: number) =>
+      media.emit('DataReceived', data, participant, 0, topic, mode, OTHER_IDENTITY);
+    emit(1);
+    emit();
+    expect(request).toHaveBeenCalledOnce();
+    emit(0);
+    expect(request).toHaveBeenLastCalledWith({ kind: 'packet', shareId, packet });
+    const reply = defined(listen.mock.calls[0], 'listener')[0];
+    reply({ shareId, packet });
+    await settle();
+    expect(publishData).toHaveBeenCalledExactlyOnceWith(data, {
+      destinationIdentities: [OTHER_IDENTITY],
+      reliable: true,
+      topic,
+    });
+    await call.setScreenShare(false);
+    emit(0);
+    reply({ shareId, packet });
+    expect(publishData).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenLastCalledWith({ kind: 'stop', shareId });
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(vi.mocked(sendScreenConsent).mock.calls.map(([, c]) => [c.active, c.mediaE2EE])).toEqual(
+      [
+        [true, false],
+        [false, false],
+      ]
+    );
+    await call.leave();
+  });
+
+  it('checks trust again after initial device discovery, then revokes on later changes', async () => {
+    const { call, signed, events, track, ack } = await fixture(false);
+    signed.mockImplementationOnce(async () => {
+      events.emit(CryptoEvent.DevicesUpdated, [OTHER]);
+      events.emit(CryptoEvent.UserTrustStatusChanged, OTHER);
+      return { signedByOwner: true };
+    });
+    await call.setScreenShare(true);
+    ack();
+    await settle();
+    expect(call.getState().screenShare).toBe(true);
+    events.emit(CryptoEvent.DevicesUpdated, [OTHER]);
+    expect(track.stop).toHaveBeenCalledOnce();
+    await call.leave();
+  });
+
+  it.each(['empty', 'mixed', 'local', 'media', 'room', 'screen', 'unsigned', 'changed'])(
+    'refuses a non-E2EE share with conflicting or missing evidence: %s',
+    async (problem) => {
+      const { call, participant, media, publication, capture, signed, getIdentityKey } =
+        await fixture(false);
+      if (problem === 'empty') participant.trackPublications.clear();
+      if (problem === 'mixed') participant.trackPublications.set('other', { isEncrypted: true });
+      if (problem === 'local') Object.assign(media.localParticipant, { isE2EEEnabled: true });
+      if (problem === 'media') Object.assign(media, { isE2EEEnabled: true });
+      if (problem === 'room') vi.spyOn(call.room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      if (problem === 'screen') publication.isEncrypted = true;
+      if (problem === 'changed') getIdentityKey.mockReturnValueOnce('old-key');
+      if (problem === 'unsigned') signed.mockResolvedValue({ signedByOwner: false });
       await call.setScreenShare(true);
+      expect(sendScreenConsent).not.toHaveBeenCalled();
+      expect(capture.frame).not.toHaveBeenCalled();
       expect(media.localParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
-      expect(capture.start).not.toHaveBeenCalled();
-      expect(call.getState().copilotStatus).toBe('unavailable');
       await call.leave();
-      fakes.rooms.length = 0;
     }
+  );
+
+  it.each([true, false])('revokes on a microphone mode change (E2EE: %s)', async (encrypted) => {
+    const { call, session, media, mic, ack, track } = await fixture(encrypted);
+    if (encrypted) emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
+    await settle();
+    await call.setScreenShare(true);
+    ack();
+    await settle();
+    expect(call.getState().screenShare).toBe(true);
+    mic.isEncrypted = !encrypted;
+    media.emit('TrackUnmuted', mic);
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(call.getState().screenShare).toBe(false);
+    await call.leave();
   });
 
   it.each([undefined, {}, { join_rule: ['invite'] }, { join_rule: 'public' }])(
@@ -3585,14 +3704,14 @@ describe('agent-only screen publishing', () => {
     const { call, session, media, participant, capture } = await fixture();
     emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
     await settle();
-    participant.isEncrypted = false;
+    participant.trackPublications.set('extra', { isEncrypted: false });
     await call.setScreenShare(true);
     expect(capture.start).not.toHaveBeenCalled();
-    participant.isEncrypted = true;
+    participant.trackPublications.delete('extra');
     await call.setScreenShare(true);
     await settle();
     expect(capture.start).toHaveBeenCalledOnce();
-    participant.isEncrypted = false;
+    participant.trackPublications.set('extra', { isEncrypted: false });
     media.emit('TrackPublished');
     expect(call.getState().copilotStatus).toBe('stopped');
     await call.setScreenShare(true);
@@ -3630,7 +3749,7 @@ describe('agent-only screen publishing', () => {
     vi.mocked(sendScreenConsent).mockReturnValueOnce(wait.promise);
     const sharing = call.setScreenShare(true);
     await settle();
-    expect(capture.start).toHaveBeenCalledWith(OTHER);
+    expect(capture.start).toHaveBeenCalledWith({ agentId: OTHER, mediaE2EE: true });
     expect(publishTrack).toHaveBeenCalledWith(
       track,
       expect.objectContaining({
@@ -3666,10 +3785,12 @@ describe('agent-only screen publishing', () => {
       media.localParticipant.setTrackSubscriptionPermissions.mock.lastCall?.[1]
     ).not.toContainEqual({ participantIdentity: `${ME}:OTHER_DEVICE`, allowAll: true });
     expect(
-      vi.mocked(sendScreenConsent).mock.calls.map(([client, args]) => [client === mx, args.active])
+      vi
+        .mocked(sendScreenConsent)
+        .mock.calls.map(([client, args]) => [client === mx, args.active, args.mediaE2EE])
     ).toEqual([
-      [true, true],
-      [true, false],
+      [true, true, true],
+      [true, false, true],
     ]);
     await call.leave();
   });

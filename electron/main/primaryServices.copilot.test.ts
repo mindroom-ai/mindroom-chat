@@ -221,7 +221,7 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
       const frame = { v: 2, account_key: accountKey };
       host.send({ ...frame, type: 'foreground_yield', yielding: true });
       expect(control.sent.at(-1)).toMatchObject({ label: 'Paused: you have control' });
-      const started = await screen.start(agentUserId);
+      const started = await screen.start({ agentId: agentUserId, mediaE2EE: false });
       if (!started.ok) throw new Error(started.code);
       const shareId = started.value;
       const open = {

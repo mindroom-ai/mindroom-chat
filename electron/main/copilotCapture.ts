@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, systemPreferences } from 'electron';
+import { isRecord } from './desktopBridgeStatus';
 import { handle, isAuthorized, onMainFrameNavigation, type Result } from './ipc';
 
 /** Never accepted over renderer IPC. The native picker pins this until it exits. */
@@ -54,12 +55,15 @@ function openPicker(
   owners: Owners,
   binary: string,
   agent: string,
+  mediaE2EE: boolean,
   hud: HudWindows
 ) {
   const win = BrowserWindow.fromWebContents(sender);
   if (!win?.isVisible() || win.isMinimized()) throw new Error('No visible call window');
   const shareId = randomUUID();
-  const child = spawn(binary, ['--parent-pid', String(process.pid), '--agent', agent], {
+  const args = ['--parent-pid', String(process.pid), '--agent', agent];
+  if (!mediaE2EE) args.push('--no-media-e2ee');
+  const child = spawn(binary, args, {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   const { pid } = child;
@@ -200,12 +204,27 @@ export function registerCopilotCapture(owners: Owners, binary: string, hud: HudW
     args.length === 1 && typeof args[0] === 'string' ? args[0] : undefined;
   const session = (id: string, sender: Electron.WebContents) =>
     current?.shareId === id && current.sender === sender ? current : undefined;
-  handle<string, string>('desktop:copilot-start', owners, parseId, async (agent, sender) => {
-    if (current || agent.length > 255 || !/^@[a-zA-Z0-9._=+/-]+:[a-zA-Z0-9.[\]:-]+$/.test(agent))
+  // A single object, not an optional argument: older shells reject it rather than
+  // silently omitting the disclosure. Never accept the old mode-less request here.
+  const parseStart = (args: unknown[]) => {
+    const [request] = args;
+    if (args.length !== 1 || !isRecord(request) || Object.keys(request).length !== 2)
+      return undefined;
+    const { agentId, mediaE2EE } = request;
+    return typeof agentId === 'string' && typeof mediaE2EE === 'boolean'
+      ? { agentId, mediaE2EE }
+      : undefined;
+  };
+  handle('desktop:copilot-start', owners, parseStart, async ({ agentId, mediaE2EE }, sender) => {
+    if (
+      current ||
+      agentId.length > 255 ||
+      !/^@[a-zA-Z0-9._=+/-]+:[a-zA-Z0-9.[\]:-]+$/.test(agentId)
+    )
       return closed;
     if (systemPreferences.getMediaAccessStatus('screen') !== 'granted')
       return { ok: false, code: 'SCREEN_PERMISSION' };
-    current = openPicker(sender, owners, binary, agent, hud);
+    current = openPicker(sender, owners, binary, agentId, mediaE2EE, hud);
     return { ok: true, value: current.shareId };
   });
   handle(
