@@ -6,7 +6,6 @@ import { NavCategory, NavEmptyLayout } from '../../ui/nav/NavItem';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
-import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import {
   getRoomNotificationMode,
   useRoomsNotificationPreferencesContext,
@@ -28,8 +27,6 @@ export function Direct() {
   const dmRooms = useDirectRooms();
   const notificationPreferences = useRoomsNotificationPreferencesContext();
   const activeRoomId = useSelectedRoom();
-  // On a phone, opening the list keeps the remembered conversation for the next visit.
-  useNavToActivePathMapper('direct', true);
   useRoomListShortcuts(
     dmRooms.map((room) => room.roomId),
     activeRoomId,

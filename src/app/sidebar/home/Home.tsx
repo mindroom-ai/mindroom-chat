@@ -11,7 +11,6 @@ import { useRoomListShortcuts } from '../useRoomListShortcuts';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { useHomeCreateSelected } from '../../routes/useHomeSelected';
-import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
 import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
 import { useScrolledBeneath } from '../../ui/glass/useScrolledBeneath';
@@ -64,7 +63,6 @@ function HomeNavigation({ userId }: { userId: string }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   // Keep the sticky controls mounted. The active list starts only once its viewport exists.
   useLayoutEffect(() => setViewport(scrollRef.current), []);
-  useNavToActivePathMapper('home', true);
   const notificationPreferences = useRoomsNotificationPreferencesContext();
   const selectedRoomId = useSelectedRoom();
   const createSelected = useHomeCreateSelected();
