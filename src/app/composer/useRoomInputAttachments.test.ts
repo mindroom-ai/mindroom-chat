@@ -763,7 +763,7 @@ describe('attachment staging ownership', () => {
     expect(harness.feature.access.snapshot().staged).toEqual([file]);
     expect(toPlainText(editor.children)).toBe(caption);
 
-    act(() => harness.renderer.update(null));
+    act(() => harness.renderer.update(React.createElement(React.Fragment)));
     harness.changeThread(threadId);
     expect(toPlainText(editor.children)).toBe(caption);
     expect(harness.feature.access.snapshot().staged).toEqual([file]);
