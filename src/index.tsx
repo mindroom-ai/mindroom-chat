@@ -45,10 +45,13 @@ import {
 import { APP_BUILD_VERSION, startAppVersionMonitor } from './app/config/appVersion';
 import { watchForNewVersion } from './app/config/appUpdate';
 import { watchNativeUpdate } from './app/native/nativeUpdate';
-import { createServiceWorkerUrl } from './app/config/serviceWorkerRegistration';
+import {
+  getAppServiceWorkerRegistration,
+  registerAppServiceWorker,
+} from './app/config/serviceWorkerRegistration';
 import { markServiceWorkerUnavailable } from './app/matrix/hooks/useMediaAuthentication';
 import { AUTHENTICATION_RECOVERY_NAVIGATION_PARAM } from './boot/serviceWorkerNavigation';
-import { appUrl, ensureBasePathTrailingSlash, getAppBasePath } from './app/lib/basePath';
+import { appUrl } from './app/lib/basePath';
 import { isAuxiliaryWindowPath } from './app/routes/pathUtils';
 import { installErrorCapture } from './app/bug-reports/error-reporting/errorReporting';
 import { leavePage } from './boot/inviteFragment';
@@ -157,9 +160,7 @@ const pushActiveSession = (): void => {
 /** The app's active service worker, if it has one. */
 const getActiveServiceWorker = async (): Promise<ServiceWorker | undefined> => {
   try {
-    const registration = await navigator.serviceWorker.getRegistration(
-      ensureBasePathTrailingSlash(getAppBasePath())
-    );
+    const registration = await getAppServiceWorkerRegistration(navigator.serviceWorker);
     return registration?.active ?? undefined;
   } catch {
     return undefined;
@@ -251,13 +252,7 @@ const startServiceWorker = (): void => {
     return;
   }
   const { serviceWorker } = navigator;
-  Promise.resolve(
-    serviceWorker.register(createServiceWorkerUrl(APP_BUILD_VERSION), {
-      scope: ensureBasePathTrailingSlash(getAppBasePath()),
-      type: 'classic',
-      updateViaCache: 'none',
-    })
-  )
+  Promise.resolve(registerAppServiceWorker(serviceWorker, APP_BUILD_VERSION))
     .then((registration: ServiceWorkerRegistration | undefined) => {
       if (!registration) markServiceWorkerUnavailable();
     })

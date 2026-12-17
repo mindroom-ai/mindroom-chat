@@ -387,7 +387,10 @@ describe('AllThreadsList in a Space', () => {
       await Promise.resolve();
     });
     act(() => menuProps.mock.lastCall![0].onOpenThread?.());
-    expect(onOpenThread).toHaveBeenCalledWith(ROOM_B, '$shared');
+    expect(onOpenThread).toHaveBeenCalledWith(ROOM_B, '$shared', [
+      { roomId: ROOM_A, threadId: '$shared' },
+      { roomId: ROOM_B, threadId: '$shared' },
+    ]);
     expect(screen.queryByTestId('mock-thread-actions-menu')).toBeNull();
 
     // Long-press opens menu; removing its room closes it cleanly

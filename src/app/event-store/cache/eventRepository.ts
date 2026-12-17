@@ -90,6 +90,7 @@ export {
 export {
   captureAllThreadsWriteLease,
   isAllThreadsWriteLeaseCurrent,
+  isAllThreadsEventRemoved,
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,

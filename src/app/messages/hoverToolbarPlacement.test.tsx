@@ -2,6 +2,8 @@
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { STICKY_ACTIVITY_HEADER_ATTRIBUTE } from '../ui/disclosureReveal';
+import { THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import {
   INLINE_CANVAS_ATTRIBUTE,
   isKeyboardFocus,
@@ -84,6 +86,8 @@ const renderRow = (
     reactionHeight?: number;
     readingAside?: boolean;
     readingBodyTop?: number;
+    isThreadRoot?: boolean;
+    threadHeaderBottomGap?: number;
     collapsedLinkTop?: number;
     onClearance?: (clearance: ReturnType<typeof useToolbarClearance>) => void;
   } = {}
@@ -96,6 +100,8 @@ const renderRow = (
     reactionHeight,
     readingAside,
     readingBodyTop,
+    isThreadRoot,
+    threadHeaderBottomGap,
     collapsedLinkTop,
     onClearance,
   } = options;
@@ -105,7 +111,7 @@ const renderRow = (
   function Row() {
     const rowRef = useRef<HTMLDivElement>(null);
     const toolbarRef = useRef<HTMLDivElement>(null);
-    const clearance = useToolbarClearance(rowRef, toolbarRef, true);
+    const clearance = useToolbarClearance(rowRef, toolbarRef, true, false, isThreadRoot);
     seen.push(clearance?.offset);
     onClearance?.(clearance);
     const canvas = card && <div {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }} data-testid="canvas" />;
@@ -135,7 +141,11 @@ const renderRow = (
       </div>
     );
     return (
-      <div data-testid="scroller" style={{ overflowY: 'auto', scrollPaddingTop: '100px' }}>
+      <div
+        data-testid="scroller"
+        style={{ overflowY: 'auto', scrollPaddingTop: '100px' }}
+        {...{ [THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE]: threadHeaderBottomGap }}
+      >
         {!cardBelow && canvas}
         {readingAside ? (
           <div data-timeline-rows="">
@@ -320,6 +330,40 @@ describe('useToolbarClearance', () => {
   it('moves the toolbar of a row under the sticky header into the visible part of the row', () => {
     // The visible rows start at 100, plus a 6 px breathing gap.
     expect(renderRow(90)).toBe(16);
+  });
+
+  it('travels from the painted banner edge for a thread root, but not a reply', () => {
+    const place = (rowTop: number, isThreadRoot: boolean, toolTop?: number) =>
+      renderRow(rowTop, 800, toolTop, STICKY_ACTIVITY_HEADER_ATTRIBUTE, {
+        rowHeight: 120,
+        toolbar: [-10, 32],
+        isThreadRoot,
+        threadHeaderBottomGap: 32,
+      });
+    // The root starts traveling at y=74 (painted edge at 68 plus 6 px), not 106.
+    expect(place(84, true)).toBeUndefined();
+    expect(place(83, true)).toBe(-9);
+    expect(place(60, true)).toBe(14);
+    expect(place(60, false)).toBe(46);
+    // It still moves 8 px past a sticky tool header in its path.
+    expect(place(60, true, 48)).toBe(80);
+    // A pinned header at y=72..96 stays clear as the row's remaining space shrinks.
+    expect(place(20, true, 52)).toBe(84); // Toolbar at y=104, with the full 8 px gap.
+    expect(place(16, true, 56)).toBe(84); // Toolbar at y=100, with only 4 px to spare.
+    // An expanded header further down the root does not change its resting position.
+    expect(place(108, true, 48)).toBeUndefined();
+  });
+
+  it('keeps the toolbar below a wide thread root sender line across a small scroll', () => {
+    const place = (rowTop: number) =>
+      renderRow(rowTop, 1000, undefined, undefined, {
+        rowHeight: 60,
+        toolbar: [-10, 32],
+        isThreadRoot: true,
+        threadHeaderBottomGap: 32,
+      });
+    expect(place(108)).toBe(34);
+    expect(place(105)).toBe(34);
   });
 
   const card = { top: 158, bottom: 388, left: 650, right: 980 };

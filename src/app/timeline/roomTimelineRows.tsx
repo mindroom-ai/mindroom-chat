@@ -13,6 +13,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
+import { countTimelineAttachments, visibleSendAttachments } from './timelineAttachmentCount';
 import { historicalActivityText } from '../plugins/historicalActivity';
 import {
   InlineSecretRequestsContext,
@@ -311,11 +312,7 @@ const rowContentSizing = (
     const setFor = (event: MatrixEvent) =>
       timelineSet?.room ? memberTimelineSet(timelineSet.room, event, timelineSet) : timelineSet;
     // Keep a single media allowance, but not for a file already drawn inline in the caption.
-    const file = send.members.find(
-      (member) =>
-        member !== caption &&
-        !captionShowsHiddenPaste(o.pasteAttachments, captionId, member.getId() ?? '')
-    );
+    const file = visibleSendAttachments(send, o.pasteAttachments)[0];
     attachmentCaption = {
       event: caption,
       timelineSet: setFor(caption),
@@ -656,6 +653,7 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
     a.index === b.index &&
     a.timelineSet === b.timelineSet &&
     a.collapse === b.collapse &&
+    a.multiAttachmentGroup === b.multiAttachmentGroup &&
     a.highlighted === b.highlighted &&
     a.previousEventId === b.previousEventId &&
     quiet?.length === nextQuiet?.length &&
@@ -795,6 +793,8 @@ export const renderTimelineTiles = (p: {
   ignoredUsersSet: Set<string>;
   showHiddenEvents: boolean;
   timelineSet: EventTimelineSet;
+  /** Edit relations for each row when they do not all belong to this timeline set. */
+  getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet;
   focusItem: RoomTimelineFocusItem | undefined;
   messageData: TimelineMessageData;
   rowDataRevision?: unknown;
@@ -879,7 +879,7 @@ export const renderTimelineTiles = (p: {
       })
     );
   };
-  const anchorByTail = messageData.attachmentSends?.anchorByTail;
+  const { byAnchor, anchorByTail } = messageData.attachmentSends ?? {};
   const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
@@ -891,6 +891,13 @@ export const renderTimelineTiles = (p: {
       !threadId && messageData.readHistoricalActivity
         ? (event) => messageData.readHistoricalActivity?.(event) !== undefined
         : undefined,
+    countAttachments: (event) =>
+      countTimelineAttachments(
+        event,
+        p.getRowTimelineSet?.(event) ?? timelineSet,
+        byAnchor?.get(event.getId() ?? ''),
+        messageData.pasteAttachments
+      ),
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,
@@ -951,6 +958,7 @@ export const renderTimelineTiles = (p: {
         index: eventIndex,
         timelineSet,
         collapse: context.collapse,
+        multiAttachmentGroup: context.multiAttachmentGroup,
         highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
         previousEventId: replyNeedingNoQuote(
           event,

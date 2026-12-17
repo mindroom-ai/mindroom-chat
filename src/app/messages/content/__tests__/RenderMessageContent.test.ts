@@ -1,10 +1,10 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { ToolCallMessageContext } from '../../agent-run/toolCallStatus';
 import { RenderMessageContent } from '../RenderMessageContent';
-import type { MText } from '../MsgTypeRenderers';
+import { MFile, type MAudio, type MText, type MVideo } from '../MsgTypeRenderers';
 import { getMessageBodyUrls } from '../bodyUrls';
 import { UrlPreviewCard } from '../../url-preview/UrlPreviewCard';
 
@@ -37,7 +37,7 @@ vi.mock('folds', () => ({
 }));
 
 vi.mock('../MsgTypeRenderers', () => ({
-  MAudio: () => null,
+  MAudio: ({ renderAsFile }: React.ComponentProps<typeof MAudio>) => renderAsFile(),
   MBadEncrypted: () => React.createElement('div', { 'data-renderer': 'bad-encrypted' }),
   MFile: () => null,
   MImage: ({ content, renderAsFile }: any) =>
@@ -65,7 +65,7 @@ vi.mock('../MsgTypeRenderers', () => ({
       urls.length > 0 && renderUrlsPreview?.(urls)
     );
   },
-  MVideo: () => null,
+  MVideo: ({ renderAsFile }: React.ComponentProps<typeof MVideo>) => renderAsFile(),
   UnsupportedContent: () => React.createElement('div', { 'data-renderer': 'unsupported' }),
   imageAttachmentKey: () => 'test-image',
 }));
@@ -78,7 +78,7 @@ vi.mock('../FileHeader', () => ({
 vi.mock('../FileContent', () => ({
   FileContent: () => null,
   ReadPdfFile: () => null,
-  isTextPreviewableFile: () => false,
+  ReadXlsxFile: () => null,
 }));
 vi.mock('../InlineFilePreview', () => ({ InlineFilePreview: () => null }));
 vi.mock('../PasteAttachmentContent', () => ({ PasteAttachmentContent: () => null }));
@@ -113,6 +113,8 @@ vi.mock('../../viewers/ImageViewer', () => ({
 vi.mock('../../viewers/PdfViewer', () => ({
   PdfViewer: () => null,
 }));
+
+vi.mock('../../viewers/AttachmentViewer', () => ({ AttachmentViewer: () => null }));
 
 vi.mock('../renderAgentMessageContent', () => ({
   renderAgentMessageContent: renderAgentMessageContentMock,
@@ -569,6 +571,40 @@ describe('RenderMessageContent', () => {
       expect(rendered.includes('(edited)')).toBe(showEdited);
 
       renderer.unmount();
+    }
+  );
+
+  it.each([
+    [MsgType.Image, 'image/svg+xml', undefined, true],
+    [MsgType.Image, 'image/svg+xml', 0, false],
+    [MsgType.Video, 'video/example', undefined, true],
+    [MsgType.Audio, 'audio/example', undefined, true],
+  ])(
+    'renders %s fallback %s with albumMore=%s as compact=%s',
+    (msgType, mime, albumMore, compact) => {
+      renderAgentMessageContentMock.mockReset();
+      const content = {
+        msgtype: msgType,
+        body: 'Attachment',
+        url: 'mxc://example/file',
+        info: { mimetype: mime },
+      };
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(
+          React.createElement(RenderMessageContent, {
+            displayName: 'Sender',
+            msgType,
+            ts: 0,
+            albumMore,
+            getContent: (() => content) as <T>() => T,
+            htmlReactParserOptions: {},
+            linkifyOpts: {},
+          })
+        );
+      });
+      expect(renderer.root.findByType(MFile).props.compact).toBe(compact);
+      act(() => renderer.unmount());
     }
   );
 

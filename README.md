@@ -102,6 +102,11 @@ cd dist && python3 ../scripts/serve.py 8090   # plain HTTP on every interface: f
 
 The iOS, iPadOS and Android apps wrap the same build with [Capacitor](https://capacitorjs.com) (app ID `chat.mindroom.app`; on Android `com.mindroom_ai.app`), and the macOS and Linux desktop apps (macOS DMG, Linux `AppImage` and `.deb` for `x64` and `arm64`) wrap it with [Electron](https://www.electronjs.org) (`electron/`). [`docs/development.md`](docs/development.md#native-shells) shows how to build them, and [`docs/ios-release.md`](docs/ios-release.md) how releases reach the App Store, Mac DMG and Linux packages.
 
+### Install mobile apps
+
+- **iOS and iPadOS:** [App Store](https://apps.apple.com/us/app/mindroom-ai/id6760272172)
+- **Android:** [Google Play](https://play.google.com/store/apps/details?id=com.mindroom_ai.app)
+
 ### Install desktop apps
 
 Download installers from [GitHub Releases](https://github.com/mindroom-ai/mindroom-chat/releases), or install via package manager:
@@ -126,6 +131,8 @@ Download installers from [GitHub Releases](https://github.com/mindroom-ai/mindro
   Updates itself automatically. On distributions that restrict unprivileged user namespaces (such as Ubuntu 24.04+), the AppImage refuses to start without Chromium sandboxing; install the `.deb` instead.
 
 Use **Profiles** in the desktop menu to open separate instances with their own accounts, local data, icons, and unread counts. On Linux, launcher badges require a desktop shell that supports LauncherEntry and a matching desktop entry (including for the Default AppImage launcher). While secondary profiles are open, MindRoom provides separate launcher identities and entries for them. Each profile's window title shows its own unread count even if the shell does not display launcher badges. Quit all profiles before restoring the entire MindRoom data folder or replacing a profile's account data.
+
+In an encrypted one-to-one agent call on a supported Mac, sharing a window or display does not give the agent control. Live actions are available for a shared window only. To let an already paired agent use an active Computer Access grant on that window, choose **Allow live desktop actions** in the call and physically click the confirmation shown by the Mac helper. If the helper cannot show this prompt or you do not approve within ten seconds, live actions remain off. Choose **Stop live desktop actions** to keep talking and sharing without live actions. A paused or stopped share, a participant change or a disconnect ends live actions. Start a new share to opt in again. This does not change the existing grant. Revoke Computer Access separately to remove it.
 
 On the Apple Watch, MindRoom records a voice message into a room you pick with one tap, from the app, a complication or Siri, shows that room's threads with their answers, and lets you approve an agent's tool call or answer its question from your wrist, in end-to-end encrypted rooms too. Connect it from the iPhone app: Settings, Apple Watch. It needs watchOS 27 or newer.
 

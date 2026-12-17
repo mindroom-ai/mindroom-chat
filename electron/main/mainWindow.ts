@@ -19,6 +19,7 @@ const CRASH_RESET_MS = 60_000;
 const SAVE_DEBOUNCE_MS = 250;
 
 let mainWindow: BrowserWindow | undefined;
+let copilotCapture = false;
 let screenShareEnabled = false;
 let updaterEnabled = false;
 let desktopAccessEnabled = false;
@@ -35,6 +36,7 @@ let activeFlushWindowState: (() => void) | undefined;
 
 export const configureMainWindow = (options: {
   screenShare: boolean;
+  copilotCapture?: boolean;
   profile: typeof profile;
   updater?: boolean;
   desktopAccess?: boolean;
@@ -45,6 +47,7 @@ export const configureMainWindow = (options: {
 }): void => {
   profile = options.profile;
   screenShareEnabled = options.screenShare;
+  copilotCapture = Boolean(options.copilotCapture);
   updaterEnabled = Boolean(options.updater);
   desktopAccessEnabled = Boolean(options.desktopAccess);
   meetingCaptureEnabled = Boolean(options.meetingCapture);
@@ -145,6 +148,7 @@ export const showMainWindow = (): BrowserWindow => {
           : []),
         ...(isDarwin ? ['--mindroom-smart-paste=1'] : []),
         ...(updaterEnabled ? ['--mindroom-updater=1'] : []),
+        ...(copilotCapture ? ['--mindroom-copilot-capture=1'] : []),
         ...(desktopAccessEnabled ? ['--mindroom-desktop-access=1'] : []),
         ...(meetingCaptureEnabled ? ['--mindroom-meeting-capture=1'] : []),
       ],

@@ -11,6 +11,12 @@ import {
 import { autoUpdater } from 'electron-updater';
 import { APP_ORIGIN } from './bundleProtocol';
 import {
+  getCopilotCapture,
+  getPickerPids,
+  onCopilotCaptureChange,
+  registerCopilotCapture,
+} from './copilotCapture';
+import {
   createDesktopAccess,
   registerDesktopAccessHandlers,
   type DesktopAccessHandle,
@@ -21,6 +27,7 @@ import { handle, sendDesktopStatusEvent, type Result } from './ipc';
 import { getMainWindow, isQuitting, setQuitting } from './mainWindow';
 import { MEETING_SHUTDOWN_BLOCKED } from './meetingCaptureIpc';
 import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
+import { getOverlayPids, setCaptureHudWindows } from './nativeOverlayHud';
 import { createQuickCapture } from './quickCapture';
 import { supportsQuickCaptureScreenshots } from './security';
 import { launchUpdateHud, type UpdateHudHandle } from './updateHud';
@@ -93,6 +100,9 @@ function createAccess({
           ? path.join(testBridgeDir, 'mindroom_data')
           : undefined,
     preload: path.join(__dirname, 'preload.cjs'),
+    nativeOverlayPath: isTest
+      ? undefined
+      : path.join(app.isPackaged ? process.resourcesPath : __dirname, 'mindroom-overlay-hud'),
     nativeBinaryPath: resolveControlHudPath({
       ...controlHudPaths,
       isTest,
@@ -104,6 +114,7 @@ function createAccess({
     releaseIdleMeeting,
     onBeforeRelaunch: prepareForQuit,
     getMainWindow,
+    liveCapture: { getCopilotCapture, onCopilotCaptureChange },
     resolution: desktopHelperResolution,
     isTestHelper: testBridgeDir !== undefined,
     enableLoginItem: app.isPackaged && process.platform === 'darwin',
@@ -193,11 +204,9 @@ function createCapture(
       }
       const displayId = quickCapture.displayId() ?? screen.getPrimaryDisplay().id;
       const hudPid = desktopAccess.controlHudPid();
-      return screenshotHelper.captureScreen(
-        displayId,
-        process.pid,
-        hudPid === undefined ? undefined : [hudPid]
-      );
+      const excluded = [...getOverlayPids(), ...getPickerPids()];
+      if (hudPid !== undefined) excluded.push(hudPid);
+      return screenshotHelper.captureScreen(displayId, process.pid, excluded);
     }
   );
   return { quickCapture, quickCaptureOwners };
@@ -369,12 +378,31 @@ function createUpdates({
 }
 
 export function createPrimaryServices(options: Options) {
+  const capture = path.join(
+    app.isPackaged ? process.resourcesPath : __dirname,
+    'mindroom-copilot-capture'
+  );
+  const [major, minor] = options.systemVersion.split('.').map(Number);
+  const closeCapture =
+    !options.isTest &&
+    process.platform === 'darwin' &&
+    ((major ?? 0) > 15 || (major === 15 && (minor ?? 0) >= 2)) &&
+    fs.existsSync(capture)
+      ? registerCopilotCapture(options.mainOwners, capture, setCaptureHudWindows)
+      : undefined;
+  if (closeCapture) {
+    handle('desktop:copilot-settings', options.mainOwners, noArgs, async () => {
+      await options.openUrl(SCREEN_RECORDING_SETTINGS_URL);
+      return { ok: true, value: undefined };
+    });
+  }
   const desktopAccess = createAccess(options);
   const { quickCapture, quickCaptureOwners } = createCapture(options, desktopAccess);
   const updates = createUpdates(options);
   let desktopShutdown: 'idle' | 'waiting' | 'done' = 'idle';
   return {
     desktopAccess,
+    copilotCapture: Boolean(closeCapture),
     quickCapture,
     quickCaptureOwners,
     updates,
@@ -400,6 +428,7 @@ export function createPrimaryServices(options: Options) {
       return true;
     },
     close() {
+      closeCapture?.();
       globalShortcut.unregisterAll();
       updates?.stop();
     },

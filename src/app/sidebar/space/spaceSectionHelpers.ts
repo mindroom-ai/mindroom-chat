@@ -30,37 +30,6 @@ export type RenderedSpaceRoomSection = SpaceRoomSectionData &
     sort?: SubspaceSortOptions;
   };
 
-const inheritsFromSpace = (
-  section: Pick<RenderedSpaceRoomSection, 'spaceId' | 'inheritFrom'>,
-  targetSpaceId: string,
-  hasExplicitMode: (listId: string) => boolean
-): boolean => {
-  if (section.spaceId === targetSpaceId || hasExplicitMode(section.spaceId)) return false;
-  const targetIndex = section.inheritFrom?.indexOf(targetSpaceId) ?? -1;
-  if (targetIndex < 0) return false;
-  return section
-    .inheritFrom!.slice(0, targetIndex)
-    .every((ancestorId) => !hasExplicitMode(ancestorId));
-};
-
-/** Snapshots current room orders of sub-spaces inheriting sort mode from `targetSpaceId`. */
-export const collectInheritedOrders = (
-  sections: readonly Pick<RenderedSpaceRoomSection, 'spaceId' | 'inheritFrom' | 'orderedTop'>[],
-  targetSpaceId: string,
-  hasExplicitMode: (listId: string) => boolean
-): Record<string, readonly string[]> | undefined => {
-  const inherited: Record<string, readonly string[]> = {};
-  sections.forEach((section) => {
-    if (
-      section.orderedTop.length > 0 &&
-      inheritsFromSpace(section, targetSpaceId, hasExplicitMode)
-    ) {
-      inherited[section.spaceId] = section.orderedTop;
-    }
-  });
-  return Object.keys(inherited).length > 0 ? inherited : undefined;
-};
-
 /** Builds an `ActivityTrackedSection` descriptor for `useRoomActivityListener`. */
 export const toActivityTrackedSection = (
   section: Pick<
@@ -268,18 +237,7 @@ export const buildRenderedSpaceSections = ({
             : undefined,
           hasSavedOrder: roomOrders.hasSavedOrder(section.spaceId),
           onModeChange: (nextMode) =>
-            roomOrders.setMode(
-              section.spaceId,
-              nextMode,
-              list.orderedTop,
-              nextMode === 'manual'
-                ? collectInheritedOrders(
-                    sectionsRef.current,
-                    section.spaceId,
-                    roomOrders.hasExplicitMode
-                  )
-                : undefined
-            ),
+            roomOrders.setMode(section.spaceId, nextMode, list.orderedTop, sectionsRef.current),
         };
     return { ...section, closed, ...list, mode, showTimes, inheritFrom, sort };
   });

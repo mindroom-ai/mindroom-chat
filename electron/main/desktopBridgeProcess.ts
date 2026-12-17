@@ -9,6 +9,7 @@ import type {
   DesktopAccessAvailability,
   DesktopAccessDeviceStatus,
 } from '../../src/app/lib/desktopBridge';
+import { isDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import { asNullableString, asString, isRecord, normalizeHelperStatus } from './desktopBridgeStatus';
 
 export { normalizeHelperStatus };
@@ -69,6 +70,11 @@ export class DesktopHelperError extends Error {
   }
 }
 
+export type DesktopHelperRetirement = {
+  untilExit: Promise<void>;
+  terminate: () => void;
+};
+
 export type DesktopBridgeExit = {
   code: number | null;
   signal: NodeJS.Signals | null;
@@ -76,7 +82,13 @@ export type DesktopBridgeExit = {
   wasReady: boolean;
 };
 
+export type DesktopHudFrame =
+  | { type: 'overlay'; v: 2; account_key: string; command: Record<string, unknown> }
+  | { type: 'foreground_yield'; v?: 2; account_key: string; yielding: boolean };
+
 export type DesktopBridgeProcessOptions = {
+  onOverlayReady?: () => void;
+  onHudFrame?: (frame: DesktopHudFrame) => void;
   binaryPath: string;
   configPath?: string;
   storagePath?: string;
@@ -85,7 +97,9 @@ export type DesktopBridgeProcessOptions = {
   requestTimeoutMs?: number;
   stopTimeoutMs?: number;
   onStatus?: (status: DesktopAccessDeviceStatus) => void;
+  onTransportLoss?: (retirement: DesktopHelperRetirement) => void;
   onExit?: (info: DesktopBridgeExit) => void;
+  onLiveDesktop?: (event: Record<string, unknown>) => void;
 };
 
 type PendingRequest = {
@@ -96,6 +110,8 @@ type PendingRequest = {
 };
 
 export class DesktopBridgeProcess {
+  private readonly onHudFrame?: DesktopBridgeProcessOptions['onHudFrame'];
+  private readonly onOverlayReady?: () => void;
   private readonly binaryPath: string;
   private readonly configPath: string;
   private readonly storagePath: string;
@@ -104,16 +120,23 @@ export class DesktopBridgeProcess {
   private readonly requestTimeoutMs: number;
   private readonly stopTimeoutMs: number;
   private readonly onStatus?: DesktopBridgeProcessOptions['onStatus'];
+  private readonly onTransportLoss?: DesktopBridgeProcessOptions['onTransportLoss'];
+  private transportLost = false;
   private readonly onExit?: DesktopBridgeProcessOptions['onExit'];
+
+  private readonly onLiveDesktop?: DesktopBridgeProcessOptions['onLiveDesktop'];
+  private liveDesktop = false;
 
   private child: ChildProcessByStdio<Writable, Readable, Readable> | undefined;
   private startPromise: Promise<void> | undefined;
-  private stopPromise: Promise<void> | undefined;
+  private retirement: DesktopHelperRetirement | undefined;
   private protocolVersion: 1 | 2 | null = null;
   private cachedStatus: DesktopAccessDeviceStatus | null = null;
   private readonly pending = new Map<string, PendingRequest>();
 
   constructor(options: DesktopBridgeProcessOptions) {
+    this.onOverlayReady = options.onOverlayReady;
+    this.onHudFrame = options.onHudFrame;
     this.binaryPath = options.binaryPath;
     this.configPath = options.configPath ?? path.join(os.homedir(), '.mindroom', 'config.yaml');
     this.storagePath = options.storagePath ?? path.join(os.homedir(), '.mindroom', 'mindroom_data');
@@ -122,11 +145,21 @@ export class DesktopBridgeProcess {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
     this.onStatus = options.onStatus;
+    this.onTransportLoss = options.onTransportLoss;
     this.onExit = options.onExit;
+    this.onLiveDesktop = options.onLiveDesktop;
   }
 
   isRunning(): boolean {
     return this.protocolVersion !== null;
+  }
+
+  supportsLiveDesktop(): boolean {
+    return this.protocolVersion === 2 && this.liveDesktop;
+  }
+
+  hasPendingStart(): boolean {
+    return [...this.pending.values()].some(({ action }) => action === 'start');
   }
 
   supportsBrowserExtensionInstall(): boolean {
@@ -142,7 +175,7 @@ export class DesktopBridgeProcess {
     if (this.isRunning()) return Promise.resolve();
     if (this.startPromise) return this.startPromise;
 
-    if (this.stopPromise) {
+    if (this.retirement) {
       return Promise.reject(
         new DesktopHelperError('helper_stopped', 'Desktop helper is stopping.')
       );
@@ -165,9 +198,15 @@ export class DesktopBridgeProcess {
         }
       );
       this.child = child;
-      child.stdin.on('error', () => undefined);
+      // Readline forwards errors while open but detaches on close. Keep raw listeners
+      // for late errors, and fence a trailing unterminated line before readline sees EOF.
+      const disconnected = () => this.loseTransport(child);
+      child.stdin.on('error', disconnected).once('close', disconnected);
+      child.stdout.on('error', disconnected).once('end', disconnected).once('close', disconnected);
+      child.stderr.on('error', disconnected);
       child.stderr.resume();
 
+      let overlay = false;
       let startupError: DesktopHelperError | undefined;
       const failStartup = (error: DesktopHelperError): void => {
         clearTimeout(startupTimer);
@@ -176,7 +215,7 @@ export class DesktopBridgeProcess {
         void this.stop();
       };
       const startupTimer = setTimeout(() => {
-        if (!this.stopPromise) {
+        if (!this.retirement) {
           failStartup(
             new DesktopHelperError('startup_timeout', 'Desktop helper did not say hello.')
           );
@@ -184,17 +223,19 @@ export class DesktopBridgeProcess {
       }, this.startupTimeoutMs);
 
       const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+      rl.on('error', disconnected);
       const cleanup = (): void => {
         clearTimeout(startupTimer);
         rl.close();
         this.child = undefined;
+        this.transportLost = false;
         this.startPromise = undefined;
-        this.stopPromise = undefined;
+        this.retirement = undefined;
         this.protocolVersion = null;
         this.cachedStatus = null;
       };
       rl.on('line', (line) => {
-        if (this.child !== child || this.stopPromise) return;
+        if (this.child !== child || this.retirement) return;
         const trimmed = line.trim();
         if (!trimmed) return;
         let frame: unknown;
@@ -210,6 +251,11 @@ export class DesktopBridgeProcess {
           if (version === 1 || version === 2) {
             clearTimeout(startupTimer);
             this.protocolVersion = version;
+            const capabilities =
+              version === 2 && Array.isArray(frame.capabilities) ? frame.capabilities : [];
+            overlay = capabilities.includes('overlay_v1');
+            this.liveDesktop = overlay && capabilities.includes('live_desktop_v1');
+            if (overlay) this.onOverlayReady?.();
             this.startPromise = undefined;
             resolve();
           } else {
@@ -220,6 +266,40 @@ export class DesktopBridgeProcess {
                 `Unsupported Desktop Helper protocol version (${reported}); expected 1 or 2.`
               )
             );
+          }
+          return;
+        }
+        if (frame.type === 'overlay' || frame.type === 'foreground_yield') {
+          if (
+            this.protocolVersion !== 2 ||
+            'request_id' in frame ||
+            !isDesktopAccountKey(frame.account_key)
+          )
+            return;
+          if (overlay && frame.type === 'overlay' && frame.v === 2 && isRecord(frame.command)) {
+            this.onHudFrame?.({
+              type: 'overlay',
+              v: 2,
+              account_key: frame.account_key,
+              command: frame.command,
+            });
+          }
+          if (
+            frame.type === 'foreground_yield' &&
+            (frame.v === 2 || frame.v === undefined) &&
+            typeof frame.yielding === 'boolean'
+          ) {
+            this.onHudFrame?.({
+              type: 'foreground_yield',
+              account_key: frame.account_key,
+              yielding: frame.yielding,
+            });
+          }
+          return;
+        }
+        if (frame.type === 'live_desktop_packet' || frame.type === 'live_desktop_closed') {
+          if (this.supportsLiveDesktop() && frame.v === 2 && !('request_id' in frame)) {
+            this.onLiveDesktop?.(frame);
           }
           return;
         }
@@ -234,7 +314,8 @@ export class DesktopBridgeProcess {
 
       child.on('error', (error) => {
         // A failed spawn has no PID and will not emit exit.
-        if (child.pid !== undefined || this.child !== child) return;
+        if (this.child !== child) return;
+        if (child.pid !== undefined) return disconnected();
         cleanup();
         reject(
           new DesktopHelperError('spawn_failed', error.message || 'Failed to spawn desktop helper.')
@@ -243,8 +324,8 @@ export class DesktopBridgeProcess {
 
       child.once('exit', (code, signal) => {
         if (this.child !== child) return;
-        const unexpected = !this.stopPromise;
-        const wasReady = this.isRunning();
+        const unexpected = this.transportLost || !this.retirement;
+        const wasReady = this.isRunning() || (this.transportLost && !this.startPromise);
         const message = !unexpected
           ? 'Desktop helper stopped.'
           : this.startPromise
@@ -287,39 +368,67 @@ export class DesktopBridgeProcess {
         reject,
         timer,
       });
-      const payload = `${JSON.stringify({ v: 1, request_id: requestId, action, parameters })}\n`;
-      child.stdin.write(payload, 'utf8', (error) => {
-        if (!error) return;
-        const entry = this.pending.get(requestId);
-        if (!entry) return;
-        clearTimeout(entry.timer);
-        this.pending.delete(requestId);
-        entry.reject(new DesktopHelperError('write_failed', error.message));
-      });
+      const v = action === 'set_excluded_windows' || action === 'overlay_event' ? 2 : 1;
+      const payload = `${JSON.stringify({ v, request_id: requestId, action, parameters })}\n`;
+      try {
+        child.stdin.write(payload, 'utf8', (error) => {
+          if (error) this.loseTransport(child);
+        });
+      } catch {
+        this.loseTransport(child);
+      }
     });
   }
 
+  private loseTransport(child: NonNullable<typeof this.child>): void {
+    if (this.child !== child || this.retirement) return;
+    this.transportLost = true;
+    this.cachedStatus = null;
+    this.rejectAllPending(new DesktopHelperError('helper_exited', 'Desktop helper disconnected.'));
+    void this.stop();
+  }
+
   stop(): Promise<void> {
-    if (this.stopPromise) return this.stopPromise;
+    if (this.retirement) return this.retirement.untilExit;
     const child = this.child;
     if (!child) return Promise.resolve();
     this.protocolVersion = null;
     this.rejectAllPending(new DesktopHelperError('helper_stopped', 'Desktop helper stopped.'));
 
-    this.stopPromise = new Promise<void>((resolve) => {
-      let killTimer: ReturnType<typeof setTimeout> | undefined;
-      const termTimer = setTimeout(() => {
-        child.kill('SIGTERM');
-        killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
-      }, this.stopTimeoutMs);
+    // SIGTERM can interrupt mouse-up and clipboard restoration. Even an already
+    // pending Stop must leave one cleanup interval after initiating EOF.
+    const cleanupUntil = performance.now() + Math.min(KILL_GRACE_MS, this.stopTimeoutMs);
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const sendTerm = () => {
+      if (this.child !== child || killTimer) return;
+      killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
+      child.kill('SIGTERM');
+    };
+    let termTimer = setTimeout(sendTerm, this.stopTimeoutMs);
+    let accelerated = false;
+    const terminate = () => {
+      if (this.child !== child || killTimer || accelerated) return;
+      accelerated = true;
+      clearTimeout(termTimer);
+      const remaining = Math.ceil(cleanupUntil - performance.now());
+      if (remaining > 0) termTimer = setTimeout(sendTerm, remaining);
+      else sendTerm();
+    };
+    const untilExit = new Promise<void>((resolve) => {
       child.once(child.pid === undefined ? 'close' : 'exit', () => {
         clearTimeout(termTimer);
         clearTimeout(killTimer);
         resolve();
       });
-      child.stdin.end();
     });
-    return this.stopPromise;
+    this.retirement = { untilExit, terminate };
+    try {
+      child.stdin.end();
+    } catch {
+      // A broken pipe may already be closed. Keep the same bounded escalation.
+    }
+    if (this.child === child && this.transportLost) this.onTransportLoss?.(this.retirement);
+    return untilExit;
   }
 
   private applyStatus(raw: unknown): DesktopAccessDeviceStatus | null {

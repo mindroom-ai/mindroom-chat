@@ -301,7 +301,11 @@ describe('AllThreadsList', () => {
 
     fireEvent.pointerUp(card, pointer);
     fireEvent.click(card);
-    expect(back.onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$live2');
+    expect(back.onOpenThread).toHaveBeenCalledExactlyOnceWith(
+      ROOM_A,
+      '$live2',
+      live.map(({ roomId, threadRootId }) => ({ roomId, threadId: threadRootId }))
+    );
     fireEvent.pointerLeave(card, pointer);
     expect(layout.scrollTop).toBe(savedTop);
     expect(back.shellOf(ROOM_A, '$cached0').getBoundingClientRect().top).toBe(-50);
@@ -329,7 +333,11 @@ describe('AllThreadsList', () => {
     fireEvent.pointerDown(card, pointer);
     fireEvent.pointerUp(card, pointer);
     fireEvent.click(card);
-    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$live2');
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(
+      ROOM_A,
+      '$live2',
+      entries.map(({ roomId, threadRootId }) => ({ roomId, threadId: threadRootId }))
+    );
     expect(scrollMemory.get(scrollMemoryKey)).toMatchObject({ scrollTop: 150 });
     expect(scrollMemory.get(scrollMemoryKey)?.anchors.map(({ key }) => key)).toEqual(
       entries.slice(1, 5).map(({ key }) => key)
@@ -455,7 +463,9 @@ describe('AllThreadsList', () => {
     expect(roots()).toEqual(['$shown']);
     if (gesture === 'press') fireEvent.pointerUp(card, pointer);
     fireEvent.click(card);
-    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$shown');
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$shown', [
+      { roomId: ROOM_A, threadId: '$shown' },
+    ]);
     fireEvent.pointerLeave(card, pointer);
     expect(roots()).toEqual(['$earlier', '$cached', '$shown']);
   });

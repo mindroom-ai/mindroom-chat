@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Input, Text } from 'folds';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import {
   ApprovalControlProps,
   getApprovalCapabilities,
@@ -30,6 +31,9 @@ export function ApprovalDecisionControls({
   const capabilities = getApprovalCapabilities(record, userId, action, now);
   const pending = isApprovalPending(record, action, now);
   const submitted = action?.status === 'submitted';
+  const showReason = eligibility.deny && !submitted && denying;
+  // Indexed controls belong to the review dialog, not the inline card.
+  useReportUnsavedAnswer(index === undefined && pending && showReason && !!reason.trim());
   const disabled = !canSend || !capabilities.deny;
   const durations = canSend && showDurations ? eligibility.durations : [];
   const scheduledScopes = canSend ? eligibility.scheduledScopes : [];
@@ -152,7 +156,7 @@ export function ApprovalDecisionControls({
           />
         </>
       )}
-      {eligibility.deny && !submitted && denying && (
+      {showReason && (
         <form
           className={css.DenyRow}
           onSubmit={(event) => {

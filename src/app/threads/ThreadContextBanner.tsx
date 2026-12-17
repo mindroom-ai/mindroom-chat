@@ -71,14 +71,16 @@ import {
   ThreadBannerActions,
   ThreadBannerBackButton,
   ThreadBannerMoveActions,
+  ThreadBannerStepShortcuts,
   type ThreadMoveActions,
+  type ThreadStep,
 } from './ThreadBannerChrome';
 import { useShortViewport } from '../ui/page/floatingCards';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { ownDirectionBlock, ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { getThreadRootTitle, ThreadRootTitle } from './ThreadRootTitle';
-import { InlineThreadTitleEditor } from './InlineThreadTitleEditor';
+import { InlineThreadTitleEditor, useInlineThreadTitleEdit } from './InlineThreadTitleEditor';
 import { ThreadHeaderSlot } from './ThreadHeaderSlot';
 
 const ThreadActionsMenu = lazy(() =>
@@ -98,6 +100,7 @@ export interface ThreadContextBannerProps extends ThreadMoveActions {
   threadId: string;
   summaryInfo?: ThreadSummaryInfo;
   onExitThread: () => void;
+  threadStep?: ThreadStep;
   /** Takes the thread's column beside the room's messages from filling the page (More menu). */
   onShowBeside?: () => void;
   /** Fills the room page with the thread's column (More menu). */
@@ -293,6 +296,7 @@ export function ThreadContextBanner({
   threadId,
   summaryInfo,
   onExitThread,
+  threadStep,
   onShowBeside,
   onShowFull,
   onClose,
@@ -523,6 +527,8 @@ export function ThreadContextBanner({
   // Without an AI summary, the start of the thread's first message is its title.
   const rootTitle = getThreadRootTitle(room, headerRecord.presentation, t);
   const title = headerModel.summaryText || rootTitle;
+  const titleVisible = !collapsed && !!title;
+  const titleEdit = useInlineThreadTitleEdit(room.roomId, threadRootId, titleVisible);
   const rowLayout = usePhoneRowLayout(wholeTitle ? titleRow : null, title);
   const narrowRow = rowLayout === 'narrow';
   const inRowOrder = (items: [title: React.ReactNode, actions: React.ReactNode]) =>
@@ -567,6 +573,9 @@ export function ThreadContextBanner({
   const moveActions = <ThreadBannerMoveActions {...{ onSwap, onExpand }} />;
   return (
     <>
+      {threadStep && !onClose && (
+        <ThreadBannerStepShortcuts editingTitle={!!titleEdit.shown} step={threadStep} />
+      )}
       <div
         ref={glassRef}
         className={classNames(
@@ -711,8 +720,13 @@ export function ThreadContextBanner({
                         {sourceName}
                       </Text>
                     )}
-                    {title && (
-                      <InlineThreadTitleEditor room={room} rootId={threadRootId} text={title}>
+                    {titleVisible && (
+                      <InlineThreadTitleEditor
+                        room={room}
+                        rootId={threadRootId}
+                        text={title}
+                        edit={titleEdit}
+                      >
                         {({ onDoubleClick, hint }) =>
                           headerModel.summaryText ? (
                             <Text

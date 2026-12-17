@@ -82,6 +82,7 @@ vi.mock('./app/notifications/push/iosPush', () => ({
 
 vi.mock('./app/config/runtimeConfig', () => ({
   isServiceWorkerEnabled: mocks.isServiceWorkerEnabled,
+  getServiceWorkerNavigationFallbackExcludePaths: () => [],
 }));
 
 vi.mock('./app/matrix/session/sessions', () => ({
@@ -99,10 +100,6 @@ vi.mock('./sw/swSession', () => ({
 vi.mock('./app/config/appVersion', () => ({
   APP_BUILD_VERSION: 'test-build',
   startAppVersionMonitor: vi.fn(),
-}));
-
-vi.mock('./app/config/serviceWorkerRegistration', () => ({
-  createServiceWorkerUrl: vi.fn(),
 }));
 
 vi.mock('./app/shell/App', () => ({
@@ -457,6 +454,7 @@ describe('application bootstrap', () => {
   );
 
   it('mounts the app while service worker registration is pending', async () => {
+    vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
     const never = new Promise<never>(() => {
       // Intentionally pending.
     });
@@ -475,7 +473,13 @@ describe('application bootstrap', () => {
     expect(warn).not.toHaveBeenCalled();
 
     await vi.waitFor(() => expect(mocks.createRoot).toHaveBeenCalledOnce());
-    expect(serviceWorker.register).toHaveBeenCalledOnce();
+    expect(serviceWorker.register).toHaveBeenCalledExactlyOnceWith(
+      new URL(
+        '/team/chat/sw.js?version=test-build&non-disruptive-update=1',
+        window.location.origin
+      ),
+      { scope: '/team/chat/', type: 'classic', updateViaCache: 'none' }
+    );
   });
 
   it.each([false, true])(
@@ -495,6 +499,7 @@ describe('application bootstrap', () => {
           get(target, property) {
             if (property === 'location') {
               return {
+                origin: target.location.origin,
                 get href() {
                   return target.location.href;
                 },
@@ -505,14 +510,15 @@ describe('application bootstrap', () => {
           },
         })
       );
+      const registration = { active: {}, scope: new URL('/', browserWindow.location.origin).href };
       Object.defineProperty(navigator, 'serviceWorker', {
         configurable: true,
         value: {
           controller: null,
           addEventListener: vi.fn(),
           ready: Promise.resolve(),
-          register: vi.fn().mockResolvedValue({ active: {} }),
-          getRegistration: vi.fn().mockResolvedValue({ active: {} }),
+          register: vi.fn().mockResolvedValue(registration),
+          getRegistration: vi.fn().mockResolvedValue(registration),
         },
       });
       mocks.isServiceWorkerEnabled.mockReturnValue(true);

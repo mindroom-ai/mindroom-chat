@@ -72,6 +72,42 @@ const urgent = () =>
   makeTagEvent('$other', { tags: { urgent: { set_by: '@alice:example.org', set_at: ISO_1 } } });
 
 describe('buildThreadTagSnapshotMap', () => {
+  const restrictions = 'com.mindroom.turn_restrictions';
+  const draftReopen = { [restrictions]: { denied: [], no_tools: true } };
+
+  it('drops the resolution clock on a draft reopen, even with legacy tags', () => {
+    const reopen = makeTagEvent(resolvedKey, draftReopen, 3000);
+    const tags = { resolved, blocked: { set_by: resolved.set_by, set_at: ISO_2 } };
+    const legacy = makeTagEvent('$root', { tags }, 1000, resolved.set_by);
+
+    expect(buildThreadTagSnapshotMap([reopen]).get('$root')).toBeUndefined();
+    expect(buildThreadTagSnapshotMap([legacy, reopen]).get('$root')).toStrictEqual({
+      isResolved: false,
+      displayTags: ['blocked'],
+      content: { tags: { blocked: tags.blocked } },
+    });
+  });
+
+  it('ignores a numeric no_tools near-miss and keeps the legacy clock', () => {
+    const nearMiss = { [restrictions]: { denied: [], no_tools: 1 } };
+    const canonical = makeTagEvent(resolvedKey, nearMiss, 3000);
+    const legacy = makeTagEvent('$root', { tags: { resolved } }, 1000, resolved.set_by);
+
+    expect(buildThreadTagSnapshotMap([canonical]).get('$root')).toBeUndefined();
+    expect(buildThreadTagSnapshotMap([legacy, canonical]).get('$root')).toMatchObject({
+      isResolved: true,
+      resolvedTs: 1000,
+    });
+  });
+
+  it('keeps the canonical clock on an active resolution with draft provenance', () => {
+    const canonical = makeTagEvent(resolvedKey, { ...resolved, ...draftReopen }, 3000);
+    expect(buildThreadTagSnapshotMap([canonical]).get('$root')).toMatchObject({
+      isResolved: true,
+      resolvedTs: 3000,
+    });
+  });
+
   it('projects aggregated tag state into display/resolved snapshots', () => {
     const snapshots = buildThreadTagSnapshotMap([
       makeTagEvent('$root', {

@@ -22,9 +22,20 @@ type Row = {
   edits?: string;
   /** Renders as a quiet marker line, such as a thread's title. */
   quiet?: boolean;
+  content?: Record<string, unknown>;
 };
 
-const toEvent = ({ id, sender, type, minute, stateKey, replyTo, fallback, edits }: Row) => {
+const toEvent = ({
+  id,
+  sender,
+  type,
+  minute,
+  stateKey,
+  replyTo,
+  fallback,
+  edits,
+  content,
+}: Row) => {
   const relation = edits
     ? { rel_type: 'm.replace', event_id: edits }
     : replyTo && {
@@ -35,6 +46,7 @@ const toEvent = ({ id, sender, type, minute, stateKey, replyTo, fallback, edits 
       };
   return {
     getId: () => id,
+    getContent: () => content ?? {},
     getSender: () => sender,
     getType: () => type,
     getTs: () => START + minute * MINUTE,
@@ -111,28 +123,31 @@ describe('foldTimelineRowContexts', () => {
   it.each([
     { day: 'the same day', minutesBefore: 1, dayDivider: false },
     { day: 'the previous day', minutesBefore: 2, dayDivider: true },
-  ])('seeds only the date when a slice follows a row from $day', ({ minutesBefore, dayDivider }) => {
-    const minute = (new Date(2026, 10, 3, 0, 1).getTime() - START) / MINUTE;
-    const message = { sender: '@maya:x', type: 'm.room.message' };
-    const before = toEvent({ ...message, id: '$before', minute: minute - minutesBefore });
-    const first = toEvent({ ...message, id: '$first', minute, replyTo: '$before' });
-    const rows = foldMountedTimelineRowContexts({
-      indexes: [0],
-      getEvent: (index) => (index === 0 ? first : undefined),
-      isSkipped: () => false,
-      getDatedRowBeforeWindow: () => before,
-      getAbsoluteIndex: (index) => [9, 10][index + 1],
-      readUptoAbsoluteIndex: 8,
-      showFirstDate: true,
-    });
+  ])(
+    'seeds only the date when a slice follows a row from $day',
+    ({ minutesBefore, dayDivider }) => {
+      const minute = (new Date(2026, 10, 3, 0, 1).getTime() - START) / MINUTE;
+      const message = { sender: '@maya:x', type: 'm.room.message' };
+      const before = toEvent({ ...message, id: '$before', minute: minute - minutesBefore });
+      const first = toEvent({ ...message, id: '$first', minute, replyTo: '$before' });
+      const rows = foldMountedTimelineRowContexts({
+        indexes: [0],
+        getEvent: (index) => (index === 0 ? first : undefined),
+        isSkipped: () => false,
+        getDatedRowBeforeWindow: () => before,
+        getAbsoluteIndex: (index) => [9, 10][index + 1],
+        readUptoAbsoluteIndex: 8,
+        showFirstDate: true,
+      });
 
-    expect(rows.get(0)).toEqual({
-      dayDivider,
-      collapse: false,
-      unreadDivider: false,
-      inPlaceReplyEventId: undefined,
-    });
-  });
+      expect(rows.get(0)).toEqual({
+        dayDivider,
+        collapse: false,
+        unreadDivider: false,
+        inPlaceReplyEventId: undefined,
+      });
+    }
+  );
 
   describe('the unread divider at the first row of a window that starts after the read marker', () => {
     // The room's rows by their place in the loaded timeline; the window mounts the last three.
@@ -640,4 +655,62 @@ it('folds sparse mounted runs without reading rows in the gap or changing visibl
   expect(mounted.get(91)).toEqual(viewport.get(91));
   expect(mounted.get(10)?.collapse).toBe(true);
   expect(read).not.toContain(50);
+});
+
+it('counts visible attachments across both edges of sparse mounted author groups', () => {
+  const file = (msgtype: string) => ({
+    msgtype,
+    body: 'notes.txt',
+    url: 'mxc://example.org/notes',
+  });
+  const options = [
+    { id: '$caption', minute: 0 },
+    { id: '$grouped-file', minute: 0, content: file('m.file') },
+    { id: '$text', minute: 1 },
+    { id: '$audio', minute: 1, content: file('m.audio') },
+    { id: '$other-sender', minute: 1, sender: '@lee:x', content: file('m.file') },
+    { id: '$hidden-paste', minute: 1, content: file('m.file') },
+    { id: '$standalone', minute: 1, content: file('m.file') },
+    { id: '$sidecar', minute: 1, content: { ...file('m.file'), 'io.mindroom.long_text': {} } },
+    { id: '$edit', minute: 1, edits: '$standalone' },
+    { id: '$image', minute: 1, content: file('m.image') },
+    { id: '$video', minute: 4, content: file('m.video') },
+    { id: '$second-image', minute: 4, content: file('m.image') },
+  ];
+  const events = options.map((row) =>
+    toEvent({ sender: '@maya:x', type: 'm.room.message', ...row })
+  );
+  const visibleFiles = new Set([
+    '$caption',
+    '$audio',
+    '$other-sender',
+    '$standalone',
+    '$image',
+    '$video',
+    '$second-image',
+  ]);
+  const foldOptions = {
+    getEvent: (index: number) => events[index],
+    getAbsoluteIndex: (index: number) => index,
+    readUptoAbsoluteIndex: 2,
+    isSkipped: (event: MatrixEvent) =>
+      ['$grouped-file', '$hidden-paste'].includes(event.getId() ?? ''),
+    countAttachments: (event: MatrixEvent) => Number(visibleFiles.has(event.getId() ?? '')),
+  };
+  const whole = foldTimelineRowContexts({
+    ...foldOptions,
+    indexes: events.map((_, index) => index),
+  });
+  const multiple = [...whole].filter(([, context]) => context.multiAttachmentGroup);
+  expect(whole.get(3)).toMatchObject({ unreadDivider: true, collapse: false });
+  expect(multiple.map(([index]) => events[index]?.getId())).toEqual([
+    '$caption',
+    '$audio',
+    '$video',
+    '$second-image',
+  ]);
+  for (const indexes of [[0], [2], [3], [2, 3], [0, 3, 6, 9, 10, 11]]) {
+    const mounted = foldMountedTimelineRowContexts({ ...foldOptions, indexes });
+    for (const index of indexes) expect(mounted.get(index)).toEqual(whole.get(index));
+  }
 });

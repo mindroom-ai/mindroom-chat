@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { Outlet, RouterProvider } from 'react-router-dom';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 import { getSpaceLobbyPath } from '../routes/pathUtils';
@@ -42,18 +42,6 @@ const renderRouter = (router: ReturnType<typeof createRouter>, screenSize: Scree
       <RouterProvider router={router} />
     </ScreenSizeProvider>
   );
-
-// The first signed-in route imports the page module twice at once, to preload it and for its
-// first page, and under vitest two concurrent imports of a mocked module never both resolve. One
-// render here loads it, so the cases render the pages directly, as the app does once it is in.
-beforeAll(async () => {
-  window.history.replaceState(null, '', getSpaceLobbyPath('!space:example.org'));
-  const router = createRouter({});
-  renderRouter(router, ScreenSize.Desktop);
-  await act(async () => undefined);
-  cleanup();
-  router.dispose();
-});
 
 /** Opens `url` at `screenSize` and waits for `shows`; returns the address the router ends on. */
 const open = async (url: string, screenSize: ScreenSize, shows: string): Promise<string> => {

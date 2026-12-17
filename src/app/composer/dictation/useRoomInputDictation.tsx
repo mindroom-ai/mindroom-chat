@@ -126,6 +126,7 @@ export type RoomInputDictationFeature = {
   available: boolean;
   blocksSubmit: boolean;
   canSend: boolean;
+  voiceFallbackPending: boolean;
   active: boolean;
   disabled: boolean;
   label: string;
@@ -993,6 +994,7 @@ export const useRoomInputDictation = ({
     available,
     blocksSubmit,
     canSend,
+    voiceFallbackPending,
     active,
     disabled,
     label,

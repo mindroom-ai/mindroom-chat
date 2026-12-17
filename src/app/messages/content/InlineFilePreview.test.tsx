@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
@@ -12,8 +12,10 @@ import { copyToClipboard } from '../../lib/dom';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { DOWNLOAD_MIME_TYPE } from './attachmentDownload';
 import { InlineFilePreview } from './InlineFilePreview';
+import { MessageRowBoundary } from './MessageRowBoundary';
 
 vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -30,6 +32,18 @@ vi.mock('../../native/nativeFileSave', async (importOriginal) => ({
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock('../viewers/JsonTreeView', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../viewers/JsonTreeView')>();
+  return {
+    ...actual,
+    JsonTreeView: (props: ComponentProps<typeof actual.JsonTreeView>) => {
+      if (props.context.compact && JSON.stringify(props.value) === brokenPeekSource) {
+        throw new Error('Structured peek renderer failed');
+      }
+      return <actual.JsonTreeView {...props} />;
+    },
+  };
+});
 
 const download = vi.mocked(downloadCachedAttachment);
 const client = createClient({
@@ -41,10 +55,11 @@ const shownName = 'aurora<U+202E>.patch';
 const open = `Open ${shownName}`;
 const downloadName = `Download ${shownName}`;
 const url = 'mxc://example.org/aurora';
-const fullView = 'Full view';
+const fullView = (name: string) => `Full view: ${name}`;
 const manualLimit = 1_048_576;
 const oversizeSource = 'x'.repeat(manualLimit + 1);
 const diff = '--- a/orbit.txt\n+++ b/orbit.txt\n@@ -1,3 +1,3 @@\n-old\n+new\u202e\n context\n';
+const brokenPeekSource = '{"station":"North","reading":42}';
 
 const card = (size: number | undefined, autoPreview = true, sourceUrl = url) => (
   <InlineFilePreview
@@ -98,7 +113,7 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   expect(embedded(container)?.querySelector('code')?.textContent).toContain('+new<U+202E>');
   const diffLabel = screen.getByText('diff', { exact: true });
   expect(diffLabel.closest('[data-code-block-embedded]')).toBe(embedded(container));
-  expect(screen.queryByRole('button', { name: fullView })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Full view/ })).toBeNull();
   expect(screen.getByRole('region', { name: 'Code' }).style.maxHeight).toBe('7.5em');
   click('Copy code');
   await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(diff));
@@ -120,7 +135,7 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   expect(download).toHaveBeenCalledOnce();
 });
 
-it('leaves HTML compact with auto-load enabled but can preview source or open the sandbox', async () => {
+it('only opens HTML in the full viewer, even with auto-load enabled', async () => {
   const name = 'quarterly-report.html';
   const text = '<style>h1 { color: navy; }</style><h1>Project metrics</h1>';
   provideFile(text);
@@ -140,12 +155,9 @@ it('leaves HTML compact with auto-load enabled but can preview source or open th
     </MatrixClientProvider>
   );
   expect(download).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'Preview', expanded: false })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
   expect(embedded(container)).toBeNull();
 
-  click('Preview');
-  await waitFor(() => expect(embedded(container)?.querySelector('code')?.textContent).toBe(text));
-  click('Hide preview');
   click(`Open ${name}`);
   const opened = await screen.findByRole('dialog', { name });
   expect(within(opened).getByRole('tab', { name: 'Rendered', selected: true })).toBeTruthy();
@@ -162,7 +174,7 @@ const encryption: EncryptedAttachmentInfo = {
 };
 const markdownUrl = 'mxc://example.org/notes';
 const owner = { roomId: '!room:example.org', eventId: '$notes', revisionTs: 123 };
-const markdownCard = (encInfo?: EncryptedAttachmentInfo) => (
+const markdownCard = (encInfo?: EncryptedAttachmentInfo, size?: number) => (
   <MatrixClientProvider value={client}>
     <InlineFilePreview
       client={client}
@@ -171,6 +183,7 @@ const markdownCard = (encInfo?: EncryptedAttachmentInfo) => (
       url={markdownUrl}
       encInfo={encInfo}
       owner={owner}
+      size={size}
       autoPreview={false}
       renderRow={(actions) => <div>{actions}</div>}
     >
@@ -189,7 +202,8 @@ it.each([
 ] as const)(
   'reopens %s Markdown from preview text and retries downloading its original bytes',
   async (_, encInfo) => {
-    const source = '# Release notes';
+    const source =
+      '# Release notes\n\n[Guide](https://example.org/guide) ![Chart](https://example.org/chart.png)';
     const bytes = new TextEncoder().encode(`\uFEFF${source}`);
     const blob = await new Response(bytes, { headers: { 'Content-Type': 'text/markdown' } }).blob();
     download
@@ -199,11 +213,17 @@ it.each([
     const { container } = render(markdownCard(encInfo));
 
     click('Preview');
-    await waitFor(() =>
-      expect(embedded(container)?.querySelector('code')?.textContent).toBe(source)
-    );
-    const opened = within(await openMarkdown());
+    const drawer = within(container);
+    expect(await drawer.findByRole('heading', { name: 'Release notes' })).toBeTruthy();
+    expect(drawer.getByText('Chart')).toBeTruthy();
+    expect(drawer.queryByRole('img')).toBeNull();
+    expect(drawer.queryByRole('link', { name: 'Guide' })).toBeNull();
+    expect(drawer.queryByRole('tablist')).toBeNull();
+    expect(embedded(container)).toBeNull();
+    click(fullView('release-notes.md'));
+    const opened = within(await screen.findByRole('dialog', { name: 'release-notes.md' }));
     expect(opened.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+    expect(opened.getByRole('link', { name: 'Guide' })).toBeTruthy();
     fireEvent.click(opened.getByRole('button', { name: 'Close' }));
 
     const reopened = within(await openMarkdown());
@@ -238,6 +258,58 @@ it.each([
     expect([...new Uint8Array(await saved.arrayBuffer())]).toEqual([...bytes]);
   }
 );
+
+it('does not replay an unfinished manual preview for an oversized file on remount', async () => {
+  const pending = deferredFile();
+  download.mockReturnValueOnce(pending.promise);
+  download.mockRejectedValueOnce(new AttachmentByteLimitError(manualLimit));
+  provideFile(oversizeSource);
+  const attachment = (
+    <ManualExpansionStateContext value={new Map()}>{markdownCard()}</ManualExpansionStateContext>
+  );
+  const { unmount } = render(attachment);
+  click('Preview');
+  expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
+  unmount();
+
+  render(attachment);
+  await act(async () => pending.resolve(await new Response(oversizeSource).blob()));
+  expect(download).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Preview', expanded: false })).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('restores a confirmed manual peek on remount until a size edit exceeds the limit', async () => {
+  const manualExpansion = new Map<string, boolean>();
+  const sizedCard = (size: number) => (
+    <ManualExpansionStateContext value={manualExpansion}>
+      {markdownCard(undefined, size)}
+    </ManualExpansionStateContext>
+  );
+  const text = '# Release notes';
+  provideFile(text);
+  const small = sizedCard(text.length);
+  const initial = render(small);
+  click('Preview');
+  expect(await screen.findByRole('heading', { name: 'Release notes' })).toBeTruthy();
+  initial.unmount();
+
+  provideFile(text);
+  const { rerender, unmount } = render(small);
+  expect(await screen.findByRole('heading', { name: 'Release notes' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
+
+  const oversized = sizedCard(manualLimit + 1);
+  rerender(oversized);
+  expect(screen.queryByRole('button', { name: /preview/i })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
+
+  unmount();
+  render(oversized);
+  expect(screen.queryByRole('button', { name: /preview/i })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
+  expect(download).toHaveBeenCalledTimes(2);
+});
 
 it('discards the oversized Markdown viewer payload on close instead of reusing it', async () => {
   provideFile(oversizeSource);
@@ -338,10 +410,10 @@ it('opens a small non-Markdown file in TextViewer and reuses it for Preview', as
   expect(download).toHaveBeenCalledOnce();
 });
 
-it('falls back to the full viewer only when the manual byte limit is exceeded', async () => {
+it('opens the full viewer when a fresh preview click exceeds the manual byte limit', async () => {
   download.mockRejectedValueOnce(new AttachmentByteLimitError(manualLimit));
   provideFile(oversizeSource);
-  const { container } = render(card(undefined));
+  const { container } = render(card(undefined, false));
 
   click('Preview');
   expect(await dialog()).toBeTruthy();
@@ -385,4 +457,196 @@ it('aborts on replacement and unmount, discarding a late result', async () => {
   const secondSignal = download.mock.calls[1]?.[2]?.signal;
   unmount();
   expect(secondSignal?.aborted).toBe(true);
+});
+
+const peekCard = (name = 'report.csv', mimeType = 'text/csv', autoPreview = false) => (
+  <MatrixClientProvider value={client}>
+    <InlineFilePreview
+      client={client}
+      body={name}
+      mimeType={mimeType}
+      url={url}
+      size={400}
+      autoPreview={autoPreview}
+      renderRow={(actions) => (
+        <div>
+          <span>{name}</span>
+          {actions}
+        </div>
+      )}
+    >
+      <button type="button">Download {name}</button>
+    </InlineFilePreview>
+  </MatrixClientProvider>
+);
+
+it('renders five bidi-safe CSV rows and opens the complete viewer from the footer without fetching again', async () => {
+  provideFile('name,amount\r\npear\u202e,10\r\nplum,2\r\nplum,3\r\nplum,4\r\nplum,5\r\nlast,6');
+  const name = 'report<U+202E>.csv';
+  const { container } = render(peekCard('report\u202e.csv'));
+  click('Preview');
+  const peek = within(await screen.findByRole('region', { name }));
+  const table = within(peek.getByRole('table'));
+  expect(peek.queryByRole('table', { name })).toBeNull();
+  expect(table.getAllByRole('row')).toHaveLength(6);
+  expect(table.getByRole('columnheader', { name: 'amount' })).toBeTruthy();
+  expect(table.getByRole('cell', { name: 'pear<U+202E>' }).querySelector('bdi')).toBeTruthy();
+  expect(table.queryByRole('cell', { name: 'last' })).toBeNull();
+  expect(screen.getByText('Showing 5 of 6 rows')).toBeTruthy();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(embedded(container)).toBeNull();
+  click(fullView(name));
+  const viewer = within(await screen.findByRole('dialog', { name }));
+  expect(await viewer.findByRole('searchbox')).toBeTruthy();
+  expect(download).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['metrics.tsv', 'text/tab-separated-values', 'sample\tunit\nrain\tmm', 'rain'],
+  ['events.jsonl', 'application/x-ndjson', '{"sample":"rain"}', 'rain'],
+])('renders %s as a table with its total row count', async (name, mime, text, value) => {
+  provideFile(text);
+  render(peekCard(name, mime));
+  click('Preview');
+  const table = within(within(await screen.findByRole('region', { name })).getByRole('table'));
+  expect(table.getByRole('columnheader', { name: 'sample' })).toBeTruthy();
+  expect(table.getByRole('cell', { name: value })).toBeTruthy();
+  expect(screen.getByText('Rows: 1')).toBeTruthy();
+});
+
+it('renders a shallow JSON peek without hidden controls and keeps the full tree in the viewer', async () => {
+  const name = 'config.json';
+  const description = 'Long description '.repeat(10);
+  provideFile(JSON.stringify({ mode: 'demo', nested: { detail: 'deeper' }, description }));
+  render(peekCard(name, 'application/json'));
+  click('Preview');
+  expect(await screen.findByText('"mode"')).toBeTruthy();
+  expect(screen.getByText('1 key')).toBeTruthy();
+  expect(screen.queryByText('"detail"')).toBeNull();
+  expect(screen.getByText(/^"Long description .*…/).closest('button')).toBeNull();
+  expect(screen.queryByRole('button', { name: /expand|copy/i })).toBeNull();
+  click(fullView(name));
+  const viewer = within(await screen.findByRole('dialog', { name }));
+  expect(await viewer.findByText('"detail"')).toBeTruthy();
+});
+
+it('falls back to source without losing the attachment row and recovers when the peek kind changes', async () => {
+  provideFile(brokenPeekSource);
+  const row = (name: string) => <MessageRowBoundary render={() => peekCard(name, 'text/plain')} />;
+  const { container, rerender } = render(row('report.json'), { onCaughtError: () => undefined });
+  click('Preview');
+  await waitFor(() =>
+    expect(embedded(container)?.querySelector('code')?.textContent).toBe(brokenPeekSource)
+  );
+  expect(screen.getByText('report.json')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open report.json' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Download report.json' })).toBeTruthy();
+
+  rerender(row('report.jsonl'));
+  expect(await screen.findByRole('cell', { name: 'North' })).toBeTruthy();
+  expect(embedded(container)).toBeNull();
+  expect(download).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['metrics.csv', 'text/csv', 'sample,unit\n"unterminated'],
+  ['metrics.tsv', 'text/tab-separated-values', 'sample'],
+  ['config.json', 'application/json', '{not JSON'],
+  ['events.jsonl', 'application/jsonl', '{"sample":1}\nbroken'],
+  ['notes.md', 'text/markdown', '# Notes\n'.padEnd(MAX_TEXT_HIGHLIGHT_LENGTH + 1, 'x')],
+])(
+  'falls back to five source lines when %s cannot be rendered as a peek',
+  async (name, mime, text) => {
+    provideFile(text);
+    const { container } = render(peekCard(name, mime));
+    click('Preview');
+    await waitFor(() => expect(embedded(container)?.querySelector('code')?.textContent).toBe(text));
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Full view/ })).toBeNull();
+  }
+);
+
+it('folds a previously automatic peek on live arrival, but keeps a manual opening and its cached text', async () => {
+  provideFile();
+  const { container, rerender } = render(card(diff.length));
+  await waitFor(() => expect(embedded(container)).not.toBeNull());
+
+  rerender(card(diff.length, false));
+  expect(screen.getByRole('button', { name: 'Preview', expanded: false })).toBeTruthy();
+  expect(embedded(container)).toBeNull();
+  click('Preview');
+  expect(embedded(container)?.querySelector('code')?.textContent).toContain('+new<U+202E>');
+  expect(download).toHaveBeenCalledOnce();
+
+  rerender(card(diff.length));
+  rerender(card(diff.length, false));
+  expect(screen.getByRole('button', { name: 'Hide preview', expanded: true })).toBeTruthy();
+});
+
+it.each(['table', 'full view', 'card', 'dialog'] as const)(
+  'folds an automatic peek without losing focus from %s',
+  async (target) => {
+    const name = 'report.csv';
+    provideFile('item,count\npear,2');
+    const { rerender } = render(peekCard(name, 'text/csv', true));
+    const table = await screen.findByRole('region', { name });
+    const fromDrawer = target === 'table' || target === 'full view';
+    const fullViewButton = screen.getByRole('button', { name: fullView(name) });
+    if (target === 'dialog') fireEvent.click(fullViewButton);
+    const focused = {
+      table,
+      'full view': fullViewButton,
+      card: screen.getByRole('button', { name: `Open ${name}` }),
+      dialog:
+        target === 'dialog'
+          ? await within(await screen.findByRole('dialog', { name })).findByRole('button', {
+              name: 'Close',
+            })
+          : undefined,
+    }[target]!;
+    focused.focus();
+    expect(document.activeElement).toBe(focused);
+
+    await act(async () => {
+      rerender(peekCard(name, 'text/csv'));
+    });
+    const toggle = screen.getByRole('button', { name: 'Preview', expanded: false });
+    expect(screen.queryByRole('region', { name })).toBeNull();
+    expect(document.activeElement).toBe(fromDrawer ? toggle : focused);
+  }
+);
+
+it('drops the byte-limit result only when a filename edit crosses the structured boundary', async () => {
+  const limit = 10 * 1024 * 1024;
+  download.mockRejectedValueOnce(new AttachmentByteLimitError(limit));
+  provideFile('plain source');
+  const { rerender } = render(peekCard('report.tsv', 'text/plain'));
+  click('Open report.tsv');
+  expect((await screen.findByRole('alert')).textContent).toMatch(/exceeds the preview limits/);
+
+  rerender(peekCard('renamed.tsv', 'text/plain'));
+  expect(screen.getByRole('dialog', { name: 'renamed.tsv' })).toBeTruthy();
+  expect(screen.getByRole('alert')).toBeTruthy();
+  expect(download).toHaveBeenCalledOnce();
+
+  rerender(peekCard('renamed.txt', 'text/plain'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  click('Open renamed.txt');
+  const opened = await screen.findByRole('dialog', { name: 'renamed.txt' });
+  expect(opened.querySelector('pre code')?.textContent).toBe('plain source');
+  expect(download.mock.calls.map(([, , options]) => options?.maxBytes)).toEqual([limit, undefined]);
+});
+
+it('enforces a hard structured-text download cap and still offers an original download', async () => {
+  download.mockRejectedValueOnce(new AttachmentByteLimitError(10 * 1024 * 1024));
+  render(peekCard());
+  click('Open report.csv');
+  const opened = await screen.findByRole('dialog', { name: 'report.csv' });
+  expect(within(opened).getByRole('alert').textContent).toMatch(/exceeds the preview limits/);
+  expect(within(opened).getByRole('button', { name: 'Download' })).toBeTruthy();
+  expect(download).toHaveBeenCalledExactlyOnceWith(client, expect.anything(), {
+    signal: expect.any(AbortSignal),
+    maxBytes: 10 * 1024 * 1024,
+  });
 });

@@ -805,6 +805,8 @@ describe('attachment staging ownership', () => {
           preventDefault: vi.fn(),
         } as never);
       });
+      expect(harness.feature.isPreparingNow()).toBe(true);
+      expect(harness.feature.isPreparing).toBe(true);
       harness.changeThread('$paste-other');
       await act(async () => {
         Transforms.insertText(harness.editor, 'Keep this draft');
@@ -812,6 +814,7 @@ describe('attachment staging ownership', () => {
         finish(prepared);
         await Promise.resolve();
       });
+      expect(harness.feature.isPreparing).toBe(false);
       expect(harness.editor.children).toEqual([
         { type: 'paragraph', children: [{ text: 'Keep this draft' }] },
       ]);
@@ -1005,7 +1008,10 @@ describe('attachment staging ownership', () => {
     // Asked in A, the composer moves to B while the export runs, then back to A while the file
     // is prepared.
     act(() => harness.feature.attachAppLogs());
+    expect(harness.feature.isPreparingNow()).toBe(true);
+    expect(harness.feature.access.snapshot().staged).toHaveLength(0);
     harness.changeRoom(OTHER_ROOM);
+    expect(harness.feature.isPreparingNow()).toBe(false);
     await act(async () => {
       finishExport({ fileName: 'mindroom-diagnostics-x.json', blob: new Blob(['{}']) });
       await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
@@ -1018,6 +1024,7 @@ describe('attachment staging ownership', () => {
       );
     });
 
+    expect(harness.feature.isPreparingNow()).toBe(false);
     expect(harness.feature.access.snapshot(OTHER_ROOM).staged).toHaveLength(0);
     expect(harness.feature.access.snapshot(ROOM_ID).staged[0]!.file.name).toBe(
       'mindroom-diagnostics-x.json'
@@ -1053,9 +1060,11 @@ describe('attachment staging ownership', () => {
 
     await act(async () => {
       harness.feature.attachAppLogs();
+      expect(harness.feature.isPreparingNow()).toBe(true);
       await vi.waitFor(() => expect(warn).toHaveBeenCalled());
     });
 
+    expect(harness.feature.isPreparingNow()).toBe(false);
     expect(prepare).not.toHaveBeenCalled();
     expect(harness.feature.access.snapshot().staged).toHaveLength(0);
     warn.mockRestore();

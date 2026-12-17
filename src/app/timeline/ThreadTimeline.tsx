@@ -1880,6 +1880,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           />
         ) : undefined,
         timelineSet: rowTimelineSet,
+        getRowTimelineSet: timelineSetForRow,
         focusItem,
         messageData,
         rowDataRevision,

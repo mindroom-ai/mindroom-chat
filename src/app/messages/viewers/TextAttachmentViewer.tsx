@@ -29,7 +29,8 @@ export type TextAttachmentSourceProps = {
 
 type TextAttachmentViewerProps = TextAttachmentSourceProps & {
   langName: string;
-  tooLargeToRender: boolean;
+  tooLargeToRender?: boolean;
+  fallbackMessage?: string;
   renderedBody: ReactElement;
   renderedAction?: ReactNode;
   renderedScrollable?: boolean;
@@ -47,6 +48,7 @@ export function TextAttachmentViewer({
   onModeChange,
   langName,
   tooLargeToRender,
+  fallbackMessage,
   renderedBody,
   renderedAction,
   renderedScrollable = true,
@@ -57,7 +59,8 @@ export function TextAttachmentViewer({
   const panelId = `${idBase}-panel`;
   const tabId = (tab: Mode) => `${idBase}-tab-${tab}`;
   const [localMode, setLocalMode] = useState<Mode>('rendered');
-  const activeMode = tooLargeToRender ? 'raw' : (mode ?? localMode);
+  const rawOnly = tooLargeToRender || fallbackMessage !== undefined;
+  const activeMode = rawOnly ? 'raw' : (mode ?? localMode);
   const setMode = (next: Mode) => {
     setLocalMode(next);
     onModeChange?.(next);
@@ -82,7 +85,7 @@ export function TextAttachmentViewer({
         return;
     }
     event.preventDefault();
-    if (tooLargeToRender) next = 'raw';
+    if (rawOnly) next = 'raw';
     setMode(next);
     tabs.current[next]?.focus();
   };
@@ -108,7 +111,7 @@ export function TextAttachmentViewer({
               aria-controls={panelId}
               aria-selected={activeMode === tab}
               tabIndex={activeMode === tab ? 0 : -1}
-              disabled={tooLargeToRender && tab === 'rendered'}
+              disabled={rawOnly && tab === 'rendered'}
               onClick={() => setMode(tab)}
               onKeyDown={(event) => onTabKeyDown(event, tab)}
             >
@@ -123,9 +126,9 @@ export function TextAttachmentViewer({
         <AttachmentDownloadChip source={source} name={name} />
         {activeMode === 'rendered' && renderedAction}
       </div>
-      {tooLargeToRender && (
+      {rawOnly && (
         <Text as="p" size="T300" className={css.LargeFileBanner}>
-          {t('sharedUi.attachmentViewer.tooLargeToRender')}
+          {fallbackMessage ?? t('sharedUi.attachmentViewer.tooLargeToRender')}
         </Text>
       )}
     </div>

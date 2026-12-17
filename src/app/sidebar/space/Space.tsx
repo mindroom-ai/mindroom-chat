@@ -16,7 +16,6 @@ import { useResolvedRoomIdOrAlias } from '../../navigation/useResolvedRoomIdOrAl
 import { useRoomExitTarget } from '../../navigation/useRoomExit';
 import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
-import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import { SpaceProvider, useSpace } from '../../matrix/hooks/useSpace';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
@@ -274,8 +273,6 @@ export function Space() {
   const { t } = useTranslation();
   const space = useSpace();
   const title = revealDirectionControls(useRoomName(space));
-  // On a phone, opening the list keeps the remembered room for the next visit.
-  useNavToActivePathMapper(space.roomId, true);
   const selectedRoomId = useSelectedRoom();
   const { key: routeKey, state: routeState } = useLocation();
   // A phone's top bar holds the same field.

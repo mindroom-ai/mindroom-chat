@@ -7,9 +7,8 @@ import { I18nextProvider } from 'react-i18next';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { ExploreTab } from './rail/ExploreTab';
 import { NavToActivePathProvider } from '../routes/useNavToActivePath';
-import { makeNavToActivePathAtom } from '../routes/navToActivePath';
+import { getStoredNavToActivePath, makeNavToActivePathAtom } from '../routes/navToActivePath';
 import { SpaceProvider } from '../matrix/hooks/useSpace';
-import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
 import { getScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { getDesktopPageNavCollapsedStorageKey } from '../preferences/accountStorageKeys';
 import {
@@ -23,8 +22,6 @@ import { type PanelPhase, usePanelPresence } from '../ui/panels/panelPresence';
 const COLLAPSE_LABEL = 'Collapse navigation panel';
 const EXPAND_LABEL = 'Expand navigation panel';
 const storageState = new Map<string, string>();
-
-vi.mock('../routes/useNavToActivePathMapper', () => ({ useNavToActivePathMapper: vi.fn() }));
 
 vi.mock('folds', () => ({
   Icon: ({ src }: { src: string }) => React.createElement('span', { 'data-icon-src': src }),
@@ -221,7 +218,6 @@ describe('MindroomNavigation', () => {
   const storageKey = getDesktopPageNavCollapsedStorageKey('@alice:example.org');
 
   beforeEach(() => {
-    vi.mocked(useNavToActivePathMapper).mockClear();
     storageState.clear();
     vi.stubGlobal('localStorage', {
       clear: vi.fn(() => storageState.clear()),
@@ -235,25 +231,54 @@ describe('MindroomNavigation', () => {
     });
   });
 
-  it('tracks the already-resolved space from its route provider', () => {
-    let renderer: Renderer;
+  it.each([
+    ['home', '/home/'],
+    ['direct', '/direct/'],
+    ['!resolved-space:example.org', '/%23space:example.org/'],
+  ])('remembers the %s visit even when its room list is unmounted', async (navId, root) => {
+    const userId = '@alice:example.org';
+    const content = `${root}!first:example.org/`;
+    const nextRoom = `${root}!second:example.org/`;
+    const saved = () => getStoredNavToActivePath(userId).get(navId);
+    const nav = <aside data-testid="page-nav" />;
+    const page = <Link to={`${nextRoom}?threadId=%24root#message`}>Open another room</Link>;
+    localStorage.setItem(storageKey, 'true');
+    let renderer!: Renderer;
     act(() => {
       renderer = create(
-        <MemoryRouter>
-          <ScreenSizeProvider value={getScreenSize(1280)}>
-            <SpaceProvider value={{ roomId: '!resolved-space:example.org' } as Room}>
+        <MemoryRouter initialEntries={[content]}>
+          <NavToActivePathProvider value={makeNavToActivePathAtom(userId)}>
+            <ScreenSizeProvider value={getScreenSize(1280)}>
               <NavigationProvider>
-                <SpacePageRoot nav={<aside />}>
-                  <main />
-                </SpacePageRoot>
+                {navId.startsWith('!') ? (
+                  <SpaceProvider value={{ roomId: navId } as Room}>
+                    <SpacePageRoot nav={nav}>{page}</SpacePageRoot>
+                  </SpaceProvider>
+                ) : (
+                  <SectionPageRoot navId={navId} nav={nav}>
+                    {page}
+                  </SectionPageRoot>
+                )}
               </NavigationProvider>
-            </SpaceProvider>
-          </ScreenSizeProvider>
+            </ScreenSizeProvider>
+          </NavToActivePathProvider>
         </MemoryRouter>
       );
     });
-    expect(useNavToActivePathMapper).toHaveBeenCalledWith('!resolved-space:example.org', true);
-    act(() => renderer.unmount());
+    try {
+      expect(navCount(renderer)).toBe(0);
+      expect(saved()).toEqual({ pathname: content, search: '', hash: '' });
+      const link = renderer.root.findByType(Link).findByType('a');
+      await act(() => link.props.onClick({ button: 0, preventDefault: () => undefined }));
+      expect(navCount(renderer)).toBe(0);
+      expect(saved()).toEqual({
+        pathname: nextRoom,
+        search: '?threadId=%24root',
+        hash: '#message',
+      });
+    } finally {
+      act(() => renderer.unmount());
+    }
   });
 
   it('updates the navigation toggle tooltip and accessible name after a language change', async () => {

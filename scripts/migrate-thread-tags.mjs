@@ -13,6 +13,7 @@
 import { pathToFileURL } from 'node:url';
 
 export const THREAD_TAGS_EVENT = 'com.mindroom.thread.tags';
+const TURN_RESTRICTIONS = 'com.mindroom.turn_restrictions';
 const TAG_NAME = /^[a-z0-9-]{1,50}$/;
 const ISO_8601 = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
 
@@ -22,6 +23,33 @@ const ISO_8601 = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+const isPlainRecord = (value) => {
+  if (!isRecord(value)) return false;
+  const prototype = /** @type {unknown} */ (Object.getPrototypeOf(value));
+  return prototype === Object.prototype || prototype === null;
+};
+
+/** @param {unknown} content */
+const isThreadTagTombstone = (content) => {
+  if (!isPlainRecord(content)) return false;
+  const keys = Object.keys(content);
+  if (keys.length === 0) return true;
+  if (keys.length !== 1 || keys[0] !== TURN_RESTRICTIONS) return false;
+
+  const restrictions = content[TURN_RESTRICTIONS];
+  if (!isPlainRecord(restrictions)) return false;
+  const fields = Object.keys(restrictions);
+  return (
+    fields.length === 2 &&
+    fields.includes('denied') &&
+    fields.includes('no_tools') &&
+    Array.isArray(restrictions.denied) &&
+    restrictions.denied.length === 0 &&
+    restrictions.no_tools === true
+  );
+};
 
 /** @param {unknown} value */
 const nonEmpty = (value) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
@@ -118,7 +146,7 @@ const aggregate = (stateByKey, server) => {
       if (Object.keys(tags).length > 0) legacy.set(stateKey, tags);
       return;
     }
-    if (isRecord(content) && Object.keys(content).length === 0) {
+    if (isThreadTagTombstone(content)) {
       const set = tombstones.get(perTag.threadRootId) ?? new Set();
       set.add(perTag.tagName);
       tombstones.set(perTag.threadRootId, set);
@@ -182,16 +210,24 @@ export const collectRoomState = (events, viewer) => {
   const perTagRecords = new Map();
   /** @type {Set<string>} */
   const perTagTombstones = new Set();
+  /** @type {Set<string>} */
+  const perTagProtected = new Set();
 
   [...stateByKey.keys()].sort().forEach((stateKey) => {
     const content = stateByKey.get(stateKey)?.content;
     const perTag = parsePerTagStateKey(stateKey);
     if (perTag) {
       const key = perTagStateKey(perTag.threadRootId, perTag.tagName);
-      if (isRecord(content) && Object.keys(content).length === 0) perTagTombstones.add(key);
+      if (isThreadTagTombstone(content)) perTagTombstones.add(key);
       else {
         const metadata = tagMetadata(content);
         if (metadata) perTagRecords.set(key, metadata);
+        else if (isRecord(content) && Object.hasOwn(content, TURN_RESTRICTIONS)) {
+          perTagProtected.add(key);
+          warnings.push(
+            `Preserving restriction-bearing canonical state "${key}" instead of overwriting it.`
+          );
+        }
       }
       return;
     }
@@ -224,6 +260,7 @@ export const collectRoomState = (events, viewer) => {
     legacyStates,
     perTagRecords,
     perTagTombstones,
+    perTagProtected,
     warnings,
     viewer,
     servers,
@@ -232,8 +269,8 @@ export const collectRoomState = (events, viewer) => {
 };
 
 /**
- * One plan per legacy state event: a per-tag write for each legacy tag that has no canonical
- * record or tombstone yet, then a tombstone for the legacy event.
+ * One plan per legacy state event: a per-tag write for each legacy tag with no canonical record,
+ * tombstone, or restrictions, then a tombstone for the legacy event unless a tag still relies on it.
  * @param {ReturnType<typeof collectRoomState>} collected
  */
 export const buildMigrationPlans = (collected) => {
@@ -245,9 +282,13 @@ export const buildMigrationPlans = (collected) => {
     const writes = [];
     /** @type {Array<{ tagName: string; reason: string }>} */
     const skipped = [];
+    let tombstoneLegacy = true;
     Object.entries(legacyByRoot.get(threadRootId) ?? {}).forEach(([tag, metadata]) => {
       const stateKey = perTagStateKey(threadRootId, tag);
-      if (collected.perTagRecords.has(stateKey)) {
+      if (collected.perTagProtected.has(stateKey)) {
+        skipped.push({ tagName: tag, reason: 'canonical turn restrictions exist' });
+        tombstoneLegacy = false;
+      } else if (collected.perTagRecords.has(stateKey)) {
         skipped.push({ tagName: tag, reason: 'canonical record exists' });
       } else if (collected.perTagTombstones.has(stateKey)) {
         skipped.push({ tagName: tag, reason: 'canonical tombstone exists' });
@@ -255,7 +296,7 @@ export const buildMigrationPlans = (collected) => {
         writes.push({ stateKey, content: metadata });
       }
     });
-    return { threadRootId, writes, tombstoneLegacy: true, skipped };
+    return { threadRootId, writes, tombstoneLegacy, skipped };
   });
   return {
     plans,

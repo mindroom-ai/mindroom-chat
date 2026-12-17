@@ -18,6 +18,7 @@ export type TimelineMessageRow = Readonly<{
   index: number;
   timelineSet: EventTimelineSet;
   collapse: boolean;
+  multiAttachmentGroup?: boolean;
   highlighted: boolean;
   previousEventId?: string;
   /** A quiet marker row's earlier markers of its run, shown beside it in one row (timelineRowFold). */
