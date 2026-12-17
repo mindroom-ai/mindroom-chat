@@ -1179,7 +1179,7 @@ describe('attachment staging ownership', () => {
     await act(() => card().props.onUseOriginal(item));
     expect(harness.feature.access.snapshot().staged).toEqual([item]);
 
-    act(() => card().props.setMetadata(item, { markedAsSpoiler: true }));
+    await act(() => card().props.setMetadata(item, { markedAsSpoiler: true }));
     expect(access.snapshot().enrolled.map((entry) => entry.metadata)).toEqual([
       { markedAsSpoiler: true },
     ]);
