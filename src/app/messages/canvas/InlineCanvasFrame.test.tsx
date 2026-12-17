@@ -850,7 +850,9 @@ describe('InlineCanvasFrame as a host', () => {
         disconnect() {}
       }
     );
-    onTestFinished(() => vi.unstubAllGlobals());
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     const work = createCanvasWork();
     const inlineRequest = event();
     const panelRequest = makeUiEvent({ action: 'show_canvas', canvas }, { event_id: '$panel' });
