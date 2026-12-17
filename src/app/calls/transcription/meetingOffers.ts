@@ -188,10 +188,18 @@ export function createMeetingOffers(
       eligible(id) && dispatch.authorize() && (personal || !privateIds.has(id));
     const verified = rooms.filter(usable);
     if (signal.aborted || occupied()) return false;
-    // Electron shuts down on an empty list. Keep observing while the opted-in local room
-    // is unavailable, but keep the previous wire destinations out of renderer admission.
+    // Keep the helper's episode history across a local replacement or handoff to SDK hints.
+    // Once observing only, the retained wire list has no corresponding admission choices.
     const retained =
-      automatic && !verified.length && localRoomId() ? installed?.config.destinations : undefined;
+      automatic &&
+      !verified.length &&
+      installed &&
+      anyEnabled() &&
+      (localRoomId() ||
+        !installed.choices.length ||
+        installed.choices.some(({ source }) => source === 'local'))
+        ? installed.config.destinations
+        : undefined;
     if (!verified.length && !retained) {
       if (installed) {
         const snapshot = await reset();
@@ -275,13 +283,14 @@ export function createMeetingOffers(
     if (signal.aborted) return;
     if (afterSession && installed?.config.enabled) dirty = 'rearm';
     if (!occupied()) {
-      discardStaleLocal();
+      // A last-source opt-out disarms the offer without dropping the saved transcript action.
       if (stopObserving()) return;
+      discardStaleLocal();
     }
     if (!dirty || busy() || get().status?.supported !== true) return;
     const reason = dirty;
     dirty = undefined;
-    if (!installed && !anyEnabled()) return;
+    if (!anyEnabled()) return;
     update({ pending: true });
     try {
       const current = hints;

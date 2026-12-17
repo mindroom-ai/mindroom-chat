@@ -122,6 +122,85 @@ it('defers local updates throughout capture and delivery, even when opting out',
   );
 });
 
+it.each(['off', 'noRoom'] as const)(
+  'keeps the saved transcript action when local detection stops through delivery (%s)',
+  async (phase) => {
+    const x = rig();
+    x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+    await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+    const armed = x.host.setWatcherConfig.mock.lastCall![0];
+    x.consent();
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    x.speech('self');
+    x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'auto-end' });
+    await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+
+    x.controller.setLocalWatcher({
+      enabled: phase === 'noRoom',
+      roomId: phase === 'off' ? shared.id : null,
+    });
+    expect(x.host.setWatcherConfig).toHaveBeenCalledOnce();
+    x.report('$row');
+    const disabled = { ...armed, enabled: false };
+    await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenLastCalledWith(disabled));
+    expect(x.host.setWatcherConfig.mock.calls).toEqual([[armed], [disabled]]);
+    expect(x.host.notifySaved).toHaveBeenCalledWith(
+      'native-1',
+      expect.objectContaining({ roomId: shared.id, eventId: '$row' })
+    );
+    expect(x.host.notifySaved.mock.invocationCallOrder[0]).toBeLessThan(
+      x.host.setWatcherConfig.mock.invocationCallOrder[1]!
+    );
+    const writes = x.posts().length;
+    x.consent(shared.id, 'stale', armed.offerId);
+    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale');
+    expect(x.posts()).toHaveLength(writes);
+  }
+);
+
+it('keeps observing when an overlapping SDK choice must be verified after local opt-out', async () => {
+  const x = rig();
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  x.controller.setWatcher(suggestedRooms);
+  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+  const armed = x.host.setWatcherConfig.mock.lastCall![0];
+  expect(armed.destinations).toHaveLength(1);
+  let finishVerification!: () => void;
+  x.request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishVerification = () => resolve(undefined);
+      })
+  );
+
+  x.controller.setLocalWatcher({ enabled: false, roomId: shared.id });
+  const holding = x.host.setWatcherConfig.mock.lastCall?.[0];
+  expect(holding).toMatchObject({
+    enabled: false,
+    observeOnly: true,
+    defaultDestinationId: null,
+    destinations: armed.destinations,
+  });
+  expect(holding?.offerId).not.toBe(armed.offerId);
+  x.consent(shared.id, 'stale', armed.offerId);
+  expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale');
+  await vi.waitFor(() => expect(finishVerification).toBeTypeOf('function'));
+  expect(x.resolveDispatch).toHaveBeenLastCalledWith(shared.id, expect.any(AbortSignal), false);
+  finishVerification();
+  await vi.waitFor(() => expect(x.controller.get().pending).toBe(false));
+  expect(x.host.setWatcherConfig.mock.calls).toEqual([[armed], [holding]]);
+  expect(x.posts()).toEqual([]);
+
+  x.controller.recheckRoom(shared.id);
+  await vi.waitFor(() => expect(x.controller.get().status?.watcherEnabled).toBe(true));
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+    enabled: true,
+    destinations: armed.destinations,
+  });
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0].offerId).not.toBe(armed.offerId);
+  expect(x.controller.getLocalWatcherStatus().phase).toBe('off');
+});
+
 it('retries an unavailable local choice without replacing healthy SDK consent', async () => {
   vi.useFakeTimers();
   try {
