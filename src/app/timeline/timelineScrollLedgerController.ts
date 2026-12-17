@@ -49,6 +49,7 @@ import {
   deferVirtualizerResizeBatch,
   hasPendingVirtualizerAnchor,
   isActiveSmoothScroll,
+  isAwaitingVirtualizerEndReadback,
   markItemSizeCacheInvalidated,
   measureVirtualizerElement,
   readItemSizeCacheVersion,
@@ -1239,9 +1240,16 @@ export const useTimelineScrollLedgerController = ({
         }
       }
       if (endCorrection < 0 && (instance.scrollElement?.scrollTop ?? offset) + endCorrection >= 0) {
+        renderRowMoveBeforePaint();
+        // Like core's resize correction, don't apply a delta to the pre-command offset.
+        if (
+          threadOpeningVisit !== undefined &&
+          bottomFollow?.isOpeningThread(threadOpeningVisit) &&
+          isAwaitingVirtualizerEndReadback(instance)
+        )
+          return false;
         measurementCorrectionPxRef.current += endCorrection;
         if (shownPx === undefined) unrenderedRowMovesPxRef.current += endCorrection;
-        renderRowMoveBeforePaint();
         if (
           endCorrection !== delta &&
           applyVirtualizerScrollAdjustment(instance, endCorrection) !== undefined
@@ -1267,6 +1275,7 @@ export const useTimelineScrollLedgerController = ({
     openingThread,
     readerIndex,
     threadId,
+    threadOpeningVisit,
     viewKey,
     virtualizer,
   ]);

@@ -54,7 +54,14 @@ export type RefusalCode =
   | 'paused'
   | 'too-many-requests'
   | 'unavailable'
-  | 'too-large';
+  | 'too-large'
+  | 'unsupported-audio';
+
+/** Optional external speech negotiation, separate from the call snapshot. */
+export type ExternalJoinAnswer = {
+  call?: Partial<TranscriptCall>;
+  acceptedAudioTypes?: unknown;
+} | null;
 
 /** A call route MindRoom refused (`status`), or answered with something not JSON (status 0). */
 export class TranscriptionApiError extends MindroomServerError {

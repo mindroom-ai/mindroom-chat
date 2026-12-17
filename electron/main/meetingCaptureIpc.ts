@@ -7,7 +7,13 @@ import {
 import { isShellApprovalUrl } from './bundleProtocol';
 import { handle, isAuthorized } from './ipc';
 import type { MeetingCaptureManager } from './meetingCapture';
-import { meetingId, meetingPid, parseMeetingConfig, permissionKind } from './meetingCaptureWire';
+import {
+  inputDeviceCommand,
+  meetingId,
+  meetingPid,
+  parseMeetingConfig,
+  permissionKind,
+} from './meetingCaptureWire';
 
 export const MEETING_SHUTDOWN_BLOCKED = {
   ok: false,
@@ -78,6 +84,24 @@ export const registerMeetingCaptureHandlers = (
   const mainOwners = () =>
     owners().filter((owner) => !owner.isDestroyed() && !isShellApprovalUrl(owner.mainFrame.url));
   const allowed = () => mainOwners().filter((owner) => !blocked.has(owner));
+  const push = (channel: 'devices' | 'telemetry', value: unknown): void => {
+    try {
+      const [owner, extra] = allowed();
+      if (!owner || extra) return;
+      const senderFrame = owner.mainFrame;
+      if (
+        isAuthorized({ sender: owner, senderFrame }, owner) &&
+        !isShellApprovalUrl(senderFrame.url)
+      )
+        senderFrame.send(`desktop:meeting:${channel}`, value);
+    } catch {
+      // The frame may have navigated or been destroyed during dispatch.
+    }
+  };
+  capture.setLiveSink({
+    devices: (v) => push('devices', v),
+    telemetry: (v) => push('telemetry', v),
+  });
   const register = <A, T>(
     method: string,
     parse: (args: unknown[]) => A | undefined,
@@ -102,6 +126,14 @@ export const registerMeetingCaptureHandlers = (
       (id) => capture.control(method, id)
     );
   }
+  register(
+    'devices',
+    ([id, ...rest]) => (rest.length === 0 && meetingId(id) ? id : undefined),
+    (id) => capture.inputDevices(id)
+  );
+  register('set-input-device', inputDeviceCommand, ([id, revision, deviceId]) =>
+    capture.setInputDevice(id, revision, deviceId)
+  );
   register(
     'prompt',
     (args) => {
