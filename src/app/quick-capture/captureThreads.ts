@@ -8,7 +8,7 @@ import {
 } from '../event-store/threads/threadMessagePreview';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { isThreadPinned } from '../event-store/threads/threadPinning';
-import { isThreadResolved } from '../event-store/threads/threadTags';
+import { isThreadResolved, RESOLVED_TAG } from '../event-store/threads/threadTags';
 import { isWaitingOnYou } from '../event-store/threads/threadWorkflow';
 import { getVisibleThreadEventBodyPreviewText } from '../event-store/threads/threadUtils';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
@@ -21,6 +21,7 @@ import {
 import type { CrossRoomThreadIndexEntry } from '../threads/cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../threads/cross-room/threadSignals';
 import { getThreadSignalsReader } from '../threads/cross-room/threadSignalsReader';
+import { hasPendingThreadTags, withPendingThreadTags } from '../threads/tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../threads/tags/threadTagSnapshots';
 import {
   threadActorName,
@@ -149,6 +150,18 @@ const readReply = (
   };
 };
 
+/** Keep optimistic resolutions visible in the widget without inventing a server clock. */
+const pendingResolvedTs = (
+  room: Room,
+  threadRootId: string,
+  resolved: boolean,
+  resolvedTs: number | undefined,
+  now: number
+): number | undefined => {
+  if (!resolved) return undefined;
+  return resolvedTs ?? (hasPendingThreadTags(room, threadRootId, RESOLVED_TAG) ? now : undefined);
+};
+
 /**
  * The user's own roots in the room's live timeline that nobody answered and `known` does not
  * hold: the entries posted there. In a chat room every other message would be one too. Their
@@ -179,7 +192,9 @@ const unansweredRoots = (
         resolveThreadRootPreviewText({ room, threadRootId: eventId, rootEvent: event }) ?? '';
       const pinned = isThreadPinned(room, eventId);
       const tag = tags.get(eventId);
-      const resolved = !!tag && isThreadResolved(tag.content, pinned);
+      const content = withPendingThreadTags(room, eventId, tag?.content ?? { tags: {} });
+      const resolved = isThreadResolved(content, pinned);
+      const resolvedTs = pendingResolvedTs(room, eventId, resolved, tag?.resolvedTs, now);
       return [
         {
           threadId: eventId,
@@ -190,7 +205,7 @@ const unansweredRoots = (
           needsYou: false,
           unread: false,
           resolved,
-          ...(resolved && tag.resolvedTs !== undefined ? { resolvedTs: tag.resolvedTs } : {}),
+          ...(resolvedTs === undefined ? {} : { resolvedTs }),
           ts: event.getTs(),
         },
       ];
@@ -216,6 +231,13 @@ export const readCaptureThreads = (
     if (entry.roomId === room.roomId) {
       known.add(entry.threadRootId);
       const signals = reader.read(room, entry, userId, now);
+      const resolvedTs = pendingResolvedTs(
+        room,
+        entry.threadRootId,
+        entry.isResolved,
+        entry.resolvedTs,
+        now
+      );
       threads.push({
         threadId: entry.threadRootId,
         title: threadTitleText(entry, t),
@@ -225,7 +247,7 @@ export const readCaptureThreads = (
         needsYou: isWaitingOnYou(signals, entry),
         unread: entry.isUnread,
         resolved: entry.isResolved,
-        ...(entry.resolvedTs === undefined ? {} : { resolvedTs: entry.resolvedTs }),
+        ...(resolvedTs === undefined ? {} : { resolvedTs }),
         ts: entry.lastActivityTs,
       });
     }
