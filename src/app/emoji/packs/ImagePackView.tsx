@@ -1,4 +1,4 @@
-import { CSSProperties, useCallback, useEffect, useMemo, useState } from 'react';
+import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import {
@@ -17,6 +17,9 @@ import { scrollHeaderHeight } from '../../ui/page/scrollHeaderInset';
 import { PhoneBackButton } from '../../ui/page/PhoneBackButton';
 import { SettingsBreadcrumb } from '../../ui/settings/SettingsPageFrame';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
+import { isMobileTouchPlatform } from '../../native/nativeSso';
+import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
+import { useEdgeSwipe } from '../../navigation/useEdgeSwipe';
 import { readImagePackUpload } from './imagePackUpload';
 import {
   addPackImages,
@@ -145,6 +148,17 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const client = useMatrixClient();
   const { t } = useTranslation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const rootRef = useRef<HTMLDivElement>(null);
+  // This nested view registers after the settings stage, so its Back wins at the same priority.
+  useEdgeSwipe({
+    direction: 'back',
+    enabled: phone,
+    within: rootRef,
+    allowBodyStart: isMobileTouchPlatform(),
+    bodyWithin: rootRef,
+    priority: SWIPE_PRIORITY.OVERLAY,
+    onSwipe: requestClose,
+  });
   const canEdit = canEditPack(client, address);
   const saved = useSavedPack(client, address);
   const alive = useAlive();
@@ -284,7 +298,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   );
 
   return (
-    <Page>
+    <Page ref={rootRef}>
       <PageScroll header={header}>
         <PageContent style={CONTENT_INSET}>
           <Box direction="Column" gap="500">
