@@ -145,7 +145,8 @@ struct MeetingHelperTests {
         precondition(active.live?.selected == selection && active.pin == mic.pin)
         // The fast timer may already have discarded and closed the route before the HAL observation.
         active.rebuildRoute(now: 20, final: nil)
-        precondition(active.audio == nil && active.recoverBy == 23 && active.observeInput(unplugged, now: 21) == .disconnected)
+        precondition(active.audio == nil && active.recoverBy == 23)
+        precondition(active.observeRoute(scope: [10], inventory: unplugged, now: 21) == .disconnected)
         active.paused = true
         active.pin = nil
         active.updateChoices(unplugged, menu: .init(unplugged, selected: active.pin, suggested: nil))
@@ -183,19 +184,19 @@ struct MeetingHelperTests {
         active.pin = headset.pin
         active.interruptedBySleep = true
         active.prepareWake(now: 40)
-        precondition(active.observeInput(missing, now: 40) == .reconnecting)
+        precondition(active.observeRoute(scope: [10], inventory: missing, now: 40) == .reconnecting)
         active.rebuildRoute(now: 40, final: nil)
         active.prepareWake(now: 42)
         precondition(active.wakeUntil == 50 && active.recoverBy == 50)
-        precondition(active.observeInput(missing, now: 40.25) == .reconnecting)
-        guard case .available(let returned, _) = active.observeInput(present, now: 41) else {
+        precondition(active.observeRoute(scope: [10], inventory: missing, now: 40.25) == .reconnecting)
+        guard case .available(let returned, _) = active.observeRoute(scope: [10], inventory: present, now: 41) else {
             preconditionFailure("A headset that returns during the grace period must retain its pin")
         }
         precondition(returned.pin == active.pin && !returned.pin.mayOpen(approval: nil), "Wake requires native confirmation")
         // The same deadline also covers a headset that never reappears.
-        precondition(active.observeInput(missing, now: 49.99) == .reconnecting)
-        precondition(active.observeInput(missing, now: 50) == .disconnected)
-        precondition(active.observeInput(nil, now: 50) == .unavailable)
+        precondition(active.observeRoute(scope: [10], inventory: missing, now: 49.99) == .reconnecting)
+        precondition(active.observeRoute(scope: [10], inventory: missing, now: 50) == .disconnected)
+        precondition(active.observeRoute(scope: [10], inventory: nil, now: 50) == .unavailable)
         active.clearRepair()
         active.rebuildRoute(now: 60, final: nil)
         active.prepareWake(now: 62)
@@ -320,34 +321,52 @@ struct MeetingHelperTests {
         let stable = MeetingDevices(input: 1, output: 2, available: [1, 2])
         let unreadable = MeetingDevices(input: 1, output: 2, available: nil)
         let changed = MeetingDevices(input: 1, output: 3, available: [1, 3])
+        let mic = MeetingInput(object: 1, uid: "mic", label: "Mic", transport: kAudioDeviceTransportTypeUSB)
 
         func session(manual: Bool = false, devices: MeetingDevices = stable) -> MeetingSession {
             let active = MeetingSession(app: app, destination: .init(id: "!test:example", label: "Test"),
                                         manual: manual, usingMic: true)
             active.scope = speaking.scope(app)!
             active.devices = devices
+            active.pin = mic.pin
             active.audio = MeetingAudio()
             active.clock.setRecording(true, now: 99)
             return active
         }
-        func update(_ active: MeetingSession, _ snapshot: MeetingSnapshot, _ devices: MeetingDevices, now: TimeInterval = 100) {
+        func update(_ active: MeetingSession, _ snapshot: MeetingSnapshot, _ devices: MeetingDevices,
+                    pinReadable: Bool = true, now: TimeInterval = 100) -> MeetingSession.RouteObservation {
             precondition(!active.shouldAutoEnd(snapshot: snapshot, now: now))
-            let scope = snapshot.scope(app)
-            if active.needsRouteRebuild(scope: scope, devices: devices) {
-                active.rebuildRoute(now: now, scope: scope, devices: devices, final: nil)
+            let inventory = MeetingInputInventory(topology: devices, inputs: pinReadable ? [mic] : [],
+                                                  unresolvedUIDs: pinReadable ? [] : [mic.uid], outputTransport: nil, directions: [:])
+            let observation = active.observeRoute(scope: snapshot.scope(app), inventory: inventory, now: now)
+            switch observation {
+            case .waitingForScope:
+                if active.audio != nil { active.rebuildRoute(now: now, waitingForScope: true, final: nil) }
+            case .available, .reconnecting:
+                if active.recoverBy == nil { active.rebuildRoute(now: now, final: nil) }
+            case .disconnected, .unavailable: preconditionFailure("Unexpected route loss")
             }
+            return observation
         }
 
         let auto = session()
-        update(auto, empty, stable)
+        precondition(update(auto, empty, stable, pinReadable: false) == .waitingForScope)
+        precondition(update(auto, empty, stable, now: 100.25) == .waitingForScope)
+        precondition(update(auto, empty, stable, now: 107.99) == .waitingForScope)
         precondition(auto.recoverBy == nil, "Confirmed empty auto scope must not start device recovery")
-        precondition(auto.audio == nil && auto.scope.isEmpty && auto.clock.elapsed(now: 107) == 1)
-        precondition(!auto.shouldAutoEnd(snapshot: empty, now: 107.99) && auto.shouldAutoEnd(snapshot: empty, now: 108))
+        precondition(auto.audio == nil && auto.clock.elapsed(now: 107.99) == 1)
+        precondition(auto.shouldAutoEnd(snapshot: empty, now: 108))
 
         let resumed = session()
-        update(resumed, empty, stable)
-        update(resumed, speaking, stable, now: 104)
+        precondition(update(resumed, empty, stable) == .waitingForScope)
+        precondition(update(resumed, speaking, stable, now: 104) == .available(mic, stable))
         precondition(resumed.recoverBy == 107 && !resumed.shouldAutoEnd(snapshot: speaking, now: 108))
+
+        let alreadyRepairing = session()
+        precondition(update(alreadyRepairing, unknown, stable) == .available(mic, stable))
+        precondition(update(alreadyRepairing, empty, stable, now: 103) == .waitingForScope)
+        precondition(alreadyRepairing.recoverBy == 103, "Waiting must not extend a real repair deadline")
+        precondition(alreadyRepairing.observeRoute(scope: [], inventory: nil, now: 103) == .unavailable)
 
         let afterPause: [(MeetingSnapshot, TimeInterval?)] = [(empty, nil), (speaking, 104)]
         for (snapshot, deadline) in afterPause {
@@ -356,14 +375,14 @@ struct MeetingHelperTests {
             active.closeAudio(now: 100)
             precondition(!active.shouldAutoEnd(snapshot: snapshot, now: 100))
             active.paused = false
-            update(active, snapshot, stable, now: 101)
+            _ = update(active, snapshot, stable, now: 101)
             precondition(active.recoverBy == deadline, "Resume must use the live scope, even when the route is unchanged")
         }
 
         for (active, snapshot, devices) in [(session(manual: true), empty, stable), (session(), unknown, stable),
                                             (session(), empty, changed), (session(devices: unreadable), empty, unreadable)] {
-            update(active, snapshot, devices)
-            update(active, empty, stable, now: 102)
+            _ = update(active, snapshot, devices)
+            _ = update(active, empty, stable, now: 102)
             precondition(active.audio == nil && active.recoverBy == 103, "A fault must keep its original deadline")
         }
     }
@@ -443,7 +462,7 @@ struct MeetingHelperTests {
             precondition(mic.hasPendingSpeech && remote.hasPendingSpeech)
 
             var output: [String: MeetingStretch] = [:]
-            precondition(active.observeInput(nil, now: 200) == .reconnecting)
+            precondition(active.observeRoute(scope: [10], inventory: nil, now: 200) == .reconnecting)
             active.rebuildRoute(now: 200, final: permitted ? { source, stretch in
                 precondition(output.updateValue(stretch, forKey: source) == nil)
             } : nil)
@@ -453,7 +472,7 @@ struct MeetingHelperTests {
                 precondition(output.count == 2 && output["self"]?.durationMs == 480 && output["remote"]?.durationMs == 480)
                 precondition(output["self"]!.samples.max()! < output["remote"]!.samples.max()!)
                 precondition(!active.discardedDuringRepair)
-                precondition(active.observeInput(restored, now: 200.25) == .available(input, devices))
+                precondition(active.observeRoute(scope: [10], inventory: restored, now: 200.25) == .available(input, devices))
             } else {
                 precondition(output.isEmpty && active.discardedDuringRepair)
             }

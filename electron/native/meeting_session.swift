@@ -115,14 +115,21 @@ final class MeetingSession {
         interruptedBySleep = false
     }
 
-    enum InputObservation: Equatable {
+    enum RouteObservation: Equatable {
         case available(MeetingInput, MeetingDevices)
-        case reconnecting, disconnected, unavailable
+        case waitingForScope, reconnecting, disconnected, unavailable
     }
 
-    func observeInput(_ inventory: MeetingInputInventory?, now: TimeInterval) -> InputObservation {
-        if let inventory, let input = inventory.resolve(pin) { return .available(input, inventory.topology) }
-        if inventory?.confirmsLoss(of: pin) == true, now >= (wakeUntil ?? now) { return .disconnected }
+    func observeRoute(scope: [AudioObjectID]?, inventory: MeetingInputInventory?, now: TimeInterval) -> RouteObservation {
+        if let inventory {
+            let input = inventory.resolve(pin)
+            if input == nil, inventory.confirmsLoss(of: pin), now >= (wakeUntil ?? now) { return .disconnected }
+            if !manual, scope == [], inventory.topology == devices, inventory.topology.isKnown {
+                // Confirmed mic-off with unchanged devices waits on the watcher clock, not the tap.
+                return .waitingForScope
+            }
+            if let input { return .available(input, inventory.topology) }
+        }
         if let deadline = recoverBy ?? wakeUntil, now >= deadline { return .unavailable }
         return .reconnecting
     }
@@ -156,20 +163,11 @@ final class MeetingSession {
         return discardedSpeech
     }
 
-    func needsRouteRebuild(scope: [AudioObjectID]?, devices: MeetingDevices) -> Bool {
-        scope != self.scope || devices != self.devices || (audio == nil && scope?.isEmpty == false)
-    }
-
-    func rebuildRoute(now: TimeInterval, scope: [AudioObjectID]? = nil, devices: MeetingDevices? = nil,
+    func rebuildRoute(now: TimeInterval, waitingForScope: Bool = false,
                       final: ((String, MeetingStretch) -> Void)?) {
         // Seal and flush the previous scoped route before a new engine/tap may deliver buffers.
         if closeAudio(now: now, final: final) { discardedDuringRepair = true }
-        guard !paused, recoverBy == nil else { return }
-        if !manual, scope == [], let devices, devices == self.devices, devices.isKnown {
-            // shouldAutoEnd already observed mic-off. An empty scope waits on that clock, not on a tap retry.
-            self.scope = []
-        } else {
-            recoverBy = wakeUntil ?? now + 3
-        }
+        guard !paused, !waitingForScope, recoverBy == nil else { return }
+        recoverBy = wakeUntil ?? now + 3
     }
 }

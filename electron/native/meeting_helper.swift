@@ -481,10 +481,9 @@ private final class MeetingHelper {
         if session === active { reconcile(active, snapshot: snapshot, inventory: inventory) }
     }
 
-    private func recover(_ active: MeetingSession, preserveAudio: Bool = true,
-                         scope: [AudioObjectID]? = nil, devices: MeetingDevices? = nil) {
+    private func recover(_ active: MeetingSession, preserveAudio: Bool = true, waitingForScope: Bool = false) {
         active.proposal = nil
-        active.rebuildRoute(now: now, scope: scope, devices: devices, final: finalAudio(active, allowed: preserveAudio))
+        active.rebuildRoute(now: now, waitingForScope: waitingForScope, final: finalAudio(active, allowed: preserveAudio))
         updateActivity()
         updateChoices(active, inventory: active.inventory)
         updateSession(active)
@@ -537,26 +536,27 @@ private final class MeetingHelper {
 
     private func pump(_ active: MeetingSession, snapshot: MeetingSnapshot, inventory: MeetingInputInventory?,
                       approval: MeetingInputPin? = nil) {
+        let scope = snapshot.scope(active.app)
         let input: MeetingInput, devices: MeetingDevices
-        switch active.observeInput(inventory, now: now) {
+        switch active.observeRoute(scope: scope, inventory: inventory, now: now) {
         case .available(let resolved, let topology): (input, devices) = (resolved, topology)
         case .disconnected: disconnected(active); return
         case .unavailable: finish(active, reason: "error", error: .unavailable, flush: false); return
+        case .waitingForScope:
+            if active.audio != nil { recover(active, waitingForScope: true) }
+            return
         case .reconnecting:
             // A failed inventory read doesn't invalidate the independently checked old binding.
             if active.recoverBy == nil { recover(active) }
             return
         }
-        let scope = snapshot.scope(active.app)
         if let audio = active.audio, input.object == audio.boundInput?.object,
            audio.trustedBinding, scope?.isEmpty == false, scope == active.scope {
             // Default and unrelated device changes need not disturb a still-bound input and tap.
             active.devices = devices
             return
         }
-        if active.recoverBy == nil, active.audio != nil || active.needsRouteRebuild(scope: scope, devices: devices) {
-            recover(active, scope: scope, devices: devices)
-        }
+        if active.recoverBy == nil { recover(active) }
         guard active.audio == nil, let deadline = active.recoverBy else { return }
         if !input.pin.mayOpen(approval: approval) {
             pause(active, true)
