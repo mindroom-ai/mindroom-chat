@@ -7,7 +7,6 @@ import { useAtomValue, useStore } from 'jotai';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';
 import { useComposerWork } from '../navigation/conversationView';
-import { getSecondThreadKeyTarget } from '../navigation/secondThread';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { fieldStateOf, SHORTCUTS, type ShortcutId } from '../shortcuts/shortcuts';
 import { useShortcut } from '../shortcuts/useShortcut';
@@ -80,7 +79,6 @@ export function ThreadBannerStepButtons({
   const step = (event: KeyboardEvent, run?: () => boolean) => {
     const { target } = event;
     return (
-      !getSecondThreadKeyTarget(event) &&
       !(target instanceof Element && target.closest('[data-side-panel-host]')) &&
       fieldStateOf(target) !== 'text' &&
       !hasOpenOverlay() &&

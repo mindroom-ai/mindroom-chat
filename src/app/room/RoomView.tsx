@@ -115,6 +115,7 @@ export type RoomViewProps = Omit<
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onKeepThread?: (exit: () => void) => void;
+  hasKeptThread?: boolean;
   keepThreadOverview?: ThreadOverviewIdentity;
   allowKeepDrag?: boolean;
   onSwapThreads?: () => void;
@@ -145,6 +146,7 @@ export function RoomView(props: RoomViewProps) {
     isAgentDm = false,
     onThreadLoadError,
     onKeepThread,
+    hasKeptThread,
     keepThreadOverview,
     allowKeepDrag,
     onSwapThreads,
@@ -515,8 +517,10 @@ export function RoomView(props: RoomViewProps) {
   }, []);
   const isForkDraft = !!crossRoomFork || (!!openThreadId && isEventId(forkAt));
   const panePaused = usePanePaused();
+  // A step may replace the kept view, not just the addressed thread.
   const threadSteps =
     columnFills &&
+    !hasKeptThread &&
     !peekingOnly &&
     !isForkDraft &&
     !behindPanel &&

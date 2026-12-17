@@ -1554,6 +1554,7 @@ function RoomContent() {
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
+                    hasKeptThread={!!kept}
                     keepThreadOverview={overviewOrigin}
                     allowKeepDrag={secondFits}
                     onSwapThreads={secondShown && second.verified ? swapThreads : undefined}
