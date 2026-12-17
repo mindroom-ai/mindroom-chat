@@ -22,6 +22,7 @@ import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
 import { CustomEditor } from '../editor/Editor';
+import { EditorStackedFrame } from '../editor/Editor.css';
 import {
   AUTOCOMPLETE_PREFIXES,
   AutocompletePrefix,
@@ -1648,8 +1649,11 @@ export function RoomInput({
         linkSchemes={linkSchemes}
         markdownCommands
         // The composer floats over the timeline and the cards, which scroll beneath it.
-        className={classNames(glassDenseOverBackdrop, forkFrom && ComposerForkDraft)}
-        // A phone keeps the formatting toolbar in a row of its own however wide its composer.
+        className={classNames(
+          glassDenseOverBackdrop,
+          forkFrom && ComposerForkDraft,
+          !phone && ask && EditorStackedFrame
+        )}
         inlineBottom={desktopTools}
         placeholder={ask?.placeholder ?? placeholder}
         onChange={handleChange}
@@ -1739,7 +1743,7 @@ export function RoomInput({
         }
         bottom={
           desktopTools ? (
-            <ComposerInlineFormatting />
+            <ComposerInlineFormatting expanded={formattingOpen} onToggle={toggleFormatting} />
           ) : (
             formattingOpen && <ComposerFormattingToolbar />
           )

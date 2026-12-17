@@ -147,10 +147,15 @@ export function computeVisibleFormattingCount(
 }
 
 /** The desktop/tablet formatting controls occupy the same slot whether collapsed or expanded. */
-export function ComposerInlineFormatting() {
+export function ComposerInlineFormatting({
+  expanded,
+  onToggle,
+}: {
+  expanded: boolean;
+  onToggle: () => void;
+}) {
   const { t } = useTranslation();
   const editor = useSlate();
-  const [expanded, setExpanded] = useState(false);
   const [visibleCount, setVisibleCount] = useState<number>();
   const slotRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -201,7 +206,7 @@ export function ComposerInlineFormatting() {
   const toggle = (keyboard: boolean) => {
     focusSwap.current = keyboard || !!toolbarRef.current?.contains(document.activeElement);
     setVisibleCount(undefined);
-    setExpanded(!expanded);
+    onToggle();
   };
   const toggleButton = (
     <IconTooltip position="Top" label={label}>
@@ -242,7 +247,6 @@ export function ComposerInlineFormatting() {
           role="toolbar"
           aria-label={t('composer.formatting')}
           className={css.Toolbar}
-          data-question-composer="busy"
           onKeyDown={(event) => {
             if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node))
               return;
@@ -253,6 +257,7 @@ export function ComposerInlineFormatting() {
               event.stopPropagation();
               toggle(true);
             } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
               const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
               const index = buttons.findIndex((button) => button === event.target);
               if (index < 0) return;

@@ -43,7 +43,15 @@ export const Editor = style([
 const frame = createContainer();
 export const EditorFrame = style({ containerName: frame, containerType: 'inline-size' });
 
-const narrowFrame = `${frame} (width < 32rem)`;
+// Home uses its legacy stacked layout without the conversation toolbar's compact controls.
+const stackedFrame = createContainer();
+export const EditorStackedFrame = style({
+  containerName: stackedFrame,
+  containerType: 'inline-size',
+});
+
+const narrowWidth = '(width < 32rem)';
+const narrowFrame = `${frame} ${narrowWidth}`;
 const stackedAreas = '"text text text" "bottom bottom bottom" "before . after"';
 export const compactControlWidth = createVar();
 export const compactControlPadding = createVar();
@@ -101,7 +109,14 @@ export const EditorGridStacked = style({
   gridTemplateAreas: stackedAreas,
   alignItems: 'center',
   '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
-  '@container': { [shortRoomArea]: { ...rowLayout, alignItems: 'start' } },
+  '@container': {
+    [shortRoomArea]: { ...rowLayout, alignItems: 'start' },
+    // A narrow Home composer leaves the text above the controls even when short.
+    [`${stackedFrame} ${narrowWidth}`]: {
+      gridTemplateAreas: stackedAreas,
+      vars: { [textPaddingInline]: config.space.S300, [controlsWrap]: 'wrap' },
+    },
+  },
 });
 
 const shortInlineText = { vars: { [textMinHeight]: '0px' } };

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FocusTrap } from 'focus-trap-react';
 import { createEditor, Editor, Transforms } from 'slate';
@@ -49,6 +50,11 @@ const toolbar = () => screen.getByRole('toolbar', { name: 'Formatting' });
 const menu = () => screen.getByRole('menu', { name: 'More formatting' });
 const names = (entries: HTMLElement[]) => entries.map((entry) => entry.getAttribute('aria-label'));
 
+function FormattingHarness() {
+  const [expanded, setExpanded] = useState(false);
+  return <ComposerInlineFormatting expanded={expanded} onToggle={() => setExpanded(!expanded)} />;
+}
+
 function renderFormatting(initialWidth = 500) {
   let width = initialWidth;
   const observers = new Set<ResizeObserverCallback>();
@@ -78,7 +84,7 @@ function renderFormatting(initialWidth = 500) {
   render(
     <Slate editor={editor} initialValue={[paragraph]}>
       <Editable role="textbox" />
-      <ComposerInlineFormatting />
+      <FormattingHarness />
     </Slate>
   );
   return {
@@ -150,6 +156,17 @@ it.each([false, true])(
     });
   }
 );
+
+it('leaves modified horizontal arrows to the app shortcuts', () => {
+  renderFormatting();
+  fireEvent.click(button('Formatting'), { detail: 0 });
+  const bold = button('Bold');
+  expect(document.activeElement).toBe(bold);
+  for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey']) {
+    expect(fireEvent.keyDown(bold, { key: 'ArrowLeft', [modifier]: true })).toBe(true);
+    expect(document.activeElement).toBe(bold);
+  }
+});
 
 it.each([false, true])(
   'hands keyboard focus across swaps and closes one layer per Escape (focus in menu=%s)',

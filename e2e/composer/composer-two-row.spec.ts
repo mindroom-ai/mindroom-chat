@@ -605,9 +605,7 @@ test('phone formatting keeps its own row while tablets keep formatting inline in
     await expectOwnRow(page, 'phone', more);
 
     await page.setViewportSize({ width: 900, height: 1100 });
-    const formatting = button(page, 'Formatting');
-    await expect(formatting).toBeVisible();
-    await tap(formatting);
+    await expect(button(page, 'Hide formatting')).toBeVisible();
     await expectInlineGeometry(page, formattingToolbar(page));
 
     // Coarse pointer and off the phone size class, even a short landscape viewport keeps text above.
@@ -621,6 +619,11 @@ test('phone formatting keeps its own row while tablets keep formatting inline in
     ).toBe(true);
     expect((await widths(page)).area).toBeGreaterThan(240);
     await expectInlineGeometry(page, formattingToolbar(page));
+
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(more).toBeVisible();
+    await expect(button(page, 'Hide formatting')).toHaveCount(0);
+    await expectOwnRow(page, 'phone again', more);
   } finally {
     await phone.context.close();
   }
