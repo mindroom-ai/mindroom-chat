@@ -245,7 +245,7 @@ const followDirectLiveEnd = (
     return undefined;
   }
   const written = writeScrollTop(bottom);
-  if (bottom > 1) trace?.('placement', scrollElement);
+  if (bottom > 1) trace?.('placement', scrollElement, { targetTop: Math.round(bottom) });
   return written;
 };
 
@@ -884,6 +884,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         const editable = isThread && isTextEditor(target);
         const threadIsOpening = isThread && isOpening();
         const press = event.type === 'pointerdown' || event.type === 'touchstart';
+        // Reveal and placement can both describe a preview. Sample again before the first press.
+        if (press && isThread)
+          latestRef.current.threadOpening?.trace?.('contact', scrollElement, {
+            openingActive: threadIsOpening,
+          });
         const pointer = event as PointerEvent;
         const touch = event.type === 'touchstart' || pointer.pointerType === 'touch';
         // A native menu may swallow pointerup; a custom row menu claims its row when it opens.

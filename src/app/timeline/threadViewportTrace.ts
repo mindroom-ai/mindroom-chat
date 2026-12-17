@@ -1,7 +1,7 @@
 import { isDeepTraceRecording } from '../diagnostics/deepTrace';
 import { logTimelineDebug } from '../diagnostics/timelineDebug';
 
-type Phase = 'reveal' | 'blocked' | 'placement' | 'loss';
+type Phase = 'reveal' | 'blocked' | 'placement' | 'loss' | 'contact';
 
 export type ThreadViewportTrace = (
   phase: Phase,

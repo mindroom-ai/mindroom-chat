@@ -1688,6 +1688,49 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
   });
 
+  it.each(['pointerdown', 'touchstart'])(
+    'traces first in-pane %s after hydration',
+    async (type) => {
+      const log = enableViewportTrace();
+      const { scrollElement, render, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'empty',
+        'link'
+      );
+      render(['$root', ...PAGE_ONE.slice(0, 4), '$latest']);
+      render();
+      expect(log.mock.calls.map(([, phase]) => phase)).toEqual([
+        'thread-viewport-placement',
+        'thread-viewport-reveal',
+      ]);
+      render(['$root', ...PAGE_ONE, '$latest']);
+      const openingActive = type === 'pointerdown';
+      if (!openingActive) bottomFollow.disarm();
+      const { scrollTop, clientHeight, scrollHeight } = scrollElement;
+      const contacts = () =>
+        log.mock.calls.filter(([, phase]) => phase === 'thread-viewport-contact');
+      const dispatchPress = (target: Element, start: string) => {
+        target.dispatchEvent(new Event(start, { bubbles: true }));
+        const end = start === 'touchstart' ? 'touchend' : 'pointerup';
+        target.dispatchEvent(new Event(end, { bubbles: true }));
+      };
+      dispatchPress(document.body, type);
+      expect(contacts()).toHaveLength(0);
+      dispatchPress(scrollElement.firstElementChild!, type);
+      dispatchPress(scrollElement, 'touchstart');
+
+      expect(contacts()).toEqual([
+        [
+          'thread-open#1#synthetic',
+          'thread-viewport-contact',
+          { scrollTop, clientHeight, scrollHeight, openingActive },
+          { deepTraceOnly: true },
+        ],
+      ]);
+    }
+  );
+
   it('catches up after a bare press when hydration removes the older boundary and extends the tail', async () => {
     const { scrollElement, initialKeys, render } = await openWithOlderBoundary();
 

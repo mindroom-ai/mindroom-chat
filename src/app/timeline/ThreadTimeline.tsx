@@ -41,6 +41,7 @@ import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
 import { useTimelineDebugTraceIds } from './timelineDebugController';
+import { isDeepTraceRecording } from '../diagnostics/deepTrace';
 import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
@@ -314,7 +315,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
   const [openingTrace] = useViewScopedState(visit, () =>
-    opensAtLatest && threadDebugTraceId ? createThreadViewportTrace(threadDebugTraceId) : undefined
+    opensAtLatest && threadDebugTraceId && isDeepTraceRecording()
+      ? createThreadViewportTrace(threadDebugTraceId)
+      : undefined
   );
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);

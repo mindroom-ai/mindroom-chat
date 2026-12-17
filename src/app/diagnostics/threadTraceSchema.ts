@@ -58,7 +58,8 @@ export const THREAD_TRACE_PHASES: Record<string, readonly [string, readonly stri
     [...VIEWPORT_GEOMETRY, 'rowCount', 'timedOut', 'readyAtEnd', 'openingActive'],
   ],
   'thread-viewport-blocked': ['thread.viewport.blocked', VIEWPORT_GEOMETRY],
-  'thread-viewport-placement': ['thread.viewport.placement', VIEWPORT_GEOMETRY],
+  'thread-viewport-placement': ['thread.viewport.placement', [...VIEWPORT_GEOMETRY, 'targetTop']],
+  'thread-viewport-contact': ['thread.viewport.contact', [...VIEWPORT_GEOMETRY, 'openingActive']],
   'thread-viewport-loss': [
     'thread.viewport.loss',
     [...VIEWPORT_GEOMETRY, 'expectedTop', 'scrollRelease', 'wasAtEdge'],

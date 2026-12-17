@@ -196,24 +196,24 @@ describe('opt-in deep diagnostic trace', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem');
     logTimelineDebug(
       'thread-open#7#private-room#private-thread',
-      'thread-viewport-reveal',
+      'thread-viewport-contact',
       {
         scrollTop: 0,
         scrollHeight: 2100,
-        timedOut: true,
-        openingActive: 'private source',
+        openingActive: false,
         clientHeight: -1,
+        rowCount: 2,
         privateId: 42,
       },
       { deepTraceOnly: true }
     );
     expect(getItem).not.toHaveBeenCalled();
     const { events } = await readDeepTraceSnapshot();
-    expect(events.find(({ name }) => name === 'thread.viewport.reveal')?.data).toEqual({
+    expect(events.find(({ name }) => name === 'thread.viewport.contact')?.data).toEqual({
       trace_id: 7,
       scroll_top: 0,
       scroll_height: 2100,
-      timed_out: true,
+      opening_active: false,
     });
   });
 
