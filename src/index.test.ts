@@ -510,14 +510,15 @@ describe('application bootstrap', () => {
           },
         })
       );
+      const registration = { active: {}, scope: new URL('/', browserWindow.location.origin).href };
       Object.defineProperty(navigator, 'serviceWorker', {
         configurable: true,
         value: {
           controller: null,
           addEventListener: vi.fn(),
           ready: Promise.resolve(),
-          register: vi.fn().mockResolvedValue({ active: {} }),
-          getRegistration: vi.fn().mockResolvedValue({ active: {} }),
+          register: vi.fn().mockResolvedValue(registration),
+          getRegistration: vi.fn().mockResolvedValue(registration),
         },
       });
       mocks.isServiceWorkerEnabled.mockReturnValue(true);

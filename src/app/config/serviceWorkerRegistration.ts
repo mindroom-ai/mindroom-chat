@@ -25,7 +25,13 @@ export const registerAppServiceWorker = (
 };
 
 /** Looks up the same registration that startup and updates install. */
-export const getAppServiceWorkerRegistration = (
+export const getAppServiceWorkerRegistration = async (
   container: ServiceWorkerContainer
-): Promise<ServiceWorkerRegistration | undefined> =>
-  container.getRegistration(serviceWorkerScope());
+): Promise<ServiceWorkerRegistration | undefined> => {
+  const scope = serviceWorkerScope();
+  const registration = await container.getRegistration(scope);
+  // getRegistration uses the longest matching scope, which may belong to a parent app.
+  return registration?.scope === new URL(scope, window.location.origin).href
+    ? registration
+    : undefined;
+};

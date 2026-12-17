@@ -19,15 +19,16 @@ describe('application service worker registration', () => {
         '/other-app',
         '/control-panel/',
       ]);
-      const register = vi.fn<ServiceWorkerContainer['register']>();
-      const getRegistration = vi.fn<ServiceWorkerContainer['getRegistration']>();
+      const registration = { scope: new URL(scope, window.location.origin).href };
+      const register = vi.fn().mockResolvedValue(registration);
+      const getRegistration = vi.fn().mockResolvedValue(registration);
       const container = Object.assign(new EventTarget() as ServiceWorkerContainer, {
         register,
         getRegistration,
       });
 
       await registerAppServiceWorker(container, 'abc123');
-      await getAppServiceWorkerRegistration(container);
+      await expect(getAppServiceWorkerRegistration(container)).resolves.toBe(registration);
 
       const expected = new URL(scriptPath, 'https://chat.example.com');
       expected.searchParams.set('version', 'abc123');
@@ -42,4 +43,14 @@ describe('application service worker registration', () => {
       expect(getRegistration).toHaveBeenCalledExactlyOnceWith(scope);
     }
   );
+
+  it('ignores a parent registration returned by the browser', async () => {
+    vi.stubGlobal('window', { location: { origin: 'https://chat.example.com' } });
+    vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
+    const container = Object.assign(new EventTarget() as ServiceWorkerContainer, {
+      getRegistration: vi.fn().mockResolvedValue({ scope: 'https://chat.example.com/' }),
+    });
+
+    await expect(getAppServiceWorkerRegistration(container)).resolves.toBeUndefined();
+  });
 });
