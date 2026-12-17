@@ -105,6 +105,7 @@ import {
   getKnownThreadReplyCount,
   getThreadReplyEventsForRoot,
   getThreadRootCandidate,
+  isVisibleThreadReplyEvent,
 } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { relatedAttachmentIdentity } from '../event-store/timeline/completeAttachmentSends';
@@ -327,31 +328,32 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const visit = visitKey(eventId);
   const carryLatest = useRef<string>(undefined);
   const previousThread = useRef<{ room: Room; id: string }>(undefined);
-  const [bareOpening] = useViewScopedState(visit, () => {
-    const previous = previousThread.current;
-    const confirmedLocalRoot =
-      previous?.room === room &&
-      isLocalEchoEventId(previous.id) &&
-      resolveCanonicalThreadRootId(room, previous.id) === threadId;
-    return (
-      visitOpensAtLatest &&
-      !forkAt &&
-      !handoff &&
-      carryLatest.current !== visit &&
-      !confirmedLocalRoot
-    );
-  });
+  // Undefined is undecided; null retires selection; a revealed snapshot keeps its divider.
   const [opening, setOpening] = useViewScopedState<
     | {
         eventId: string | undefined;
         target: MatrixEvent | undefined;
         events: readonly MatrixEvent[];
+        revealed?: true;
       }
+    | null
     | undefined
-  >(visit, () => undefined);
+  >(visit, () => {
+    const previous = previousThread.current;
+    const confirmedLocalRoot =
+      previous?.room === room &&
+      isLocalEchoEventId(previous.id) &&
+      resolveCanonicalThreadRootId(room, previous.id) === threadId;
+    return visitOpensAtLatest &&
+      !forkAt &&
+      !handoff &&
+      carryLatest.current !== visit &&
+      !confirmedLocalRoot
+      ? undefined
+      : null;
+  });
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
-  const opened = useViewScopedFlag(visit);
-  const openingPending = bareOpening && !opening && !opened.current.value && openingAtLatest;
+  const openingPending = opening === undefined && openingAtLatest;
   const opensAtLatest = openingAtLatest && !forkAt && !opening?.eventId;
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const unreadIndex = opening?.eventId ? threadEventIndexMap.get(opening.eventId) : undefined;
@@ -1272,8 +1274,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useLayoutEffect(() => {
     if (!openingPending || !bottomFollow.isOpeningThread(visit) || !threadEvents.length) return;
     // startOpen can reset this route before its new state is published.
-    if (!open.windowReady || open.editResetEpoch !== session.commands.readEditResetEpoch())
-      return;
+    if (!open.windowReady || open.editResetEpoch !== session.commands.readEditResetEpoch()) return;
     const eventId = viewerId
       ? firstUnreadThreadRow({
           room,
@@ -1343,18 +1344,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewKey: visit,
     opensAtLatest: openingAtLatest,
     waitingToLand: openingPending || unreadIndex !== undefined,
-    onDeadline: bareOpening
-      ? () => {
-          opened.current.value = true;
-          if (!bottomFollow.isOpeningThread(visit)) return;
-          // Retire unread selection, but let a late first page take the normal Latest position.
-          setOpening(undefined);
-          if (!threadEvents.length) return;
-          bottomFollow.disarm();
-          const area = scrollRef.current;
-          if (area) setAtBottom(isAtLatestEdge(area));
-        }
-      : undefined,
+    onDeadline: () => {
+      setOpening(null);
+      // Cancel an unread jump, not Latest placement for a preview awaiting its tail.
+      if (!opening?.eventId || !bottomFollow.isOpeningThread(visit)) return;
+      bottomFollow.disarm();
+      const area = scrollRef.current;
+      if (area) setAtBottom(isAtLatestEdge(area));
+    },
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1369,10 +1366,24 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const readingSuspended = restoring || hideOpeningThreadRows;
   useThreadReadingPlace(threadReadingMemory, scrollElement, readingSuspended, atLiveEndRef);
   const readerSees = useReaderSees();
+  const hasUnreadableThreadReplies =
+    !!mx.getCrypto?.() &&
+    heldLayout.virtualItems.some(({ index }) => {
+      const event = threadEvents[index - threadLeadingOffset];
+      return (
+        event?.threadRootId === threadId &&
+        isFirstDecryptionPending(event) &&
+        isVisibleThreadReplyEvent(event, room) &&
+        !threadHiddenIds.has(event.getId() ?? '') &&
+        !isReplyAboveRowHidden(event)
+      );
+    });
   useLayoutEffect(() => {
-    if (hideOpeningThreadRows || !opening || opened.current.value) return;
-    opened.current.value = true;
+    if (hideOpeningThreadRows || opening === null || opening?.revealed) return;
+    setOpening(opening ? { ...opening, revealed: true } : null);
+    if (!opening) return;
     if (bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
+    if (hasUnreadableThreadReplies) return;
     // The divider is emitted by the message renderer, not by the virtual row shell.
     const presented = opening.eventId
       ? unreadMarkerRef.current
@@ -1397,7 +1408,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [
     hideOpeningThreadRows,
     opening,
-    opened,
+    setOpening,
+    hasUnreadableThreadReplies,
     ledger.virtualInnerRef,
     bottomFollow,
     visit,
@@ -1408,11 +1420,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     settings.hideActivity,
   ]);
-  const unreadRow = unreadIndex === undefined ? undefined : threadEvents[unreadIndex];
-  const readableLiveEnd =
-    timelineAtLiveEnd &&
-    !readingSuspended &&
-    !(unreadRow && mx.getCrypto?.() && isFirstDecryptionPending(unreadRow));
+  const readableLiveEnd = timelineAtLiveEnd && !readingSuspended;
   const readableLiveEndRef = useLatestRef(readableLiveEnd);
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
@@ -1468,6 +1476,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadInitialRenderMode,
       threadEvents: readThreadEvents,
       threadTailLoaded: threadTailLoaded && !restoring,
+      hasUnreadableThreadReplies,
       timelineAtLiveEnd: readableLiveEnd,
     }
   );

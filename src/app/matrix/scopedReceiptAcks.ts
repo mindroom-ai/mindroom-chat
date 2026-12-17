@@ -16,6 +16,9 @@ type Ack = [roomId: string, scope: string, eventId: string, ts: number];
 const keyOf = (user: string) => `mindroom.scopedReceiptAcks:${encodeURIComponent(user)}`;
 const scopeKey = (roomId: string, scope: string) => `${roomId}\n${scope}`;
 const accounts = new Map<string, { byScope: Map<string, Ack[]> }>();
+const inFlight = new WeakMap<MatrixClient, Set<Ack>>();
+export const inFlightScopedReceipts = (mx: MatrixClient, roomId: string, scope: string) =>
+  [...(inFlight.get(mx) ?? [])].filter(([room, thread]) => room === roomId && thread === scope);
 const valid = (value: unknown): value is Ack =>
   Array.isArray(value) &&
   value.length === 4 &&
@@ -72,15 +75,29 @@ export const sendScopedReceipt = async (
   const account = accountOf(user);
   const ts = confirmedReceiptTarget(event)?.origin_server_ts;
   const ack = [event.getRoomId(), scope, event.getId(), ts];
-  const posted = mx.sendReceipt(event, type, { thread_id: scope });
-  await posted;
-  if (!posted || !valid(ack) || isClientDeactivated(mx) || accounts.get(user) !== account) return;
-  const storage = getSafeLocalStorage();
-  const key = keyOf(user);
-  account.byScope = index([
-    ack,
-    ...parse(getStorageItemSafe(storage, key)),
-    ...[...account.byScope.values()].flat(),
-  ]);
-  setStorageItemSafe(storage, key, JSON.stringify([...account.byScope.values()].flat()));
+  const pending = inFlight.get(mx) ?? new Set<Ack>();
+  inFlight.set(mx, pending);
+  // Register before the SDK emits its synchronous optimistic echo.
+  if (valid(ack)) pending.add(ack);
+  try {
+    const posted = mx.sendReceipt(event, type, { thread_id: scope });
+    await posted;
+    if (
+      posted === undefined ||
+      !valid(ack) ||
+      isClientDeactivated(mx) ||
+      accounts.get(user) !== account
+    )
+      return;
+    const storage = getSafeLocalStorage();
+    const key = keyOf(user);
+    account.byScope = index([
+      ack,
+      ...parse(getStorageItemSafe(storage, key)),
+      ...[...account.byScope.values()].flat(),
+    ]);
+    setStorageItemSafe(storage, key, JSON.stringify([...account.byScope.values()].flat()));
+  } finally {
+    if (valid(ack)) pending.delete(ack);
+  }
 };
