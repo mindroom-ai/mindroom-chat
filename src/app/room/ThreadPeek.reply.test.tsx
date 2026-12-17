@@ -409,6 +409,46 @@ it.each(['timeline', 'summary'])(
   }
 );
 
+it('omits quiet draft text from a peek and shows its public replacement', () => {
+  const root = message(ROOT, ME, 1, 'Plan');
+  const older = message('$older', ME, 5, 'Earlier result');
+  const quiet = message('$quiet', AGENT, 10, 'Private checkpoint');
+  Object.assign(quiet.getOriginalContent(), {
+    msgtype: 'm.notice',
+    'io.mindroom.quiet_progress': true,
+    'io.mindroom.suppress_push': true,
+    'io.mindroom.stream_status': 'streaming',
+  });
+  const { mx, show, thread } = fixture(root, [older, quiet], quiet);
+  const stop = registerTrustClient(mx);
+  try {
+    show();
+    expect(screen.getByText('Earlier result')).toBeTruthy();
+    expect(screen.queryByText('Private checkpoint')).toBeNull();
+    act(() => {
+      quiet.makeReplaced(
+        new MatrixEvent({
+          ...quiet.event,
+          event_id: '$finish',
+          origin_server_ts: 20,
+          content: {
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$quiet' },
+            'm.new_content': {
+              msgtype: 'm.text',
+              body: 'Public result',
+              'io.mindroom.stream_status': 'completed',
+            },
+          },
+        })
+      );
+      thread.emit(ThreadEvent.Update, thread);
+    });
+    expect(screen.getByText('Public result')).toBeTruthy();
+  } finally {
+    stop();
+  }
+});
+
 it('brings a finishing reply forward without promoting later ordinary edits', () => {
   const root = message(ROOT, ME, 1, 'Plan');
   const agent = message('$agent', AGENT, 10, 'Checking');

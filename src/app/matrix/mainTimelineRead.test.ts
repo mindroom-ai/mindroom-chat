@@ -98,6 +98,25 @@ describe('main timeline read state', () => {
     expect(roomHaveUnread(client, makeRoom({ main: [older, quiet] }))).toBe(true);
   });
 
+  it('uses a trusted wire hint while waiting for keys, not after a visible decryption', async () => {
+    const visible = message('$visible', 2000, '@mindroom_fixture:example.org');
+    const encrypted = new MatrixEvent({
+      ...visible.event,
+      type: 'm.room.encrypted',
+      content: {
+        'io.mindroom.quiet_progress': true,
+        'io.mindroom.suppress_push': true,
+        'io.mindroom.stream_status': 'streaming',
+      },
+    });
+    const room = makeRoom({ main: [encrypted] });
+    expect(roomHaveUnread(client, room)).toBe(false);
+    await encrypted.attemptDecryption({
+      decryptEvent: async () => ({ clearEvent: visible.event }),
+    } as never);
+    expect(roomHaveUnread(client, room)).toBe(true);
+  });
+
   it.each(['completed', 'error'])(
     'counts a quiet promotion to %s after the notice was read',
     (status) => {
