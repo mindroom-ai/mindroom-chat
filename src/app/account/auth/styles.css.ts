@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
+import { corner } from '../../ui/styles/corners';
 
 const mist = (strength: number) =>
   `color-mix(in srgb, ${color.Background.Container} ${strength}%, transparent)`;
@@ -66,7 +67,7 @@ export const AuthCard = style({
   position: 'relative',
   zIndex: 1,
   maxInlineSize: toRem(460),
-  borderRadius: config.radii.R400,
+  borderRadius: corner.panel,
   border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   boxShadow: color.Surface.Container,
   overflow: 'hidden',
