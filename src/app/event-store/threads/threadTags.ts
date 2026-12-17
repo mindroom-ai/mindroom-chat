@@ -43,6 +43,32 @@ export type ThreadTagsContent = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  if (!isRecord(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+/** An empty removal, or a backend draft-only reopen that retains only its provenance. */
+export const isThreadTagTombstone = (content: unknown): boolean => {
+  if (!isPlainRecord(content)) return false;
+  const keys = Object.keys(content);
+  if (keys.length === 0) return true;
+  if (keys.length !== 1 || keys[0] !== 'com.mindroom.turn_restrictions') return false;
+
+  const restrictions = content['com.mindroom.turn_restrictions'];
+  if (!isPlainRecord(restrictions)) return false;
+  const fields = Object.keys(restrictions);
+  return (
+    fields.length === 2 &&
+    fields.includes('denied') &&
+    fields.includes('no_tools') &&
+    Array.isArray(restrictions.denied) &&
+    restrictions.denied.length === 0 &&
+    restrictions.no_tools === true
+  );
+};
+
 const normalizeNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
 
@@ -194,10 +220,10 @@ export const buildPerTagStateKey = (threadRootId: string, tagName: string): stri
 
 /**
  * Parse flat per-tag event content into TagMetadata.
- * Empty content is treated as a tombstone and returns null.
+ * Tombstones and malformed content return null.
  */
 export const parsePerTagContent = (content: unknown): TagMetadata | null => {
-  if (!isRecord(content) || Object.keys(content).length === 0) {
+  if (isThreadTagTombstone(content)) {
     return null;
   }
 
@@ -269,14 +295,14 @@ export const aggregateThreadTagEvents = (events: MatrixEvent[]): Map<string, Thr
     const { threadRootId, tagName } = parsedStateKey;
     const content = event.getContent();
 
-    if (isRecord(content) && Object.keys(content).length === 0) {
+    if (isThreadTagTombstone(content)) {
       const tombstones = perTagTombstonesByThread.get(threadRootId) ?? new Set<string>();
       tombstones.add(tagName);
       perTagTombstonesByThread.set(threadRootId, tombstones);
       return;
     }
 
-    const record = parsePerTagContent(content);
+    const record = parseTagMetadata(content);
     if (!record) {
       return;
     }

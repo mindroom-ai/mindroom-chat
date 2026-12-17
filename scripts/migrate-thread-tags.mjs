@@ -23,6 +23,33 @@ const ISO_8601 = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+const isPlainRecord = (value) => {
+  if (!isRecord(value)) return false;
+  const prototype = /** @type {unknown} */ (Object.getPrototypeOf(value));
+  return prototype === Object.prototype || prototype === null;
+};
+
+/** @param {unknown} content */
+const isThreadTagTombstone = (content) => {
+  if (!isPlainRecord(content)) return false;
+  const keys = Object.keys(content);
+  if (keys.length === 0) return true;
+  if (keys.length !== 1 || keys[0] !== 'com.mindroom.turn_restrictions') return false;
+
+  const restrictions = content['com.mindroom.turn_restrictions'];
+  if (!isPlainRecord(restrictions)) return false;
+  const fields = Object.keys(restrictions);
+  return (
+    fields.length === 2 &&
+    fields.includes('denied') &&
+    fields.includes('no_tools') &&
+    Array.isArray(restrictions.denied) &&
+    restrictions.denied.length === 0 &&
+    restrictions.no_tools === true
+  );
+};
+
 /** @param {unknown} value */
 const nonEmpty = (value) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
 
@@ -118,7 +145,7 @@ const aggregate = (stateByKey, server) => {
       if (Object.keys(tags).length > 0) legacy.set(stateKey, tags);
       return;
     }
-    if (isRecord(content) && Object.keys(content).length === 0) {
+    if (isThreadTagTombstone(content)) {
       const set = tombstones.get(perTag.threadRootId) ?? new Set();
       set.add(perTag.tagName);
       tombstones.set(perTag.threadRootId, set);
@@ -161,7 +188,7 @@ export const collectRoomState = (events, viewer) => {
   const servers = new Set([serverOf(viewer)]);
   events.forEach((event) => {
     if (event?.type === THREAD_TAGS_EVENT && typeof event.state_key === 'string') {
-      stateByKey.set(event.state_key, { sender: event.sender, content: event.content ?? {} });
+      stateByKey.set(event.state_key, { sender: event.sender, content: event.content });
     } else if (
       event?.type === 'm.room.member' &&
       typeof event.state_key === 'string' &&
@@ -188,7 +215,7 @@ export const collectRoomState = (events, viewer) => {
     const perTag = parsePerTagStateKey(stateKey);
     if (perTag) {
       const key = perTagStateKey(perTag.threadRootId, perTag.tagName);
-      if (isRecord(content) && Object.keys(content).length === 0) perTagTombstones.add(key);
+      if (isThreadTagTombstone(content)) perTagTombstones.add(key);
       else {
         const metadata = tagMetadata(content);
         if (metadata) perTagRecords.set(key, metadata);

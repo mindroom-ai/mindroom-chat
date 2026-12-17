@@ -8,6 +8,7 @@ import {
   collectAvailableTags,
   getDisplayTags,
   isThreadResolved,
+  isThreadTagTombstone,
   isValidTagName,
   MINDROOM_THREAD_TAGS_EVENT,
   normalizeTagName,
@@ -319,6 +320,53 @@ describe('collectAvailableTags', () => {
 });
 
 describe('aggregateThreadTagEvents', () => {
+  const restrictions = 'com.mindroom.turn_restrictions';
+  const draftReopen = { [restrictions]: { denied: [], no_tools: true } };
+  const resolvedKey = '["$root","resolved"]';
+  const resolved = { set_by: '@alice:example.com', set_at: ISO_1 };
+
+  it('reopens with only draft provenance, with or without legacy tags', () => {
+    const canonical = makeThreadTagsEvent(resolvedKey, draftReopen);
+    const blocked = { set_by: resolved.set_by, set_at: ISO_2 };
+    const legacy = makeThreadTagsEvent('$root', { tags: { resolved, blocked } });
+
+    expect(isThreadTagTombstone(draftReopen)).toBe(true);
+    expect(parsePerTagContent(draftReopen)).toBeNull();
+    expect(aggregateThreadTagEvents([canonical]).has('$root')).toBe(false);
+    expect(aggregateThreadTagEvents([legacy, canonical]).get('$root')).toEqual({
+      tags: { blocked },
+    });
+  });
+
+  it.each([
+    { [restrictions]: { denied: [], no_tools: 1 } },
+    { [restrictions]: { denied: [], no_tools: 'true' } },
+    { [restrictions]: { denied: [], no_tools: false } },
+    { [restrictions]: { no_tools: true } },
+    { [restrictions]: { denied: ['automation:write'], no_tools: true } },
+    { [restrictions]: { denied: [], no_tools: true, extra: true } },
+    { ...draftReopen, extra: true },
+  ])('ignores canonical near-miss %j without suppressing legacy resolution', (content) => {
+    const canonical = makeThreadTagsEvent(resolvedKey, content);
+    const legacy = makeThreadTagsEvent('$root', { tags: { resolved } });
+
+    expect(isThreadTagTombstone(content)).toBe(false);
+    expect(aggregateThreadTagEvents([canonical]).has('$root')).toBe(false);
+    expect(aggregateThreadTagEvents([legacy, canonical]).get('$root')).toEqual({
+      tags: { resolved },
+    });
+  });
+
+  it('keeps an active resolved record with draft provenance', () => {
+    const content = { ...resolved, ...draftReopen };
+    expect(isThreadTagTombstone(content)).toBe(false);
+    expect(
+      aggregateThreadTagEvents([makeThreadTagsEvent(resolvedKey, content)]).get('$root')
+    ).toEqual({
+      tags: { resolved },
+    });
+  });
+
   it('merges legacy-only room state', () => {
     const events = [
       makeThreadTagsEvent('$root', {

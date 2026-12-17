@@ -8,6 +8,41 @@ import {
 import { MINDROOM_THREAD_TAGS_EVENT } from '../event-store/threads/threadTags';
 
 describe('migrate-thread-tags script helpers', () => {
+  it.each([true, 1])(
+    'protects draft-reopen provenance only when no_tools is boolean true (%j)',
+    (noTools) => {
+      const sender = '@alice:example.org';
+      const stateKey = '["$root","resolved"]';
+      const resolved = { set_by: sender, set_at: '2026-04-07T00:00:01.000Z' };
+      const state = (state_key: string, content: unknown) => ({
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        state_key,
+        sender,
+        content,
+      });
+      const collected = collectRoomState(
+        [
+          state('$root', { tags: { resolved } }),
+          state(stateKey, { 'com.mindroom.turn_restrictions': { denied: [], no_tools: noTools } }),
+        ],
+        sender
+      );
+      const migration = buildMigrationPlans(collected);
+      expect(changedThreads(collected, migration)).toEqual([]);
+      if (noTools === true) {
+        expect(collected.perTagTombstones.has(stateKey)).toBe(true);
+        expect(collected.merged.get('$root')).toBeUndefined();
+        expect(migration.totalWrites).toBe(0);
+        expect(migration.plans[0]?.skipped).toEqual([
+          { tagName: 'resolved', reason: 'canonical tombstone exists' },
+        ]);
+      } else {
+        expect(collected.perTagTombstones.has(stateKey)).toBe(false);
+        expect(collected.merged.get('$root')?.tags.resolved).toEqual(resolved);
+      }
+    }
+  );
+
   it('tombstones malformed legacy state keys even when no valid tags survive parsing', () => {
     const collectedState = collectRoomState(
       [
