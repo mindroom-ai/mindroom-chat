@@ -17,9 +17,12 @@ import {
 import { getLocalizedThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
 import { formatNumber } from '../lib/localDigits';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { getCachedLongTextContent } from '../matrix/protocol/longText';
+import { sanitizeContentForSender } from '../matrix/protocol/untrustedContent';
 import { trimReplyFromBody } from '../matrix/room';
 import { getFormattedMessageBody, getMediaCaption } from '../messages/content/bodyUrls';
 import { RenderBody } from '../messages/content/RenderBody';
+import { getRenderableLongTextSource } from '../messages/content/renderableLongText';
 import { withTextBodyHtmlFallback } from '../messages/content/textBodyHtmlFallback';
 import {
   getPassiveMessageHtmlParser,
@@ -210,6 +213,7 @@ export function TimelineMinimap({
   onScrub,
 }: TimelineMinimapProps) {
   const { t, i18n } = useTranslation();
+  const mx = useMatrixClient();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const railRef = useRef<HTMLButtonElement>(null);
   const previewBodyRef = useRef<HTMLDivElement>(null);
@@ -293,8 +297,19 @@ export function TimelineMinimap({
       ? 0
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
   const railHeight = resolveTimelineMinimapHeightStyle(items.length);
-  const content = activeItem && getContent(activeItem.bodyEvent);
+  const bodyEvent = shouldHide ? undefined : activeItem?.bodyEvent;
+  const rowContent = bodyEvent && getContent(bodyEvent);
+  const sidecar = rowContent && getRenderableLongTextSource(rowContent, false, bodyEvent);
+  // Like Thread Peek, use the already-loaded body or its formatted preview without hydrating.
+  const content = sidecar
+    ? sanitizeContentForSender(
+        getCachedLongTextContent(sidecar, mx) ?? sidecar.previewContent,
+        bodyEvent?.getSender(),
+        false
+      )
+    : rowContent;
   const text =
+    !!sidecar ||
     content?.msgtype === MsgType.Text ||
     content?.msgtype === MsgType.Notice ||
     content?.msgtype === MsgType.Emote;

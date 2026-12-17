@@ -247,7 +247,7 @@ const minimapJump = async (page: Page, engine: string, form: Form, testInfo: Tes
   await page.mouse.down();
   await page.mouse.move(railBox.x + 80, railBox.y + railBox.height - 2, { steps: 10 });
   await expect(
-    slider.getByText(REPLY),
+    page.getByTestId('timeline-minimap').getByText(REPLY),
     `minimap preview stays visible during off-rail drag (${engine}, ${form})`
   ).toBeVisible();
   await expectLanded(page, seeded.reply, `${engine}, ${form}, minimap drag bottom`);

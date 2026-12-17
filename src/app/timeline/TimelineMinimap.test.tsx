@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, MatrixEvent } from 'matrix-js-sdk';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import * as attachmentRepository from '../event-store/cache/attachmentRepository';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { TimelineMinimap as Rail, useTimelineMinimapInView } from './TimelineMinimap';
 import * as css from './TimelineMinimap.css';
@@ -193,6 +195,51 @@ describe('TimelineMinimap', () => {
     );
     expect(rail.getAttribute('aria-valuetext')).toBe('Use the south pier instead?');
   });
+
+  it.each(['warm', 'cold'] as const)(
+    'shows a formatted long message without requesting hydration (%s cache)',
+    async (cache) => {
+      const bodyEvent = message(`$long-${cache}`, {
+        msgtype: 'm.file',
+        url: `mxc://example.org/long-${cache}`,
+        filename: 'message-content.json',
+        body: 'Can we try **the route**? ||Hidden waypoint||\n\n[Message continues in attached file]',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
+      if (cache === 'warm') {
+        await hydrateLongTextSource(
+          getLongTextSource(bodyEvent.getContent())!,
+          async () =>
+            JSON.stringify({
+              msgtype: 'm.text',
+              body: 'Is the marked route usable? Hidden waypoint',
+              format: 'org.matrix.custom.html',
+              formatted_body:
+                '<p>Is the <strong>marked route</strong> usable? <span data-mx-spoiler>Hidden waypoint</span></p>',
+            }),
+          mx
+        );
+      }
+      const hydrate = vi.spyOn(attachmentRepository, 'hydrateCachedLongText');
+      const items = [item('$root', 'First turn'), { id: bodyEvent.getId()!, bodyEvent }];
+      const { container } = render(
+        <TimelineMinimap items={items} stripMap={new Map()} onSelect={vi.fn()} />
+      );
+      const rail = screen.getByRole('slider');
+      fireEvent.focus(rail);
+      fireEvent.keyDown(rail, { key: 'ArrowDown' });
+      const preview = container.querySelector(`.${css.MinimapPreviewBody}`);
+      const question = cache === 'warm' ? 'Is the marked route usable?' : 'Can we try the route?';
+      expect(preview?.querySelector('strong')?.textContent).toBe(
+        cache === 'warm' ? 'marked route' : 'the route'
+      );
+      expect(preview?.textContent ?? '').toContain(question);
+      expect(preview?.textContent ?? '').not.toContain('Hidden waypoint');
+      expect(rail.getAttribute('aria-valuetext') ?? '').toContain(question);
+      expect(rail.getAttribute('aria-valuetext') ?? '').not.toContain('Hidden waypoint');
+      expect(hydrate).not.toHaveBeenCalled();
+    }
+  );
 
   it('jumps on a plain Space or Enter, never on a chord, which it still cancels, or a key another listener took', () => {
     const onSelect = vi.fn();
