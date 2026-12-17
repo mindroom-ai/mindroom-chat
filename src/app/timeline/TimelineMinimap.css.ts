@@ -5,6 +5,7 @@ import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { motion } from '../ui/styles/Motion.css';
 import { controlsTopInset, footerInset } from '../ui/styles/RoomOverlay.css';
 import { transition } from '../ui/styles/transition';
+import { VerticalScrollFade } from '../ui/verticalScrollFade.css';
 
 /**
  * Left-edge conversation minimap ported from the t3code timeline. The rail
@@ -168,7 +169,7 @@ export const MinimapPreviewCard = style([
     padding: `${toRem(10)} ${toRem(12)}`,
     borderRadius: corner.card,
     color: color.Surface.OnContainer,
-    fontSize: config.fontSize.B300,
+    fontSize: toRem(14),
     lineHeight: 1.45,
     textAlign: 'start',
     transform: 'translateY(-50%)',
@@ -184,7 +185,10 @@ export const MinimapPreviewMeta = style({
   fontVariantNumeric: 'tabular-nums',
 });
 
-export const MinimapPreviewBody = style({ minBlockSize: 0, overflow: 'clip' });
+export const MinimapPreviewBody = style([
+  VerticalScrollFade,
+  { minBlockSize: 0, overflow: 'clip' },
+]);
 
 globalStyle(`${MinimapPreviewCard} pre, ${MinimapPreviewCard} pre code`, {
   whiteSpace: 'pre-wrap',

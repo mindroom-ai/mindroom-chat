@@ -37,6 +37,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const previewBodySelector = `.${css.MinimapPreviewBody.replaceAll(' ', '.')}`;
+
 const ME = '@reader:example.org';
 const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
 const message = (id: string, content: Record<string, unknown>) =>
@@ -137,23 +139,36 @@ describe('TimelineMinimap', () => {
           '<mx-reply>Quoted history</mx-reply><p>Check the <strong>route</strong>.</p>' +
           '<p>See <a href="https://example.org/route">the map</a> or https://example.org/backup.</p>' +
           '<pre><code>next_stop()</code></pre><img src="mxc://example.org/file" alt="map sketch">' +
+          '<ul><li>[x] Checked the map</li><li>[ ] Confirm the route</li></ul>' +
+          '<p>Permit<sup class="footnote-ref"><a id="fnref1" href="#fn1">[1]</a></sup></p>' +
+          '<section class="footnotes"><ol class="footnotes-list"><li id="fn1" class="footnote-item">' +
+          'The west gate closes at dusk.</li></ol></section>' +
           '<details><summary>Notes</summary>Closed notes</details><span data-mx-spoiler>Hidden stop</span>',
       },
     });
     bodyEvent.makeReplaced(replacement);
     // Thread bootstrap can load the replacement alongside the two actual messages.
     rerender(show([bodyEvent, replacement, next]));
-    const preview = container.querySelector(`.${css.MinimapPreviewBody}`);
+    const preview = container.querySelector(previewBodySelector);
     expect(preview?.querySelector('strong')?.textContent).toBe('route');
     expect(preview?.querySelector('pre code')?.textContent).toBe('next_stop()');
     expect(preview?.textContent).toContain('the map');
     expect(preview?.textContent).toContain('map sketch');
+    expect(Array.from(preview?.querySelectorAll('ul > li') ?? [], (li) => li.textContent)).toEqual([
+      '[x] Checked the map',
+      '[ ] Confirm the route',
+    ]);
+    expect(preview?.querySelector('sup')?.textContent).toBe('[1]');
+    expect(preview?.querySelector('ol li')?.textContent).toBe('The west gate closes at dusk.');
+    expect(preview?.querySelector('[id]')).toBeNull();
     expect(rail.getAttribute('aria-valuetext') ?? '').toContain('Check the route.');
     expect(preview?.textContent).not.toMatch(
       /Original route|Plain fallback|Quoted history|Closed notes|Hidden stop/
     );
     expect(rail.childElementCount).toBe(2); // Only the painted ticks are inside the button.
-    expect(container.querySelector('a, details, img, [tabindex], [role="button"]')).toBeNull();
+    expect(
+      container.querySelector('a, details, img, input, [tabindex], [role="button"]')
+    ).toBeNull();
     expect(container.querySelectorAll('button')).toHaveLength(1);
 
     fireEvent.keyDown(rail, { key: 'End' });
@@ -174,13 +189,34 @@ describe('TimelineMinimap', () => {
     expect(value).toContain('next_stop()');
     expect(value).toContain('map sketch');
     expect(value).toContain('Notes');
+    expect(value).toContain('[x] Checked the map');
+    expect(value).toContain('[ ] Confirm the route');
+    expect(value).toContain('Permit[1]');
+    expect(value).toContain('The west gate closes at dusk.');
     expect(value).not.toMatch(
       /Original route|Plain fallback|Quoted history|Closed notes|Hidden stop/
     );
 
     fireEvent.blur(rail);
-    expect(container.querySelector(`.${css.MinimapPreviewBody}`)).toBeNull();
+    expect(container.querySelector(previewBodySelector)).toBeNull();
     expect(rail.getAttribute('aria-valuetext') ?? '').not.toContain('Check the route.');
+  });
+
+  it('rechecks preview overflow when the same message remounts after the rail is hidden', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(80);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(20);
+    const items = [item('$fallback', ''), ITEMS[1]!];
+    const show = (rows: typeof items) => (
+      <TimelineMinimap items={rows} stripMap={new Map()} onSelect={vi.fn()} />
+    );
+    const { container, rerender } = render(show(items));
+    const preview = () => container.querySelector(previewBodySelector);
+    fireEvent.focus(screen.getByRole('slider'));
+    expect(preview()?.hasAttribute('data-more-end')).toBe(true);
+    rerender(show(items.slice(0, 1)));
+    expect(preview()).toBeNull();
+    rerender(show(items));
+    expect(preview()?.hasAttribute('data-more-end')).toBe(true);
   });
 
   it('strips the Matrix reply quote from a plain media caption and the slider value', () => {
@@ -203,7 +239,7 @@ describe('TimelineMinimap', () => {
     const rail = screen.getByRole('slider');
     fireEvent.focus(rail);
     fireEvent.keyDown(rail, { key: 'ArrowDown' });
-    expect(container.querySelector(`.${css.MinimapPreviewBody}`)?.textContent).toBe(
+    expect(container.querySelector(previewBodySelector)?.textContent).toBe(
       'Use the south pier instead?'
     );
     expect(rail.getAttribute('aria-valuetext')).toBe('Use the south pier instead?');
@@ -250,7 +286,7 @@ describe('TimelineMinimap', () => {
     );
     const rail = screen.getByRole('slider');
     fireEvent.focus(rail);
-    const preview = container.querySelector(`.${css.MinimapPreviewBody}`);
+    const preview = container.querySelector(previewBodySelector);
     expect(preview?.querySelector('[data-mindroom-paste-badge]')?.textContent).toBe(
       'Pasted text · 33.7K chars'
     );
@@ -294,7 +330,7 @@ describe('TimelineMinimap', () => {
       const rail = screen.getByRole('slider');
       fireEvent.focus(rail);
       fireEvent.keyDown(rail, { key: 'ArrowDown' });
-      const preview = container.querySelector(`.${css.MinimapPreviewBody}`);
+      const preview = container.querySelector(previewBodySelector);
       const question = cache === 'warm' ? 'Is the marked route usable?' : 'Can we try the route?';
       expect(preview?.querySelector('strong')?.textContent).toBe(
         cache === 'warm' ? 'marked route' : 'the route'

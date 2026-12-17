@@ -30,6 +30,7 @@ import {
 } from '../messages/html/react-custom-html-parser';
 import { revealDirectionControls } from '../ui/directional';
 import { blockSelection } from '../ui/dragSelection';
+import { useVerticalScrollFade } from '../ui/useVerticalScrollFade';
 import {
   TIMELINE_MINIMAP_MAX_SLOTS,
   TIMELINE_MINIMAP_MIN_ITEMS,
@@ -331,6 +332,8 @@ export function TimelineMinimap({
   const valueText = customBody
     ? undefined
     : revealDirectionControls(body.replace(/\s+/g, ' ').trim()) || messageLabel;
+
+  useVerticalScrollFade(previewBodyRef, bodyEvent ? 1 : 0, customBody ?? body);
 
   useLayoutEffect(() => {
     if (shouldHide || !customBody) return;

@@ -871,7 +871,7 @@ export const getReactCustomHtmlParser = (
           );
         }
         case 'ul': {
-          const taskList = isTaskList(children);
+          const taskList = !params.noninteractive && isTaskList(children);
           return (
             <ul
               {...props}
@@ -891,6 +891,8 @@ export const getReactCustomHtmlParser = (
         case 'li': {
           const footnoteId = isFootnoteId(attribs.id) ? attribs.id : undefined;
           if (footnoteId || hasClass(attribs.class, 'footnote-item')) {
+            if (params.noninteractive)
+              return <li>{domToReact(children as DOMNode[], parserOptions)}</li>;
             const { id: _rawId, ...restProps } = props;
             return (
               <FootnoteItem
@@ -902,6 +904,7 @@ export const getReactCustomHtmlParser = (
               </FootnoteItem>
             );
           }
+          if (params.noninteractive) return undefined;
           if (domNode.parent && isTag(domNode.parent) && domNode.parent.name === 'ul') {
             const task = extractTaskListItem(children);
             if (task) {
