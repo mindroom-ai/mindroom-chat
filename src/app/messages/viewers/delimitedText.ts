@@ -44,10 +44,12 @@ function sniffDelimiter(text: string): Delimiter {
   }
   if (!quoted && end === text.length && recordStart < end && records.length < 20)
     records.push(counts);
-  if (records.length < 2) return ',';
-  // Prefer comma on ties. Infer the alternatives only when every sampled record agrees.
+  const header = records[0];
+  // A comma in the header wins even if some records are ragged. An explicit sep= can override it.
+  if (!header || records.length < 2 || header[0]) return ',';
+  // Infer alternatives only when every sampled record agrees.
   const consistent = DELIMITERS.findIndex(
-    (_, i) => (records[0]?.[i] ?? 0) > 0 && records.every((record) => record[i] === records[0]?.[i])
+    (_, i) => (header[i] ?? 0) > 0 && records.every((record) => record[i] === header[i])
   );
   return DELIMITERS[consistent] ?? ',';
 }

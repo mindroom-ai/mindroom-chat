@@ -74,6 +74,39 @@ describe('readXlsx', () => {
     await expect(mac.readSheet(0, signal())).resolves.toMatchObject({ rows: [['1904-01-01']] });
   });
 
+  it('handles elapsed formats across styles but ignores escaped and unclosed bracket literals', async () => {
+    const workbook = await read({
+      ...workbookParts,
+      'xl/styles.xml': `<styleSheet><numFmts>
+        <numFmt numFmtId="164" formatCode="[hh]"/>
+        <numFmt numFmtId="165" formatCode="[Red]0\\m"/>
+        <numFmt numFmtId="166" formatCode="${'['.repeat(1000)}months"/>
+      </numFmts><cellXfs><xf numFmtId="164"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs></styleSheet>`,
+      [first]: worksheet(
+        `<row>${[0, 1, 2, 3].map((i) => `<c s="${i}"><v>61</v></c>`).join('')}</row>`
+      ),
+    });
+    await expect(workbook.readSheet(0, signal())).resolves.toMatchObject({
+      rows: [['1900-03-01', '1900-03-01', '61', '61']],
+    });
+  });
+
+  it.each([
+    [
+      'a long custom format',
+      `<numFmts><numFmt numFmtId="164" formatCode="${'y'.repeat(1025)}"/></numFmts>`,
+    ],
+    [
+      'too many custom formats',
+      `<numFmts>${Array.from({ length: 1025 }, (_, i) => `<numFmt numFmtId="${164 + i}" formatCode="0"/>`).join('')}</numFmts>`,
+    ],
+    ['too many cell styles', `<cellXfs>${'<xf/>'.repeat(65_537)}</cellXfs>`],
+  ])('rejects workbooks with %s', async (_, styles) => {
+    await expect(
+      read({ ...workbookParts, 'xl/styles.xml': `<styleSheet>${styles}</styleSheet>` })
+    ).rejects.toMatchObject({ code: 'tooLarge' });
+  });
+
   it.each(['A50001', 'GS2', 'GR50000'])(
     'truncates before allocating an excessive sparse rectangle: %s',
     async (coordinate) => {

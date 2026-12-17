@@ -48,6 +48,20 @@ describe('parseDelimitedText', () => {
     expect(csv('')).toMatchObject({ data: { headers: [], rows: [] } });
   });
 
+  it('keeps comma as the separator in a ragged CSV with literal semicolons', () => {
+    expect(csv('name,note;tag\npear,fresh;green,\nplum,ripe;purple')).toEqual({
+      status: 'ok',
+      data: {
+        headers: ['name', 'note;tag', ''],
+        rows: [
+          ['pear', 'fresh;green', ''],
+          ['plum', 'ripe;purple', ''],
+        ],
+        truncated: false,
+      },
+    });
+  });
+
   it('does not claim a malformed quoted record or an oversized source is a table', () => {
     expect(csv('a,b\n"unterminated')).toEqual({ status: 'invalid' });
     expect(csv('a,b\n"quoted"unexpected')).toEqual({ status: 'invalid' });

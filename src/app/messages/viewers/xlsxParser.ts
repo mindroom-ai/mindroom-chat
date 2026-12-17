@@ -11,6 +11,9 @@ import { isSafeZipPath, openZip, ZipError, type ZipReader } from './zipReader';
 
 const MAX_SHEETS = 50;
 const MAX_SHARED_STRINGS = 200_000;
+const MAX_CUSTOM_FORMATS = 1_024;
+const MAX_FORMAT_CHARS = 1_024;
+const MAX_CELL_STYLES = 65_536;
 const XML_DECODER = new TextDecoder('utf-8', { fatal: true });
 const INVALID = () => new ZipError('invalid');
 
@@ -81,34 +84,55 @@ function worksheetPath(target: string): string | undefined {
   return path;
 }
 
-function isDateFormat(id: number, format?: string): boolean {
-  if (
+function isBuiltInDateFormat(id: number): boolean {
+  return (
     (id >= 14 && id <= 22) ||
     (id >= 27 && id <= 36) ||
     (id >= 45 && id <= 47) ||
     (id >= 50 && id <= 58)
-  )
-    return true;
-  if (!format) return false;
-  const tokens = format.replace(/"[^"]*"|[\\_*]./g, '');
-  return /\[(?:h+|m+|s+)\]/i.test(tokens) || /[ymdhs]/i.test(tokens.replace(/\[[^\]]*\]/g, ''));
+  );
+}
+
+function isCustomDateFormat(format: string): boolean {
+  for (let i = 0; i < format.length; i += 1) {
+    const token = format.charAt(i);
+    if (token === '\\' || token === '_' || token === '*') {
+      i += 1;
+    } else if (token === '"' || token === '[') {
+      const end = format.indexOf(token === '[' ? ']' : '"', i + 1);
+      if (end === -1) return false;
+      // Brackets usually hold conditions or colors; [h], [mm], etc. mean elapsed time.
+      if (token === '[' && /^(?:h+|m+|s+)$/i.test(format.slice(i + 1, end))) return true;
+      i = end;
+    } else if (/[ymdhs]/i.test(token)) return true;
+  }
+  return false;
 }
 
 function readDateStyles(root: Element | undefined): boolean[] {
   if (!root) return [];
-  const formats = new Map<number, string>();
+  const formats = new Map<number, boolean>();
   const numFmts = child(root, 'numFmts');
   if (numFmts) {
-    for (const fmt of elements(numFmts, 'numFmt'))
-      formats.set(Number(fmt.getAttribute('numFmtId')), fmt.getAttribute('formatCode') ?? '');
+    for (const fmt of elements(numFmts, 'numFmt')) {
+      const id = Number(fmt.getAttribute('numFmtId'));
+      const format = fmt.getAttribute('formatCode') ?? '';
+      if (formats.size >= MAX_CUSTOM_FORMATS || format.length > MAX_FORMAT_CHARS)
+        throw new ZipError('tooLarge');
+      if (formats.has(id)) throw INVALID();
+      formats.set(id, isCustomDateFormat(format));
+    }
   }
   const cellXfs = child(root, 'cellXfs');
-  return cellXfs
-    ? Array.from(elements(cellXfs, 'xf'), (xf) => {
-        const id = Number(xf.getAttribute('numFmtId'));
-        return isDateFormat(id, formats.get(id));
-      })
-    : [];
+  const dates: boolean[] = [];
+  if (cellXfs) {
+    for (const xf of elements(cellXfs, 'xf')) {
+      if (dates.length >= MAX_CELL_STYLES) throw new ZipError('tooLarge');
+      const id = Number(xf.getAttribute('numFmtId'));
+      dates.push(isBuiltInDateFormat(id) || formats.get(id) === true);
+    }
+  }
+  return dates;
 }
 
 const DAY_MS = 86_400_000;
