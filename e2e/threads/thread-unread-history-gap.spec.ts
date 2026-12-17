@@ -386,13 +386,13 @@ for (const arrival of ['before the edge', 'at the edge', 'in the same pane'] as 
       if (new URLSearchParams(location.search).get('threadId') !== root) return;
       // This exercises takeover before the 1,500 ms reveal deadline, not the gap fallback.
       // Keep browser input, animation frames and every other timer running normally.
-      const schedule = window.setTimeout.bind(window);
-      window.setTimeout = (callback, delay, ...args: unknown[]) =>
+      const schedule = (window as Window).setTimeout.bind(window);
+      (window as Window).setTimeout = (callback, delay, ...args: unknown[]) =>
         schedule(delay === 1_500 ? () => {} : callback, delay, ...args);
       window.addEventListener(
         'thread-takeover-complete',
         () => {
-          window.setTimeout = schedule;
+          (window as Window).setTimeout = schedule;
         },
         { once: true }
       );
