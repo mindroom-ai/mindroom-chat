@@ -796,6 +796,38 @@
         "restartToUpdate": "重新啟動以更新",
         "updateInstallFailed": "無法重新啟動以安裝更新，請再試一次。"
       },
+      "meetingDetection": {
+        "section": "會議偵測",
+        "title": "提示轉錄會議",
+        "description": "其他 App 開始使用這部 Mac 的麥克風時，顯示浮動提示。只有在你選擇轉錄後才會開始錄音。",
+        "keywords": "麥克風、會議、轉錄、自動、偵測、通話、錄音、macOS",
+        "destination": "轉錄儲存位置",
+        "private": "私人：儲存到 {{name}}。",
+        "shared": "共享：{{name}} 中的成員可以閱讀轉錄。錄音開始前，請在浮動提示中確認對話。",
+        "unlisted": "已儲存的對話不在清單中。你可以保留、清除或另選一個對話。",
+        "phase": {
+          "off": "關閉",
+          "noRoom": "選擇對話",
+          "checking": "正在檢查…",
+          "ready": "就緒",
+          "unavailable": "無法使用"
+        },
+        "reason": {
+          "roomMissing": "此對話尚無法使用。",
+          "encrypted": "加密對話無法接收會議轉錄。",
+          "notJoined": "你已不在此對話中。",
+          "verificationFailed": "MindRoom 無法驗證此對話是否能用於轉錄。",
+          "unsupported": "這部 Mac 不支援會議偵測。"
+        },
+        "retry": "重試",
+        "systemAudio": "系統音訊",
+        "permission": {
+          "granted": "已允許",
+          "denied": "已拒絕",
+          "restricted": "受限制",
+          "unknown": "未確認"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "優先使用內建麥克風",
         "description": "語音輸入或錄製語音訊息時，使用此裝置的麥克風，而非耳機的麥克風（不適用於通話）。"

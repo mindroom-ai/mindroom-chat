@@ -27,6 +27,7 @@ const CONTEXT: SettingsContext = {
   macApp: false,
   hasPlugins: false,
   desktopAccess: false,
+  meetingCapture: false,
 };
 
 const rows = (stored: Partial<Settings> = {}, context: SettingsContext = CONTEXT) =>

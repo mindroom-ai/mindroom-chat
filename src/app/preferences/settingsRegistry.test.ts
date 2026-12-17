@@ -30,6 +30,7 @@ const WEB: SettingsContext = {
   macApp: false,
   hasPlugins: false,
   desktopAccess: false,
+  meetingCapture: false,
 };
 
 const translated = (key: string | undefined) => !!key && translateFromEn(key) !== key;
@@ -247,6 +248,15 @@ describe('settings registry', () => {
     expect(found({ ...WEB, nativeUpdate: true }, 'upgrade')).toEqual(['appUpdates']);
   });
 
+  it('offers meeting detection in Chats only on a supported desktop, with device scope', () => {
+    expect(getShownSettings({ ...WEB, native: true }).map(({ id }) => id)).not.toContain(
+      'meetingDetection'
+    );
+    expect(getShownSettings({ ...WEB, native: true, meetingCapture: true })).toContainEqual(
+      expect.objectContaining({ id: 'meetingDetection', page: 'chats', scope: 'device' })
+    );
+  });
+
   it('lists Media compression on Chats as an account setting and finds it by media search keywords', () => {
     const found = (query: string) =>
       searchSettings(query, getShownSettings(WEB), (key, values) => translateFromEn(key, values));
@@ -318,6 +328,7 @@ describe('settings registry', () => {
       'messageLayout',
       'messageSpacing',
       'iosMicrophonePriority',
+      'meetingDetection',
       'mediaAutoLoad',
       'encUrlPreview',
       'desktopNotifications',
@@ -342,6 +353,7 @@ describe('settings registry', () => {
       'themeId',
       'pageZoom',
       'iosMicrophonePriority',
+      'meetingDetection',
       'encUrlPreview',
       'sendErrorReports',
     ].forEach((key) => expect(storedKeys, key).not.toContain(key));

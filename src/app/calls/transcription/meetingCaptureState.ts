@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { MeetingCaptureErrorCode, MeetingCaptureStatus } from '../../lib/meetingCaptureTypes';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import type { MeetingDetectionPreference } from '../../preferences/meetingDetection';
 import type { createMeetingController } from './meetingController';
 
 export type Destination = { id: string; label: string; personal: boolean };
@@ -36,6 +37,14 @@ export type MeetingWatcherOptions = {
   roomIds: readonly string[];
   preferred: string | null;
   ignored: readonly string[];
+};
+
+export type LocalMeetingWatcherPref = MeetingDetectionPreference;
+export type LocalWatcherStatus = {
+  phase: 'off' | 'noRoom' | 'checking' | 'ready' | 'unavailable';
+  roomId: string | null;
+  destination?: Destination;
+  reason?: 'roomMissing' | 'encrypted' | 'notJoined' | 'verificationFailed' | 'unsupported';
 };
 
 type Owner = ReturnType<typeof createMeetingController>;
@@ -118,4 +127,18 @@ export const useMeetingWatcher = (options?: MeetingWatcherOptions) => {
     owner.setWatcher(options);
     return () => owner.setWatcher();
   }, [options, owner]);
+};
+
+/** Settings reads the local choice, not the SDK's combined native watcher flag. */
+export const useLocalMeetingWatcherStatus = () => {
+  const owner = useAccount()?.owner;
+  return useSyncExternalStore(
+    owner?.subscribe ?? subscribe,
+    owner?.getLocalWatcherStatus ?? empty,
+    empty
+  );
+};
+
+export const recheckLocalWatcher = (client: MatrixClient) => {
+  if (account?.client === client) account.owner.recheckLocalWatcher();
 };

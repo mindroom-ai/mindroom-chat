@@ -20,7 +20,7 @@ afterEach(async () => {
   await Promise.all(teardown.splice(0).map((dispose) => dispose()));
 });
 
-function rig() {
+function rig(initialStatus?: Promise<MeetingCaptureStatus>) {
   let destination: typeof shared | undefined = shared;
   let sink: ((event: MeetingCaptureEvent) => void) | undefined;
   let watcherEnabled = false;
@@ -32,7 +32,7 @@ function rig() {
   });
   const emit = (event: MeetingCaptureEvent) => sink?.(event);
   const host = {
-    getStatus: vi.fn(getStatus),
+    getStatus: vi.fn(() => initialStatus ?? getStatus()),
     setWatcherConfig: vi.fn(async (next: MeetingWatcherConfig) => {
       watcherEnabled = next.enabled;
       return getStatus();
@@ -1243,3 +1243,110 @@ it.each(['upload', 'leave'] as const)(
     expect(x.host.notifySaved).not.toHaveBeenCalled();
   }
 );
+
+it('waits for confirmed host support, then keeps local and SDK offers distinct', async () => {
+  let reply!: (status: MeetingCaptureStatus) => void;
+  const x = rig(
+    new Promise((resolve) => {
+      reply = resolve;
+    })
+  );
+  x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+  x.controller.setWatcher({ ...suggestedRooms, roomIds: [shared.id, personal.id] });
+  await Promise.resolve();
+  expect(x.resolveDispatch).not.toHaveBeenCalled();
+  const initial = {
+    supported: false,
+    watcherEnabled: false,
+    activeSession: null,
+    permissions: { microphone: 'granted', systemAudio: 'granted' },
+  } as const;
+  reply(initial);
+  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().reason).toBe('unsupported'));
+  expect(x.resolveDispatch).not.toHaveBeenCalled();
+
+  x.emit({ type: 'status', status: { ...initial, supported: true } });
+  await vi.waitFor(() =>
+    expect(x.controller.getLocalWatcherStatus()).toEqual({
+      phase: 'ready',
+      roomId: personal.id,
+      destination: { id: personal.id, label: personal.label, personal: true },
+    })
+  );
+  expect(x.resolveDispatch).toHaveBeenCalledWith(personal.id, expect.any(AbortSignal), true);
+  expect(x.resolveDispatch).toHaveBeenCalledWith(shared.id, expect.any(AbortSignal), false);
+  expect(x.resolveDispatch).toHaveBeenCalledWith(personal.id, expect.any(AbortSignal), false);
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+    destinations: [{ id: personal.id }, { id: shared.id }],
+    defaultDestinationId: personal.id,
+  });
+
+  x.controller.setWatcher({ ...suggestedRooms, enabled: false });
+  await vi.waitFor(() =>
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+      enabled: true,
+      destinations: [{ id: personal.id }],
+    })
+  );
+});
+
+it('fences old consent immediately while a replacement local room is still verifying', async () => {
+  const x = rig();
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+  const oldOfferId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
+  let verified!: () => void;
+  x.request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        verified = () => resolve(personal);
+      })
+  );
+
+  x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(false);
+  x.consent(shared.id, undefined, oldOfferId);
+  expect(x.host.stop).toHaveBeenCalledWith('native-1');
+  expect(x.posts()).toEqual([]);
+  await vi.waitFor(() => expect(verified).toBeTypeOf('function'));
+  verified();
+  await vi.waitFor(() =>
+    expect(x.controller.getLocalWatcherStatus().destination?.id).toBe(personal.id)
+  );
+});
+
+it('defers local updates throughout capture and delivery, even when opting out', async () => {
+  const x = rig();
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  await vi.waitFor(() => expect(x.controller.getLocalWatcherStatus().phase).toBe('ready'));
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  x.controller.setLocalWatcher({ enabled: false, roomId: shared.id });
+  x.speech('self');
+  x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'auto-end' });
+  await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+  x.controller.setLocalWatcher({ enabled: true, roomId: personal.id });
+  expect(x.host.setWatcherConfig).toHaveBeenCalledOnce();
+  expect(x.host.stop).not.toHaveBeenCalled();
+  x.report('$row');
+  await vi.waitFor(() =>
+    expect(x.controller.getLocalWatcherStatus().destination?.id).toBe(personal.id)
+  );
+  expect(x.host.notifySaved).toHaveBeenCalledWith(
+    'native-1',
+    expect.objectContaining({ roomId: shared.id })
+  );
+});
+
+it('does not borrow the SDK watcher’s readiness for a failed local verification', async () => {
+  const x = rig();
+  x.controller.setWatcher({ ...suggestedRooms, roomIds: [personal.id] });
+  x.setDestination();
+  x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
+  await vi.waitFor(() => expect(x.controller.get().status?.watcherEnabled).toBe(true));
+  expect(x.controller.getLocalWatcherStatus()).toEqual({
+    phase: 'unavailable',
+    roomId: shared.id,
+    reason: 'verificationFailed',
+  });
+});

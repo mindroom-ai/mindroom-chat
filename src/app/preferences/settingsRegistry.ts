@@ -51,6 +51,8 @@ export type SettingsContext = {
   hasPlugins: boolean;
   /** Native Mac Computer Access is exposed by the Electron desktop shell. */
   desktopAccess: boolean;
+  /** The desktop bridge confirmed native meeting capture support. */
+  meetingCapture: boolean;
 };
 
 export const SETTINGS_GROUPS = [
@@ -606,6 +608,16 @@ export const SETTINGS = [
     descriptionKey: 'featureUi.settings.autoZipLargeFiles.description',
     keywordsKey: `${KEYWORDS}.autoZipLargeFiles`,
     scope: 'account',
+  },
+  {
+    id: 'meetingDetection',
+    page: 'chats',
+    group: 'featureUi.settings.meetingDetection.section',
+    labelKey: 'featureUi.settings.meetingDetection.title',
+    descriptionKey: 'featureUi.settings.meetingDetection.description',
+    keywordsKey: 'featureUi.settings.meetingDetection.keywords',
+    scope: 'device',
+    hidden: (context) => !context.meetingCapture,
   },
   {
     id: 'hideMembershipEvents',

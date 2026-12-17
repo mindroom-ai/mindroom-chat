@@ -36,6 +36,7 @@ const WEB: SettingsContext = {
   macApp: false,
   hasPlugins: false,
   desktopAccess: false,
+  meetingCapture: false,
 };
 
 const ids = (query: string, translate = english) =>
@@ -105,6 +106,23 @@ describe('settings search', () => {
     );
     expect(androidHit?.setting.id).toBe('androidPushNotifications');
     expect(androidHit?.label).toBe('Android Push Notifications');
+  });
+
+  it('finds automatic call transcription only when desktop meeting capture is supported', () => {
+    const query = 'detect call';
+    expect(ids(query)).not.toContain('meetingDetection');
+    const results = searchSettings(
+      query,
+      getShownSettings({ ...WEB, meetingCapture: true }),
+      english,
+      VALUES
+    );
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        setting: expect.objectContaining({ id: 'meetingDetection' }),
+        location: ['Chats', 'Meeting detection'],
+      })
+    );
   });
 
   it('marks a setting in an Advanced fold, and leaves out settings that are not offered', () => {

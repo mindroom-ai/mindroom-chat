@@ -11,6 +11,7 @@ import { useSettingsContext } from './useSettingsContext';
 const mocks = vi.hoisted(() => ({
   getDebugModeEnabled: vi.fn(() => false),
   androidPushConfigured: false,
+  supported: undefined as boolean | undefined,
 }));
 
 vi.mock('../diagnostics/debugMode', () => ({ getDebugModeEnabled: mocks.getDebugModeEnabled }));
@@ -22,6 +23,10 @@ vi.mock('../matrix/hooks/useCapabilities', () => ({ useCapabilities: () => undef
 vi.mock('../server-admin/accounts', () => ({ isServerAdmin: () => false }));
 vi.mock('../notifications/push/useIOSPushEnabled', () => ({
   useNativeAndroidPushConfigured: () => mocks.androidPushConfigured,
+}));
+
+vi.mock('../calls/transcription/meetingCaptureState', () => ({
+  useMeetingCapture: () => ({ state: { status: { supported: mocks.supported } } }),
 }));
 
 describe('useSettingsContext', () => {
@@ -50,6 +55,7 @@ describe('useSettingsContext', () => {
     vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('web');
     mocks.getDebugModeEnabled.mockReturnValue(false);
     mocks.androidPushConfigured = false;
+    mocks.supported = undefined;
     Reflect.deleteProperty(window, 'mindroomDesktop');
   });
 
@@ -115,6 +121,20 @@ describe('useSettingsContext', () => {
     });
     expect(read()).toMatchObject({ native: true, capacitor: false, desktopAccess: true });
   });
+
+  it.each([undefined, false, true])(
+    'requires a desktop bridge and meeting support (%s)',
+    (supported) => {
+      mocks.supported = supported;
+      expect(read().meetingCapture).toBe(false);
+      act(() => renderer?.unmount());
+      Object.defineProperty(window, 'mindroomDesktop', {
+        configurable: true,
+        value: { meetingCapture: {} },
+      });
+      expect(read().meetingCapture).toBe(supported === true);
+    }
+  );
 
   it('sets capacitor, platform flags, androidPushConfigured, and diagnostics on native Android and iOS', () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);

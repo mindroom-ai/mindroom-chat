@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Provider, createStore } from 'jotai';
 import type { ReactNode } from 'react';
 import { useMeetingCapture, useMeetingWatcher } from '../../../client-sdk/desktop';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
@@ -9,21 +10,30 @@ import type {
   MeetingCaptureStatus,
 } from '../../lib/meetingCaptureTypes';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { putSession, SESSION_STORE_KEY } from '../../matrix/session/sessions';
+import { createSessionId, putSession, SESSION_STORE_KEY } from '../../matrix/session/sessions';
 import { encodeBase64 } from '../../matrix/matrixHttpEncoding';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { agent, roomId, setup } from '../../matrix/matrixHttpTransport.testHarness';
+import {
+  clearMeetingDetectionStore,
+  getMeetingDetectionAtom,
+} from '../../preferences/meetingDetection';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   ClientEvent,
+  createClient,
   MatrixEvent,
   Room,
   RoomEvent,
+  RoomMember,
+  RoomMemberEvent,
   RoomState,
   RoomStateEvent,
+  SyncState,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { awaitTranscript } from './confirmedTranscript';
+import { useLocalMeetingWatcherStatus } from './meetingCaptureState';
 import MeetingCaptureOwner from './MeetingCaptureOwner';
 import { MeetingCaptureStatus as CaptureStrip } from './MeetingCaptureStatus';
 
@@ -45,6 +55,7 @@ const status = (): MeetingCaptureStatus => ({
 afterEach(() => {
   cleanup();
   localStorage.removeItem(SESSION_STORE_KEY);
+  clearMeetingDetectionStore(createSessionId('https://example.org', '@alice:example.org'));
 });
 
 function Start() {
@@ -62,6 +73,11 @@ function Start() {
   ) : null;
 }
 
+function LocalStatus() {
+  const status = useLocalMeetingWatcherStatus();
+  return <output data-testid="local-status">{status?.reason ?? status?.phase}</output>;
+}
+
 const watcher = { enabled: true, roomIds: [roomId], preferred: roomId, ignored: [] };
 const chooser = { ...watcher, enabled: false };
 const otherRoomId = '!other:example.org';
@@ -74,7 +90,8 @@ function Watcher({ mode }: { mode: true | 'chooser' | 'multiple' }) {
 function rig(
   config?: ClientConfig,
   watch: boolean | 'chooser' | 'multiple' = false,
-  children?: ReactNode
+  children?: ReactNode,
+  restoreWithoutRooms = false
 ) {
   const t = setup();
   const { mx } = t;
@@ -99,7 +116,8 @@ function rig(
     deviceId: 'chat-device',
     accessToken: 'matrix-token',
   };
-  putSession(session);
+  const { sessionId } = putSession(session);
+  const store = createStore();
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => Response.json({ versions: [] }))
@@ -114,7 +132,10 @@ function rig(
       };
     }),
     getStatus: vi.fn(async () => status()),
-    setWatcherConfig: vi.fn<MeetingCaptureHost['setWatcherConfig']>(async () => status()),
+    setWatcherConfig: vi.fn<MeetingCaptureHost['setWatcherConfig']>(async ({ enabled }) => ({
+      ...status(),
+      watcherEnabled: enabled,
+    })),
     requestManualPrompt: vi.fn(async () => undefined),
     stop: vi.fn(async (sessionId: string) =>
       emit({ type: 'session-ended', sessionId, reason: 'user-stop' })
@@ -139,13 +160,22 @@ function rig(
       body_b64: encodeBase64(new TextEncoder().encode(JSON.stringify(body))),
     });
   });
+  if (restoreWithoutRooms) {
+    localStorage.setItem(
+      `meetingDetection:${sessionId}`,
+      JSON.stringify({ enabled: true, roomId })
+    );
+    vi.mocked(mx.getRoom).mockReturnValue(null);
+  }
   const tree = (config: ClientConfig = {}) => (
     <ClientConfigProvider value={config}>
       <MatrixClientProvider value={mx}>
-        <MeetingCaptureOwner />
-        <Start />
-        {watch && <Watcher mode={watch} />}
-        {children}
+        <Provider store={store}>
+          <MeetingCaptureOwner />
+          <Start />
+          {watch && <Watcher mode={watch} />}
+          {children}
+        </Provider>
       </MatrixClientProvider>
     </ClientConfigProvider>
   );
@@ -179,7 +209,22 @@ function rig(
       wav: new Uint8Array(76),
     });
   const stop = () => emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
-  return { ...t, app, tree, host, session, start, consent, emit, startedAtMs, speech, stop };
+  return {
+    ...t,
+    app,
+    tree,
+    host,
+    session,
+    sessionId,
+    store,
+    matrixRoom,
+    start,
+    consent,
+    emit,
+    startedAtMs,
+    speech,
+    stop,
+  };
 }
 
 it.each(['while finishing', 'after confirmation fails'] as const)(
@@ -882,6 +927,96 @@ it('does not arm an opted-in watcher on an independent room route', async () => 
   await waitFor(() => expect(t.host.stop).toHaveBeenCalledWith('native-1'));
   expect(t.requests).toHaveLength(0);
 });
+
+it.each(['room arrival', 'initial sync'] as const)(
+  'arms the saved Matrix-only destination after %s and disarms when its routing agent leaves',
+  async (wake) => {
+    const t = rig(undefined, false, <LocalStatus />, true);
+    const room = t.matrixRoom;
+    const preference = getMeetingDetectionAtom(t.sessionId);
+    const saved = { enabled: true, roomId };
+    await waitFor(() => expect(screen.getByTestId('local-status').textContent).toBe('roomMissing'));
+    expect(t.requests).toEqual([]);
+    expect(t.store.get(preference)).toEqual(saved);
+    act(() => {
+      vi.mocked(t.mx.getRoom).mockReturnValue(room);
+      if (wake === 'room arrival') t.mx.emit(ClientEvent.Room, room);
+      else t.mx.emit(ClientEvent.Sync, SyncState.Prepared, null);
+    });
+    await waitFor(() => expect(screen.getByTestId('local-status').textContent).toBe('ready'));
+    expect(t.requests.map((request) => request.path)).toEqual([`${API}/destination`]);
+    expect(t.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+      enabled: true,
+      destinations: [{ id: roomId, personal: false }],
+      defaultDestinationId: null,
+    });
+    expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
+    act(() => {
+      t.members.delete(agent);
+      t.mx.emit(
+        RoomMemberEvent.Membership,
+        new MatrixEvent({}),
+        new RoomMember(roomId, agent),
+        'join'
+      );
+    });
+    await waitFor(() => expect(t.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(false));
+    expect(t.host.subscribe).toHaveBeenCalledOnce();
+  }
+);
+
+it('releases the old local offer before observing the next account, without roaming the choice', async () => {
+  const t = rig(undefined, false, <LocalStatus />);
+  const preference = getMeetingDetectionAtom(t.sessionId);
+  act(() => t.store.set(preference, { enabled: true, roomId }));
+  await waitFor(() => expect(screen.getByTestId('local-status').textContent).toBe('ready'));
+  const nextSession = { ...t.session, userId: '@bob:example.org' };
+  putSession(nextSession);
+  const next = createClient(nextSession);
+  let released!: () => void;
+  t.host.setWatcherConfig.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        released = () => resolve(status());
+      })
+  );
+  t.app.rerender(
+    <ClientConfigProvider value={{}}>
+      <MatrixClientProvider value={next}>
+        <Provider store={t.store}>
+          <MeetingCaptureOwner />
+          <LocalStatus />
+        </Provider>
+      </MatrixClientProvider>
+    </ClientConfigProvider>
+  );
+  expect(t.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(false);
+  expect(t.host.subscribe).toHaveBeenCalledOnce();
+  await act(async () => released());
+  await waitFor(() => expect(screen.getByTestId('local-status').textContent).toBe('off'));
+  expect(t.host.subscribe).toHaveBeenCalledTimes(2);
+  expect(t.store.get(preference)).toEqual({ enabled: true, roomId });
+});
+
+it.each(['publication', 'deployment'] as const)(
+  'rechecks an armed SDK offer after %s changes without replacing the owner',
+  async (change) => {
+    const t = rig(guardedConfig, true);
+    directRequests(t.mx, { current: 'bound' });
+    await waitFor(() => expect(t.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
+    if (change === 'deployment') t.app.rerender(t.tree({}));
+    else {
+      act(() => {
+        publish(t.mx, publishedOrigin);
+        const event = t.mx.getRoom(roomId)!.currentState.getStateEvents('io.mindroom.server')[0]!;
+        t.mx.emit(RoomStateEvent.Events, event, new RoomState(roomId), null);
+      });
+    }
+    await waitFor(() => expect(t.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(false));
+    expect(t.host.subscribe).toHaveBeenCalledOnce();
+    expect(t.host.stop).not.toHaveBeenCalled();
+  }
+);
 
 it.each(['leave', 'encrypt'] as const)(
   'stops an idle capture immediately on room %s',

@@ -34,6 +34,7 @@ const PAGE_FILES: Record<Exclude<SettingsPageId, 'sidebar'>, string[]> = {
   appearance: ['settings/pages/Appearance.tsx'],
   chats: [
     'settings/pages/Chats.tsx',
+    'calls/transcription/MeetingDetectionSettings.tsx',
     'emoji/settings/UserPack.tsx',
     'emoji/settings/GlobalPacks.tsx',
     'emoji/settings/ServerPack.tsx',

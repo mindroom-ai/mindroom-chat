@@ -828,6 +828,38 @@
         "restartToUpdate": "Reiniciar para actualizar",
         "updateInstallFailed": "No se pudo reiniciar para instalar la actualización. Inténtalo de nuevo."
       },
+      "meetingDetection": {
+        "section": "Detección de reuniones",
+        "title": "Ofrecer transcribir reuniones",
+        "description": "Muestra un aviso flotante cuando otra app empieza a usar el micrófono en este Mac. La grabación solo comienza si eliges transcribir.",
+        "keywords": "micrófono, micro, reunión, transcribir, automático, detectar, llamada, grabación, macOS",
+        "destination": "Destino de la transcripción",
+        "private": "Privado: Guardar en {{name}}.",
+        "shared": "Compartido: Las personas de {{name}} pueden leer la transcripción. Confirma la conversación en el aviso flotante antes de que empiece la grabación.",
+        "unlisted": "La conversación guardada no está en la lista. Puedes conservarla, quitarla o elegir otra.",
+        "phase": {
+          "off": "Desactivado",
+          "noRoom": "Elige una conversación",
+          "checking": "Comprobando…",
+          "ready": "Listo",
+          "unavailable": "No disponible"
+        },
+        "reason": {
+          "roomMissing": "Esta conversación aún no está disponible.",
+          "encrypted": "Las conversaciones cifradas no pueden recibir transcripciones de reuniones.",
+          "notJoined": "Ya no formas parte de esta conversación.",
+          "verificationFailed": "MindRoom no pudo verificar esta conversación para la transcripción.",
+          "unsupported": "Este Mac no admite la detección de reuniones."
+        },
+        "retry": "Reintentar",
+        "systemAudio": "Audio del sistema",
+        "permission": {
+          "granted": "Permitido",
+          "denied": "Denegado",
+          "restricted": "Restringido",
+          "unknown": "Sin confirmar"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "Preferir el micro integrado",
         "description": "Usa el micro de este dispositivo en vez del de los auriculares para dictar y grabar mensajes de voz (no para llamadas)."

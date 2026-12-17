@@ -812,6 +812,38 @@
         "restartToUpdate": "Opnieuw opstarten om bij te werken",
         "updateInstallFailed": "Kan niet opnieuw opstarten om de update te installeren. Probeer het opnieuw."
       },
+      "meetingDetection": {
+        "section": "Vergaderdetectie",
+        "title": "Aanbieden om vergaderingen te transcriberen",
+        "description": "Toon een zwevende melding wanneer een andere app de microfoon van deze Mac begint te gebruiken. De opname begint pas als je voor transcriberen kiest.",
+        "keywords": "microfoon, mic, vergadering, meeting, transcriptie, automatisch, detecteren, oproep, opname, macOS",
+        "destination": "Bestemming van het transcript",
+        "private": "Privé: opslaan in {{name}}.",
+        "shared": "Gedeeld: mensen in {{name}} kunnen het transcript lezen. Bevestig het gesprek in de zwevende melding voordat de opname begint.",
+        "unlisted": "Het opgeslagen gesprek staat niet in de lijst. Je kunt het behouden, wissen of een ander gesprek kiezen.",
+        "phase": {
+          "off": "Uit",
+          "noRoom": "Kies een gesprek",
+          "checking": "Controleren…",
+          "ready": "Gereed",
+          "unavailable": "Niet beschikbaar"
+        },
+        "reason": {
+          "roomMissing": "Dit gesprek is nog niet beschikbaar.",
+          "encrypted": "Versleutelde gesprekken kunnen geen vergaderingstranscripten ontvangen.",
+          "notJoined": "Je neemt niet meer deel aan dit gesprek.",
+          "verificationFailed": "MindRoom kon dit gesprek niet verifiëren voor transcriptie.",
+          "unsupported": "Vergaderdetectie wordt niet ondersteund op deze Mac."
+        },
+        "retry": "Opnieuw proberen",
+        "systemAudio": "Systeemaudio",
+        "permission": {
+          "granted": "Toegestaan",
+          "denied": "Geweigerd",
+          "restricted": "Beperkt",
+          "unknown": "Niet bevestigd"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "Voorkeur voor ingebouwde microfoon",
         "description": "Gebruik de microfoon van dit apparaat in plaats van die van je koptelefoon om te dicteren en spraakberichten op te nemen (niet om te bellen)."

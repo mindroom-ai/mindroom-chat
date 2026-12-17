@@ -50,6 +50,7 @@ const CONTEXT: SettingsContext = {
   macApp: false,
   hasPlugins: false,
   desktopAccess: false,
+  meetingCapture: false,
 };
 
 const SEARCH_VALUES: SettingsSearchValues = {

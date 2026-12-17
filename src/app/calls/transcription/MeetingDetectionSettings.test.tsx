@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { fireEvent, render, screen } from '@testing-library/react';
+import { Provider, createStore } from 'jotai';
+import { EventType, MatrixEvent, Room, RoomMember, createClient } from 'matrix-js-sdk';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ClientConfigProvider } from '../../config/useClientConfig';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { createSessionId } from '../../matrix/session/sessions';
+import { allRoomsAtom } from '../../matrix/state/roomList';
+import {
+  clearMeetingDetectionStore,
+  getMeetingDetectionAtom,
+} from '../../preferences/meetingDetection';
+import '../../ui/__tests__/kitSetup';
+import { MeetingDetectionSettings } from './MeetingDetectionSettings';
+import type { LocalWatcherStatus } from './meetingCaptureState';
+
+const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+const work = '!work:example.org';
+const recent = '!recent:example.org';
+const agentId = '@mindroom_helper:example.org';
+const saved = '!saved:example.org';
+const capture = vi.hoisted(() => ({
+  status: undefined as LocalWatcherStatus | undefined,
+  retry: vi.fn(),
+}));
+vi.mock('./meetingCaptureState', () => ({
+  useLocalMeetingWatcherStatus: () => capture.status,
+  recheckLocalWatcher: capture.retry,
+}));
+vi.mock('react-i18next', async () => {
+  const { translateFromEn } = await import('../../../test/utils/i18n');
+  return { useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }) };
+});
+
+afterEach(() => {
+  clearMeetingDetectionStore(sessionId);
+  capture.status = undefined;
+  capture.retry.mockClear();
+});
+
+function rig(initial?: { enabled: boolean; roomId: string | null }) {
+  const store = createStore();
+  const pref = getMeetingDetectionAtom(sessionId);
+  if (initial) store.set(pref, initial);
+  const rooms = [work, recent, '!ordinary:example.org', '!encrypted:example.org'].map((id) => {
+    const room = new Room(id, mx, mx.getSafeUserId());
+    const agent = new RoomMember(id, agentId);
+    agent.membership = 'join';
+    return Object.assign(room, {
+      name: id === work || id === recent ? 'Work project' : id,
+      getLastActiveTimestamp: () => (id === recent ? 2 : 1),
+      getMyMembership: () => 'join',
+      hasEncryptionStateEvent: () => id.startsWith('!encrypted:'),
+      getJoinedMembers: () => (id === work || id.startsWith('!encrypted:') ? [agent] : []),
+    });
+  });
+  vi.spyOn(mx, 'getRoom').mockImplementation(
+    (id) => rooms.find((room) => room.roomId === id) ?? null
+  );
+  // A cached agent DM may be a picker hint even before its member list arrives.
+  vi.spyOn(mx, 'getAccountData').mockImplementation((type) =>
+    type === EventType.Direct
+      ? new MatrixEvent({ type, content: { [agentId]: [recent] } })
+      : undefined
+  );
+  const network = vi.spyOn(mx, 'getVersions');
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: rooms.map(({ roomId }) => roomId) });
+  const permission = vi.fn();
+  render(
+    <Provider store={store}>
+      <ClientConfigProvider value={{}}>
+        <MatrixClientProvider value={mx}>
+          <MeetingDetectionSettings
+            permissions={{ microphone: 'denied', systemAudio: 'restricted' }}
+            permission={permission}
+          />
+        </MatrixClientProvider>
+      </ClientConfigProvider>
+    </Provider>
+  );
+  return { store, pref, permission, network };
+}
+
+it('does not select a conversation for you; it lists only eligible candidates without probing', () => {
+  const { store, pref, network } = rig();
+  const toggle = screen.getByRole('switch');
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle);
+  expect(store.get(pref)).toEqual({ enabled: true, roomId: null });
+  fireEvent.click(screen.getByRole('button', { name: 'Transcript destination' }));
+  expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
+    `Work project${recent}`,
+    `Work project${work}`,
+  ]);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'project' } });
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /!work:example.org/ }));
+  expect(store.get(pref)).toEqual({ enabled: true, roomId: work });
+  expect(network).not.toHaveBeenCalled();
+});
+
+it('keeps a missing saved destination visible and offers clear, retry and permission actions', () => {
+  capture.status = { phase: 'unavailable', roomId: saved, reason: 'roomMissing' };
+  const { store, pref, permission } = rig({ enabled: true, roomId: saved });
+  const picker = screen.getByRole('button', { name: 'Transcript destination' });
+  expect(picker.textContent).toContain(saved);
+  expect(screen.getByText(/no longer available|not available yet/i)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(capture.retry).toHaveBeenCalledWith(mx);
+  const buttons = screen.getAllByRole('button', { name: 'Open System Settings' });
+  fireEvent.click(buttons[0]!);
+  fireEvent.click(buttons[1]!);
+  expect(permission.mock.calls).toEqual([['microphone'], ['system-audio']]);
+  fireEvent.click(picker);
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  expect(store.get(pref)).toEqual({ enabled: true, roomId: null });
+});
+
+it.each([true, false])('explains the verified audience (private: %s)', (personal) => {
+  capture.status = {
+    phase: 'ready',
+    roomId: work,
+    destination: { id: work, label: 'Work project', personal },
+  };
+  rig({ enabled: true, roomId: work });
+  expect(screen.getByText(personal ? /^Private/ : /^Shared.*Confirm/)).toBeTruthy();
+  expect(screen.getByText('Ready')).toBeTruthy();
+});

@@ -338,6 +338,10 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       };
     },
     setWatcher: offers.setWatcher,
+    setLocalWatcher: offers.setLocalWatcher,
+    getLocalWatcherStatus: offers.getLocalWatcherStatus,
+    recheckLocalWatcher: offers.recheckLocalWatcher,
+    recheckWatchedRooms: offers.recheckWatchedRooms,
     recheckRoom: (id: string) => {
       if (scope.signal.aborted) return;
       const item = active ?? draining;
