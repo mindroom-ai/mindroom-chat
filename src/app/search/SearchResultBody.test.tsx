@@ -360,8 +360,8 @@ describe('SearchResultBody', () => {
         origin_server_ts: 4,
         type: EventType.RoomRedaction,
         sender,
-        redacts,
-        content: {},
+        ...(redacts === '$revision' ? { content: { redacts } } : { redacts, content: {} }),
+        unsigned: {},
       });
       let removed = false;
       const fetch = vi.spyOn(client, 'fetchRoomEvent').mockImplementation(async (roomId, id) => {

@@ -52,8 +52,8 @@ export function useQuestionSnapshotVerification(
     };
     const onRedaction = (event: MatrixEvent) => {
       if (!event.isRedaction() || event.getRoomId() !== room.roomId) return;
-      const target = event.getAssociatedId();
-      if (target && ids.includes(target)) void check();
+      const target: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
+      if (typeof target === 'string' && ids.includes(target)) void check();
     };
     mx.on(ClientEvent.Event, onRedaction);
     void check();
