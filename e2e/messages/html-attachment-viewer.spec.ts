@@ -113,10 +113,8 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
 
   const open = (name: string) => page.getByRole('button', { name: `Open ${name}`, exact: true });
   await expect(open(FILENAME)).toBeEnabled({ timeout: 30_000 });
-  await expect(page.getByRole('button', { name: 'Preview', exact: true })).toHaveAttribute(
-    'aria-expanded',
-    'false'
-  );
+  const actions = open(FILENAME).locator('..');
+  await expect(actions.getByRole('button', { name: /^(Preview|Hide preview)$/ })).toHaveCount(0);
   await expect(page.locator('pre code')).toHaveCount(0);
   const viewer = page.getByRole('dialog', { name: FILENAME, exact: true });
   try {

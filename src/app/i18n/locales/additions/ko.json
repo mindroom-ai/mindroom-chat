@@ -308,6 +308,8 @@
       "previewByteLimit": "이 파일은 미리 보기 한도를 초과합니다. 다운로드하여 확인하세요.",
       "invalidDelimitedText": "구분 기호로 나뉜 텍스트의 형식이 잘못되었습니다. 원본 텍스트를 표시합니다.",
       "filterTable": "행 필터링…",
+      "peekTotalRows": "행: {{rows}}",
+      "peekShownRows": "{{rows}}개 행 중 {{shown}}개 표시",
       "tableCounts": "행: {{rows}} · 열: {{columns}} · 일치: {{matches}}",
       "tableTruncated": "표의 앞부분만 표시합니다. 모든 행과 열을 보려면 파일을 다운로드하세요.",
       "invalidJson": "유효하지 않은 JSON입니다. 원본 텍스트를 표시합니다.",

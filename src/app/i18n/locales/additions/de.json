@@ -313,6 +313,8 @@
       "previewByteLimit": "Diese Datei überschreitet die Vorschaugrenzen. Lade sie zum Anzeigen herunter.",
       "invalidDelimitedText": "Der getrennte Text ist fehlerhaft. Der Rohtext wird angezeigt.",
       "filterTable": "Zeilen filtern…",
+      "peekTotalRows": "Zeilen: {{rows}}",
+      "peekShownRows": "{{shown}} von {{rows}} Zeilen angezeigt",
       "tableCounts": "Zeilen: {{rows}} · Spalten: {{columns}} · Treffer: {{matches}}",
       "tableTruncated": "Nur der erste Teil der Tabelle wird angezeigt. Lade die Datei für alle Zeilen und Spalten herunter.",
       "invalidJson": "Ungültiges JSON. Der Rohtext wird angezeigt.",

@@ -161,6 +161,12 @@ describe('MFile', () => {
   it.each([
     ['quarterly-report.htm', 'application/octet-stream', 'generic', 'HTML document'],
     ['guide.md', 'text/html', 'document', 'Text file'],
+    ['metrics.csv', 'text/csv', 'sheet', 'CSV'],
+    ['metrics.tsv', 'application/octet-stream', 'sheet', 'TSV'],
+    ['config.json', 'application/json', 'document', 'JSON'],
+    ['config.jsonc', 'application/json', 'document', 'Text file'],
+    ['events.jsonl', 'application/json', 'document', 'JSONL'],
+    ['notes.md', 'text/plain', 'document', 'Markdown'],
     ['quarterly-report.pdf', 'application/pdf', 'pdf', 'PDF document'],
     ['quarterly-report.html', 'application/pdf', 'pdf', 'File'],
     ['report.pdf', 'application/zip', 'archive', 'File'],

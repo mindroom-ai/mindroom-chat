@@ -308,6 +308,8 @@
       "previewByteLimit": "此檔案超過預覽限制，請下載後檢視。",
       "invalidDelimitedText": "分隔文字的格式有誤，正在顯示原始文字。",
       "filterTable": "篩選列…",
+      "peekTotalRows": "列數：{{rows}}",
+      "peekShownRows": "顯示 {{rows}} 列中的 {{shown}} 列",
       "tableCounts": "列數：{{rows}} · 欄數：{{columns}} · 符合：{{matches}}",
       "tableTruncated": "僅顯示表格的開頭部分。請下載檔案以檢視所有列和欄。",
       "invalidJson": "JSON 格式無效，正在顯示原始文字。",

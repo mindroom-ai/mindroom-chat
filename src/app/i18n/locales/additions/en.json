@@ -313,6 +313,8 @@
       "previewByteLimit": "This file exceeds the preview limits. Download it to view it.",
       "invalidDelimitedText": "The delimited text is malformed. Showing raw source.",
       "filterTable": "Filter rows…",
+      "peekTotalRows": "Rows: {{rows}}",
+      "peekShownRows": "Showing {{shown}} of {{rows}} rows",
       "tableCounts": "Rows: {{rows}} · Columns: {{columns}} · Matches: {{matches}}",
       "tableTruncated": "Showing the first part of this table. Download the file for all rows and columns.",
       "invalidJson": "Invalid JSON. Showing raw source.",
