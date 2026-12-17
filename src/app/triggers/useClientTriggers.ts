@@ -128,7 +128,9 @@ const isTriggerWake = (event: MatrixEvent): boolean => {
 
 const runKeys = (room: Room): Set<string> =>
   new Set(
-    readActiveRunsState(room).runs.map(({ agentId, threadId }) => JSON.stringify([agentId, threadId]))
+    readActiveRunsState(room).runs.map(({ agentId, threadId }) =>
+      JSON.stringify([agentId, threadId])
+    )
   );
 
 const startInvalidator = (mx: MatrixClient) => {
