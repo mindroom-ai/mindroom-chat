@@ -11,6 +11,7 @@ import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
+  type DisposableUser,
 } from '../helpers/disposableAccounts';
 import {
   joinRoom,
@@ -85,6 +86,24 @@ const button = (scope: Locator, name: string) => scope.getByRole('button', { nam
 const code = (scope: Locator) => scope.locator('pre code');
 const actions = (scope: Locator) => scope.locator('[data-code-block-actions]');
 
+const openPreviewRoom = async (page: Page, reader: DisposableUser, roomId: string) => {
+  await seedSettings(page, {
+    mediaAutoLoad: true,
+    useSystemTheme: true,
+    lightThemeId: 'light-theme',
+    darkThemeId: 'dark-theme',
+  });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+  await page.evaluate(
+    (path) => {
+      window.history.pushState(null, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    },
+    `/home/${encodeURIComponent(roomId)}/`
+  );
+};
+
 const capturePreviews = async (
   page: Page,
   diffRow: Locator,
@@ -158,7 +177,22 @@ const capturePreviews = async (
 
 test.use({ viewport: VIEWPORT });
 
-test('small file previews open inline and a large log waits for Preview', async ({
+test('a single small source file opens its inline preview automatically', async ({ page }) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  test.setTimeout(90_000);
+  const reader = await registerDisposableUser(`preview_single_${randomUUID()}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: ROOM_NAME });
+  const diff = await sendFile(reader, roomId, DIFF);
+
+  await openPreviewRoom(page, reader, roomId);
+  const diffRow = row(page, diff.eventId);
+  await expect(button(diffRow, 'Hide preview')).toHaveAttribute('aria-expanded', 'true', {
+    timeout: 30_000,
+  });
+  await expect(code(diffRow)).toHaveText(DIFF.source);
+});
+
+test('grouped source files stay collapsed until their previews are opened', async ({
   page,
   context,
 }) => {
@@ -195,25 +229,20 @@ test('small file previews open inline and a large log waits for Preview', async 
     downloads.filter((downloaded) => downloaded === mediaId).length;
 
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await seedSettings(page, {
-    mediaAutoLoad: true,
-    useSystemTheme: true,
-    lightThemeId: 'light-theme',
-    darkThemeId: 'dark-theme',
-  });
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-  await page.evaluate(
-    (path) => {
-      window.history.pushState(null, '', path);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    },
-    `/home/${encodeURIComponent(roomId)}/`
-  );
+  await openPreviewRoom(page, reader, roomId);
 
   const diffRow = row(page, diff.eventId);
   const pythonRow = row(page, python.eventId);
   const logRow = row(page, log.eventId);
+  for (const fileRow of [diffRow, pythonRow, logRow]) {
+    await expect(button(fileRow, 'Preview')).toHaveAttribute('aria-expanded', 'false', {
+      timeout: 30_000,
+    });
+    await expect(code(fileRow)).toHaveCount(0);
+  }
+  expect([countDownloads(diff), countDownloads(python), countDownloads(log)]).toEqual([0, 0, 0]);
+  await button(diffRow, 'Preview').click();
+  await button(pythonRow, 'Preview').click();
   const diffCode = code(diffRow);
   const pythonCode = code(pythonRow);
   await expect(diffCode).toBeVisible({ timeout: 30_000 });

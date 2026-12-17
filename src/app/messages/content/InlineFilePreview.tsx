@@ -74,6 +74,7 @@ function TextFilePreview({
     size,
     autoPreview: autoPreview && !html,
     structured: structuredKind !== undefined,
+    fallbackFocusTo: openButton,
   });
   const { request, failed, text } = media;
   const drawerOpen = !html && media.drawerOpen;

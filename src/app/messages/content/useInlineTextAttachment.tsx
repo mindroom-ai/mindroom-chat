@@ -47,6 +47,7 @@ export function useInlineTextAttachment({
   size,
   autoPreview,
   structured = false,
+  fallbackFocusTo,
 }: {
   client: MatrixClient;
   url: string;
@@ -56,6 +57,7 @@ export function useInlineTextAttachment({
   size?: number;
   autoPreview: boolean;
   structured?: boolean;
+  fallbackFocusTo?: AttachmentOpener;
 }) {
   const [requested, setRequested] = useState<ManualRequest | null>();
   const [failed, setFailed] = useState<ManualRequest>();
@@ -150,7 +152,12 @@ export function useInlineTextAttachment({
     )
   ) =>
     viewerText !== undefined && (
-      <ViewerOverlay label={name} onClose={closeViewer} returnFocusTo={returnFocusTo}>
+      <ViewerOverlay
+        label={name}
+        onClose={closeViewer}
+        returnFocusTo={returnFocusTo}
+        fallbackFocusTo={fallbackFocusTo}
+      >
         {viewerText === BYTE_LIMIT ? (
           <AttachmentLoadStatus
             requestClose={closeViewer}

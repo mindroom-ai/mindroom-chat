@@ -84,6 +84,8 @@ type ViewerOverlayProps = {
   focusDialog?: boolean;
   /** The opener can lose focus while disabled during the download. */
   returnFocusTo?: RefObject<HTMLButtonElement | null>;
+  /** A persistent action when the opener was inside a drawer that has closed. */
+  fallbackFocusTo?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 };
 
@@ -116,6 +118,7 @@ export function ViewerOverlay({
   onClose,
   focusDialog = false,
   returnFocusTo,
+  fallbackFocusTo,
   children,
 }: ViewerOverlayProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -134,7 +137,9 @@ export function ViewerOverlay({
     setReturnFocus: (previous) => {
       if (!shouldReturnFocus.current) return false;
       const opener = returnFocusTo?.current;
-      return opener?.isConnected ? opener : previous;
+      if (opener?.isConnected) return opener;
+      const fallback = fallbackFocusTo?.current;
+      return fallback?.isConnected ? fallback : previous;
     },
   };
   const { centerClassName, modalClassName, modalStyle, modalAppearance } = useViewerFrame();

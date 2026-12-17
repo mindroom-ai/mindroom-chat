@@ -391,24 +391,35 @@ test('shows flat actions and a compact inline peek, then folds it on a live mult
   await expect(open(csv)).toHaveCSS('border-top-width', '0px');
   const up = await icon(preview(csv));
 
+  const footer = page.getByRole('button', { name: 'Full view', exact: true });
+  const dialog = page.getByRole('dialog', { name: csv, exact: true });
+  const filter = dialog.getByRole('searchbox', { name: 'Filter rows…' });
+  await footer.press('Enter');
+  await expect(filter).toBeVisible();
+  await filter.focus();
+  await uploadFiles(reader.accessToken, roomId, [[HTML, 'text/html', Buffer.from(HTML_SOURCE)]]);
+  await expect(preview(csv)).toHaveAttribute('aria-expanded', 'false');
+  await expect(table).toHaveCount(0);
+  await expect(footer).toHaveCount(0);
+  await expect(filter).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(open(csv)).toBeFocused();
+  expect(await icon(preview(csv))).not.toBe(up);
+
   await uploadFiles(reader.accessToken, roomId, [
-    [HTML, 'text/html', Buffer.from(HTML_SOURCE)],
     [PDF, 'application/pdf', textPdf([['Sample PDF']])],
   ]);
   await expect(open(HTML)).toBeVisible();
   await expect(preview(HTML)).toHaveCount(0);
   expect(await icon(open(HTML))).toEqual(await icon(open(PDF)));
   expect(await icon(open(csv))).toEqual(await icon(open(PDF)));
-  await expect(preview(csv)).toHaveAttribute('aria-expanded', 'false');
-  await expect(table).toHaveCount(0);
-  expect(await icon(preview(csv))).not.toBe(up);
 
   await preview(csv).click();
   await expect(table).toBeVisible();
-  const footer = page.getByRole('button', { name: 'Full view', exact: true });
   await footer.click();
-  const dialog = page.getByRole('dialog', { name: csv, exact: true });
-  await expect(dialog.getByRole('searchbox', { name: 'Filter rows…' })).toBeVisible();
+  await expect(filter).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   await expect(footer).toBeFocused();
 });
