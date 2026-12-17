@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import { atom, useAtomValue, useStore } from 'jotai';
 import { composerReplyDraftAtom, composerUploadItemsAtom } from '../composer/roomInputDrafts';
+import { hasOpenOverlay } from '../lib/openOverlay';
 import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';
 import { useConversationDraftView } from '../navigation/conversationView';
 import { getSecondThreadKeyTarget } from '../navigation/secondThread';
@@ -66,13 +67,15 @@ export type ThreadStepActions = { previous?: () => boolean; next?: () => boolean
 
 export function ThreadBannerStepButtons({
   roomId,
+  editingTitle,
   previous,
   next,
-}: ThreadStepActions & { roomId: string }) {
+}: ThreadStepActions & { roomId: string; editingTitle: boolean }) {
   const { t } = useTranslation();
   const view = useConversationDraftView();
   const store = useStore();
-  const editInProgress = useContext(TimelineEditInProgress);
+  const timelineEditInProgress = useContext(TimelineEditInProgress);
+  const editInProgress = editingTitle || timelineEditInProgress;
   // Text survives a route replacement; an attachment or selected reply goes with the view.
   const canStepAtom = useMemo(() => {
     const list = composerUploadItemsAtom(roomId, view);
@@ -88,6 +91,7 @@ export function ThreadBannerStepButtons({
       !getSecondThreadKeyTarget(event) &&
       !(target instanceof Element && target.closest('[data-side-panel-host]')) &&
       fieldStateOf(target) !== 'text' &&
+      !hasOpenOverlay() &&
       runStep(run)
     );
   };

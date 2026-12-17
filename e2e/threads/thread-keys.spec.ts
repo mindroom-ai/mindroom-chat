@@ -310,6 +310,51 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
   });
 });
 
+test('full-screen step shortcuts leave Thread options open', async ({ page }) => {
+  test.setTimeout(180_000);
+  const [first] = (await openOrchard(page, 'step_menu', 1280)) as [string];
+  await card(page, first).click();
+  await expect(nextThread(page)).toBeEnabled();
+  await banner(page).getByRole('button', { name: 'Thread options', exact: true }).click();
+  const menu = page.getByRole('menu');
+  const item = menu.getByRole('menuitem').first();
+  await item.focus();
+  await expect(item).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await settle(page);
+  expect(openThread(page)).toBe(first);
+  await expect(menu).toBeVisible();
+  await expect(item).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+});
+
+test('full-screen stepping leaves an invalid title draft available to correct', async ({ page }) => {
+  test.setTimeout(180_000);
+  const [first, second] = (await openOrchard(page, 'step_title', 1280)) as [string, string];
+  await card(page, first).click();
+  await expect(nextThread(page)).toBeEnabled();
+  await banner(page).locator('[data-thread-context-root-title]').dblclick();
+  const field = banner(page).getByRole('textbox', { name: 'Summary', exact: true });
+  const draft = 'Orchard '.repeat(40).trim();
+  await field.fill(draft);
+  await field.press('Enter');
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await nextThread(page).evaluate((button: HTMLButtonElement) => button.click());
+  await settle(page);
+  expect(openThread(page)).toBe(first);
+  const more = banner(page).getByRole('button', { name: 'Thread options', exact: true });
+  await more.focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await settle(page);
+  expect(openThread(page)).toBe(first);
+  await expect(nextThread(page)).toBeDisabled();
+  await expect(field).toHaveValue(draft);
+  await field.press('Escape');
+  await nextThread(page).click();
+  await expect.poll(() => openThread(page)).toBe(second);
+});
+
 test('full-screen stepping cannot drop an attachment or reply draft', async ({ page }) => {
   test.setTimeout(180_000);
   const [, second, third] = (await openOrchard(page, 'staged', 1280)) as [string, string, string];

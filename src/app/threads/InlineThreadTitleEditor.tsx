@@ -33,11 +33,27 @@ type TitleEdit = {
   failure?: { error: unknown };
 };
 
+/** The banner owns the edit so its navigation controls can respect the same draft. */
+export function useInlineThreadTitleEdit(roomId: string, rootId: string) {
+  const [edit, setEdit] = useState<TitleEdit>();
+  // Read by the handlers, which can run before the render that follows the last change.
+  const editRef = useRef(edit);
+  const update = (next: TitleEdit | undefined) => {
+    editRef.current = next;
+    setEdit(next);
+  };
+  const shown = edit?.roomId === roomId && edit.rootId === rootId ? edit : undefined;
+  // Another thread ends the edit.
+  if (edit && !shown) update(undefined);
+  return { shown, editRef, update };
+}
+
 type InlineThreadTitleEditorProps = {
   room: Room;
   rootId: string;
   /** The title shown: the summary, else the whole start of the first message. */
   text: string;
+  edit: ReturnType<typeof useInlineThreadTitleEdit>;
   children: (start: ThreadTitleEditStart) => ReactNode;
 };
 
@@ -51,21 +67,12 @@ export function InlineThreadTitleEditor({
   room,
   rootId,
   text,
+  edit: { shown, editRef, update },
   children,
 }: InlineThreadTitleEditorProps) {
   const { t } = useTranslation();
   const mx = useOptionalMatrixClient();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [edit, setEdit] = useState<TitleEdit>();
-  // Read by the handlers, which can run before the render that follows the last change.
-  const editRef = useRef(edit);
-  const update = (next: TitleEdit | undefined) => {
-    editRef.current = next;
-    setEdit(next);
-  };
-  // Another thread ends the edit.
-  if (edit && (edit.roomId !== room.roomId || edit.rootId !== rootId)) update(undefined);
-  const shown = edit?.roomId === room.roomId && edit.rootId === rootId ? edit : undefined;
 
   const editing = !!shown;
   useEffect(() => {

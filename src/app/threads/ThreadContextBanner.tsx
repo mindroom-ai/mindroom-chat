@@ -80,7 +80,7 @@ import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { ownDirectionBlock, ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { getThreadRootTitle, ThreadRootTitle } from './ThreadRootTitle';
-import { InlineThreadTitleEditor } from './InlineThreadTitleEditor';
+import { InlineThreadTitleEditor, useInlineThreadTitleEdit } from './InlineThreadTitleEditor';
 import { ThreadHeaderSlot } from './ThreadHeaderSlot';
 
 const ThreadActionsMenu = lazy(() =>
@@ -527,6 +527,7 @@ export function ThreadContextBanner({
   // Without an AI summary, the start of the thread's first message is its title.
   const rootTitle = getThreadRootTitle(room, headerRecord.presentation, t);
   const title = headerModel.summaryText || rootTitle;
+  const titleEdit = useInlineThreadTitleEdit(room.roomId, threadRootId);
   const rowLayout = usePhoneRowLayout(wholeTitle ? titleRow : null, title);
   const narrowRow = rowLayout === 'narrow';
   const inRowOrder = (items: [title: React.ReactNode, actions: React.ReactNode]) =>
@@ -572,7 +573,11 @@ export function ThreadContextBanner({
     threadSteps && !onClose ? (
       <Box alignItems="Center" gap="100" shrink="No" className={css.LeadingActions}>
         {backButton}
-        <ThreadBannerStepButtons roomId={room.roomId} {...threadSteps} />
+        <ThreadBannerStepButtons
+          roomId={room.roomId}
+          editingTitle={!!titleEdit.shown}
+          {...threadSteps}
+        />
       </Box>
     ) : (
       backButton
@@ -726,7 +731,12 @@ export function ThreadContextBanner({
                       </Text>
                     )}
                     {title && (
-                      <InlineThreadTitleEditor room={room} rootId={threadRootId} text={title}>
+                      <InlineThreadTitleEditor
+                        room={room}
+                        rootId={threadRootId}
+                        text={title}
+                        edit={titleEdit}
+                      >
                         {({ onDoubleClick, hint }) =>
                           headerModel.summaryText ? (
                             <Text
