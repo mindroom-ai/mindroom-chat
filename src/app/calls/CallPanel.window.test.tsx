@@ -840,6 +840,14 @@ describe('the control bar', () => {
     rerender(panel());
     expect(screen.getByText(/Relaunch MindRoom Chat/)).toBeTruthy();
     expect(button('Open System Settings')).toBeTruthy();
+    calls.state = { ...calls.state, copilotStatus: 'no-windows' };
+    rerender(panel());
+    expect(screen.getByText(/TextEdit on this desktop/)).toBeTruthy();
+    expect(button('Open System Settings')).toBeNull();
+    calls.state = { ...calls.state, copilotStatus: 'unverified' };
+    rerender(panel());
+    expect(screen.getByText(/password fields and close protected windows/)).toBeTruthy();
+    expect(screen.queryByText(/TextEdit/)).toBeNull();
     calls.state = { ...calls.state, copilotStatus: 'agent' };
     rerender(panel());
     expect(screen.getByText(/verify screen sharing with the agent/)).toBeTruthy();

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Darwin
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
@@ -8,11 +9,11 @@ struct ShareWindow: Equatable {
     var id: CGWindowID
     var pid: pid_t
     var appId: String
-    var launched: Date
+    var birth: UInt64
     var frame: CGRect
 
     func sameOwner(as other: Self) -> Bool {
-        id == other.id && pid == other.pid && appId == other.appId && launched == other.launched
+        id == other.id && pid == other.pid && appId == other.appId && birth == other.birth
     }
 }
 
@@ -51,8 +52,18 @@ struct FrameRequests {
     mutating func complete() { busy = false }
 }
 
+enum PreflightFailure: String, Error {
+    case noWindows = "no-windows", unverified
+}
+
+func preflight(_ scene: ShareScene?) -> Result<ShareScene, PreflightFailure> {
+    guard let scene, !scene.isPrivate else { return .failure(.unverified) }
+    guard !scene.windows.isEmpty else { return .failure(scene.missingBirth ? .unverified : .noWindows) }
+    return .success(scene)
+}
+
 enum Reply {
-    case selected(ShareSource, Int), frame(Data), paused, unavailable, stop
+    case selected(ShareSource, Int), frame(Data), paused, unavailable, preflight(PreflightFailure), stop
 
     var line: Data {
         let object: [String: Any]
@@ -61,6 +72,7 @@ enum Reply {
         case .frame(let bytes) where (1...1_400_000).contains(bytes.count):
             object = ["type": "frame", "jpeg": bytes.base64EncodedString()]
         case .frame, .paused: object = ["type": "paused"]
+        case .preflight(let reason): object = ["type": "unavailable", "reason": reason.rawValue]
         case .unavailable: object = ["type": "unavailable"]
         case .stop: object = ["type": "stop"]
         }
@@ -115,6 +127,7 @@ struct ShareScene {
     let windows: [ShareWindow]
     let displays: [ShareDisplay]
     var visibleOwners: [String?]
+    var missingBirth = false
     let content: SCShareableContent?
     var isPrivate: Bool { visibleOwners.contains(where: privateOwner) }
 
@@ -264,10 +277,21 @@ struct ScreenWindow {
     let onScreen: Bool
 }
 
-typealias WindowApp = (bundle: String, regularLaunch: Date?)
+// AppKit can omit launchDate, even for a regular app. Pin the same kernel identity on every read.
+func processBirth(_ pid: pid_t) -> UInt64? {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    guard pid > 1, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+          info.pbi_pid == UInt32(pid), info.pbi_uid == getuid(), info.pbi_start_tvsec > 0,
+          info.pbi_start_tvsec < UInt64.max / 1_000_000, info.pbi_start_tvusec < 1_000_000 else { return nil }
+    return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+}
+
+typealias WindowApp = (bundle: String, regular: Bool)
 
 func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays: [ShareDisplay], menuBars: [CGRect],
-                     ownPID: pid_t, content: SCShareableContent? = nil, application: (pid_t) -> WindowApp?) throws -> ShareScene {
+                     ownPID: pid_t, content: SCShareableContent? = nil, birth: (pid_t) -> UInt64? = processBirth,
+                     application: (pid_t) -> WindowApp?) throws -> ShareScene {
     guard !raw.isEmpty, Set(displays.map(\.id)).count == displays.count else { throw Uncertain.privacy }
     let normal = NSWindow.Level.normal.rawValue
     var visible: [String?] = []
@@ -319,12 +343,18 @@ func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays
         observe(window.appId, window.layer, window.frame)
     }
     // CG's on-screen list is front to back. SCK's order need not agree.
+    var births: [pid_t: UInt64] = [:]
     let windows = normalIDs.compactMap { id -> ShareWindow? in
         guard let window = byID[id], window.layer == normal, window.frame.width > 1, window.frame.height > 1,
-              let pid = window.pid, let app = apps[pid], let launched = app.regularLaunch else { return nil }
-        return ShareWindow(id: id, pid: pid, appId: app.bundle, launched: launched, frame: window.frame)
+              let pid = window.pid, let app = apps[pid], app.regular, shareableApp(app.bundle) else { return nil }
+        // Cache failures too. Omit only that app's candidates, never its privacy observations.
+        if births[pid] == nil { births[pid] = birth(pid) ?? 0 }
+        guard let identity = births[pid], identity > 0 else { return nil }
+        return ShareWindow(id: id, pid: pid, appId: app.bundle, birth: identity, frame: window.frame)
     }
-    return ShareScene(windows: windows, displays: displays, visibleOwners: visible, content: content)
+    var scene = ShareScene(windows: windows, displays: displays, visibleOwners: visible, content: content)
+    scene.missingBirth = births.values.contains(0)
+    return scene
 }
 
 @available(macOS 15.2, *) @MainActor
@@ -348,7 +378,7 @@ private func inspect() async throws -> ShareScene {
                                     ownPID: getpid(), content: content) { pid in
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               let bundle = app.bundleIdentifier else { return nil }
-        return (bundle, app.activationPolicy == .regular ? app.launchDate : nil)
+        return (bundle, app.activationPolicy == .regular)
     }
     guard sessionReady() else { throw Uncertain.privacy }
     return scene
@@ -510,8 +540,12 @@ private final class Share: NSObject {
             name: NSWorkspace.willSleepNotification, object: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { if self.selected == nil { self.stop() } }
         Task {
-            guard let scene = try? await inspect(), !scene.isPrivate, !scene.windows.isEmpty, !stopped else { return unavailable() }
-            showChoices(scene)
+            let result = preflight(try? await inspect())
+            guard !stopped else { return }
+            switch result {
+            case .success(let scene): showChoices(scene)
+            case .failure(let reason): finish(.preflight(reason))
+            }
         }
     }
 
@@ -532,7 +566,7 @@ private final class Share: NSObject {
     private func send(_ reply: Reply) {
         guard !stopped else { return }
         switch reply {
-        case .stop, .unavailable: return finish(reply)
+        case .stop, .unavailable, .preflight: return finish(reply)
         default: break
         }
         // Bounded even if the parent writes requests but stops reading replies.

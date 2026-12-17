@@ -5,7 +5,7 @@ import { ClientEvent, RoomStateEvent, type MatrixClient, type Room } from 'matri
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { DisconnectReason } from 'livekit-client';
 import { MatrixRTCSessionEvent } from 'matrix-js-sdk/lib/matrixrtc';
-import type { DesktopResult } from '../lib/desktopBridge';
+import type { CopilotStop, DesktopResult } from '../lib/desktopBridge';
 import type { LiveDesktopBridge, LiveEvent } from '../lib/liveDesktop';
 import { RoomCall, type RoomCallOptions } from './RoomCall';
 import { getLivekitServiceUrl, requestSfuGrant } from './rtcFocus';
@@ -3397,10 +3397,10 @@ describe('agent-only screen publishing', () => {
     });
     const capture = {
       start: vi.fn(async () => ({ ok: true, value: shareId })),
-      ready: vi.fn(async () => ({ ok: true, value: true })),
+      ready: vi.fn(async (): Promise<DesktopResult<boolean>> => ({ ok: true, value: true })),
       frame: vi.fn(async () => ({ ok: true, value: btoa('synthetic image') })),
       stop: vi.fn(async () => ({ ok: true })),
-      onStop: vi.fn((_fn: (id: string) => void) => vi.fn()),
+      onStop: vi.fn((_fn: (id: string, reason: CopilotStop) => void) => vi.fn()),
     };
     Object.assign(window, {
       mindroomDesktop: { copilotCapture: capture, liveDesktop, onShellEvent: () => vi.fn() },
@@ -3437,6 +3437,34 @@ describe('agent-only screen publishing', () => {
     expect(call.getState().copilotStatus).toBe('unavailable');
     await call.leave();
   });
+
+  it.each(['no-windows', 'unverified'] as const)(
+    'keeps the %s preflight notice whichever of ready or Stop wins',
+    async (reason) => {
+      const { call, session, capture, publishTrack } = await fixture();
+      await installShareKey(session);
+      for (const stopFirst of [true, false]) {
+        const picker = pending<DesktopResult<boolean>>();
+        capture.ready.mockReturnValueOnce(picker.promise);
+        const sharing = call.setScreenShare(true);
+        await settle();
+        const stop = defined(capture.onStop.mock.calls.at(-1), 'stop listener')[0];
+        stop('other', reason);
+        expect(call.getState().copilotStatus).toBe('selecting');
+        if (stopFirst) stop(shareId, reason);
+        picker.resolve({ ok: false, code: stopFirst ? 'NOT_READY' : reason });
+        await sharing;
+        if (!stopFirst) stop(shareId, true);
+        expect(call.getState().copilotStatus).toBe(reason);
+      }
+      expect(capture.start).toHaveBeenCalledTimes(2);
+      expect(capture.stop).toHaveBeenCalledTimes(2);
+      expect(publishTrack).not.toHaveBeenCalled();
+      expect(capture.frame).not.toHaveBeenCalled();
+      expect(sendScreenConsent).not.toHaveBeenCalled();
+      await call.leave();
+    }
+  );
 
   it('shares without media E2EE, requires the signed ACK and a separate opt-in, then stops both', async () => {
     const request = vi
@@ -3680,7 +3708,7 @@ describe('agent-only screen publishing', () => {
     expect(publishTrack).toHaveBeenCalledOnce();
     await call.setScreenShare(false);
     expect(track.stop).toHaveBeenCalledOnce();
-    const picker = pending<{ ok: boolean; value: boolean }>();
+    const picker = pending<DesktopResult<boolean>>();
     capture.ready.mockReturnValueOnce(picker.promise);
     const retry = call.setScreenShare(true);
     await settle();
@@ -3878,12 +3906,14 @@ describe('agent-only screen publishing', () => {
       const delayed = pending<ImageBitmap>();
       vi.mocked(createImageBitmap).mockReturnValueOnce(delayed.promise);
       await call.setScreenShare(true);
-      if (why === 'hud') capture.onStop.mock.calls[0]?.[0](shareId);
+      if (why === 'hud') capture.onStop.mock.calls[0]?.[0](shareId, false);
       if (why === 'signal') media.emit('SignalReconnecting');
       if (why === 'membership') session.setMemberships([membership(ME, DEVICE)]);
       if (why === 'encryption') media.emit('EncryptionError');
       delayed.resolve({ close: vi.fn(), width: 640, height: 480 });
       await settle();
+      if (why === 'protected') expect(call.getState().copilotStatus).toBe('protected');
+      if (why === 'hud') expect(call.getState().copilotStatus).toBeUndefined();
       expect(call.getState().copilotShare).toBeUndefined();
       expect(track.stop).toHaveBeenCalled();
       expect(ctx.drawImage).not.toHaveBeenCalled();

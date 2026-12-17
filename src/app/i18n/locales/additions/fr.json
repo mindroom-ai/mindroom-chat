@@ -963,6 +963,8 @@
         "shareAgentError": "Partage d’écran arrêté. Impossible de vérifier la connexion de partage d’écran avec l’agent. Attendez qu’il rejoigne l’appel et réessayez.",
         "shareWithAgent": "Partager avec {{agent}}",
         "shareUnavailable": "Le partage d’écran nécessite l’app Mac sur macOS 15.2 ou ultérieur, un appel privé avec l’agent et une fenêtre compatible.",
+        "shareNoWindows": "Ouvrez une fenêtre dans une app compatible comme TextEdit sur ce bureau, puis réessayez.",
+        "shareUnverified": "Impossible de vérifier que le partage est sûr. Cliquez en dehors des champs de mot de passe et fermez les fenêtres protégées, puis réessayez.",
         "shareProtected": "Partage arrêté par souci de confidentialité. Fermez les fenêtres protégées avant de partager à nouveau.",
         "screenShareStoppedInBackground": "Le partage d’écran s’est arrêté lorsque vous avez quitté l’application.",
         "shareAgain": "Partager à nouveau",

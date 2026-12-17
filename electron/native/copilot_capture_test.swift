@@ -1,12 +1,12 @@
 import AppKit
 import ImageIO
 
-// Synthetic only. No NSApplication, TCC, window enumeration, HID queries or capture.
+// Synthetic windows and this test's own PID. No NSApplication, TCC, window enumeration, HID queries or capture.
 @main @MainActor
 private enum CopilotCaptureTests {
     static let screen = ShareDisplay(id: 8, frame: CGRect(x: -1000, y: 0, width: 1000, height: 800))
-    static let editor = ShareWindow(id: 5, pid: 42, appId: "com.apple.TextEdit", launched: Date(timeIntervalSince1970: 60),
-                                    frame: CGRect(x: -900, y: 0, width: 400, height: 300))
+    nonisolated static let editor = ShareWindow(id: 5, pid: 42, appId: "com.apple.TextEdit", birth: 60_000_001,
+                                                frame: CGRect(x: -900, y: 0, width: 400, height: 300))
     static let picked = ShareSource.window(editor)
 
     static func main() async throws {
@@ -150,17 +150,45 @@ private enum CopilotCaptureTests {
                          sc(12, nil, normal, editor.frame), sc(13, 44, normal, editor.frame, onScreen: false),
                          sc(14, 43, normal, .zero), sc(15, editor.pid, normal, editor.frame)]
         func inspect(_ extra: [[String: Any]] = [], _ windows: [ScreenWindow] = [],
-                     source: ShareWindow? = nil) throws -> ShareScene {
+                     source: ShareWindow? = nil, regular: Bool = true, birth: UInt64? = editor.birth) throws -> ShareScene {
             let source = source ?? editor
             let first = cg(source.id, source.pid, normal, source.frame)
             let last = sc(source.id, source.pid, normal, source.frame)
+            var queried = Set<pid_t>()
             return try classifyWindows([first] + raw + extra, shareable: shareable + windows + [last],
-                                       displays: [screen], menuBars: [bar], ownPID: 101) { pid in
+                                       displays: [screen], menuBars: [bar], ownPID: 101, birth: { pid in
+                precondition(regular && queried.insert(pid).inserted, "At most one lookup per regular app")
+                if pid != source.pid { precondition(pid == 47); return nil }
+                return birth
+            }) { pid in
                 precondition(pid != 99, "Invisible windows must not even need a bundle lookup")
-                return apps[pid].map { ($0, editor.launched) }
+                return apps[pid].map { ($0, regular) }
             }
         }
+        // Read only our own kernel identity. AppKit need not know any launch date.
+        let pid = getpid()
+        let own = try classifyWindows([cg(5, pid, normal, editor.frame)],
+            shareable: [ScreenWindow(id: 5, pid: pid, appId: editor.appId, layer: normal, frame: editor.frame, onScreen: true)],
+            displays: [screen], menuBars: [bar], ownPID: 0) { _ in (editor.appId, true) }
+        guard case .success(let ready) = preflight(own), let window = ready.windows.first else { fatalError() }
+        precondition(window.birth > 0 && window.birth == processBirth(pid) && ready.canStart(ready.choices[0]))
+
+        func refused(_ scene: ShareScene?, _ expected: PreflightFailure) {
+            guard case .failure(let reason) = preflight(scene) else { fatalError("Opened a blocked picker") }
+            precondition(reason == expected)
+        }
+        refused(try inspect(regular: false), .noWindows)
+        refused(try inspect([cg(16, 43, normal, editor.frame)], regular: false), .unverified)
+        let unknown = try inspect(birth: nil)
+        refused(unknown, .unverified)
+        refused(try inspect(birth: 0), .unverified)
+        refused(try? inspect([cg(16, 100, normal, editor.frame)]), .unverified)
+        let mixed = try inspect([cg(16, 47, normal, editor.frame), cg(17, 47, normal, editor.frame)],
+                                [sc(16, 47, normal, editor.frame), sc(17, 47, normal, editor.frame)])
+        guard case .success = preflight(mixed) else { fatalError("Blocked a verified window") }
+        precondition(mixed.windows == [editor] && mixed.included(.display(screen)) == [editor])
         let clean = try inspect()
+        precondition(unknown.windows.isEmpty && unknown.visibleOwners.contains(editor.appId))
         precondition(!clean.isPrivate && clean.windows == [editor])
         precondition(clean.included(.display(screen)) == [editor] && clean.included(picked) == [editor])
         var server = cg(16, 100, status, bar)
@@ -203,6 +231,7 @@ private enum CopilotCaptureTests {
         var reused = editor
         reused.pid = 47
         let replacement = try inspect(source: reused)
+        let restarted = try inspect(birth: editor.birth + 1)
         // CG order, not arbitrary SCK enumeration, distinguishes identical overlapping windows.
         precondition(added.windows.map(\.id) == [5, 16])
         let first = added.choices.first { $0.source == picked }!
@@ -212,7 +241,7 @@ private enum CopilotCaptureTests {
         let reordered = ShareScene(windows: added.windows.reversed(), displays: [screen])
         precondition(!reordered.canStart(first))
         let original = clean.choices.first { $0.source == picked }!
-        for changed in [added, resized, replacement, denied] { precondition(!changed.canStart(original)) }
+        for changed in [added, resized, replacement, restarted, unknown, denied] { precondition(!changed.canStart(original)) }
 
         func drift(_ source: ShareSource, _ snapshots: [ShareScene], captures: [[ShareWindow]], expect: Reply) async {
             var queue = snapshots
@@ -231,6 +260,10 @@ private enum CopilotCaptureTests {
         await drift(picked, [clean, resized, denied], captures: [[editor]], expect: .paused)
         await drift(picked, [clean, resized, resized, denied], captures: [[editor], [moved]], expect: .paused)
         await drift(.display(screen), [clean, replacement], captures: [[editor]], expect: .unavailable)
+        await drift(picked, [restarted], captures: [], expect: .unavailable)
+        await drift(picked, [clean, restarted], captures: [[editor]], expect: .unavailable)
+        await drift(picked, [clean, unknown], captures: [[editor]], expect: .unavailable)
+        await drift(.display(screen), [clean, restarted], captures: [[editor]], expect: .unavailable)
         await drift(.display(screen), [clean, resized, replacement], captures: [[editor]], expect: .unavailable)
         var queue = [clean, resized]
         var attempts = 0
@@ -240,6 +273,10 @@ private enum CopilotCaptureTests {
     }
 
     static func testWire() throws {
+        for reason in [PreflightFailure.noWindows, .unverified] {
+            let data = try JSONSerialization.jsonObject(with: Reply.preflight(reason).line) as! [String: String]
+            precondition(data == ["type": "unavailable", "reason": reason.rawValue])
+        }
         precondition(Reply.unavailable.line == Data("{\"type\":\"unavailable\"}\n".utf8))
         precondition(Reply.stop.line == Data("{\"type\":\"stop\"}\n".utf8))
         let object = try JSONSerialization.jsonObject(with: Reply.selected(picked, 87).line) as! [String: Any]
@@ -321,7 +358,7 @@ private enum CopilotCaptureTests {
         await verify([lost], source: .display(screen), expect: .paused)
         await verify([scene, lost], source: .display(screen), expect: .paused, included: [5, 6])
         for mutate in [ { (w: inout ShareWindow) in w.pid += 1 }, { $0.id += 1 },
-                        { $0.appId = "com.apple.Preview" }, { $0.launched.addTimeInterval(1) } ] {
+                        { $0.appId = "com.apple.Preview" }, { $0.birth += 1 } ] {
             var replacement = editor
             mutate(&replacement)
             let changed = ShareScene(windows: [replacement], displays: [screen])

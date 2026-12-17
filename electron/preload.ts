@@ -7,6 +7,7 @@ import type {
   MeetingInputDevices,
 } from '../src/app/lib/meetingCaptureTypes';
 import type {
+  CopilotStop,
   DesktopBridge,
   DesktopPasteSource,
   DesktopResult,
@@ -157,8 +158,8 @@ const bridge = {
           frame: (id) => ipcRenderer.invoke('desktop:copilot-frame', id),
           stop: (id) => ipcRenderer.invoke('desktop:copilot-stop', id),
           onStop(listener) {
-            const receive = (_event: Electron.IpcRendererEvent, id: string, unavailable: boolean) =>
-              listener(id, unavailable);
+            const receive = (_event: Electron.IpcRendererEvent, id: string, reason: CopilotStop) =>
+              listener(id, reason);
             ipcRenderer.on('desktop:copilot-stopped', receive);
             return () => ipcRenderer.removeListener('desktop:copilot-stopped', receive);
           },
