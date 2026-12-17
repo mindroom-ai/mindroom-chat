@@ -132,6 +132,7 @@ describe('SpecVersions authenticated cold start', () => {
     const refresh = vi.fn(async () => ({
       access_token: acceptedSdkToken,
       refresh_token: `refresh-for-${acceptedSdkToken}`,
+      expires_in_ms: 30_000,
     }));
     const mx = createClient({
       baseUrl: session.baseUrl,
