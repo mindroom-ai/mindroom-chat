@@ -1314,6 +1314,7 @@ export function RoomInput({
     const draftAtom = roomIdToMsgDraftAtomFamily(textKey);
     const draftBefore = store.get(draftAtom);
     saveDraft();
+    const draftChanged = store.get(draftAtom) !== draftBefore;
     setCommandProblem((previous) =>
       previous?.document === editor.children ? previous : undefined
     );
@@ -1324,7 +1325,7 @@ export function RoomInput({
       clearModelSendWait(wait)
     )
       showModelSendProblem(t('composer.modelChangeDraftEdited'));
-    attachments.onEditorChange();
+    attachments.onEditorChange(draftChanged ? draftBefore : undefined);
     onAiEditChange();
     const empty = isEmptyEditor(editor);
     setNoText(holdsNoText(editor, parseCommands));
@@ -1332,7 +1333,7 @@ export function RoomInput({
     // An empty editor holds no query. The query follows key releases, and a reset (a send by
     // tap, a cleared draft) comes without one, which would leave it naming text that is gone.
     if (empty) setAutocompleteQuery(undefined);
-    if (store.get(draftAtom) !== draftBefore) sendTypingStatus(!empty);
+    if (draftChanged) sendTypingStatus(!empty);
   }, [
     attachments,
     clearModelSendWait,

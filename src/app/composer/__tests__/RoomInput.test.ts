@@ -1748,6 +1748,7 @@ describe('RoomInput', () => {
     ).toBe(false);
 
     await act(async () => {
+      setEditorText('Edited inline paste');
       customEditorState.props!.onChange?.();
     });
 

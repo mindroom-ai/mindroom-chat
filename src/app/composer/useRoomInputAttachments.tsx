@@ -132,7 +132,7 @@ type RoomInputAttachments = {
   ) => Promise<TUploadItem[]>;
   onPaste: (event: ClipboardEvent<HTMLElement>) => void;
   /** Drops paste attachments whose marker left the editor. */
-  onEditorChange: () => void;
+  onEditorChange: (draftBefore?: Descendant[]) => void;
   pickFiles: () => void;
   /** Stages this device's diagnostics export as a file, sent with the next message. */
   attachAppLogs: () => void;
@@ -496,22 +496,27 @@ export const useRoomInputAttachments = ({
     notify();
   }, [notify, roomItems, syncUploadWatches]);
 
-  const onEditorChange = useCallback(() => {
-    const { roomId: activeRoomId, editor: activeEditor } = current.current;
-    const present = getRoomInputPasteMarkerFileNames(activeEditor.children);
-    const orphans = access
-      .snapshot()
-      .staged.filter(
-        (item) =>
-          isPasteItem(item) &&
-          !item.prepError &&
-          !present.has(item.metadata.mindroomPasteAttachment!.fileName)
+  const onEditorChange = useCallback(
+    (draftBefore?: Descendant[]) => {
+      const { roomId: activeRoomId, editor: activeEditor } = current.current;
+      const present = getRoomInputPasteMarkerFileNames(activeEditor.children);
+      let previous: Set<string> | undefined;
+      const orphans = access.snapshot().staged.filter((item) => {
+        const name = pasteFileNameOf(item);
+        if (!name || present.has(name)) return false;
+        // Foreground prep errors fall back to inline text and never had a chip.
+        return (
+          !item.prepError ||
+          (!!draftBefore && (previous ??= getRoomInputPasteMarkerFileNames(draftBefore)).has(name))
+        );
+      });
+      access.remove(
+        activeRoomId,
+        orphans.map((item) => item.file)
       );
-    access.remove(
-      activeRoomId,
-      orphans.map((item) => item.file)
-    );
-  }, [access]);
+    },
+    [access]
+  );
 
   // Large pastes keep their text with the draft (keptPastes.ts), so a draft that comes back after
   // a reload gets its paste files back. A chip whose text was not kept leaves the draft with a

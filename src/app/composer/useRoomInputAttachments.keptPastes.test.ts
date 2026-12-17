@@ -298,7 +298,7 @@ describe('large pastes in a draft restored after a reload', () => {
     await expect.poll(async () => (await readKeptPasteTexts(USER, [name])).get(name)).toBe(text);
   });
 
-  it('retries a retained encrypted-thread paste that failed to prepare after Back, without keeping plaintext on disk', async () => {
+  it.each(['retry', 'delete'] as const)('failed offscreen paste (%s)', async (action) => {
     const store = createStore();
     const view = 'app-thread';
     const draftKey = getRoomInputDraftKey(USER, ROOM_ID, '$root');
@@ -372,6 +372,15 @@ describe('large pastes in a draft restored after a reload', () => {
     ).toEqual(new Set([name]));
     expect((await readKeptPasteTexts(USER, [name!])).size).toBe(0);
     expect(await feature.settlePastes()).toBe(true);
+    if (action === 'delete') {
+      const draftBefore = activeEditor.children;
+      act(() => {
+        activeEditor.children = [{ type: 'paragraph', children: [{ text: 'Redacted' }] }];
+        feature.onEditorChange(draftBefore);
+      });
+      expect(feature.access.snapshot().staged).toEqual([]);
+      return;
+    }
     const recovered = {
       ...item!,
       file: new File(['ciphertext'], 'encrypted'),

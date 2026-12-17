@@ -125,18 +125,24 @@ const voiceSlotTaken = (store: ReturnType<typeof useStore>) =>
   store.get(liveCaptureAtom)?.kind === 'voice' ||
   store.get(voiceAutoSendPendingAtom);
 
+// The journal and marker share an MXID key. Don't rearm it for another session or device.
+const isRetainedVoiceOwner = (userId: string, active: ReturnType<typeof getActiveSession>) => {
+  const owners = listSessions().filter((session) => session.userId === userId);
+  const [owner] = owners;
+  return (
+    owners.length === 1 &&
+    owner?.sessionId === active?.sessionId &&
+    owner?.deviceId === active?.deviceId
+  );
+};
+
 /** A late failed send lets its retained account retry recovery, now or on return. */
 export const releaseVoiceDraftOnExit = (store: ReturnType<typeof useStore>) => {
-  const { sessionId, deviceId } = getActiveSession() ?? {};
+  const active = getActiveSession();
   return (id: string, userId: string) => {
     const rearm = () => {
       const restores = store.get(voiceDraftRestoresAtom);
-      if (restores.get(userId) !== null) return;
-      // The journal and marker use Matrix user IDs, not session IDs. Don't rearm a shared key.
-      const owners = listSessions().filter((session) => session.userId === userId);
-      const [owner] = owners;
-      if (owners.length !== 1 || owner?.sessionId !== sessionId || owner?.deviceId !== deviceId)
-        return;
+      if (restores.get(userId) !== null || !isRetainedVoiceOwner(userId, active)) return;
       const retry = new Map(restores);
       retry.delete(userId);
       store.set(voiceDraftRestoresAtom, retry);
@@ -175,19 +181,21 @@ export const useSavedVoiceDraft = (
     if (active && active.userId !== userId) return;
     const sameAccount = captureAccountGuard(store);
     let deferredByDiscard = false;
+    const ownsRestore = () => {
+      const current = getActiveSession();
+      return (
+        sameAccount() &&
+        !isClientDeactivated(mx) &&
+        current?.sessionId === active?.sessionId &&
+        current?.deviceId === active?.deviceId
+      );
+    };
     const slotTaken = () => {
       if (store.get(captureDiscardsInFlightAtom) > 0) {
         deferredByDiscard = true;
         return true;
       }
-      const current = getActiveSession();
-      return (
-        !sameAccount() ||
-        isClientDeactivated(mx) ||
-        current?.sessionId !== active?.sessionId ||
-        current?.deviceId !== active?.deviceId ||
-        voiceSlotTaken(store)
-      );
+      return !ownsRestore() || voiceSlotTaken(store);
     };
     const pending = withDraftDb((db) => db.get('drafts', userId))
       .then(async (saved) => {
@@ -232,7 +240,8 @@ export const useSavedVoiceDraft = (
       })
       .finally(() => {
         const restores = new Map(store.get(voiceDraftRestoresAtom));
-        if (deferredByDiscard) restores.delete(userId);
+        const retry = ownsRestore() ? deferredByDiscard : isRetainedVoiceOwner(userId, active);
+        if (retry) restores.delete(userId);
         else restores.set(userId, null);
         store.set(voiceDraftRestoresAtom, restores);
       });

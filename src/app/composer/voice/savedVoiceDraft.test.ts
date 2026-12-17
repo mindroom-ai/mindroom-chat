@@ -15,7 +15,11 @@ import {
 } from '../roomInputDrafts';
 import { restoreLiveCapture, trackCaptureDiscard } from '../capture/liveCapture';
 import type { DictationSession } from '../dictation/dictationSession';
-import { clearSavedVoiceDraft, useSavedVoiceDraft } from './savedVoiceDraft';
+import {
+  clearSavedVoiceDraft,
+  useSavedVoiceDraft,
+  voiceDraftRestoresAtom,
+} from './savedVoiceDraft';
 import { useVoiceRecorder } from './useVoiceRecorder';
 import type { VoiceCaptureSession, VoiceCaptureSnapshot } from './voiceCaptureSession';
 import { createVoiceSendDraftController } from './voiceSendDraftController';
@@ -109,7 +113,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const stubLocks = (onUnavailable?: () => Promise<void>) => {
+const stubLocks = (onUnavailable?: () => Promise<void>, beforeGrant?: () => Promise<void>) => {
   const held = new Set<string>();
   vi.stubGlobal('navigator', {
     locks: {
@@ -120,6 +124,7 @@ const stubLocks = (onUnavailable?: () => Promise<void>) => {
         }
         held.add(name);
         try {
+          if (beforeGrant) await beforeGrant();
           return await callback({ name, mode: 'exclusive' });
         } finally {
           held.delete(name);
@@ -129,6 +134,84 @@ const stubLocks = (onUnavailable?: () => Promise<void>) => {
   });
   return held;
 };
+
+it.each(['other account', 'same MXID'] as const)(
+  'does not publish an interrupted restore in another session (%s)',
+  async (destination) => {
+    const { releaseCapture } = await import('../capture/captureJournal');
+    const recordingId = 'interrupted-cold-restore';
+    const first = openPage();
+    act(() => first.store.set(pendingVoiceSendDraftAtom, { ...failedDraft(), recordingId }));
+    await settle();
+    act(() => first.renderer.unmount());
+
+    const saved = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    });
+    const login = { baseUrl: 'https://example.org', deviceId: 'TEST', accessToken: 'test' };
+    const otherId = destination === 'same MXID' ? userId : '@bob:example.org';
+    const other = putSession({ ...login, userId: otherId, baseUrl: 'https://other.example.org' });
+    const alice = putSession({ ...login, userId });
+    const scanning = deferred();
+    const resume = deferred();
+    const held = stubLocks(undefined, () => {
+      scanning.resolve();
+      return resume.promise;
+    });
+    const store = createStore();
+    const unwatch = watchComposerAccount(store);
+    const oldClient = { ...mx } as MatrixClient;
+    const otherClient = { ...mx, getUserId: () => otherId } as MatrixClient;
+    function Composer({ client }: { client: MatrixClient }) {
+      useSavedVoiceDraft(client);
+      return null;
+    }
+    const page = (client: MatrixClient) =>
+      React.createElement(Provider, { store }, React.createElement(Composer, { client }));
+    let renderer!: ReactTestRenderer;
+    try {
+      act(() => {
+        renderer = create(page(oldClient));
+      });
+      await scanning.promise;
+      const interrupted = store.get(voiceDraftRestoresAtom).get(userId);
+      act(() => {
+        setActiveSession(other.sessionId);
+        markClientDeactivated(oldClient);
+        renderer.update(page(otherClient));
+      });
+      await act(async () => {
+        resume.resolve();
+        await interrupted;
+      });
+      await settle();
+      expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+      expect(held.size).toBe(0);
+
+      if (destination === 'same MXID') return;
+      act(() => {
+        setActiveSession(alice.sessionId);
+        renderer.update(page(mx));
+      });
+      await settle();
+      const restored = store.get(pendingVoiceSendDraftAtom);
+      expect(restored?.recordingId).toBe(recordingId);
+      expect(await restored?.file.text()).toBe('voice bytes');
+      act(() => store.set(pendingVoiceSendDraftAtom, undefined));
+      releaseCapture(recordingId);
+      await settle();
+      expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+    } finally {
+      resume.resolve();
+      act(() => renderer?.unmount());
+      unwatch();
+      releaseCapture(recordingId);
+    }
+  }
+);
 
 it.each([
   'companion accepted',
