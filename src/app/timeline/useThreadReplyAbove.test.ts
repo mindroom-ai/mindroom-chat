@@ -512,7 +512,7 @@ describe('a reply above newer rows', () => {
     }
   );
 
-  it('does not read a long finish until its end comes into view', () => {
+  it('does not read a long finish until its end comes into view', async () => {
     const viewport = offscreenViewport();
     document.body.append(viewport.scroller);
     const reply = stream();
@@ -523,7 +523,9 @@ describe('a reply above newer rows', () => {
     try {
       expect(onVisibleFinish).not.toHaveBeenCalled();
       row.getBoundingClientRect = () => new DOMRect(0, -540, 200, 800);
-      act(() => viewport.scroller.dispatchEvent(new Event('scroll')));
+      await act(async () => {
+        viewport.scroller.dispatchEvent(new Event('scroll'));
+      });
       expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
     } finally {
       unmount();
