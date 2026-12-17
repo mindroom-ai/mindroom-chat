@@ -127,6 +127,7 @@ const login = (
     mx,
     setAccountData,
     sync,
+    catchUp: () => client.receive(server.raw),
     listeners: () =>
       emitter.listenerCount(ClientEvent.Sync) + emitter.listenerCount(ClientEvent.AccountData),
     goOffline() {
@@ -334,6 +335,55 @@ describe('bindRoamingSettings', () => {
     });
     phone.unbind();
     laptop.unbind();
+  });
+
+  it("repairs a stale overwrite after sync confirms this device's own write", async () => {
+    logins.stored = [
+      { userId: ALICE, deviceId: 'PHONE' },
+      { userId: ALICE, deviceId: 'LAPTOP' },
+    ];
+    const server = homeserver({ lag: true });
+    server.put({ version: 1, rev: 'seed', isMarkdown: true, laterKey: 'kept' });
+    const phoneLogin = login(server, ALICE, 'PHONE');
+    const laptopLogin = login(server, ALICE, 'LAPTOP');
+    const phone = open(phoneLogin);
+    const laptop = open(laptopLogin);
+    await settle();
+
+    phone.change('hour24Clock', true);
+    await vi.waitFor(() => expect(server.content).toMatchObject({ hour24Clock: true }));
+    phoneLogin.catchUp();
+    await vi.waitFor(() => expect(phone.pending()).toEqual({}));
+    expect(laptop.shown().hour24Clock).toBeUndefined();
+
+    // The laptop still holds the seed revision. Its write replaces the confirmed phone edit.
+    laptop.change('isMarkdown', false);
+    await vi.waitFor(() =>
+      expect(server.raw).toMatchObject({ base_rev: 'seed', isMarkdown: false })
+    );
+    const staleRev = server.raw?.rev;
+    expect(server.content).not.toHaveProperty('hour24Clock');
+    server.deliver();
+
+    await vi.waitFor(() =>
+      expect(server.content).toEqual({
+        version: 1,
+        isMarkdown: false,
+        hour24Clock: true,
+        laterKey: 'kept',
+      })
+    );
+    expect(server.raw?.base_rev).toBe(staleRev);
+    server.deliver();
+    await vi.waitFor(() => expect(phone.pending()).toEqual({}));
+    await vi.waitFor(() => expect(laptop.pending()).toEqual({}));
+    await settle();
+    expect(phoneLogin.setAccountData).toHaveBeenCalledTimes(2);
+    expect(laptopLogin.setAccountData).toHaveBeenCalledTimes(1);
+    for (const app of [phone, laptop]) {
+      expect(app.shown()).toMatchObject({ hour24Clock: true, isMarkdown: false });
+      app.unbind();
+    }
   });
 
   // Known failure, #328: the known limit in the doc of `bindRoamingSettings`. `it.fails` reports a
