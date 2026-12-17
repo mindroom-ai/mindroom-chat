@@ -158,7 +158,7 @@ export function createMeetingSpool(
   })();
   const stop = new AbortController();
   const deletes = new Set<number>();
-  const reading = new Map<Source, AbortController>();
+  const reading = { self: new Set<AbortSignal>(), remote: new Set<AbortSignal>() };
   let db: DiskAccess | undefined;
   let key: CryptoKey | undefined;
   let epoch = 0;
@@ -296,12 +296,11 @@ export function createMeetingSpool(
     async read(entry: Entry): Promise<Stretch | undefined> {
       if (!owns(entry) || entry.quarantined) return undefined;
       const parent = lifetime.signal;
-      // A timed-out read can still be settling. Wait without spending this head's I/O budget;
-      // reset and close abort the wait even if the previous operation never returns.
-      while (!entry.wav) {
-        const pending = reading.get(entry.source);
-        if (!pending) break;
-        const wait = AbortSignal.any([parent, pending.signal]);
+      const pending = reading[entry.source];
+      // The lane pump owns one head at a time. Allow one abandoned physical read alongside
+      // that head, but don't accumulate unsettled operations if the recovery read stalls too.
+      while (!entry.wav && pending.size >= 2) {
+        const wait = AbortSignal.any([parent, ...pending]);
         await new Promise<void>((resolve) =>
           wait.addEventListener('abort', () => resolve(), { once: true })
         );
@@ -314,7 +313,7 @@ export function createMeetingSpool(
           const disk = db;
           if (!disk || !storedKey) throw new Error('Missing spool audio');
           const settled = new AbortController();
-          reading.set(entry.source, settled);
+          pending.add(settled.signal);
           wav = new Uint8Array(
             await bounded((signal) => {
               const read = async () => {
@@ -330,7 +329,7 @@ export function createMeetingSpool(
                 );
               };
               return read().finally(() => {
-                reading.delete(entry.source);
+                pending.delete(settled.signal);
                 settled.abort();
               });
             }, parent)

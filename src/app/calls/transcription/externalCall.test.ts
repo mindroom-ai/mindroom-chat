@@ -248,6 +248,41 @@ describe('external call transport', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it.each(['resumed', 'still paused'] as const)(
+    'applies only the current pause state when admission succeeds (%s)',
+    async (state) => {
+      const admission = deferred<unknown>();
+      const pausePath = `${callPath}/pause`;
+      const { call, request, send, onGap } = start({
+        control: (path, init) =>
+          path === join
+            ? admission.promise
+            : Promise.resolve(
+                snapshot({
+                  pausedBy: init?.body === '{"paused":true}' ? '@recorder:example.org' : null,
+                })
+              ),
+      });
+      await flush();
+      call.pause(true);
+      await flush(100);
+      if (state === 'resumed') call.pause(false);
+      await flush(500);
+      call.push(pcmStretch(100, 'self'));
+      await flush(100);
+      expect(request.mock.calls.map(([path]) => path)).toEqual([join]);
+      expect(send).not.toHaveBeenCalled();
+
+      admission.resolve(snapshot());
+      await flush();
+      expect(request.mock.calls.map(([path]) => path)).toEqual(
+        state === 'resumed' ? [join] : [join, pausePath]
+      );
+      expect(ids(send)).toEqual(state === 'resumed' ? ['self:100'] : []);
+      expect(onGap).not.toHaveBeenCalled();
+    }
+  );
+
   it('keeps only the post-acknowledgment PCM tail when a stretch straddles resume', async () => {
     const resume = deferred<unknown>();
     const { call, send, onGap } = start({
@@ -900,7 +935,9 @@ describe('external call transport', () => {
       expect(request).toHaveBeenCalledOnce();
       await flush(3_000);
       renewal.resolve(
-        mode === 'refused' ? Response.json({}, { status: 410 }) : Response.json(snapshot())
+        mode === 'refused'
+          ? Response.json({}, { status: 410 })
+          : Response.json(snapshot({ rowEventId: '$renewed' }))
       );
       await flush();
       expect(request.mock.calls.map(([path]) => path)).toEqual(
@@ -913,7 +950,7 @@ describe('external call transport', () => {
         expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
       }
       await expect(finished).resolves.toEqual(
-        mode === 'renewed' ? { callId: 'call-1', rowEventId: null } : null
+        mode === 'renewed' ? { callId: 'call-1', rowEventId: '$renewed' } : null
       );
       await flush(60_000);
       expect(heartbeat).toHaveBeenCalledOnce();

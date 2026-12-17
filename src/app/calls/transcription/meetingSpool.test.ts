@@ -154,51 +154,89 @@ it('binds ciphertext to its owner, sequence and capture metadata; corruption qua
   }
 });
 
+it('reads the next committed head without waiting for a timed-out decrypt to settle', async () => {
+  const db = await openSpool();
+  const gap = vi.fn();
+  const spool = make(gap);
+  const next = stretch(12_844, 'self', 2000);
+  try {
+    spool.append(stretch());
+    spool.append(next);
+    await vi.waitFor(async () => expect(await db.count('stretches')).toBe(2));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const decrypt = vi
+      .spyOn(crypto.subtle, 'decrypt')
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const first = spool.read(spool.peek('self')!);
+    await vi.waitFor(() => expect(decrypt).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(first).resolves.toBeUndefined();
+
+    const second = spool.read(spool.peek('self')!);
+    await vi.waitFor(() => expect(decrypt).toHaveBeenCalledTimes(2));
+    await expect(second).resolves.toEqual(next);
+    expect(gap).toHaveBeenCalledOnce();
+    expect(await db.count('stretches')).toBe(2);
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    db.close();
+  }
+});
+
 it.each(['settle', 'close'] as const)(
-  'keeps the next committed head pending after a decrypt times out (%s)',
+  'keeps later committed heads pending when both read slots have timed out (%s)',
   async (end) => {
     const db = await openSpool();
     const gap = vi.fn();
     const spool = make(gap);
-    const next = stretch(12_844, 'self', 2000);
+    const next = stretch(12_844, 'self', 3000);
     let release!: () => void;
     const stalled = new Promise<void>((resolve) => {
       release = resolve;
     });
     try {
       spool.append(stretch());
+      spool.append(stretch(12_844, 'self', 2000));
       spool.append(next);
-      await vi.waitFor(async () => expect(await db.count('stretches')).toBe(2));
+      await vi.waitFor(async () => expect(await db.count('stretches')).toBe(3));
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
-      const read = vi.spyOn(crypto.subtle, 'decrypt').mockImplementationOnce(async (...args) => {
-        await stalled;
-        return decrypt(...args);
-      });
+      const read = vi
+        .spyOn(crypto.subtle, 'decrypt')
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockImplementationOnce(async (...args) => {
+          await stalled;
+          return decrypt(...args);
+        });
 
       const first = spool.read(spool.peek('self')!);
       await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
       await vi.advanceTimersByTimeAsync(2_000);
       await expect(first).resolves.toBeUndefined();
+      const second = spool.read(spool.peek('self')!);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(second).resolves.toBeUndefined();
 
       const head = spool.peek('self')!;
-      const second = spool.read(head);
+      const third = spool.read(head);
       await vi.advanceTimersByTimeAsync(2_000);
       expect(spool.peek('self')).toBe(head);
       expect(spool.hasPending()).toBe(true);
-      expect(gap).toHaveBeenCalledOnce();
-      expect(read).toHaveBeenCalledOnce();
+      expect(gap).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(2);
 
       if (end === 'close') {
         spool.close();
-        await expect(second).resolves.toBeUndefined();
-        expect(read).toHaveBeenCalledOnce();
+        await expect(third).resolves.toBeUndefined();
+        expect(read).toHaveBeenCalledTimes(2);
       } else {
         release();
-        await expect(second).resolves.toEqual(next);
-        expect(read).toHaveBeenCalledTimes(2);
+        await expect(third).resolves.toEqual(next);
+        expect(read).toHaveBeenCalledTimes(3);
       }
-      expect(gap).toHaveBeenCalledOnce();
+      expect(gap).toHaveBeenCalledTimes(2);
     } finally {
       release();
       vi.useRealTimers();

@@ -91,8 +91,7 @@ export function startExternalCall({
   let wakeDrain: (() => void) | undefined;
   let possibleLines = 0;
   let paused = false;
-  let resumeAfter = initialCutoff ?? startedAtMs;
-  let resumed = initialCutoff !== undefined;
+  let resumeAfter = initialCutoff;
   let disconnected = offline();
   let gate = false;
   let proofAt = 0;
@@ -205,8 +204,25 @@ export function startExternalCall({
       });
     control = pending;
   };
-  const proof = (answer: ExternalJoinAnswer, receipt: ExternalCallReceipt, started: number) => {
-    result = receipt;
+  const syncPause = async (next: boolean) => {
+    const previous = result!;
+    const budget = abortDeadline(CONTROL_MS, lifetime.signal);
+    try {
+      const { call, receipt } = validate(
+        await command(path(previous.callId, 'pause'), { paused: next }, budget.signal),
+        previous
+      );
+      if (next ? typeof call.pausedBy !== 'string' || !call.pausedBy : call.pausedBy !== null)
+        throw new Error('External call pause did not take effect.');
+      budget.signal.throwIfAborted();
+      if (!allowed()) return;
+      result = receipt;
+      if (!next && working()) resumeAfter = Date.now();
+    } finally {
+      budget.stop();
+    }
+  };
+  const proof = (answer: ExternalJoinAnswer, started: number) => {
     proofAt = Date.now();
     renewFailures = 0;
     renewAt = started + HEARTBEAT_MS;
@@ -224,7 +240,9 @@ export function startExternalCall({
           const started = Date.now();
           const answer = await command(joinPath, body, budget.signal);
           if (!working()) return;
-          proof(answer, validate(answer).receipt, started);
+          result = validate(answer).receipt;
+          proof(answer, started);
+          if (paused) step(() => syncPause(true));
           if (stopAt === undefined && onReady) notify(() => onReady(result!.callId));
           return;
         } catch (error) {
@@ -287,8 +305,11 @@ export function startExternalCall({
             response.json() as Promise<ExternalJoinAnswer>,
             budget.signal
           );
-          const { receipt } = validate(answer, previous);
-          if (working()) proof(answer, receipt, started);
+          budget.signal.throwIfAborted();
+          if (!allowed()) return;
+          // An in-flight renewal can still pin delivery during the leave budget.
+          result = validate(answer, previous).receipt;
+          if (working()) proof(answer, started);
           return;
         } catch (error) {
           if (!interrupted(error)) throw error;
@@ -363,7 +384,12 @@ export function startExternalCall({
     if (!head) return;
     const event = await spool.read(head);
     if (!event || !canSend(signal)) return;
-    const prepared = await speech.prepare(event, resumeAfter, resumed, signal);
+    const prepared = await speech.prepare(
+      event,
+      resumeAfter ?? startedAtMs,
+      resumeAfter !== undefined,
+      signal
+    );
     if (!canSend(signal)) return;
     if (!prepared || (prepared.clipped && !lane.clipped)) {
       lane.clipped = true;
@@ -472,26 +498,8 @@ export function startExternalCall({
       dropped = spool.reset();
       Object.values(lanes).forEach(resetLane);
     }
-    step(async () => {
-      if (!result) return;
-      const budget = abortDeadline(CONTROL_MS, lifetime.signal);
-      try {
-        const { call, receipt } = validate(
-          await command(path(result.callId, 'pause'), { paused: next }, budget.signal),
-          result
-        );
-        if (next ? typeof call.pausedBy !== 'string' || !call.pausedBy : call.pausedBy !== null)
-          throw new Error('External call pause did not take effect.');
-        if (!working()) return;
-        result = receipt;
-        if (!next) {
-          resumeAfter = Date.now();
-          resumed = true;
-        }
-      } finally {
-        budget.stop();
-      }
-    });
+    if (result) step(() => syncPause(next));
+    else if (!next) resumeAfter = Date.now();
     if (dropped || discardedSpeech) notify(onGap);
   };
 
