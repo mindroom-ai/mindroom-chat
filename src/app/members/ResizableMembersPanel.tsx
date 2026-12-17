@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { markOverlayDismissed } from '../lib/overlayFocus';
-import { ResizablePanel } from '../ui/panels/ResizablePanel';
+import { CONVERSATION_MIN_WIDTH, ResizablePanel } from '../ui/panels/ResizablePanel';
 import { DialogFrame } from '../ui/noticeSlots';
 import { usePanelForm } from '../ui/panels/panelPresence';
 import { useMembersOverlay } from './PanelRow';
@@ -33,7 +33,7 @@ export function ResizableMembersPanel({
       side="end"
       storageKey={membersWidthStorageKey(userId)}
       defaultWidth={266}
-      minContentWidth={mobile ? 0 : 200}
+      minContentWidth={mobile ? 0 : CONVERSATION_MIN_WIDTH}
       resizeLabel={t('mindroomUi.sidebar.resizeMemberPanel')}
       collapseLabel={t('mindroomUi.threads.mindroomRoomViewHeader.hideMembers')}
       onCollapse={onClose}

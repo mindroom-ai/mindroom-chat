@@ -39,6 +39,24 @@ export const ComposerDesktopSend = style({
   },
 });
 
+// Idle tools recede into the desktop conversation composer; only Send keeps a solid fill.
+const desktopTool = `${EditorFrame} ${ComposerIconButton}:not(${ComposerDesktopSend})`;
+const idleDesktopTool = `${desktopTool}:not(:is(:hover, :focus-visible, :active, [aria-pressed="true"], [aria-expanded="true"]))`;
+const translucent =
+  '(prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none)';
+globalStyle(idleDesktopTool, {
+  '@media': {
+    [translucent]: {
+      backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 16%, transparent)`,
+      boxShadow: 'none',
+    },
+  },
+});
+globalStyle(`${idleDesktopTool}::before`, { '@media': { [translucent]: { opacity: 0.22 } } });
+globalStyle(`${desktopTool}[aria-expanded="true"]`, {
+  backgroundColor: color.SurfaceVariant.ContainerActive,
+});
+
 /** A picker in the composer's row (Home's agent and room): its choice, then a chevron. */
 export const ComposerPickerButton = style([
   touchTarget('2px'),

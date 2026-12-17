@@ -805,10 +805,20 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await expectInlineGeometry(page, toolbar);
   await send.click({ trial: true });
 
-  // Page Zoom changes the root font size, including the model and effort icons, not fixed pixels.
+  // Use the app's Page Zoom and keep the thread split at its minimum in RTL.
   await page.setViewportSize({ width: 1770, height: 1350 });
+  await page
+    .getByRole('button', { name: /^Open account menu for / })
+    .first()
+    .click();
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await settings.locator('[data-setting-id="pageZoom"]').getByRole('button').click();
+  await page.getByRole('menuitemradio', { name: '150%', exact: true }).click();
+  await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
   await page.evaluate(() => {
-    document.documentElement.style.fontSize = '150%';
     document.documentElement.dir = 'rtl';
   });
   await splitter.press('End');
@@ -823,11 +833,40 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await button(page, 'Dictate').click({ trial: true });
   await send.click({ trial: true });
 
-  // The navigation splitter can leave less room than a conversation split does.
+  // These splitters protect the same conversation as the thread splitter.
   await navigate(roomPath);
+  await page.evaluate(() => {
+    document.documentElement.dir = 'ltr';
+  });
+  await button(page, 'Hide formatting').click();
+  const checkAtMax = async (handle: Locator) => {
+    await handle.press('End');
+    const max = (await handle.getAttribute('aria-valuemax')) ?? '';
+    await expect(handle).toHaveAttribute('aria-valuenow', max);
+    // The 360 px conversation column loses two 12 px card gaps at 150% Page Zoom.
+    await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(336);
+    await expectFullControls();
+    await expect(formatting.getByText('Aa', { exact: true })).toBeVisible();
+    const sendAt = await expectInlineGeometry(page, formatting);
+    await formatting.click();
+    const more = button(page, 'More formatting');
+    await expect(more).toBeVisible();
+    expect(await expectInlineGeometry(page, toolbar)).toEqual(sendAt);
+    for (const control of await room.locator('[data-editor-layout]').getByRole('button').all()) {
+      // eslint-disable-next-line no-await-in-loop
+      await control.click({ trial: true });
+    }
+    await more.click();
+    await expect(page.getByRole('menu', { name: 'More formatting' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await button(page, 'Hide formatting').click();
+    expect(await expectInlineGeometry(page, formatting)).toEqual(sendAt);
+  };
+  const nav = page.getByRole('separator', { name: 'Resize navigation panel' });
   await page.setViewportSize({ width: 940, height: 900 });
-  await page.getByRole('separator', { name: 'Resize navigation panel' }).press('End');
-  await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBeLessThan(360);
-  await expectFullControls();
-  await expectInlineGeometry(page, toolbar);
+  await checkAtMax(nav);
+  await page.setViewportSize({ width: 1032, height: 900 });
+  await nav.press('Home');
+  await page.getByRole('button', { name: 'Show Members', exact: true }).click();
+  await checkAtMax(page.getByRole('separator', { name: 'Resize member panel' }));
 });

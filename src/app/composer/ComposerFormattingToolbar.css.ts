@@ -33,7 +33,7 @@ export const Divider = style({ height: toRem(20), flexShrink: 0 });
 export const RevealChevron = style({
   position: 'absolute',
   insetInlineEnd: 0,
-  width: toRem(10),
+  width: '8px',
   opacity: 0,
   pointerEvents: 'none',
   '@media': { '(prefers-reduced-motion: no-preference)': { transition: 'opacity 120ms' } },
@@ -41,10 +41,15 @@ export const RevealChevron = style({
 
 globalStyle(`${Button}:is(:hover, :focus-visible) ${RevealChevron}`, { opacity: 1 });
 
-export const RevealIcon = style({
+// Aa and the chevron fit side by side inside the 24 px button, independent of Page Zoom.
+export const RevealGlyph = style({
+  inlineSize: '16px',
+  flexShrink: 0,
+  font: '600 12px / 1 system-ui, sans-serif',
+  textAlign: 'center',
   selectors: {
-    [`${Button}:is(:hover, :focus-visible) &`]: { translate: '-3px' },
-    [`html[dir="rtl"] ${Button}:is(:hover, :focus-visible) &`]: { translate: '3px' },
+    [`${Button}:is(:hover, :focus-visible) &`]: { translate: '-4px' },
+    [`html[dir="rtl"] ${Button}:is(:hover, :focus-visible) &`]: { translate: '4px' },
   },
   '@media': { '(prefers-reduced-motion: no-preference)': { transition: 'translate 120ms' } },
 });

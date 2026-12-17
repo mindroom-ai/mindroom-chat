@@ -224,14 +224,20 @@ export function ComposerInlineFormatting({
           onMouseDown={keepEditorFocus}
           onClick={(event) => toggle(event.detail === 0)}
         >
-          <Icon
-            size="100"
-            src={expanded ? Icons.ChevronLeft : Icons.Text}
-            className={expanded ? undefined : css.RevealIcon}
-            data-directional={expanded || undefined}
-          />
-          {!expanded && (
-            <Icon className={css.RevealChevron} src={Icons.ChevronRight} data-directional />
+          {expanded ? (
+            <Icon size="100" src={Icons.ChevronLeft} data-directional />
+          ) : (
+            <>
+              <span className={css.RevealGlyph} dir="ltr" aria-hidden="true">
+                Aa
+              </span>
+              <Icon
+                className={css.RevealChevron}
+                src={Icons.ChevronRight}
+                data-directional
+                aria-hidden="true"
+              />
+            </>
           )}
         </IconButton>
       )}
