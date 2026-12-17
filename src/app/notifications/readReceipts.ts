@@ -450,6 +450,8 @@ const reachedReply = (
 
 // Explicit whole-thread reads only. A passive receipt, including a synthetic local echo,
 // cannot tell an open view that the reader chose to acknowledge missing history.
+// A successful POST can still look synthetic until sync. Deduplicate only that exact target.
+const acknowledgedTail = new WeakMap<Thread, string>();
 const markedRead = new Set<(room: Room, rootId: string) => void>();
 export const onThreadMarkedRead = (listener: (room: Room, rootId: string) => void) => {
   markedRead.add(listener);
@@ -504,12 +506,18 @@ export const markThreadAsRead = async (
     sdkTail;
   const explicit = !shown && !seen;
   const confirm = () => {
-    if (!explicit || !markedRead.size) return;
+    if (!explicit) return;
+    if (current) acknowledgedTail.set(current, targetId);
+    if (!markedRead.size) return;
     const live = room.getThread(rootId);
     if (live && wholeThreadTail(room, live).target?.getId() === targetId)
       markedRead.forEach((notify) => notify(room, rootId));
   };
-  if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent, explicit)) {
+  if (
+    current &&
+    (acknowledgedTail.get(current) === targetId ||
+      threadReceiptReads(room, current, mx.getUserId(), target, parent, explicit))
+  ) {
     confirm();
     return;
   }

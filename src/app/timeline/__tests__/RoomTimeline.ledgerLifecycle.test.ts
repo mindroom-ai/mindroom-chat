@@ -312,7 +312,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
-  it.each([false, true])('protects partial history through delayed replies (jump: %s)', async (jump) => {
+  it.each([false, true])('protects partial history during catch-up (jump: %s)', async (jump) => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const view = await import('../TimelineViewport');
     const nav = vi.spyOn(view, 'useTimelineNavReceipts');
@@ -351,7 +351,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         showLatest: true,
         incompleteUnread: 'top',
       });
-      if (jump) await act(() => renderer!.root.findByType(view.TimelineViewport).props.onJumpToLatest());
+      if (jump)
+        await act(() => renderer!.root.findByType(view.TimelineViewport).props.onJumpToLatest());
       scrollToEnd.mockClear();
       await act(async () => {
         available.push(...initialEvents.slice(2));
@@ -389,7 +390,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
-  it.each(['own', 'peer', 'pending peer', 'offline unread', 'changed unread', 'gap unread'] as const)(
+  it.each(['own', 'peer', 'lag', 'offline unread', 'changed unread', 'gap unread'] as const)(
     'keeps cached placement separate from follow until server catch-up (%s)',
     async (arrival) => {
       const { RoomTimeline } = await import('../RoomTimeline');
@@ -510,7 +511,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
 
         scrollToEnd.mockClear();
         await act(async () => {
-          if (arrival.endsWith('peer')) available.push(initialEvents[3]!);
+          if (arrival !== 'own') available.push(initialEvents[3]!);
           const own = makeEvent('$saved-own', {
             threadRootId: threadId,
             ts: 999,
@@ -523,7 +524,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           synthetic = own.getId();
           setThreadEvents([...available]);
           // The render projection can lag the receipt window on the sync commit.
-          if (arrival === 'pending peer')
+          if (arrival === 'lag')
             threadRenderStateMock.threadEventIndexMapRef.current.delete(initialEvents[3]!.getId());
           scrollElement.scrollHeight += 1000;
           matrixClientMock.getSyncState.mockReturnValue('SYNCING');
@@ -531,7 +532,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           renderer!.update(renderThread(threadId));
           await flushAsyncWork(15);
         });
-        if (arrival.endsWith('peer')) {
+        if (arrival !== 'own') {
           expect(viewport()).toMatchObject({ hideRows: false, atBottom: false });
           expect(scrollToEnd).not.toHaveBeenCalled();
         } else {

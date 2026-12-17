@@ -453,49 +453,29 @@ for (const arrival of ['before the edge', 'at the edge', 'in the same pane'] as 
   });
 }
 
-test('moving a passively recovered thread keeps its protected live-edge position', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  const thread = await seed(page, 'older');
-  try {
-    await thread.open();
-    await expect(thread.warning).toBeVisible();
-    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
-    thread.releaseOlder();
-    await expect(thread.loadOlder).toHaveCount(0);
-    await expect(thread.warning).toHaveCount(0);
-    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
-
-    const side = await keepReadingPlaceOnSide(page);
-    await expect(side.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
-    await wait(600);
-    expect(thread.dispatched).toEqual([]);
-  } finally {
-    thread.releaseOlder();
-  }
-});
-
-test('moving a fallback thread resumes history without placing or reading it again', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  const thread = await seed(page, 'older');
-  try {
-    await thread.open();
-    await expect(thread.warning).toBeVisible();
-    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
-    const side = await keepReadingPlaceOnSide(page);
-    await expect(side.getByText('There may be earlier unread messages')).toBeVisible();
-
-    thread.releaseOlder();
-    await expect(thread.warning).toHaveCount(0);
-    await expect(thread.loadOlder).toHaveCount(0);
-    await expect(side.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
-    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
-    await wait(600);
-    expect(thread.dispatched).toEqual([]);
-  } finally {
-    thread.releaseOlder();
-  }
-});
+for (const recovered of [true, false]) {
+  const title = recovered
+    ? 'moving a passively recovered thread keeps its protected live-edge position'
+    : 'moving a fallback thread resumes history without placing or reading it again';
+  test(title, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const thread = await seed(page, 'older');
+    try {
+      await thread.open();
+      await expect(thread.warning).toBeVisible();
+      await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+      const side = recovered ? undefined : await keepReadingPlaceOnSide(page);
+      if (side) await expect(side.getByText('There may be earlier unread messages')).toBeVisible();
+      thread.releaseOlder();
+      await expect(thread.loadOlder).toHaveCount(0);
+      await expect(thread.warning).toHaveCount(0);
+      await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+      const pane = side ?? (await keepReadingPlaceOnSide(page));
+      await expect(pane.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+      await wait(600);
+      expect(thread.dispatched).toEqual([]);
+    } finally {
+      thread.releaseOlder();
+    }
+  });
+}

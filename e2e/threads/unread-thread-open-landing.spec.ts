@@ -199,7 +199,19 @@ const recordFrames = (key: string) => {
     afterCount = before.threadCount;
     return afterCount;
   };
-  Object.assign(window, { landingFrames: frames, readThreadFrame, recordAfterArrival });
+  // Sample the geometry at dispatch, not after the server responds.
+  const dispatched: Array<{ id: string; view: Frame | null }> = [];
+  Object.assign(window, { landingFrames: frames, dispatched, recordAfterArrival });
+  const sendRequest = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const target = /\/receipt\/[^/]+\/([^/?]+)/.exec(url)?.[1];
+    if (target) {
+      const id = decodeURIComponent(target);
+      dispatched.push({ id, view: readThreadFrame(id) });
+    }
+    return sendRequest(input, init);
+  };
   const sample = () => {
     const frame = readThreadFrame();
     if (frame && frame.threadCount > afterCount && frames.length < 1200) frames.push(frame);
@@ -314,23 +326,6 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   await expect(page.getByRole('link', { name: roomName }).first()).toBeVisible({ timeout: 60_000 });
 
   const receipts = observeThreadReceipts(page);
-  // The browser's fetch probe samples geometry at dispatch, not after the server responds.
-  await page.addInitScript(() => {
-    const sendRequest = window.fetch.bind(window);
-    const dispatched: Array<{ id: string; view: Frame | null }> = [];
-    Object.assign(window, { dispatched });
-    window.fetch = (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      const target = /\/receipt\/[^/]+\/([^/?]+)/.exec(url)?.[1];
-      const read = Reflect.get(window, 'readThreadFrame') as
-        ((receiptId: string) => Frame | null) | undefined;
-      if (target) {
-        const id = decodeURIComponent(target);
-        dispatched.push({ id, view: read?.(id) ?? null });
-      }
-      return sendRequest(input, init);
-    };
-  });
   const open = async (thread: Opening) => {
     await page.evaluate(({ key, thread }) => localStorage.setItem(key, JSON.stringify(thread)), {
       key: TARGETS_KEY,
@@ -474,51 +469,32 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
       expect(frame.gap).toBeLessThanOrEqual(LANDED_PX);
     }
-    expect(receipts(short.rootId).dispatched).toHaveLength(1);
+    expect(receipts(short.rootId).dispatched).toEqual([shortId]);
   });
 };
 
-test('a bare thread link places the unread boundary before acknowledging replies (Chromium)', async ({
-  page,
-  browserName,
-}) => {
+const title = 'a bare thread link places the unread boundary before acknowledging replies';
+const mobile = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+
+test(`${title} (Chromium)`, async ({ page, browserName }) => {
   test.setTimeout(300_000);
   await threadOpenLandings(page, browserName);
 });
 
-test('a bare thread link places the unread boundary before acknowledging replies (WebKit)', async ({
-  baseURL,
-}) => {
-  test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
-  test.setTimeout(300_000);
-  await onWebKitPage({ viewport: { width: 1440, height: 900 }, baseURL }, (page) =>
-    threadOpenLandings(page, 'webkit')
-  );
-});
-
-test('a bare thread link places the unread boundary before acknowledging replies (phone, WebKit)', async ({
-  baseURL,
-}) => {
-  test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
-  test.setTimeout(300_000);
-  await onWebKitPage(
-    { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, baseURL },
-    (page) => threadOpenLandings(page, 'phone')
-  );
-});
-
-test('a bare thread link places the unread boundary before acknowledging replies (phone, Chromium)', async ({
-  browser,
-  baseURL,
-}) => {
-  test.setTimeout(300_000);
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-    isMobile: true,
-    serviceWorkers: 'block',
-    baseURL,
+for (const phone of [false, true]) {
+  test(`${title} (${phone ? 'phone, ' : ''}WebKit)`, async ({ baseURL }) => {
+    test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
+    test.setTimeout(300_000);
+    const options = phone ? mobile : { viewport: { width: 1440, height: 900 } };
+    await onWebKitPage({ ...options, baseURL }, (page) =>
+      threadOpenLandings(page, phone ? 'phone' : 'webkit')
+    );
   });
+}
+
+test(`${title} (phone, Chromium)`, async ({ browser, baseURL }) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext({ ...mobile, serviceWorkers: 'block', baseURL });
   try {
     await threadOpenLandings(await context.newPage(), 'chromium-phone');
   } finally {
