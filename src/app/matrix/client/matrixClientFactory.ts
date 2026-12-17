@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { traceDeepDiagnosticFetch } from '../../diagnostics/deepTrace';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { observeActiveRunsSync } from '../protocol/activeRunsContract';
 import { MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { bindHomeserverReachability, createHomeserverReachability } from './homeserverReachability';
 import { bindSyncStallWatch, createSyncStallWatch } from './syncStall';
@@ -177,5 +178,6 @@ export const createMatrixClient = (options: ICreateClientOpts) => {
   });
   bindHomeserverReachability(mx, reachability);
   bindSyncStallWatch(mx, syncStall);
+  if (options.store && options.accessToken) observeActiveRunsSync(mx);
   return mx;
 };

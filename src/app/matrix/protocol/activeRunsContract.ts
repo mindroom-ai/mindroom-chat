@@ -55,52 +55,53 @@ const EMPTY_SNAPSHOT: ActiveRunsSnapshot = {
 };
 
 // An error can replace the SDK's sync data before the first live response. Remember the
-// cached replay until the server answers; null means it has already answered this client.
-type ReplayGate = { listeners: Set<() => void>; stop: () => void };
+// cached replay until the server answers, independently of which views have mounted.
+type ReplayGate = { replaying: boolean; listeners: Set<() => void> };
 const replayGates = new WeakMap<MatrixClient, ReplayGate | null>();
-const isReplayingActiveRuns = (client?: MatrixClient): boolean => {
+export const isReplayingActiveRuns = (client?: MatrixClient): boolean => {
   if (!client) return false;
   const gate = replayGates.get(client);
-  return gate === undefined ? client.getSyncStateData?.()?.fromCache === true : gate !== null;
+  return gate !== null && (gate?.replaying || client.getSyncStateData?.()?.fromCache === true);
+};
+
+/** Observe replay before any view mounts, until the client first reaches live sync or closes. */
+export const observeActiveRunsSync = (client: MatrixClient): void => {
+  if (isClientClosed(client) || replayGates.has(client)) return;
+  const gate: ReplayGate = { replaying: isReplayingActiveRuns(client), listeners: new Set() };
+  let stopOnClose = () => {};
+  const stop = () => {
+    client.removeListener(ClientEvent.Sync, onSync);
+    stopOnClose();
+  };
+  const onSync: ClientEventHandlerMap[ClientEvent.Sync] = (state, _previous, data) => {
+    if (replayGates.get(client) !== gate) return;
+    if (data?.fromCache) {
+      gate.replaying = true;
+      return;
+    }
+    if (state !== SyncState.Prepared && state !== SyncState.Syncing) return;
+    replayGates.set(client, null);
+    stop();
+    gate.listeners.forEach((notify) => notify());
+    gate.listeners.clear();
+  };
+  replayGates.set(client, gate);
+  client.on(ClientEvent.Sync, onSync);
+  stopOnClose = onClientClose(client, () => {
+    replayGates.delete(client);
+    stop();
+    gate.listeners.clear();
+  });
 };
 
 /** Wake interested readers once, even if the first live delta repeats no active-runs state. */
 export const onActiveRunsLive = (client: MatrixClient, listener: () => void): (() => void) => {
-  let gate = replayGates.get(client);
-  if (isClientClosed(client) || gate === null || (!gate && !isReplayingActiveRuns(client)))
-    return () => {};
-  if (!gate) {
-    const listeners = new Set<() => void>();
-    let stopOnClose = () => {};
-    const stop = () => {
-      client.removeListener(ClientEvent.Sync, onSync);
-      stopOnClose();
-    };
-    const onSync: ClientEventHandlerMap[ClientEvent.Sync] = (state, _previous, data) => {
-      if ((state !== SyncState.Prepared && state !== SyncState.Syncing) || data?.fromCache) return;
-      replayGates.set(client, null);
-      stop();
-      listeners.forEach((notify) => notify());
-      listeners.clear();
-    };
-    gate = { listeners, stop };
-    replayGates.set(client, gate);
-    client.on(ClientEvent.Sync, onSync);
-    stopOnClose = onClientClose(client, () => {
-      replayGates.delete(client);
-      stop();
-      listeners.clear();
-    });
-  }
-  const subscription = gate;
-  subscription.listeners.add(listener);
-  return () => {
-    subscription.listeners.delete(listener);
-    if (!subscription.listeners.size && replayGates.get(client) === subscription) {
-      replayGates.delete(client);
-      subscription.stop();
-    }
-  };
+  if (!isReplayingActiveRuns(client)) return () => {};
+  observeActiveRunsSync(client);
+  const gate = replayGates.get(client);
+  if (!gate) return () => {};
+  gate.listeners.add(listener);
+  return () => gate.listeners.delete(listener);
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
