@@ -4,12 +4,10 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import i18n from '../../i18n/i18n';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getStateEvent } from '../../matrix/room';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
   buildPerTagEventContent,
   buildPerTagStateKey,
-  isDraftReopenTombstone,
   isThreadResolved,
   MINDROOM_THREAD_TAGS_EVENT,
   normalizeTagName,
@@ -29,10 +27,10 @@ import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadS
 import {
   acknowledgePendingThreadTagWrite,
   clearPendingThreadTag,
+  getDraftReopenTombstone,
   getEffectiveThreadTags,
-  reconcilePendingThreadTagWrite,
+  reconcileAndShouldSkipDraftReopenRemoval,
   setPendingThreadTag,
-  shouldSkipDraftReopenRemoval,
 } from './threadTagPending';
 import {
   BatchUndoError,
@@ -58,13 +56,7 @@ export type UseMutateThreadTagsResult = {
   error: Error | null;
 };
 
-/**
- * Write hook for thread tag mutations.
- *
- * Each tag is its own state event (a JSON-array per-tag state key), so a write sets or removes
- * one tag and leaves the others, including ones another person sets at the same moment. The
- * write shows at once as a pending tag over the live tags until room state shows it.
- */
+/** note, data, and set_at apply to additions; priorDraftTombstoneId applies to removals. */
 export type ThreadTagWriteExtra = {
   note?: string;
   data?: Record<string, unknown>;
@@ -100,19 +92,17 @@ export async function writeThreadTag(
     throw new Error('Pinned threads cannot be snoozed.');
   }
   const normalizedTag = normalizeTagName(tagName);
-  if (!present) {
-    reconcilePendingThreadTagWrite(room, validThreadRootId, normalizedTag);
-    if (
-      shouldSkipDraftReopenRemoval(
-        room,
-        validThreadRootId,
-        normalizedTag,
-        stateKey,
-        extra.priorDraftTombstoneId
-      )
-    ) {
-      return;
-    }
+  if (
+    !present &&
+    reconcileAndShouldSkipDraftReopenRemoval(
+      room,
+      validThreadRootId,
+      normalizedTag,
+      stateKey,
+      extra.priorDraftTombstoneId
+    )
+  ) {
+    return;
   }
   const content = present
     ? buildPerTagEventContent(userId, extra.note, extra.data, extra.set_at)
@@ -183,15 +173,8 @@ async function writeResolve(
   resolved: boolean,
   onClearError?: (error: unknown) => void
 ): Promise<{ undo: ThreadResolveUndoItem; clearing?: Promise<void> }> {
-  const canonical = resolved
-    ? getStateEvent(
-        room,
-        MINDROOM_THREAD_TAGS_EVENT,
-        buildPerTagStateKey(threadRootId, RESOLVED_TAG)
-      )
-    : undefined;
-  const priorDraftTombstoneId = isDraftReopenTombstone(canonical?.getContent())
-    ? canonical?.getId()
+  const priorDraftTombstoneId = resolved
+    ? getDraftReopenTombstone(room, buildPerTagStateKey(threadRootId, RESOLVED_TAG))?.getId()
     : undefined;
   const undo = { threadRootId, priorDraftTombstoneId };
   await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
@@ -331,6 +314,13 @@ export async function undoThreadResolve(
   throw new BatchUndoError(firstFailure.reason, roomId, failedItems);
 }
 
+/**
+ * Write hook for thread tag mutations.
+ *
+ * Each tag is its own state event (a JSON-array per-tag state key), so a write sets or removes
+ * one tag and leaves the others, including ones another person sets at the same moment. The
+ * write shows at once as a pending tag over the live tags until room state shows it.
+ */
 export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
   const mx = useMatrixClient();
   const store = useStore();

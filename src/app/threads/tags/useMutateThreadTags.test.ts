@@ -13,14 +13,13 @@ import {
   storeThreadSummaryInState,
 } from '../../event-store/threads/threadSummaryState';
 import {
+  getEffectiveThreadTags,
   hasPendingThreadTags,
   observePendingThreadTagEcho,
   resetPendingThreadTagsForTests,
   setPendingThreadTag,
-  withPendingThreadTags,
 } from './threadTagPending';
 import {
-  aggregateThreadTagEvents,
   buildPerTagStateKey,
   MINDROOM_THREAD_TAGS_EVENT,
 } from '../../event-store/threads/threadTags';
@@ -162,19 +161,8 @@ const makeRoom = (
     }),
   }) as unknown as Room;
 
-/** The thread's live tags with pending writes overlaid. */
-const projectedTags = (room: Room, threadRootId: string) => {
-  const events =
-    room
-      .getLiveTimeline()
-      .getState(EventTimeline.FORWARDS)
-      ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
-  const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
-  return withPendingThreadTags(room, threadRootId, live);
-};
-
 const pendingTags = (room: Room, threadRootId: string) =>
-  hasPendingThreadTags(room, threadRootId) ? projectedTags(room, threadRootId) : undefined;
+  hasPendingThreadTags(room, threadRootId) ? getEffectiveThreadTags(room, threadRootId) : undefined;
 
 describe('useMutateThreadTags', () => {
   const sendStateEvent = vi.fn();
@@ -333,7 +321,7 @@ describe('useMutateThreadTags', () => {
         const resolveEcho = new MatrixEvent({
           ...draftReopen.event,
           event_id: '$resolve',
-          content: projectedTags(room, '$root').tags.resolved,
+          content: getEffectiveThreadTags(room, '$root').tags.resolved,
         });
         const finishWrite = () => {
           put.resolve({ event_id: '$resolve' });
@@ -1054,8 +1042,8 @@ describe('useMutateThreadTags', () => {
         ...(snoozeOwner === 'outgoing' ? [buildPerTagStateKey('$root', 'snoozed')] : []),
       ]);
       if (snoozeOwner === 'outgoing') expect(outgoingPut.mock.lastCall?.[2]).toEqual({});
-      expect(projectedTags(outgoing, '$root').tags.snoozed).toBeUndefined();
-      expect(projectedTags(incoming, '$root').tags).toEqual(
+      expect(getEffectiveThreadTags(outgoing, '$root').tags.snoozed).toBeUndefined();
+      expect(getEffectiveThreadTags(incoming, '$root').tags).toEqual(
         snoozeOwner === 'incoming' ? { snoozed: { set_by: '@bob:example.org', set_at: ISO_2 } } : {}
       );
       expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
@@ -1082,8 +1070,12 @@ describe('useMutateThreadTags', () => {
 
     await expect(resolving).resolves.toEqual({ resolvedIds: ids, failedIds: [] });
     expect(sendStateEvent.mock.lastCall?.[3]).toBe(buildPerTagStateKey('$fifth', 'resolved'));
-    expect(projectedTags(outgoing, '$fifth').tags.resolved?.set_by).toBe('@alice:example.org');
-    expect(projectedTags(incoming, '$fifth').tags.resolved?.set_by).toBe('@bob:example.org');
+    expect(getEffectiveThreadTags(outgoing, '$fifth').tags.resolved?.set_by).toBe(
+      '@alice:example.org'
+    );
+    expect(getEffectiveThreadTags(incoming, '$fifth').tags.resolved?.set_by).toBe(
+      '@bob:example.org'
+    );
     expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
   });
 
@@ -1107,7 +1099,7 @@ describe('useMutateThreadTags', () => {
       await vi.advanceTimersByTimeAsync(1);
     }
     expect(pendingTags(room, '$root')).toBeUndefined();
-    expect(projectedTags(room, '$root').tags.resolved).toEqual(resolved);
+    expect(getEffectiveThreadTags(room, '$root').tags.resolved).toEqual(resolved);
   });
 
   it('writes resolved as a normal canonical per-tag record', async () => {

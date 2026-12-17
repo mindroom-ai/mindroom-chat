@@ -26,17 +26,13 @@ public enum ThreadTags {
                 let root = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
                 guard root.hasPrefix("$"), parts[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "resolved"
                 else { continue }
-                if isTombstone(content) { tombstones.insert(root) }
+                if content.isEmpty || isDraftReopenTombstone(content) { tombstones.insert(root) }
                 else if isTagRecord(content) { perTag.insert(root) }
             } else if let tags = content["tags"] as? JSON, let resolved = tags["resolved"] as? JSON, isTagRecord(resolved) {
                 legacy.insert(stateKey)
             }
         }
         return legacy.subtracting(tombstones).union(perTag).subtracting(pinned)
-    }
-
-    private static func isTombstone(_ content: JSON) -> Bool {
-        content.isEmpty || isDraftReopenTombstone(content)
     }
 
     private static func isDraftReopenTombstone(_ content: JSON) -> Bool {

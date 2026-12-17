@@ -18,17 +18,13 @@ describe('migrate-thread-tags script helpers', () => {
       sender,
       content,
     });
-    const collect = (restrictions: { denied: string[]; no_tools: boolean | number }) =>
-      collectRoomState(
-        [
-          state('$root', { tags: { resolved } }),
-          state(stateKey, { 'com.mindroom.turn_restrictions': restrictions }),
-        ],
-        sender
-      );
+    const collect = (content: unknown) =>
+      collectRoomState([state('$root', { tags: { resolved } }), state(stateKey, content)], sender);
 
     it('honors a draft-reopen tombstone without overwriting it', () => {
-      const collected = collect({ denied: [], no_tools: true });
+      const collected = collect({
+        'com.mindroom.turn_restrictions': { denied: [], no_tools: true },
+      });
       const migration = buildMigrationPlans(collected);
 
       expect(collected.perTagTombstones.has(stateKey)).toBe(true);
@@ -48,10 +44,7 @@ describe('migrate-thread-tags script helpers', () => {
     it.each([undefined, null])(
       'treats nullish canonical content (%j) as an empty removal',
       (content) => {
-        const collected = collectRoomState(
-          [state('$root', { tags: { resolved } }), state(stateKey, content)],
-          sender
-        );
+        const collected = collect(content);
         expect(collected.perTagTombstones.has(stateKey)).toBe(true);
         expect(collected.merged.get('$root')).toBeUndefined();
         expect(buildMigrationPlans(collected).totalWrites).toBe(0);
@@ -64,7 +57,7 @@ describe('migrate-thread-tags script helpers', () => {
     ])(
       'keeps the canonical restrictions %j and the surviving legacy resolution',
       (restrictions) => {
-        const collected = collect(restrictions);
+        const collected = collect({ 'com.mindroom.turn_restrictions': restrictions });
         const migration = buildMigrationPlans(collected);
 
         expect(collected.perTagTombstones.has(stateKey)).toBe(false);

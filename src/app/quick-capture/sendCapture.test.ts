@@ -608,6 +608,51 @@ describe('setCaptureResolved', () => {
     expect(mx.sendStateEvent).not.toHaveBeenCalled();
   });
 
+  it('reopens a Quick Capture resolve before sync replaces the old draft tombstone', async () => {
+    const mx = client();
+    const room = makeRoom(draftReopen);
+    mx.sendStateEvent.mockResolvedValueOnce({ event_id: '$resolve' });
+
+    await setCaptureResolved(mx as never, room, '$root', true);
+    await setCaptureResolved(mx as never, room, '$root', false);
+
+    expect(mx.sendStateEvent).toHaveBeenCalledTimes(2);
+    expect(mx.sendStateEvent).toHaveBeenLastCalledWith(
+      ROOM_ID,
+      'com.mindroom.thread.tags',
+      {},
+      stateKey
+    );
+  });
+
+  it('keeps a new draft tombstone that supersedes a Quick Capture resolve', async () => {
+    const mx = client();
+    const room = makeRoom(draftReopen);
+    mx.sendStateEvent.mockResolvedValueOnce({ event_id: '$resolve' });
+    await setCaptureResolved(mx as never, room, '$root', true);
+    expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(true);
+    room.currentState.setStateEvents([stateEvent(draftReopen, '$reopen', '$resolve')]);
+
+    await setCaptureResolved(mx as never, room, '$root', false);
+
+    expect(mx.sendStateEvent).toHaveBeenCalledOnce();
+    expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(false);
+  });
+
+  it('rolls back a failed Quick Capture resolve so reopen keeps the draft tombstone', async () => {
+    const mx = client();
+    const room = makeRoom(draftReopen);
+    mx.sendStateEvent.mockRejectedValueOnce(new Error('offline'));
+    const resolve = setCaptureResolved(mx as never, room, '$root', true);
+    expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(true);
+    await expectCaptureError(resolve, 'send-failed');
+    expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(false);
+
+    await setCaptureResolved(mx as never, room, '$root', false);
+
+    expect(mx.sendStateEvent).toHaveBeenCalledOnce();
+  });
+
   it.each(['unconfirmed', 'superseded'])(
     'handles a %s pending Resolve when reopening from Quick Capture',
     async (status) => {

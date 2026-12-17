@@ -225,13 +225,8 @@ export const buildPerTagStateKey = (threadRootId: string, tagName: string): stri
  * Parse flat per-tag event content into TagMetadata.
  * Tombstones and malformed content return null.
  */
-export const parsePerTagContent = (content: unknown): TagMetadata | null => {
-  if (isThreadTagTombstone(content)) {
-    return null;
-  }
-
-  return parseTagMetadata(content);
-};
+export const parsePerTagContent = (content: unknown): TagMetadata | null =>
+  parseTagMetadata(content);
 
 /**
  * Build flat wire content for one canonical per-tag state event.

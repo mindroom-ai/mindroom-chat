@@ -140,11 +140,7 @@ const pendingReceipt = (room: Room, threadRootId: string, tagName: string) =>
   pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName)?.receipt;
 
 /** Reconcile confirmed writes even when no index subscriber observed the sync. */
-export const reconcilePendingThreadTagWrite = (
-  room: Room,
-  threadRootId: string,
-  tagName: string
-) => {
+const reconcilePendingThreadTagWrite = (room: Room, threadRootId: string, tagName: string) => {
   const receipt = pendingReceipt(room, threadRootId, tagName);
   if (!receipt?.eventId) return;
   if (
@@ -219,23 +215,29 @@ export const getEffectiveThreadTags = (room: Room, threadRootId: string): Thread
   return withPendingThreadTags(room, threadRootId, live);
 };
 
-/** Preserve draft-reopen provenance unless there is an effective tag to clear. */
-export const shouldSkipDraftReopenRemoval = (
+export const getDraftReopenTombstone = (room: Room, stateKey: string) => {
+  const canonical = getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey);
+  return isDraftReopenTombstone(canonical?.getContent()) ? canonical : undefined;
+};
+
+/** Reconcile a pending write before deciding whether a redundant removal would erase provenance. */
+export const reconcileAndShouldSkipDraftReopenRemoval = (
   room: Room,
   threadRootId: string,
   tagName: string,
   stateKey: string,
   priorDraftTombstoneId?: string
 ): boolean => {
-  const canonical = getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey);
+  reconcilePendingThreadTagWrite(room, threadRootId, tagName);
+  const tombstone = getDraftReopenTombstone(room, stateKey);
   // The tombstone Undo's Resolve started from does not prove that Resolve was superseded.
-  if (priorDraftTombstoneId !== undefined && canonical?.getId() === priorDraftTombstoneId) {
+  if (
+    !tombstone ||
+    (priorDraftTombstoneId !== undefined && tombstone.getId() === priorDraftTombstoneId)
+  ) {
     return false;
   }
-  return (
-    isDraftReopenTombstone(canonical?.getContent()) &&
-    !getEffectiveThreadTags(room, threadRootId).tags[tagName]
-  );
+  return !getEffectiveThreadTags(room, threadRootId).tags[tagName];
 };
 
 /** Aggregate metadata matches additions only. Removals need proof of the acknowledged event ID. */

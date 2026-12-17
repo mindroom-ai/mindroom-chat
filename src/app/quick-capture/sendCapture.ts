@@ -25,8 +25,10 @@ import {
   type MediaCompressionPreset,
 } from '../preferences/mediaCompression';
 import {
-  reconcilePendingThreadTagWrite,
-  shouldSkipDraftReopenRemoval,
+  acknowledgePendingThreadTagWrite,
+  clearPendingThreadTag,
+  reconcileAndShouldSkipDraftReopenRemoval,
+  setPendingThreadTag,
 } from '../threads/tags/threadTagPending';
 import type { CaptureErrorCode, CapturePosted } from './captureProtocol';
 
@@ -230,19 +232,25 @@ export const setCaptureResolved = async (
   threadId: string,
   resolved: boolean
 ): Promise<void> => {
+  const stateKey = buildPerTagStateKey(threadId, RESOLVED_TAG);
+  const receipt = { stateKey };
   try {
-    const stateKey = buildPerTagStateKey(threadId, RESOLVED_TAG);
-    if (!resolved) {
-      reconcilePendingThreadTagWrite(room, threadId, RESOLVED_TAG);
-      if (shouldSkipDraftReopenRemoval(room, threadId, RESOLVED_TAG, stateKey)) return;
-    }
-    await mx.sendStateEvent(
+    if (
+      !resolved &&
+      reconcileAndShouldSkipDraftReopenRemoval(room, threadId, RESOLVED_TAG, stateKey)
+    )
+      return;
+    const metadata = resolved ? buildPerTagEventContent(mx.getSafeUserId()) : null;
+    setPendingThreadTag(room, threadId, RESOLVED_TAG, metadata, receipt);
+    const response = await mx.sendStateEvent(
       room.roomId,
       MINDROOM_THREAD_TAGS_EVENT as never,
-      (resolved ? buildPerTagEventContent(mx.getSafeUserId()) : {}) as never,
+      (metadata ?? {}) as never,
       stateKey
     );
+    acknowledgePendingThreadTagWrite(room, threadId, RESOLVED_TAG, receipt, response?.event_id);
   } catch (error) {
+    clearPendingThreadTag(room, threadId, RESOLVED_TAG, receipt);
     throw new CaptureError(isForbidden(error) ? 'forbidden' : 'send-failed', error);
   }
 };
