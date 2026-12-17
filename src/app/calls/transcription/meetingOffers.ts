@@ -9,11 +9,14 @@ import type {
   MeetingCaptureStatus,
   MeetingWatcherConfig,
 } from '../../lib/meetingCaptureTypes';
+import {
+  isMeetingRoomId,
+  type MeetingDetectionPreference,
+} from '../../preferences/meetingDetection';
 import { MEETING_VERIFICATION_TIMEOUT_MS, type MeetingDispatch } from './meetingCaptureRoute';
 import type {
   CaptureView,
   Destination,
-  LocalMeetingWatcherPref,
   LocalWatcherStatus,
   MeetingWatcherOptions,
 } from './meetingCaptureState';
@@ -28,7 +31,6 @@ export type VerifiedChoice = CheckedRoom &
 
 const OFF = { enabled: false, destinations: [], defaultDestinationId: null } as const;
 const WATCHER_RETRY_MS = 60_000;
-const roomIdValid = (id: string) => /^![^\s\p{Cc}\p{Cf}]{1,254}$/u.test(id);
 
 // Changing observation neither changes a pending manual choice nor grants consent.
 const sameManualIntent = (before?: MeetingWatcherOptions, after?: MeetingWatcherOptions) =>
@@ -68,7 +70,7 @@ export function createMeetingOffers(
   { signal, occupied, get, update }: Scope
 ) {
   let hints: MeetingWatcherOptions | undefined;
-  let localPref: LocalMeetingWatcherPref = { enabled: false, roomId: null };
+  let localPref: MeetingDetectionPreference = { enabled: false, roomId: null };
   let localStatus: LocalWatcherStatus = { phase: 'off', roomId: null };
   let installed:
     | { config: MeetingWatcherConfig; choices: readonly VerifiedChoice[]; applied?: boolean }
@@ -124,7 +126,7 @@ export function createMeetingOffers(
     manual?: ManualCheck,
     explicit = manual !== undefined
   ): Promise<CheckedRoom> => {
-    if (!roomIdValid(id) || !eligible(id)) throw new Error('Ineligible conversation');
+    if (!isMeetingRoomId(id) || !eligible(id)) throw new Error('Ineligible conversation');
     const initialDeadline = AbortSignal.timeout(MEETING_VERIFICATION_TIMEOUT_MS);
     const bounded = AbortSignal.any([signal, caller, initialDeadline]);
     if (manual) manual.stage = { phase: 'route', outerDeadline: initialDeadline };
@@ -222,7 +224,7 @@ export function createMeetingOffers(
       !!retained ||
       (!automatic &&
         [localRoomId(), ...(hints?.enabled ? candidateIds(hints) : [])].some(
-          (id) => id !== null && roomIdValid(id) && eligible(id)
+          (id) => id !== null && isMeetingRoomId(id) && eligible(id)
         ));
     const destinations = verified.map(({ destination }) => destination);
     const draft: MeetingWatcherConfig = {
@@ -381,7 +383,7 @@ export function createMeetingOffers(
         void refresh();
       });
     },
-    setLocalWatcher: (pref: LocalMeetingWatcherPref) => {
+    setLocalWatcher: (pref: MeetingDetectionPreference) => {
       if (signal.aborted || arePlainValuesEqual(pref, localPref)) return;
       const previousId = localRoomId();
       localPref = pref;

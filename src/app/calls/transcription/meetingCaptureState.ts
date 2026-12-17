@@ -2,7 +2,6 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { MeetingCaptureErrorCode, MeetingCaptureStatus } from '../../lib/meetingCaptureTypes';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import type { MeetingDetectionPreference } from '../../preferences/meetingDetection';
 import type { createMeetingController } from './meetingController';
 
 export type Destination = { id: string; label: string; personal: boolean };
@@ -39,7 +38,6 @@ export type MeetingWatcherOptions = {
   ignored: readonly string[];
 };
 
-export type LocalMeetingWatcherPref = MeetingDetectionPreference;
 export type LocalWatcherStatus = {
   phase: 'off' | 'noRoom' | 'checking' | 'ready' | 'unavailable';
   roomId: string | null;
