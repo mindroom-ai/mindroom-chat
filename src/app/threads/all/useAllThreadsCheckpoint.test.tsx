@@ -14,6 +14,7 @@ import {
   Room,
   RoomEvent,
   RoomStateEvent,
+  SyncState,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { Activity, useLayoutEffect, type PropsWithChildren } from 'react';
@@ -345,6 +346,45 @@ const viewerMatches = (room: Room, entry: CrossRoomThreadIndexEntry) =>
       snoozeNow: Date.now(),
     }).orderedKeys.includes(entry.key)
   );
+
+it('refreshes a cached checkpoint-only run on first live sync without a live index entry', async () => {
+  await save(ORCHARD, 'Cached orchard status');
+  const { mx, roomById, page, entry, store } = setup();
+  const room = roomById.get(ORCHARD)!;
+  const cached = { fromCache: true };
+  const sync = vi.spyOn(mx, 'getSyncStateData').mockReturnValue(cached);
+  const agent = '@mindroom_helper:example.org';
+  const ts = Date.now();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: StateEvent.RoomMember,
+      room_id: ORCHARD,
+      sender: agent,
+      state_key: agent,
+      content: { membership: KnownMembership.Join },
+    }),
+    new MatrixEvent({
+      type: MINDROOM_ACTIVE_RUNS_EVENT,
+      event_id: '$saved-run',
+      room_id: ORCHARD,
+      sender: agent,
+      state_key: agent,
+      origin_server_ts: ts,
+      content: { version: 1, updated_at: ts, ttl_ms: 30_000, threads: [{ thread_id: '$root' }] },
+    }),
+  ]);
+  render(page(false));
+  await waitFor(() => expect(entry(ORCHARD)?.summaryText).toBe('Cached orchard status'));
+  expect(store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
+  expect(entry(ORCHARD)?.threadRecord.status.isStreaming).toBe(false);
+
+  await act(async () => {
+    const live = { fromCache: false };
+    sync.mockReturnValue(live);
+    mx.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Prepared, live);
+  });
+  expect(entry(ORCHARD)?.threadRecord.status.isStreaming).toBe(true);
+});
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
