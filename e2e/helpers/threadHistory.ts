@@ -43,7 +43,8 @@ export const withholdEvents = (ids: ReadonlySet<string>) => async (route: Route)
   if (url.pathname.endsWith('/sync')) url.searchParams.set('timeout', '500');
   const response = await route.fetch({ url: url.href });
   const json: unknown = JSON.parse(await response.text(), (key, value) => {
-    if (key === 'm.replace' && ids.has((value as { event_id: string })?.event_id)) return undefined;
+    if (['m.replace', 'latest_event'].includes(key) && ids.has((value as { event_id: string })?.event_id))
+      return undefined;
     return Array.isArray(value) ? filterWithheldEvents(value, ids) : value;
   });
   await route.fulfill({ response, json });

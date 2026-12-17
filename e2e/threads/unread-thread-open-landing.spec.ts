@@ -235,6 +235,10 @@ const fullAnswer = {
   'io.mindroom.stream_status': 'completed',
 };
 
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('a finish recovered after the placeholder is visible opens at the start of the answer', async ({
   page,
 }) => {
@@ -264,9 +268,11 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   const hide = threadHistory.withholdEvents(new Set([finish]));
   await page.route(threadHistory.withheldEventPaths, hide);
   const held = threadHistory.deferred<void>();
-  await page.route('**/relations/**', async (route) => {
+  await page.route(/\/(event|relations)\//, async (route) => {
     const url = new URL(route.request().url());
-    if (!decodeURIComponent(url.pathname).includes(`/relations/${reply}/m.replace`))
+    const path = decodeURIComponent(url.pathname);
+    if (path.endsWith(`/event/${finish}`)) return route.fulfill({ status: 404, json: {} });
+    if (!path.includes(`/relations/${reply}/m.replace`) || url.searchParams.get('limit') !== '100')
       return hide(route);
     await held.promise;
     await route.continue();
@@ -276,7 +282,9 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   await expect(page.getByRole('link', { name }).first()).toBeVisible();
   await page.goto(threadHistory.threadPath(room, root));
   const box = threadHistory.scrollBox(page);
-  await expect(box.getByText('Thinking…', { exact: true })).toBeVisible();
+  const placeholder = box.locator(`[data-message-id="${reply}"]`);
+  await expect(placeholder).toContainText('Thinking…');
+  await expect(placeholder).toBeVisible();
   held.resolve();
   await expect(box.getByText(lastParagraph)).toBeAttached();
   await threadHistory.settlePaint(page);
