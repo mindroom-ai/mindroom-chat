@@ -57,7 +57,8 @@ export const useThreadListSteps = (
   const index = order.findIndex((entry) => entry.roomId === roomId && entry.threadId === threadId);
   if (index < 0) return undefined;
 
-  const neighbor = (direction: -1 | 1) => threadListNeighbor(mx, sessionId, order, index, direction);
+  const neighbor = (direction: -1 | 1) =>
+    threadListNeighbor(mx, sessionId, order, index, direction);
   const step = (direction: -1 | 1) => {
     if (!neighbor(direction)) return undefined;
     return () => {
