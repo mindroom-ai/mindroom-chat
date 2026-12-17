@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const ipcMainMock = vi.hoisted(() => ({
@@ -10,7 +11,13 @@ vi.mock('electron', () => ({
 }));
 
 import { APP_ORIGIN } from './bundleProtocol';
-import { handle, handleSync, isAuthorized, registerDebugModeHandler } from './ipc';
+import {
+  handle,
+  handleSync,
+  isAuthorized,
+  onMainFrameNavigation,
+  registerDebugModeHandler,
+} from './ipc';
 
 const makeOwner = (frame: { url: string; origin: string }, destroyed = false) =>
   ({
@@ -80,6 +87,26 @@ describe('ipc', () => {
         false
       );
     });
+  });
+
+  it('keeps only trusted same-document routes in the original main frame', () => {
+    const frame = { url: `${APP_ORIGIN}/home`, origin: APP_ORIGIN };
+    const contents = new EventEmitter();
+    const owner = Object.assign(contents, makeOwner(frame));
+    const stop = vi.fn();
+    const off = onMainFrameNavigation(owner, stop);
+    const navigate = (url: string, isSameDocument = true) =>
+      contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument, url });
+    navigate(`${APP_ORIGIN}/home/room#thread`);
+    expect(stop).not.toHaveBeenCalled();
+    navigate(frame.url, false);
+    navigate(`${APP_ORIGIN}/shell-approval/`);
+    navigate(`${APP_ORIGIN}/canvas-frame.html`);
+    navigate('https://example.org/');
+    frame.origin = 'null';
+    navigate(frame.url);
+    expect(stop).toHaveBeenCalledTimes(5);
+    off();
   });
 
   describe('handle', () => {

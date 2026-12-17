@@ -19,7 +19,8 @@ import {
   UnsavedAnswersContext,
   createUnsavedAnswers,
 } from '../../navigation/unsavedMessageAnswers';
-import { ThreadBannerStepButtons } from '../../threads/ThreadBannerChrome';
+import { runShortcut } from '../../shortcuts/useShortcut';
+import { ThreadBannerStepShortcuts } from '../../threads/ThreadBannerChrome';
 import frames from '../live/__fixtures__/workflow-frames-v1.json';
 import { OptionFace, OptionSlot } from '../question/QuestionCard.css';
 import { WorkflowQuestionCard } from './WorkflowQuestionCard';
@@ -170,7 +171,7 @@ describe('WorkflowQuestionCard', () => {
     const next = vi.fn(() => true);
     const card = (status: WorkflowRunQuestion['status']) => (
       <UnsavedAnswersContext value={work}>
-        <ThreadBannerStepButtons editingTitle={false} next={next} />
+        <ThreadBannerStepShortcuts editingTitle={false} step={next} />
         <MatrixClientProvider value={mx}>
           <WorkflowQuestionCard
             question={makeQuestion({ options: [], freeText: true, status })}
@@ -182,21 +183,22 @@ describe('WorkflowQuestionCard', () => {
       </UnsavedAnswersContext>
     );
     const { rerender } = render(card('open'));
-    const step = screen.getByRole<HTMLButtonElement>('button', { name: 'Focus the next thread' });
+    const nextShortcut = () => runShortcut('nextThread', new KeyboardEvent('keydown'));
     const input = screen.getByPlaceholderText('Type your answer');
-    expect(step.disabled).toBe(false);
+    expect(nextShortcut()).toBe(true);
+    next.mockClear();
     fireEvent.change(input, { target: { value: 'after lunch' } });
-    expect(step.disabled).toBe(true);
-    fireEvent.click(step);
+    expect(nextShortcut()).toBe(false);
     expect(next).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '' } });
-    expect(step.disabled).toBe(false);
+    expect(nextShortcut()).toBe(true);
+    next.mockClear();
     fireEvent.change(input, { target: { value: 'next week' } });
-    expect(step.disabled).toBe(true);
+    expect(nextShortcut()).toBe(false);
+    expect(next).not.toHaveBeenCalled();
     rerender(card('cancelled'));
-    expect(step.disabled).toBe(false);
-    fireEvent.click(step);
-    expect(next).toHaveBeenCalledOnce();
+    expect(nextShortcut()).toBe(true);
+    expect(next).toHaveBeenCalledExactlyOnceWith(1);
     expect(sendEvent).not.toHaveBeenCalled();
   });
 

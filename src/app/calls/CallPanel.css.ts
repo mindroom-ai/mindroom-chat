@@ -211,6 +211,7 @@ export const Notice = style([
   }),
 ]);
 
+export const NoticeInfo = style(tinted(color.SurfaceVariant));
 export const NoticeCritical = style(tinted(color.Critical));
 
 // The text keeps a readable width; an action that does not fit beside it moves under it, at the end.
@@ -220,7 +221,28 @@ export const NoticeText = style({
   overflowWrap: 'anywhere',
 });
 
-export const NoticeAction = style({ flexShrink: 0, marginInlineStart: 'auto' });
+export const NoticeAction = style({ flexShrink: 0, maxWidth: '100%', marginInlineStart: 'auto' });
+
+// Let long translations add lines inside the button without widening the panel.
+export const WrapButton = style({
+  selectors: {
+    '&&': {
+      minWidth: 0,
+      maxWidth: '100%',
+      height: 'auto',
+      minHeight: toRem(32),
+      paddingBlock: space.S100,
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+    },
+  },
+});
+
+// Leave room for the three controls before it even in the smallest floating window.
+export const LiveButton = style([
+  WrapButton,
+  { selectors: { '&&': { width: toRem(144), minHeight: toRem(48), paddingInline: space.S200 } } },
+]);
 
 // The control bar under the tiles: a line about the transcript over the controls.
 export const ControlBar = style(

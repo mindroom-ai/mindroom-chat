@@ -32,6 +32,8 @@ type RoomMarkers = {
   pending: WeakSet<MatrixEvent>;
   markers: Map<string, Marker>;
   redacted: Set<string>;
+  readers: number;
+  retained: boolean;
 };
 
 function createIndex(mx: MatrixClient) {
@@ -43,7 +45,7 @@ function createIndex(mx: MatrixClient) {
     revision += 1;
     listeners.forEach((listener) => listener());
   };
-  const roomData = (roomId: string) => {
+  const roomData = (roomId: string, retain = false) => {
     let data = rooms.get(roomId);
     if (!data) {
       data = {
@@ -51,9 +53,12 @@ function createIndex(mx: MatrixClient) {
         pending: new WeakSet(),
         markers: new Map(),
         redacted: new Set(),
+        readers: 0,
+        retained: false,
       };
       rooms.set(roomId, data);
     }
+    if (retain) data.retained = true;
     return data;
   };
   const redact = (roomId: string, eventId: string) => {
@@ -153,7 +158,7 @@ function createIndex(mx: MatrixClient) {
         isThreadLinkCandidate(event) &&
         isJoinedRoom(mx.getRoom(roomId))
       ) {
-        roomData(roomId).pending.add(event);
+        roomData(roomId, true).pending.add(event);
       }
       record(event);
     },
@@ -199,7 +204,26 @@ function createIndex(mx: MatrixClient) {
     refresh,
     forget,
     clear: () => [...rooms.keys()].forEach(forget),
-    roomSignal: (roomId: string) => roomData(roomId).lifetime.signal,
+    roomSignal: (roomId: string) => roomData(roomId, true).lifetime.signal,
+    acquireRoomSignal: (roomId: string) => {
+      const data = roomData(roomId);
+      data.readers += 1;
+      return {
+        signal: data.lifetime.signal,
+        release: () => {
+          data.readers -= 1;
+          // Keep live decryption tracking, explicit room signals, and cached evidence.
+          if (
+            data.readers === 0 &&
+            !data.retained &&
+            data.markers.size === 0 &&
+            data.redacted.size === 0 &&
+            rooms.get(roomId) === data
+          )
+            rooms.delete(roomId);
+        },
+      };
+    },
     connectionTo: (source: ThreadEndpoint, target: ThreadEndpoint) =>
       project(source).connections.get(endpointKey(target)),
     connections: (source: ThreadEndpoint) => [...project(source).connections.values()],

@@ -1125,9 +1125,13 @@ export const useTimelineMessageFeature = ({
             dateFormatString={dateFormatString}
           >
             <div
-              // Text bodies are only as wide as their text (`data-message-fold`, layout.css.ts).
+              // Foldable text can shrink to its content; attachment groups need room to stretch.
               data-message-fold={
-                collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
+                !attachmentContent &&
+                collapseMode !== 'always-expanded' &&
+                TEXT_MSGTYPES.has(msgType)
+                  ? 'text'
+                  : 'block'
               }
             >
               {attachmentContent?.node ??

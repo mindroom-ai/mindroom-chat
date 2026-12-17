@@ -26,6 +26,8 @@ const endpoint = (raw: typeof a) => ({
 });
 const source = endpoint(a);
 const other = endpoint(b);
+const sameRoomPeer = { ...b, room_id: a.room_id, event_id: '$sameRoomPeer' };
+const messagesPath = (room: Room) => `/rooms/${encodeURIComponent(room.roomId)}/messages`;
 
 function setup() {
   const mx = createClient({ baseUrl: 'https://example.org', userId: a.sender });
@@ -209,22 +211,146 @@ describe('the thread link marker projection', () => {
   });
 });
 
-it('loads a cold local half and seeks its counterpart only in bounded recent marker pages', async () => {
-  const { mx, work, index, addRoom } = setup();
-  const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [a] });
-  const messages = vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) => ({
-    chunk: path.includes(encodeURIComponent(b.room_id)) ? [b] : [],
-    end: 'more-history',
-  }));
-  for (let i = 0; i < 15; i += 1) addRoom(`!other${i}:example.org`);
+it('resolves a same-room peer without scanning any other joined room', async () => {
+  const { mx, work, index } = setup();
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [a] });
+  const messages = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [sameRoomPeer] });
+
   await discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
-  expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
+
+  expect(index.connections(source)).toEqual([
+    { other: endpoint(sameRoomPeer), ids: [a.content.id] },
+  ]);
+  expect(messages.mock.calls.map(([, path]) => path)).toEqual([messagesPath(work)]);
+});
+
+it('finishes the local page before searching a bounded set of recent rooms for a missing peer', async () => {
+  const { mx, work, notes, index, addRoom } = setup();
+  const localId = 'b'.repeat(64);
+  const localHalf = { ...a, event_id: '$localHalf', content: { ...a.content, id: localId } };
+  const localPeer = { ...sameRoomPeer, content: { ...b.content, id: localId } };
+  const localPage = deferred<{ chunk: IEvent[] }>();
+  const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [a, localHalf] });
+  const messages = vi
+    .spyOn(mx.http, 'authedRequest')
+    .mockImplementation(async (_method, path) =>
+      path === messagesPath(work)
+        ? localPage.promise
+        : { chunk: path === messagesPath(notes) ? [b] : [], end: 'more-history' }
+    );
+  for (let i = 0; i < 15; i += 1) addRoom(`!other${i}:example.org`);
+
+  const loading = discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
+  await vi.waitFor(() => expect(messages).toHaveBeenCalled());
+  expect(messages.mock.calls.map(([, path]) => path)).toEqual([messagesPath(work)]);
+  localPage.resolve({ chunk: [localPeer] });
+  await loading;
+
+  expect(index.connections(source)).toEqual([
+    { other, ids: [a.content.id] },
+    { other: endpoint(localPeer), ids: [localId] },
+  ]);
   expect(relations).toHaveBeenCalledOnce();
-  expect(messages.mock.calls.length).toBeLessThanOrEqual(8);
+  expect(messages).toHaveBeenCalledTimes(8);
   for (const [, path, query] of messages.mock.calls) {
     expect(path).toMatch(/\/messages$/);
     expect(query?.filter).toBe('{"types":["io.mindroom.thread.link"]}');
   }
+});
+
+it.each([
+  ['rejecting', 0],
+  ['slow', 0],
+  ['slow', 5_000],
+] as const)(
+  'finds a cross-room peer despite a %s local page after a %i ms root read',
+  async (local, rootDelay) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { mx, work, index } = setup();
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve({ chunk: [a] }), rootDelay);
+        })
+    );
+    const messages = vi
+      .spyOn(mx.http, 'authedRequest')
+      .mockImplementation(async (_method, path) => {
+        if (path === messagesPath(work)) {
+          if (local === 'rejecting') throw new Error('Local history unavailable');
+          return new Promise(() => {}); // Ignore abort to exercise the discovery deadline itself.
+        }
+        return new Promise((resolve) => {
+          setTimeout(() => resolve({ chunk: [b] }), 1_000);
+        });
+      });
+
+    const loading = discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(8_999);
+    if (local === 'slow') expect(messages.mock.calls[0]?.[4]?.abortSignal?.aborted).toBe(true);
+    expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
+    await loading;
+  }
+);
+
+it('invalidates an empty remote room only while a marker scan is in flight', async () => {
+  const { mx, work, notes, index, addRoom } = setup();
+  onTestFinished(observeThreadLinks(mx));
+  const empty = addRoom('!empty:example.org');
+  const page = deferred<{ chunk: IEvent[] }>();
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [a] });
+  const messages = vi
+    .spyOn(mx.http, 'authedRequest')
+    .mockImplementation(async (_method, path) =>
+      path === messagesPath(empty)
+        ? page.promise
+        : { chunk: path === messagesPath(notes) ? [b] : [] }
+    );
+  const reset = (room: Room) => {
+    room.resetLiveTimeline('gap', null);
+    mx.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), true);
+  };
+
+  const loading = discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
+  await vi.waitFor(() =>
+    expect(messages.mock.calls.some(([, path]) => path === messagesPath(empty))).toBe(true)
+  );
+  const gap = index.getGapRevision();
+  reset(empty);
+  expect(index.getGapRevision()).toBe(gap + 1);
+  page.resolve({ chunk: [] });
+  await loading;
+
+  reset(empty);
+  expect(index.getGapRevision()).toBe(gap + 1);
+  expect(index.connections(source)).toHaveLength(1);
+  reset(notes);
+  expect(index.getGapRevision()).toBe(gap + 2);
+  expect(index.connections(source)).toEqual([]);
+});
+
+it('aborts the remote page when its room is forgotten', async () => {
+  const { mx, work, notes, index } = setup();
+  onTestFinished(observeThreadLinks(mx));
+  const page = deferred<{ chunk: IEvent[] }>();
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [a] });
+  const messages = vi
+    .spyOn(mx.http, 'authedRequest')
+    .mockImplementation(async (_method, path) =>
+      path === messagesPath(notes) ? page.promise : { chunk: [] }
+    );
+  const loading = discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
+  await vi.waitFor(() => expect(messages).toHaveBeenCalledTimes(2));
+  const request = messages.mock.calls[1]?.[4]?.abortSignal;
+
+  mx.emit(ClientEvent.DeleteRoom, notes.roomId);
+  expect(request?.aborted).toBe(true);
+  page.resolve({ chunk: [b] });
+  await loading;
+  expect(index.connections(source)).toEqual([]);
 });
 
 it('keeps an unlink for an already paired ID while looking for another counterpart', async () => {
@@ -525,11 +651,15 @@ it('honors a content-only redaction of an SDK-held marker only from an authorize
 });
 
 it('does not search other rooms for an ordinary thread without markers', async () => {
-  const { mx, work } = setup();
+  const { mx, work, index } = setup();
+  onTestFinished(observeThreadLinks(mx));
   vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
   const messages = vi.spyOn(mx.http, 'authedRequest');
   await discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
   expect(messages).not.toHaveBeenCalled();
+  const gap = index.getGapRevision();
+  mx.emit(RoomEvent.TimelineReset, work, work.getUnfilteredTimelineSet(), true);
+  expect(index.getGapRevision()).toBe(gap + 1);
 });
 
 it.each(['view closes', 'room is left and rejoined', 'room timeline resets'])(

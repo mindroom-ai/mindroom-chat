@@ -129,8 +129,10 @@ describe('electron/builder.config.cjs and macOS entitlements', () => {
       toolsets: { appimage: '1.0.3' },
       files: expect.arrayContaining([
         '!build/electron/mindroom-screenshot-helper',
+        '!build/electron/mindroom-copilot-capture',
         '!build/electron/mindroom-update-hud',
         '!build/electron/mindroom-control-hud',
+        '!build/electron/mindroom-overlay-hud',
         '!build/electron/mindroom-meeting-helper',
         '!build/electron/mindroom-trackpad-swipe.node',
       ]),
@@ -147,8 +149,10 @@ describe('electron/builder.config.cjs and macOS entitlements', () => {
         signIgnore: ['Contents/Helpers/MindRoom Desktop Helper\\.app(/|$)'],
         extraResources: [
           { from: 'build/electron/mindroom-screenshot-helper', to: 'mindroom-screenshot-helper' },
+          { from: 'build/electron/mindroom-copilot-capture', to: 'mindroom-copilot-capture' },
           { from: 'build/electron/mindroom-update-hud', to: 'mindroom-update-hud' },
           { from: 'build/electron/mindroom-control-hud', to: 'mindroom-control-hud' },
+          { from: 'build/electron/mindroom-overlay-hud', to: 'mindroom-overlay-hud' },
           { from: 'build/electron/mindroom-meeting-helper', to: 'mindroom-meeting-helper' },
           {
             from: 'build/electron/mindroom-trackpad-swipe.node',
@@ -795,10 +799,14 @@ case "$cmd" in
   swiftc) printf 'fake-swift-bin' > "$target" ;;
   lipo)
     if [[ "\${1:-}" == "-archs" ]]; then
-      if [[ "$target" == */mindroom-update-hud ]]; then
+      if [[ "$target" == */mindroom-copilot-capture ]]; then
+        printf '%s\\n' "\${TEST_CAPTURE_ARCHS:-x86_64 arm64}"
+      elif [[ "$target" == */mindroom-update-hud ]]; then
         printf '%s\\n' "\${TEST_HUD_ARCHS:-x86_64 arm64}"
       elif [[ "$target" == */mindroom-control-hud ]]; then
         printf '%s\\n' "\${TEST_CONTROL_HUD_ARCHS:-x86_64 arm64}"
+      elif [[ "$target" == */mindroom-overlay-hud ]]; then
+        printf '%s\\n' "\${TEST_OVERLAY_HUD_ARCHS:-x86_64 arm64}"
       elif [[ "$target" == */mindroom-meeting-helper ]]; then
         printf '%s\\n' "\${TEST_MEETING_HELPER_ARCHS:-x86_64 arm64}"
       else
@@ -812,11 +820,17 @@ case "$cmd" in
     if [[ "$fail" != "helper:missing" ]]; then
       printf 'fake-helper' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-screenshot-helper"
     fi
+    if [[ "$fail" != "capture:missing" ]]; then
+      printf 'fake-capture' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-copilot-capture"
+    fi
     if [[ "$fail" != "hud:missing" ]]; then
       printf 'fake-hud' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-update-hud"
     fi
     if [[ "$fail" != "control-hud:missing" ]]; then
       printf 'fake-control-hud' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-control-hud"
+    fi
+    if [[ "$fail" != "overlay-hud:missing" ]]; then
+      printf 'fake-overlay-hud' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-overlay-hud"
     fi
     if [[ "$fail" != "meeting-helper:missing" ]]; then
       printf 'fake-meeting-helper' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-meeting-helper"
@@ -837,6 +851,7 @@ case "$cmd" in
       [[ "$fail" == "codesign:app" && "$target" == *"MindRoom Chat.app" ]] ||
       [[ "$fail" == "codesign:helper" && "$target" == */mindroom-screenshot-helper ]] ||
       [[ "$fail" == "codesign:control-hud" && "$target" == */mindroom-control-hud ]] ||
+      [[ "$fail" == "codesign:overlay-hud" && "$target" == */mindroom-overlay-hud ]] ||
       [[ "$fail" == "codesign:meeting-helper" && "$target" == */mindroom-meeting-helper ]] ||
       [[ "$fail" == "codesign:addon" && "$target" == */mindroom-trackpad-swipe.node ]] ||
       [[ "$fail" == "codesign:desktop-helper" && "$target" == *"MindRoom Desktop Helper.app" ]];
@@ -848,6 +863,10 @@ case "$cmd" in
       identifier="chat.mindroom.app"
       if [[ "$target" == *"MindRoom Chat.app" ]]; then flags="\${TEST_FLAGS:-0x10000(runtime)}"; fi
       if [[ "$target" == */mindroom-screenshot-helper ]]; then flags="\${TEST_HELPER_FLAGS:-\${TEST_FLAGS:-0x10000(runtime)}}"; fi
+      if [[ "$target" == */mindroom-copilot-capture ]]; then
+        flags="\${TEST_CAPTURE_FLAGS:-0x10000(runtime)}"
+        identifier="\${TEST_CAPTURE_ID:-chat.mindroom.copilot-capture}"
+      fi
       if [[ "$target" == */mindroom-update-hud ]]; then
         flags="\${TEST_HUD_FLAGS:-0x10000(runtime)}"
         identifier="\${TEST_HUD_ID:-chat.mindroom.update-hud}"
@@ -855,6 +874,10 @@ case "$cmd" in
       if [[ "$target" == */mindroom-control-hud ]]; then
         flags="\${TEST_CONTROL_HUD_FLAGS:-0x10000(runtime)}"
         identifier="\${TEST_CONTROL_HUD_ID:-chat.mindroom.control-hud}"
+      fi
+      if [[ "$target" == */mindroom-overlay-hud ]]; then
+        flags="\${TEST_OVERLAY_HUD_FLAGS:-0x10000(runtime)}"
+        identifier="\${TEST_OVERLAY_HUD_ID:-chat.mindroom.overlay-hud}"
       fi
       if [[ "$target" == */mindroom-meeting-helper ]]; then
         flags="\${TEST_MEETING_HELPER_FLAGS:-0x10000(runtime)}"
@@ -1022,7 +1045,12 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     expect(desktopHelperChecks).toHaveLength(1);
     expect(desktopHelperChecks[0]?.args).toContain('/arm64/MindRoom Chat.app/');
     for (const arch of ['arm64', 'x64']) {
-      for (const binary of ['mindroom-control-hud', 'mindroom-meeting-helper']) {
+      for (const binary of [
+        'mindroom-copilot-capture',
+        'mindroom-control-hud',
+        'mindroom-overlay-hud',
+        'mindroom-meeting-helper',
+      ]) {
         const suffix = `/${arch}/MindRoom Chat.app/Contents/Resources/${binary}`;
         const checks = res.commands.filter((c) => c.args.endsWith(suffix));
         expect(checks.map(({ cmd, args }) => [cmd, args.slice(0, args.indexOf(' /'))])).toEqual([
@@ -1046,6 +1074,10 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     ['missing screenshot helper', { TEST_FAIL: 'helper:missing' }],
     ['failed codesign on screenshot helper', { TEST_FAIL: 'codesign:helper' }],
     ['missing hardened runtime on screenshot helper', { TEST_HELPER_FLAGS: '0x0(none)' }],
+    ['missing copilot capture', { TEST_FAIL: 'capture:missing' }],
+    ['single-arch copilot capture', { TEST_CAPTURE_ARCHS: 'arm64' }],
+    ['wrong Identifier on copilot capture', { TEST_CAPTURE_ID: 'chat.mindroom.wrong' }],
+    ['missing hardened runtime on copilot capture', { TEST_CAPTURE_FLAGS: '0x0(none)' }],
     ['missing update HUD', { TEST_FAIL: 'hud:missing' }],
     ['single-arch update HUD', { TEST_HUD_ARCHS: 'arm64' }],
     ['wrong Identifier on update HUD', { TEST_HUD_ID: 'chat.mindroom.wrong' }],
@@ -1055,6 +1087,11 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     ['failed codesign on control HUD', { TEST_FAIL: 'codesign:control-hud' }],
     ['wrong Identifier on control HUD', { TEST_CONTROL_HUD_ID: 'chat.mindroom.wrong' }],
     ['missing hardened runtime on control HUD', { TEST_CONTROL_HUD_FLAGS: '0x0(none)' }],
+    ['missing overlay HUD', { TEST_FAIL: 'overlay-hud:missing' }],
+    ['single-arch overlay HUD', { TEST_OVERLAY_HUD_ARCHS: 'arm64' }],
+    ['failed codesign on overlay HUD', { TEST_FAIL: 'codesign:overlay-hud' }],
+    ['wrong Identifier on overlay HUD', { TEST_OVERLAY_HUD_ID: 'chat.mindroom.wrong' }],
+    ['missing hardened runtime on overlay HUD', { TEST_OVERLAY_HUD_FLAGS: '0x0(none)' }],
     ['missing meeting helper', { TEST_FAIL: 'meeting-helper:missing' }],
     ['single-arch meeting helper', { TEST_MEETING_HELPER_ARCHS: 'arm64' }],
     ['failed codesign on meeting helper', { TEST_FAIL: 'codesign:meeting-helper' }],
@@ -1114,20 +1151,38 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     expect(swiftc.every((c) => !c.hasNotary)).toBe(true);
     expect(swiftc.every((c) => c.args.includes('-sdk /Fake/MacOSX.sdk'))).toBe(true);
     expect(swiftc.map((c) => c.args)).toEqual([
+      expect.stringContaining(
+        '-target arm64-apple-macosx13.0 electron/native/copilot_capture.swift'
+      ),
+      expect.stringContaining(
+        '-target x86_64-apple-macosx13.0 electron/native/copilot_capture.swift'
+      ),
       expect.stringContaining('-target arm64-apple-macosx13.0 electron/native/helper.swift'),
       expect.stringContaining('-target x86_64-apple-macosx13.0 electron/native/helper.swift'),
       expect.stringContaining('-target arm64-apple-macosx13.0 electron/native/update_hud.swift'),
       expect.stringContaining('-target x86_64-apple-macosx13.0 electron/native/update_hud.swift'),
       expect.stringContaining('-target arm64-apple-macosx13.0 electron/native/control_hud.swift'),
       expect.stringContaining('-target x86_64-apple-macosx13.0 electron/native/control_hud.swift'),
+      expect.stringContaining('-target arm64-apple-macosx13.0 electron/native/overlay_hud.swift'),
+      expect.stringContaining('-target x86_64-apple-macosx13.0 electron/native/overlay_hud.swift'),
     ]);
-    for (const command of swiftc.slice(2, 4)) {
+    for (const command of swiftc.slice(0, 2)) {
+      expect(command.args).toContain(
+        '-sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/copilot-capture-Info.plist'
+      );
+    }
+    for (const command of swiftc.slice(4, 6)) {
       expect(command.args).toContain('-framework AppKit -framework CoreGraphics');
       expect(command.args).toContain(
         '-sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/update-hud-Info.plist'
       );
     }
-    for (const command of swiftc.slice(4)) {
+    for (const command of swiftc.slice(8)) {
+      expect(command.args).toContain(
+        '-sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/overlay-hud-Info.plist'
+      );
+    }
+    for (const command of swiftc.slice(6, 8)) {
       expect(command.args).toContain(
         '-sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/control-hud-Info.plist'
       );
@@ -1149,6 +1204,10 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     expect(lipoCreates).toEqual([
       expect.objectContaining({
         hasNotary: false,
+        args: expect.stringContaining('-output build/electron/mindroom-copilot-capture'),
+      }),
+      expect.objectContaining({
+        hasNotary: false,
         args: expect.stringContaining('-output build/electron/mindroom-screenshot-helper'),
       }),
       expect.objectContaining({
@@ -1158,6 +1217,10 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
       expect.objectContaining({
         hasNotary: false,
         args: expect.stringContaining('-output build/electron/mindroom-control-hud'),
+      }),
+      expect.objectContaining({
+        hasNotary: false,
+        args: expect.stringContaining('-output build/electron/mindroom-overlay-hud'),
       }),
       expect.objectContaining({
         hasNotary: false,
@@ -1210,6 +1273,10 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     expect(unsignedRes.commands.some((c) => c.cmd === 'fetch-desktop-helper')).toBe(false);
     expect(existsSync(join(cleanFixture.root, 'build/electron/mindroom-update-hud'))).toBe(true);
     expect(existsSync(join(cleanFixture.root, 'build/electron/mindroom-control-hud'))).toBe(true);
+    expect(existsSync(join(cleanFixture.root, 'build/electron/mindroom-overlay-hud'))).toBe(true);
+    expect(existsSync(join(cleanFixture.root, 'build/electron/mindroom-copilot-capture'))).toBe(
+      true
+    );
 
     const localFixture = createFixture();
     const localRes = localFixture.run([], { MINDROOM_DESKTOP_HELPER_APP: '/tmp/dev-helper.app' });

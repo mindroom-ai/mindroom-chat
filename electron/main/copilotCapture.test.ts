@@ -1,0 +1,179 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DesktopResult } from '../../src/app/lib/desktopBridge';
+import { APP_ORIGIN } from './bundleProtocol';
+import {
+  getCopilotCapture,
+  onCopilotCaptureChange,
+  registerCopilotCapture,
+} from './copilotCapture';
+
+const { handle, spawn, permission } = vi.hoisted(() => ({
+  handle: vi.fn(),
+  spawn: vi.fn(),
+  permission: vi.fn(() => 'granted'),
+}));
+vi.mock('electron', () => ({
+  ipcMain: { handle },
+  BrowserWindow: { fromWebContents: () => win },
+  systemPreferences: { getMediaAccessStatus: permission },
+}));
+vi.mock('node:child_process', () => ({ spawn }));
+
+const win = Object.assign(new EventEmitter(), {
+  isVisible: () => true,
+  isMinimized: () => false,
+});
+const helper = () =>
+  Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    kill: vi.fn(),
+  });
+const sender = Object.assign(new EventEmitter(), {
+  mainFrame: { url: `${APP_ORIGIN}/home`, origin: APP_ORIGIN, send: vi.fn() },
+  isDestroyed: () => false,
+});
+const owner = sender as unknown as Electron.WebContents;
+const invoke = (name: string, ...args: unknown[]): Promise<DesktopResult<string>> => {
+  const handler = handle.mock.calls.find(([key]) => key === `desktop:copilot-${name}`)?.[1];
+  return handler({ sender, senderFrame: sender.mainFrame }, ...args);
+};
+const source = { kind: 'window', windowId: 5, appId: 'com.apple.TextEdit', pid: 42 };
+const selected = JSON.stringify({ type: 'selected', source, windowIds: [9] });
+const agent = '@agent:example.org:8448';
+const start = async () => {
+  const result = await invoke('start', agent);
+  if (!result.ok) throw new Error('no picker');
+  return result.value;
+};
+const windows = vi.fn();
+let child: ReturnType<typeof helper>;
+let dispose: () => void;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  child = helper();
+  spawn.mockReturnValue(child);
+  dispose = registerCopilotCapture(() => [owner], '/mock/binary', windows);
+});
+afterEach(() => {
+  dispose();
+  vi.useRealTimers();
+});
+
+describe('native copilot session', () => {
+  it('reports missing Screen Recording without requesting access or starting a child', async () => {
+    permission.mockReturnValueOnce('not-determined');
+    expect(await invoke('start', agent)).toEqual({ ok: false, code: 'SCREEN_PERMISSION' });
+    expect(permission).toHaveBeenCalledWith('screen');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a blocked picker from a normal cancel', async () => {
+    const id = await start();
+    child.stdout.write('{"type":"unavailable"}\n');
+    expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', id, true);
+  });
+
+  it('fences an exited child immediately but drains a final normal Stop, not late pixels', async () => {
+    const id = await start();
+    child.stdout.write(`${selected}\n`);
+    const first = invoke('frame', id);
+    child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
+    await first;
+    vi.advanceTimersByTime(250);
+    const pending = invoke('frame', id);
+    child.emit('exit', 0, null);
+    expect(getCopilotCapture(owner)).toBeUndefined();
+    child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n{"type":"stop"}\n');
+    expect(await pending).toMatchObject({ ok: false });
+    expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', id, false);
+  });
+
+  it('pins one native source, rejects renderer selection, fences Stop and drops late frames', async () => {
+    expect(await invoke('start', agent, source)).toMatchObject({ ok: false });
+    expect(await invoke('start', '@agent:host\n')).toMatchObject({ ok: false });
+    expect(spawn).not.toHaveBeenCalled();
+    const shareId = await start();
+    expect(shareId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await invoke('start', agent)).toMatchObject({ ok: false });
+    const ready = invoke('ready', shareId);
+    child.stdout.write(selected.slice(0, 4));
+    child.stdout.write(`${selected.slice(4)}\n`);
+    expect(await ready).toEqual({ ok: true, value: true });
+    expect(windows).toHaveBeenCalledWith(child, [9]);
+    expect(getCopilotCapture(owner)).toBeUndefined();
+    expect(await invoke('frame', 'wrong')).toMatchObject({ ok: false });
+    const reply = invoke('frame', shareId);
+    expect(child.stdin.read().toString()).toBe('frame\n');
+    expect(await invoke('frame', shareId)).toMatchObject({ ok: false });
+    child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
+    expect(await reply).toEqual({ ok: true, value: '/9j/2Q==' });
+    expect(getCopilotCapture(owner)).toEqual({ source, shareId });
+    expect(getCopilotCapture({} as Electron.WebContents)).toBeUndefined();
+    const invalidated = vi.fn(() => getCopilotCapture(owner));
+    const off = onCopilotCaptureChange(invalidated);
+    vi.advanceTimersByTime(250);
+    const pending = invoke('frame', shareId);
+    child.stdout.write('{"type":"stop"}\n');
+    expect(invalidated).toHaveReturnedWith(undefined);
+    off();
+    expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', shareId, false);
+    expect(windows).toHaveBeenLastCalledWith(child, []);
+    child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
+    expect(await pending).toMatchObject({ ok: false });
+    expect(getCopilotCapture(owner)).toBeUndefined();
+  });
+
+  it('does not let a stalled next frame renew a prior source lease', async () => {
+    const id = await start();
+    child.stdout.write(`${selected}\n`);
+    const reply = invoke('frame', id);
+    child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
+    await reply;
+    vi.advanceTimersByTime(1500);
+    const late = invoke('frame', id);
+    vi.advanceTimersByTime(500);
+    expect(getCopilotCapture(owner)).toBeUndefined();
+    expect(child.kill).toHaveBeenCalled();
+    expect(await late).toMatchObject({ ok: false });
+  });
+
+  it('invalidates the live relay before giving a pause indication to the page', async () => {
+    const id = await start();
+    child.stdout.write(`${selected}\n`);
+    const first = invoke('frame', id);
+    child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
+    await first;
+    vi.advanceTimersByTime(250);
+    const paused = invoke('frame', id);
+    child.stdout.write('{"type":"paused"}\n');
+    expect(getCopilotCapture(owner)).toBeUndefined();
+    expect(await paused).toEqual({ ok: true, value: '' });
+  });
+
+  it.each(['navigation', 'crash', 'oversize', 'timeout', 'error', 'revoke', 'hide', 'minimize'])(
+    'closes a pending picker on %s',
+    async (why) => {
+      const id = await start();
+      const pending = invoke('ready', id);
+      if (why === 'navigation') {
+        sender.emit('did-start-navigation', { isMainFrame: false, url: '/canvas-frame.html' });
+        expect(child.kill).not.toHaveBeenCalled();
+        sender.emit('did-start-navigation', { isMainFrame: true });
+        expect(sender.listenerCount('did-start-navigation')).toBe(0);
+      }
+      if (why === 'hide' || why === 'minimize') win.emit(why);
+      if (why === 'crash') sender.emit('render-process-gone');
+      if (why === 'oversize') child.stdout.write('a'.repeat(2 ** 21 + 1));
+      if (why === 'timeout') vi.advanceTimersByTime(70_000);
+      if (why === 'error') child.stdin.emit('error', new Error('EPIPE'));
+      if (why === 'revoke') await invoke('stop', id);
+      expect(child.kill).toHaveBeenCalled();
+      expect(await pending).toMatchObject({ ok: false });
+      expect(sender.listenerCount('destroyed')).toBe(0);
+    }
+  );
+});
