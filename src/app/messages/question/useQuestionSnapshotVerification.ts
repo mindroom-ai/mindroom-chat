@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ClientEvent, EventType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  EventType,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import { isEventId } from '../../lib/matrixIds';
 import type { ShownQuestion } from '../../matrix/protocol/interactiveQuestion';
 
@@ -21,38 +27,36 @@ export function useQuestionSnapshotVerification(
     if (!room || (!originalId && !editId)) return undefined;
     const ids = [originalId, editId].filter((id) => id !== undefined);
     let pending: AbortController | undefined;
-    const check = () => {
+    const check = async () => {
+      setVerified(undefined);
       pending?.abort();
       pending = new AbortController();
       const abortSignal = AbortSignal.any([pending.signal, AbortSignal.timeout(10_000)]);
-      void Promise.all(ids.map(async (id) => {
-        const raw = await mx.fetchRoomEvent(room.roomId, id, { abortSignal });
-        return (
-          raw.event_id === id &&
-          (!raw.room_id || raw.room_id === room.roomId) &&
-          !raw.unsigned?.redacted_because &&
-          raw.type === EventType.RoomMessage &&
-          typeof raw.content?.msgtype === 'string' &&
-          typeof raw.content.body === 'string'
-        );
-      })).then(
-        (results) => {
-          if (!abortSignal.aborted) setVerified(results.every(Boolean) ? { room, key } : undefined);
-        },
-        () => {
-          if (!abortSignal.aborted) setVerified(undefined);
-        }
+      const intact = await Promise.all(
+        ids.map(async (id) => {
+          const raw = await mx.fetchRoomEvent(room.roomId, id, { abortSignal });
+          return (
+            raw.event_id === id &&
+            (!raw.room_id || raw.room_id === room.roomId) &&
+            !raw.unsigned?.redacted_because &&
+            raw.type === EventType.RoomMessage &&
+            typeof raw.content?.msgtype === 'string' &&
+            typeof raw.content.body === 'string'
+          );
+        })
+      ).then(
+        (results) => results.every(Boolean),
+        () => false
       );
+      if (!abortSignal.aborted && intact) setVerified({ room, key });
     };
     const onRedaction = (event: MatrixEvent) => {
+      if (!event.isRedaction() || event.getRoomId() !== room.roomId) return;
       const target = event.getAssociatedId();
-      if (event.isRedaction() && event.getRoomId() === room.roomId && target && ids.includes(target)) {
-        setVerified(undefined);
-        check();
-      }
+      if (target && ids.includes(target)) void check();
     };
     mx.on(ClientEvent.Event, onRedaction);
-    check();
+    void check();
     return () => {
       mx.off(ClientEvent.Event, onRedaction);
       pending?.abort();

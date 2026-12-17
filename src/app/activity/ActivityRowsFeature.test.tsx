@@ -204,7 +204,11 @@ it('refreshes unread replies and actors as soon as a receipt target is proven', 
     );
 
     // Hold the index fixed so its batched refresh cannot hide a stale Activity row.
-    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', currentUserId: me });
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      currentUserId: me,
+    });
     if (!entry) throw new Error('Expected the thread to be indexed');
     const store = createStore();
     store.set(crossRoomThreadIndexAtom, (index) => ({
@@ -254,7 +258,6 @@ it('refreshes unread replies and actors as soon as a receipt target is proven', 
   }
 });
 
-
 it('clears the mounted Needs you row when an answer decrypts without index or unread changes', async () => {
   vi.useFakeTimers();
   const previousThreadSupport = Thread.hasServerSideSupport;
@@ -274,21 +277,28 @@ it('clears the mounted Needs you row when an answer decrypts without index or un
     mx.store.storeRoom(room);
     const now = Date.now();
     const map = mx.getEventMapper({ decrypt: false });
-    const event = (id: string, offset: number, fields: Partial<IEvent>) => map({
-      event_id: id,
-      room_id: roomId,
-      sender: agent,
-      type: 'm.room.message',
-      origin_server_ts: now + offset,
-      ...fields,
+    const event = (id: string, offset: number, fields: Partial<IEvent>) =>
+      map({
+        event_id: id,
+        room_id: roomId,
+        sender: agent,
+        type: 'm.room.message',
+        origin_server_ts: now + offset,
+        ...fields,
+      });
+    const root = event('$root', -3_000, {
+      sender: viewer,
+      content: { msgtype: 'm.text', body: 'Choose a report' },
     });
-    const root = event('$root', -3_000, { sender: viewer, content: { msgtype: 'm.text', body: 'Choose a report' } });
     const question = event('$question', -2_000, {
       content: {
         msgtype: 'm.text',
         body: 'Which report?',
         'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
-        'io.mindroom.interactive': { question_text: 'Which report?', options: { '✅': 'Good', '1': 'Good' } },
+        'io.mindroom.interactive': {
+          question_text: 'Which report?',
+          options: { '✅': 'Good', '1': 'Good' },
+        },
       },
     });
     room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
@@ -301,7 +311,11 @@ it('clears the mounted Needs you row when an answer decrypts without index or un
     });
     await room.addLiveEvents([answer], { addToState: false });
     mx.emit(ClientEvent.Event, answer);
-    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', currentUserId: viewer });
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      currentUserId: viewer,
+    });
     if (!entry) throw new Error('Expected the thread to be indexed');
     const store = createStore();
     store.set(crossRoomThreadIndexAtom, (index) => ({

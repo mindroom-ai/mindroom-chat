@@ -235,9 +235,19 @@ export function QuestionCard({
   const candidate =
     snapshot === null
       ? undefined
-      : readRoomQuestionAnswer(room ?? undefined, eventId ?? '', question, viewerId, snapshot ?? { event: mEvent, edit });
+      : readRoomQuestionAnswer(
+          room ?? undefined,
+          eventId ?? '',
+          question,
+          viewerId,
+          snapshot ?? { event: mEvent, edit }
+        );
   // Ordinary rows and unanswered snapshots do not need a homeserver read.
-  const verified = useQuestionSnapshotVerification(mx, room, candidate ? (snapshot ?? undefined) : undefined);
+  const verified = useQuestionSnapshotVerification(
+    mx,
+    room,
+    candidate ? (snapshot ?? undefined) : undefined
+  );
   const answer = verified ? candidate : undefined;
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);

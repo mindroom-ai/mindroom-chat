@@ -28,17 +28,14 @@ const QUIET: ThreadSignals = {
   automation: false,
 };
 
-/**
- * Activity's rows from the cross-room thread index and the pending invites, rebuilt when the
- * index, room signals or unread counts change, every minute, and when a snooze ends; a thread's signals
- * come from the client's shared cache.
- */
+/** Activity's rows from the cross-room index, the client's shared signals cache and pending invites. */
 const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } => {
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
   const index = useAtomValue(crossRoomThreadIndexAtom);
   const roomKey = useMemo(
-    () => [...new Set(Array.from(index.entries.values(), ({ roomId }) => roomId))].sort().join('\0'),
+    () =>
+      [...new Set(Array.from(index.entries.values(), ({ roomId }) => roomId))].sort().join('\0'),
     [index.entries]
   );
   const roomIds = useMemo(() => (roomKey ? roomKey.split('\0') : []), [roomKey]);

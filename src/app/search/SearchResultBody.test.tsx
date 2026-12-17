@@ -68,7 +68,7 @@ describe('SearchResultBody', () => {
   ) => {
     act(() => {
       root.render(
-        <ClientConfigProvider value={{ mindroom: { canvas: { enabled: true } } }}>
+        <ClientConfigProvider value={{}}>
           <MatrixClientProvider value={client}>
             <SearchResultBody
               room={actualRoom}
@@ -372,7 +372,9 @@ describe('SearchResultBody', () => {
           ? {
               ...observed,
               content: {},
-              ...(id === '$original' && { unsigned: { redacted_because: redaction(target, AGENT) } }),
+              ...(id === '$original' && {
+                unsigned: { redacted_because: redaction(target, AGENT) },
+              }),
             }
           : observed;
       });
@@ -404,7 +406,9 @@ describe('SearchResultBody', () => {
           event_id: '$reaction',
           type: EventType.Reaction,
           sender: VIEWER,
-          content: { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$original', key: '🟢' } },
+          content: {
+            'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$original', key: '🟢' },
+          },
         });
         await sync(redaction('$winner', AGENT));
         expect(questionCard()?.textContent).toContain('GreenYou chose');
@@ -425,9 +429,12 @@ describe('SearchResultBody', () => {
     const { mx: client, room: actualRoom } = makeUiRoom();
     vi.spyOn(client, 'getRoom').mockReturnValue(actualRoom);
     trustAgentsOfViewer(canvasViewer);
-    const original = makeUiEvent(
-      { action: 'show_canvas', inline: true, thread_id: null, canvas: { title: 'Live canvas', html: '<p>Live</p>' } }
-    );
+    const original = makeUiEvent({
+      action: 'show_canvas',
+      inline: true,
+      thread_id: null,
+      canvas: { title: 'Live canvas', html: '<p>Live</p>' },
+    });
     delete original.getContent()['m.relates_to'];
     await actualRoom.addLiveEvents([original], { addToState: false });
     expect(actualRoom.findEventById(original.getId()!)).toBe(original);
@@ -441,16 +448,23 @@ describe('SearchResultBody', () => {
         canvas: { title: 'Matched canvas', html: '<p>Matched</p>' },
       },
     };
-    await act(async () => renderHit({
-      ...(original.event as IEventWithRoomId),
-      event_id: '$canvas-edit',
-      origin_server_ts: 100_001,
-      content: {
-        ...edited,
-        'm.new_content': edited,
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: original.getId() },
-      },
-    }, [], actualRoom, client));
+    await act(async () =>
+      renderHit(
+        {
+          ...(original.event as IEventWithRoomId),
+          event_id: '$canvas-edit',
+          origin_server_ts: 100_001,
+          content: {
+            ...edited,
+            'm.new_content': edited,
+            'm.relates_to': { rel_type: RelationType.Replace, event_id: original.getId() },
+          },
+        },
+        [],
+        actualRoom,
+        client
+      )
+    );
     expect(container.textContent).toContain('Matched canvas');
     expect(container.querySelector('[data-inline-canvas]')).toBeNull();
   });

@@ -100,7 +100,10 @@ import {
 import { CanvasResponseReceipt } from '../canvas/CanvasResponseReceipt';
 import { readCallTranscript } from '../../matrix/protocol/callTranscript';
 import { CallTranscriptCard } from './CallTranscriptCard';
-import { readInteractiveQuestion, type ShownQuestion } from '../../matrix/protocol/interactiveQuestion';
+import {
+  readInteractiveQuestion,
+  type ShownQuestion,
+} from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../question/QuestionCard';
 import { ownDirectionLine } from '../../ui/directional';
 import { matchesEnum } from '../../lib/matchesEnum';
