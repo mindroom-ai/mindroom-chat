@@ -102,6 +102,11 @@ cd dist && python3 ../scripts/serve.py 8090   # plain HTTP on every interface: f
 
 The iOS, iPadOS and Android apps wrap the same build with [Capacitor](https://capacitorjs.com) (app ID `chat.mindroom.app`; on Android `com.mindroom_ai.app`), and the macOS and Linux desktop apps (macOS DMG, Linux `AppImage` and `.deb` for `x64` and `arm64`) wrap it with [Electron](https://www.electronjs.org) (`electron/`). [`docs/development.md`](docs/development.md#native-shells) shows how to build them, and [`docs/ios-release.md`](docs/ios-release.md) how releases reach the App Store, Mac DMG and Linux packages.
 
+### Install mobile apps
+
+- **iOS and iPadOS:** [App Store](https://apps.apple.com/us/app/mindroom-ai/id6760272172)
+- **Android:** [Google Play](https://play.google.com/store/apps/details?id=com.mindroom_ai.app)
+
 ### Install desktop apps
 
 Download installers from [GitHub Releases](https://github.com/mindroom-ai/mindroom-chat/releases), or install via package manager:
