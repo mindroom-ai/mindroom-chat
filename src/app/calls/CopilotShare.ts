@@ -4,6 +4,7 @@ import {
   Track,
   type LocalTrackPublication,
   type Room as MediaRoom,
+  type RemoteParticipant,
 } from 'livekit-client';
 import {
   ClientEvent,
@@ -38,7 +39,8 @@ type Options = {
   media: MediaRoom;
   agent: string;
   capture: CopilotCaptureBridge;
-  ready: () => boolean;
+  encrypted: boolean;
+  ready: (peer: RemoteParticipant) => boolean;
   publishing: () => void;
   started: (binding: LiveShare) => void;
   ended: (reason?: CopilotStatus) => void;
@@ -56,13 +58,11 @@ function binding({ mx, room, session, media, agent, ready }: Options) {
   const call = event?.getContent();
   const rules = room.currentState.getStateEvents(StateEvent.RoomJoinRules, '')?.getContent();
   if (
-    !ready() ||
     document.hidden ||
     !mx.clientRunning ||
     mx.getSyncState() !== SyncState.Syncing ||
     mx.getRoom(room.roomId) !== room ||
     !room.isCallRoom() ||
-    !room.hasEncryptionStateEvent() ||
     rules?.join_rule !== JoinRule.Invite ||
     event?.getSender() !== me ||
     call?.creator_user_id !== me ||
@@ -83,9 +83,7 @@ function binding({ mx, room, session, media, agent, ready }: Options) {
     media.localParticipant.identity !== membershipIdentity(own) ||
     media.remoteParticipants.size !== 1 ||
     remote?.identity !== membershipIdentity(peer) ||
-    !remote.isEncrypted ||
-    !media.isE2EEEnabled ||
-    !media.localParticipant.isE2EEEnabled
+    !ready(remote)
   )
     return undefined;
   return {
@@ -129,7 +127,7 @@ export class CopilotShare {
         this.stamp &&
         binding(this.options)?.stamp === this.stamp &&
         (!pub ||
-          (pub.isEncrypted &&
+          (pub.isEncrypted === this.options.encrypted &&
             !pub.isMuted &&
             pub.track?.mediaStreamTrack === this.track &&
             this.track?.readyState === 'live' &&
@@ -151,7 +149,7 @@ export class CopilotShare {
 
   private lost = () => this.stop('unavailable');
   private encryptionChanged = (enabled: boolean) => {
-    if (!enabled) this.lost();
+    if (enabled !== this.options.encrypted) this.lost();
   };
 
   private devicesChanged = (users: string[]) => {
@@ -163,7 +161,7 @@ export class CopilotShare {
   };
 
   async start() {
-    const { mx, room, media, agent, capture } = this.options;
+    const { mx, room, media, agent, capture, encrypted } = this.options;
     try {
       const pair = binding(this.options);
       if (!pair || media.localParticipant.isScreenShareEnabled) return this.lost();
@@ -181,7 +179,7 @@ export class CopilotShare {
       this.shellOff = desktopBridge()?.onShellEvent((event) => {
         if (event.type === 'window-hidden') this.stop();
       });
-      const picker = await capture.start(agent);
+      const picker = await capture.start({ agentId: agent, mediaE2EE: encrypted });
       if (!picker.ok)
         return this.stop(picker.code === 'SCREEN_PERMISSION' ? 'permission' : 'unavailable');
       if (this.closed) {
@@ -194,14 +192,18 @@ export class CopilotShare {
       if (!selected.ok || !this.check()) return this.lost();
       this.deadline = performance.now() + 15_000;
       this.timeout = window.setTimeout(() => this.stop('agent'), 15_000);
-      mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
-      mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
+      // Discovering a previously untracked agent can itself emit device and trust updates.
+      // Pin the signed device, then recheck it under the listeners before publishing.
       const devices = await signedModelDevices(mx, [agent]).catch(() => []);
       if (!this.check()) return;
       this.runtime = devices.find((device) => device.deviceId === pair.peer.deviceId);
       if (!this.runtime) return this.stop('agent');
-      // Only a blank surface exists while publishing. No native capture until the
-      // server returns an encrypted publication and the targeted Olm send succeeds.
+      mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
+      mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
+      if (!(await isCurrentModelRuntime(mx, this.runtime))) return this.stop('agent');
+      if (!this.check()) return;
+      // Only a blank surface exists until the publication matches the call's
+      // media mode and the targeted Olm send succeeds.
       this.canvas.width = 1280;
       this.canvas.height = 720;
       // Create the drawing context before Chromium initializes its canvas track.
@@ -227,6 +229,7 @@ export class CopilotShare {
       this.consent = {
         roomId: room.roomId,
         deviceId: pair.device,
+        mediaE2EE: encrypted,
         shareId: this.id,
         trackSid: publication.trackSid,
         to: { userId: agent, deviceId: pair.peer.deviceId },

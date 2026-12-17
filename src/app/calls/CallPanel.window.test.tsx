@@ -842,7 +842,10 @@ describe('the control bar', () => {
     expect(button('Open System Settings')).toBeTruthy();
     calls.state = { ...calls.state, copilotStatus: 'agent' };
     rerender(panel());
-    expect(screen.getByText(/verify an encrypted screen connection/)).toBeTruthy();
+    expect(screen.getByText(/verify screen sharing with the agent/)).toBeTruthy();
+    calls.state = { ...calls.state, copilotStatus: 'unavailable' };
+    rerender(panel());
+    expect(screen.getByText(/a private call with the agent/)).toBeTruthy();
     calls.state = { ...calls.state, copilotStatus: 'stopped' };
     rerender(panel());
     expect(screen.getByText('Screen sharing stopped.')).toBeTruthy();

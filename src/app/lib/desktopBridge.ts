@@ -445,7 +445,7 @@ export type DesktopProvisioningResponse = { status: number; text: string };
 
 /** No source IDs or pixels flow into main from the page. Empty JPEG means privacy pause. */
 export type CopilotCaptureBridge = {
-  start(agentId: string): Promise<DesktopResult<string>>;
+  start(request: { agentId: string; mediaE2EE: boolean }): Promise<DesktopResult<string>>;
   ready(shareId: string): Promise<DesktopResult<boolean>>;
   frame(shareId: string): Promise<DesktopResult<string>>;
   stop(shareId: string): Promise<DesktopResult<void>>;

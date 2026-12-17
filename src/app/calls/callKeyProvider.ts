@@ -70,12 +70,13 @@ export type ScreenConsent = {
   deviceId: string;
   shareId: string;
   trackSid: string;
+  mediaE2EE: boolean;
   active: boolean;
 };
 
 export const sendScreenConsent = (
   mx: MatrixClient,
-  { to, roomId, deviceId, shareId, trackSid, active }: ScreenConsent,
+  { to, roomId, deviceId, shareId, trackSid, mediaE2EE, active }: ScreenConsent,
   current?: () => boolean
 ) =>
   sendCallDeviceEvent(
@@ -89,6 +90,8 @@ export const sendScreenConsent = (
       share_id: shareId,
       track_sid: trackSid,
       active,
+      // The original six-field consent always means encrypted media.
+      ...(mediaE2EE === false ? { media_e2ee: false } : {}),
     },
     current
   );

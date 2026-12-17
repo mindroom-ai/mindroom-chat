@@ -117,7 +117,15 @@ The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares 
 
   If the helper connection breaks during control, the marks and live actions stop immediately. The control HUD says “Stopping control…” until that helper exits. Press Stop or ⌘⇧Esc to shorten the wait. Chat still gives the helper a brief chance to release held input and restore the clipboard before sending a termination signal. This does not stop an independent screen share or the voice call.
 
-- **Mac helper compatibility:** Building the Swift HUDs and capture picker does not update Computer Access. Packaged Chat uses the signed Apple Silicon Desktop Helper pinned in `scripts/desktop-helper-pin.json`. The `v2026.12.455` pin predates native guidance and live actions. Guidance requires protocol 2 with `overlay_v1`; live actions also require `live_desktop_v1`, a paired controller with an active grant and a physical confirmation. Older helpers keep their existing features. [Protected sharing](configuration.md#share-a-picture-with-a-voice-agent) is a separate opt-in on macOS 15.2 or newer and requires a compatible agent that acknowledges the encrypted share.
+- **Mac helper compatibility:** Building the Swift HUDs and capture picker does not update Computer Access.
+  Packaged Chat uses the signed Apple Silicon Desktop Helper pinned in `scripts/desktop-helper-pin.json`.
+  The `v2026.12.455` pin predates native guidance and live actions.
+  Guidance requires protocol 2 with `overlay_v1`; live actions also require `live_desktop_v1`, a paired controller with an active grant and a physical confirmation.
+  Older helpers keep their existing features.
+  [Protected sharing](configuration.md#share-a-picture-with-a-voice-agent) is a separate opt-in on macOS 15.2 or newer and requires a compatible agent that acknowledges the share over Olm.
+  The original six-field `io.mindroom.screen_share.v1` start and stop messages mean end-to-end encrypted media.
+  Only calls without media E2EE add `media_e2ee: false` to both messages.
+  The acknowledgment and Desktop Helper protocol stay the same.
 
   For source development, pair an unpackaged Chat build with the matching MindRoom checkout. Point `MINDROOM_DESKTOP_HELPER_BIN` at an executable wrapper that forwards the supplied arguments, for example `exec /absolute/path/to/mindroom/.venv/bin/python -m mindroom.desktop.native_entry "$@"` in a shell script. Use a disposable profile and a backend environment with the desktop-helper dependencies. Chat defaults the override's config, storage and helper home to `desktop-bridge-test/` under its user data directory. Packaged builds ignore this override. The `MINDROOM_DESKTOP_TEST=1` mode deliberately disables native capture and overlays; `electron/main/primaryServices.copilot.test.ts` exercises both routes with synthetic child processes and no OS permissions.
 
