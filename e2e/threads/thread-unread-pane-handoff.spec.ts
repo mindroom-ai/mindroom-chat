@@ -37,8 +37,10 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up') => {
   const lastParagraph = 'Last, file the finished review.';
   const paragraphs = [
     'First, review the examples.',
-    ...Array.from({ length: 72 }, (_, i) =>
-      `Step ${i + 1}: compare this note with the draft and record any differences in the review checklist.`
+    ...Array.from(
+      { length: 72 },
+      (_, i) =>
+        `Step ${i + 1}: compare this note with the draft and record any differences in the review checklist.`
     ),
     lastParagraph,
   ];
@@ -78,7 +80,8 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up') => {
   if (mode === 'caught-up') {
     await main.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
     await expect(last(main)).toBeInViewport();
-    const height = (pane: Locator) => row(pane).evaluate((node) => node.getBoundingClientRect().height);
+    const height = (pane: Locator) =>
+      row(pane).evaluate((node) => node.getBoundingClientRect().height);
     const wideHeight = await height(main);
     await moveAside();
     await expect.poll(() => height(side)).toBeGreaterThan(wideHeight + 100);

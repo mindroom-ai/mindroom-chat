@@ -96,7 +96,10 @@ import {
   getEventElementById,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
-import { isLocalEchoEventId, resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
+import {
+  isLocalEchoEventId,
+  resolveCanonicalThreadRootId,
+} from '../event-store/threads/threadRouteUtils';
 import {
   eventBelongsToThread,
   getKnownThreadReplyCount,
@@ -324,15 +327,26 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const previousThread = useRef<{ room: Room; id: string }>(undefined);
   const [bareOpening] = useViewScopedState(visit, () => {
     const previous = previousThread.current;
-    const confirmedLocalRoot = previous?.room === room && isLocalEchoEventId(previous.id) &&
+    const confirmedLocalRoot =
+      previous?.room === room &&
+      isLocalEchoEventId(previous.id) &&
       resolveCanonicalThreadRootId(room, previous.id) === threadId;
-    return visitOpensAtLatest && !forkAt && !handoff && carryLatest.current !== visit && !confirmedLocalRoot;
+    return (
+      visitOpensAtLatest &&
+      !forkAt &&
+      !handoff &&
+      carryLatest.current !== visit &&
+      !confirmedLocalRoot
+    );
   });
-  const [opening, setOpening] = useViewScopedState<{
-    eventId: string | undefined;
-    target: MatrixEvent | undefined;
-    events: readonly MatrixEvent[];
-  } | undefined>(visit, () => undefined);
+  const [opening, setOpening] = useViewScopedState<
+    | {
+        eventId: string | undefined;
+        target: MatrixEvent | undefined;
+        events: readonly MatrixEvent[];
+      }
+    | undefined
+  >(visit, () => undefined);
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const openingPending = bareOpening && !opening && openingAtLatest;
   const opensAtLatest = openingAtLatest && !forkAt && !openingPending && !opening?.eventId;
@@ -999,7 +1013,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [backgroundJobs, threadId]
   );
   const openingRowPins = useMemo(
-    () => opening?.eventId ? new Set([...pinnedRowIds, opening.eventId]) : pinnedRowIds,
+    () => (opening?.eventId ? new Set([...pinnedRowIds, opening.eventId]) : pinnedRowIds),
     [opening?.eventId, pinnedRowIds]
   );
   const turnFolds = useThreadTurnFolds({
@@ -1135,7 +1149,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     opensAtLatest,
     threadOpeningVisit: visit,
-    threadOpeningIndex: openingAtLatest && unreadIndex !== undefined ? unreadIndex + threadLeadingOffset : undefined,
+    threadOpeningIndex:
+      openingAtLatest && unreadIndex !== undefined ? unreadIndex + threadLeadingOffset : undefined,
     editingRowKey: attachmentEditId
       ? (attachmentSends.anchorByTail.get(attachmentEditId) ?? attachmentEditId)
       : feature.editingEventId,
@@ -1256,29 +1271,34 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (!openingPending || !bottomFollow.isOpeningThread(visit) || !threadEvents.length)
       return false;
     if (!deadline && (!open.settled || !serverSyncApplied)) return false;
-    const eventId = viewerId ? firstUnreadThreadRow({
-      room,
-      thread: threadState.thread,
-      threadId,
-      viewerId,
-      events: ownThreadEvents,
-      historyStartsAtRoot: history.backwardBoundaryConfirmed,
-      visibleRow: (event) => {
-        const id = event.getId();
-        if (!id) return undefined;
-        const anchor = attachmentSends.anchorByTail.get(id);
-        if (anchor && threadEventIndexMap.has(anchor)) return anchor;
-        return !isReplyAboveRowHidden(event) && threadEventIndexMap.has(id) ? id : undefined;
-      },
-    }) : undefined;
-    setOpening({
+    const eventId = viewerId
+      ? firstUnreadThreadRow({
+          room,
+          thread: threadState.thread,
+          threadId,
+          viewerId,
+          events: ownThreadEvents,
+          historyStartsAtRoot: history.backwardBoundaryConfirmed,
+          visibleRow: (event) => {
+            const id = event.getId();
+            if (!id) return undefined;
+            const anchor = attachmentSends.anchorByTail.get(id);
+            if (anchor && threadEventIndexMap.has(anchor)) return anchor;
+            return !isReplyAboveRowHidden(event) && threadEventIndexMap.has(id) ? id : undefined;
+          },
+        })
+      : undefined;
+    const snapshot = {
       eventId,
       events: ownThreadEvents,
       target: threadOpeningReceiptTarget(room, threadId, ownThreadEvents),
-    });
+    };
+    setOpening((current) => current ?? snapshot);
     return true;
   });
-  useLayoutEffect(() => { decideOpening.current(); });
+  useLayoutEffect(() => {
+    decideOpening.current();
+  });
   const followRepairedEdits = useTimelineLiveEnd({
     ...timelineLiveEndBase(mx, scroll, list),
     roomId: room.roomId,
@@ -1288,15 +1308,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       trace: openingTrace,
       hasRows: threadEvents.length > 0,
       waiting: openingPending,
-      unread: unreadIndex === undefined ? undefined : {
-        divider: unreadMarkerRef,
-        measured: (element, divider) => hasMeasuredThreadOpeningWindow(element, divider, virtualizer),
-        scrollToOffset: (top) => virtualizer.scrollToOffset(top, { behavior: 'auto' }),
-        landed: () => {
-          bottomFollow.disarm();
-          forceLayoutRender();
-        },
-      },
+      unread:
+        unreadIndex === undefined
+          ? undefined
+          : {
+              divider: unreadMarkerRef,
+              measured: (element, divider) =>
+                hasMeasuredThreadOpeningWindow(element, divider, virtualizer),
+              scrollToOffset: (top) => virtualizer.scrollToOffset(top, { behavior: 'auto' }),
+              landed: () => {
+                bottomFollow.disarm();
+                forceLayoutRender();
+              },
+            },
       scrollThreadToEnd,
       setAtBottom,
     },
@@ -1321,11 +1345,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewKey: visit,
     opensAtLatest: openingAtLatest,
     waitingToLand: openingPending || unreadIndex !== undefined,
-    onDeadline: !bareOpening ? undefined : () => {
-      if (decideOpening.current(true)) return true;
-      bottomFollow.disarm();
-      return false;
-    },
+    onDeadline: !bareOpening
+      ? undefined
+      : () => {
+          if (openingPending && (!threadEvents.length || decideOpening.current(true))) return true;
+          bottomFollow.disarm();
+          return false;
+        },
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1337,19 +1363,44 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
     trace: openingTrace,
   });
-  useThreadReadingPlace(threadReadingMemory, scrollElement, restoring || hideOpeningThreadRows, atLiveEndRef);
+  useThreadReadingPlace(
+    threadReadingMemory,
+    scrollElement,
+    restoring || hideOpeningThreadRows,
+    atLiveEndRef
+  );
   const readerSees = useReaderSees();
   const opened = useViewScopedFlag(visit);
   useLayoutEffect(() => {
     if (hideOpeningThreadRows || !opening || opened.current.value) return;
-    const visible = () => opened.current.viewKey === visit && !!scrollRef.current?.clientHeight && readerSees();
+    const visible = () =>
+      opened.current.viewKey === visit && !!scrollRef.current?.clientHeight && readerSees();
     opened.current.value = true;
     bottomFollow.disarm();
     if (visible()) {
-      void markThreadAsRead(mx, room.roomId, threadId, settings.hideActivity, undefined, opening.events,
-        { target: opening.target, stillShown: visible });
+      void markThreadAsRead(
+        mx,
+        room.roomId,
+        threadId,
+        settings.hideActivity,
+        undefined,
+        opening.events,
+        { target: opening.target, stillShown: visible }
+      );
     }
-  }, [hideOpeningThreadRows, opening, opened, visit, bottomFollow, scrollRef, readerSees, mx, room, threadId, settings.hideActivity]);
+  }, [
+    hideOpeningThreadRows,
+    opening,
+    opened,
+    visit,
+    bottomFollow,
+    scrollRef,
+    readerSees,
+    mx,
+    room,
+    threadId,
+    settings.hideActivity,
+  ]);
   const readableLiveEnd = timelineAtLiveEnd && !restoring && !hideOpeningThreadRows;
   const readableLiveEndRef = useLatestRef(readableLiveEnd);
   const replyAboveVirtualizer = useMemo(
@@ -1576,14 +1627,20 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const handleLoadOlderThread = useCallback(() => void paginateThreadBack(), [paginateThreadBack]);
 
   const openingEvents = useLatestRef(opening?.events);
-  const onEditsApplied = useCallback((repaired: readonly MatrixEvent[]) => {
-    // A backfill may have started before the opening was visible.
-    const snapshot = openingEvents.current;
-    if (!snapshot || repaired.some((event) => !snapshot.some((row) => row.getId() === event.getId()))) {
-      followRepairedEdits();
-    }
-    forceDataRender();
-  }, [followRepairedEdits, openingEvents]);
+  const onEditsApplied = useCallback(
+    (repaired: readonly MatrixEvent[]) => {
+      // A backfill may have started before the opening was visible.
+      const snapshot = openingEvents.current;
+      if (
+        !snapshot ||
+        repaired.some((event) => !snapshot.some((row) => row.getId() === event.getId()))
+      ) {
+        followRepairedEdits();
+      }
+      forceDataRender();
+    },
+    [followRepairedEdits, openingEvents]
+  );
   useThreadEditBackfillController({
     eventId,
     onEditsApplied,

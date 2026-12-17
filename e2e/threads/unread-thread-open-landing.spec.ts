@@ -288,8 +288,11 @@ test('a finish recovered after the placeholder is visible opens at the start of 
   await expect.poll(() => backfillReady).toBe(true);
   await expect(placeholder).toContainText('Thinking…');
   await expect(placeholder).toBeVisible();
-  // The relations response stays held beyond the opening budget.
-  await expect.poll(() => page.evaluate(() => performance.now()), { timeout: 5000 }).toBeGreaterThan(1500);
+  // Keep the relations response held beyond the opening budget, even on a fast machine.
+  const visibleSince = await page.evaluate(() => performance.now());
+  await expect
+    .poll(() => page.evaluate(() => performance.now()))
+    .toBeGreaterThan(visibleSince + 1500);
   held.resolve();
   await expect(box.getByText(lastParagraph)).toBeAttached();
   await expect(page.getByRole('button', { name: 'Jump to Latest', exact: true })).toBeVisible();
@@ -474,7 +477,12 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     );
     expect(reads.dispatched).toEqual([backlog.newestId]);
     await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
-    await expect.poll(() => reads.responses).toEqual([[backlog.newestId, 200], [newestId, 200]]);
+    await expect
+      .poll(() => reads.responses)
+      .toEqual([
+        [backlog.newestId, 200],
+        [newestId, 200],
+      ]);
     await open({ ...backlog, newestId });
     for (const frame of await frames('backlog-reopen')) {
       expect(frame).toMatchObject({ newestShown: true, dividerTop: null });
@@ -494,7 +502,9 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       await expect(row(backlog.firstId)).toBeInViewport();
       expect(scope.dispatched).toEqual(previous);
       await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
-      await expect(page).toHaveURL((url) => !decodeURIComponent(url.pathname).includes(backlog.firstId));
+      await expect(page).toHaveURL(
+        (url) => !decodeURIComponent(url.pathname).includes(backlog.firstId)
+      );
       await expect(row(newestId)).toBeInViewport();
       await expect.poll(() => scope.acknowledged).toContain(newestId);
       await expect(page.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);

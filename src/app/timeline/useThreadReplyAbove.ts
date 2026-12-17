@@ -253,7 +253,8 @@ export const useThreadReplyAbove = ({
         }
         return false;
       };
-      const reading = !outOfSight && readerSees() && (readFinish !== 'latest' || isAtLatestEdge(scrollElement));
+      const reading =
+        !outOfSight && readerSees() && (readFinish !== 'latest' || isAtLatestEdge(scrollElement));
       let finishToRead: Extract<Candidate, { finish: MatrixEvent }> | undefined;
       for (const candidate of candidates) {
         const mounted = mountedTile(candidate.anchorId);

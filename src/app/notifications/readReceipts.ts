@@ -491,17 +491,18 @@ export const markThreadAsRead = async (
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   if (opening?.stillShown() === false) return;
-  const fetched = !opening && !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
+  const fetched =
+    !opening && !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
   const target = opening
     ? opening.target
     : shown
       ? reachedReply(shown, thread, room)
       : (known ??
-      fetched?.target ??
-      room
-        .getLiveTimeline()
-        .getEvents()
-        .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
+        fetched?.target ??
+        room
+          .getLiveTimeline()
+          .getEvents()
+          .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
   const targetId = target?.getId();
   if (!target || !targetId || !isConfirmed(target)) return;
   const current = shown ? thread : room.getThread(rootId);

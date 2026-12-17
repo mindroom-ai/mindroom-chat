@@ -30,14 +30,22 @@ export const firstUnreadThreadRow = ({
     const id = event.getId();
     if (!id || event.status || event.threadRootId !== threadId || !isUnreadWorthyReply(event, room))
       return [];
-    return [{ event, edit: getEditedEvent(id, event, thread?.timelineSet), finish: getFinishingEdit(event, thread ?? undefined) }];
+    return [
+      {
+        event,
+        edit: getEditedEvent(id, event, thread?.timelineSet),
+        finish: getFinishingEdit(event, thread ?? undefined),
+      },
+    ];
   });
   let unresolved = false;
   const state = exactThreadReceiptState(room, viewerId, threadId, {
     thread,
     knownTargets: collectThreadReceiptEvents(replies),
     includeUnresolvedUnthreaded: false,
-    onUnresolved: () => { unresolved = true; },
+    onUnresolved: () => {
+      unresolved = true;
+    },
   });
   if (unresolved) return undefined;
   // A receipt inside the loaded window can establish the boundary without older pages.

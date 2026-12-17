@@ -532,7 +532,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         return height;
       };
       const opening = readOpening(ctx.scrollElement);
-      if (opening && !opening.opening.unread && openingPositionRef.current?.revision === opening.revision) {
+      if (
+        opening &&
+        !opening.opening.unread &&
+        openingPositionRef.current?.revision === opening.revision
+      ) {
         const written = followDirectLiveEnd(ctx, readTargetSpacer(), opening.opening.trace);
         if (written !== undefined) {
           openingPositionRef.current = {
