@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import { renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, Room, type Thread } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
@@ -11,7 +10,7 @@ import {
   saveAllThreadsFacts,
 } from '../event-store/cache/eventRepository';
 import { withThreadListOrder } from '../navigation/threadListOrder';
-import { threadListNeighbor, useThreadListSteps } from './useThreadListSteps';
+import { getThreadListStep, threadListNeighbor } from './threadListStep';
 
 const mx = createClient({ baseUrl: 'https://example.org', userId: '@me:example.org' });
 const roomA = new Room('!a:example.org', mx, mx.getSafeUserId());
@@ -108,21 +107,23 @@ it('blocks a cross-room direction without skipping it while a plugin panel is op
     { roomId, threadId: '$next' },
   ]);
   const navigate = vi.fn();
-  const { result, rerender } = renderHook(
-    ({ panelOpen }) =>
-      useThreadListSteps(mx, 'panel-test', visit, roomId, '$current', navigate, panelOpen),
-    { initialProps: { panelOpen: true } }
-  );
-  const next = result.current?.next;
-  expect(next).toBeDefined();
+  const step = getThreadListStep(mx, 'panel-test', visit, roomId, '$current', navigate, true)!;
+  // Read the current membership at the key, not when the callback was created.
   roomB.updateMyMembership('join');
-  expect(next?.()).toBe(false);
+  expect(step(1)).toBe(false);
   expect(navigate).not.toHaveBeenCalled();
-  rerender({ panelOpen: true });
-  expect(result.current?.next).toBeUndefined();
-  expect(result.current?.previous?.()).toBe(true);
+  expect(step(-1)).toBe(true);
   expect(navigate.mock.lastCall?.slice(0, 2)).toEqual([roomId, '$previous']);
-  rerender({ panelOpen: false });
-  expect(result.current?.next?.()).toBe(true);
+
+  const stepWithoutPanel = getThreadListStep(
+    mx,
+    'panel-test',
+    visit,
+    roomId,
+    '$current',
+    navigate,
+    false
+  )!;
+  expect(stepWithoutPanel(1)).toBe(true);
   expect(navigate.mock.lastCall?.slice(0, 2)).toEqual([roomB.roomId, '$otherRoom']);
 });

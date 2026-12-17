@@ -37,7 +37,7 @@ import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerCont
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
-import type { ThreadStepActions } from '../threads/ThreadBannerChrome';
+import type { ThreadStep } from '../threads/ThreadBannerChrome';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   getLocationRoomThreadExitTarget,
@@ -93,7 +93,7 @@ import { getRoomThreadMode } from '../matrix/protocol/roomThreadMode';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { rekeyRoomThreadExitTarget } from './rekeyRoomThreadExitTarget';
 import { useRecordRecentThread } from './useRecordRecentThread';
-import { useThreadListSteps } from './useThreadListSteps';
+import { getThreadListStep } from './threadListStep';
 
 export type LiveRoomPeekFocus = {
   eventId: string;
@@ -125,7 +125,7 @@ export type RoomViewThreadState = {
   handleShowIgnored: () => void;
   handleExitThread: (byKey?: true) => void;
   handleOpenThread: (threadId: string, compactOrder?: readonly string[]) => void;
-  threadSteps?: ThreadStepActions;
+  threadStep?: ThreadStep;
   handleThreadRootDeleted: () => void;
   /** The open thread failed to load in this room (`ThreadView`'s `onThreadLoadError`). */
   handleThreadLoadError: (threadId: string) => void;
@@ -511,7 +511,7 @@ export const useRoomViewThreadState = ({
     [navigateRoomThread, preserveOverviewOnOpen, roomId, threadId]
   );
 
-  const threadSteps = useThreadListSteps(
+  const threadStep = getThreadListStep(
     mx,
     sessionId,
     locationState,
@@ -794,7 +794,7 @@ export const useRoomViewThreadState = ({
     handleShowIgnored,
     handleExitThread,
     handleOpenThread,
-    threadSteps,
+    threadStep,
     handleThreadRootDeleted,
     handleThreadLoadError,
     handleRemoveTag,

@@ -70,10 +70,10 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   ThreadBannerActions,
   ThreadBannerBackButton,
-  ThreadBannerStepButtons,
-  type ThreadStepActions,
   ThreadBannerMoveActions,
+  ThreadBannerStepShortcuts,
   type ThreadMoveActions,
+  type ThreadStep,
 } from './ThreadBannerChrome';
 import { useShortViewport } from '../ui/page/floatingCards';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
@@ -100,7 +100,7 @@ export interface ThreadContextBannerProps extends ThreadMoveActions {
   threadId: string;
   summaryInfo?: ThreadSummaryInfo;
   onExitThread: () => void;
-  threadSteps?: ThreadStepActions;
+  threadStep?: ThreadStep;
   /** Takes the thread's column beside the room's messages from filling the page (More menu). */
   onShowBeside?: () => void;
   /** Fills the room page with the thread's column (More menu). */
@@ -296,7 +296,7 @@ export function ThreadContextBanner({
   threadId,
   summaryInfo,
   onExitThread,
-  threadSteps,
+  threadStep,
   onShowBeside,
   onShowFull,
   onClose,
@@ -570,19 +570,12 @@ export function ThreadContextBanner({
     />
   );
 
-  const leadingActions =
-    threadSteps && !onClose ? (
-      <Box alignItems="Center" gap="100" shrink="No" className={css.LeadingActions}>
-        {backButton}
-        <ThreadBannerStepButtons editingTitle={!!titleEdit.shown} {...threadSteps} />
-      </Box>
-    ) : (
-      backButton
-    );
-
   const moveActions = <ThreadBannerMoveActions {...{ onSwap, onExpand }} />;
   return (
     <>
+      {threadStep && !onClose && (
+        <ThreadBannerStepShortcuts editingTitle={!!titleEdit.shown} step={threadStep} />
+      )}
       <div
         ref={glassRef}
         className={classNames(
@@ -650,7 +643,7 @@ export function ThreadContextBanner({
           // Collapsed to back and Show details; the tint still says resolved or snoozed, and
           // auto-approval and an active permissions grant stay in view.
           <Box alignItems="Center" gap="100">
-            {leadingActions}
+            {backButton}
             <AutoApproveChip room={room} threadId={threadId} />
             <ThreadApprovalPermissions />
             {pluginControls}
@@ -688,7 +681,7 @@ export function ThreadContextBanner({
               rowLayout === 'stacked' && css.StackedPhoneTitleRow
             )}
           >
-            {leadingActions}
+            {backButton}
             {/* Keyed, so a title under the buttons follows them in the DOM and keeps its state. */}
             {inRowOrder([
               <div key="title" className={css.TitleColumn}>
