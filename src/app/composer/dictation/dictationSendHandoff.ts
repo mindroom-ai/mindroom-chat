@@ -787,9 +787,13 @@ export const startDetachedDictationSend = (
 
     let refusedForModel = false;
     let textOutcome: 'consumed' | 'restored' | undefined;
-    const onTextConsumed = (restoredDraft?: Descendant[]) => {
+    const onTextConsumed = (restoredDraft?: Descendant[], stop?: 'dispose') => {
       if (textOutcome) return;
       textOutcome = restoredDraft && hasDocContent(restoredDraft) ? 'restored' : 'consumed';
+      if (stop) {
+        if (journalId) releaseCapture(journalId);
+        return;
+      }
       if (destinationAtom) {
         // A live editor may not have saved the restored text to its draft atom yet.
         if (

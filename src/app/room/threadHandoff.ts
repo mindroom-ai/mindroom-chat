@@ -18,6 +18,7 @@ import {
   voiceComposerKey,
   type AppThreadDraft,
 } from '../composer/roomInputDrafts';
+import { disposeDraftUploadSends } from '../composer/useRoomInputSendSessionController';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { composerStateKey } from '../navigation/conversationView';
@@ -116,6 +117,7 @@ const createDraft = (
       const pending = store.get(pendingUploadSendsAtom).get(draftKey());
       if (pending?.room === room) pending.finish('dispose');
       const items = store.get(uploads);
+      disposeDraftUploadSends(mx, items);
       store.set(uploads, { type: 'RESET' });
       store.set(reply, undefined);
       items.forEach((item) => discardStagedUpload(store, mx, item));

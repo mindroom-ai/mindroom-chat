@@ -8,6 +8,7 @@ import { createEditor, Node, Transforms, type Descendant, type Editor } from 'sl
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
 import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
@@ -15,9 +16,16 @@ import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
 import * as uploadPreparation from '../../matrix/send/roomInputUploadPreparation';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
+import {
+  ConversationDraftViewContext,
+  ConversationViewContext,
+  createComposerWorkSignal,
+} from '../../navigation/conversationView';
+import { useAppThreadDraft } from '../../room/threadHandoff';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from '../../threads/all/roomCatalog';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
+import { pendingUploadSendsAtom } from '../pendingUploadSend';
 import {
   LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR,
   useRoomInputSendSessionController,
@@ -2369,6 +2377,144 @@ describe('dictationSendHandoff', () => {
     expect(editor.children.map((n) => Node.string(n)).join('\n')).toBe('Must survive failed send');
     view.unmount();
   });
+
+  it.each(['deactivate', 'forget'] as const)(
+    'releases a Full thread dictation waiting on an upload when account exit starts with %s',
+    async (first) => {
+      const store = createStore();
+      const room = makeRoom();
+      const { roomId } = room;
+      const threadId = '$full-thread';
+      const userId = '@alice:example.org';
+      const ownerKey = getRoomInputDraftKey(userId, roomId, threadId);
+      const sendMessage = vi.fn(async () => ({ event_id: '$sent' }));
+      const cancelUpload = vi.fn();
+      const mx = {
+        getUserId: () => userId,
+        getRoom: () => room,
+        makeTxnId: () => 'txn',
+        cancelUpload,
+        sendMessage,
+      } as unknown as MatrixClient;
+      const editor = withInlineElements(createEditor());
+      editor.children = makeDoc();
+      const item = makeFileItem('slow.txt');
+      const delivery = deferred<{ content_uri: string }>();
+      const upload = roomUploadAtomFamily(item.file);
+      const unwatch = vi.fn();
+      upload.onMount = () => unwatch;
+      const fileDropContainerRef = createRef<HTMLElement>();
+      const composerWork = createComposerWorkSignal();
+      let attachments!: ReturnType<typeof useRoomInputAttachments>;
+      let sessions!: ReturnType<typeof useRoomInputSendSessionController>;
+      function Composer() {
+        attachments = useRoomInputAttachments({
+          mx,
+          userId,
+          room,
+          roomId,
+          draftKey: ownerKey,
+          editor,
+          fileDropContainerRef,
+          isMarkdown: false,
+          createUploadItems: async () => [],
+        });
+        sessions = useRoomInputSendSessionController({
+          mx,
+          room,
+          roomId,
+          threadId,
+          editor,
+          attachments: attachments.access,
+          clearReplyDraft: () => undefined,
+          sendTypingStatus: () => undefined,
+          buildUploadMessageContent: async (_item, mxc) => ({ body: 'slow.txt', url: mxc }),
+        });
+        return null;
+      }
+      function FullThread() {
+        const draft = useAppThreadDraft(mx, room, threadId, true)!;
+        return (
+          <ConversationViewContext.Provider value="full">
+            <ConversationDraftViewContext.Provider value={{ ...draft, composerWork }}>
+              <Composer />
+            </ConversationDraftViewContext.Provider>
+          </ConversationViewContext.Provider>
+        );
+      }
+      const view = render(
+        <Provider store={store}>
+          <FullThread />
+        </Provider>
+      );
+      const { access } = attachments;
+      const journalId = 'full-thread-waiting-upload';
+      const speech = makeMockSession('recording', journalId);
+      await act(async () => {
+        access.append(roomId, [item]);
+        store.set(upload, { promise: delivery.promise });
+        handoffComposerDictationSend({
+          ...makeStartInput({
+            store,
+            mx,
+            room,
+            ownerKey,
+            attachments: access,
+            sessions,
+            session: speech.session,
+          }),
+          composerContext: { roomId, threadId },
+          editor,
+          room,
+          roomId,
+          threadId,
+          threadingEnabled: true,
+          savedSelection: null,
+          commands: {},
+          takeRootModelDraft: () => undefined,
+          createVoiceUploadItems: defaultCreateVoiceUploadItems(),
+          uploadItem: async () => (await delivery.promise).content_uri,
+          clearReplyDraft: () => undefined,
+          resetComposer: () => undefined,
+          stopTyping: () => undefined,
+          prepareAttachmentsForSend: attachments.prepareForSend,
+        });
+        speech.resolveFinish({ status: 'completed', text: 'Wait for my file', journalId });
+      });
+      expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      expect(store.get(upload).status).toBe(UploadStatus.Loading);
+      expect(sessions.hasActiveSendSession(item.file)).toBe(true);
+      await act(async () => {
+        await sessions.startSendSession({ textContent: { msgtype: 'm.text', body: 'Follow-up' } });
+      });
+      view.unmount(); // Back leaves the upload and its send alive.
+      expect(sessions.hasActiveSendSession(item.file)).toBe(true);
+      expect(cancelUpload).not.toHaveBeenCalled();
+      expect(unwatch).not.toHaveBeenCalled();
+      expect(sendMessage).not.toHaveBeenCalled();
+
+      const forget = () => forgetComposerStateOfSession(store);
+      const deactivate = () => markClientDeactivated(mx);
+      await act(async () => (first === 'forget' ? forget() : deactivate()));
+      expect(cancelUpload).toHaveBeenCalledExactlyOnceWith(delivery.promise);
+      expect(sessions.hasActiveSendSession()).toBe(false);
+      expect(access.snapshot(roomId).enrolled).toEqual([]);
+      expect(unwatch).toHaveBeenCalledOnce();
+      expect(mocks.releaseCapture).toHaveBeenCalledExactlyOnceWith(journalId);
+      expect(mocks.deleteCapture).not.toHaveBeenCalled();
+
+      await act(async () => {
+        if (first === 'forget') deactivate();
+        else forget();
+        delivery.resolve({ content_uri: 'mxc://example.org/late' });
+      });
+      expect(cancelUpload).toHaveBeenCalledOnce();
+      expect(unwatch).toHaveBeenCalledOnce();
+      expect(mocks.releaseCapture).toHaveBeenCalledOnce();
+      expect(sendMessage).not.toHaveBeenCalled();
+    }
+  );
 
   it('never enrolls or uploads compressing placeholders as defense-in-depth', async () => {
     const store = createStore();
