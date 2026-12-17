@@ -1175,7 +1175,7 @@ export const useTimelineMessageFeature = ({
       if (
         !options &&
         !historicalActivity &&
-        event.getType() === 'm.room.message' &&
+        contentProps.eventType === 'm.room.message' &&
         isAgentReply &&
         content['io.mindroom.start_collapsed'] === true &&
         readReplyPhase(content) === 'live'

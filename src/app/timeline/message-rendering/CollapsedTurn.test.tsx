@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ContextType } from 'react';
 import { MatrixEvent, type IContent } from 'matrix-js-sdk';
 import { createEditor } from 'slate';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -7,9 +8,12 @@ import '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { FindRevealContext, type FindRevealConsumer } from '../../messages/findReveal';
 import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
 import { agentId, makeUiRoom, roomId } from '../../ui-actions/testUtils';
+import { collectPaneFindRanges } from '../find/timelineFindHighlights';
+import { buildTimelineFindIndex } from '../find/timelineFindIndex';
 import type { TimelineMessageData } from './types';
 
 // Keep the timeline harness's app-shell stubs, not its message or protocol stubs.
@@ -43,10 +47,16 @@ vi.mock('../../plugins/messageBodyFormatters', () => ({
 const ROOT = '$garden';
 const HINT = 'io.mindroom.start_collapsed';
 const live = (body: string, hint: unknown = true): IContent => ({
-  msgtype: 'm.text',
+  msgtype: 'm.notice',
   body,
   'io.mindroom.stream_status': 'streaming',
+  'io.mindroom.conversation': true,
+  'io.mindroom.suppress_push': true,
   [HINT]: hint,
+});
+const pending = (body: string): IContent => ({
+  ...live(body),
+  'io.mindroom.stream_status': 'pending',
 });
 const reply = (id: string, content: IContent, threadId?: string, sender = agentId) =>
   new MatrixEvent({
@@ -148,31 +158,38 @@ async function mount(events: MatrixEvent[], threadId?: string, stopFor?: string)
       </>
     );
   }
-  const view = (parents: MatrixEvent[]) => (
+  const view = (parents: MatrixEvent[], reveal?: ContextType<typeof FindRevealContext>) => (
     <MatrixClientProvider value={mx}>
       <ClientConfigProvider value={{}}>
         <ScreenSizeProvider value={threadId ? ScreenSize.Mobile : ScreenSize.Desktop}>
-          <Rows parents={parents} />
+          <FindRevealContext value={reveal}>
+            <Rows parents={parents} />
+          </FindRevealContext>
         </ScreenSizeProvider>
       </ClientConfigProvider>
     </MatrixClientProvider>
   );
-  const { rerender } = render(view(events));
-  return { mx, update: (parents = events) => rerender(view(parents)) };
+  const { container, rerender } = render(view(events));
+  return {
+    container,
+    mx,
+    update: (parents = events, reveal?: ContextType<typeof FindRevealContext>) =>
+      rerender(view(parents, reveal)),
+  };
 }
 
-const working = (expanded: boolean) =>
-  screen.getByRole('button', { name: /Working.*mindroom_helper/i, expanded });
+const WORKING = /Working.*mindroom_helper/i;
+const working = (expanded: boolean) => screen.getByRole('button', { name: WORKING, expanded });
 
 it.each([
   { view: 'a compact room', threadId: undefined },
   { view: 'a phone thread', threadId: ROOT },
 ])('opens the ordinary reply and stays open across edits in $view', async ({ threadId }) => {
-  const first = reply('$check-one', live('Looking at the beds.'), threadId);
+  const first = reply('$check-one', pending('Looking at the beds.'), threadId);
   const other = reply('$check-two', live('Checking the shed.'), threadId);
   const { mx, update } = await mount([first, other], threadId, first.getId());
   const controls = screen.getAllByRole('button', {
-    name: /Working.*mindroom_helper/i,
+    name: WORKING,
     expanded: false,
   });
   expect(controls).toHaveLength(2);
@@ -231,17 +248,11 @@ it.each([
       .closest('[data-message-id]')
       ?.getAttribute('data-message-id')
   ).toBe('$check-two');
-  expect(
-    screen.queryByRole('button', { name: /Working.*mindroom_helper/i, expanded: false })
-  ).toBeNull();
+  expect(screen.queryByRole('button', { name: WORKING, expanded: false })).toBeNull();
 });
 
 it('cold-opens a folded durable checkpoint without any live frames', async () => {
-  const parent = reply(
-    '$cold',
-    { msgtype: 'm.text', body: 'Queued', 'io.mindroom.stream_status': 'pending' },
-    ROOT
-  );
+  const parent = reply('$cold', pending('Queued'), ROOT);
   replace(parent, 20_000, live('Watering the seedlings.'));
   await mount([parent], ROOT);
   expect(screen.queryByText('Watering the seedlings.')).toBeNull();
@@ -249,8 +260,47 @@ it('cold-opens a folded durable checkpoint without any live frames', async () =>
   expect(screen.getByText('Watering the seedlings.')).toBeTruthy();
 });
 
+it('opens only the folded row containing the active Find match', async () => {
+  const target = reply('$target', pending('Queued'), ROOT);
+  replace(target, 20_000, live('Mulching the seedlings.'));
+  const other = reply('$other', live('Opening the greenhouse.'), ROOT);
+  const { container, update } = await mount([target, other], ROOT);
+  const query = 'seedlings';
+  const [match] = buildTimelineFindIndex([{ event: target }, { event: other }], query);
+  expect(match?.eventId).toBe('$target');
+  expect(collectPaneFindRanges(container, query, match).activeRange).toBeNull();
+  const consumed = new Set<FindRevealConsumer>();
+  update(undefined, {
+    request: { eventId: '$target', nonce: 1 },
+    consume: (_request, consumer) => {
+      if (consumed.has(consumer)) return false;
+      consumed.add(consumer);
+      return true;
+    },
+  });
+  expect(collectPaneFindRanges(container, query, match).activeRange?.toString()).toBe(query);
+  expect(screen.queryByText('Opening the greenhouse.')).toBeNull();
+  expect(working(false)).toBeTruthy();
+  fireEvent.click(working(true));
+  expect(screen.queryByText('Mulching the seedlings.')).toBeNull();
+});
+
+it('describes available timing and tool count without changing the Working name', async () => {
+  const now = Date.now();
+  const target = reply('$timed', pending('Queued'));
+  vi.spyOn(target, 'getTs').mockReturnValue(now - 5_000);
+  replace(target, now, {
+    ...live('Mulching the seedlings.'),
+    'io.mindroom.ai_run': { version: 1, status: 'streaming', tools: { count: 2 } },
+  });
+  await mount([target]);
+  expect(screen.getByRole('button', { name: WORKING, description: /s.*2 tools/ })).toBe(
+    working(false)
+  );
+});
+
 it.each([
-  ['untrusted sender', live('A normal row.'), '@robin:example.org'],
+  ['an untrusted sender’s row', live('A normal row.'), '@robin:example.org'],
   ['string hint', live('A normal row.', 'true'), agentId],
   ['false hint', live('A normal row.', false), agentId],
   [
@@ -271,5 +321,5 @@ it.each([
 ] as const)('keeps %s visible', async (_case, content, sender) => {
   await mount([reply('$ordinary', content, undefined, sender)]);
   expect(screen.getByText('A normal row.')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /Working.*mindroom_helper/i })).toBeNull();
+  expect(screen.queryByRole('button', { name: WORKING })).toBeNull();
 });

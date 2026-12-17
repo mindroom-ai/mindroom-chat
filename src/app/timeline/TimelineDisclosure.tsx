@@ -7,6 +7,7 @@ export function TimelineDisclosure({
   label,
   suffix,
   accessibleLabel,
+  descriptionId,
   controlsId,
   open,
   onToggle,
@@ -15,6 +16,7 @@ export function TimelineDisclosure({
   label: ReactNode;
   suffix?: ReactNode;
   accessibleLabel?: string;
+  descriptionId?: string;
   controlsId?: string;
   open?: boolean;
   onToggle?: () => void;
@@ -35,6 +37,7 @@ export function TimelineDisclosure({
         aria-expanded={onToggle ? open : undefined}
         aria-controls={controlsId}
         aria-label={accessibleLabel}
+        aria-describedby={descriptionId}
         onClick={onToggle}
       >
         <span className={css.LabelGroup}>

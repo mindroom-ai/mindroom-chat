@@ -67,6 +67,31 @@ describe('isZeroReplyStandaloneThreadRootEvent for notices', () => {
   });
 });
 
+it('keeps the writer’s collapsed notice as a Compact root from pending to durable streaming', () => {
+  const markers = {
+    'io.mindroom.conversation': true,
+    'io.mindroom.start_collapsed': true,
+    'io.mindroom.suppress_push': true,
+  };
+  const parent = notice('$check', AGENT, 'Queued', {
+    ...markers,
+    'io.mindroom.stream_status': 'pending',
+  });
+  expect(isZeroReplyStandaloneThreadRootEvent(parent, NOW)).toBe(true);
+  parent.makeReplaced(
+    notice('$checkpoint', AGENT, '* Looking at the beds.', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$check' },
+      'm.new_content': {
+        msgtype: 'm.notice',
+        body: 'Looking at the beds.',
+        ...markers,
+        'io.mindroom.stream_status': 'streaming',
+      },
+    })
+  );
+  expect(isZeroReplyStandaloneThreadRootEvent(parent, NOW)).toBe(true);
+});
+
 describe('buildCompactZeroReplyRootData for notices', () => {
   it("lists the agent's marked notice with its preview and leaves out the other notices", () => {
     const data = buildCompactZeroReplyRootData({

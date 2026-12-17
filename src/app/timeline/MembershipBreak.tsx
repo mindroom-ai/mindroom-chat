@@ -19,9 +19,7 @@ const BUCKET_ENTRIES = [
   ['profileChanges', 'mindroomUi.messages.membershipFold.profileChanges'],
 ] as const;
 
-/**
- * Centered dashed divider pill for a folded run of consecutive room membership events.
- */
+/** Summarizes consecutive room membership events in a timeline disclosure. */
 export function MembershipBreak({ summary, open, onToggle }: MembershipBreakProps) {
   const { t } = useTranslation();
 
