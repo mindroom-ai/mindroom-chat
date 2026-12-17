@@ -120,6 +120,8 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up' | 'held-r
   await expect(row(main)).toContainText(lastParagraph);
   if (caughtUp) {
     expect(dispatched).toEqual([]);
+    // A read attempt after the wheel can use the main receipt's local echo.
+    const pendingRead = heldRoot ? waitForRead() : undefined;
     try {
       if (heldRoot) {
         await scroller(main).hover();
@@ -130,8 +132,6 @@ const handoffAnswer = async (page: Page, mode: 'partial' | 'caught-up' | 'held-r
       const height = (pane: Locator) =>
         row(pane).evaluate((node) => node.getBoundingClientRect().height);
       const wideHeight = await height(main);
-      if (heldRoot) expect(dispatched).toEqual([]);
-      const pendingRead = heldRoot ? waitForRead() : undefined;
       await moveAside();
       await expect.poll(() => height(side)).toBeGreaterThan(wideHeight + 100);
       await expect.poll(() => gap(side)).toBeLessThanOrEqual(2);
