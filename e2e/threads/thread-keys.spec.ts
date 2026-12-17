@@ -43,6 +43,10 @@ const cardOrder = (page: Page) =>
     elements.map((element) => element.getAttribute('data-thread-root-id') ?? '')
   );
 const banner = (page: Page) => page.locator('[data-thread-context-banner]');
+const previousThread = (page: Page) =>
+  banner(page).getByRole('button', { name: 'Focus the previous thread', exact: true });
+const nextThread = (page: Page) =>
+  banner(page).getByRole('button', { name: 'Focus the next thread', exact: true });
 const openThread = (page: Page) => new URL(page.url()).searchParams.get('threadId');
 const composer = (page: Page) => page.locator('[data-room-footer]').getByRole('textbox').last();
 /** The composer's text, without its placeholder and the fillers of empty lines. */
@@ -178,15 +182,35 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
     await page.keyboard.press('Alt+ArrowLeft');
     await settle(page);
     expect(openThread(page)).toBe(second);
-    // Under a thread that fills the page no card shows: Mod, Alt and the arrows do nothing.
+    // A full-screen step shortcut does not take over a composer containing a draft.
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await settle(page);
     expect(openThread(page)).toBe(second);
+    expect(await composerText(page)).toBe('draft');
     await expect(async () => {
       await page.keyboard.press('ControlOrMeta+a');
       await page.keyboard.press('Backspace');
       expect(await composerText(page)).toBe('');
     }).toPass({ timeout: 10_000 });
+  });
+
+  await test.step('the remappable thread keys and chevrons step without stacking entries', async () => {
+    await expect(nextThread(page)).toHaveAttribute(
+      'aria-keyshortcuts',
+      `${MAC ? 'Meta' : 'Control'}+Alt+ArrowDown`
+    );
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await expect.poll(() => openThread(page)).toBe(third);
+    await nextThread(page).click();
+    await expect.poll(() => openThread(page)).toBe(fourth);
+    await expect(nextThread(page)).toBeDisabled();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await settle(page);
+    expect(openThread(page)).toBe(fourth);
+    await previousThread(page).click();
+    await expect.poll(() => openThread(page)).toBe(third);
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+    await expect.poll(() => openThread(page)).toBe(second);
   });
 
   await test.step('Alt and the left arrow leaves the thread for its card, Alt and the right arrow opens it again', async () => {
@@ -272,6 +296,7 @@ test('beside its thread, the keys reach the cards and open the next thread', asy
     .getByRole('menuitem', { name: 'Show the thread beside the messages', exact: true })
     .click();
   await expect(cards(page)).toHaveCount(TOPICS.length);
+  await expect(nextThread(page)).toHaveCount(0);
 
   // From the thread's own composer, the keys resolve the open thread.
   await page.getByTestId('thread-column').getByRole('textbox').last().click();
@@ -447,6 +472,7 @@ test('a thread left far down a long list hands the focus to its card', async ({ 
   address.searchParams.set('threadId', deep);
   await page.goto(address.toString());
   await expect(banner(page)).toBeVisible({ timeout: 30_000 });
+  await expect(nextThread(page)).toHaveCount(0);
   await composer(page).click();
 
   await page.keyboard.press('Alt+ArrowLeft');
