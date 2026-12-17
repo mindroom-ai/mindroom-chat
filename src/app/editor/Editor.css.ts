@@ -140,8 +140,8 @@ export const EditorGridInline = style({
         [compactControlGap]: '4px',
       },
     },
-    // A wide navigation sidebar can leave less space than the split conversation minimum.
-    [`${frame} (width < 320px)`]: {
+    // Leave room for overflow and collapse when zoom enlarges the model's effort glyph.
+    [`${frame} (width < 336px)`]: {
       vars: { [compactControlWidth]: '24px', [compactControlGap]: '2px' },
     },
   },

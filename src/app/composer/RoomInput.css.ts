@@ -1,6 +1,11 @@
 import { fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
-import { compactControlPadding, compactControlWidth, EditorFrame } from '../editor/Editor.css';
+import {
+  compactControlGap,
+  compactControlPadding,
+  compactControlWidth,
+  EditorFrame,
+} from '../editor/Editor.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 
 const noSelect = {
@@ -9,9 +14,9 @@ const noSelect = {
   WebkitTouchCallout: 'none',
 } as const;
 
-/** The composer's icon buttons, 32 px with 4 px between them: 44 px tall and 36 px wide to a finger. */
+/** On touch, icon buttons grow to 44 px tall and extend at most halfway into the gap. */
 export const ComposerIconButton = style([
-  touchTarget('2px'),
+  touchTarget(`min(2px, calc(${fallbackVar(compactControlGap, '4px')} / 2))`),
   noSelect,
   {
     selectors: {

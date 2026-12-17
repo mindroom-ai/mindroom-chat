@@ -818,6 +818,9 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   const before = await expectInlineGeometry(page, toolbar);
   expect((await boxOf('leading model picker', roomModel)).x).toBeGreaterThan(before.x);
   await roomModel.click({ trial: true });
+  await button(page, 'More formatting').click({ trial: true });
+  await button(page, 'Hide formatting').click({ trial: true });
+  await button(page, 'Dictate').click({ trial: true });
   await send.click({ trial: true });
 
   // The navigation splitter can leave less room than a conversation split does.
