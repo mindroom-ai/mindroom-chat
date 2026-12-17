@@ -774,7 +774,11 @@ export function RoomInput({
     canStartInstruction: dictation.canStartInstruction,
   });
   const { clear: clearAiEdit, onChange: onAiEditChange, onKeyDown: onAiEditKeyDown } = aiEdit;
-  useReportComposerWork(replyAtom, attachments.itemsAtom, !!aiEdit.panel);
+  useReportComposerWork(
+    replyAtom,
+    attachments.itemsAtom,
+    !!aiEdit.panel || waitingForModel || dictation.voiceFallbackPending
+  );
 
   // Every text message says what MindRoom does with it should it arrive while an agent replies
   // in its thread; the send session keeps it on the message for a retry. A question asked from

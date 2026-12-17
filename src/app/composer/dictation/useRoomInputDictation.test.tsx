@@ -2696,7 +2696,7 @@ describe('useRoomInputDictation', () => {
     const appendAttachments = vi.fn();
     const saveDraft = vi.fn();
 
-    renderHarness(editor, store, mock.session, undefined, {
+    const { getFeature } = renderHarness(editor, store, mock.session, undefined, {
       ownerKey: 'composer-attach',
       prepareVoiceUploadItems,
       appendAttachments,
@@ -2712,6 +2712,7 @@ describe('useRoomInputDictation', () => {
     fireEvent.click(attachBtn);
     await waitFor(() => expect(prepareVoiceUploadItems).toHaveBeenCalledTimes(1));
     expect(attachBtn.disabled).toBe(true);
+    expect(getFeature().voiceFallbackPending).toBe(true);
     fireEvent.click(attachBtn);
     expect(prepareVoiceUploadItems).toHaveBeenCalledTimes(1);
     expect(prepareVoiceUploadItems).toHaveBeenCalledWith(voiceFile, 2_400, voiceAudio.waveform);
@@ -2733,6 +2734,7 @@ describe('useRoomInputDictation', () => {
     expect(mock.session.completeVoiceFallback).toHaveBeenCalledTimes(1);
     expect(serverMock.deleteCapture).toHaveBeenCalledWith('j-attach-ok');
     expect(store.get(liveCaptureAtom)).toBeUndefined();
+    expect(getFeature().voiceFallbackPending).toBe(false);
   });
 
   it('preserves failed live dictation session and journal on thrown error or prepError, then stages unencrypted voice item on retry', async () => {
