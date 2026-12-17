@@ -75,6 +75,8 @@ const carrierOutcome = (error: unknown): Outcome => {
     return { kind: 'unknown' };
   if (error instanceof MatrixHttpDiscoveryError) return { kind: 'retry', floor: 0 };
   const { status, body } = error;
+  // Local size limits refuse before dispatch. Ambiguous remote 413s are excluded above.
+  if (status === 413) return { kind: 'refused' };
   const code = codeOf(body);
   if (error.outcomeUnknown === false) {
     if (

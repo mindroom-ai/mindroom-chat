@@ -77,6 +77,19 @@ it('only loads the encoder for a canonical, positively negotiated head, and rech
 it.each([
   [() => Response.json({ code: 'invalid' }, { status: 400 }), 'downgrade'],
   [() => Response.json({}, { status: 400 }), 'refused'],
+  [() => Promise.reject(new MindroomServerError('Body is too large', 413)), 'refused'],
+  [
+    () =>
+      Promise.reject(
+        new MindroomServerError(
+          'Response is too large',
+          413,
+          { code: 'body_too_large' },
+          { outcomeUnknown: true }
+        )
+      ),
+    'unknown',
+  ],
   [
     () => {
       throw new MindroomServerError(

@@ -398,6 +398,21 @@ describe('external call transport', () => {
     }
   );
 
+  it('quarantines a local carrier size refusal without checking in or retaining a line', async () => {
+    const upload = vi
+      .fn<ExternalCallHttp['send']>()
+      .mockRejectedValueOnce(new MindroomServerError('Body is too large', 413))
+      .mockResolvedValueOnce(Response.json({ line: null }));
+    const { call, send, heartbeat, onGap } = start({ upload });
+    call.push(stretch(0));
+    call.push(stretch(1));
+    await flush(1);
+    expect(heartbeat).not.toHaveBeenCalled();
+    expect(ids(send)).toEqual(['self:0', 'self:1']);
+    expect(onGap).toHaveBeenCalledOnce();
+    await expect(call.finish()).resolves.toBe('empty');
+  });
+
   it.each([
     () => Promise.resolve(new Response(null, { status: 503 })),
     () => Promise.resolve(Response.json({ line: { kind: 'other' } })),
