@@ -6,7 +6,7 @@ import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { createEditor, Node, Transforms, type Descendant, type Editor } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMentionElement, withInlineElements } from '../../editor/utils';
+import { createMentionElement, resetEditor, withInlineElements } from '../../editor/utils';
 import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
 import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -33,9 +33,11 @@ import {
 } from '../useRoomInputSendSessionController';
 import type { DictationJournalHandle } from '../capture/captureJournal';
 import { captureDiscardsInFlightAtom, liveCaptureAtom } from '../capture/liveCapture';
+import { useRoomInputDraft } from '../useRoomInputDraft';
 import { useRoomInputAttachments } from '../useRoomInputAttachments';
 import {
   ALL_THREADS_SCOPE_KEY,
+  clearRoomInputDrafts,
   composersHoldUnsavedWork,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
@@ -2378,15 +2380,21 @@ describe('dictationSendHandoff', () => {
     view.unmount();
   });
 
-  it.each(['deactivate', 'forget'] as const)(
-    'releases a Full thread dictation waiting on an upload when account exit starts with %s',
-    async (first) => {
+  it.each(['deactivate', 'forget', 'logout', 'caption already sent', 'encrypted'] as const)(
+    'settles a Full thread dictation and preserves only unsent typed work on exit (%s)',
+    async (exit) => {
       const store = createStore();
-      const room = makeRoom();
+      const captionSent = exit === 'caption already sent';
+      const room = Object.assign(makeRoom('!full:example.org', 'Full', exit === 'encrypted'), {
+        getEventForTxnId: () => undefined,
+      });
       const { roomId } = room;
       const threadId = '$full-thread';
       const userId = '@alice:example.org';
       const ownerKey = getRoomInputDraftKey(userId, roomId, threadId);
+      const oldDraft = roomIdToMsgDraftAtomFamily(ownerKey);
+      const typed = makeDoc('Typed context');
+      store.set(oldDraft, typed);
       const sendMessage = vi.fn(async () => ({ event_id: '$sent' }));
       const cancelUpload = vi.fn();
       const mx = {
@@ -2397,8 +2405,12 @@ describe('dictationSendHandoff', () => {
         sendMessage,
       } as unknown as MatrixClient;
       const editor = withInlineElements(createEditor());
-      editor.children = makeDoc();
+      editor.children = structuredClone(typed);
       const item = makeFileItem('slow.txt');
+      if (exit === 'encrypted') {
+        item.file = new File(['ciphertext'], item.file.name);
+        item.encInfo = { v: 'v2' } as TUploadItem['encInfo'];
+      }
       const delivery = deferred<{ content_uri: string }>();
       const upload = roomUploadAtomFamily(item.file);
       const unwatch = vi.fn();
@@ -2407,7 +2419,13 @@ describe('dictationSendHandoff', () => {
       const composerWork = createComposerWorkSignal();
       let attachments!: ReturnType<typeof useRoomInputAttachments>;
       let sessions!: ReturnType<typeof useRoomInputSendSessionController>;
+      let resetComposer!: () => void;
       function Composer() {
+        const { saveDraft } = useRoomInputDraft(editor, ownerKey);
+        resetComposer = () => {
+          resetEditor(editor);
+          saveDraft();
+        };
         attachments = useRoomInputAttachments({
           mx,
           userId,
@@ -2475,44 +2493,66 @@ describe('dictationSendHandoff', () => {
           createVoiceUploadItems: defaultCreateVoiceUploadItems(),
           uploadItem: async () => (await delivery.promise).content_uri,
           clearReplyDraft: () => undefined,
-          resetComposer: () => undefined,
+          resetComposer,
           stopTyping: () => undefined,
           prepareAttachmentsForSend: attachments.prepareForSend,
         });
         speech.resolveFinish({ status: 'completed', text: 'Wait for my file', journalId });
       });
+      expect(store.get(oldDraft)).toEqual([]);
       expect(store.get(detachedDictationSendsAtom).size).toBe(0);
       expect(store.get(pendingUploadSendsAtom).size).toBe(0);
       expect(store.get(upload).status).toBe(UploadStatus.Loading);
       expect(sessions.hasActiveSendSession(item.file)).toBe(true);
-      await act(async () => {
-        await sessions.startSendSession({ textContent: { msgtype: 'm.text', body: 'Follow-up' } });
-      });
+      if (captionSent) {
+        await act(async () => store.set(upload, { error: new Error('Upload needs a retry') }));
+        expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+          roomId,
+          expect.objectContaining({ body: expect.stringContaining('Wait for my file') }),
+          'txn'
+        );
+      } else {
+        await act(async () => {
+          await sessions.startSendSession({
+            textContent: { msgtype: 'm.text', body: 'Follow-up' },
+          });
+        });
+        expect(sendMessage).not.toHaveBeenCalled();
+      }
+      const newer = makeDoc('Newer work');
+      await act(async () => store.set(oldDraft, newer));
       view.unmount(); // Back leaves the upload and its send alive.
       expect(sessions.hasActiveSendSession(item.file)).toBe(true);
       expect(cancelUpload).not.toHaveBeenCalled();
       expect(unwatch).not.toHaveBeenCalled();
-      expect(sendMessage).not.toHaveBeenCalled();
 
       const forget = () => forgetComposerStateOfSession(store);
       const deactivate = () => markClientDeactivated(mx);
-      await act(async () => (first === 'forget' ? forget() : deactivate()));
-      expect(cancelUpload).toHaveBeenCalledExactlyOnceWith(delivery.promise);
+      await act(async () => (exit === 'forget' ? forget() : deactivate()));
+      if (!captionSent) expect(cancelUpload).toHaveBeenCalledExactlyOnceWith(delivery.promise);
       expect(sessions.hasActiveSendSession()).toBe(false);
       expect(access.snapshot(roomId).enrolled).toEqual([]);
       expect(unwatch).toHaveBeenCalledOnce();
-      expect(mocks.releaseCapture).toHaveBeenCalledExactlyOnceWith(journalId);
-      expect(mocks.deleteCapture).not.toHaveBeenCalled();
+      const journalEnd = captionSent ? mocks.deleteCapture : mocks.releaseCapture;
+      expect(journalEnd).toHaveBeenCalledExactlyOnceWith(journalId);
 
       await act(async () => {
-        if (first === 'forget') deactivate();
+        if (exit === 'logout') {
+          // The real logout deactivates first, then removes the session and clears its UI data.
+          mocks.sessionsList = [];
+          clearRoomInputDrafts(userId);
+        }
+        if (exit === 'forget') deactivate();
         else forget();
         delivery.resolve({ content_uri: 'mxc://example.org/late' });
       });
-      expect(cancelUpload).toHaveBeenCalledOnce();
+      expect(cancelUpload).toHaveBeenCalledTimes(captionSent ? 0 : 1);
       expect(unwatch).toHaveBeenCalledOnce();
-      expect(mocks.releaseCapture).toHaveBeenCalledOnce();
-      expect(sendMessage).not.toHaveBeenCalled();
+      expect(journalEnd).toHaveBeenCalledOnce();
+      expect(captionSent ? mocks.releaseCapture : mocks.deleteCapture).not.toHaveBeenCalled();
+      expect(sendMessage).toHaveBeenCalledTimes(captionSent ? 1 : 0);
+      const expectedDraft = exit === 'logout' ? [] : captionSent ? newer : [...newer, ...typed];
+      expect(createStore().get(roomIdToMsgDraftAtomFamily(ownerKey))).toEqual(expectedDraft);
     }
   );
 

@@ -791,6 +791,8 @@ export const startDetachedDictationSend = (
       if (textOutcome) return;
       textOutcome = restoredDraft && hasDocContent(restoredDraft) ? 'restored' : 'consumed';
       if (stop) {
+        sendSessionOwnsDraft = false;
+        restoreDocOnAccountSwitch();
         if (journalId) releaseCapture(journalId);
         return;
       }
