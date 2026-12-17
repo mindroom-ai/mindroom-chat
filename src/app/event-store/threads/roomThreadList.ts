@@ -118,12 +118,16 @@ export const getUnreadThreadReply = (
   for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
     if (!reply || reply === latest || !isUnreadWorthyReply(reply, thread.room)) continue;
     const finish = getFinishingEdit(reply, thread);
-    if (!finish || finish.getTs() <= ts) continue;
+    // The root can still hold an ordinary public reply after a quiet notice takes the SDK slot.
+    const activity = getThreadReplyActivityTs(reply, finish);
+    if (activity <= ts) continue;
     latest = reply;
-    ts = getThreadReplyActivityTs(reply, finish);
+    ts = activity;
   }
   if (!latest) return undefined;
-  return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;
+  return isReplyUnread(thread, userId, latest, undefined, lookup, detached ?? latest)
+    ? latest
+    : undefined;
 };
 
 export const getThreadUnread = (

@@ -320,7 +320,7 @@ export const resolveThreadPresentationSources = ({
         isThreadSummaryContent(revision?.content ?? {}))
     )
       return;
-    if (loaded) fallbackSender ??= getThreadParticipantSenderId(loaded);
+    if (loaded) fallbackSender ??= getThreadParticipantSenderId(loaded, room);
     const ts = event
       ? event === loaded
         ? activity

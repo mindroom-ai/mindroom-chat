@@ -30,7 +30,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { ClientConfigProvider } from '../config/useClientConfig';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getLoadedThreadSilentRuns,
   subscribeLoadedThreadSilentRuns,
@@ -368,6 +368,11 @@ function ThreadLiveHistory({ room, events }: { room: Room; events: MatrixEvent[]
 }
 
 describe('live silent replies', () => {
+  beforeEach(() => {
+    vi.setSystemTime(now);
+  });
+  afterEach(() => vi.useRealTimers());
+
   it('keeps an expanded Working disclosure focused as standard edits and tool progress arrive, then shows the audit', async () => {
     const { mx, room } = fixture();
     const parent = liveRun();

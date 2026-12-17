@@ -184,26 +184,30 @@ export const getVisibleThreadMessageCount = (
 };
 
 /**
- * A summary notice posted as a reply does not make its sender a participant.
+ * Neither quiet progress nor a title notice makes its sender a participant.
  * Like isThreadSummaryEvent and the MindRoom backend, read the effective edited content.
  * Ignore send status here so pending or failed local titles do not count either.
  */
 export const getThreadParticipantSenderId = (
-  event: Pick<ThreadEventLike, 'getContent' | 'getSender'> | undefined
+  event: MatrixEvent | undefined,
+  room?: Room
 ): string | undefined =>
-  isThreadSummaryContent(event?.getContent?.() ?? {}) ? undefined : event?.getSender?.();
+  !event || isThreadSummaryContent(event.getContent?.() ?? {}) || isQuietBeforeDelivery(event, room)
+    ? undefined
+    : event.getSender?.();
 
 export const getVisibleThreadParticipantIds = (
   thread: VisibleThreadEventCollectionLike | null | undefined,
   threadRootEvent: MatrixEvent | undefined,
   maxParticipants = 3,
-  replyEvents = getPreferredVisibleThreadReplyEvents(thread)
+  replyEvents = getPreferredVisibleThreadReplyEvents(thread),
+  room = thread?.room
 ): string[] => {
   const participantIds: string[] = [];
   const seenParticipantIds = new Set<string>();
 
   for (let i = replyEvents.length - 1; i >= 0 && participantIds.length < maxParticipants; i -= 1) {
-    const senderId = getThreadParticipantSenderId(replyEvents[i]);
+    const senderId = getThreadParticipantSenderId(replyEvents[i], room);
     if (!senderId || seenParticipantIds.has(senderId)) continue;
 
     seenParticipantIds.add(senderId);
@@ -312,9 +316,9 @@ export const buildVisibleThreadParticipantMap = (
     }
     seenEventIds.add(eventId);
 
-    if (!isVisibleThreadReplyEvent(event, room) || isQuietBeforeDelivery(event, room)) return;
+    if (!isVisibleThreadReplyEvent(event, room)) return;
 
-    const senderId = getThreadParticipantSenderId(event);
+    const senderId = getThreadParticipantSenderId(event, room);
     if (!senderId) return;
 
     const threadParticipants = participants.get(threadRootId) ?? [];

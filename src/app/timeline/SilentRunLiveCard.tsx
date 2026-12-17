@@ -1,6 +1,9 @@
 import { useMemo } from 'react';
 import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isTrustedQuietProgress } from '../matrix/protocol/silentScheduleRun';
+import { getLatestSyncedReplyRevision } from '../matrix/client/syncedEdits';
+import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
+import { isMemberJoinedOrUnloaded } from '../matrix/protocol/roomAgentTrust';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +16,7 @@ import { ShimmerText } from '../messages/agent-run/ShimmerText';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../messages/html/react-custom-html-parser';
 import { useLiveReplyContent } from '../messages/live/useLiveReplyContent';
+import { STREAM_IDLE_LIMIT_MS } from '../messages/replyTiming';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
 import { TimelineDisclosure } from './TimelineDisclosure';
 import * as css from './SilentRun.css';
@@ -32,12 +36,20 @@ export function SilentRunLiveCard({ room, event }: { room: Room; event: MatrixEv
   );
   const durable = getLatestMessageContent(event, edited);
   const quiet = isTrustedQuietProgress(event, room, durable);
-  const { content } = useLiveReplyContent(mx, quiet ? event : undefined, durable);
+  const { runs } = useRoomActiveRuns(quiet ? room : null);
+  const revision = getLatestSyncedReplyRevision(room.roomId, id, sender, event, edited);
+  const revisionTs = Math.max(event.getTs(), revision?.getTs() ?? 0);
+  const live =
+    quiet &&
+    isMemberJoinedOrUnloaded(room, sender) &&
+    (Date.now() - revisionTs <= STREAM_IDLE_LIMIT_MS ||
+      runs.some((run) => run.agentId === sender && run.threadId === (threadId ?? null)));
+  const { content } = useLiveReplyContent(mx, live ? event : undefined, durable);
   const [open, setOpen] = usePersistedDisclosure(
     `${DISCLOSURE_KEY_PREFIX}silent-live:${room.roomId}:${id}`,
     false
   );
-  const now = useLiveClock(quiet);
+  const now = useLiveClock(live);
   const useAuthentication = useMediaAuthentication();
   const parser = useMemo(
     () =>
@@ -49,8 +61,17 @@ export function SilentRunLiveCard({ room, event }: { room: Room; event: MatrixEv
   );
 
   if (!quiet) return null;
-  const toolCount = getAiRunInfo(content)?.toolCount ?? getContentToolTraceEvents(content)?.length;
   const displayName = room.getMember(sender)?.name ?? sender;
+  // Keep the folded slot without exposing a draft or implying that it is still running.
+  if (!live) {
+    return (
+      <TimelineDisclosure
+        kind="silent"
+        label={<>{t('mindroomUi.workflowRun.status.interrupted')} · <bdi>{displayName}</bdi></>}
+      />
+    );
+  }
+  const toolCount = getAiRunInfo(content)?.toolCount ?? getContentToolTraceEvents(content)?.length;
   return (
     <div data-silent-live-run="">
       <TimelineDisclosure

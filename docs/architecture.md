@@ -262,9 +262,14 @@ replaces the notice's own row; sorted Threads and Compact use their standalone d
 The initially collapsed disclosure uses normal edits and live frames, exposes draft text and tool
 progress only when expanded, and has no Stop action. Normal Stop is unchanged. Ordinary history
 brings the parent and edits; a limited sync containing only a replacement does not create a row.
+After the ordinary stream idle window since the latest durable revision, a notice without a current
+lease for its sender and room timeline or exact thread shows a passive Interrupted divider. A known
+non-member cannot appear live. Fresh progress does not depend on the lease, and a lease identifies
+only a sender and scope, not an individual run. This fallback is local display, not a completion or
+redaction, and cannot expose a draft or count as news.
 
 Quiet progress is not searchable chat, new activity, unread or a notification. It cannot replace
-the last public preview or expose draft tools in thread details. When a key arrives, the existing
+the last public preview or its unread dot, count as participation, or expose draft tools in thread details. When a key arrives, the existing
 thread projection folds the notice without waiting for another event. The first public
 finding, error or approval pause is a new ordinary message in the same room or thread. It counts
 like any other reply even if the notice was already read, and later edits use the public message's

@@ -25,7 +25,7 @@ const notice = {
   'io.mindroom.suppress_push': true,
 };
 
-const fixture = () => {
+const fixture = (threadId?: string) => {
   trustAgentsOfViewer(VIEWER);
   const mx = createClient({
     baseUrl: 'https://example.org',
@@ -43,7 +43,10 @@ const fixture = () => {
       origin_server_ts: Date.now() + offset,
       content,
     });
-  const parent = event('m.room.message', '$quiet', notice);
+  const parent = event('m.room.message', '$quiet', {
+    ...notice,
+    ...(threadId && { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } }),
+  });
   const checkpoint = (body: string, offset = 10) => {
     const content = { ...notice, body, 'io.mindroom.stream_status': 'streaming' };
     return event(
@@ -68,10 +71,11 @@ const fixture = () => {
       false,
       false
     );
+    const placed = threadId ? [parent] : roomQuietNotices(room, events);
     return (
       <MatrixClientProvider value={mx}>
         <ClientConfigProvider value={{}}>
-          {roomQuietNotices(room, events).map((item) => (
+          {placed.map((item) => (
             <SilentRunLiveCard key={item.getId()} room={room} event={item} />
           ))}
         </ClientConfigProvider>
@@ -186,10 +190,10 @@ it('stops abandoned progress after the newest durable checkpoint ages out, inclu
   expect(screen.getByText('Interrupted')).toBeTruthy();
 });
 
-it('keeps old room progress live only with a matching unexpired lease', async () => {
+it.each([undefined, '$thread'])('keeps old progress live only with a matching unexpired lease (thread: %s)', async (threadId) => {
   vi.useFakeTimers();
-  const { room, parent, cards, event } = fixture();
-  await room.addLiveEvents([parent], { addToState: false });
+  const { room, parent, cards, event } = fixture(threadId);
+  if (!threadId) await room.addLiveEvents([parent], { addToState: false });
   vi.setSystemTime(parent.getTs() + STREAM_IDLE_LIMIT_MS + 1);
   const lease = (thread_id: string | null, sender = AGENT) => new MatrixEvent({
     ...event(MINDROOM_ACTIVE_RUNS_EVENT, `$lease-${sender}-${thread_id}`, {
@@ -198,24 +202,27 @@ it('keeps old room progress live only with a matching unexpired lease', async ()
     state_key: sender,
     sender,
   });
-  await room.addLiveEvents([lease('$other-thread'), lease(null, '@mindroom_other:example.org')], {
+  await room.addLiveEvents([lease(threadId ? null : '$other-thread'), lease(threadId ?? null, '@mindroom_other:example.org')], {
     addToState: true,
   });
   render(cards());
   expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
-  await act(async () => room.addLiveEvents([lease(null)], { addToState: true }));
+  await act(async () => room.addLiveEvents([lease(threadId ?? null)], { addToState: true }));
   expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
   act(() => vi.advanceTimersByTime(30_001));
   expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
 });
 
-it('does not show fresh quiet progress from a sender known to have left', async () => {
+it.each(['leave', 'ban'])('drops Working when the sender membership changes to %s', async (membership) => {
+  vi.useFakeTimers();
   const { room, parent, cards, event } = fixture();
   await room.addLiveEvents([parent], { addToState: false });
-  await room.addLiveEvents([new MatrixEvent({
-    ...event('m.room.member', '$left', { membership: 'leave' }).event,
-    state_key: AGENT,
-  })], { addToState: true });
   render(cards());
+  expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
+  await act(async () => room.addLiveEvents([new MatrixEvent({
+    ...event('m.room.member', '$left', { membership }).event,
+    state_key: AGENT,
+  })], { addToState: true }));
+  act(() => vi.advanceTimersByTime(1_000));
   expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
 });

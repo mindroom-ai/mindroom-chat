@@ -18,7 +18,6 @@ import {
   type ThreadPreviewEvidence,
 } from './threadPresentation';
 import {
-  buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
   getKnownThreadReplyCount,
   getLoadedThreadEvents,
@@ -368,26 +367,6 @@ export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent
   return isZeroReplyStandaloneThreadRootEvent(mEvent, undefined, room);
 };
 
-export const getThreadReplyParticipantIds = (
-  room: Room,
-  mEvent: MatrixEvent | undefined,
-  fallbackParticipantIds?: string[]
-): string[] => {
-  const eventId = mEvent?.getId();
-  if (eventId) {
-    const loadedThreadEvents = getLoadedThreadEvents(room.getThread(eventId));
-    if (loadedThreadEvents) {
-      const participants =
-        buildVisibleThreadParticipantMap(loadedThreadEvents, THREAD_PARTICIPANT_LIMIT, room).get(
-          eventId
-        ) ?? [];
-      if (participants.length > 0) return participants;
-    }
-  }
-
-  return fallbackParticipantIds?.slice(0, THREAD_PARTICIPANT_LIMIT) ?? [];
-};
-
 const getThreadStatusTags = (threadResolution: ThreadResolutionLike | undefined): string[] =>
   Object.keys(threadResolution?.tags ?? {}).filter(
     (tagName) => tagName !== RESOLVED_TAG && tagName !== SNOOZED_TAG
@@ -545,11 +524,16 @@ export const buildThreadRecord = ({
     (typeof recordReplyCount === 'number' && (recordReplyCount > 0 || zeroReplyThreadRoot)) ||
     typeof fallbackReplyCount === 'number' ||
     typeof fallbackMessageCount === 'number';
-  const replyParticipantIds = getThreadReplyParticipantIds(
-    room,
-    resolvedThreadRootEvent,
-    fallbackParticipantIds
+  const loadedParticipantIds = getVisibleThreadParticipantIds(
+    thread,
+    undefined,
+    THREAD_PARTICIPANT_LIMIT,
+    visibleReplyEvents,
+    room
   );
+  const replyParticipantIds = loadedParticipantIds.length
+    ? loadedParticipantIds
+    : (fallbackParticipantIds?.slice(0, THREAD_PARTICIPANT_LIMIT) ?? []);
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
   const keys = relatedAttachments?.keys;
@@ -633,12 +617,7 @@ export const buildThreadRecord = ({
   const rootSenderId = resolvedThreadRootEvent?.getSender() ?? evidence?.rootSender;
   const participantIds = collectThreadPeopleIds(undefined, [
     presentation.lastSenderId,
-    ...getVisibleThreadParticipantIds(
-      thread,
-      undefined,
-      THREAD_PARTICIPANT_LIMIT,
-      visibleReplyEvents
-    ),
+    ...loadedParticipantIds,
     ...(fallbackParticipantIds ?? []),
     ...(evidence?.participants ?? []),
     rootSenderId,
@@ -708,7 +687,7 @@ export const buildThreadRecord = ({
       participantIds,
       replyParticipantIds,
       peopleIds: collectThreadPeopleIds(rootSenderId, [
-        ...visibleReplyEvents.map(getThreadParticipantSenderId),
+        ...visibleReplyEvents.map((event) => getThreadParticipantSenderId(event, room)),
         ...(fallbackParticipantIds ?? []),
         presentation.lastSenderId,
         currentUserParticipated ? currentUserId : undefined,

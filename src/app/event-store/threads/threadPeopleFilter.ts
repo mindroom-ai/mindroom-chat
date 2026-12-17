@@ -42,7 +42,7 @@ export const currentUserTookPart = (
       (event) =>
         !event.isRedacted?.() &&
         !event.isRedaction?.() &&
-        getThreadParticipantSenderId(event) === userId
+        getThreadParticipantSenderId(event, thread.room) === userId
     );
   }
   const bundle = (selected ? selected.bundle : getRootThreadBundle(rootEvent)) as

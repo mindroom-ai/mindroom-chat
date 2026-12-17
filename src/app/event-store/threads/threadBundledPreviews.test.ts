@@ -412,7 +412,8 @@ describe('fresh-device bundled thread presentation', () => {
       expect(after.presentation.replyParticipantIds).toEqual([writer]);
       expect(matchesThreadPeopleFilter(after, [author])).toBe(false);
       expect(matchesThreadPeopleFilter(after, [writer])).toBe(true);
-      expect(after.status.replyCount).toBe(before.status.replyCount);
+      expect(after.status.replyCount).toBe(1);
+      expect(after.presentation.messageCount).toBe(1);
     } finally {
       Thread.hasServerSideSupport = support;
       threads.mockRestore();
