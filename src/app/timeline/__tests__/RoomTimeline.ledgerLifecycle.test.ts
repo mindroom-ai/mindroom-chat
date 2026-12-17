@@ -441,6 +441,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       const canRead = nav.mock.lastCall![4].canReadThreadEnd!;
       scrollElement.scrollTop = 3400;
       expect(canRead()).toBe(false);
+      expect(bottomFollow.isArmed()).toBe(false);
       expect(bottomFollow.isFollowing(scrollElement)).toBe(false);
       showPreview(newer);
       expect(canRead()).toBe(true);

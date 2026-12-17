@@ -665,6 +665,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       pinRef.current = undefined;
       return;
     }
+    const oneShot = !bottomFollow.isArmed() && !pinRef.current?.followGrowth;
+    if (oneShot) pinRef.current = undefined;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
     // At the end of a held list, the row correction has already put the reader where the
     // list will end after shrink renders. Pinning to the current end would reveal a blank band.
@@ -677,10 +679,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         scrollToBottom(scrollElement, 'instant');
     }
     markPinned(scrollElement);
-    if (!bottomFollow.isArmed() && !pinRef.current?.followGrowth) {
-      pinRef.current = undefined;
-      bottomFollow.resampleEdge();
-    }
+    if (oneShot && surface === 'thread') bottomFollow.resampleEdge();
   });
 
   useLayoutEffect(() => {

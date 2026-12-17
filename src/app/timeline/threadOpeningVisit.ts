@@ -59,7 +59,8 @@ export const createThreadOpeningVisit = (
       if (saved && !(typeof saved === 'object' ? sameWindow : choice === 'latest'))
         owner.finishPlacement(visit);
       // Retire a provisional marker without taking back the viewport.
-      if (placing() || (typeof destination === 'object' && choice === 'latest')) destination = choice;
+      if (placing() || (typeof destination === 'object' && choice === 'latest'))
+        destination = choice;
       else if (typeof destination === 'object' && !destination.incomplete && incomplete(choice))
         destination = 'gap';
       if (tailTs !== undefined) proof = { ...proof, preview: { tailTs, choice } };

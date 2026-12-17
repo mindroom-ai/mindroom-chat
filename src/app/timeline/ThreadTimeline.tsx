@@ -1453,7 +1453,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const showsReadableRows = edgeReadAllowed && !hideOpeningThreadRows;
   const canReadOpening = useCallback(() => {
     // A body can commit without changing the row count or moving the end anchor.
-    void [layoutRevision, threadEvents];
+    void layoutRevision;
+    void threadEvents;
     return showsReadableRows && bottomFollow.canFollowEdge();
   }, [bottomFollow, layoutRevision, showsReadableRows, threadEvents]);
   const protectedLiveView =
