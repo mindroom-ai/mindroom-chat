@@ -185,7 +185,13 @@ describe('readHomeAgents', () => {
     const rooms = [original, next];
     const destination = () => readHomeAgents(client(rooms), ids(rooms), [])[0]?.defaultRoomId;
     expect.soft(destination()).toBe(original.roomId);
-    draft.setUnsigned({ redacted_because: { ...draft.event, type: 'm.room.redaction' } });
+    const redaction = new MatrixEvent({
+      event_id: '$retire',
+      type: 'm.room.redaction',
+      sender: HELPER,
+      content: { redacts: '$draft' },
+    });
+    draft.makeRedacted(redaction, next, false);
     expect(destination()).toBe(original.roomId);
     replies.push([HELPER, 300]);
     expect(destination()).toBe(next.roomId);
