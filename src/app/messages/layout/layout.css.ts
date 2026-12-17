@@ -5,7 +5,7 @@ import { corner } from '../../ui/styles/corners';
 import { inDarkTheme } from '../../preferences/themeNames';
 import { readingPalettes } from '../../theme/colors.css';
 import { InlineBadge, inlineBadgeGap } from '../agent-run/ModelBadge.css';
-import { CompactFileCard, FilePreview, FileRow } from '../content/FileRow.css';
+import { CompactFileCard, FilePreview } from '../content/FileRow.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from './config';
 
 const gutterHover =
@@ -190,11 +190,6 @@ globalStyle(`${BubbleContent}:has(${CompactFileCard} > ${FilePreview})`, { width
 
 // The reader's own bubble sits at the end of the content column.
 export const OwnBubble = style({ marginInlineStart: 'auto' });
-
-// Pin both collapsed cards and expanded rows to that edge, even if another drawer is open.
-globalStyle(`${OwnBubble} ${CompactFileCard}, ${OwnBubble} ${CompactFileCard} > ${FileRow}`, {
-  marginInlineStart: 'auto',
-});
 
 const inReadingTheme = (
   scope = `:is(.${readingPalettes.light.className}, .${readingPalettes.dark.className})`
