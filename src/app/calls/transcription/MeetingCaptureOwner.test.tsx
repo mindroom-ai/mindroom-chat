@@ -403,39 +403,73 @@ it.each(['absent', 'empty'])(
   }
 );
 
-it('waits for a valid slow Matrix hello and destination read before prompting', async () => {
-  const t = rig();
-  const start = await screen.findByRole('button', { name: 'Start' });
-  vi.useFakeTimers();
-  // Native AbortSignal timeouts do not use Vitest's fake clock.
-  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-    const deadline = new AbortController();
-    setTimeout(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')), ms);
-    return deadline.signal;
-  });
-  const hello = t.onHello.getMockImplementation()!;
-  const http = t.onHttp.getMockImplementation()!;
-  t.onHello.mockImplementation((...args) => {
-    setTimeout(() => hello(...args), 13_000);
-  });
-  t.onHttp.mockImplementation((...args) => {
-    setTimeout(() => http(...args), 18_000);
-  });
-  try {
-    fireEvent.click(start);
-    await act(() => vi.advanceTimersByTimeAsync(12_000));
-    expect(t.hellos.length).toBeGreaterThan(0);
-    expect(t.host.setWatcherConfig).not.toHaveBeenCalled();
-    expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
-    await act(() => vi.advanceTimersByTimeAsync(19_100));
-    expect(t.host.requestManualPrompt).toHaveBeenCalledOnce();
-    expect(t.requests.map(({ method, path }) => [method, path])).toEqual([
-      ['GET', `${API}/destination`],
-    ]);
-  } finally {
-    timeout.mockRestore();
+it.each(['Matrix-only', 'hybrid'] as const)(
+  'waits for a valid slow Matrix hello and destination read before prompting (%s)',
+  async (route) => {
+    const hybrid = route === 'hybrid';
+    const t = rig(hybrid ? hostnameConfig : undefined);
+    const stalledBody = vi.fn(
+      (signal: AbortSignal | null | undefined) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              signal?.addEventListener('abort', () => controller.error(signal.reason), {
+                once: true,
+              });
+            },
+          })
+        )
+    );
+    if (hybrid) {
+      publish(t.mx, publishedOrigin);
+      directRequests(t.mx, { current: 'bound' }, publishedOrigin);
+      const request = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/api/client-sessions/health') {
+          await new Promise<void>((resolve) => setTimeout(resolve, 1_500));
+          return Response.json({ status: 'ok', service: 'mindroom' });
+        }
+        if (path === `${API}/destination`) return stalledBody(init?.signal);
+        return request(input, init);
+      });
+    }
+    const start = await screen.findByRole('button', { name: 'Start' });
+    vi.useFakeTimers();
+    // Native AbortSignal timeouts do not use Vitest's fake clock.
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const deadline = new AbortController();
+      setTimeout(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')), ms);
+      return deadline.signal;
+    });
+    const hello = t.onHello.getMockImplementation()!;
+    const http = t.onHttp.getMockImplementation()!;
+    t.onHello.mockImplementation((...args) => {
+      setTimeout(() => hello(...args), 13_000);
+    });
+    t.onHttp.mockImplementation((...args) => {
+      // The hybrid reply stays within Matrix's read budget but crosses 45s overall.
+      setTimeout(() => http(...args), hybrid ? 29_000 : 18_000);
+    });
+    try {
+      fireEvent.click(start);
+      await act(() => vi.advanceTimersByTimeAsync(12_000));
+      const directTimedOut = stalledBody.mock.lastCall?.[0]?.aborted;
+      if (hybrid) expect(stalledBody).toHaveBeenCalledOnce();
+      else expect(t.hellos.length).toBeGreaterThan(0);
+      expect(t.host.setWatcherConfig).not.toHaveBeenCalled();
+      expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(hybrid ? 63_000 : 19_100));
+      expect(t.requests.map(({ method, path }) => [method, path])).toEqual([
+        ['GET', `${API}/destination`],
+      ]);
+      expect(t.host.requestManualPrompt).toHaveBeenCalledOnce();
+      if (hybrid) expect(directTimedOut).toBe(true);
+    } finally {
+      timeout.mockRestore();
+    }
   }
-});
+);
 
 const directRequests = (
   mx: MatrixClient,

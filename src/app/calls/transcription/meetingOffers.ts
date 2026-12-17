@@ -1,6 +1,5 @@
 import { recordDeepTraceEvent } from '../../diagnostics/deepTrace';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
-import { DEFAULT_TIMEOUT_MS } from '../../lib/mindroomHttp';
 import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { randomUuid } from '../../lib/randomUuid';
 import { isRecord } from '../../lib/isRecord';
@@ -10,8 +9,7 @@ import type {
   MeetingCaptureStatus,
   MeetingWatcherConfig,
 } from '../../lib/meetingCaptureTypes';
-import { HELLO_TIMEOUT_MS } from '../../matrix/matrixHttpProtocol';
-import type { MeetingDispatch } from './meetingCaptureRoute';
+import { MEETING_VERIFICATION_TIMEOUT_MS, type MeetingDispatch } from './meetingCaptureRoute';
 import type { CaptureView, Destination, MeetingWatcherOptions } from './meetingCaptureState';
 
 export type VerifiedChoice = {
@@ -91,7 +89,7 @@ export function createMeetingOffers(
     manual?: ManualCheck
   ): Promise<VerifiedChoice> => {
     if (!roomIdValid(id) || !eligible(id)) throw new Error('Ineligible conversation');
-    const deadline = AbortSignal.timeout(12_000);
+    const deadline = AbortSignal.timeout(MEETING_VERIFICATION_TIMEOUT_MS);
     if (manual) manual.deadline = deadline;
     let requestSignal = AbortSignal.any([signal, caller, deadline]);
     const route = dispatch ?? (await resolveDispatch(id, requestSignal, manual !== undefined));
@@ -99,9 +97,8 @@ export function createMeetingOffers(
     if (!route?.authorize()) throw new Error('No trusted destination route');
     if (manual) {
       manual.requesting = true;
-      // A foreground Matrix read gets its discovery window followed by its own read budget.
-      if (route.hasMatrix) {
-        manual.deadline = AbortSignal.timeout(HELLO_TIMEOUT_MS + DEFAULT_TIMEOUT_MS);
+      if (route.manualRequestTimeoutMs !== undefined) {
+        manual.deadline = AbortSignal.timeout(route.manualRequestTimeoutMs);
         requestSignal = AbortSignal.any([signal, caller, manual.deadline]);
       }
     }

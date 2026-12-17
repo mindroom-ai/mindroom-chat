@@ -87,7 +87,6 @@ function rig() {
   const resolveDispatch = vi.fn(async (_id: string, _signal: AbortSignal, _explicit: boolean) => {
     const elected = generation;
     return {
-      hasMatrix: false,
       http: { request: request as <T>(path: string, init?: RequestInit) => Promise<T>, send },
       authorize: () => authorized && elected === generation,
     };
