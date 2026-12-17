@@ -371,12 +371,15 @@ describe('live silent replies', () => {
   it('renders an ordinary thread notice as one collapsed Working row and promotes that same row', async () => {
     const { mx, room } = fixture();
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    const parent = event('$ordinary', 0, 'm.room.message', {
+    const content = {
       msgtype: 'm.notice',
       body: 'Checking sample sensor',
       'io.mindroom.stream_status': 'streaming',
       'io.mindroom.quiet_progress': true,
       'io.mindroom.suppress_push': true,
+    };
+    const parent = event('$ordinary', 0, 'm.room.message', {
+      ...content,
       'm.relates_to': {
         rel_type: 'm.thread',
         event_id: ROOT,
@@ -394,20 +397,25 @@ describe('live silent replies', () => {
     expect(document.activeElement).toBe(toggle);
     expect(screen.queryByRole('button', { name: /stop/i })).toBeNull();
 
-    parent.makeReplaced(
-      event('$finish', 20, 'm.room.message', {
+    const checkpoint = event('$checkpoint', 10, 'm.room.message', {
+      ...content,
+      body: '* Checking sample sensor',
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$ordinary' },
+      'm.new_content': content,
+    });
+    const finish = event('$finish', 20, 'm.room.message', {
+      msgtype: 'm.text',
+      body: '* Found something',
+      'io.mindroom.stream_status': 'completed',
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$ordinary' },
+      'm.new_content': {
         msgtype: 'm.text',
-        body: '* Found something',
+        body: 'Found something',
         'io.mindroom.stream_status': 'completed',
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$ordinary' },
-        'm.new_content': {
-          msgtype: 'm.text',
-          body: 'Found something',
-          'io.mindroom.stream_status': 'completed',
-        },
-      })
-    );
-    view.rerender(<ThreadLiveHistory room={room} events={[parent]} />);
+      },
+    });
+    parent.makeReplaced(finish);
+    view.rerender(<ThreadLiveHistory room={room} events={[parent, checkpoint, finish]} />);
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     expect(screen.getAllByText('$ordinary')).toHaveLength(1);
   });
@@ -445,11 +453,14 @@ describe('live silent replies', () => {
     };
     const edit = event('$checkpoint', 10, 'm.room.message', {
       ...content,
+      body: '* Sample checkpoint',
       'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
       'm.new_content': content,
     });
     parent.makeReplaced(edit);
-    view.rerender(<ThreadLiveHistory room={room} events={[parent]} />);
+    const history = [parent, edit];
+    view.rerender(<ThreadLiveHistory room={room} events={history} />);
+    expect(screen.getAllByRole('button', { name: /working/i })).toHaveLength(1);
     expect(screen.getByText('Sample checkpoint')).toBeTruthy();
     expect(screen.getByRole('button', { name: /working .* 1 tool$/i })).toBe(button);
     expect(document.activeElement).toBe(button);
@@ -461,7 +472,7 @@ describe('live silent replies', () => {
 
     await act(async () => {
       parent.makeRedacted(event('$redaction', 20, 'm.room.redaction'), room);
-      view.rerender(<ThreadLiveHistory room={room} events={[parent]} />);
+      view.rerender(<ThreadLiveHistory room={room} events={history} />);
       for (const offset of [30, 40])
         mx.emit(
           ClientEvent.Event,

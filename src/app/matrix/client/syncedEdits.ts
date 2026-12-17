@@ -301,10 +301,11 @@ export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
   };
 };
 
-/** Use a same-sender readable revision even if the SDK has not placed it yet. */
+/** Only the reply itself can show Working; readable edits update what it shows. */
 export const isQuietLiveReply = (event: MatrixEvent, room?: Room): boolean => {
   const original = event.getOriginalContent?.();
   if (!original || !isTrustedQuietProgress(event, room, original)) return false;
+  if (event.getRelation?.()?.rel_type === RelationType.Replace) return false;
   const latest = latestRevision(event);
   for (const edit of [latest, event.replacingEvent?.()]) {
     if (
