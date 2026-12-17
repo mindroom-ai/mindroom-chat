@@ -570,3 +570,149 @@ describe('meeting capture host', () => {
     expect(released.helper.kill).toHaveBeenCalledWith('SIGKILL');
   });
 });
+
+const micId = '10000000-0000-4000-8000-000000000002';
+const headsetId = '10000000-0000-4000-8000-000000000003';
+const { sessionId } = session;
+const inventory = {
+  type: 'input-devices',
+  sessionId,
+  revision: 1,
+  running: true,
+  selectedId: micId,
+  defaultId: micId,
+  suggestedId: null,
+  devices: [
+    { id: micId, label: ' Desk\n\u202E麦克风 ', bluetooth: false },
+    { id: headsetId, label: 'Headset', bluetooth: true },
+  ],
+};
+const meter = {
+  type: 'telemetry',
+  sessionId,
+  revision: 1,
+  micLevel: 0.3,
+  remoteLevel: 0,
+  micSilent: false,
+  remoteSilent: true,
+  checkSystemAudio: true,
+};
+
+it('isolates, validates and coalesces live frames without changing capture status', async () => {
+  const { helper, manager, events, spawn } = fixture();
+  const devices = vi.fn();
+  const telemetry = vi.fn();
+  manager.setLiveSink({ devices, telemetry });
+  expect(manager.inputDevices(sessionId)).toBeNull();
+  expect(manager.setInputDevice(sessionId, 1, micId)).toBe(false);
+  expect(spawn).not.toHaveBeenCalled();
+  manager.configure(config);
+  helper.emitMessage({ ...session, offerId: '10000000-0000-4000-8000-000000000009' });
+  helper.emitMessage(inventory);
+  expect(devices).not.toHaveBeenCalled();
+  helper.emitMessage(session);
+  const eventCount = events.length;
+  for (const invalid of [
+    { sessionId: 'another' },
+    { running: 'true' },
+    { revision: 0 },
+    { revision: Number.MAX_SAFE_INTEGER + 1 },
+    { devices: Array.from({ length: 33 }, () => inventory.devices[0]) },
+    { devices: [{ id: micId, label: 'x'.repeat(1025), bluetooth: false }] },
+    { devices: [...inventory.devices, inventory.devices[0]] },
+    { devices: [{ id: 'not-opaque' }] },
+    { selectedId: null },
+    { suggestedId: 'not-a-member' },
+  ])
+    helper.emitMessage({ ...inventory, ...invalid });
+  expect(devices).not.toHaveBeenCalled();
+  helper.emitMessage(inventory);
+  const accepted = manager.inputDevices(sessionId);
+  expect(accepted).toEqual({
+    sessionId,
+    revision: 1,
+    running: true,
+    selectedId: micId,
+    defaultId: micId,
+    suggestedId: null,
+    devices: [{ id: micId, label: 'Desk 麦克风', bluetooth: false }, inventory.devices[1]],
+  });
+  expect(devices).toHaveBeenCalledExactlyOnceWith(accepted);
+  for (const invalid of [
+    { sessionId: 'another' },
+    { revision: 2 },
+    { micLevel: NaN },
+    { micLevel: 1.01 },
+    { remoteLevel: -0.01 },
+    { micSilent: 0 },
+    { remoteSilent: false },
+  ])
+    helper.emitMessage({ ...meter, ...invalid });
+  await Promise.resolve();
+  expect(telemetry).not.toHaveBeenCalled();
+  helper.emitMessage(meter);
+  helper.emitMessage({ ...meter, micLevel: 0.8, extra: 'not forwarded' });
+  await Promise.resolve();
+  expect(telemetry).toHaveBeenCalledExactlyOnceWith({
+    sessionId,
+    revision: 1,
+    micLevel: 0.8,
+    remoteLevel: 0,
+    micSilent: false,
+    remoteSilent: true,
+    checkSystemAudio: true,
+  });
+  expect(manager.setInputDevice('another', 1, headsetId)).toBe(false);
+  expect(manager.setInputDevice(sessionId, 2, headsetId)).toBe(false);
+  expect(manager.setInputDevice(sessionId, 1, 'unknown')).toBe(false);
+  expect(manager.setInputDevice(sessionId, 1, headsetId)).toBe(true);
+  expect(helper.commands.at(-1)).toEqual({
+    type: 'set-input-device',
+    sessionId,
+    revision: 1,
+    deviceId: headsetId,
+  });
+  expect(manager.inputDevices(sessionId)?.selectedId).toBe(micId); // forwarding is not Bluetooth approval
+  helper.emitMessage(meter);
+  helper.emitMessage({ ...inventory, revision: 2, running: false, selectedId: null });
+  helper.emitMessage(inventory);
+  helper.emitMessage({ ...meter, revision: 2 });
+  await Promise.resolve();
+  expect(telemetry).toHaveBeenCalledTimes(1);
+  expect(manager.inputDevices(sessionId)).toMatchObject({ revision: 2, running: false });
+  expect(manager.setInputDevice(sessionId, 2, micId)).toBe(false);
+  expect(events).toHaveLength(eventCount);
+});
+
+it.each(['pause', 'stop', 'replace offer', 'release', 'crash'] as const)(
+  'drops side state and pending meters on %s without fencing authorized final speech',
+  async (edge) => {
+    const { helper, manager, events } = fixture();
+    const telemetry = vi.fn();
+    manager.setLiveSink({ devices: vi.fn(), telemetry });
+    manager.configure(config);
+    helper.emitMessage(session);
+    helper.emitMessage(inventory);
+    helper.emitMessage(meter);
+    if (edge === 'pause') helper.emitMessage({ type: 'session-paused', sessionId, paused: true });
+    else if (edge === 'stop') manager.control('stop', sessionId);
+    else if (edge === 'replace offer')
+      manager.configure({ ...config, offerId: '10000000-0000-4000-8000-000000000009' });
+    else if (edge === 'release') manager.release();
+    else helper.emit('close');
+    helper.emitMessage({ ...inventory, revision: 2 });
+    helper.emitMessage(stretch);
+    await Promise.resolve();
+    expect(telemetry).not.toHaveBeenCalled();
+    expect(manager.inputDevices(sessionId)).toBeNull();
+    expect(manager.setInputDevice(sessionId, 2, micId)).toBe(false);
+    expect(events.at(-1)?.type === 'audio-stretch').toBe(edge === 'stop');
+    if (edge === 'pause') {
+      helper.emitMessage({ type: 'session-paused', sessionId, paused: false });
+      helper.emitMessage(inventory);
+      expect(manager.inputDevices(sessionId)).toBeNull();
+      helper.emitMessage({ ...inventory, revision: 3 });
+      expect(manager.inputDevices(sessionId)?.revision).toBe(3);
+    }
+  }
+);
