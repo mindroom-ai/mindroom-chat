@@ -12,7 +12,7 @@ public enum ThreadTags {
     }
 
     /// The roots whose thread is resolved and not pinned, as the web client reads them: a per-tag record
-    /// overrides the legacy per-thread tags, an empty one (a tombstone) removes the tag, and a pinned event
+    /// overrides the legacy per-thread tags, a tombstone removes the tag, and a pinned event
     /// (`m.room.pinned_events`) never reads as resolved.
     public static func resolvedRoots(state: [JSON]) -> Set<String> {
         var legacy = Set<String>(), perTag = Set<String>(), tombstones = Set<String>(), pinned = Set<String>()
@@ -20,16 +20,53 @@ public enum ThreadTags {
             if event["type"] as? String == "m.room.pinned_events" {
                 pinned.formUnion(event.content["pinned"] as? [String] ?? [])
             }
-            guard event["type"] as? String == eventType, let stateKey = event["state_key"] as? String else { continue }
-            let content = event.content
+            guard event["type"] as? String == eventType, let stateKey = event["state_key"] as? String,
+                  let content = event["content"] as? JSON else { continue }
             if let parts = try? JSONSerialization.jsonObject(with: Data(stateKey.utf8)) as? [String], parts.count == 2 {
-                guard parts[1] == "resolved" else { continue }
-                if content.isEmpty { tombstones.insert(parts[0]) } else { perTag.insert(parts[0]) }
-            } else if let tags = content["tags"] as? JSON, tags["resolved"] != nil {
+                let root = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard root.hasPrefix("$"), parts[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "resolved"
+                else { continue }
+                if content.isEmpty || isDraftReopenTombstone(content) { tombstones.insert(root) }
+                else if isTagRecord(content) { perTag.insert(root) }
+            } else if let tags = content["tags"] as? JSON, let resolved = tags["resolved"] as? JSON, isTagRecord(resolved) {
                 legacy.insert(stateKey)
             }
         }
         return legacy.subtracting(tombstones).union(perTag).subtracting(pinned)
+    }
+
+    private static func isDraftReopenTombstone(_ content: JSON) -> Bool {
+        guard content.count == 1, let restrictions = content["com.mindroom.turn_restrictions"] as? JSON,
+              restrictions.count == 2, let denied = restrictions["denied"] as? [Any] else { return false }
+        return denied.isEmpty && jsonBool(restrictions["no_tools"]) == true
+    }
+
+    private static func isTagRecord(_ value: JSON) -> Bool {
+        guard let setBy = value["set_by"] as? String,
+              !setBy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              isTagTimestamp(value["set_at"]) else { return false }
+        if let note = value["note"], !(note is NSNull || note is String) { return false }
+        if let data = value["data"], !(data is NSNull || data is JSON) { return false }
+        return true
+    }
+
+    private static let iso8601 = #/
+        ([0-9]{4})-(0[1-9]|1[0-2])-([0-9]{2})
+        (?:T(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?|24:00:00(?:\.0+)?)
+            (?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?
+        /#
+
+    private static func isTagTimestamp(_ value: Any?) -> Bool {
+        if let string = value as? String {
+            guard let date = string.wholeMatch(of: iso8601),
+                  let year = Int(date.1), let month = Int(date.2), let day = Int(date.3) else { return false }
+            // Date parsers can roll impossible dates into the next month.
+            let leapYear = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
+            let daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            return (1...daysInMonth[month - 1]).contains(day)
+        }
+        guard let parsed = jsonNumber(value), let number = parsed else { return false }
+        return (-62_135_596_800_000...253_402_300_799_999).contains(number)
     }
 
     private static func key(_ root: String, _ tag: String) -> String {

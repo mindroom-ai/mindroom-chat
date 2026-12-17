@@ -120,7 +120,10 @@ const getLinkedThreadReplyState = (
   };
 };
 
-const hasCompactThreadActivity = (thread: Thread, rootEvent: MatrixEvent | undefined): boolean => {
+export const hasCompactThreadActivity = (
+  thread: Thread,
+  rootEvent: MatrixEvent | undefined
+): boolean => {
   const hasActivity = hasRawThreadActivity(thread);
   if (!hasActivity || !rootEvent?.isRedacted()) {
     return hasActivity;

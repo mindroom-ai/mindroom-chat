@@ -386,3 +386,66 @@ it('aborts on replacement and unmount, discarding a late result', async () => {
   unmount();
   expect(secondSignal?.aborted).toBe(true);
 });
+
+const csvCard = (name = 'report.csv', mimeType = 'text/csv') => (
+  <MatrixClientProvider value={client}>
+    <InlineFilePreview
+      client={client}
+      body={name}
+      mimeType={mimeType}
+      url={url}
+      autoPreview={false}
+      renderRow={(actions) => <div>{actions}</div>}
+    >
+      <span>Original download</span>
+    </InlineFilePreview>
+  </MatrixClientProvider>
+);
+
+it('keeps CSV in the collapsed source drawer and lazy-loads a table in the full viewer', async () => {
+  const source = 'name,amount\r\npear,10\r\nplum,2';
+  provideFile(source);
+  const { container } = render(csvCard());
+  click('Preview');
+  await waitFor(() =>
+    expect(embedded(container)?.querySelector('code')?.textContent).toContain('pear,10')
+  );
+  expect(screen.queryByRole('table')).toBeNull();
+  click('Open report.csv');
+  expect(await screen.findByRole('table', { name: 'report.csv' })).toBeTruthy();
+  expect(download).toHaveBeenCalledTimes(1);
+});
+
+it('drops the byte-limit result only when a filename edit crosses the structured boundary', async () => {
+  const limit = 10 * 1024 * 1024;
+  download.mockRejectedValueOnce(new AttachmentByteLimitError(limit));
+  provideFile('plain source');
+  const { rerender } = render(csvCard('report.tsv', 'text/plain'));
+  click('Open report.tsv');
+  expect((await screen.findByRole('alert')).textContent).toMatch(/exceeds the preview limits/);
+
+  rerender(csvCard('renamed.tsv', 'text/plain'));
+  expect(screen.getByRole('dialog', { name: 'renamed.tsv' })).toBeTruthy();
+  expect(screen.getByRole('alert')).toBeTruthy();
+  expect(download).toHaveBeenCalledOnce();
+
+  rerender(csvCard('renamed.txt', 'text/plain'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  click('Open renamed.txt');
+  const opened = await screen.findByRole('dialog', { name: 'renamed.txt' });
+  expect(opened.querySelector('pre code')?.textContent).toBe('plain source');
+  expect(download.mock.calls.map(([, , options]) => options?.maxBytes)).toEqual([limit, undefined]);
+});
+
+it('enforces a hard structured-text download cap and still offers an original download', async () => {
+  download.mockRejectedValueOnce(new AttachmentByteLimitError(10 * 1024 * 1024));
+  render(csvCard());
+  click('Open report.csv');
+  const opened = await screen.findByRole('dialog', { name: 'report.csv' });
+  expect(within(opened).getByRole('alert').textContent).toMatch(/exceeds the preview limits/);
+  expect(within(opened).getByRole('button', { name: 'Download' })).toBeTruthy();
+  expect(download).toHaveBeenCalledExactlyOnceWith(client, expect.anything(), {
+    signal: expect.any(AbortSignal),
+    maxBytes: 10 * 1024 * 1024,
+  });
+});

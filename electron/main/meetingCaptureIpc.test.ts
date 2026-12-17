@@ -26,7 +26,7 @@ const ownerFixture = () => {
   };
   const contents = Object.assign(new EventEmitter(), {
     mainFrame: frame,
-    isDestroyed: () => false,
+    isDestroyed: vi.fn(() => false),
   });
   const owner = contents as unknown as Electron.WebContents;
   return { contents, frame, owner };
@@ -62,6 +62,8 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
       'pause',
       'resume',
       'stop',
+      'devices',
+      'set-input-device',
       'prompt',
       'settings',
       'saved',
@@ -73,6 +75,34 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
     ok: true,
   });
   await expect(status?.({ sender: owner, senderFrame: { ...frame } })).resolves.toEqual({
+    ok: false,
+    code: 'FORBIDDEN',
+  });
+  const devices = handlers.get('desktop:meeting:devices');
+  const setDevice = handlers.get('desktop:meeting:set-input-device');
+  const context = { sender: owner, senderFrame: frame };
+  const deviceId = '10000000-0000-4000-8000-000000000002';
+  await expect(devices?.(context, 'id')).resolves.toEqual({ ok: true, value: null });
+  await expect(setDevice?.(context, 'id', 1, deviceId)).resolves.toEqual({
+    ok: true,
+    value: false,
+  });
+  for (const args of [
+    [],
+    ['id', 1],
+    ['id', 0, deviceId],
+    ['id', 1, 'not-opaque'],
+    ['id', 1, deviceId, null],
+  ])
+    await expect(setDevice?.(context, ...args)).resolves.toEqual({
+      ok: false,
+      code: 'BAD_ARGUMENTS',
+    });
+  await expect(devices?.(context, 'id', undefined)).resolves.toEqual({
+    ok: false,
+    code: 'BAD_ARGUMENTS',
+  });
+  await expect(devices?.({ ...context, senderFrame: { ...frame } }, 'id')).resolves.toEqual({
     ok: false,
     code: 'FORBIDDEN',
   });
@@ -172,4 +202,61 @@ it('keeps live work through routing and minimize, but releases on reload, crash 
     type: 'meeting-capture',
     event,
   });
+});
+
+it('pushes only to the current unblocked app main frame and drops navigation races', () => {
+  const first = ownerFixture(),
+    second = ownerFixture();
+  const blocked = new WeakSet<Electron.WebContents>();
+  let current = first.owner;
+  const capture = new MeetingCaptureManager(undefined, {
+    spawn: vi.fn(),
+    emit: vi.fn(),
+    openSettings: vi.fn(),
+    focus: vi.fn(),
+  });
+  const install = vi.spyOn(capture, 'setLiveSink');
+  registerMeetingCaptureHandlers(() => [current], capture, vi.fn(), vi.fn(), blocked);
+  const sink = install.mock.calls[0]?.[0];
+  const devices = {
+    sessionId: 'id',
+    revision: 1,
+    running: false,
+    selectedId: null,
+    defaultId: null,
+    suggestedId: null,
+    devices: [],
+  };
+  const telemetry = {
+    sessionId: 'id',
+    revision: 1,
+    micLevel: 0,
+    remoteLevel: 0,
+    micSilent: false,
+    remoteSilent: false,
+    checkSystemAudio: false,
+  };
+  expect(install).toHaveBeenCalledOnce();
+  sink?.devices(devices);
+  blocked.add(first.owner);
+  sink?.telemetry(telemetry);
+  current = second.owner;
+  second.frame.origin = 'https://other.example';
+  sink?.devices(devices);
+  second.frame.origin = APP_ORIGIN;
+  second.frame.url = `${APP_ORIGIN}/shell-approval`;
+  sink?.devices(devices);
+  second.frame.url = `${APP_ORIGIN}/home`;
+  second.contents.isDestroyed.mockReturnValueOnce(true);
+  sink?.devices(devices);
+  second.frame.send.mockImplementationOnce(() => {
+    throw new Error('Frame navigated');
+  });
+  expect(() => sink?.devices(devices)).not.toThrow();
+  sink?.telemetry(telemetry);
+  expect(first.frame.send.mock.calls).toEqual([['desktop:meeting:devices', devices]]);
+  expect(second.frame.send.mock.calls).toEqual([
+    ['desktop:meeting:devices', devices],
+    ['desktop:meeting:telemetry', telemetry],
+  ]);
 });

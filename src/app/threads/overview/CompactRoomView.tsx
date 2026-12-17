@@ -20,6 +20,7 @@ import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachabi
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
+import { navigationIn } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import { getCompactRoomSectionsAtom } from './compactRoomSections';
@@ -37,7 +38,11 @@ export type CompactRoomViewProps = {
   room: Room;
   threadRootIds: string[];
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
-  onThreadClick: (threadRootId: string, summaryText?: string) => void;
+  onThreadClick: (
+    threadRootId: string,
+    summaryText?: string,
+    orderedIds?: readonly string[]
+  ) => void;
   compactRoomScrollStateRef: MutableRefObject<ScrollAnchorMemory>;
   /** The card the address asks to show, when it asks for one. */
   focusRequest?: CompactFocusRequest;
@@ -135,7 +140,11 @@ export function CompactRoomView({
   });
   const handleCardClick = useCallback((clickedThreadRootId: string) => {
     const viewModel = viewModelByRootRef.current.get(clickedThreadRootId);
-    handlersRef.current.onThreadClick(clickedThreadRootId, viewModel?.recentThreadSummaryText);
+    handlersRef.current.onThreadClick(
+      clickedThreadRootId,
+      viewModel?.recentThreadSummaryText,
+      navigationIn(viewRef.current)?.ids
+    );
   }, []);
   const handleSetResolved = useCallback((threadRootId: string, resolved: boolean) => {
     void handlersRef.current.setResolved(threadRootId, resolved);

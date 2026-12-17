@@ -314,7 +314,20 @@
       "raw": "Sorgente",
       "download": "Scarica",
       "retryDownload": "Riprova download",
-      "tooLargeToRender": "Il file è troppo grande per un’anteprima formattata. Viene mostrato il testo sorgente."
+      "tooLargeToRender": "Il file è troppo grande per un’anteprima formattata. Viene mostrato il testo sorgente.",
+      "previewByteLimit": "Il file supera i limiti dell’anteprima. Scaricalo per visualizzarlo.",
+      "invalidDelimitedText": "Il testo delimitato non è valido. Viene mostrato il testo originale.",
+      "filterTable": "Filtra righe…",
+      "tableCounts": "Righe: {{rows}} · Colonne: {{columns}} · Risultati: {{matches}}",
+      "tableTruncated": "Viene mostrata la prima parte della tabella. Scarica il file per vedere tutte le righe e colonne.",
+      "invalidJson": "JSON non valido. Viene mostrato il testo originale.",
+      "jsonLineValue": "Valore",
+      "noJsonRecords": "Nessun oggetto JSON da mostrare. Viene mostrato il testo originale.",
+      "invalidJsonLines": "Righe non valide ignorate: {{count}}",
+      "xlsxUnsupported": "Il formato di questa cartella di lavoro non è supportato dall’anteprima.",
+      "xlsxEncrypted": "Le cartelle di lavoro Excel crittografate o meno recenti non possono essere visualizzate in anteprima.",
+      "xlsxInvalid": "Impossibile leggere questa cartella di lavoro.",
+      "worksheets": "Fogli di lavoro"
     },
     "eventSourceViewer": {
       "metaEventId": "Evento",
@@ -887,6 +900,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "Audio dell’app",
+        "likelyMic": "Probabile microfono dell’app",
+        "noMic": "Nessun segnale dal microfono",
+        "noApp": "Nessun audio dall’app",
+        "confirmMic": "Conferma sul Mac",
         "start": "Trascrivi una riunione",
         "busy": "È già in corso una riunione",
         "checking": "Verifica della conversazione…",

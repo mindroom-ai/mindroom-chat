@@ -304,7 +304,20 @@
       "raw": "原文",
       "download": "下载",
       "retryDownload": "重试下载",
-      "tooLargeToRender": "文件过大，无法显示格式化预览。现显示原文。"
+      "tooLargeToRender": "文件过大，无法显示格式化预览。现显示原文。",
+      "previewByteLimit": "此文件超出预览限制，请下载查看。",
+      "invalidDelimitedText": "分隔文本的格式有误，正在显示原始文本。",
+      "filterTable": "筛选行…",
+      "tableCounts": "行数：{{rows}} · 列数：{{columns}} · 匹配：{{matches}}",
+      "tableTruncated": "仅显示表格的前一部分。请下载文件以查看所有行和列。",
+      "invalidJson": "JSON 格式无效，正在显示原始文本。",
+      "jsonLineValue": "值",
+      "noJsonRecords": "没有可显示的 JSON 对象记录，正在显示原始文本。",
+      "invalidJsonLines": "已跳过的无效行：{{count}}",
+      "xlsxUnsupported": "此工作簿的格式无法在此预览。",
+      "xlsxEncrypted": "无法预览已加密或旧版的 Excel 工作簿。",
+      "xlsxInvalid": "无法读取此工作簿。",
+      "worksheets": "工作表"
     },
     "eventSourceViewer": {
       "metaEventId": "事件",
@@ -855,6 +868,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "应用音频",
+        "likelyMic": "应用可能在用的麦克风",
+        "noMic": "无麦克风信号",
+        "noApp": "无应用音频",
+        "confirmMic": "在 Mac 上确认",
         "start": "转写会议",
         "busy": "已有会议正在进行",
         "checking": "正在验证此对话…",

@@ -8,6 +8,77 @@ import {
 import { MINDROOM_THREAD_TAGS_EVENT } from '../event-store/threads/threadTags';
 
 describe('migrate-thread-tags script helpers', () => {
+  describe('canonical state with a legacy resolution', () => {
+    const sender = '@alice:example.org';
+    const stateKey = '["$root","resolved"]';
+    const resolved = { set_by: sender, set_at: '2026-04-07T00:00:01.000Z' };
+    const state = (state_key: string, content: unknown) => ({
+      type: MINDROOM_THREAD_TAGS_EVENT,
+      state_key,
+      sender,
+      content,
+    });
+    const collect = (content: unknown) =>
+      collectRoomState([state('$root', { tags: { resolved } }), state(stateKey, content)], sender);
+
+    it('honors a draft-reopen tombstone without overwriting it', () => {
+      const collected = collect({
+        'com.mindroom.turn_restrictions': { denied: [], no_tools: true },
+      });
+      const migration = buildMigrationPlans(collected);
+
+      expect(collected.perTagTombstones.has(stateKey)).toBe(true);
+      expect(collected.perTagProtected.has(stateKey)).toBe(false);
+      expect(collected.merged.get('$root')).toBeUndefined();
+      expect(migration.plans).toEqual([
+        {
+          threadRootId: '$root',
+          writes: [],
+          tombstoneLegacy: true,
+          skipped: [{ tagName: 'resolved', reason: 'canonical tombstone exists' }],
+        },
+      ]);
+      expect(changedThreads(collected, migration)).toEqual([]);
+    });
+
+    it.each([undefined, null])(
+      'treats nullish canonical content (%j) as an empty removal',
+      (content) => {
+        const collected = collect(content);
+        expect(collected.perTagTombstones.has(stateKey)).toBe(true);
+        expect(collected.merged.get('$root')).toBeUndefined();
+        expect(buildMigrationPlans(collected).totalWrites).toBe(0);
+      }
+    );
+
+    it.each([
+      { denied: [], no_tools: 1 },
+      { denied: ['automation:write'], no_tools: true },
+    ])(
+      'keeps the canonical restrictions %j and the surviving legacy resolution',
+      (restrictions) => {
+        const collected = collect({ 'com.mindroom.turn_restrictions': restrictions });
+        const migration = buildMigrationPlans(collected);
+
+        expect(collected.perTagTombstones.has(stateKey)).toBe(false);
+        expect(collected.perTagProtected.has(stateKey)).toBe(true);
+        expect(collected.warnings).toEqual([
+          `Preserving restriction-bearing canonical state "${stateKey}" instead of overwriting it.`,
+        ]);
+        expect(collected.merged.get('$root')?.tags.resolved).toEqual(resolved);
+        expect(migration.plans).toEqual([
+          {
+            threadRootId: '$root',
+            writes: [],
+            tombstoneLegacy: false,
+            skipped: [{ tagName: 'resolved', reason: 'canonical turn restrictions exist' }],
+          },
+        ]);
+        expect(changedThreads(collected, migration)).toEqual([]);
+      }
+    );
+  });
+
   it('tombstones malformed legacy state keys even when no valid tags survive parsing', () => {
     const collectedState = collectRoomState(
       [

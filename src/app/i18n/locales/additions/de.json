@@ -309,7 +309,20 @@
       "raw": "Quelltext",
       "download": "Herunterladen",
       "retryDownload": "Download erneut versuchen",
-      "tooLargeToRender": "Die Datei ist zu groß für die formatierte Vorschau. Stattdessen wird der Quelltext angezeigt."
+      "tooLargeToRender": "Die Datei ist zu groß für die formatierte Vorschau. Stattdessen wird der Quelltext angezeigt.",
+      "previewByteLimit": "Diese Datei überschreitet die Vorschaugrenzen. Lade sie zum Anzeigen herunter.",
+      "invalidDelimitedText": "Der getrennte Text ist fehlerhaft. Der Rohtext wird angezeigt.",
+      "filterTable": "Zeilen filtern…",
+      "tableCounts": "Zeilen: {{rows}} · Spalten: {{columns}} · Treffer: {{matches}}",
+      "tableTruncated": "Nur der erste Teil der Tabelle wird angezeigt. Lade die Datei für alle Zeilen und Spalten herunter.",
+      "invalidJson": "Ungültiges JSON. Der Rohtext wird angezeigt.",
+      "jsonLineValue": "Wert",
+      "noJsonRecords": "Keine JSON-Objekte zum Anzeigen. Der Rohtext wird angezeigt.",
+      "invalidJsonLines": "Übersprungene ungültige Zeilen: {{count}}",
+      "xlsxUnsupported": "Das Format dieser Arbeitsmappe kann hier nicht in der Vorschau angezeigt werden.",
+      "xlsxEncrypted": "Verschlüsselte und ältere Excel-Arbeitsmappen können nicht in der Vorschau angezeigt werden.",
+      "xlsxInvalid": "Diese Arbeitsmappe konnte nicht gelesen werden.",
+      "worksheets": "Arbeitsblätter"
     },
     "eventSourceViewer": {
       "metaEventId": "Ereignis",
@@ -871,6 +884,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "App-Audio",
+        "likelyMic": "Vermutliches App-Mikrofon",
+        "noMic": "Kein Mikrofonsignal",
+        "noApp": "Kein App-Audio",
+        "confirmMic": "Auf dem Mac bestätigen",
         "start": "Besprechung transkribieren",
         "busy": "Eine Besprechung läuft bereits",
         "checking": "Unterhaltung wird geprüft…",

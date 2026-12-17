@@ -115,7 +115,7 @@ function ViewScope({
   retainRow: RetainRow;
   children: ReactNode;
 }) {
-  const scope = useMediaEditScope(useMatrixClient(), room, '$thread', retainRow);
+  const { scope } = useMediaEditScope(useMatrixClient(), room, '$thread', retainRow);
   return <MediaEditScope value={scope}>{children}</MediaEditScope>;
 }
 

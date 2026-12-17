@@ -91,6 +91,7 @@ import { useRoomComputerState } from '../computer/useRoomComputerState';
 import { useRoomAgentServers } from '../computer/useAgentServers';
 import { useRoomComputer } from '../computer/useRoomComputer';
 import { RoomCanvasPanel } from '../canvas/RoomCanvasPanel';
+import { UnsavedAnswersContext, createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import {
   useComputerShown,
   useConversationCanvases,
@@ -268,9 +269,12 @@ const useRoomRoute = () => {
  * carries out the UI requests agents send (`io.mindroom.ui_action`).
  */
 export function Room() {
+  const [unsavedAnswers] = useState(createUnsavedAnswers);
   return (
     <PanelRow>
-      <RoomContent />
+      <UnsavedAnswersContext value={unsavedAnswers}>
+        <RoomContent />
+      </UnsavedAnswersContext>
     </PanelRow>
   );
 }
@@ -1554,6 +1558,8 @@ function RoomContent() {
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
+                    hasKeptThread={!!kept}
+                    hasPluginPanel={!!pluginPanel}
                     keepThreadOverview={overviewOrigin}
                     allowKeepDrag={secondFits}
                     onSwapThreads={secondShown && second.verified ? swapThreads : undefined}

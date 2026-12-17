@@ -63,3 +63,40 @@ export const Audience = style({
   backgroundColor: color.Surface.Container,
   color: color.Surface.OnContainer,
 });
+
+export const Live = style([wrap, { minInlineSize: 0, maxInlineSize: '100%' }]);
+export const MicPicker = style({
+  display: 'grid',
+  minInlineSize: 0,
+  maxInlineSize: `min(100%, ${toRem(144)})`,
+});
+export const Lane = style([inline, { gap: config.space.S100 }]);
+export const Cues = style([wrap, { selectors: { '&:empty': { position: 'absolute' } } }]);
+export const Track = style({
+  display: 'grid',
+  flex: 'none',
+  inlineSize: toRem(48),
+  blockSize: toRem(4),
+  overflow: 'hidden',
+  borderRadius: config.radii.Pill,
+  backgroundColor: 'color-mix(in srgb, currentColor 15%, transparent)',
+  '@media': {
+    '(prefers-reduced-motion: reduce)': {
+      backgroundColor: 'transparent',
+      '::before': {
+        content: '""',
+        inlineSize: toRem(8),
+        borderRadius: config.radii.Pill,
+        backgroundColor: 'currentColor',
+      },
+    },
+  },
+});
+export const Fill = style({
+  backgroundColor: 'currentColor',
+  borderRadius: config.radii.Pill,
+  // Scale the fixed-size fill from inline start without relaying out the strip.
+  transformOrigin: '0%',
+  selectors: { '&:dir(rtl)': { transformOrigin: '100%' } },
+  '@media': { '(prefers-reduced-motion: reduce)': { display: 'none' } },
+});

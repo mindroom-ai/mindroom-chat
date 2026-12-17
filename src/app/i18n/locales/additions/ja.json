@@ -304,7 +304,20 @@
       "raw": "ソース",
       "download": "ダウンロード",
       "retryDownload": "ダウンロードを再試行する",
-      "tooLargeToRender": "ファイルが大きすぎるため、整形プレビューの代わりにソースを表示しています。"
+      "tooLargeToRender": "ファイルが大きすぎるため、整形プレビューの代わりにソースを表示しています。",
+      "previewByteLimit": "このファイルはプレビューの上限を超えています。ダウンロードして表示してください。",
+      "invalidDelimitedText": "区切り付きテキストの形式が正しくありません。元のテキストを表示します。",
+      "filterTable": "行を絞り込む…",
+      "tableCounts": "行：{{rows}} · 列：{{columns}} · 一致：{{matches}}",
+      "tableTruncated": "表の先頭部分を表示しています。すべての行と列を見るにはファイルをダウンロードしてください。",
+      "invalidJson": "無効な JSON です。元のテキストを表示します。",
+      "jsonLineValue": "値",
+      "noJsonRecords": "表示できる JSON オブジェクトのレコードがありません。元のテキストを表示します。",
+      "invalidJsonLines": "スキップした無効な行：{{count}}",
+      "xlsxUnsupported": "このブックの形式はここではプレビューできません。",
+      "xlsxEncrypted": "暗号化された Excel ブックや旧形式のブックはプレビューできません。",
+      "xlsxInvalid": "このブックを読み込めませんでした。",
+      "worksheets": "ワークシート"
     },
     "eventSourceViewer": {
       "metaEventId": "イベント",
@@ -855,6 +868,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "アプリの音声",
+        "likelyMic": "アプリが使用している可能性のあるマイク",
+        "noMic": "マイクの信号がありません",
+        "noApp": "アプリからの音声がありません",
+        "confirmMic": "Macで確認",
         "start": "会議を文字起こし",
         "busy": "すでに会議が進行中です",
         "checking": "会話を確認しています…",

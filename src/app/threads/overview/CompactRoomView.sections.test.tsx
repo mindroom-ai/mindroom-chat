@@ -1656,8 +1656,9 @@ describe('the Compact room in sections', () => {
     expect(state.viewModelRequests.every((ids) => ids.length < 24)).toBe(true);
     fireEvent.click(firstCard);
     fireEvent.click(lastCard);
-    expect(onThreadClick).toHaveBeenCalledWith('$need-0', 'Summary: $need-0');
-    expect(onThreadClick).toHaveBeenCalledWith('$col-74', 'Summary: $col-74');
+    const logicalOrder = ['$need-0', ...manyIds];
+    expect(onThreadClick).toHaveBeenCalledWith('$need-0', 'Summary: $need-0', logicalOrder);
+    expect(onThreadClick).toHaveBeenCalledWith('$col-74', 'Summary: $col-74', logicalOrder);
 
     // Columns -> Vertical -> Columns returns to the saved window.
     const workingBody = workingColumn();

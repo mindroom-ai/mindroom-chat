@@ -304,7 +304,20 @@
       "raw": "原文",
       "download": "下載",
       "retryDownload": "重試下載",
-      "tooLargeToRender": "檔案過大，無法顯示格式化預覽。目前顯示原文。"
+      "tooLargeToRender": "檔案過大，無法顯示格式化預覽。目前顯示原文。",
+      "previewByteLimit": "此檔案超過預覽限制，請下載後檢視。",
+      "invalidDelimitedText": "分隔文字的格式有誤，正在顯示原始文字。",
+      "filterTable": "篩選列…",
+      "tableCounts": "列數：{{rows}} · 欄數：{{columns}} · 符合：{{matches}}",
+      "tableTruncated": "僅顯示表格的開頭部分。請下載檔案以檢視所有列和欄。",
+      "invalidJson": "JSON 格式無效，正在顯示原始文字。",
+      "jsonLineValue": "值",
+      "noJsonRecords": "沒有可顯示的 JSON 物件記錄，正在顯示原始文字。",
+      "invalidJsonLines": "已略過的無效行：{{count}}",
+      "xlsxUnsupported": "此活頁簿的格式無法在此預覽。",
+      "xlsxEncrypted": "無法預覽已加密或舊版的 Excel 活頁簿。",
+      "xlsxInvalid": "無法讀取此活頁簿。",
+      "worksheets": "工作表"
     },
     "eventSourceViewer": {
       "metaEventId": "事件",
@@ -855,6 +868,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "應用程式音訊",
+        "likelyMic": "應用程式可能正在使用的麥克風",
+        "noMic": "沒有麥克風訊號",
+        "noApp": "沒有應用程式音訊",
+        "confirmMic": "在 Mac 上確認",
         "start": "轉錄會議",
         "busy": "已有會議正在進行",
         "checking": "正在驗證此對話…",

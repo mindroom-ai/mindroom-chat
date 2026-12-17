@@ -37,6 +37,7 @@ import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerCont
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
+import type { ThreadStepActions } from '../threads/ThreadBannerChrome';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   getLocationRoomThreadExitTarget,
@@ -92,6 +93,7 @@ import { getRoomThreadMode } from '../matrix/protocol/roomThreadMode';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { rekeyRoomThreadExitTarget } from './rekeyRoomThreadExitTarget';
 import { useRecordRecentThread } from './useRecordRecentThread';
+import { useThreadListSteps } from './useThreadListSteps';
 
 export type LiveRoomPeekFocus = {
   eventId: string;
@@ -106,6 +108,7 @@ type UseRoomViewThreadStateOptions = {
   eventId?: string;
   forkAt?: string;
   hasMindroomAgents?: boolean;
+  hasPluginPanel?: boolean;
   room: Room;
   preserveOverviewOnOpen?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
@@ -121,7 +124,8 @@ export type RoomViewThreadState = {
   handleShowSnoozed: () => void;
   handleShowIgnored: () => void;
   handleExitThread: (byKey?: true) => void;
-  handleOpenThread: (threadId: string) => void;
+  handleOpenThread: (threadId: string, compactOrder?: readonly string[]) => void;
+  threadSteps?: ThreadStepActions;
   handleThreadRootDeleted: () => void;
   /** The open thread failed to load in this room (`ThreadView`'s `onThreadLoadError`). */
   handleThreadLoadError: (threadId: string) => void;
@@ -168,6 +172,7 @@ export const useRoomViewThreadState = ({
   eventId,
   forkAt,
   hasMindroomAgents = true,
+  hasPluginPanel = false,
   preserveOverviewOnOpen,
   room,
   threadBodySwipeWithin,
@@ -487,12 +492,33 @@ export const useRoomViewThreadState = ({
   );
 
   const handleOpenThread = useCallback(
-    (openedThreadId: string) => {
-      if (preserveOverviewOnOpen) {
+    (openedThreadId: string, compactOrder?: readonly string[]) => {
+      if (
+        !threadId &&
+        isConfirmedMatrixEventId(openedThreadId) &&
+        compactOrder?.includes(openedThreadId)
+      ) {
+        navigateRoomThread(roomId, openedThreadId, undefined, {
+          preserveOverviewOrigin: preserveOverviewOnOpen,
+          listOrder: compactOrder
+            .filter(isConfirmedMatrixEventId)
+            .map((id) => ({ roomId, threadId: id })),
+        });
+      } else if (preserveOverviewOnOpen) {
         navigateRoomThread(roomId, openedThreadId, undefined, { preserveOverviewOrigin: true });
       } else navigateRoomThread(roomId, openedThreadId);
     },
-    [navigateRoomThread, preserveOverviewOnOpen, roomId]
+    [navigateRoomThread, preserveOverviewOnOpen, roomId, threadId]
+  );
+
+  const threadSteps = useThreadListSteps(
+    mx,
+    sessionId,
+    locationState,
+    roomId,
+    effectiveThreadId,
+    navigateRoomThread,
+    hasPluginPanel
   );
 
   const handleSwipeForwardToThread = useCallback(() => {
@@ -768,6 +794,7 @@ export const useRoomViewThreadState = ({
     handleShowIgnored,
     handleExitThread,
     handleOpenThread,
+    threadSteps,
     handleThreadRootDeleted,
     handleThreadLoadError,
     handleRemoveTag,

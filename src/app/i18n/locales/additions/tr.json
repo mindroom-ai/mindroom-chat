@@ -309,7 +309,20 @@
       "raw": "Ham",
       "download": "İndir",
       "retryDownload": "İndirmeyi tekrar dene",
-      "tooLargeToRender": "Dosya biçimlendirilmiş önizleme için çok büyük. Kaynak metin gösteriliyor."
+      "tooLargeToRender": "Dosya biçimlendirilmiş önizleme için çok büyük. Kaynak metin gösteriliyor.",
+      "previewByteLimit": "Bu dosya önizleme sınırlarını aşıyor. Görüntülemek için indirin.",
+      "invalidDelimitedText": "Ayraçlı metin bozuk. Ham metin gösteriliyor.",
+      "filterTable": "Satırları filtrele…",
+      "tableCounts": "Satır: {{rows}} · Sütun: {{columns}} · Eşleşme: {{matches}}",
+      "tableTruncated": "Tablonun ilk bölümü gösteriliyor. Tüm satır ve sütunlar için dosyayı indirin.",
+      "invalidJson": "Geçersiz JSON. Ham metin gösteriliyor.",
+      "jsonLineValue": "Değer",
+      "noJsonRecords": "Gösterilecek JSON nesne kaydı yok. Ham metin gösteriliyor.",
+      "invalidJsonLines": "Atlanan geçersiz satırlar: {{count}}",
+      "xlsxUnsupported": "Bu çalışma kitabının biçimi burada önizlenemiyor.",
+      "xlsxEncrypted": "Şifrelenmiş ve eski Excel çalışma kitapları önizlenemez.",
+      "xlsxInvalid": "Bu çalışma kitabı okunamadı.",
+      "worksheets": "Çalışma sayfaları"
     },
     "eventSourceViewer": {
       "metaEventId": "Olay",
@@ -871,6 +884,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "Uygulama sesi",
+        "likelyMic": "Uygulamanın muhtemel mikrofonu",
+        "noMic": "Mikrofon sinyali yok",
+        "noApp": "Uygulama sesi yok",
+        "confirmMic": "Mac’te onaylayın",
         "start": "Toplantıyı yazıya dök",
         "busy": "Zaten devam eden bir toplantı var",
         "checking": "Sohbet doğrulanıyor…",

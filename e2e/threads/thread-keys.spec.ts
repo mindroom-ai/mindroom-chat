@@ -1,18 +1,25 @@
 import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { loginWithPassword } from '../helpers/auth';
 import { AXE_PATH, axeFindings } from '../helpers/axe';
-import { createRoom } from '../helpers/createRoom';
-import {
-  DISPOSABLE_HOMESERVER as HOMESERVER,
-  disposableHomeserverIsUp,
-  registerDisposableUser,
-} from '../helpers/disposableAccounts';
-import { sendRoomMessage } from '../helpers/matrix';
-import { setRoomCompact } from '../helpers/roomViewSwitch';
-import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
+import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
 import { showResolvedThreads } from '../helpers/threadOverview';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
+import {
+  MAC,
+  TOPICS,
+  banner,
+  card,
+  cardOrder,
+  cards,
+  clearComposer,
+  composer,
+  composerText,
+  nextThread,
+  openOrchard,
+  openThread,
+  settle,
+  skipWithoutHomeserver,
+} from './thread-keys-fixture';
 
 // Into a thread and out of it by keyboard, in a Compact room against the disposable homeserver of
 // `just hs-up` (or a slot of scripts/e2e-slot.sh). Alt and the right arrow goes one level in (the
@@ -20,102 +27,13 @@ import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 // and the arrows move the focus through the cards; the plain arrows, Home and End move between
 // focused cards; Mod, Shift and Enter resolves a focused card's thread. A composer with text
 // keeps Alt and the left arrow. Set THREAD_KEYS_SHOTS=<dir> to also save screenshots.
-const PASSWORD = 'thread-keys-spec-password';
-const RUN = Date.now().toString(36);
 const SHOTS = process.env.THREAD_KEYS_SHOTS;
-const MAC = process.platform === 'darwin';
-const TOPICS = [
-  'Prune the apple trees',
-  'Order new ladders',
-  'Fix the cider press',
-  'Paint the barn',
-];
 const LONG_ORCHARD_TOPICS = Array.from(
   { length: 60 },
   (_, index) => `Row ${index + 1} of the orchard`
 );
 
-const cards = (page: Page) => page.locator('[data-compact-room-view] [data-thread-root-id]');
-const card = (page: Page, threadId: string) =>
-  page.locator(`[data-compact-room-view] [data-thread-root-id="${threadId}"]`);
-const cardOrder = (page: Page) =>
-  cards(page).evaluateAll((elements) =>
-    elements.map((element) => element.getAttribute('data-thread-root-id') ?? '')
-  );
-const banner = (page: Page) => page.locator('[data-thread-context-banner]');
-const openThread = (page: Page) => new URL(page.url()).searchParams.get('threadId');
-const composer = (page: Page) => page.locator('[data-room-footer]').getByRole('textbox').last();
-/** The composer's text, without its placeholder and the fillers of empty lines. */
-const composerText = (page: Page) =>
-  composer(page).evaluate((element) => {
-    const copy = element.cloneNode(true) as HTMLElement;
-    copy
-      .querySelectorAll('[data-slate-placeholder]')
-      .forEach((placeholder) => placeholder.remove());
-    return (copy.textContent ?? '').replace(/[\u200B\uFEFF]/g, '');
-  });
-
-/** Nothing happened after a key: give the app a moment to act on it first. */
-const settle = (page: Page) => page.waitForTimeout(400);
-
-test.beforeEach(async () => {
-  test.skip(
-    !(await disposableHomeserverIsUp()),
-    `No homeserver at ${HOMESERVER}; run \`just hs-up\``
-  );
-});
-
-/** A Compact room of one thread per topic, open on a page `width` wide: its cards' thread IDs. */
-const openOrchard = async (
-  page: Page,
-  tag: string,
-  width: number,
-  topics: readonly string[] = TOPICS
-): Promise<string[]> => {
-  const me = await registerDisposableUser(`thread_keys_${tag}_${RUN}`, PASSWORD);
-  const roomId = await createRoom(HOMESERVER, me.accessToken, { name: 'Orchard' });
-  const roots: string[] = [];
-  for (const topic of topics) {
-    // eslint-disable-next-line no-await-in-loop
-    const rootId = await sendRoomMessage(HOMESERVER, me.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: topic,
-    });
-    roots.push(rootId);
-    // eslint-disable-next-line no-await-in-loop
-    await sendRoomMessage(HOMESERVER, me.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: `A first note on: ${topic}`,
-      'm.relates_to': {
-        rel_type: 'm.thread',
-        event_id: rootId,
-        is_falling_back: true,
-        'm.in_reply_to': { event_id: rootId },
-      },
-    });
-  }
-
-  await page.setViewportSize({ width, height: 800 });
-  await loginWithPassword(page, {
-    homeserver: HOMESERVER,
-    username: me.username,
-    password: PASSWORD,
-  });
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
-  await setRoomCompact(page, true);
-  const view = page.locator(COMPACT_VIEW);
-  await expect(view).toHaveAttribute('data-compact-card-count', String(topics.length), {
-    timeout: 30_000,
-  });
-  const mounted = await cardOrder(page);
-  if (mounted.length === topics.length) return mounted;
-  const order = await walkCompactCards(view, roots);
-  expect(order).toHaveLength(topics.length);
-  await view.evaluate((element) => {
-    element.scrollTop = 0;
-  });
-  return order;
-};
+test.beforeEach(skipWithoutHomeserver);
 
 test('the keyboard goes into a thread and out again, and between the cards', async ({ page }) => {
   test.setTimeout(180_000);
@@ -178,15 +96,12 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
     await page.keyboard.press('Alt+ArrowLeft');
     await settle(page);
     expect(openThread(page)).toBe(second);
-    // Under a thread that fills the page no card shows: Mod, Alt and the arrows do nothing.
+    // Full-screen stepping leaves a focused composer with text alone.
     await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
     await settle(page);
     expect(openThread(page)).toBe(second);
-    await expect(async () => {
-      await page.keyboard.press('ControlOrMeta+a');
-      await page.keyboard.press('Backspace');
-      expect(await composerText(page)).toBe('');
-    }).toPass({ timeout: 10_000 });
+    expect(await composerText(page)).toBe('draft');
+    await clearComposer(composer(page));
   });
 
   await test.step('Alt and the left arrow leaves the thread for its card, Alt and the right arrow opens it again', async () => {
@@ -272,6 +187,7 @@ test('beside its thread, the keys reach the cards and open the next thread', asy
     .getByRole('menuitem', { name: 'Show the thread beside the messages', exact: true })
     .click();
   await expect(cards(page)).toHaveCount(TOPICS.length);
+  await expect(nextThread(page)).toHaveCount(0);
 
   // From the thread's own composer, the keys resolve the open thread.
   await page.getByTestId('thread-column').getByRole('textbox').last().click();
@@ -447,6 +363,7 @@ test('a thread left far down a long list hands the focus to its card', async ({ 
   address.searchParams.set('threadId', deep);
   await page.goto(address.toString());
   await expect(banner(page)).toBeVisible({ timeout: 30_000 });
+  await expect(nextThread(page)).toHaveCount(0);
   await composer(page).click();
 
   await page.keyboard.press('Alt+ArrowLeft');

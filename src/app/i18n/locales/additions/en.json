@@ -309,7 +309,20 @@
       "raw": "Raw",
       "download": "Download",
       "retryDownload": "Retry Download",
-      "tooLargeToRender": "This file is too large for a formatted preview. Showing raw source."
+      "tooLargeToRender": "This file is too large for a formatted preview. Showing raw source.",
+      "previewByteLimit": "This file exceeds the preview limits. Download it to view it.",
+      "invalidDelimitedText": "The delimited text is malformed. Showing raw source.",
+      "filterTable": "Filter rows…",
+      "tableCounts": "Rows: {{rows}} · Columns: {{columns}} · Matches: {{matches}}",
+      "tableTruncated": "Showing the first part of this table. Download the file for all rows and columns.",
+      "invalidJson": "Invalid JSON. Showing raw source.",
+      "jsonLineValue": "Value",
+      "noJsonRecords": "No JSON object records to display. Showing raw source.",
+      "invalidJsonLines": "Invalid lines skipped: {{count}}",
+      "xlsxUnsupported": "This workbook uses a format that cannot be previewed here.",
+      "xlsxEncrypted": "Encrypted and legacy Excel workbooks cannot be previewed.",
+      "xlsxInvalid": "This workbook could not be read.",
+      "worksheets": "Worksheets"
     },
     "eventSourceViewer": {
       "metaEventId": "Event",
@@ -871,6 +884,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "App audio",
+        "likelyMic": "Likely app mic",
+        "noMic": "No mic signal",
+        "noApp": "No app audio",
+        "confirmMic": "Confirm on Mac",
         "start": "Transcribe a meeting",
         "busy": "A meeting is already in progress",
         "checking": "Checking this conversation…",

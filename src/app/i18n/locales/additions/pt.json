@@ -314,7 +314,20 @@
       "raw": "Texto original",
       "download": "Transferir",
       "retryDownload": "Tentar transferir novamente",
-      "tooLargeToRender": "O ficheiro é demasiado grande para uma pré-visualização formatada. É apresentado o texto original."
+      "tooLargeToRender": "O ficheiro é demasiado grande para uma pré-visualização formatada. É apresentado o texto original.",
+      "previewByteLimit": "Este ficheiro excede os limites da pré-visualização. Descarregue-o para o ver.",
+      "invalidDelimitedText": "O texto delimitado está mal formatado. A mostrar o texto original.",
+      "filterTable": "Filtrar linhas…",
+      "tableCounts": "Linhas: {{rows}} · Colunas: {{columns}} · Resultados: {{matches}}",
+      "tableTruncated": "A mostrar a primeira parte da tabela. Descarregue o ficheiro para ver todas as linhas e colunas.",
+      "invalidJson": "JSON inválido. A mostrar o texto original.",
+      "jsonLineValue": "Valor",
+      "noJsonRecords": "Não há registos de objetos JSON para mostrar. A mostrar o texto original.",
+      "invalidJsonLines": "Linhas inválidas ignoradas: {{count}}",
+      "xlsxUnsupported": "Não é possível pré-visualizar o formato deste livro aqui.",
+      "xlsxEncrypted": "Não é possível pré-visualizar livros do Excel encriptados ou antigos.",
+      "xlsxInvalid": "Não foi possível ler este livro.",
+      "worksheets": "Folhas de cálculo"
     },
     "eventSourceViewer": {
       "metaEventId": "Evento",
@@ -887,6 +900,11 @@
     },
     "calls": {
       "meeting": {
+        "appAudio": "Áudio do aplicativo",
+        "likelyMic": "Microfone provavelmente usado pelo aplicativo",
+        "noMic": "Sem sinal do microfone",
+        "noApp": "Sem áudio do aplicativo",
+        "confirmMic": "Confirme no Mac",
         "start": "Transcrever uma reunião",
         "busy": "Já há uma reunião em andamento",
         "checking": "Verificando esta conversa…",

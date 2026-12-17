@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ApprovalDecisionControls } from './ApprovalDecisionControls';
 import { ApprovalReviewCall } from './ApprovalReviewCall';
 import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
+import { UnsavedAnswersContext, createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
@@ -65,6 +68,35 @@ it('moves focus into the denial reason and restores the Deny trigger on cancel',
   button('Cancel').focus();
   fireEvent.click(button('Cancel'));
   expect(document.activeElement).toBe(button('Deny'));
+});
+
+it('reports a denial draft only on the inline card and clears the report on cancel', () => {
+  const store = createStore();
+  const work = createUnsavedAnswers();
+  const controls = (index?: number) => (
+    <Provider store={store}>
+      <UnsavedAnswersContext value={work}>
+        <ApprovalDecisionControls
+          record={record('$one')}
+          userId="@alice:example.org"
+          now={Date.now()}
+          action={undefined}
+          submit={mocks.submit}
+          index={index}
+        />
+      </UnsavedAnswersContext>
+    </Provider>
+  );
+  const { rerender } = render(controls());
+  fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Wrong workspace' } });
+  expect(store.get(work)).toHaveLength(1);
+  rerender(controls(0));
+  expect(store.get(work)).toHaveLength(0);
+  rerender(controls());
+  expect(store.get(work)).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(store.get(work)).toHaveLength(0);
 });
 
 it('keeps the denial reason mounted in the argument controls when toggling the details', () => {

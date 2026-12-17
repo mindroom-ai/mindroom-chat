@@ -47,8 +47,6 @@ import {
   describeAttachment,
 } from '../viewers/attachmentDock';
 
-export { getFileLanguageName, isTextPreviewableFile } from './fileTextPreview';
-
 const isPdfFileMimeType = (mimeType: unknown): boolean =>
   typeof mimeType === 'string' && getMimeTypeBase(mimeType) === 'application/pdf';
 
@@ -362,6 +360,53 @@ export function ReadPdfFile({
         iconOnly={iconOnly}
         buttonRef={opener}
         onOpen={open}
+      />
+    </>
+  );
+}
+
+type ReadXlsxFileProps = AttachmentProps & {
+  iconOnly?: boolean;
+  renderViewer: (props: {
+    descriptor: AttachmentDescriptor;
+    requestClose: () => void;
+    headerActions: ReactNode;
+  }) => ReactNode;
+};
+
+/** Open first, so a large or unsupported workbook can still offer its original download. */
+export function ReadXlsxFile({
+  body,
+  mimeType,
+  url,
+  encInfo,
+  owner,
+  iconOnly,
+  renderViewer,
+}: ReadXlsxFileProps) {
+  const { t } = useTranslation();
+  const opener = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const requestClose = () => setOpen(false);
+  const descriptor = describeAttachment({ owner, url, mimeType, encInfo }, 'xlsx', body);
+  return (
+    <>
+      {open && (
+        <ViewerOverlay label={body} onClose={requestClose} focusDialog returnFocusTo={opener}>
+          {renderViewer({
+            descriptor,
+            requestClose,
+            headerActions: <DockAttachmentButton descriptor={descriptor} />,
+          })}
+        </ViewerOverlay>
+      )}
+      <OpenButton
+        body={body}
+        status="idle"
+        defaultText={t('sharedUi.fileContent.openFile')}
+        iconOnly={iconOnly}
+        buttonRef={opener}
+        onOpen={() => setOpen(true)}
       />
     </>
   );

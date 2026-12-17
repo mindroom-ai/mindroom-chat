@@ -108,6 +108,7 @@ import {
 } from './roomInputAttachmentAccess';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
+import { useReportComposerWork } from './useReportComposerWork';
 import { useKeptComposerState } from './useKeptComposerState';
 import { useOptionalClientConfig } from '../config/useClientConfig';
 import {
@@ -323,7 +324,8 @@ export function RoomInput({
   // Another view of the room (a plugin's thread view) has a reply of its own. Fork and staged
   // drafts take none: a room's timeline reply stays with that room's own composer.
   const view = useConversationDraftView();
-  const viewReplyDraft = useAtomValue(composerReplyDraftAtom(roomId, view));
+  const replyAtom = composerReplyDraftAtom(roomId, view);
+  const viewReplyDraft = useAtomValue(replyAtom);
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
   // The placeholder says where sent text goes: into the thread it joins, or, from the timeline, a
   // new thread only where every agent of the room answers in threads (mode `thread`); mixed or
@@ -772,6 +774,11 @@ export function RoomInput({
     canStartInstruction: dictation.canStartInstruction,
   });
   const { clear: clearAiEdit, onChange: onAiEditChange, onKeyDown: onAiEditKeyDown } = aiEdit;
+  useReportComposerWork(
+    replyAtom,
+    attachments.itemsAtom,
+    !!aiEdit.panel || waitingForModel || dictation.voiceFallbackPending
+  );
 
   // Every text message says what MindRoom does with it should it arrive while an agent replies
   // in its thread; the send session keeps it on the message for a retry. A question asked from

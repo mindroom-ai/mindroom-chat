@@ -76,6 +76,8 @@ export const TitleRow = style({
 // conversation (the banner measures it).
 export const PhoneTitleRow = style({ rowGap: config.space.S100 });
 
+export const LeadingActions = style({ gridColumn: 1, gridRow: 1 });
+
 // A compact banner's row too narrow to hold the whole title beside its buttons (a small phone, a
 // narrow pane, Page Zoom; the banner measures it) gives the title the banner's full width under
 // them. The title follows the buttons in the DOM there, so the tab order reads as the screen does.

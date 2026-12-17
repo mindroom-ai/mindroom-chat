@@ -2,12 +2,12 @@ import { _resetIOSDetectionForTests, type Virtualizer } from '@tanstack/react-vi
 import { vi } from 'vitest';
 
 export const scrollGeometry = (getHeight: () => number, initialViewportHeight: number) => {
-  const viewport = { height: initialViewportHeight };
+  const viewport = { height: initialViewportHeight, width: 390 };
   const element = document.createElement('div');
   Object.defineProperties(element, {
-    clientWidth: { value: 390 },
+    clientWidth: { get: () => Math.round(viewport.width) },
     clientHeight: { get: () => viewport.height },
-    offsetWidth: { value: 390 },
+    offsetWidth: { get: () => Math.round(viewport.width) },
     offsetHeight: { get: () => viewport.height },
     scrollHeight: { get: () => (viewport.height > 0 ? Math.max(viewport.height, getHeight()) : 0) },
   });

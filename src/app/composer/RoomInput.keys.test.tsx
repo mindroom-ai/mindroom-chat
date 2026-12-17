@@ -30,13 +30,16 @@ import { UserMentionAutocomplete } from '../editor/autocomplete/UserMentionAutoc
 import { ThreadModelPicker } from '../models/ModelPicker';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import {
+  ConversationDraftViewContext,
   ConversationViewContext,
   composerStateKey,
+  createComposerWorkSignal,
   shownConversationViewsAtom,
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import {
+  composerUploadItemsAtom,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
@@ -258,7 +261,8 @@ vi.mock('../matrix/send/roomInputUploadPreparation', () => ({
   createRoomUploadItems: vi.fn(),
 }));
 vi.mock('./useRoomInputAttachments', () => ({
-  useRoomInputAttachments: () => ({
+  useRoomInputAttachments: ({ roomId }: { roomId: string }) => ({
+    itemsAtom: composerUploadItemsAtom(roomId, undefined),
     access: {
       snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
       remove: (_roomId: string, files: TUploadContent[]) => {
@@ -312,6 +316,7 @@ vi.mock('./dictation/useRoomInputDictation', () => ({
     available: false,
     blocksSubmit: false,
     canSend: state.dictating,
+    voiceFallbackPending: false,
     active: state.dictating,
     disabled: true,
     label: 'Dictate',
@@ -361,6 +366,7 @@ type ComposerProps = {
   forkFrom?: { roomId?: string; threadId: string; eventId: string };
   threadingEnabled?: boolean;
   onPollOpenerChange?: RoomInputProps['onPollOpenerChange'];
+  draftView?: React.ContextType<typeof ConversationDraftViewContext>;
   /** The key of the conversation view the composer is in, other than the room page. */
   view?: string;
 };
@@ -376,6 +382,7 @@ const mountComposer = async (
     store = createStore(),
     room = { roomId: '!room:example.org', name: 'Room' } as unknown as Room,
     view,
+    draftView,
     ...props
   }: ComposerProps = {}
 ) => {
@@ -383,13 +390,15 @@ const mountComposer = async (
   const element = (
     <Provider store={store}>
       <ConversationViewContext value={view}>
-        <RoomInput
-          editor={editor}
-          fileDropContainerRef={createRef()}
-          roomId={room.roomId}
-          room={room}
-          {...props}
-        />
+        <ConversationDraftViewContext value={draftView}>
+          <RoomInput
+            editor={editor}
+            fileDropContainerRef={createRef()}
+            roomId={room.roomId}
+            room={room}
+            {...props}
+          />
+        </ConversationDraftViewContext>
       </ConversationViewContext>
     </Provider>
   );
@@ -544,7 +553,14 @@ describe('sending after a thread model pick', () => {
 
   it.each(['preflight', 'ack'])('holds one Enter through a delayed %s', async (delay) => {
     const { room, controller, send, getUserDeviceInfo, devices, ack } = await setupModelChange();
-    await mountComposer(followUpDraft, { room, threadId: modelThread });
+    const store = createStore();
+    const composerWork = createComposerWorkSignal();
+    await mountComposer(followUpDraft, {
+      room,
+      threadId: modelThread,
+      store,
+      draftView: { composerWork },
+    });
     let finish!: () => void;
     getUserDeviceInfo.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -566,8 +582,10 @@ describe('sending after a thread model pick', () => {
     };
     if (delay === 'ack') await finishPreflight();
     expect(modelWaitStatuses()).toHaveLength(0);
+    expect(store.get(composerWork)).toBe(false);
     await pressEnter();
     expect(modelWaitStatuses()).toHaveLength(1);
+    expect(store.get(composerWork)).toBe(true);
     expect(modelWaitStatuses()[0]!.children).toContain(modelWaitLabel);
     expect(send).toHaveBeenCalledTimes(delay === 'ack' ? 1 : 0);
     expect(state.resetEditor).not.toHaveBeenCalled();
@@ -581,6 +599,7 @@ describe('sending after a thread model pick', () => {
       ack();
     });
     expect(modelWaitStatuses()).toHaveLength(0);
+    expect(store.get(composerWork)).toBe(false);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenLastCalledWith(
       room.roomId,

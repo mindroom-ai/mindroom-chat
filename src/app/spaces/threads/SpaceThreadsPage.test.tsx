@@ -544,6 +544,11 @@ describe('SpaceThreadsPage', () => {
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
       returnToOrigin: true,
       overviewCard: getCrossRoomThreadIndexKey(ROOM_ENG, '$t-eng'),
+      listOrder: [
+        { roomId: ROOM_ENG, threadId: '$t-eng' },
+        { roomId: ROOM_DES, threadId: '$t-des' },
+        { roomId: ROOM_OPS, threadId: '$t-ops' },
+      ],
     });
   });
 

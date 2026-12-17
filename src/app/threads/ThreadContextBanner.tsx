@@ -70,6 +70,8 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   ThreadBannerActions,
   ThreadBannerBackButton,
+  ThreadBannerStepButtons,
+  type ThreadStepActions,
   ThreadBannerMoveActions,
   type ThreadMoveActions,
 } from './ThreadBannerChrome';
@@ -78,7 +80,7 @@ import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { ownDirectionBlock, ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { getThreadRootTitle, ThreadRootTitle } from './ThreadRootTitle';
-import { InlineThreadTitleEditor } from './InlineThreadTitleEditor';
+import { InlineThreadTitleEditor, useInlineThreadTitleEdit } from './InlineThreadTitleEditor';
 import { ThreadHeaderSlot } from './ThreadHeaderSlot';
 
 const ThreadActionsMenu = lazy(() =>
@@ -98,6 +100,7 @@ export interface ThreadContextBannerProps extends ThreadMoveActions {
   threadId: string;
   summaryInfo?: ThreadSummaryInfo;
   onExitThread: () => void;
+  threadSteps?: ThreadStepActions;
   /** Takes the thread's column beside the room's messages from filling the page (More menu). */
   onShowBeside?: () => void;
   /** Fills the room page with the thread's column (More menu). */
@@ -293,6 +296,7 @@ export function ThreadContextBanner({
   threadId,
   summaryInfo,
   onExitThread,
+  threadSteps,
   onShowBeside,
   onShowFull,
   onClose,
@@ -523,6 +527,8 @@ export function ThreadContextBanner({
   // Without an AI summary, the start of the thread's first message is its title.
   const rootTitle = getThreadRootTitle(room, headerRecord.presentation, t);
   const title = headerModel.summaryText || rootTitle;
+  const titleVisible = !collapsed && !!title;
+  const titleEdit = useInlineThreadTitleEdit(room.roomId, threadRootId, titleVisible);
   const rowLayout = usePhoneRowLayout(wholeTitle ? titleRow : null, title);
   const narrowRow = rowLayout === 'narrow';
   const inRowOrder = (items: [title: React.ReactNode, actions: React.ReactNode]) =>
@@ -563,6 +569,16 @@ export function ThreadContextBanner({
       onClose={onClose}
     />
   );
+
+  const leadingActions =
+    threadSteps && !onClose ? (
+      <Box alignItems="Center" gap="100" shrink="No" className={css.LeadingActions}>
+        {backButton}
+        <ThreadBannerStepButtons editingTitle={!!titleEdit.shown} {...threadSteps} />
+      </Box>
+    ) : (
+      backButton
+    );
 
   const moveActions = <ThreadBannerMoveActions {...{ onSwap, onExpand }} />;
   return (
@@ -634,7 +650,7 @@ export function ThreadContextBanner({
           // Collapsed to back and Show details; the tint still says resolved or snoozed, and
           // auto-approval and an active permissions grant stay in view.
           <Box alignItems="Center" gap="100">
-            {backButton}
+            {leadingActions}
             <AutoApproveChip room={room} threadId={threadId} />
             <ThreadApprovalPermissions />
             {pluginControls}
@@ -672,7 +688,7 @@ export function ThreadContextBanner({
               rowLayout === 'stacked' && css.StackedPhoneTitleRow
             )}
           >
-            {backButton}
+            {leadingActions}
             {/* Keyed, so a title under the buttons follows them in the DOM and keeps its state. */}
             {inRowOrder([
               <div key="title" className={css.TitleColumn}>
@@ -711,8 +727,13 @@ export function ThreadContextBanner({
                         {sourceName}
                       </Text>
                     )}
-                    {title && (
-                      <InlineThreadTitleEditor room={room} rootId={threadRootId} text={title}>
+                    {titleVisible && (
+                      <InlineThreadTitleEditor
+                        room={room}
+                        rootId={threadRootId}
+                        text={title}
+                        edit={titleEdit}
+                      >
                         {({ onDoubleClick, hint }) =>
                           headerModel.summaryText ? (
                             <Text

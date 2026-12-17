@@ -14,7 +14,13 @@ import {
   type MindroomFetch,
   type MindroomRequestInit,
 } from '../../lib/mindroomHttp';
+import {
+  ConversationDraftViewContext,
+  createComposerWorkSignal,
+} from '../../navigation/conversationView';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
+import { runShortcut } from '../../shortcuts/useShortcut';
+import { ThreadBannerStepButtons } from '../../threads/ThreadBannerChrome';
 import { toPlainText } from '../../editor/output';
 import { BlockType } from '../../editor/types';
 import { beginLiveCapture, instructionMicAtom, parkLiveCapture } from '../capture/liveCapture';
@@ -25,6 +31,8 @@ import type {
 } from '../dictation/dictationAudioCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
+import { composerReplyDraftAtom, composerUploadItemsAtom } from '../roomInputDrafts';
+import { useReportComposerWork } from '../useReportComposerWork';
 import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
 import { Anchor, Docked, PhoneSelection } from './ComposerAiEdit.css';
 import { useComposerAiEdit } from './useComposerAiEdit';
@@ -123,6 +131,7 @@ async function mount({
   initialDraft,
   ownerKey,
   recipientId,
+  next,
 }: {
   text?: string;
   status?: Response;
@@ -133,6 +142,7 @@ async function mount({
   initialDraft?: Descendant[];
   ownerKey?: string;
   recipientId?: string;
+  next?: () => boolean;
 } = {}) {
   const roomId = `!room${++nextRoom}:example.org`;
   send.mockImplementation(async (path) => {
@@ -144,6 +154,7 @@ async function mount({
   const draft: Descendant[] = initialDraft ?? [{ type: BlockType.Paragraph, children: [{ text }] }];
   const sent = vi.fn<(body: string) => void>();
   const pillRendered = vi.fn();
+  const draftView = next ? { composerWork: createComposerWorkSignal() } : undefined;
   function Harness({
     id,
     autocomplete,
@@ -169,6 +180,11 @@ async function mount({
       trackSelectionRange: !phoneLayout,
       transcriber: voice ? () => voice : undefined,
     });
+    useReportComposerWork(
+      composerReplyDraftAtom(id, undefined),
+      composerUploadItemsAtom(id, undefined),
+      !!ai.panel
+    );
     return (
       <div ref={container} className={Anchor}>
         {!ai.panel && ai.selection && (
@@ -219,13 +235,16 @@ async function mount({
     act(async () =>
       root.render(
         <Provider store={store}>
-          <Harness
-            id={id}
-            autocomplete={autocomplete}
-            recipient={recipient}
-            phoneLayout={phoneLayout}
-            hidden={hidden}
-          />
+          <ConversationDraftViewContext value={draftView}>
+            {next && <ThreadBannerStepButtons editingTitle={false} next={next} />}
+            <Harness
+              id={id}
+              autocomplete={autocomplete}
+              recipient={recipient}
+              phoneLayout={phoneLayout}
+              hidden={hidden}
+            />
+          </ConversationDraftViewContext>
         </Provider>
       )
     );
@@ -240,7 +259,18 @@ async function mount({
   const select = (start: number, end: number) =>
     selectRange({ anchor: { path: [0, 0], offset: start }, focus: { path: [0, 0], offset: end } });
   const content = () => toPlainText(editor.children);
-  return { editor, content, select, selectRange, editable, render, store, sent, pillRendered };
+  return {
+    editor,
+    content,
+    select,
+    selectRange,
+    editable,
+    render,
+    store,
+    sent,
+    pillRendered,
+    roomId,
+  };
 }
 const find = (name: string) =>
   [...host.querySelectorAll('button')].find(
@@ -786,6 +816,56 @@ it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to
   expect(find('Keep')).toBeUndefined();
   await act(async () => editor.undo());
   expect(content()).toBe('A rough sentence.');
+});
+
+it('blocks thread stepping through an AI prompt, review, and retry until Undo', async () => {
+  const next = vi.fn(() => true);
+  const { content, store, roomId } = await mount({ next });
+  const chevron = find('Focus the next thread')!;
+  const nextShortcut = () => runShortcut('nextThread', new KeyboardEvent('keydown'));
+  const expectBlocked = () => {
+    expect(chevron.disabled).toBe(true);
+    chevron.click();
+    expect(nextShortcut()).toBe(false);
+    expect(next).not.toHaveBeenCalled();
+  };
+
+  // Starting a paste may precede the banner's next render.
+  const { pendingStaging } = composerUploadItemsAtom(roomId, undefined);
+  await act(async () => {
+    expect(chevron.disabled).toBe(false);
+    store.set(pendingStaging, 1);
+    chevron.click();
+    expect(nextShortcut()).toBe(false);
+    expect(next).not.toHaveBeenCalled();
+    store.set(pendingStaging, 0);
+  });
+
+  await click('AI edit');
+  const prompt = host.querySelector<HTMLInputElement>('input')!;
+  prompt.value = 'Be precise';
+  expectBlocked();
+  expect(prompt.value).toBe('Be precise');
+  send.mockResolvedValueOnce(answer('A precise sentence.'));
+  await key(prompt, 'Enter');
+  expect(content()).toBe('A precise sentence.');
+  expectBlocked();
+
+  let finish!: (response: Response) => void;
+  send.mockReturnValueOnce(
+    new Promise<Response>((resolve) => {
+      finish = resolve;
+    })
+  );
+  await click('Retry');
+  expectBlocked();
+  await act(async () => finish(answer('A clearer sentence.')));
+  expect(content()).toBe('A clearer sentence.');
+  await click('Undo');
+  expect(content()).toBe('A rough sentence.');
+  expect(chevron.disabled).toBe(false);
+  expect(nextShortcut()).toBe(true);
+  expect(next).toHaveBeenCalledOnce();
 });
 
 it('keeps the original range through prompt focus and dismisses review on a manual edit or Send', async () => {

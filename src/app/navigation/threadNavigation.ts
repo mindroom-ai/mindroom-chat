@@ -32,6 +32,7 @@ import {
 } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
 import { isJoinedRoom } from './routeVisibility';
+import { threadListOrderAt, withThreadListOrder, type ThreadListOrder } from './threadListOrder';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 
 export type NavigateRoomThreadDirect = (
@@ -46,6 +47,8 @@ export type NavigateRoomThreadOptions = NavigateOptions & {
   preserveOverviewOrigin?: boolean;
   preserveRoomOrigin?: boolean;
   overviewCard?: RoomThreadExitTarget['overviewCard'];
+  /** Card order at open; passing the active order with replace steps within that visit. */
+  listOrder?: ThreadListOrder;
 };
 
 /** Electron has browser history controls at any width; phones keep a one-step swipe/Back. */
@@ -269,6 +272,7 @@ export const navigateToRoomThread = ({
     preserveOverviewOrigin,
     preserveRoomOrigin,
     overviewCard,
+    listOrder,
     ...navigateOpts
   } = opts ?? {};
   const routerOpts: NavigateOptions | undefined = opts ? navigateOpts : undefined;
@@ -278,7 +282,21 @@ export const navigateToRoomThread = ({
           replace: routerOpts?.replace,
         })?.target
       : undefined;
+  // A step keeps the recorded list origin, even if the Space's live room scope has changed.
+  const listSource =
+    listOrder &&
+    routerOpts?.replace &&
+    overviewRoute &&
+    threadListOrderAt(overviewRoute.mx, overviewRoute.location.state) === listOrder
+      ? getLocationRoomThreadExitTarget(overviewRoute.location)
+      : undefined;
+  const listOrigin =
+    listSource &&
+    overviewRoute &&
+    resolveSameRoomOrigin(overviewRoute, listSource.roomId, getSessionId());
+  if (listOrder && routerOpts?.replace && !listOrigin) return;
   const inherited =
+    listOrigin ??
     inheritedOverview ??
     (preserveRoomOrigin && overviewRoute && routerOpts?.replace
       ? resolveSameRoomOrigin(overviewRoute, roomId, getSessionId())
@@ -307,7 +325,7 @@ export const navigateToRoomThread = ({
       ? getRouterHistoryIndex(getHistoryState())
       : undefined;
   const exitTarget = origin
-    ? { ...origin, roomId, threadId }
+    ? { ...origin, roomId, threadId, ...(listOrigin?.overviewCard && { overviewCard }) }
     : push
       ? {
           exitPath: location && joinPathComponent(location),
@@ -326,7 +344,11 @@ export const navigateToRoomThread = ({
         ...routerOpts,
         ...(replaceInherited ? { replace: true } : {}),
         state: withRoomThreadExitTargetState(
-          origin ? withoutPendingThreadOriginState(routerOpts?.state) : routerOpts?.state,
+          listOrder && overviewRoute
+            ? withThreadListOrder(overviewRoute.mx, routerOpts?.state, listOrder)
+            : origin
+              ? withoutPendingThreadOriginState(routerOpts?.state)
+              : routerOpts?.state,
           exitTarget
         ),
       }

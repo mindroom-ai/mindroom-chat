@@ -1,10 +1,16 @@
-import type { MouseEvent, ReactNode, RefObject } from 'react';
+import { useContext, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Box, Icon, IconButton, Icons } from 'folds';
+import { useAtomValue, useStore } from 'jotai';
+import { hasOpenOverlay } from '../lib/openOverlay';
+import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';
+import { useComposerWork } from '../navigation/conversationView';
+import { useUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
-import type { ShortcutId } from '../shortcuts/shortcuts';
+import { fieldStateOf, SHORTCUTS, type ShortcutId } from '../shortcuts/shortcuts';
+import { useShortcut } from '../shortcuts/useShortcut';
 import { IconTooltip } from '../ui/IconTooltip';
 import { ExpandIcon, SplitIcon, SwapIcon } from '../ui/panels/panelIcons';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
@@ -54,6 +60,65 @@ export function ThreadBannerBackButton({
       )}
     </IconTooltip>
   );
+}
+
+export type ThreadStepActions = { previous?: () => boolean; next?: () => boolean };
+
+export function ThreadBannerStepButtons({
+  editingTitle,
+  previous,
+  next,
+}: ThreadStepActions & { editingTitle: boolean }) {
+  const { t } = useTranslation();
+  const store = useStore();
+  const timelineEditInProgress = useContext(TimelineEditInProgress);
+  const editInProgress = editingTitle || timelineEditInProgress;
+  const composerWork = useComposerWork();
+  const composerBlocksStep = useAtomValue(composerWork);
+  const unsavedAnswers = useUnsavedAnswers();
+  const answersBlockStep = useAtomValue(unsavedAnswers).length > 0;
+  const runStep = (run?: () => boolean) =>
+    !editInProgress &&
+    !store.get(composerWork) &&
+    !store.get(unsavedAnswers).length &&
+    (run?.() ?? false);
+  const step = (event: KeyboardEvent, run?: () => boolean) => {
+    const { target } = event;
+    return (
+      !(target instanceof Element && target.closest('[data-side-panel-host]')) &&
+      fieldStateOf(target) !== 'text' &&
+      !hasOpenOverlay() &&
+      runStep(run)
+    );
+  };
+  useShortcut('previousThread', (event) => step(event, previous));
+  useShortcut('nextThread', (event) => step(event, next));
+
+  const buttons = [
+    { shortcut: 'previousThread', run: previous, icon: Icons.ChevronTop },
+    { shortcut: 'nextThread', run: next, icon: Icons.ChevronBottom },
+  ] as const;
+  return buttons.map(({ shortcut, run, icon }) => {
+    const label = t(SHORTCUTS[shortcut].labelKey);
+    return (
+      <IconTooltip key={shortcut} label={label} shortcut={shortcut}>
+        {(ref) => (
+          <IconButton
+            ref={ref}
+            className={toolbarCss.MessageOptionsButton}
+            variant="SurfaceVariant"
+            fill="None"
+            aria-label={label}
+            {...shortcutAttributes(shortcut)}
+            disabled={composerBlocksStep || answersBlockStep || editInProgress || !run}
+            onClick={() => runStep(run)}
+          >
+            <Icon src={icon} size="100" />
+          </IconButton>
+        )}
+      </IconTooltip>
+    );
+  });
 }
 
 export type ThreadMoveActions = {
