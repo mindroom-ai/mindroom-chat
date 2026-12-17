@@ -125,12 +125,13 @@ describe('QuestionCard', () => {
         },
       }),
     };
-    const mx = {
+    if (liveRoom) liveRoom.client.store.storeRoom(liveRoom);
+    const mx = liveRoom?.client ?? ({
       getUserId: () => VIEWER,
       getRoom: (roomId: string) => (roomId === ROOM_ID ? room : null),
       on: () => undefined,
       removeListener: () => undefined,
-    } as unknown as MatrixClient;
+    } as unknown as MatrixClient);
     act(() =>
       root.render(
         <MatrixClientProvider value={mx}>
@@ -292,6 +293,36 @@ describe('QuestionCard', () => {
     expect(buttons()).toEqual([chosen]);
   });
 
+  it('does not retarget an original card to a newer edit that reuses its choices', async () => {
+    const { answerQuestion: realAnswer } = await vi.importActual<
+      typeof import('../reactions/answerQuestion')
+    >('../reactions/answerQuestion');
+    answerQuestion.mockImplementationOnce(realAnswer);
+    const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+    const room = new Room(ROOM_ID, mx, VIEWER);
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$sent' });
+    const content = questionContent(QUESTION_HTML);
+    render(content, [], {
+      liveRoom: room,
+      registerQuestion: (event) => {
+        room.addKnownEvent(event);
+        // The held SDK message got an edit, but this row still displays the original.
+        event.makeReplaced(new MatrixEvent({
+          ...event.event,
+          event_id: '$new-revision',
+          origin_server_ts: 2,
+          content: {
+            'm.new_content': content,
+            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$q' },
+          },
+        }));
+      },
+    });
+    await act(async () => buttons()[1]?.click());
+    expect(send).not.toHaveBeenCalled();
+    expect(card()?.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
   it('updates on the first committed reference and keeps its choice over a losing reaction', async () => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
     const room = new Room(ROOM_ID, mx, VIEWER);
@@ -332,7 +363,6 @@ describe('QuestionCard', () => {
       const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       const room = new Room(ROOM_ID, mx, VIEWER);
-      mx.store.storeRoom(room);
       onTestFinished(aggregateSyncedQuestionAnswers(mx));
       const rootEvent = new MatrixEvent({
         event_id: '$root',
