@@ -350,6 +350,60 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertEqual(snapshot.events.map(\.name), [.sceneInactive])
     }
 
+    @MainActor
+    func testExplicitResourceClearRejectsFailedWriteAndRetriesAcrossSessions() async throws {
+        let directory = try temporaryDirectory()
+        let sample = MindRoomPreExitResources.Sample(ageMs: 10, reason: .hidden, gauges: ["dom_nodes": 12])
+        let first = makeStore(directory: directory, sessionId: firstSession)
+        first.record(name: .webViewTerminated, data: .init(preExitResources: .init(samples: [sample], hostPressure: [])))
+        _ = first.read()
+
+        var writes = 0
+        let store = makeStore(directory: directory, sessionId: secondSession, atomicWrite: { data, url in
+            writes += 1
+            if writes == 3 { throw CocoaError(.fileWriteUnknown) }
+            try MindRoomDiagnosticsStore.defaultAtomicWrite(data, url)
+        })
+        let pressure = MindRoomPreExitResources.Pressure(ageMs: 11, level: .critical)
+        store.record(name: .webViewTerminated, data: .init(
+            loading: true, preExitResources: .init(samples: [sample], hostPressure: [pressure])
+        ))
+        store.record(name: .webViewTerminationReason, data: .init(osLogStatus: .available, webContentFootprintMb: 128))
+        let original = store.read()
+
+        let plugin = MindRoomDiagnosticsPlugin(recorder: MindRoomDiagnosticsRecorder(store: store))
+        func clear(expectSuccess: Bool) async throws {
+            let done = expectation(description: "Clear finishes")
+            let call = try XCTUnwrap(CAPPluginCall(
+                callbackId: "native-diagnostics-clear-test", methodName: "clearResourceSamples",
+                options: ["includeArchived": true],
+                success: { _, _ in
+                    XCTAssertTrue(expectSuccess)
+                    done.fulfill()
+                },
+                error: { _ in
+                    XCTAssertFalse(expectSuccess)
+                    done.fulfill()
+                }
+            ))
+            plugin.clearResourceSamples(call)
+            await fulfillment(of: [done], timeout: 3)
+        }
+
+        try await clear(expectSuccess: false)
+        XCTAssertEqual(makeStore(directory: directory, sessionId: secondSession).read().events, original.events)
+        try await clear(expectSuccess: true)
+        let saved = makeStore(directory: directory, sessionId: secondSession).read()
+        XCTAssertEqual(saved.events.map(\.name), original.events.map(\.name))
+        XCTAssertEqual(saved.events.map(\.sessionId), [firstSession, secondSession, secondSession])
+        XCTAssertNil(saved.events.first?.data)
+        XCTAssertEqual(saved.events.dropFirst().first?.data, .init(
+            loading: true, preExitResources: .init(samples: [], hostPressure: [pressure])
+        ))
+        XCTAssertEqual(saved.events.last, original.events.last)
+        XCTAssertEqual(saved.events, store.read().events)
+    }
+
     func testUnknownPersistedFieldsAreStrippedBeforeExport() throws {
         let directory = try temporaryDirectory()
         let firstStore = makeStore(directory: directory, sessionId: firstSession)

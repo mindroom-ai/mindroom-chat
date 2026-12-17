@@ -6,6 +6,11 @@ import {
   type DeepTraceRuntimeStatus,
 } from './deepTrace';
 import { installMemoryHooks, readMediaMemory, readWasmMemoryMb } from './mediaMemory';
+import {
+  clearNativeResourceSamples,
+  recordNativeResourceSample,
+  type MemorySampleReason,
+} from './nativeDiagnosticsBridge';
 
 /**
  * Memory figures in the deep trace. The iOS app is killed for memory without a word in the web
@@ -18,10 +23,6 @@ import { installMemoryHooks, readMediaMemory, readWasmMemoryMb } from './mediaMe
  */
 
 export const MEMORY_SAMPLE_INTERVAL_MS = 60_000;
-
-/** Why a sample was taken; recorded as a `reason_<reason>` flag, since trace data keeps no text. */
-export type MemorySampleReason =
-  'start' | 'interval' | 'hidden' | 'thread_open' | 'plugin_panel_open' | 'plugin_panel_close';
 
 /** Reads one counter; undefined where it does not apply. It must not walk events or allocate much. */
 export type MemoryGauge = () => number | undefined;
@@ -126,15 +127,18 @@ export const sampleMemory = (reason: MemorySampleReason): void => {
     reason === 'plugin_panel_close';
   // Its own event, as the sample would pass the field limit; queued first, so the sample's flush
   // writes it too.
+  let media: ReturnType<typeof readMediaMemory> | undefined;
   try {
+    media = readMediaMemory();
     recordDeepTraceEvent(
       'memory.media',
-      { [`reason_${reason}`]: true, ...readMediaMemory() },
+      { [`reason_${reason}`]: true, ...media },
       { flush: false }
     );
   } catch {
     // The media counters are left out; the sample still counts.
   }
+  recordNativeResourceSample(reason, data, media);
   recordDeepTraceEvent('memory.sample', data, { flush });
 };
 
@@ -185,6 +189,7 @@ export const startMemorySampler = (): (() => void) => {
       startTimer();
       return;
     }
+    clearNativeResourceSamples();
     document.removeEventListener('visibilitychange', onVisibility);
     stopTimer();
   });
@@ -193,6 +198,7 @@ export const startMemorySampler = (): (() => void) => {
     if (stopSampler !== stop) return;
     stopSampler = undefined;
     unsubscribe();
+    if (recording) clearNativeResourceSamples();
     uninstallHooks?.();
     uninstallHooks = undefined;
     document.removeEventListener('visibilitychange', onVisibility);

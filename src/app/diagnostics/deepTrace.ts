@@ -20,6 +20,7 @@ import {
   readAbnormalFlightRecorderSession,
   setFlightRecorderLastAction,
 } from './flightRecorder';
+import { clearNativeDeepTraceSamples } from './nativeDiagnosticsBridge';
 
 export const DEEP_TRACE_SCHEMA_VERSION = 1;
 export const DEEP_TRACE_ENABLED_KEY = 'mindroom.diagnostics.deepTrace.enabled.v1';
@@ -440,7 +441,8 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
       if (item === null || typeof item === 'boolean') return true;
       return typeof item === 'number' && Number.isFinite(item);
     })
-    .slice(0, MAX_DATA_FIELDS);
+    // The retained SDK/cache gauges share the existing sample event.
+    .slice(0, name === 'memory.sample' ? Math.max(18, MAX_DATA_FIELDS) : MAX_DATA_FIELDS);
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 };
 
@@ -1754,7 +1756,7 @@ export const clearDeepTrace = async (): Promise<void> => {
     // after any already queued write transaction, and the abandoned batch cannot retry.
     target.flushPromise = undefined;
   }
-  await Promise.all([clearLiveStore(), clearAbnormalStore(storage)]);
+  await Promise.all([clearNativeDeepTraceSamples(), clearLiveStore(), clearAbnormalStore(storage)]);
   removeStorageItemSafe(storage, DEEP_TRACE_FAILURE_KEY);
   if (target) {
     target.lastFailure = null;
