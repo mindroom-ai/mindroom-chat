@@ -68,8 +68,11 @@ const setup = async (page: Page, unreadLanding = false) => {
     'The test report and the QA checklist are in the package.',
     inThread
   );
-  if (unreadLanding) await send(agent.accessToken, 'The artifact list is confirmed.', inThread);
-  const last = await send(reader.accessToken, MID_TURN, inThread);
+  const last = await send(
+    unreadLanding ? agent.accessToken : reader.accessToken,
+    MID_TURN,
+    inThread
+  );
   await postReadReceipt(HS, reader.accessToken, roomId, unreadLanding ? read : last, rootId);
   const receipts = trackReads(page)(rootId);
   const finish = () =>
@@ -103,13 +106,15 @@ const setup = async (page: Page, unreadLanding = false) => {
   const scroll = rows.locator('xpath=../..');
   const preview = card.locator('[data-compact-card-preview]');
   const midTurn = rows.getByText(MID_TURN, { exact: true });
+  // Intersection alone also succeeds while the opening rows are hidden.
+  await expect(midTurn).toBeVisible();
   await expect(midTurn).toBeInViewport();
   if (unreadLanding) {
     await expect(page.getByRole('separator', { name: 'New Messages' })).toBeInViewport();
     await expect.poll(() => receipts.acknowledged).toContain(last);
   }
   await expect(reply).toHaveCount(0); // Exercise the measurement of an unmounted row.
-  await expect(preview).toHaveText(`Riley: ${MID_TURN}`);
+  await expect(preview).toHaveText(`${unreadLanding ? 'Scout' : 'Riley'}: ${MID_TURN}`);
   return {
     reply,
     midTurn,
