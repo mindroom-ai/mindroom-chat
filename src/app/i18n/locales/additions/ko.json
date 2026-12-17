@@ -1818,6 +1818,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "연결을 관리하기 전에 이 기기에서 이 계정에 사용할 신뢰할 수 있는 MindRoom 서버를 선택하고 저장하세요.",
+      "chooseServer": "연결을 관리할 MindRoom 서버를 선택하세요.",
+      "untrustedServer": "이 링크에 지정된 서버는 이 계정에서 사용할 수 없습니다. 계속하려면 신뢰할 수 있는 서버를 선택하세요.",
+      "loading": "연결을 불러오는 중…",
+      "unsupported": "이 MindRoom 서버는 Chat 내 연결 관리를 지원하지 않습니다. 대신 브라우저에서 포털을 여세요.",
+      "denied": "이 서버는 이 계정에 연결 관리 권한을 허용하지 않았습니다.",
+      "unavailable": "이 서버에서 연결을 불러오지 못했습니다.",
+      "browserFailed": "브라우저를 열지 못했습니다. 다시 시도하세요."
+    },
+    "connectionsNav": {
+      "description": "에이전트가 사용하는 계정, 키, 연락처, 앱을 관리합니다.",
+      "sidebarLabel": "사이드바에 연결 표시",
+      "sidebarDescription": "숨겨도 홈의 ⋮ 메뉴에서 연결을 열 수 있습니다. 이 설정은 모든 기기에서 동기화됩니다.",
+      "manageAccounts": "계정 관리",
+      "agentServices": "에이전트 연결 관리"
+    },
     "titlebar": {
       "back": "뒤로",
       "forward": "앞으로",

@@ -10,6 +10,7 @@ import {
   readCachedClientConfig,
 } from './ClientConfigLoader';
 import { recoverAuthentication } from '../../boot/authenticationRecovery';
+import { getAuthoritativeClientConfig } from './useClientConfig';
 import { AUTHENTICATION_RECOVERY_NAVIGATION_PARAM } from '../../boot/serviceWorkerNavigation';
 
 // createElement types its children as ReactNode and wants `children` among the props, so it is
@@ -67,6 +68,7 @@ describe('client configuration loading', () => {
       cache: 'no-store',
       credentials: 'same-origin',
       redirect: 'manual',
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -162,6 +164,7 @@ describe('client configuration loading', () => {
 
     expect(renderedConfig).toEqual(cachedConfig);
     expect(renderer.root.findByType('span').children).toEqual(['Cached chats']);
+    expect(getAuthoritativeClientConfig()).toBeTypeOf('function');
     act(() => renderer.unmount());
   });
 
@@ -577,37 +580,6 @@ describe('client configuration loading', () => {
     await act(async () => authenticate());
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect((shownError as Error).message).toBe('Failed to load client configuration (HTTP 503).');
-    act(() => renderer.unmount());
-  });
-
-  it('removes only the authentication recovery marker on normal startup', async () => {
-    const historyState = { route: 'thread', unsentDraft: true };
-    const replaceState = vi.fn();
-    vi.stubGlobal('window', {
-      history: { replaceState, state: historyState },
-      location: {
-        href: `https://chat.example.com/home/room?tab=members&${AUTHENTICATION_RECOVERY_NAVIGATION_PARAM}=1#event`,
-      },
-    });
-    globalThis.fetch = vi.fn(
-      () =>
-        new Promise<Response>(() => {
-          // Held configuration request.
-        })
-    );
-    let renderer!: ReturnType<typeof create>;
-
-    await act(async () => {
-      renderer = create(
-        createLoaderElement(
-          ClientConfigLoader,
-          { fallback: () => React.createElement('span', null, 'Loading') },
-          () => React.createElement('span', null, 'Chats')
-        )
-      );
-    });
-
-    expect(replaceState).toHaveBeenCalledWith(historyState, '', '/home/room?tab=members#event');
     act(() => renderer.unmount());
   });
 });

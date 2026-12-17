@@ -1848,6 +1848,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Kies en bewaar een vertrouwde MindRoom-server voor dit account op dit apparaat voordat je verbindingen beheert.",
+      "chooseServer": "Kies een MindRoom-server om de verbindingen ervan te beheren.",
+      "untrustedServer": "Deze link verwijst naar een server die niet beschikbaar is voor dit account. Kies een vertrouwde server om door te gaan.",
+      "loading": "Verbindingen worden geladen…",
+      "unsupported": "Deze MindRoom-server ondersteunt Verbindingen in Chat niet. Open in plaats daarvan het portaal in je browser.",
+      "denied": "Deze server staat Verbindingen voor dit account niet toe.",
+      "unavailable": "Verbindingen konden niet worden geladen vanaf deze server.",
+      "browserFailed": "De browser kon niet worden geopend. Probeer het opnieuw."
+    },
+    "connectionsNav": {
+      "description": "Beheer de accounts, sleutels, contacten en apps die je agents gebruiken.",
+      "sidebarLabel": "Verbindingen in de zijbalk tonen",
+      "sidebarDescription": "Ook als je Verbindingen verbergt, staat het nog in het ⋮-menu in Home. Deze instelling wordt tussen je apparaten gesynchroniseerd.",
+      "manageAccounts": "Accounts beheren",
+      "agentServices": "Verbindingen van de agent beheren"
+    },
     "titlebar": {
       "back": "Terug",
       "forward": "Vooruit",

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Text, color } from 'folds';
-import { isBundledApp } from '../../lib/nativeShell';
 import { SettingTile } from '../../ui/SettingTile';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
@@ -15,7 +14,7 @@ import { MID_TURN_CHOICES } from '../../composer/ComposerSendButton';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { ComputerSettings } from '../../computer/ComputerSettings';
 import { useComputerServicePreference } from '../../computer/computerServiceSettings';
-import { ConnectedAccountsTile } from '../../connections/ConnectionsSettings';
+import { ConnectionsShortcutTile } from '../../connections/ConnectionsShortcutTile';
 
 /** The mode a tap on Send or Enter sends with while an agent replies; a hold picks another. */
 function MidTurnSendTile() {
@@ -43,11 +42,13 @@ function MidTurnSendTile() {
   );
 }
 
+type MindroomSettingsPageProps = SettingsPageProps & { onNavigate: () => void };
+
 /**
  * MindRoom › Agents & servers: replying and message defaults for agents, connected accounts,
  * and the MindRoom server this account uses on this device for agents' computers.
  */
-export function MindroomSettingsPage({ requestClose }: SettingsPageProps) {
+export function MindroomSettingsPage({ requestClose, onNavigate }: MindroomSettingsPageProps) {
   const { t } = useTranslation();
   const { urls, discovered } = useComputerApiUrls();
   const [, setPreference] = useComputerServicePreference();
@@ -105,7 +106,7 @@ export function MindroomSettingsPage({ requestClose }: SettingsPageProps) {
         />
       </SettingsSection>
       <SettingsSection title={t('featureUi.settings.sections.connectionsComputers')}>
-        {!isBundledApp() && <ConnectedAccountsTile />}
+        <ConnectionsShortcutTile onOpen={onNavigate} />
         <SettingTile
           focusId="computerServerInUse"
           title={t('featureUi.settings.computers.inUse')}

@@ -1848,6 +1848,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Choose and save a trusted MindRoom server for this account on this device before managing connections.",
+      "chooseServer": "Choose a MindRoom server to manage its connections.",
+      "untrustedServer": "This link names a server that is not available to this account. Choose a trusted server to continue.",
+      "loading": "Loading Connections…",
+      "unsupported": "This MindRoom server does not support Connections inside Chat. Open the browser portal instead.",
+      "denied": "This server did not allow Connections for this account.",
+      "unavailable": "Could not load Connections from this server.",
+      "browserFailed": "Could not open the browser. Try again."
+    },
+    "connectionsNav": {
+      "description": "Manage the accounts, keys, contacts, and apps your agents use.",
+      "sidebarLabel": "Show Connections in the sidebar",
+      "sidebarDescription": "When hidden, Connections is still in the ⋮ menu in Home. Synced across your devices.",
+      "manageAccounts": "Manage accounts",
+      "agentServices": "Manage agent connections"
+    },
     "titlebar": {
       "back": "Back",
       "forward": "Forward",

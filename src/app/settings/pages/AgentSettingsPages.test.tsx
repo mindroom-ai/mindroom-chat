@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import React from 'react';
+import { Text } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
@@ -11,12 +13,14 @@ import {
   getComputerServicePreferenceAtom,
   loadComputerServicePreference,
 } from '../../computer/computerServiceSettings';
-import { MindroomSettingsPage } from './AgentSettingsPages';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { settingsModalAtom } from '../../navigation/settingsModal';
+import { SettingsModalRenderer } from '../SettingsModalRenderer';
 
 const ALICE = '@alice:one.example';
 const BOB = '@bob:two.example';
 
-const state = vi.hoisted(() => ({ urls: [] as string[], bundled: false }));
+const state = vi.hoisted(() => ({ urls: [] as string[] }));
 vi.mock('../../computer/useAgentServers', () => ({
   useOpenIdBindingState: () => 'bound',
   useAgentServerDiscovery: (enabled: boolean) => ({
@@ -25,18 +29,8 @@ vi.mock('../../computer/useAgentServers', () => ({
     unavailable: false,
   }),
 }));
-vi.mock('../../lib/nativeShell', () => ({
-  isBundledApp: () => state.bundled,
-}));
-vi.mock('folds', () => ({
-  Box: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  Text: ({ children, role }: { children?: React.ReactNode; role?: string }) => (
-    <span role={role}>{children}</span>
-  ),
-  Button: ({ children, onClick }: { children?: React.ReactNode; onClick?: () => void }) => (
-    <button onClick={onClick}>{children}</button>
-  ),
-  color: { Critical: { Main: 'red' } },
+vi.mock('../../ui/Modal500', () => ({
+  Modal500: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div>,
 }));
 vi.mock('../../ui/SettingTile', () => ({
   SettingTile: ({
@@ -51,7 +45,7 @@ vi.mock('../../ui/SettingTile', () => ({
     children?: React.ReactNode;
   }) => (
     <div data-focus-id={focusId}>
-      <p>{description}</p>
+      <p data-tile-description="">{description}</p>
       {children}
       {after}
     </div>
@@ -70,15 +64,6 @@ vi.mock('../../composer/ComposerSendButton', () => ({
 vi.mock('../../ui/settings/ChoiceButton', () => ({
   ChoiceButton: ({ value }: { value: string }) => <div data-choice-value={value} />,
 }));
-vi.mock('../../ui/settings/SettingsPageFrame', () => ({
-  SettingsPageFrame: ({
-    title,
-    children,
-  }: {
-    title?: React.ReactNode;
-    children?: React.ReactNode;
-  }) => <main data-page-title={title}>{children}</main>,
-}));
 vi.mock('../../ui/settings/SettingsSection', () => ({
   SettingsSection: ({
     title,
@@ -94,15 +79,7 @@ vi.mock('../../ui/settings/SettingsSection', () => ({
   ),
 }));
 vi.mock('../../ui/settings/AdvancedFold', () => ({ AdvancedFold: () => null }));
-vi.mock('../../ui/settings/styles.css', () => ({ SequenceCardStyle: '' }));
 vi.mock('../../computer/ComputerSettings', () => ({ ComputerSettings: () => null }));
-vi.mock('../../connections/ConnectionsSettings', () => ({
-  ConnectedAccountsTile: () => <div data-focus-id="connectedAccounts" />,
-}));
-vi.mock('react-i18next', async () => {
-  const { translateFromEn } = await import('../../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn }) };
-});
 
 const FOUND_HINT = 'Found from your agents, not saved; save it to enter keys here.';
 const FOUND_CHOOSE_HINT =
@@ -110,29 +87,46 @@ const FOUND_CHOOSE_HINT =
 
 let renderer: ReactTestRenderer;
 let store: ReturnType<typeof createStore>;
+let location: ReturnType<typeof useLocation>;
+function LocationObserver() {
+  location = useLocation();
+  return null;
+}
 
-const render = (deploymentUrl?: string, userId = ALICE) =>
+const render = (deploymentUrl?: string, userId = ALICE, showMenu = false) => {
+  store.set(settingsModalAtom, showMenu ? {} : { initialPage: 'mindroom' });
   act(() => {
     renderer = create(
       <Provider store={store}>
         <MatrixClientProvider value={{ getUserId: () => userId } as MatrixClient}>
-          <ClientConfigProvider value={{ mindroom: { computers: { apiUrl: deploymentUrl } } }}>
-            <MindroomSettingsPage requestClose={() => undefined} />
+          <ClientConfigProvider
+            value={{
+              sidebar: { showMindRoom: false },
+              mindroom: { computers: { apiUrl: deploymentUrl } },
+            }}
+          >
+            <MemoryRouter initialEntries={['/direct/room/test/?tab=one']}>
+              <LocationObserver />
+              <ScreenSizeProvider value={ScreenSize.Mobile}>
+                <SettingsModalRenderer />
+              </ScreenSizeProvider>
+            </MemoryRouter>
           </ClientConfigProvider>
         </MatrixClientProvider>
       </Provider>
     );
   });
-const texts = () => renderer.root.findAllByType('span').map((node) => node.children.join(''));
+};
+const texts = () => renderer.root.findAllByType(Text).map((node) => node.props.children);
 const serverInUseTile = () => renderer.root.findByProps({ 'data-focus-id': 'computerServerInUse' });
 const serverDescriptions = () =>
   serverInUseTile()
-    .findAllByType('p')
+    .findAllByProps({ 'data-tile-description': '' })
     .map((node) => node.children.join(''));
 const findUseButton = (host = 'one.example') =>
   serverInUseTile()
     .findAllByType('button')
-    .find((node) => node.findByType('span').children.join('') === `Use ${host}`);
+    .find((node) => node.findByType(Text).props.children === `Use ${host}`);
 
 beforeEach(() => {
   localStorage.clear();
@@ -140,18 +134,27 @@ beforeEach(() => {
   clearComputerServicePreferenceStore(BOB);
   store = createStore();
   state.urls = [];
-  state.bundled = false;
 });
 
 afterEach(() => {
-  act(() => renderer.unmount());
+  act(() => renderer?.unmount());
   vi.restoreAllMocks();
 });
 
 describe('Agents & servers settings page', () => {
-  it('renders Replying, Messages, and Connections & computers sections, hiding Connected accounts in bundled apps', () => {
-    render();
-    expect(renderer.root.findByType('main').props['data-page-title']).toBe('Agents & servers');
+  it('dismisses phone Settings when opening Connections, while Back returns to the menu', () => {
+    render(undefined, ALICE, true);
+    const openAgents = () => {
+      const button = renderer.root
+        .findAllByType('button')
+        .find((node) =>
+          node.findAllByType(Text).some((text) => text.props.children === 'Agents & servers')
+        );
+      act(() => {
+        button!.props.onClick();
+      });
+    };
+    openAgents();
     expect(renderer.root.findAllByType('h3').map((node) => node.children.join(''))).toEqual([
       'Replying',
       'Messages',
@@ -168,13 +171,24 @@ describe('Agents & servers settings page', () => {
       'computerServerInUse',
     ]);
 
-    act(() => renderer.unmount());
-    state.bundled = true;
-    render();
-    expect(renderer.root.findAllByProps({ 'data-focus-id': 'connectedAccounts' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ 'data-focus-id': 'computerServerInUse' })).toHaveLength(
-      1
-    );
+    const back = renderer.root
+      .findAllByType('button')
+      .find((node) => node.props['aria-label'] === 'Back');
+    act(() => {
+      back!.props.onClick();
+    });
+    expect(location.pathname).toBe('/direct/room/test/');
+    openAgents();
+    const tile = renderer.root.findByProps({ 'data-focus-id': 'connectedAccounts' });
+    const shortcut = tile.findByType('button');
+    expect(shortcut.children).toContain('Open Connections');
+    act(() => {
+      shortcut.props.onClick();
+    });
+    expect(location.pathname).toBe('/manage-connections/');
+    expect(location.search).toBe('?view=overview');
+    expect(location.state).toBeNull();
+    expect(store.get(settingsModalAtom)).toBeUndefined();
   });
 
   it('offers to save the server found from the agents only while nothing names one', () => {
@@ -186,7 +200,7 @@ describe('Agents & servers settings page', () => {
     });
     expect(loadComputerServicePreference(ALICE)).toBe('https://one.example');
     expect(store.get(getComputerServicePreferenceAtom(ALICE))).toBe('https://one.example');
-    expect(serverInUseTile().findByType('p').children).toEqual(['https://one.example']);
+    expect(serverDescriptions()).toEqual(['https://one.example']);
     expect(findUseButton()).toBeUndefined();
     expect(texts()).not.toContain(FOUND_HINT);
     act(() => renderer.unmount());
@@ -264,8 +278,8 @@ describe('Agents & servers settings page', () => {
     act(() => {
       findUseButton('one.example')!.props.onClick();
     });
-    const alert = renderer.root.findAllByType('span').find((node) => node.props.role === 'alert');
-    expect(alert?.children).toEqual(['Could not save the computer service on this device.']);
+    const alert = renderer.root.findAllByType(Text).find((node) => node.props.role === 'alert');
+    expect(alert?.props.children).toBe('Could not save the computer service on this device.');
     expect(store.get(getComputerServicePreferenceAtom(ALICE))).toBeNull();
     expect(findUseButton('one.example')).toBeDefined();
     expect(findUseButton('other.example.org:9000')).toBeDefined();

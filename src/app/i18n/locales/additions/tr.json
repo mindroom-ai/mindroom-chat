@@ -1848,6 +1848,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Bağlantıları yönetmeden önce bu cihazda bu hesap için güvenilir bir MindRoom sunucusu seçip kaydedin.",
+      "chooseServer": "Bağlantılarını yönetmek için bir MindRoom sunucusu seçin.",
+      "untrustedServer": "Bu bağlantı, bu hesap için kullanılamayan bir sunucuyu gösteriyor. Devam etmek için güvenilen bir sunucu seçin.",
+      "loading": "Bağlantılar yükleniyor…",
+      "unsupported": "Bu MindRoom sunucusu Chat içinde Bağlantılar’ı desteklemiyor. Bunun yerine portalı tarayıcıda açın.",
+      "denied": "Bu sunucu, bu hesabın Bağlantılar’ı kullanmasına izin vermedi.",
+      "unavailable": "Bağlantılar bu sunucudan yüklenemedi.",
+      "browserFailed": "Tarayıcı açılamadı. Yeniden deneyin."
+    },
+    "connectionsNav": {
+      "description": "Aracılarınızın kullandığı hesapları, anahtarları, kişileri ve uygulamaları yönetin.",
+      "sidebarLabel": "Bağlantıları kenar çubuğunda göster",
+      "sidebarDescription": "Gizlendiğinde Bağlantılar, Ana Sayfa’daki ⋮ menüsünde kalır. Bu ayar cihazlarınız arasında eşitlenir.",
+      "manageAccounts": "Hesapları yönet",
+      "agentServices": "Aracının bağlantılarını yönet"
+    },
     "titlebar": {
       "back": "Geri",
       "forward": "İleri",

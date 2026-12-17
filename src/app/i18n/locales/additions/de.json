@@ -1848,6 +1848,23 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "saveServer": "Wähle einen vertrauenswürdigen MindRoom-Server und speichere ihn für dieses Konto auf diesem Gerät, bevor du Verbindungen verwaltest.",
+      "chooseServer": "Wähle einen MindRoom-Server, um seine Verbindungen zu verwalten.",
+      "untrustedServer": "Der Link verweist auf einen Server, der für dieses Konto nicht verfügbar ist. Wähle einen vertrauenswürdigen Server aus, um fortzufahren.",
+      "loading": "Verbindungen werden geladen…",
+      "unsupported": "Dieser MindRoom-Server unterstützt Verbindungen in Chat nicht. Öffne stattdessen das Portal im Browser.",
+      "denied": "Dieser Server hat Verbindungen für dieses Konto nicht zugelassen.",
+      "unavailable": "Verbindungen konnten von diesem Server nicht geladen werden.",
+      "browserFailed": "Der Browser konnte nicht geöffnet werden. Versuche es erneut."
+    },
+    "connectionsNav": {
+      "description": "Verwalte die Konten, Schlüssel, Kontakte und Apps, die deine Agenten verwenden.",
+      "sidebarLabel": "Verbindungen in der Seitenleiste anzeigen",
+      "sidebarDescription": "Ausgeblendet findest du Verbindungen weiterhin im ⋮-Menü auf der Startseite. Die Einstellung wird auf deinen Geräten synchronisiert.",
+      "manageAccounts": "Konten verwalten",
+      "agentServices": "Agentenverbindungen verwalten"
+    },
     "titlebar": {
       "back": "Zurück",
       "forward": "Vorwärts",
