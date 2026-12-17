@@ -86,17 +86,12 @@ export const mergeMissingEventPowerLevels = (
   return { ...powerLevels, events: { ...existing, ...Object.fromEntries(missing) } };
 };
 
-const activeRunsCheckedRooms = new WeakMap<MatrixClient, Set<string>>();
-const activeRunsInFlightRooms = new WeakMap<MatrixClient, Set<string>>();
+// No entry means the room can still be checked on a later open.
+type ActiveRunsMigration = 'pending' | 'checked';
+const activeRunsMigrations = new WeakMap<MatrixClient, Map<string, ActiveRunsMigration>>();
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const markActiveRunsChecked = (mx: MatrixClient, roomId: string) => {
-  const checked = activeRunsCheckedRooms.get(mx);
-  if (checked) checked.add(roomId);
-  else activeRunsCheckedRooms.set(mx, new Set([roomId]));
-};
 
 /**
  * Best-effort, once-per-room-per-session power-level migration for existing MindRoom rooms created
@@ -109,8 +104,9 @@ export const ensureActiveRunsPowerLevel = async (
   mx: MatrixClient,
   room: Room
 ): Promise<boolean> => {
-  if (activeRunsCheckedRooms.get(mx)?.has(room.roomId)) return false;
-  if (activeRunsInFlightRooms.get(mx)?.has(room.roomId)) return false;
+  const { roomId } = room;
+  let migrations = activeRunsMigrations.get(mx);
+  if (migrations?.has(roomId)) return false;
 
   const powerLevelsEvent = room.currentState
     ?.getStateEvents?.(StateEvent.RoomPowerLevels)
@@ -131,43 +127,28 @@ export const ensureActiveRunsPowerLevel = async (
     readPowerLevel.user(parsed, userId) >= readPowerLevel.state(parsed, StateEvent.RoomPowerLevels);
   if (!canEdit) return false;
 
-  let inFlight = activeRunsInFlightRooms.get(mx);
-  if (!inFlight) {
-    inFlight = new Set();
-    activeRunsInFlightRooms.set(mx, inFlight);
+  if (!migrations) {
+    migrations = new Map();
+    activeRunsMigrations.set(mx, migrations);
   }
-  inFlight.add(room.roomId);
+  migrations.set(roomId, 'pending');
   try {
-    const freshContent: unknown = await mx.getStateEvent(
-      room.roomId,
-      StateEvent.RoomPowerLevels,
-      ''
-    );
+    const freshContent: unknown = await mx.getStateEvent(roomId, StateEvent.RoomPowerLevels, '');
     if (!isRecord(freshContent)) return false;
     const freshEvents = isRecord(freshContent.events) ? freshContent.events : undefined;
-    if (freshEvents?.[MINDROOM_BACKGROUND_JOBS_EVENT] !== 0) {
-      markActiveRunsChecked(mx, room.roomId);
-      return false;
+    const nextLevels =
+      freshEvents?.[MINDROOM_BACKGROUND_JOBS_EVENT] === 0
+        ? mergeMissingEventPowerLevels(freshContent, { [MINDROOM_ACTIVE_RUNS_EVENT]: 0 })
+        : undefined;
+    if (nextLevels) {
+      await mx.sendStateEvent(roomId, StateEvent.RoomPowerLevels as never, nextLevels as never, '');
     }
-    const nextLevels = mergeMissingEventPowerLevels(freshContent, {
-      [MINDROOM_ACTIVE_RUNS_EVENT]: 0,
-    });
-    if (!nextLevels) {
-      markActiveRunsChecked(mx, room.roomId);
-      return false;
-    }
-    await mx.sendStateEvent(
-      room.roomId,
-      StateEvent.RoomPowerLevels as never,
-      nextLevels as never,
-      ''
-    );
-    markActiveRunsChecked(mx, room.roomId);
-    return true;
+    migrations.set(roomId, 'checked');
+    return nextLevels !== undefined;
   } catch {
     return false;
   } finally {
-    inFlight.delete(room.roomId);
+    if (migrations.get(roomId) === 'pending') migrations.delete(roomId);
   }
 };
 
