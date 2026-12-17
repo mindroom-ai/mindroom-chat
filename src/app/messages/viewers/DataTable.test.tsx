@@ -25,6 +25,20 @@ const cells = () => screen.getAllByRole('cell');
 const headings = () => screen.getAllByRole('columnheader');
 const table = () => screen.getByRole('table', { name: 'measurements' });
 
+it('shares proportional column tracks between the header and body with fixed row numbers', () => {
+  render(
+    <DataTable
+      name="measurements"
+      data={{ headers: ['ID', 'Notes'], rows: [['1', 'x'.repeat(80)]] }}
+      showRowNumbers
+    />
+  );
+  const [header, row] = within(table()).getAllByRole('row');
+  const tracks = header?.style.gridTemplateColumns;
+  expect(tracks?.match(/^\d+ch|\d+fr\b/g)).toEqual(['7ch', '6fr', '40fr']);
+  expect(row?.style.gridTemplateColumns).toBe(tracks);
+});
+
 it('only mounts a viewport of rows, supports tri-state numeric sort, and keeps blanks last', () => {
   const data = {
     headers: ['Value'],

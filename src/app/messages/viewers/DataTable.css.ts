@@ -24,6 +24,9 @@ export const Toolbar = style({
   borderBlockEnd: line,
 });
 export const Search = style({ flex: '1 1 10rem', minInlineSize: 0, maxInlineSize: '22rem' });
+export const FilterField = style({
+  '@media': { '(pointer: fine)': { selectors: { '&&': { minBlockSize: toRem(28) } } } },
+});
 export const Count = style({ fontSize: toRem(12), overflowWrap: 'anywhere' });
 export const Banner = style([LargeFileBanner, { flexShrink: 0, fontSize: toRem(13) }]);
 
@@ -39,7 +42,8 @@ export const Viewport = style({
   color: color.SurfaceVariant.OnContainer,
 });
 export const Table = style({
-  inlineSize: 'max-content',
+  // Size to the track minimums when overflowing; max-content also grows fr tracks.
+  inlineSize: 'min-content',
   minInlineSize: '100%',
   fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)',
   fontSize: toRem(13),
@@ -72,6 +76,7 @@ export const VirtualRow = style([
     position: 'absolute',
     insetBlockStart: 0,
     insetInline: 0,
+    selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
   },
 ]);
 export const Cell = style({

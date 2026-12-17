@@ -62,7 +62,8 @@ function columnTracks(data: TableData, showRowNumbers: boolean): string {
       displayCellText(header).length,
       ...sample.map((row) => row[index]?.length ?? 0)
     );
-    return `clamp(6ch, calc(${Math.min(40, chars)}ch + 1.5rem), 40ch)`;
+    const width = Math.min(40, chars);
+    return `minmax(clamp(6ch, calc(${width}ch + 1.5rem), 40ch), ${width}fr)`;
   });
   if (showRowNumbers) tracks.unshift('7ch');
   return tracks.join(' ');
@@ -200,8 +201,8 @@ export function DataTable({
       <div className={css.Toolbar}>
         <div className={css.Search}>
           <TextField
-            appearance="quiet"
             type="search"
+            className={css.FilterField}
             ariaLabel={filterLabel}
             placeholder={filterLabel}
             value={query}
