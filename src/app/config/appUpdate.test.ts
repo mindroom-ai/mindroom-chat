@@ -204,9 +204,11 @@ const fakeWorker = (state: WorkerState, version = 'build-2') => {
   return { worker, moveTo };
 };
 
-const fakeContainer = (registration: unknown) => {
+const fakeContainer = (registration: object | undefined, scope = '/') => {
+  const scopeUrl = new URL(scope, window.location.origin).href;
+  const scoped = registration && Object.assign(registration, { scope: scopeUrl });
   const container = Object.assign(new EventTarget(), {
-    getRegistration: vi.fn(async () => registration),
+    getRegistration: vi.fn(async () => scoped),
     register: vi.fn(),
   });
   vi.stubGlobal('navigator', { serviceWorker: container });
@@ -263,7 +265,7 @@ describe('reloadForNewVersion', () => {
     vi.stubGlobal('fetch', publishes('build-2'));
     vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
     const { worker } = fakeWorker('installed');
-    const container = fakeContainer({ waiting: null, installing: null, active: {} });
+    const container = fakeContainer({ waiting: null, installing: null, active: {} }, '/team/chat/');
     container.register.mockResolvedValue({ waiting: worker, installing: null });
     worker.postMessage.mockImplementation(() => {
       container.dispatchEvent(new Event('controllerchange'));
@@ -339,6 +341,31 @@ describe('reloadForNewVersion', () => {
     expect(failedInstall.unregister).toHaveBeenCalledOnce();
     expect(failedRegister.unregister).toHaveBeenCalledOnce();
     expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('reloads without unregistering a parent worker found after staging fails', async () => {
+    vi.stubGlobal('fetch', publishes('build-2'));
+    vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
+    const container = fakeContainer({ waiting: null, installing: null }, '/team/chat/');
+    const parent = {
+      scope: new URL('/team/', window.location.origin).href,
+      unregister: vi.fn(async () => true),
+    };
+    const failure = new TypeError('Failed to register a ServiceWorker');
+    container.register.mockRejectedValueOnce(failure).mockImplementationOnce(async () => {
+      container.getRegistration.mockResolvedValue(parent);
+      throw failure;
+    });
+    const { checkForNewVersion, reloadForNewVersion } = await loadAppUpdate();
+    await checkForNewVersion();
+    await vi.advanceTimersByTimeAsync(0);
+    const reload = vi.fn();
+
+    await reloadForNewVersion({ reload });
+
+    expect(container.register).toHaveBeenCalledTimes(2);
+    expect(parent.unregister).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it('keeps the worker when the new one cannot take over and the server is out of reach or has this version', async () => {

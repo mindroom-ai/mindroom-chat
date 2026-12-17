@@ -121,13 +121,14 @@ describe('service worker control recovery at startup', () => {
 
   const installServiceWorker = (active: object) => {
     container = { controller: null };
+    const registration = { active, scope: new URL('/', window.location.origin).href };
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: Object.assign(container, {
         addEventListener: vi.fn(),
         ready: new Promise(() => undefined),
-        register: vi.fn().mockResolvedValue({ active }),
-        getRegistration: vi.fn().mockResolvedValue({ active }),
+        register: vi.fn().mockResolvedValue(registration),
+        getRegistration: vi.fn().mockResolvedValue(registration),
       }),
     });
   };
