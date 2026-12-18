@@ -33,27 +33,29 @@ export const useThreadOpeningReveal = ({
   }));
   const { phase, snapshot } = opening;
   const hidden = phase !== 'shown';
-  const complete = useLatestRef((reason: 'landed' | 'canceled' | 'deadline') => {
-    if (phase === 'shown') return;
-    trace?.('reveal', scrollRef.current, {
-      rowCount,
-      openingActive: reason !== 'canceled',
-      timedOut: reason === 'deadline',
-      readyAtEnd: reason === 'landed' && !snapshot?.eventId,
-    });
-    if (reason === 'deadline' && snapshot?.eventId) bottomFollow.parkThread();
-    setOpening((previous) =>
-      previous.phase === 'shown'
-        ? previous
-        : {
-            phase: 'shown',
-            ...(reason === 'landed' && previous.snapshot ? { snapshot: previous.snapshot } : {}),
-          }
-    );
-  });
+  const complete = useLatestRef(
+    (reason: 'landed' | 'canceled' | 'deadline', expectedVisit = visit) => {
+      if (expectedVisit !== visit || phase === 'shown') return;
+      trace?.('reveal', scrollRef.current, {
+        rowCount,
+        openingActive: reason !== 'canceled',
+        timedOut: reason === 'deadline',
+        readyAtEnd: reason === 'landed' && !snapshot?.eventId,
+      });
+      if (reason === 'deadline' && snapshot?.eventId) bottomFollow.parkThread();
+      setOpening((previous) =>
+        previous.phase === 'shown'
+          ? previous
+          : {
+              phase: 'shown',
+              ...(reason === 'landed' && previous.snapshot ? { snapshot: previous.snapshot } : {}),
+            }
+      );
+    }
+  );
   useEffect(() => {
     if (!hidden) return undefined;
-    const timer = setTimeout(() => complete.current('deadline'), THREAD_REVEAL_AFTER_MS);
+    const timer = setTimeout(() => complete.current('deadline', visit), THREAD_REVEAL_AFTER_MS);
     return () => clearTimeout(timer);
   }, [hidden, complete, visit]);
 

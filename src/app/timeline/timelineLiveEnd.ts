@@ -722,7 +722,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       seenScrollHeight = scrollElement.scrollHeight;
       lastViewportHeight = scrollElement.clientHeight;
     };
-    let atObservedEdge = followsNow();
+    const passiveEdge = () =>
+      !bottomFollow.isThreadParked() &&
+      isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
+    let atObservedEdge = passiveEdge();
     const resetGrowthFollow = (atEdge = false) => {
       followRevision = bottomFollow.readRevision();
       pinned = false;
@@ -731,7 +734,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     };
     // Sample the actual edge and frame baseline at dismissal, before another frame arrives.
     const stopWatchingRowLayers = bottomFollow.onRowLayersClosed(() =>
-      resetGrowthFollow(followsNow())
+      resetGrowthFollow(passiveEdge())
     );
     const release = (keepReaderChoice = false, scrollRelease = false) => {
       const cur = latestRef.current;
@@ -748,7 +751,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       cur.virtualizer?.cancelScroll();
       cur.onReaderGesture?.();
       // Cancel explicit ownership, but a gesture clamped at the edge need not emit a scroll.
-      resetGrowthFollow(!keepReaderChoice && followsNow());
+      resetGrowthFollow(!keepReaderChoice && passiveEdge());
     };
     // Run before the virtualizer's synchronous scroll render can replay a pin. Only an already
     // pinned reader can be clamped by the composer shrinking in the same pass as a live frame.
@@ -849,9 +852,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
               pinned = followsNow();
             }
             if (!isThread || grew || shrank || scrollElement.scrollTop !== lastTop)
-              atObservedEdge =
-                !bottomFollow.isThreadParked() &&
-                isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
+              atObservedEdge = passiveEdge();
           }
         }
         if (probe && !held && (!isThread || threadWriteSafe(scrollElement))) {

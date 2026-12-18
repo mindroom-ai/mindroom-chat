@@ -354,18 +354,19 @@ const acceptedReceiptPositions = (
   context: Room | Thread | null,
   resolve: (id: string, scope: string) => number | undefined
 ) => {
-  let unresolved = false;
+  const missing = new Set<string>();
   const positions = new Map<string | undefined, number>();
   for (const key of ['', scope]) {
-    for (const [, , id, ts] of scopedReceiptAcks(userId, room.roomId, key)) positions.set(id, ts);
+    for (const [, , id, ts] of scopedReceiptAcks(userId, room.roomId, key))
+      positions.set(id, Math.max(ts, positions.get(id) ?? -Infinity));
     for (const id of scopedReceiptIds(room, userId, key, key ? context : room, 'accepted')) {
       if (positions.has(id)) continue;
       const ts = resolve(id, key);
       if (ts !== undefined) positions.set(id, ts);
-      else unresolved = true;
+      else missing.add(id);
     }
   }
-  return { positions, unresolved };
+  return { positions, unresolved: [...missing].some((id) => !positions.has(id)) };
 };
 
 export const acceptedMainReceiptState = (

@@ -360,7 +360,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const unreadIndex = unreadEventId ? threadEventIndexMap.get(unreadEventId) : undefined;
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest, () =>
-      completeOpening.current('canceled')
+      completeOpening.current('canceled', visit)
     );
     if (carryLatest.current === visit) carryLatest.current = undefined;
     previousThread.current = { room, id: threadId };
@@ -1305,6 +1305,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     room.on(RoomEvent.Receipt, update);
     room.on(RoomEvent.Timeline, hydrate);
     room.on(RoomEvent.KnownEventsChanged, hydrate);
+    room.on(RoomEvent.LocalEchoUpdated, hydrate);
     const stop = onReceiptProofHydrated(mx, (roomId) => {
       if (roomId === room.roomId) hydrate();
     });
@@ -1313,6 +1314,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       room.off(RoomEvent.Receipt, update);
       room.off(RoomEvent.Timeline, hydrate);
       room.off(RoomEvent.KnownEventsChanged, hydrate);
+      room.off(RoomEvent.LocalEchoUpdated, hydrate);
     };
   }, [mx, room, selectingOpening]);
   const hideOpeningThreadRows = openingPhase !== 'shown';

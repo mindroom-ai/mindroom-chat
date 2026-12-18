@@ -15,7 +15,11 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
-import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
+import {
+  acceptedMainReceiptState,
+  exactThreadReceiptState,
+  isAfterThreadReceipt,
+} from '../matrix/receiptReadTs';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import { SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
@@ -23,7 +27,7 @@ import * as roomUnread from '../matrix/state/roomToUnread';
 import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { deferred } from '../threads/open/test-utils/deferred';
-import { firstUnreadThreadRow } from '../timeline/threadOpeningUnread';
+import { selectThreadOpening } from '../timeline/threadOpeningUnread';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
 const ROOM_ID = '!receipts:example.org';
@@ -58,8 +62,8 @@ const editReply = (id: string, ts: number, target: string, status?: string) =>
     },
   });
 
-const openingRow = (room: Room, threadId: string, ...events: MatrixEvent[]) =>
-  firstUnreadThreadRow({
+const openingRow = (room: Room, threadId: string, ...events: MatrixEvent[]) => {
+  const opening = selectThreadOpening({
     room,
     thread: room.getThread(threadId),
     threadId,
@@ -68,6 +72,8 @@ const openingRow = (room: Room, threadId: string, ...events: MatrixEvent[]) =>
     historyStartsAtRoot: true,
     visibleRow: (event) => event.getId(),
   });
+  return opening && (opening.eventId ?? null);
+};
 
 const setupRoom = async (pendingEventOrdering = PendingEventOrdering.Chronological) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
@@ -214,7 +220,7 @@ describe('thread receipt unread state with SDK models', () => {
       expect(openingRow(replay, '$root', reply, later)).toBe(accepted ? '$later' : '$reply');
       expect(exactThreadReceiptState(replay, USER_ID, '$root').readUpToTs).toBeUndefined();
       const otherRoom = new Room('!other:example.org', mx, USER_ID);
-      expect(getMainTimelineReadTs(otherRoom, USER_ID, undefined, true)).toBe(-Infinity);
+      expect(acceptedMainReceiptState(otherRoom, USER_ID, []).readUpToTs).toBeUndefined();
     }
   );
 

@@ -80,6 +80,7 @@ export const selectThreadOpening = ({
   });
   const state = exactThreadReceiptState(room, viewerId, threadId, {
     thread,
+    knownEvents: events,
     knownTargets: collectThreadReceiptEvents(replies),
     evidence: 'accepted',
   });
@@ -98,12 +99,17 @@ export const selectThreadOpening = ({
     }
   }
   const target = threadOpeningReceiptTarget(room, threadId, events);
-  return {
-    ...(eventId ? { eventId } : {}),
-    ...(!hasPendingThreadRead(events, room, threadId, target) &&
-    !state.unresolved &&
-    !(rootUnread && main?.unresolved)
-      ? { receipt: { events, target } }
-      : {}),
-  };
+  const readTarget =
+    target &&
+    !state.readPositions.has(target.getId()) &&
+    target.getTs() >= (state.readUpToTs ?? -Infinity)
+      ? target
+      : undefined;
+  const receipt =
+    !(rootUnread && main?.unresolved) &&
+    (!readTarget || !state.unresolved) &&
+    !hasPendingThreadRead(events, room, threadId, target)
+      ? { events, target: readTarget }
+      : undefined;
+  return { ...(eventId ? { eventId } : {}), ...(receipt ? { receipt } : {}) };
 };
