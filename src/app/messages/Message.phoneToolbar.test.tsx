@@ -2,13 +2,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientEvent, EventStatus } from 'matrix-js-sdk';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { use, useLayoutEffect, type ReactNode } from 'react';
+import { use, useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as roomServer from '../computer/useRoomMindroomServer';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
 import * as dom from '../lib/dom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
+import { TimelineDisclosure } from '../timeline/TimelineDisclosure';
 import { timelineFindEntries } from '../timeline/find/timelineFindEntries';
 import { buildTimelineFindIndex } from '../timeline/find/timelineFindIndex';
 import { collectPaneFindRanges } from '../timeline/find/timelineFindHighlights';
@@ -247,6 +248,34 @@ const allowMenuFocus = () => {
   const rects = [new DOMRect()] as unknown as DOMRectList;
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue(rects);
 };
+
+it('reopens a disclosure after a neighbouring message toolbar appears and blurs', async () => {
+  vi.stubGlobal('matchMedia', undefined);
+  function Disclosure() {
+    const [open, setOpen] = useState(true);
+    return <TimelineDisclosure label="Working" open={open} onToggle={() => setOpen(!open)} />;
+  }
+  render(<Disclosure />);
+  await renderMessage();
+  const toggle = screen.getByRole('button', { name: 'Working', expanded: true });
+  const toolbar = () => row().querySelector('[data-message-toolbar]');
+
+  fireEvent.pointerDown(toggle);
+  act(() => toggle.focus());
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(toolbar()).toBeNull();
+  act(() => row().focus());
+  expect(toolbar()).not.toBeNull();
+
+  fireEvent.pointerDown(toggle);
+  act(() => toggle.focus());
+  expect(toolbar()).toBeNull();
+  fireEvent.pointerUp(toggle);
+  fireEvent.click(toggle);
+  expect(toggle.isConnected).toBe(true);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+});
 
 describe('Message toolbar on a phone', () => {
   it('renders a historical notice without message chrome and opens its actions on touch', async () => {

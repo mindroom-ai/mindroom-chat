@@ -60,6 +60,10 @@ export const MessageInlineCanvasContext = createContext<
  * end of the message's bottom edge, the corner the toolbar of the row below floats over.
  */
 const FOLD_BUTTON = '[data-message-fold] > * > [data-message-disclosure] > button';
+// An overhanging pill must leave preceding controls reachable, just as it leaves controls
+// within the reply reachable when it moves down (#1022, #1687, #1762).
+const WORKING_TOGGLE = '[data-collapsed-turn] > * > [data-message-disclosure-toggle]';
+const PRECEDING_CONTROLS = `[${INLINE_CANVAS_ATTRIBUTE}], ${WORKING_TOGGLE}`;
 /**
  * Code block and file actions, and expanded activity headers. They can sit under a toolbar that
  * moves down into a row.
@@ -93,13 +97,13 @@ const coveredUntilY = (scroller: HTMLElement, usePaintedEdge: boolean): number =
 /** A control's top and bottom, relative to the top of the toolbar's row. */
 type Span = { top: number; bottom: number };
 
-/** A fold button or preceding inline canvas, relative to the top of the toolbar's row. */
+/** A fold button or preceding control, relative to the top of the toolbar's row. */
 type FoldSpan = Span & { ownRow: boolean };
 
 /**
  * Where the toolbar's top goes, relative to the top of its row, or `undefined` for its usual
  * place. `usual` is that place, `covered` where what floats over the top of the timeline ends,
- * `height` the toolbar's own height, `folds` the fold buttons and preceding inline canvases under
+ * `height` the toolbar's own height, `folds` the fold buttons and preceding controls under
  * its span, `senderLine` the row's sender line where it is under the span, and `contentActions`
  * the row's code block and file actions and sticky activity toggles under the span. `currentOffset`
  * is the clearance already applied to the open toolbar, if any.
@@ -130,7 +134,7 @@ export const toolbarOffset = (
     .sort((a, b) => a.top - b.top)
     .forEach((fold) => {
       if (nearControl(top, fold)) {
-        // A fold button or canvas of a row above pushes the toolbar down; the row's own fold
+        // A control above the row pushes the toolbar down; the row's own fold
         // button, at its bottom, pushes it up.
         top = fold.ownRow ? fold.top - CONTROL_GAP_PX - height : fold.bottom + CONTROL_GAP_PX;
       }
@@ -305,7 +309,7 @@ export const useToolbarClearance = (
         : Infinity;
       // Stop at the body, not the row edge: the row's padding joins the pill to the hover area.
       const resting = Math.min(usual, bodyTop - bar.height);
-      let fileObstructed = false;
+      let obstructed = false;
       const placementAt = (inlineStart: boolean, detached: boolean) => {
         // Both edges use the same inset. Mirror the measured footprint for the other edge,
         // regardless of the writing direction or which edge is currently rendered.
@@ -322,16 +326,28 @@ export const useToolbarClearance = (
         };
         const controlSpan = (control: Element) => underBar(control.getBoundingClientRect());
         const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
+        const targetsIn = (scope: Element, exclude: Element, selector = READING_HIT_TARGETS) =>
+          Array.from(scope.querySelectorAll(selector))
+            .filter((target) => !exclude.contains(target))
+            .flatMap((target) => {
+              // Client rects still include the part hidden by a collapsed message.
+              const clip = target.closest('[data-expanded="false"]')?.getBoundingClientRect();
+              return Array.from(target.getClientRects()).flatMap((rect) => underBar(rect, clip));
+            });
         const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
           controlSpan(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
         );
-        const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
+        const precedingControls = Array.from(scroller.querySelectorAll(PRECEDING_CONTROLS))
           .filter(
-            (card) =>
-              !row.contains(card) &&
-              Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+            (control) =>
+              !row.contains(control) &&
+              Boolean(control.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
           )
-          .flatMap((card) => controlSpan(card).map((span) => ({ ...span, ownRow: false })));
+          .flatMap((control) => {
+            const working = control.matches(WORKING_TOGGLE);
+            return controlSpan(control).map((span) => ({ ...span, ownRow: false, working }));
+          });
+        const foldControls = [...folds, ...precedingControls];
         const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(
           controlSpan
         );
@@ -341,27 +357,45 @@ export const useToolbarClearance = (
         // toolbar from above the line to below it.
         const usePaintedEdge = !!readingBody || (isThreadRoot && !senderLine);
         const covered = coveredUntilY(scroller, usePaintedEdge) - rowRect.top;
-        const placeBelow = (floor: number) =>
+        const placeBelow = (floor: number, controls = foldControls) =>
           toolbarOffset(
             resting,
             floor,
             rowRect.height,
             bar.height,
-            [...folds, ...canvases],
+            controls,
             senderLine,
             contentActions,
             currentEdge ? previous?.offset : undefined
           ) ?? resting;
-        let top = placeBelow(covered);
-        if (!readingBody) {
+        let fullInset: number | undefined;
+        const placeWithFallback = (controls = foldControls) => {
+          const top = placeBelow(covered, controls);
           // If the painted edge leaves a control covered, keep the full-inset placement.
-          if (usePaintedEdge && contentActions.some((span) => overlaps(top, span))) {
-            top = placeBelow(coveredUntilY(scroller, false) - rowRect.top);
-          }
-          // Keep the keyboard position, but don’t let a pointer pill cover file actions.
-          fileObstructed = Array.from(row.querySelectorAll(FILE_ACTIONS))
-            .flatMap(controlSpan)
-            .some((span) => overlaps(top, span));
+          return !readingBody &&
+            usePaintedEdge &&
+            contentActions.some((span) => overlaps(top, span))
+            ? placeBelow((fullInset ??= coveredUntilY(scroller, false) - rowRect.top), controls)
+            : top;
+        };
+        const top = placeWithFallback();
+        if (!readingBody) {
+          // Keep the keyboard position, but don't trade a clear Working button for covered
+          // reply controls or let the displaced pointer pill spill into the next row.
+          const displacedByWorking =
+            top > resting &&
+            precedingControls.some(({ working }) => working) &&
+            (globalThis.matchMedia?.('(hover: hover)').matches ?? true) &&
+            top > placeWithFallback([...folds, ...precedingControls.filter((p) => !p.working)]);
+          obstructed =
+            Array.from(row.querySelectorAll(FILE_ACTIONS))
+              .flatMap(controlSpan)
+              .some((span) => overlaps(top, span)) ||
+            (displacedByWorking &&
+              (top + bar.height > rowRect.height ||
+                targetsIn(row, toolbar, READING_NEIGHBOR_TARGETS).some((span) =>
+                  overlaps(top, span)
+                )));
           return top;
         }
 
@@ -376,14 +410,6 @@ export const useToolbarClearance = (
         if (firstTop > lastTop) return undefined;
         const firstY = rowRect.top + firstTop;
         const lastY = rowRect.top + lastTop + bar.height;
-        const targetsIn = (scope: Element, exclude: Element, selector = READING_HIT_TARGETS) =>
-          Array.from(scope.querySelectorAll(selector))
-            .filter((target) => !exclude.contains(target))
-            .flatMap((target) => {
-              // Client rects still include the part hidden by a collapsed message.
-              const clip = target.closest('[data-expanded="false"]')?.getBoundingClientRect();
-              return Array.from(target.getClientRects()).flatMap((rect) => underBar(rect, clip));
-            });
         // A tile can contain other messages and controls outside the hovered message.
         const neighboringTargets = Array.from(scopes).flatMap((scope) => {
           if (scope === row) return [];
@@ -394,7 +420,7 @@ export const useToolbarClearance = (
         });
         const blockers = [
           // Keep toolbarOffset's control gap when using a fallback placement too.
-          ...[...folds, ...canvases].map(({ top, bottom }) => ({
+          ...foldControls.map(({ top, bottom }) => ({
             top: top - CONTROL_GAP_PX,
             bottom: bottom + CONTROL_GAP_PX,
           })),
@@ -433,7 +459,7 @@ export const useToolbarClearance = (
       const position = fit(false) ?? (focused ? fit(true) : undefined);
       const top = position?.top;
       const offset = top === usual ? undefined : top;
-      const placement = position && !fileObstructed ? position.placement : 'obstructed';
+      const placement = position && !obstructed ? position.placement : 'obstructed';
       if (offset !== previous?.offset || placement !== previous?.placement) {
         setClearance({ offset, placement });
       }

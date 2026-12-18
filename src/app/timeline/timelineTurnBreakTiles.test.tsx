@@ -9,17 +9,6 @@ import { estimateThreadRowHeight } from './timelineRowEstimate';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 
-vi.mock('./TurnBreak.css', () => ({
-  TurnBreak: 'TurnBreak',
-  MembershipBreak: 'MembershipBreak',
-  Line: 'Line',
-  Pill: 'Pill',
-  MembershipPill: 'MembershipPill',
-  PillLabel: 'PillLabel',
-  Chevron: 'Chevron',
-  Dots: 'Dots',
-}));
-
 // A folded turn's rows mount no tile once sized as nothing; its first row draws the break, alone
 // while the turn is folded and above its own row while it is open.
 
