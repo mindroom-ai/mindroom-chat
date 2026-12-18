@@ -51,6 +51,18 @@ const openRoom = async (page: Page, name: string, where: 'room' | 'thread' = 'ro
   return { composer, message };
 };
 
+const openBesideThread = async (page: Page, name: string) => {
+  await page.addInitScript(() => localStorage.setItem('mindroom.threadColumn.layout', '"beside"'));
+  const { composer: thread } = await openRoom(page, name, 'thread');
+  const column = page.getByTestId('thread-column');
+  const threadFooter = column.locator('[data-footer-of="thread"]');
+  const roomFooter = page.locator('[data-footer-of="room"]');
+  const room = roomFooter.locator('[data-editable-name="RoomInput"]');
+  await expect(column.getByRole('separator')).toBeVisible();
+  await expect(room).toBeVisible();
+  return { room, roomFooter, thread, threadFooter };
+};
+
 /**
  * Puts `text` on the clipboard with a native copy from a field of its own, which reaches the
  * clipboard the same way in every engine, then takes the field away.
@@ -141,13 +153,7 @@ test('a letter typed on the timeline starts a message in the composer', async ({
 });
 
 test('typing after attaching a file in a beside thread continues that draft', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('mindroom.threadColumn.layout', '"beside"'));
-  const { composer: thread } = await openRoom(page, 'thread_attach', 'thread');
-  const column = page.getByTestId('thread-column');
-  const threadFooter = column.locator('[data-footer-of="thread"]');
-  const room = page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]');
-  await expect(column.getByRole('separator')).toBeVisible();
-  await expect(room).toBeVisible();
+  const { room, thread, threadFooter } = await openBesideThread(page, 'thread_attach');
   await room.fill('Room draft.');
   await thread.fill('Thread draft.');
 
@@ -157,6 +163,43 @@ test('typing after attaching a file in a beside thread continues that draft', as
   await expect(thread).toHaveText('Thread draft.Caption...');
   await expect(room).toHaveText('Room draft.');
 });
+
+for (const where of ['room', 'thread'] as const) {
+  test(`inline formatting targets the ${where} draft beside another draft`, async ({ page }) => {
+    const { room, roomFooter, thread, threadFooter } = await openBesideThread(
+      page,
+      `format_${where}`
+    );
+    const target = where === 'room' ? room : thread;
+    const opposite = where === 'room' ? thread : room;
+    const footer = where === 'room' ? roomFooter : threadFooter;
+    const targetDraft = where === 'room' ? 'Room draft.' : 'Thread draft.';
+    const oppositeDraft = where === 'room' ? 'Thread draft.' : 'Room draft.';
+    await target.fill(targetDraft);
+    await opposite.fill(oppositeDraft);
+    await expect(opposite).toBeFocused();
+
+    await footer.getByRole('button', { name: 'Formatting', exact: true }).click();
+    await expect(target).toBeFocused();
+    await footer.getByRole('button', { name: 'Bold', exact: true }).click();
+    await page.keyboard.type('Harbor');
+
+    await expect(target).toBeFocused();
+    await expect(target).toHaveText(`${targetDraft}Harbor`);
+    await expect(target.locator('strong')).toHaveText('Harbor');
+    await expect(opposite).toHaveText(oppositeDraft);
+
+    await opposite.focus();
+    await expect(opposite).toBeFocused();
+    await footer.getByRole('button', { name: 'Italic', exact: true }).click();
+    await page.keyboard.type('Pilot');
+
+    await expect(target).toBeFocused();
+    await expect(target).toHaveText(`${targetDraft}HarborPilot`);
+    await expect(target.locator('i')).toHaveText('Pilot');
+    await expect(opposite).toHaveText(oppositeDraft);
+  });
+}
 
 test('a paste on the timeline goes into the composer', async ({ page }) => {
   await pastesIntoComposer(page, 'paste_room', 'room');
