@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
+import { PAGE_ZOOM_MAX, PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
@@ -271,45 +271,60 @@ test.describe('lone Settings actions', () => {
   test.describe('touch pointer', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' });
 
-    test('adjacent Settings actions retain independent hits at minimum Page Zoom @webkit', async ({
-      page,
-    }) => {
-      await page.addInitScript((pageZoom) => {
-        localStorage.setItem('settings', JSON.stringify({ pageZoom }));
-      }, PAGE_ZOOM_MIN);
-      await page.goto(settingsPath);
-      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-      const root = page.locator('html');
-      await expect
-        .poll(() => root.evaluate((node) => node.style.fontSize))
-        .toBe(`${PAGE_ZOOM_MIN}%`);
-      const actions = restores(page);
-      await expect(actions).toHaveCount(3);
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      await expectNoCompetingHits(actions);
+    for (const zoom of [PAGE_ZOOM_MIN, PAGE_ZOOM_MAX]) {
+      const limit = zoom === PAGE_ZOOM_MIN ? 'minimum' : 'maximum';
+      const title = `adjacent Settings actions retain independent hits at ${limit} Page Zoom @webkit`;
+      test(title, async ({ page }) => {
+        await page.addInitScript((pageZoom) => {
+          localStorage.setItem('settings', JSON.stringify({ pageZoom }));
+        }, zoom);
+        await page.goto(settingsPath);
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+        const root = page.locator('html');
+        await expect.poll(() => root.evaluate((node) => node.style.fontSize)).toBe(`${zoom}%`);
+        const selectPack = page.getByRole('button', { name: 'Select', exact: true });
+        const actions = restores(page).or(selectPack);
+        await expect(actions).toHaveCount(4);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        await actions.last().scrollIntoViewIfNeeded();
+        expect(await measureHitAreas(page, actions)).toEqual({ checked: 4, misses: [] });
+        await expectNoCompetingHits(actions);
 
-      let calls = '';
-      for (const name of ['Alder', 'Birch', 'Cedar']) {
-        const action = page.getByRole('button', { name: `Restore ${name}`, exact: true });
-        const slot = await bounds(action.locator('..'));
-        expect(slot.height).toBeGreaterThanOrEqual(44);
-        expect(slot.width).toBeGreaterThanOrEqual(44);
-        const { left, top, width, height } = await bounds(action);
-        expect(height).toBeLessThan(44);
-        const x = Math.round(left + width / 2);
-        const y = Math.round(top + height / 2);
-        for (const [dx, dy] of [
-          [0, -21],
-          [0, 21],
-          [-21, 0],
-          [21, 0],
-        ] as const) {
-          await page.touchscreen.tap(x + dx, y + dy);
-          calls += `${name}:true;`;
-          await expect(root).toHaveAttribute('data-touch-action', calls);
+        let calls = '';
+        for (const name of ['Alder', 'Birch', 'Cedar', 'Select']) {
+          const action =
+            name === 'Select'
+              ? selectPack
+              : page.getByRole('button', { name: `Restore ${name}`, exact: true });
+          const slot = action.locator('..');
+          await expect(slot).toBeInViewport({ ratio: 0.99 });
+          const slotBox = await bounds(slot);
+          const { left, top, width, height } = await bounds(action);
+          if (zoom === PAGE_ZOOM_MIN) expect(height).toBeLessThan(44);
+          else expect(height).toBeGreaterThan(44);
+
+          // SettingTile expands each axis to 44px without shrinking a larger face.
+          const targetWidth = Math.max(44, width);
+          const targetHeight = Math.max(44, height);
+          expect(slotBox.width).toBeGreaterThanOrEqual(targetWidth);
+          expect(slotBox.height).toBeGreaterThanOrEqual(targetHeight);
+          const x = left + width / 2;
+          const y = top + height / 2;
+          const reachX = targetWidth / 2 - 2;
+          const reachY = targetHeight / 2 - 2;
+          for (const [dx, dy] of [
+            [0, -reachY],
+            [0, reachY],
+            [-reachX, 0],
+            [reachX, 0],
+          ] as const) {
+            await page.touchscreen.tap(Math.round(x + dx), Math.round(y + dy));
+            calls += `${name}:true;`;
+            await expect(root).toHaveAttribute('data-touch-action', calls);
+          }
         }
-      }
-    });
+      });
+    }
   });
 
   test('Settings slots stay compact with a fine pointer @webkit', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { contrastRatio, pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
+import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
 import { pressTab } from '../helpers/keyboard';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 
@@ -794,84 +794,6 @@ test('keeps dark tag actions legible and choice controls operable @webkit', asyn
   );
   await remove.click();
   await expect(chip).toHaveCount(0);
-});
-
-test.describe('phone choices', () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 2 });
-
-  test('paints legible native checkbox states @webkit', async ({ page, browserName }) => {
-    await page.goto(`${path}?choiceSample&theme=dark`);
-    const checkbox = page.getByRole('checkbox', { name: 'Share the trail map' });
-    await expect(checkbox).not.toBeChecked();
-    await checkbox.evaluate((input) => {
-      // Recreate the dialog paint and put the sample at a fractional origin.
-      Object.assign(input.closest('form')!.style, {
-        backgroundColor: '#313134',
-        padding: '8.25px',
-      });
-    });
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
-    await checkbox.scrollIntoViewIfNeeded();
-    const { x, y, middle } = await checkbox.evaluate((input) => {
-      const box = input.getBoundingClientRect();
-      return {
-        x: box.left + window.scrollX + box.width / 2,
-        y: box.top + window.scrollY,
-        middle: box.height / 2,
-      };
-    });
-    // At 2x, the straight edge has a fully covered row even when two CSS rows straddle it.
-    const edges = await sampleScreenshot(
-      page,
-      [-2, -1, 0, 1, 2].flatMap((dx) =>
-        [-2, -0.5, 0, 0.5, 1].map((dy) => ({ x: x + dx, y: y + dy }))
-      ),
-      'device'
-    );
-    const ratios = Array.from({ length: 5 }, (_, line) => {
-      const [surface, ...stroke] = edges.slice(line * 5, line * 5 + 5);
-      return Math.max(...stroke.map((pixel) => contrastRatio(pixel, surface!)));
-    }).sort((a, b) => a - b);
-    expect(ratios[2], 'unchecked edge against the adjacent surface').toBeGreaterThanOrEqual(3);
-
-    const expectMark = async (mixed: boolean) => {
-      const patch = Array.from({ length: 15 * 15 }, (_, index) => ({
-        x: x + (index % 15) - 7,
-        y: y + middle + Math.floor(index / 15) - 7,
-      }));
-      const pixels = await sampleScreenshot(page, patch, 'device');
-      // The fill is the dominant paint well inside the border, not the unchecked background.
-      const counts = new Map<string, number>();
-      for (const pixel of pixels) counts.set(pixel.join(), (counts.get(pixel.join()) ?? 0) + 1);
-      const fill = pixels.reduce((a, b) =>
-        counts.get(a.join())! >= counts.get(b.join())! ? a : b
-      );
-      const mark = patch.filter((_, index) => contrastRatio(pixels[index]!, fill) >= 3);
-      expect(mark.length, `${mixed ? 'dash' : 'check'} pixels at 3:1 against fill`).toBeGreaterThan(
-        pixels.length / 12
-      );
-      const rows = mark.map((point) => point.y);
-      expect(Math.max(...rows) - Math.min(...rows) < 5, 'only the mixed mark is flat').toBe(mixed);
-    };
-    await checkbox.press('Space');
-    await expect(checkbox).toBeChecked();
-    await expectMark(false);
-    await checkbox.evaluate((input: HTMLInputElement) => {
-      input.indeterminate = true;
-    });
-    await expect(checkbox).toHaveJSProperty('checked', true);
-    await expectMark(true);
-    await checkbox.press('Space');
-    await expect(checkbox).toHaveJSProperty('indeterminate', false);
-    await expect(checkbox).not.toBeChecked();
-
-    if (browserName === 'chromium') {
-      await page.emulateMedia({ forcedColors: 'active' });
-      await expect(checkbox).toHaveCSS('appearance', 'auto');
-      await checkbox.press('Space');
-      await expect(checkbox).toBeChecked();
-    }
-  });
 });
 
 test('aligns the sort trigger with its toolbar buttons and changes the order @webkit', async ({

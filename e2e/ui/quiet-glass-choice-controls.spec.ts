@@ -1,5 +1,10 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
+import {
+  PAGE_ZOOM_DEFAULT,
+  PAGE_ZOOM_MAX,
+  PAGE_ZOOM_MIN,
+} from '../../src/app/preferences/settings';
+import { contrastRatio, sampleScreenshot } from '../helpers/glassVisual';
 import { pressTab } from '../helpers/keyboard';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
@@ -31,6 +36,84 @@ test('keyboard choice controls toggle without submitting until consent is checke
   await expect(save).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(saved).toHaveText('Choices saved');
+});
+
+test.describe('phone choices', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 2 });
+
+  test('paints legible native checkbox states @webkit', async ({ page, browserName }) => {
+    await page.goto(`${path}?choiceSample&theme=dark`);
+    const checkbox = page.getByRole('checkbox', { name: 'Share the trail map' });
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.evaluate((input) => {
+      // Recreate the dialog paint and put the sample at a fractional origin.
+      Object.assign(input.closest('form')!.style, {
+        backgroundColor: '#313134',
+        padding: '8.25px',
+      });
+    });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await checkbox.scrollIntoViewIfNeeded();
+    const { x, y, middle } = await checkbox.evaluate((input) => {
+      const box = input.getBoundingClientRect();
+      return {
+        x: box.left + window.scrollX + box.width / 2,
+        y: box.top + window.scrollY,
+        middle: box.height / 2,
+      };
+    });
+    // At 2x, the straight edge has a fully covered row even when two CSS rows straddle it.
+    const edges = await sampleScreenshot(
+      page,
+      [-2, -1, 0, 1, 2].flatMap((dx) =>
+        [-2, -0.5, 0, 0.5, 1].map((dy) => ({ x: x + dx, y: y + dy }))
+      ),
+      'device'
+    );
+    const ratios = Array.from({ length: 5 }, (_, line) => {
+      const [surface, ...stroke] = edges.slice(line * 5, line * 5 + 5);
+      return Math.max(...stroke.map((pixel) => contrastRatio(pixel, surface!)));
+    }).sort((a, b) => a - b);
+    expect(ratios[2], 'unchecked edge against the adjacent surface').toBeGreaterThanOrEqual(3);
+
+    const expectMark = async (mixed: boolean) => {
+      const patch = Array.from({ length: 15 * 15 }, (_, index) => ({
+        x: x + (index % 15) - 7,
+        y: y + middle + Math.floor(index / 15) - 7,
+      }));
+      const pixels = await sampleScreenshot(page, patch, 'device');
+      // The fill is the dominant paint well inside the border, not the unchecked background.
+      const counts = new Map<string, number>();
+      for (const pixel of pixels) counts.set(pixel.join(), (counts.get(pixel.join()) ?? 0) + 1);
+      const fill = pixels.reduce((a, b) =>
+        counts.get(a.join())! >= counts.get(b.join())! ? a : b
+      );
+      const mark = patch.filter((_, index) => contrastRatio(pixels[index]!, fill) >= 3);
+      expect(mark.length, `${mixed ? 'dash' : 'check'} pixels at 3:1 against fill`).toBeGreaterThan(
+        pixels.length / 12
+      );
+      const rows = mark.map((point) => point.y);
+      expect(Math.max(...rows) - Math.min(...rows) < 5, 'only the mixed mark is flat').toBe(mixed);
+    };
+    await checkbox.press('Space');
+    await expect(checkbox).toBeChecked();
+    await expectMark(false);
+    await checkbox.evaluate((input: HTMLInputElement) => {
+      input.indeterminate = true;
+    });
+    await expect(checkbox).toHaveJSProperty('checked', true);
+    await expectMark(true);
+    await checkbox.press('Space');
+    await expect(checkbox).toHaveJSProperty('indeterminate', false);
+    await expect(checkbox).not.toBeChecked();
+
+    if (browserName === 'chromium') {
+      await page.emulateMedia({ forcedColors: 'active' });
+      await expect(checkbox).toHaveCSS('appearance', 'auto');
+      await checkbox.press('Space');
+      await expect(checkbox).toBeChecked();
+    }
+  });
 });
 
 for (const [control, legacy] of [
@@ -91,7 +174,7 @@ test.describe('stacked shortcut switches on touch', () => {
     reducedMotion: 'reduce',
   });
 
-  for (const zoom of [PAGE_ZOOM_MIN, 75, PAGE_ZOOM_DEFAULT]) {
+  for (const zoom of [PAGE_ZOOM_MIN, 75, PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MAX]) {
     test(`keeps real 44px targets and independent taps at ${zoom}% @webkit`, async ({ page }) => {
       await page.goto(`${path}?shortcutZoom=${zoom}`);
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
@@ -110,20 +193,21 @@ test.describe('stacked shortcut switches on touch', () => {
       const [first, second] = await Promise.all([switchBounds(upper), switchBounds(lower)]);
       expect(first.target.y + first.target.height).toBeLessThanOrEqual(second.target.y);
       for (const { target, track } of [first, second]) {
-        expect(target.width).toBeGreaterThanOrEqual(44);
-        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(target.width).toBeGreaterThanOrEqual(Math.max(44, track.width));
+        expect(target.height).toBeGreaterThanOrEqual(Math.max(44, track.height));
         expect(track.width).toBeCloseTo((44 * zoom) / 100);
         expect(track.height).toBeCloseTo((24 * zoom) / 100);
       }
 
       // The facing edges sit outside the painted tracks but inside the buttons.
-      await page.touchscreen.tap(
-        first.target.x + first.target.width / 2,
-        first.target.y + first.target.height - 2
-      );
+      const upperTapY = first.target.y + first.target.height - 2;
+      const lowerTapY = second.target.y + 2;
+      expect(upperTapY).toBeGreaterThan(first.track.y + first.track.height);
+      expect(lowerTapY).toBeLessThan(second.track.y);
+      await page.touchscreen.tap(first.target.x + first.target.width / 2, upperTapY);
       await expect(upper).not.toBeChecked();
       await expect(lower).toBeChecked();
-      await page.touchscreen.tap(second.target.x + second.target.width / 2, second.target.y + 2);
+      await page.touchscreen.tap(second.target.x + second.target.width / 2, lowerTapY);
       await expect(lower).not.toBeChecked();
       await expect(upper).not.toBeChecked();
     });

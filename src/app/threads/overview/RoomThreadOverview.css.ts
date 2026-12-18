@@ -523,10 +523,6 @@ export const SearchInput = style({
     },
   },
 });
-// Size the FieldChrome wrapper, not the input inside it.
-globalStyle(`${SearchContainer} > :has(> ${SearchInput})`, {
-  flex: '1 1 0%',
-});
 
 // ─── Empty state ────────────────────────────────────────────────────────────
 
