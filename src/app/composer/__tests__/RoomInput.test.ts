@@ -362,7 +362,7 @@ vi.mock('../../editor/Editor', () => ({
       { style },
       React.createElement('div', { 'data-room-input-slot': 'top' }, top),
       React.createElement('div', { 'data-room-input-slot': 'before' }, before),
-      after
+      React.createElement('div', { 'data-room-input-slot': 'after' }, after)
     );
   },
 }));
@@ -1432,6 +1432,27 @@ describe('RoomInput', () => {
     expect(labels.some((label) => String(label).startsWith('Record voice message'))).toBe(true);
 
     renderer.unmount();
+  });
+
+  it('offers voice instead of Send only when the desktop draft is empty', async () => {
+    const { renderer } = await renderRoomInput();
+    try {
+      const trailing = () => renderer.root.findByProps({ 'data-room-input-slot': 'after' });
+      const voice = () => trailing().findAllByProps({ 'aria-label': 'Record voice message' });
+      expect(voice()).not.toHaveLength(0);
+      expect(trailing().findAllByProps({ 'aria-label': 'Send message' })).toHaveLength(0);
+
+      // A lone message command has no sendable body, but is visible in the editor.
+      await act(async () => {
+        stageComposerText('/me');
+        editorOutputState.emptyEditor = false;
+        customEditorState.props!.onChange?.();
+      });
+      expect(voice()).toHaveLength(0);
+      expect(getPrimarySendButton(renderer)).toBeDefined();
+    } finally {
+      act(() => renderer.unmount());
+    }
   });
 
   it('mounts the thread model picker before More actions on a phone', async () => {

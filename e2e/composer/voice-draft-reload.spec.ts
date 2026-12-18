@@ -304,6 +304,49 @@ const TITLE = 'a voice message whose send failed is still saved after a reload';
 const CLOSED = 'a recording survives closing the page without stopping';
 const desktop = LAYOUTS[0]!;
 
+test('a repeated pointer click cannot activate the replacement desktop action', async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const world = await seed('trailing_action');
+  const context = await browser.newContext({ ...desktop.options, serviceWorkers: 'block' });
+  await context.addInitScript(toneMicrophone);
+  await context.grantPermissions(['microphone']);
+  try {
+    const page = await openVoiceRoom(context, world);
+    const record = page.getByRole('button', { name: voiceLabel, exact: true });
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    const discard = page.getByRole('button', { name: 'Discard voice recording', exact: true });
+    const text = page.locator('[data-editable-name="RoomInput"]');
+    const secondClick = async (button: typeof send) => {
+      const { x, y, width, height } = (await button.boundingBox())!;
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+    };
+    await expect(record).toBeEnabled();
+    await text.fill('The forecast is clear.');
+    await expect(record).toHaveCount(0);
+    await send.click();
+    await expect(record).toBeEnabled();
+    // Finishing the click sequence after the replacement must not start the microphone.
+    await secondClick(record);
+    await expect(record).toBeEnabled();
+    await expect(discard).toHaveCount(0);
+
+    await record.click();
+    await expect(page.getByText('0:01', { exact: true })).toBeVisible();
+    await secondClick(send);
+    await expect(discard).toBeVisible();
+    expect(await voiceMessages(world)).toBe(0);
+    await send.click();
+    await expect.poll(() => voiceMessages(world)).toBe(1);
+    await expect(record).toBeEnabled();
+  } finally {
+    await context.close();
+  }
+});
+
 for (const confirm of [false, true]) {
   test(`a ${confirm ? 'long' : 'short'} discarded recording does not recover after reload`, async ({
     browser,

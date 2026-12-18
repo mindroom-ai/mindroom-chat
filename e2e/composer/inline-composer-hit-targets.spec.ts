@@ -67,6 +67,33 @@ async function expectReachable(page: Page) {
     .toEqual([]);
 }
 
+for (const [width, size, dir] of [[840, 32, 'ltr'], [336, 28, 'rtl'], [288, 24, 'ltr']] as const) {
+  test(`inline controls are ${size}px squares with a 10px trailing inset at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1300, height: 900 });
+    await openComposer(page, '100%', width);
+    await page.locator('html').evaluate((html, direction) => html.setAttribute('dir', direction), dir);
+    const square = (button: ReturnType<typeof control>) =>
+      expect(button).toHaveCSS('width', `${size}px`).then(() =>
+        expect(button).toHaveCSS('height', `${size}px`)
+      );
+    const formatting = control(page, 'Formatting');
+    await formatting.hover();
+    await square(formatting);
+    await formatting.click();
+    await square(control(page, 'Bold'));
+    await square(control(page, 'Dictate'));
+    const send = control(page, 'Send message');
+    await square(send);
+    const [card, button] = await Promise.all([frame(page).boundingBox(), send.boundingBox()]);
+    const end = dir === 'rtl' ? button!.x - card!.x : card!.x + card!.width - button!.x - button!.width;
+    expect(end).toBeCloseTo(10);
+    expect(card!.y + card!.height - button!.y - button!.height).toBeCloseTo(10);
+    expect((await model(page).boundingBox())!.width).toBeGreaterThan(size);
+  });
+}
+
 test('the 288px editor wraps its toolbar at 150% and keeps max effort reachable', async ({
   page,
 }) => {
