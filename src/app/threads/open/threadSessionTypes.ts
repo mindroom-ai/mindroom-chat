@@ -14,6 +14,7 @@ export type PendingThreadTarget = Readonly<{
   threadId: string;
   eventId: string;
   highlight: boolean;
+  anchor?: 'tile';
   restoreOffset?: number;
   attempts: number;
 }>;
@@ -52,6 +53,7 @@ export type ThreadTargetCommands = {
     threadId: string;
     eventId: string;
     highlight: boolean;
+    anchor?: 'tile';
     restoreOffset?: number;
     onScroll?: (success: boolean) => void;
   }): void;

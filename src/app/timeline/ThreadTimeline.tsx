@@ -47,7 +47,6 @@ import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
-import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { useRoomThreadForks } from '../threads/fork/useThreadForks';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
@@ -1246,27 +1245,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         syncData?.catchingUp
       )
         return false;
-      // A connected SDK page can already be available before the opening's cache work settles.
-      const { thread } = threadState;
-      const complete =
-        open.settled &&
-        history.tailLoaded &&
-        history.backwardBoundaryConfirmed &&
-        open.editResetEpoch === session.commands.readEditResetEpoch();
-      const sdkIds =
-        !complete && thread && hasLoadedFirstThreadPage(thread)
-          ? new Set(getThreadTimelineEvents(thread).map((event) => event.getId()))
-          : undefined;
-      if (!complete && !sdkIds?.size) return false;
       const result = findThreadOpeningUnread({
         room,
-        thread,
+        thread: threadState.thread,
         threadId,
         viewerId,
-        events: sdkIds
-          ? ownThreadEvents.filter((event) => sdkIds.has(event.getId()))
-          : ownThreadEvents,
-        historyStartsAtRoot: complete,
+        events: ownThreadEvents,
+        historyStartsAtRoot:
+          open.settled &&
+          history.tailLoaded &&
+          history.backwardBoundaryConfirmed &&
+          open.editResetEpoch === session.commands.readEditResetEpoch(),
         hasRow: (event, id) =>
           threadEventIndexMap.has(id) &&
           !threadHiddenIds.has(id) &&
@@ -1277,7 +1266,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       });
       if (result.kind !== 'unread') return false;
       setOpeningUnreadId(result.eventId);
-      session.targets.queue({ threadId, eventId: result.eventId, highlight: false });
+      session.targets.queue({
+        threadId,
+        eventId: result.eventId,
+        highlight: false,
+        anchor: 'tile',
+      });
       return true;
     },
     rows: threadEvents,

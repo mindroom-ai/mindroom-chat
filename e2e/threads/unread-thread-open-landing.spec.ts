@@ -496,3 +496,84 @@ test('a bare open uses a loaded read boundary and leaves normal receipts in char
     await expect.poll(() => reads(short.rootId).acknowledged).toEqual([short.newestId, second]);
   });
 });
+
+test.describe('first unread on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('shows the divider below the sticky header when the first unread reply is tall', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const reader = await registerDisposableUser(`utol_tall_reader_${RUN}`, PASSWORD);
+    const writer = await registerDisposableUser(`utol_tall_writer_${RUN}`, PASSWORD);
+    const agent = await registerAgentAccount(HOMESERVER, 'writer');
+    const roomName = `Phone opening boundary ${RUN}`;
+    const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+      name: roomName,
+      invite: [writer.userId, agent.userId],
+    });
+    await Promise.all(
+      [writer, agent].map(({ accessToken }) => joinRoom(HOMESERVER, accessToken, roomId))
+    );
+    const rootId = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Long agent report',
+    });
+    const readId = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Please include every check.',
+      ...threadRelation(rootId, rootId),
+    });
+    const checks = Array.from({ length: 40 }, (_, index) => `Check ${index + 1}: passed.`);
+    const tallId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: checks.join('\n\n'),
+      format: 'org.matrix.custom.html',
+      formatted_body: checks.map((check) => `<p>${check}</p>`).join(''),
+      'io.mindroom.stream_status': 'completed',
+      'io.mindroom.ai_run': aiRun(),
+      ...threadRelation(rootId, readId),
+    });
+    await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Thanks for the report.',
+      ...threadRelation(rootId, tallId),
+    });
+    await postReadReceipt(HOMESERVER, reader.accessToken, roomId, readId, rootId);
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    await expect(page.getByRole('link', { name: roomName }).first()).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(page.locator('[data-sync-status-announcement]')).toHaveText('');
+    await navigateInApp(page, threadHistory.threadPath(roomId, rootId));
+
+    const box = threadHistory.scrollBox(page);
+    const target = box.locator(`[data-message-id="${tallId}"]`);
+    const divider = target
+      .locator('xpath=ancestor::*[@data-index][1]')
+      .getByRole('separator', { name: 'New Messages' });
+    await expect(divider).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(() =>
+        divider.evaluate((line, id) => {
+          const scroller = line.closest<HTMLElement>('[data-thread-header-scroller]')!;
+          const bounds = scroller.getBoundingClientRect();
+          const style = getComputedStyle(scroller);
+          const header = scroller.querySelector('[data-thread-header-banner]')!;
+          const top = Math.max(
+            bounds.top + (Number.parseFloat(style.scrollPaddingTop) || 0),
+            header.getBoundingClientRect().bottom
+          );
+          const bottom = bounds.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0);
+          const reply = scroller.querySelector(`[data-message-id="${id}"]`)!;
+          const rect = line.getBoundingClientRect();
+          return {
+            replyTallerThanView: reply.getBoundingClientRect().height > bottom - top,
+            dividerBelowHeader: rect.top >= top - 1,
+            dividerAboveFooter: rect.bottom <= bottom + 1,
+          };
+        }, tallId)
+      )
+      .toEqual({ replyTallerThanView: true, dividerBelowHeader: true, dividerAboveFooter: true });
+  });
+});

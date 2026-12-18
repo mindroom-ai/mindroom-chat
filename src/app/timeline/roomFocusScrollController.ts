@@ -455,10 +455,11 @@ const useThreadJumpTarget = (o: Options) => {
     const row = getEventElementById(scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
+      const tile = target.anchor === 'tile' ? row.closest<HTMLElement>('[data-index]') : null;
       scrollToElement(
-        row,
+        tile ?? row,
         restoreOffset === undefined
-          ? { align: 'center', behavior: 'instant', stopInView: true }
+          ? { align: 'center', behavior: 'instant', stopInView: target.anchor !== 'tile' }
           : {
               align: 'start',
               behavior: 'instant',

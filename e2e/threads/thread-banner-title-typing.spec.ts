@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { joinRoom, sendRoomMessage } from '../helpers/matrix';
+import { joinRoom, postReadReceipt, sendRoomMessage } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -20,14 +20,15 @@ const PASSWORD = 'thread-banner-title-typing-password';
 const RUN = Date.now().toString(36);
 const ROOT = 'Plan the example launch checklist';
 const TYPED = ' for Friday';
-const REPLIES = 24;
+// Leave more than 200px below the mid-thread anchor when the banner settles.
+const REPLIES = 28;
 
 test.describe.configure({ timeout: 180_000 });
 
 const stepBody = (index: number) =>
   `Example step ${index}: check the item and note who owns it.\nA second line keeps the thread long.`;
 
-/** A room with a thread of 24 replies from a colleague, who can add to it later. */
+/** A room with a long thread of replies from a colleague, who can add to it later. */
 const seed = async (key: string) => {
   const reader = await registerDisposableUser(`btt_${key}_${RUN}`, PASSWORD);
   const colleague = await registerDisposableUser(`btt_${key}_c_${RUN}`, PASSWORD);
@@ -57,6 +58,8 @@ const seed = async (key: string) => {
     // eslint-disable-next-line no-await-in-loop
     replyIds.push(await reply(stepBody(index)));
   }
+  // Exercise title editing from Latest, not the first unread opening.
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, replyIds.at(-1)!, rootId);
   const edit = (eventId: string, body: string) =>
     sendRoomMessage(HOMESERVER, colleague.accessToken, roomId, {
       msgtype: 'm.text',
