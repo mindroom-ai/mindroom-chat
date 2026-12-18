@@ -1124,6 +1124,9 @@ export function RoomInput({
             onUploadSent: () => {
               pendingRootModel = undefined;
             },
+            onTextConsumed: (restored, stop) => {
+              if (stop && restored) restoreForRetainedSession(restored);
+            },
           });
         } catch (error) {
           pending.finish('restore');

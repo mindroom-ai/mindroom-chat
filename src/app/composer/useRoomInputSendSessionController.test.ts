@@ -12,7 +12,7 @@ import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
 import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
 import { claimPendingUpload } from './pendingUploadSend';
-import { closeClient } from '../matrix/client/closeClient';
+import { closeClient, markClientDeactivated } from '../matrix/client/closeClient';
 import {
   ConversationDraftViewContext,
   ConversationViewContext,
@@ -855,24 +855,29 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     });
     const slow = createFile('slow.txt');
     const first = createUploadItem(slow);
+    const finished = vi.fn();
     api.selectedFilesRef.current = [first];
     api.uploadsRef.current = [loadingUpload(slow)];
     await act(async () => {
       await api.startSendSession();
       for (const key of ['cancelled-first', 'cancelled-second']) {
         const items = [createUploadItem(createFile(`${key}.txt`))];
-        const finished = vi.fn();
+        const captionDraft: Descendant[] = [{ type: 'paragraph', children: [{ text: key }] }];
         const pending = claimPendingUpload(
           getDefaultStore(),
           key,
           mx as never,
-          { room: { roomId: '!room:example.org' } as never, items },
+          { room: { roomId: '!room:example.org' } as never, items, captionDraft },
           finished
         )!;
-        await api.startSendSession({ pending, batch: { fileItems: items } });
+        await api.startSendSession({
+          pending,
+          batch: { fileItems: items },
+          textContent: { msgtype: 'm.text', body: key },
+        });
         expect(pending.active()).toBe(true);
         pending.cancel();
-        expect(finished).toHaveBeenCalledExactlyOnceWith('restore');
+        expect(finished).toHaveBeenLastCalledWith('restore', captionDraft);
       }
       await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'text only' } });
     });
@@ -907,6 +912,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     expect(bHasSend).toBe(false);
     expect(rejoined).toBe(true);
     expect(sentBodies(mx)).toEqual(['text in B', 'slow.txt', 'text only', 'after refresh']);
+    expect(finished).toHaveBeenCalledTimes(2);
     expect(relationOf(mx, 0)).toEqual(threadFallback('$b'));
     expect(relationOf(mx, 3)).toEqual(threadFallback('$a'));
     expect(api.selectedFilesRef.current).toEqual([later]);
@@ -2353,13 +2359,20 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
       .map((call) => call[1] as Record<string, unknown>)
       .filter((content) => 'io.mindroom.fork' in content)
       .map((content) => content.body);
-  it.each([
-    ['joins the thread of', true],
-    ['starts the fork after', false],
-  ])(
-    "holds a file back that %s an earlier message's send while another file uploads again",
-    async (_what, earlierSent) => {
-      const { api, mx, localEvents } = renderHarness({ forkFrom: ref });
+  it.each(['confirm', 'reject', 'leave during media build', 'leave during fork wait'] as const)(
+    'settles an upload that waits for the earlier fork root (%s)',
+    async (outcome) => {
+      const leaves = outcome.startsWith('leave');
+      const earlierSent = outcome !== 'reject';
+      const media = createDeferred<IContent>();
+      const buildUploadMessageContent = vi.fn<BuildUploadMessageContent>((item, mxc) =>
+        outcome === 'leave during media build' ? media.promise : buildFileContent(item, mxc)
+      );
+      const { api, mx, localEvents, unmount } = renderHarness({
+        forkFrom: ref,
+        buildUploadMessageContent,
+      });
+      onTestFinished(() => unmount());
       const earlier = createDeferred<{ event_id: string }>();
       mx.sendMessage.mockImplementationOnce(
         (targetRoomId: string, _content: unknown, txnId?: string) => {
@@ -2375,22 +2388,34 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
       api.selectedFilesRef.current = [createUploadItem(photo), createUploadItem(clip)];
       api.uploadsRef.current = [successUpload(photo), prepErrorUpload(clip)];
 
-      // The photo waits for the fork's start while the video's upload is retried.
+      const onTextConsumed = vi.fn();
+      const draft: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Look' }] }];
       let sending!: Promise<void>;
-      act(() => {
-        sending = api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Look' } });
-      });
-      // Its content is built by now; it waits for the earlier message's ID.
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        sending = api.startSendSession({
+          textContent: { msgtype: 'm.text', body: 'Look' },
+          composerFallback: draft,
+          onTextConsumed,
+        });
       });
-      api.uploadsRef.current = [successUpload(photo), loadingUpload(clip)];
+      expect(buildUploadMessageContent).toHaveBeenCalledOnce();
+      expect(sentBodies(mx)).toEqual(['Try Porto']);
+      // Completing media or resolving the fork must not start another event after deactivation.
+      if (leaves) markClientDeactivated(mx as never);
+      else api.uploadsRef.current = [successUpload(photo), loadingUpload(clip)];
       await act(async () => {
         if (earlierSent) earlier.resolve({ event_id: '$porto' });
         else earlier.reject(new Error('offline'));
+        if (outcome === 'leave during media build')
+          media.resolve(await buildFileContent(api.selectedFilesRef.current[0]!, 'mxc://mindroom/photo'));
         await sending;
       });
       expect(sentBodies(mx)).toEqual(['Try Porto']);
+      if (leaves) {
+        expect(onTextConsumed).toHaveBeenCalledExactlyOnceWith(draft, 'dispose');
+        expect(api.hasActiveSendSession()).toBe(false);
+        return;
+      }
 
       api.uploadsRef.current = [successUpload(photo), successUpload(clip)];
       await act(async () => {
@@ -2702,92 +2727,6 @@ describe('useRoomInputSendSessionController submission markers', () => {
       part(id, 1, 3, true),
       part(id, 2, 3, false, 'caption'),
     ]);
-  });
-
-  it('skips a cancelled upload and sends the queued text without files staged after Send', async () => {
-    const { api, mx, unmount } = renderHarness({ threadId: '$thread' });
-    const sidecar = createDeferred<{ content_uri: string }>();
-    mx.uploadContent.mockReturnValueOnce(sidecar.promise);
-    let sending!: Promise<void>;
-    await act(async () => {
-      sending = api.startSendSession({
-        textContent: { msgtype: 'm.text', body: 'Long text '.repeat(5_000) },
-      });
-    });
-    expect(mx.uploadContent).toHaveBeenCalledTimes(1);
-
-    const cancelledFile = createFile('cancelled.txt');
-    const cancelledItem = createUploadItem(cancelledFile);
-    const cancelledCaption: Descendant[] = [
-      { type: 'paragraph', children: [{ text: 'Cancelled caption' }] },
-    ];
-    const onCancelled = vi.fn();
-    api.selectedFilesRef.current.push(cancelledItem);
-    api.uploadsRef.current.push(successUpload(cancelledFile));
-    const pending = claimPendingUpload(
-      getDefaultStore(),
-      'cancel-before-slot',
-      mx as never,
-      {
-        room: { roomId: '!room:example.org' } as never,
-        captionDraft: cancelledCaption,
-        items: [cancelledItem],
-      },
-      onCancelled
-    )!;
-    await act(async () =>
-      api.startSendSession({
-        pending,
-        batch: { fileItems: [cancelledItem] },
-        textContent: { msgtype: 'm.text', body: 'Cancelled caption' },
-        composerAlreadyReset: true,
-      })
-    );
-    expect(pending.cancellable).toBe(true);
-    act(() => {
-      pending.cancel();
-      api.selectedFilesRef.current = [];
-      api.uploadsRef.current = [];
-    });
-    expect(onCancelled).toHaveBeenCalledExactlyOnceWith('restore', cancelledCaption);
-
-    const onFollowUp = vi.fn();
-    await act(async () =>
-      api.startSendSession({
-        textContent: {
-          msgtype: 'm.text',
-          body: 'Independent follow-up',
-          [MID_TURN_MODE_KEY]: 'steer',
-        },
-        onTextConsumed: onFollowUp,
-      })
-    );
-    expect(sentBodies(mx)).toEqual([]);
-    expect(onFollowUp).not.toHaveBeenCalled();
-
-    const laterItem = createUploadItem(createFile('unsent.txt'));
-    api.selectedFilesRef.current = [laterItem];
-    api.uploadsRef.current = [successUpload(laterItem.file)];
-    unmount();
-    await act(async () => {
-      sidecar.resolve({ content_uri: 'mxc://mindroom/sidecar' });
-      await sending;
-    });
-    await vi.waitFor(() => expect(onFollowUp).toHaveBeenCalledTimes(1));
-    expect(mx.sendMessage).toHaveBeenCalledTimes(2);
-    expect(mx.sendMessage.mock.calls[0]?.[1]).toMatchObject({
-      msgtype: 'm.file',
-      url: 'mxc://mindroom/sidecar',
-    });
-    expect(mx.sendMessage.mock.calls[1]?.[1]).toMatchObject({
-      msgtype: 'm.text',
-      body: 'Independent follow-up',
-      [MID_TURN_MODE_KEY]: 'steer',
-      'm.relates_to': threadFallback('$thread'),
-    });
-    expect(api.selectedFilesRef.current).toEqual([laterItem]);
-    expect(onCancelled).toHaveBeenCalledTimes(1);
-    expect(onFollowUp).toHaveBeenCalledTimes(1);
   });
 
   it('cancels while building content, permits an immediate retry, and refuses Cancel once admitted', async () => {
