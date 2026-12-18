@@ -100,7 +100,9 @@ export function ComposerActionsMenu({
               icon={voiceAction.icon}
               disabled={voiceAction.disabled}
               shortcut={voiceAction.shortcut}
-              onSelect={choose(voiceAction.onSelect)}
+              onSelect={choose(voiceAction.onSelect, {
+                restoreTriggerFocus: !!editorOnTriggerDismiss,
+              })}
             />
           )}
           {onEmoji && (

@@ -724,6 +724,9 @@ export function RoomInput({
   // brings one back from disk: it would hold it from a tab that can show it.
   const voiceActive = !forkFrom && !ask;
   const swappableVoice = desktopTools && voiceActive;
+  const visibleInlineOwner = useLatestRef(
+    swappableVoice && !conversationHidden ? dictationOwnerKey : undefined
+  );
   const lastInlinePress = useRef<{ action: 'send' | 'record'; clicks: number }>(undefined);
   const acceptInlinePress = (action: 'send' | 'record', clicks: number) => {
     const previous = lastInlinePress.current;
@@ -735,6 +738,17 @@ export function RoomInput({
       ?.querySelector<HTMLElement>(`[data-editable-name="${ROOM_INPUT_NAME}"]`)
       ?.focus({ preventScroll: true });
     return true;
+  };
+  const restoreFocusAfterMenuSend = (clicks: number) => {
+    // The trap has released its listeners. Wait only for the closing commit to detach the item.
+    queueMicrotask(() => {
+      if (
+        visibleInlineOwner.current !== dictationOwnerKey ||
+        document.activeElement !== document.body
+      )
+        return;
+      acceptInlinePress('send', clicks === 0 ? 0 : 1);
+    });
   };
   const dictation = useRoomInputDictation({
     editor,
@@ -1843,6 +1857,7 @@ export function RoomInput({
                 acceptClick={
                   swappableVoice ? (clicks) => acceptInlinePress('send', clicks) : undefined
                 }
+                restoreFocusAfterMenuSend={swappableVoice ? restoreFocusAfterMenuSend : undefined}
                 onSend={handleSend}
               />
             )}
