@@ -5201,50 +5201,63 @@ describe('RoomInput', () => {
     }
   );
 
-  it('does not stage a voice recording after leaving the account during an attachment retry', async () => {
-    const store = createStore();
-    const companion = new File(['attachment'], 'example.txt', { type: 'text/plain' });
-    const item = createUploadItem(companion);
-    const root = new File(['root'], 'root.txt', { type: 'text/plain' });
-    stageUploadItems(store, [createUploadItem(root), item], [root, companion]);
-    mxState.sendMessage
-      .mockResolvedValueOnce({ event_id: '$root' })
-      .mockRejectedValueOnce(new Error('Tail send failed'));
-    // Without a thread root, the failed tail stays in the inline session for the voice send to retry.
-    const { renderer } = await renderRoomInput(store, { threadingEnabled: false });
-    await submitComposer();
-    await openVoiceRecorder(renderer);
+  it.each(['account exit', 'encryption upgrade'] as const)(
+    'does not upload a voice recording after %s during an attachment retry',
+    async (change) => {
+      const store = createStore();
+      const room: Room = createRoom();
+      mxState.getRoom.mockReturnValue(room);
+      const companion = new File(['attachment'], 'example.txt', { type: 'text/plain' });
+      const item = createUploadItem(companion);
+      const root = new File(['root'], 'root.txt', { type: 'text/plain' });
+      stageUploadItems(store, [createUploadItem(root), item], [root, companion]);
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: '$root' })
+        .mockRejectedValueOnce(new Error('Tail send failed'));
+      // Without a thread root, the failed tail stays in the inline session for the voice send to retry.
+      const { renderer } = await renderRoomInput(store, { room, threadingEnabled: false });
+      await submitComposer();
+      await openVoiceRecorder(renderer);
 
-    const retry = createDeferred<{ event_id: string }>();
-    mxState.sendMessage.mockReturnValueOnce(retry.promise);
-    const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
-    queuePrimaryVoiceSend(voice, 900);
-    let sending!: Promise<void>;
-    await act(async () => {
-      sending = getPrimarySendButton(renderer).props.onClick();
-      await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(3));
-    });
+      const retry = createDeferred<{ event_id: string }>();
+      mxState.sendMessage.mockReturnValueOnce(retry.promise);
+      const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
+      queuePrimaryVoiceSend(voice, 900);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+        await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(3));
+      });
 
-    await act(async () => {
-      // The file is removed while its retry is in flight, so only the recording remains.
-      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'DELETE', item });
-      forgetComposerStateOfSession(store);
-    });
-    const nextBoard = roomIdToUploadItemsAtomFamily(ROOM_ID);
-    const stagedAfterExit: File[] = [];
-    const unsubscribe = store.sub(nextBoard, () => {
-      stagedAfterExit.push(...store.get(nextBoard).map(({ file }) => file));
-    });
-    await act(async () => {
-      retry.resolve({ event_id: '$sent' });
-      await sending.catch(() => undefined);
-    });
-    unsubscribe();
-    renderer.unmount();
+      if (change === 'account exit') {
+        await act(async () => {
+          // The file is removed while its retry is in flight, so only the recording remains.
+          store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'DELETE', item });
+          forgetComposerStateOfSession(store);
+        });
+      }
+      const nextBoard = roomIdToUploadItemsAtomFamily(ROOM_ID);
+      const stagedAfterExit: File[] = [];
+      const unsubscribe = store.sub(nextBoard, () => {
+        stagedAfterExit.push(...store.get(nextBoard).map(({ file }) => file));
+      });
+      await act(async () => {
+        if (change === 'encryption upgrade') {
+          room.hasEncryptionStateEvent = () => true;
+          retry.reject(new Error('Tail retry failed'));
+        } else {
+          retry.resolve({ event_id: '$sent' });
+        }
+        await sending.catch(() => undefined);
+      });
+      unsubscribe();
+      renderer.unmount();
 
-    expect(stagedAfterExit).toEqual([]);
-    expect(mxState.uploadContent).not.toHaveBeenCalled();
-  });
+      if (change === 'account exit') expect(stagedAfterExit).toEqual([]);
+      expect(mxState.uploadContent).not.toHaveBeenCalled();
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(3);
+    }
+  );
 
   it.each([
     ['keeps a voice caption in its own stored draft after a switch away', true],
