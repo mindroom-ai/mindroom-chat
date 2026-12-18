@@ -141,7 +141,7 @@ type SessionComposer = {
 type SendSlot = {
   session?: SendSession;
   processing: false | 'working' | 'sending';
-  queued: ((stop?: 'dispose') => void)[];
+  queued: ((stop?: 'dispose') => 'skipped' | void)[];
   textsBeside: Promise<void>;
   /** Ends the session's watch of its uploads. */
   stopWatching?: () => void;
@@ -568,7 +568,9 @@ const withSubmissionMarker = <T extends IContent>(
 const releaseQueuedSends = (sendSlot: SendSlot) => {
   const session = sendSlot.session;
   if (!session) {
-    sendSlot.queued.shift()?.();
+    while (sendSlot.queued.shift()?.() === 'skipped') {
+      // A cancelled claim already restored its draft. Keep looking for the next live send.
+    }
   } else if (isSessionStalled(session)) {
     sendSlot.queued.splice(0).forEach((startQueued) => startQueued());
   }
@@ -1202,6 +1204,7 @@ export const useRoomInputSendSessionController = ({
             if (pending?.captionDraft) return pending.finish(stop);
             return onTextConsumed?.(textContent ? nextFallback : undefined, stop);
           }
+          if (pending?.active() === false) return 'skipped';
           activeSlot
             .start?.(
               {
