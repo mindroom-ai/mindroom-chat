@@ -9,7 +9,7 @@ import {
   type IContent,
 } from 'matrix-js-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { discoverThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
+import { resolveThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
 import {
   observeThreadLinks,
   threadLinkIndex,
@@ -52,7 +52,7 @@ function setup() {
   return { mx, rooms, fetch, relations, send };
 }
 
-it('sends only local root references, and removes a pair when either room accepts the unlink', async () => {
+it('writes reciprocal v2 markers and cancels them when either room accepts a peer-free unlink', async () => {
   const { mx, send } = setup();
   const signal = new AbortController().signal;
   await addThreadLink(mx, first, second, signal);
@@ -61,13 +61,16 @@ it('sends only local root references, and removes a pair when either room accept
   const id = isRecord(content) ? content.id : undefined;
   expect(id).toMatch(/^[a-f0-9]{64}$/);
   [first, second].forEach(({ roomId, threadId }, index) => {
+    const peer = index === 0 ? second : first;
     expect(send.mock.calls[index]?.slice(0, 3)).toEqual([
       roomId,
       MINDROOM_THREAD_LINK,
       {
         id,
-        v: 1,
+        v: 2,
         op: 'link',
+        peer_room_id: peer.roomId,
+        peer_thread_id: peer.threadId,
         'io.mindroom.suppress_push': true,
         'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
       },
@@ -79,7 +82,15 @@ it('sends only local root references, and removes a pair when either room accept
   expect(send).toHaveBeenCalledTimes(2);
   send.mockRejectedValueOnce(new Error('Room cannot be written'));
   await unlinkThreads(mx, first, second);
-  expect(send).toHaveBeenCalledTimes(4);
+  expect(send.mock.calls.slice(2).map(([, , marker]) => marker)).toEqual(
+    [first, second].map(({ threadId }) => ({
+      v: 2,
+      op: 'unlink',
+      id,
+      'io.mindroom.suppress_push': true,
+      'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
+    }))
+  );
   expect(threadLinkIndex(mx).connections(first)).toEqual([]);
   expect(threadLinkIndex(mx).connections(second)).toEqual([]);
 });
@@ -256,22 +267,28 @@ it('does not trust a SENT echo when the server denies reading that root', async 
 
 const olderId = 'a'.repeat(64);
 function seedOlderPair({ mx, rooms, relations }: ReturnType<typeof setup>) {
-  const marker = ({ roomId, threadId }: typeof first, eventId: string) => ({
+  const marker = ({ roomId, threadId }: typeof first, peer: typeof first, eventId: string) => ({
     room_id: roomId,
     event_id: eventId,
     sender,
     origin_server_ts: 1,
     unsigned: {},
     type: MINDROOM_THREAD_LINK,
-    content: linkRecordContent({ threadId, id: olderId, op: 'link' }),
+    content: linkRecordContent({
+      threadId,
+      id: olderId,
+      op: 'link',
+      peerRoomId: peer.roomId,
+      peerThreadId: peer.threadId,
+    }),
   });
-  threadLinkIndex(mx).record(new MatrixEvent(marker(first, '$olderHere')));
+  threadLinkIndex(mx).record(new MatrixEvent(marker(first, second, '$olderHere')));
   markEncrypted(rooms[1]!);
-  const other = marker(second, '$olderThere');
+  const other = marker(second, first, '$olderThere');
   vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
     if (e.getId() === other.event_id) e['setClearData']({ clearEvent: other });
   });
-  // The counterpart is outside the recent room window but on its root page.
+  // The encrypted counterpart is discoverable on its root page.
   const wire = {
     ...other,
     type: EventType.RoomMessageEncrypted,
@@ -307,7 +324,7 @@ it('keeps an older encrypted pair removed when its other thread is visited', asy
   await addThreadLink(mx, first, second, signal);
   seedOlderPair(state);
   await unlinkThreads(mx, first, second);
-  await discoverThreadLinks(mx, rooms[1]!, second.threadId, signal);
+  await resolveThreadLinks(mx, rooms[1]!, second.threadId, signal);
   expect(threadLinkIndex(mx).connections(second)).toEqual([]);
 });
 

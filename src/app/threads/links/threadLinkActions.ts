@@ -144,14 +144,18 @@ const holdEndpoints = (mx: MatrixClient, endpoints: ThreadEndpoint[]): LeasedEnd
 async function write(
   mx: MatrixClient,
   { roomId, threadId, lease }: LeasedEndpoint,
-  op: 'link' | 'unlink',
-  id: string
+  id: string,
+  peer?: ThreadEndpoint
 ) {
   const room = mx.getRoom(roomId);
   if (isClientDeactivated(mx) || lease.aborted || !canWriteThreadLink(mx, room))
     throw new Error('Room cannot accept a link');
   const index = threadLinkIndex(mx);
-  const content = linkRecordContent({ op, id, threadId });
+  const content = linkRecordContent(
+    peer
+      ? { op: 'link', id, threadId, peerRoomId: peer.roomId, peerThreadId: peer.threadId }
+      : { op: 'unlink', id, threadId }
+  );
   const txnId = mx.makeTxnId();
   try {
     const { event_id: eventId } = await mx.sendEvent(
@@ -226,7 +230,7 @@ export async function addThreadLink(
     byte.toString(16).padStart(2, '0')
   ).join('');
   const results = await Promise.allSettled(
-    endpoints.map((endpoint) => write(mx, endpoint, 'link', id))
+    endpoints.map((endpoint, i) => write(mx, endpoint, id, i === 0 ? second : first))
   );
   if (results.some(({ status }) => status === 'rejected'))
     throw new Error('Incomplete thread link');
@@ -245,7 +249,7 @@ export async function unlinkThreads(
   await Promise.all(
     [...ids].map(async (id) => {
       const results = await Promise.allSettled(
-        endpoints.map((endpoint) => write(mx, endpoint, 'unlink', id))
+        endpoints.map((endpoint) => write(mx, endpoint, id))
       );
       if (!results.some(({ status }) => status === 'fulfilled'))
         throw new Error('Unlink reached neither thread');

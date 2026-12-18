@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import { getRoomUnreadInfo } from './timelinePagination';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 
 /**
  * A room whose live timeline holds `loaded`, with the reader's receipt on `receiptEventId`; the
@@ -67,17 +68,27 @@ describe('getRoomUnreadInfo', () => {
     expect(getRoomUnreadInfo(makeRoom(['$1', '$2'], undefined))).toBeUndefined();
   });
 
-  it.each(['io.mindroom.thread.link', 'm.room.encrypted'])(
+  it.each([MINDROOM_THREAD_LINK, 'm.room.encrypted'])(
     'does not show a New messages divider for a trailing %s reference',
     (type) => {
       const marker = new MatrixEvent({
         event_id: '$link',
         sender: '@writer:x',
         type,
-        content: {
-          'io.mindroom.suppress_push': true,
-          'm.relates_to': { rel_type: 'm.reference', event_id: '$read' },
-        },
+        content:
+          type === MINDROOM_THREAD_LINK
+            ? linkRecordContent({
+                op: 'link',
+                id: 'a'.repeat(64),
+                threadId: '$read',
+                peerRoomId: '!peer:x',
+                peerThreadId: '$peer',
+              })
+            : {
+                ciphertext: 'opaque',
+                'io.mindroom.suppress_push': true,
+                'm.relates_to': { rel_type: 'm.reference', event_id: '$read' },
+              },
       });
       expect(getRoomUnreadInfo(makeRoom(['$read'], '$read', [], marker), true)).toBeUndefined();
     }
