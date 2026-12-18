@@ -2785,6 +2785,58 @@ describe('useRoomInputSendSessionController submission markers', () => {
     expect(sentBodies(mx)).toEqual(['handover.txt', 'Caption']);
   });
 
+  it.each([{ queued: [] }, { queued: ['First text', 'Second text'] }])(
+    'sends plain text after cancelling an image whose thumbnail is still building (queue: $queued)',
+    async ({ queued }) => {
+      const thumbnail = createDeferred<IContent>();
+      const buildUploadMessageContent = vi.fn(() => thumbnail.promise);
+      const { api, mx, editor } = renderHarness({ buildUploadMessageContent });
+      const file = new File(['image'], 'pier.png', { type: 'image/png' });
+      const items = [createUploadItem(file)];
+      api.selectedFilesRef.current = items;
+      api.uploadsRef.current = [successUpload(file)];
+      const finish = vi.fn();
+      const pending = claimPendingUpload(
+        getDefaultStore(),
+        'cancel-thumbnail',
+        mx as never,
+        { room: { roomId: '!room:example.org' } as never, items },
+        finish
+      )!;
+      const sendText = (body: string) =>
+        api.startSendSession({ textContent: { msgtype: 'm.text', body } });
+      let imageSend!: Promise<void>;
+      await act(async () => {
+        imageSend = api.startSendSession({
+          pending,
+          batch: { fileItems: items },
+          textContent: { msgtype: 'm.text', body: 'Caption' },
+        });
+        for (const body of queued) await sendText(body);
+      });
+      expect(buildUploadMessageContent).toHaveBeenCalledOnce();
+      expect(mx.sendMessage).not.toHaveBeenCalled();
+
+      await act(async () => {
+        pending.cancel();
+        expect(api.selectedFilesRef.current).toEqual(items);
+        api.selectedFilesRef.current = [];
+        await sendText('After cancel');
+      });
+      expect(sentBodies(mx)).toEqual([...queued, 'After cancel']);
+
+      await act(async () => {
+        thumbnail.resolve({ msgtype: 'm.image', body: file.name });
+        await imageSend;
+      });
+      expect(sentBodies(mx)).toEqual([...queued, 'After cancel']);
+      expect(pending.active()).toBe(false);
+      expect(finish).toHaveBeenCalledExactlyOnceWith('restore');
+      expect(mocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(editor, editor.children);
+      expect(api.hasActiveSendSession()).toBe(false);
+    }
+  );
+
   it('does not deliver a pending caption after client close during its sidecar upload', async () => {
     const { api, mx } = renderHarness();
     const client = Object.assign(mx, { stopClient: vi.fn(), store: {} }) as never;

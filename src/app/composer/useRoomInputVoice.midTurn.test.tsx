@@ -3,6 +3,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { markClientDeactivated } from '../matrix/client/closeClient';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
@@ -17,7 +18,7 @@ import {
 } from './roomInputDrafts';
 import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
-import type { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
+import { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
 import { useRoomInputVoice } from './useRoomInputVoice';
 import { liveCaptureAtom } from './capture/liveCapture';
 import type { VoiceCaptureSession, VoiceCaptureSnapshot } from './voice/voiceCaptureSession';
@@ -27,6 +28,21 @@ vi.mock(import('./voice/savedVoiceDraft'), async (importOriginal) => ({
   ...(await importOriginal()),
   useSavedVoiceDraft: () => undefined,
   clearSavedVoiceDraft: async () => undefined,
+}));
+vi.mock(import('../matrix/matrix'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  encryptFile: async <T extends Blob>(file: T) => ({
+    file: new File(['synthetic ciphertext'], file instanceof File ? file.name : 'file', {
+      type: 'application/octet-stream',
+    }),
+    originalFile: file,
+    encInfo: {
+      v: 'v2',
+      key: { alg: 'A256CTR', ext: true, k: 'fixture', key_ops: ['encrypt', 'decrypt'], kty: 'oct' },
+      iv: 'test-iv',
+      hashes: { sha256: 'test-hash' },
+    } satisfies NonNullable<TUploadItem['encInfo']>,
+  }),
 }));
 
 const ROOM_ID = '!harbour:example.org';
@@ -69,20 +85,27 @@ const setup = (
   ) {
     return (this.isConnected ? [{}] : []) as unknown as DOMRectList;
   });
+  let encrypted = extra?.encrypted ?? false;
   const room = {
     roomId: ROOM_ID,
     name: 'Harbour',
     getMyMembership: () => 'join',
     getMembers: () => [],
-    hasEncryptionStateEvent: () => Boolean(extra?.encrypted),
+    hasEncryptionStateEvent: () => encrypted,
+    getEventForTxnId: () => undefined,
   } as unknown as Room;
   const store = createStore();
   store.set(settingsAtom, { ...DEFAULT_SETTINGS, midTurnSend: defaultMidTurn });
   store.set(liveCaptureAtom, { kind: 'voice', session: createSession() });
 
+  const sendMessage = vi.fn<(roomId: string, content: IContent) => Promise<{ event_id: string }>>(
+    async () => ({ event_id: '$voice-evt' })
+  );
   const mx = {
     getUserId: () => '@alice:example.org',
     getRoom: (id: string) => (id === ROOM_ID ? room : null),
+    makeTxnId: () => 'voice-txn',
+    sendMessage,
   } as unknown as MatrixClient;
 
   const staged: TUploadItem[] = [];
@@ -97,13 +120,14 @@ const setup = (
     subscribe: () => () => undefined,
   };
   const uploadItem = vi.fn(async (item: TUploadItem) => {
-    const mxc = `mxc://example.org/${item.file.name}`;
+    const mxc = `mxc://example.org/${item.encInfo ? 'encrypted-' : ''}${item.file.name}`;
     store.set(roomUploadAtomFamily(item.file), { mxc });
     return mxc;
   });
   const restoreText = vi.fn();
+  let transport!: ReturnType<typeof useRoomInputUploadTransport>;
   const sendVoiceItem = vi.fn<ReturnType<typeof useRoomInputUploadTransport>['sendVoiceItem']>(
-    async () => '$voice-evt'
+    (...args) => transport.sendVoiceItem(...args)
   );
   const startSendSession = vi.fn<(options?: StartRoomInputSendSessionOptions) => Promise<void>>(
     async () => undefined
@@ -111,6 +135,7 @@ const setup = (
 
   let voice!: ReturnType<typeof useRoomInputVoice>;
   function Harness() {
+    transport = useRoomInputUploadTransport(mx, store, room);
     voice = useRoomInputVoice({
       mx,
       composer: {
@@ -128,14 +153,7 @@ const setup = (
       },
       attachments,
       transport: {
-        createVoiceUploadItems: async (file) => [
-          {
-            file,
-            originalFile: file,
-            encInfo: undefined,
-            metadata: { markedAsSpoiler: false, voiceMessage: { duration: 1500, waveform: [100] } },
-          },
-        ],
+        createVoiceUploadItems: transport.createVoiceUploadItems,
         uploadItem,
         uploadItemWhileStaged: async (_list, item) => {
           await uploadItem(item);
@@ -158,11 +176,16 @@ const setup = (
     </Provider>
   );
   return {
+    mx,
+    enableEncryption: () => {
+      encrypted = true;
+    },
     store,
     staged,
     getVoice: () => voice,
     uploadItem,
     restoreText,
+    sendMessage,
     sendVoiceItem,
     startSendSession,
   };
@@ -172,6 +195,70 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
+
+it.each([
+  { action: 'Send', change: 'logout' },
+  { action: 'Retry', change: 'logout' },
+  { action: 'Send', change: 'late encryption' },
+  { action: 'Retry', change: 'late encryption' },
+])(
+  'keeps the recording after $change during a held voice $action',
+  async ({ action, change }) => {
+    const { mx, enableEncryption, store, getVoice, sendMessage, uploadItem } = setup();
+    const send = () => getVoice().sendAtPress(() => undefined, false);
+    if (action === 'Retry') {
+      sendMessage.mockRejectedValueOnce(new Error('Try again'));
+      await act(async () => {
+        await send();
+      });
+      expect(store.get(pendingVoiceSendDraftAtom)).toBeDefined();
+      sendMessage.mockClear();
+    }
+
+    let finishUpload!: (mxc: string) => void;
+    const upload = new Promise<string>((resolve) => {
+      finishUpload = resolve;
+    });
+    uploadItem.mockClear().mockReturnValueOnce(upload);
+    let sending: Promise<void> | undefined;
+    await act(async () => {
+      sending = send();
+    });
+    expect(uploadItem).toHaveBeenCalledOnce();
+    expect(sendMessage).not.toHaveBeenCalled();
+    const [item] = uploadItem.mock.calls[0]!;
+    const recording = item.originalFile;
+    expect(item.encInfo).toBeUndefined();
+    expect(item.file).toBe(recording);
+
+    await act(async () => {
+      if (change === 'logout') markClientDeactivated(mx);
+      else enableEncryption();
+      finishUpload('mxc://example.org/voice');
+      await sending;
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(store.get(pendingVoiceSendDraftAtom)?.file).toBe(recording);
+    expect(store.get(pendingVoiceSendDraftAtom)?.inFlight).toBeUndefined();
+
+    if (change === 'logout') return;
+    await act(async () => {
+      await send();
+    });
+    expect(uploadItem).toHaveBeenCalledTimes(2);
+    const [retryItem] = uploadItem.mock.calls[1]!;
+    expect(retryItem.originalFile).toBe(recording);
+    expect(retryItem.file).not.toBe(recording);
+    expect(sendMessage).toHaveBeenCalledOnce();
+    const sentContent = sendMessage.mock.calls[0]?.[1];
+    expect(sentContent).toMatchObject({
+      msgtype: 'm.audio',
+      file: { url: 'mxc://example.org/encrypted-voice.ogg', v: 'v2' },
+    });
+    expect(sentContent).not.toHaveProperty('url');
+    expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+  }
+);
 
 describe('useRoomInputVoice mid-turn mode', () => {
   it('sends standalone voice with an explicit pick or the default midTurnSend setting', async () => {
