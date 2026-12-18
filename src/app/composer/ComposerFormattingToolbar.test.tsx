@@ -5,7 +5,7 @@ import { FocusTrap } from 'focus-trap-react';
 import { createEditor, Editor, Transforms } from 'slate';
 import { Editable, ReactEditor, Slate, withReact } from 'slate-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createParagraphElement } from '../editor/utils';
+import { createParagraphElement, resetEditor } from '../editor/utils';
 import {
   ComposerInlineFormatting,
   computeVisibleFormattingCount,
@@ -152,6 +152,23 @@ it.each([false, true])(
     });
   }
 );
+
+it('closes overflow without applying a saved selection to a replaced document', async () => {
+  const { editor } = renderFormatting(70);
+  await act(async () => Transforms.select(editor, Editor.range(editor, [])));
+  fireEvent.click(button('Formatting'));
+  fireEvent.click(button('More formatting'));
+  await act(async () => {
+    resetEditor(editor);
+    Transforms.insertText(editor, 'replacement draft');
+  });
+  const caret = editor.selection;
+  fireEvent.click(within(menu()).getByRole('menuitemcheckbox', { name: 'Bold', checked: false }));
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(editor.children).toEqual([createParagraphElement('replacement draft')]);
+  expect(editor.selection).toEqual(caret);
+  expect(editor.marks).toBeNull();
+});
 
 it('leaves modified horizontal arrows to the app shortcuts', () => {
   renderFormatting();

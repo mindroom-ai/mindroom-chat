@@ -1729,7 +1729,11 @@ export function RoomInput({
         }
         bottom={
           desktopTools ? (
-            <ComposerInlineFormatting expanded={formattingOpen} onToggle={toggleFormatting} />
+            <ComposerInlineFormatting
+              key={textKey}
+              expanded={formattingOpen}
+              onToggle={toggleFormatting}
+            />
           ) : (
             formattingOpen && <ComposerFormattingToolbar />
           )

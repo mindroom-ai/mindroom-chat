@@ -174,7 +174,11 @@ export function ComposerInlineFormatting({
   const toggleRef = useRef<HTMLButtonElement>(null);
   const overflowRef = useRef<HTMLButtonElement>(null);
   const focusSwap = useRef(false);
-  const savedSelection = useRef<{ range: Editor['selection']; marks: Editor['marks'] }>(undefined);
+  const savedSelection = useRef<{
+    document: Editor['children'];
+    range: Editor['selection'];
+    marks: Editor['marks'];
+  }>(undefined);
   const label = t(expanded ? 'composer.hideFormatting' : 'composer.formatting');
 
   useLayoutEffect(() => {
@@ -296,7 +300,11 @@ export function ComposerInlineFormatting({
             unavailableFocus={toggleRef}
             editorOnTriggerDismiss={editor}
             beforeOpen={() => {
-              savedSelection.current = { range: editor.selection, marks: editor.marks };
+              savedSelection.current = {
+                document: editor.children,
+                range: editor.selection,
+                marks: editor.marks,
+              };
             }}
           >
             {({ choose }) =>
@@ -315,12 +323,12 @@ export function ComposerInlineFormatting({
                       () => {
                         const saved = savedSelection.current;
                         savedSelection.current = undefined;
-                        if (saved?.range) {
-                          if (!editor.selection || !Range.equals(saved.range, editor.selection)) {
-                            Transforms.select(editor, saved.range);
-                          }
-                          editor.marks = saved.marks;
+                        // A restore can replace the document without changing the draft key.
+                        if (!saved?.range || saved.document !== editor.children) return;
+                        if (!editor.selection || !Range.equals(saved.range, editor.selection)) {
+                          Transforms.select(editor, saved.range);
                         }
+                        editor.marks = saved.marks;
                         onPress();
                       },
                       () => {
