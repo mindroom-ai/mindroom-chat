@@ -150,17 +150,28 @@ export const beginLiveCapture = async <K extends LiveCaptureKind>(
 };
 
 /**
- * Installs an already-paused recovered capture into the live slot without starting the microphone.
+ * Installs a recovered capture into the live slot without starting the microphone.
  * Returns false if another live capture already occupies the slot or the session is already idle.
  */
-export const restoreLiveCapture = (store: JotaiStore, entry: LiveCapture): boolean => {
-  if (store.get(liveCaptureAtom) || entry.session.getSnapshot().phase === 'idle') return false;
+export const restoreLiveCapture = (
+  store: JotaiStore,
+  entry: LiveCapture,
+  options?: { resetIfRefused: boolean }
+): boolean => {
+  if (store.get(liveCaptureAtom) || entry.session.getSnapshot().phase === 'idle') {
+    if (options?.resetIfRefused) entry.session.reset();
+    return false;
+  }
   // Recovery owns the journal; an ephemeral instruction must never reject a recovered draft.
   abortInstructionMic(store);
   store.set(liveCaptureAtom, entry);
   watchLiveCapture(store, entry);
   return true;
 };
+
+/** Returns detached dictation to its live owner, releasing its journal if the slot is occupied. */
+export const restoreDictationCapture = (store: JotaiStore, session: DictationSession): boolean =>
+  restoreLiveCapture(store, { kind: 'dictation', session }, { resetIfRefused: true });
 
 /**
  * Takes the live voice recording out for the composer whose Send was pressed, synchronously:

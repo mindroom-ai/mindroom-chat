@@ -194,10 +194,8 @@ const offerRecoveredDictation = async (
     recovered: recoveredState,
   });
 
-  if (!restoreLiveCapture(store, { kind: 'dictation', session })) {
-    session.reset();
+  if (!restoreLiveCapture(store, { kind: 'dictation', session }, { resetIfRefused: true }))
     return false;
-  }
 
   persistRecoveredTail(
     journal,

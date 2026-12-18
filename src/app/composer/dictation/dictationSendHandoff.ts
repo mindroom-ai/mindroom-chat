@@ -54,7 +54,7 @@ import {
 import { deleteCapture, releaseCapture } from '../capture/captureJournal';
 import {
   captureAccountGuard,
-  restoreLiveCapture,
+  restoreDictationCapture,
   trackCaptureDiscard,
 } from '../capture/liveCapture';
 import type { DictationFinishResult, DictationSession } from './dictationSession';
@@ -983,8 +983,7 @@ export const startDetachedDictationSend = (
         if (isClientDeactivated(mx)) {
           aborted = true;
           restoreDraftAndCleanup(input.docSnapshot);
-          // If another capture took the slot, keep this recording on disk for recovery.
-          if (!restoreLiveCapture(store, { kind: 'dictation', session })) session.reset();
+          restoreDictationCapture(store, session);
           return;
         }
         // Normal rooms hand readyVoiceItem to the composer board + real send controller so it
