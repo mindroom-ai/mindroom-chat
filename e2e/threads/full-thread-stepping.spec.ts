@@ -181,8 +181,11 @@ test('full-screen stepping cannot drop an attachment or reply draft', async ({ p
   await composer(page).click();
   expect(await composerText(page)).toBe('');
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await settle(page);
-  expect(openThread(page)).toBe(second);
+  await expect.poll(() => openThread(page)).toBe(third);
+  await expect(attachment).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+  await expect.poll(() => openThread(page)).toBe(second);
+  await expect(attachment).toBeVisible();
   const reply = column.locator('[data-message-id]').filter({ hasText: 'A first note on:' });
   await reply.hover();
   await reply.getByRole('button', { name: 'Reply', exact: true }).click();
