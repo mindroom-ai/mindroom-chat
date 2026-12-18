@@ -3,6 +3,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { markThreadAsRead } from './readReceipts';
 
@@ -79,6 +80,7 @@ describe('the first thread receipt in a room', () => {
   afterEach(() => {
     Thread.hasServerSideSupport = previousThreadSupport;
     clearThreadReceiptTargets(USER_ID);
+    clearScopedReceiptAcks(USER_ID);
     vi.restoreAllMocks();
   });
 
@@ -119,6 +121,7 @@ describe('the first thread receipt in a room', () => {
   it('is sent only once: a read thread gets no receipt after it', async () => {
     const { mx, requests } = await setupRoom();
     await markThreadAsRead(mx, ROOM_ID, '$newer', false);
+    expect(receipts(requests)).toEqual([['$newer-reply', '$newer']]);
     requests.mockClear();
 
     await markThreadAsRead(mx, ROOM_ID, '$newer', false);

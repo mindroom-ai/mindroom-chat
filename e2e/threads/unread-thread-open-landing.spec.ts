@@ -307,10 +307,10 @@ test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
-const recoverFinish = async (page: Page, returnToEdge: boolean) => {
-  const reader = await registerDisposableUser(`repair_reader_${RUN}_${returnToEdge}`, PASSWORD);
+const recoverFinish = async (page: Page, wasRead: boolean, returnToEdge: boolean) => {
+  const reader = await registerDisposableUser(`repair_reader_${RUN}_${wasRead}_${returnToEdge}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, 'reviewer');
-  const name = `Answer recovery ${RUN} ${returnToEdge}`;
+  const name = `Answer recovery ${RUN} ${wasRead} ${returnToEdge}`;
   const room = await createRoom(HOMESERVER, reader.accessToken, { name, invite: [agent.userId] });
   await joinRoom(HOMESERVER, agent.accessToken, room);
   const root = await sendRoomMessage(HOMESERVER, reader.accessToken, room, {
@@ -334,7 +334,7 @@ const recoverFinish = async (page: Page, returnToEdge: boolean) => {
     ...threadRelation(root),
   });
   await postReadReceipt(HOMESERVER, reader.accessToken, room, root, 'main');
-  await postReadReceipt(HOMESERVER, reader.accessToken, room, reply, root);
+  if (wasRead) await postReadReceipt(HOMESERVER, reader.accessToken, room, reply, root);
   const finish = await sendRoomMessage(HOMESERVER, agent.accessToken, room, {
     ...fullAnswer,
     'm.new_content': fullAnswer,
@@ -377,10 +377,12 @@ const recoverFinish = async (page: Page, returnToEdge: boolean) => {
     await page.mouse.wheel(0, 1000);
     await expect.poll(() => threadHistory.gapBelow(page)).toBeLessThanOrEqual(2);
   }
+  const initialReads = wasRead ? [] : [reply];
+  await expect.poll(() => acknowledged).toEqual(initialReads);
   held.resolve();
   if (returnToEdge) {
     await expect(box.getByText(lastParagraph)).toBeInViewport();
-    await expect.poll(() => acknowledged).toContain(finish);
+    await expect.poll(() => acknowledged).toEqual([...initialReads, finish]);
     return;
   }
   await expect(box.getByText(lastParagraph)).toBeAttached();
@@ -388,11 +390,11 @@ const recoverFinish = async (page: Page, returnToEdge: boolean) => {
   await threadHistory.settlePaint(page);
   await expect(box.getByText(firstParagraph)).toBeInViewport();
   await expect(box.getByText(lastParagraph)).not.toBeInViewport();
-  expect(dispatched).toEqual([]);
+  expect(dispatched).toEqual(initialReads);
   await threadHistory.pointAtScroller(page);
   await page.mouse.wheel(0, 450);
   await expect(box.getByText(firstParagraph)).not.toBeInViewport();
-  expect(dispatched).toEqual([]);
+  expect(dispatched).toEqual(initialReads);
   await page
     .getByTestId('thread-column')
     .getByRole('button', { name: 'Thread options', exact: true })
@@ -403,19 +405,22 @@ const recoverFinish = async (page: Page, returnToEdge: boolean) => {
   await expect(sideBox.getByText(lastParagraph)).toBeAttached();
   await expect(sideBox.getByText(lastParagraph)).not.toBeInViewport();
   await threadHistory.settlePaint(page);
-  expect(dispatched).toEqual([]);
+  expect(dispatched).toEqual(initialReads);
   await side.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
   await expect(sideBox.getByText(lastParagraph)).toBeInViewport();
-  await expect.poll(() => acknowledged).toContain(finish);
+  await expect.poll(() => acknowledged).toEqual([...initialReads, finish]);
 };
 
-test('a finish recovered after the placeholder is visible opens at the start of the answer', async ({
-  page,
-}) => recoverFinish(page, false));
+for (const wasRead of [true, false]) {
+  const placeholder = wasRead ? 'read' : 'unread';
+  test(`recovery keeps the start of the answer at an automatically opened ${placeholder} placeholder`, async ({
+    page,
+  }) => recoverFinish(page, wasRead, false));
 
-test('a delayed repair follows Latest after the reader deliberately returns to the edge', async ({
-  page,
-}) => recoverFinish(page, true));
+  test(`recovery follows Latest after a reader returns past a ${placeholder} placeholder`, async ({
+    page,
+  }) => recoverFinish(page, wasRead, true));
+}
 
 test('a caught-up thread follows Latest when a held answer expands', async ({ page }) => {
   const reader = await registerDisposableUser(`caught_up_sidecar_${RUN}`, PASSWORD);

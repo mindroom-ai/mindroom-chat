@@ -10,6 +10,7 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { firstUnreadThreadRow } from '../timeline/threadOpeningUnread';
 import { SAVED_RECEIPT_EVENT_TS_KEY } from './client/savedSyncReceipts';
 import { clearThreadReceiptTargets, getRoomReceiptTargetTs } from './threadReceiptTargets';
 import {
@@ -51,6 +52,36 @@ beforeEach(() => {
 afterEach(() => clearThreadReceiptTargets(room.myUserId));
 
 describe('receiptReadTs', () => {
+  it.each([
+    ['main', 1000, '$freshRoot'],
+    ['main', 3000, null],
+    [undefined, 1000, '$freshRoot'],
+    [undefined, 3000, null],
+  ] as const)('waits for a named %s receipt target at %s before landing', async (threadId, ts, row) => {
+    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    const root = message('$freshRoot', 2000);
+    await room.addLiveEvents([root], { addToState: false });
+    room.addReceipt(new MatrixEvent({
+      type: 'm.receipt',
+      room_id: room.roomId,
+      content: { $named: { 'm.read': { [room.myUserId]: { ts: 5000, thread_id: threadId } } } },
+    }));
+    const select = () => firstUnreadThreadRow({
+      room,
+      thread: null,
+      threadId: '$freshRoot',
+      viewerId: room.myUserId,
+      events: [root],
+      historyStartsAtRoot: true,
+      visibleRow: (event) => event.getId(),
+    });
+
+    expect(select()).toBeUndefined();
+    await room.addLiveEvents([message('$named', ts)], { addToState: false });
+    expect(select()).toBe(row);
+  });
+
   it('uses a replayed threaded receipt timestamp only when a later room receipt names its target', () => {
     mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
     onTestFinished(keepUnthreadedReceiptEvents(mx));
