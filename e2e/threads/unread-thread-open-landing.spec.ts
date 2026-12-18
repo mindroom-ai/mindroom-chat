@@ -400,7 +400,8 @@ const checkBareOpen = async (
   { count = 3, tall = true, read = false, edit = false } = {}
 ) => {
   const reader = await registerDisposableUser(`utol_${label}_${RUN}`, PASSWORD);
-  const writer = await registerDisposableUser(`utol_writer_${label}_${RUN}`, PASSWORD);
+  // Agent replies render in full rather than folding to the human message preview.
+  const writer = await registerAgentAccount(HOMESERVER, `utol_${label}`);
   const roomName = `Checklist Review ${label}`;
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
     name: roomName,
