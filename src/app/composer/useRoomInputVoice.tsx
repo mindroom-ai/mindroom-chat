@@ -216,11 +216,11 @@ export const useRoomInputVoice = ({
   const setThreadViewComposers = useSetAtom(threadViewVoiceComposersAtom);
   // Before the page paints: it would show the recording for a frame.
   useLayoutEffect(() => {
-    if (draftView === undefined) return undefined;
+    if (!recover || draftView === undefined) return undefined;
     const entry = { key: composerKey, view: draftView };
     setThreadViewComposers((entries) => [...entries, entry]);
     return () => setThreadViewComposers((entries) => entries.filter((other) => other !== entry));
-  }, [composerKey, draftView, setThreadViewComposers]);
+  }, [composerKey, draftView, recover, setThreadViewComposers]);
   const threadViewComposers = useAtomValue(threadViewVoiceComposersAtom);
   // Without one, the room's page offers it while it shows that thread: on a page with no room for
   // the thread's column, the thread shows only there.

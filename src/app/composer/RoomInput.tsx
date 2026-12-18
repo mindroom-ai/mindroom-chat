@@ -738,6 +738,7 @@ export function RoomInput({
     roomId,
     threadId,
     thread: threadId !== undefined || forkFrom !== undefined,
+    passive,
     voiceRestoreEnabled: voiceActive,
     ownerKey: dictationOwnerKey,
     sendKey: textKey,

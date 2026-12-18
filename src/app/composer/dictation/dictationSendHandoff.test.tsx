@@ -2144,6 +2144,7 @@ describe('dictationSendHandoff', () => {
       tracksEnrollment: true,
       attachments: access,
     });
+    expect(store.get(detachedDictationErrorAtom)).toBe(notice);
     const previewEditor = withInlineElements(createEditor());
     previewEditor.children = makeDoc();
     const restorePreview = vi.fn();
@@ -2155,6 +2156,7 @@ describe('dictationSendHandoff', () => {
         rootRef: useRef<HTMLDivElement>(null),
         ownerKey: `${keyA}:preview`,
         sendKey: keyA,
+        passive: true,
         voiceRestoreEnabled: false,
         restoreReplyDraft: restorePreview,
         restoreAttachments: restorePreview,

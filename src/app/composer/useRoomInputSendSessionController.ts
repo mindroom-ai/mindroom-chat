@@ -100,6 +100,8 @@ type SendSession = RoomInputSendSessionState & {
   composer: SessionComposer;
   /** The thread its root opened (Compact): the session parks for that thread's composer. */
   openedThreadId?: string;
+  /** An app thread's own send may only return to the same retained draft. */
+  originDraftParkKey?: string;
   /**
    * Parking key computed at send creation: a staged-draft key, or the originating composer's
    * `voiceComposerKey` (so a thread view taking over a room composer's send parks it back for
@@ -200,7 +202,8 @@ const sendsOf = (mx: MatrixClient): ClientSends => {
   return sends;
 };
 
-const offeredSlot = ({ slots }: ClientSends, key: string) => {
+const offeredSlot = ({ slots }: ClientSends, key: string | undefined) => {
+  if (key === undefined) return undefined;
   for (const slot of slots) if (slot.offerKey === key) return slot;
   return undefined;
 };
@@ -651,6 +654,7 @@ export const useRoomInputSendSessionController = ({
   );
   const composerKey =
     stagedDraftKey ?? voiceComposerKey({ roomId, threadId: composerThreadId, threadView });
+  const draftParkKey = draftView === undefined ? undefined : `app-thread-draft:${draftView}`;
   const composerKeyRef = useLatestRef(composerKey);
   const clientRef = useLatestRef(mx);
   const composerContextRef = useRef({ roomId, threadId: composerThreadId });
@@ -1003,16 +1007,19 @@ export const useRoomInputSendSessionController = ({
       target.offerKey = undefined;
       const { session } = target;
       if (!session) return;
-      // Prefer the thread the send opened, if its view is mounted, or fall back to its origin.
-      const threadKey = session.openedThreadId
-        ? openedThreadParkKey(
-            session.room,
-            session.roomId,
-            session.openedThreadId,
-            store.get(threadViewVoiceComposersAtom).map((entry) => entry.key)
-          )
-        : undefined;
-      const key = threadKey ?? session.originParkKey ?? composerKeyRef.current;
+      // A room send can follow the thread it opened; an app draft already has its own identity.
+      const key =
+        session.originDraftParkKey ??
+        (session.openedThreadId
+          ? openedThreadParkKey(
+              session.room,
+              session.roomId,
+              session.openedThreadId,
+              store.get(threadViewVoiceComposersAtom).map((entry) => entry.key)
+            )
+          : undefined) ??
+        session.originParkKey ??
+        composerKeyRef.current;
       // Only the first offer is visible. A collision doesn't queue a later offer for this send.
       if (offeredSlot(sends, key)) return;
       target.offerKey = key;
@@ -1277,6 +1284,7 @@ export const useRoomInputSendSessionController = ({
       });
       session.originParkKey =
         stagedDraftKey ?? voiceComposerKey({ ...targetComposerContext, threadView });
+      session.originDraftParkKey = draftParkKey;
       activeSlot.session = session;
       if (pending)
         pending.abortSession = (stop): true | void => {
@@ -1376,6 +1384,7 @@ export const useRoomInputSendSessionController = ({
       stagedDraftKey,
       takeRootModelDraft,
       draftView,
+      draftParkKey,
       slotRef,
       replyDraft,
       threadingEnabled,
@@ -1439,7 +1448,7 @@ export const useRoomInputSendSessionController = ({
     () => {
       if (slot.adopted) return 'adopted';
       if (slot.session || slot.queued.length > 0) return 'busy';
-      return offeredSlot(sends, composerKey);
+      return offeredSlot(sends, draftParkKey) ?? offeredSlot(sends, composerKey);
     }
   );
 
@@ -1456,7 +1465,7 @@ export const useRoomInputSendSessionController = ({
   useEffect(() => {
     const own = slotRef.current;
     if (passive || own.session || own.queued.length > 0) return;
-    const parked = offeredSlot(sends, composerKey);
+    const parked = offeredSlot(sends, draftParkKey) ?? offeredSlot(sends, composerKey);
     const session = parked?.session;
     if (!parked || !session || session.failFast) return;
     const previous = session.composer.attachments;
@@ -1505,6 +1514,7 @@ export const useRoomInputSendSessionController = ({
     attachments,
     composerKey,
     composerThreadId,
+    draftParkKey,
     draftView,
     mx,
     passive,

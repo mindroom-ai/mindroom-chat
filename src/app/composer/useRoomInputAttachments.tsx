@@ -76,7 +76,10 @@ import {
 } from './pendingUploadSend';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { buildDiagnosticsExport } from '../diagnostics/diagnosticsExport';
-import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
+import {
+  createRoomUploadItems,
+  needsUploadEncryption,
+} from '../matrix/send/roomInputUploadPreparation';
 import {
   createRoomInputPasteMarkerElement,
   getRoomInputPasteMarkerFileNames,
@@ -1236,6 +1239,30 @@ export const useRoomInputAttachments = ({
     keepNames(roomId);
   };
 
+  const retryPreparation = (item: TUploadItem) => {
+    if (passive) return undefined;
+    const pasteName = deferUpload ? undefined : pasteFileNameOf(item);
+    const canRetry = deferUpload
+      ? !!uploadItem
+      : pasteName === undefined
+        ? needsUploadEncryption(room, item)
+        : !!item.prepError && failedPasteChips?.has(pasteName);
+    if (!canRetry) return undefined;
+    return () => {
+      const isAborted = () =>
+        !isLiveView() ||
+        current.current.room !== room ||
+        current.current.draftKey !== draftKey ||
+        (pasteName !== undefined &&
+          !getRoomInputPasteMarkerFileNames(current.current.editor.children).has(pasteName));
+      void prepareForSend(room, [item], { isAborted, retry: true })
+        .then(([prepared]) =>
+          deferUpload && prepared && !isAborted() ? uploadItem?.(prepared) : undefined
+        )
+        .catch(() => undefined);
+    };
+  };
+
   const board =
     boardItems.length > 0 ? (
       <UploadBoard
@@ -1265,30 +1292,7 @@ export const useRoomInputAttachments = ({
                 onUseOriginal={(fileItem) => void restoreOriginal(fileItem)}
                 onCompressToZip={(fileItem) => void compressToZip(fileItem)}
                 canUseOriginal={!isClaimed(item)}
-                onPrepareRetry={
-                  !passive &&
-                  (deferUpload
-                    ? !!uploadItem
-                    : !!item.prepError && failedPasteChips?.has(pasteFileNameOf(item) ?? ''))
-                    ? () => {
-                        const isAborted = () =>
-                          !isLiveView() ||
-                          current.current.room !== room ||
-                          current.current.draftKey !== draftKey ||
-                          (!deferUpload &&
-                            !getRoomInputPasteMarkerFileNames(current.current.editor.children).has(
-                              pasteFileNameOf(item) ?? ''
-                            ));
-                        void prepareForSend(room, [item], { isAborted, retry: true })
-                          .then(([prepared]) =>
-                            deferUpload && prepared && !isAborted()
-                              ? uploadItem?.(prepared)
-                              : undefined
-                          )
-                          .catch(() => undefined);
-                      }
-                    : undefined
-                }
+                onPrepareRetry={retryPreparation(item)}
               />
             ))}
           </UploadBoardContent>
