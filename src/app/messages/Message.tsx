@@ -1441,6 +1441,7 @@ export function Message({
       >
         <Menu
           role="none"
+          ownsTriggerPress={false}
           variant="SurfaceVariant"
           className={css.MessageOptionsBar}
           data-message-toolbar=""
