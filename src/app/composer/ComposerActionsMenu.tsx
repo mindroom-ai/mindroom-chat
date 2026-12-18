@@ -62,7 +62,7 @@ export function ComposerActionsMenu({
             className={css.ComposerMenuItem}
             label={t('composer.attach')}
             icon={Icons.Attachment}
-            onSelect={choose(onAttach)}
+            onSelect={choose(onAttach, { restoreTriggerFocus: !!editorOnTriggerDismiss })}
           />
           {debugMode && (
             <MenuEntry

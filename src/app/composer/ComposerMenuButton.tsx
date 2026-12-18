@@ -21,8 +21,8 @@ import { useConversationHidden } from '../navigation/conversationView';
 import * as css from './RoomInput.css';
 
 export type ComposerMenuControls = {
-  /** Closes the menu, then runs the action. */
-  choose(action: () => void): () => void;
+  /** Schedules the close and runs the action synchronously. */
+  choose(action: () => void, options?: { restoreTriggerFocus?: boolean }): () => void;
   /** Closes the menu, then runs the action at the button's place (a board that opens there). */
   chooseAt(action: (anchor: RectCords) => void): () => void;
 };
@@ -85,9 +85,15 @@ export function ComposerMenuButton({
     return true;
   };
   const controls: ComposerMenuControls = {
-    choose: (action) => () => {
+    choose: (action, options) => () => {
       // A picker's choice brings focus back to its button, as Escape does.
       afterCloseRef.current = face && !sheet ? focusButton : undefined;
+      if (options?.restoreTriggerFocus && !face && !sheet) {
+        afterCloseRef.current = () => {
+          // If closing left focus on the body, keep typing in this composer's pane.
+          if (document.activeElement === document.body) focusButton();
+        };
+      }
       setOpen(undefined);
       action();
     },
