@@ -24,7 +24,6 @@ import {
   getRoomInputDraftKey,
   IReplyDraft,
   restoreTextToDraft,
-  roomIdToMsgDraftAtomFamily,
   roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
   voiceComposerKey,
@@ -1337,22 +1336,12 @@ export const useRoomInputSendSessionController = ({
               root && session.textPending
                 ? takeSendDraftSnapshot(session.composerFallback)
                 : undefined;
-            let offeredCaption: Descendant[] | undefined;
-            if (root && caption?.length) {
-              if (!unsent.length) restoreTextToDraft(store, key, caption);
-              else if (
-                store.get(
-                  composerOfferAtom([userId, target, root], [], resolveCanonicalThreadRootId)
-                ) === 'empty'
-              ) {
-                // Retain the ordinary caption recovery when it does not overlap a newer draft.
-                store.set(roomIdToMsgDraftAtomFamily(key), caption);
-                offeredCaption = caption;
-              } else {
-                restoreTextToDraft(store, getBlockedCaptionDraftKey(key), caption);
-              }
+            if (caption?.length) {
+              // Only the adopter publishes the caption while the failed batch still has files.
+              const destination = unsent.length ? getBlockedCaptionDraftKey(key) : key;
+              restoreTextToDraft(store, destination, caption);
             }
-            if (unsent.length > 0) owner.attachments.restage?.(target, unsent, key, offeredCaption);
+            if (unsent.length > 0) owner.attachments.restage?.(target, unsent, key);
           }
           if (root) consumeSessionText(session);
           else restoreComposerFallback(session);

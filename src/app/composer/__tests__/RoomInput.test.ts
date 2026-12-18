@@ -1005,6 +1005,23 @@ const createDeferred = <T>() => {
   return { promise, resolve, reject };
 };
 
+const deferVoiceDraftRead = async () => {
+  const read = createDeferred<unknown>();
+  const db = {
+    get: () => read.promise,
+    close: () => undefined,
+    delete: async () => undefined,
+    put: async () => undefined,
+  } as unknown as idb.IDBPDatabase;
+  const { openDB } = await vi.importActual<typeof idb>('idb');
+  const open = vi
+    .mocked(idb.openDB)
+    .mockImplementation((name, version, callbacks) =>
+      name === 'mindroom-voice-drafts' ? Promise.resolve(db) : openDB(name, version, callbacks)
+    );
+  return { read, open };
+};
+
 const createUploadItem = (
   file: File,
   options: Partial<Pick<TUploadItem, 'metadata' | 'prepError' | 'compression'>> = {}
@@ -1049,6 +1066,16 @@ const getEditorText = (): string | undefined =>
 
 const resetEditorOnNextSend = () => {
   editorMocks.resetEditor.mockImplementationOnce(() => setEditorText(''));
+};
+
+const stageCompactBatch = async (store: ReturnType<typeof createStore>) => {
+  const first = createUploadItem(new File(['first'], 'first.txt'));
+  const second = createUploadItem(new File(['second'], 'second.txt'));
+  await act(async () => stageUploadItems(store, [first, second], [first.file, second.file]));
+  const caption = 'Please review both files';
+  stageComposerText(caption);
+  resetEditorOnNextSend();
+  return { second, caption };
 };
 
 const createPasteFixture = () => {
@@ -1435,20 +1462,15 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['Back', 'promotion', 'SDK after Back'])(
-    'keeps the undelivered file and caption together in the confirmed Compact thread after %s',
-    async (action) => {
+  it.each(['app opens later', 'SDK already open'])(
+    'keeps the undelivered file and caption together after Back (%s)',
+    async (adopter) => {
       const onRoomMessageSent = vi.fn(() => true);
       const { store, renderer } = await renderRoomInput(createStore(), {
         pendingPane: { context: ROOM_ID },
         onRoomMessageSent,
       });
-      const first = createUploadItem(new File(['first'], 'first.txt'));
-      const second = createUploadItem(new File(['second'], 'second.txt'));
-      act(() => stageUploadItems(store, [first, second], [first.file, second.file]));
-      const caption = 'Please review both files';
-      stageComposerText(caption);
-      resetEditorOnNextSend();
+      const { second, caption } = await stageCompactBatch(store);
       const delivery = createDeferred<{ event_id: string }>();
       mxState.sendMessage
         .mockReturnValueOnce(delivery.promise)
@@ -1462,42 +1484,36 @@ describe('RoomInput', () => {
       const pane = renderer.root.findByType(PendingSubmissionPane);
       expect(pane.props.back).toBeTypeOf('function');
       expect(floatingAiEdit(renderer)?.props.hasFloatingUploadBoard).toBe(false);
-      if (action !== 'promotion') {
-        await act(async () => pane.findByType('button').props.onClick());
-        expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
-      }
-      const sdkView = 'sdk-after-back';
-      const sdk =
-        action === 'SDK after Back'
-          ? await renderRoomInput(store, { threadId: '$file1', view: sdkView })
-          : undefined;
-      if (sdk) {
+      await act(async () => pane.findByType('button').props.onClick());
+      expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
+      const threadId = '$file1';
+      const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+      const openAdopter = async (view: string, appDraftView?: string) => {
+        const next = await renderRoomInput(store, { threadId, view, appDraftView });
         onTestFinished(() => {
-          act(() => sdk.renderer.unmount());
+          act(() => next.renderer.unmount());
         });
         await act(async () => {
           await store.get(voiceDraftRestoresAtom).get(USER_ID);
         });
-      }
+      };
+      const sdk = adopter === 'SDK already open';
+      const view = sdk ? 'sdk-after-back' : appThreadProps.appDraftView;
+      if (sdk) await openAdopter(view);
       await act(async () => {
-        delivery.resolve({ event_id: '$file1' });
+        delivery.resolve({ event_id: threadId });
         await sending;
       });
-
-      expect(
-        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
-      ).toEqual(['first.txt', 'second.txt']);
-      if (action === 'promotion')
-        expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file1');
-      else expect(onRoomMessageSent).not.toHaveBeenCalled();
-      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$file1');
-      const parked = roomIdToUploadItemsAtomFamily(key);
-      const board = sdk ? composerUploadItemsAtom(ROOM_ID, sdkView) : parked;
-      expect(store.get(board)).toEqual([{ ...second, deliveryError: 'Delivery failed' }]);
-      if (sdk) expect(store.get(parked)).toEqual([]);
-      expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([
-        { type: 'paragraph', children: [{ text: caption }] },
+      expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+      expect(onRoomMessageSent).not.toHaveBeenCalled();
+      if (!sdk) {
+        expect(store.get(draft)).toEqual([]);
+        await openAdopter('column', view);
+      }
+      expect(store.get(composerUploadItemsAtom(ROOM_ID, view))).toEqual([
+        { ...second, deliveryError: 'Delivery failed' },
       ]);
+      expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
       expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toEqual([]);
       expect(store.get(pendingUploadSendsAtom).size).toBe(0);
       expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
@@ -1506,14 +1522,7 @@ describe('RoomInput', () => {
   );
 
   it('keeps the failed Compact file and caption together during cold voice restore', async () => {
-    const read = createDeferred<undefined>();
-    const db = { get: () => read.promise, close: () => undefined } as unknown as idb.IDBPDatabase;
-    const { openDB } = await vi.importActual<typeof idb>('idb');
-    const open = vi
-      .mocked(idb.openDB)
-      .mockImplementation((name, version, callbacks) =>
-        name === 'mindroom-voice-drafts' ? Promise.resolve(db) : openDB(name, version, callbacks)
-      );
+    const { read, open } = await deferVoiceDraftRead();
     const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
     const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
     const store = createStore();
@@ -1546,12 +1555,7 @@ describe('RoomInput', () => {
       pendingPane: { context: ROOM_ID },
       onRoomMessageSent,
     }));
-    const first = createUploadItem(new File(['first'], 'first.txt'));
-    const second = createUploadItem(new File(['second'], 'second.txt'));
-    await act(async () => stageUploadItems(store, [first, second], [first.file, second.file]));
-    const caption = 'Please review both files';
-    stageComposerText(caption);
-    resetEditorOnNextSend();
+    const { second, caption } = await stageCompactBatch(store);
     await act(async () => {
       sending = getPrimarySendButton(source!).props.onClick();
     });
@@ -4712,19 +4716,7 @@ describe('RoomInput', () => {
   it.each(['empty', 'failed', 'parked', 'blocked caption'] as const)(
     'blocks the microphone and protects a waiting caption during voice restore (%s)',
     async (outcome) => {
-      const read = createDeferred<unknown>();
-      const db = {
-        get: () => read.promise,
-        close: () => undefined,
-        delete: async () => undefined,
-        put: async () => undefined,
-      } as unknown as idb.IDBPDatabase;
-      const { openDB } = await vi.importActual<typeof idb>('idb');
-      const open = vi
-        .mocked(idb.openDB)
-        .mockImplementation((name, version, callbacks) =>
-          name === 'mindroom-voice-drafts' ? Promise.resolve(db) : openDB(name, version, callbacks)
-        );
+      const { read, open } = await deferVoiceDraftRead();
       const store = createStore();
       const threadId = outcome === 'blocked caption' ? '$cold-caption' : undefined;
       const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);

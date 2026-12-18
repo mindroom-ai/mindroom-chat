@@ -1076,6 +1076,27 @@ export const startDetachedDictationSend = (
     // Voice fallback is a fresh media press, not part of the held text delivery.
     if (modelChange && getPendingThreadModelChange(mx, roomId, modelChange.threadId))
       return markFailed(modelChange.pendingMessage);
+    if (!isDeferredSend && input.tracksEnrollment && currentStaged.some((item) => item.prepError)) {
+      const { staged } = attachments.snapshot(roomId, true);
+      currentStaged = currentStaged.map((item) => {
+        if (!item.prepError || item.encInfo || !isUnsentCompanion(item)) return item;
+        // Card Retry replaces the failed row's File but preserves its original and metadata.
+        const replacement = staged.find(
+          (candidate) =>
+            candidate.originalFile === item.originalFile &&
+            candidate.metadata === item.metadata &&
+            candidate.file !== item.file &&
+            candidate.encInfo &&
+            isUnsentCompanion(candidate) &&
+            isUploadItemReady(candidate)
+        );
+        if (!replacement) return item;
+        enrolledFileRefs.delete(item.file);
+        enrolledFileRefs.add(replacement.file);
+        attachments.enroll([replacement]);
+        return replacement;
+      });
+    }
     clearMatchingError();
     setEntryStatus('sending');
     void runSendAsVoice().catch((error: unknown) => {

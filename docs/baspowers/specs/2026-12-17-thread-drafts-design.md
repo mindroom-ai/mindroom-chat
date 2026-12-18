@@ -41,7 +41,7 @@ The pending row and send share one consumable caption, distinct from the outgoin
 For an active account, the existing failed-batch retry after a confirmed Compact root keeps the file and caption on that thread's canonical draft key, whether an eligible app or SDK composer takes them.
 A blocked caption waits behind newer text, retained replies, files, preparation, pending uploads and a matching parked recording.
 A composer registered to restore voice also waits for that restore to settle before taking the failed batch.
-A caption already offered in the ordinary draft matches by identity, not by equal words.
+While the files remain parked, their caption stays out of the ordinary draft until a composer can take both.
 The existing draft store can keep a blocked caption across reload, but ordinary file bytes remain in memory only.
 Never reintroduce a delivered paste marker.
 

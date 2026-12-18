@@ -755,42 +755,17 @@ describe('smart paste routing', () => {
 });
 
 describe('attachment staging ownership', () => {
-  it('does not adopt a failed batch into a newer draft with the same caption', async () => {
-    const harness = renderHarness(undefined, { view: 'same-caption', durable: true });
-    const { store, editor } = harness;
-    const threadId = '$same-caption';
-    harness.changeThread(threadId);
-    editor.onChange = harness.onEditorChange;
-    const caption = 'Please review this file';
-    await act(async () => Transforms.insertText(editor, caption));
-
-    const key = getRoomInputDraftKey('@tester:example.org', ROOM_ID, threadId);
-    const draft = roomIdToMsgDraftAtomFamily(key);
-    const parked = roomIdToUploadItemsAtomFamily(key);
-    const file = createUploadItem('undelivered.txt');
-    await act(async () => {
-      // The failed batch offered these same words, not this independently saved editor value.
-      store.set(parked.offeredCaption, structuredClone(store.get(draft)));
-      store.set(parked, { type: 'PUT', item: file });
-    });
-    expect(toPlainText(editor.children)).toBe(caption);
-    expect(harness.feature.access.snapshot().staged).toEqual([]);
-
-    await act(async () => Transforms.delete(editor, { at: Editor.range(editor, []) }));
-    expect(harness.feature.access.snapshot().staged).toEqual([file]);
-  });
-
-  it('restores a parked caption when Slate clears newer text and keeps it after Back', async () => {
+  it('keeps a parked batch behind independently typed text with the same caption', async () => {
     const harness = renderHarness(undefined, { view: 'parked-batch', durable: true });
     const { store, editor } = harness;
     const threadId = '$parked-batch';
     harness.changeThread(threadId);
     editor.onChange = harness.onEditorChange;
-    await act(async () => Transforms.insertText(editor, 'Newer draft'));
+    const caption = 'Caption for the undelivered file';
+    await act(async () => Transforms.insertText(editor, caption));
     const key = getRoomInputDraftKey('@tester:example.org', ROOM_ID, threadId);
     const parked = roomIdToUploadItemsAtomFamily(key);
     const file = createUploadItem('undelivered.txt');
-    const caption = 'Caption for the undelivered file';
     act(() => {
       store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), [
         { type: 'paragraph', children: [{ text: caption }] },
@@ -798,7 +773,7 @@ describe('attachment staging ownership', () => {
       store.set(parked, { type: 'PUT', item: file });
     });
     expect(harness.feature.access.snapshot().staged).toEqual([]);
-    expect(toPlainText(editor.children)).toBe('Newer draft');
+    expect(toPlainText(editor.children)).toBe(caption);
 
     await act(async () => Transforms.delete(editor, { at: Editor.range(editor, []) }));
     expect(harness.feature.access.snapshot().staged).toEqual([file]);

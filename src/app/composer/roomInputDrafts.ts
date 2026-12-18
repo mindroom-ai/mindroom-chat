@@ -527,14 +527,11 @@ const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
 
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
-  // Identity only: this batch's caption already belongs to the ordinary text draft.
-  const offeredCaption = atom<Descendant[] | undefined>(undefined);
   const list = atom<TUploadItem[], [TUploadListAction], void>(
     (get) => get(itemsAtom),
     (get, set, action) => {
       const current = get(itemsAtom);
       if (action.type === 'RESET') {
-        set(offeredCaption, undefined);
         if (current.length > 0) set(itemsAtom, []);
         return;
       }
@@ -558,7 +555,7 @@ const createUploadListAtom = () => {
     }
   );
   // Inline preparation has no list entry yet, but belongs to the same draft and lifetime.
-  return Object.assign(list, { pendingStaging: atom(0), offeredCaption });
+  return Object.assign(list, { pendingStaging: atom(0) });
 };
 
 /** Files staged in a room's composer, in the order they were added. */
@@ -772,11 +769,9 @@ export const composerOfferAtom = (
       });
     const draft = get(roomIdToMsgDraftAtomFamily(draftKey));
     if (busy || draft.length === 0) return busy ? 'busy' : 'empty';
-    const matches =
-      adoptingView === undefined
-        ? JSON.stringify(draft) === JSON.stringify(offer)
-        : draft === get(roomIdToUploadItemsAtomFamily(draftKey).offeredCaption);
-    return matches ? 'offered' : 'busy';
+    return adoptingView === undefined && JSON.stringify(draft) === JSON.stringify(offer)
+      ? 'offered'
+      : 'busy';
   });
 
 // What a reload would lose.

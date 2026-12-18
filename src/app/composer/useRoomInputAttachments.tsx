@@ -449,14 +449,12 @@ export const useRoomInputAttachments = ({
         const list = getTargetAtom(target);
         store.set(list, { type: 'REPLACE', item, replacement: next });
       },
-      restage: (target, files, key, offeredCaption) => {
+      restage: (target, files, key) => {
         if (!active()) return;
         const items = trackedAttachments(snapshot(target));
         const item = files.flatMap((file) => items.get(file) ?? []);
         release(target, files);
-        const parked = roomIdToUploadItemsAtomFamily(key);
-        if (offeredCaption) store.set(parked.offeredCaption, offeredCaption);
-        store.set(parked, { type: 'PUT', item });
+        store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item });
         if (!userId) return;
         for (const entry of item) {
           const paste = entry.metadata.mindroomPasteAttachment;
@@ -686,9 +684,8 @@ export const useRoomInputAttachments = ({
       const blocked = get(blockedCaption).length > 0;
       if (!get(parked).length && !blocked) return false;
       // Non-app views still recover their own legacy offscreen sends as before.
-      if (!durable && !get(parked.offeredCaption) && !blocked) return true;
-      const state = get(eligibility);
-      return state === 'empty' || (!blocked && state === 'offered');
+      if (!durable && !blocked) return true;
+      return get(eligibility) === 'empty';
     });
     let disposed = false;
     const adopt = () => {
