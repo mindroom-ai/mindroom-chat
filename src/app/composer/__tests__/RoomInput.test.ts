@@ -5201,8 +5201,8 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['account exit', 'encryption upgrade'] as const)(
-    'does not upload a voice recording after %s during an attachment retry',
+  it.each(['account exit', 'encryption upgrade', 'retry failure'] as const)(
+    'keeps a voice recording unsent during an attachment retry (%s)',
     async (change) => {
       const store = createStore();
       const room: Room = createRoom();
@@ -5215,9 +5215,16 @@ describe('RoomInput', () => {
         .mockResolvedValueOnce({ event_id: '$root' })
         .mockRejectedValueOnce(new Error('Tail send failed'));
       // Without a thread root, the failed tail stays in the inline session for the voice send to retry.
-      const { renderer } = await renderRoomInput(store, { room, threadingEnabled: false });
+      const { renderer } = await renderRoomInput(
+        store,
+        { room, threadingEnabled: false },
+        shownComposer
+      );
       await submitComposer();
       await openVoiceRecorder(renderer);
+      if (change === 'retry failure') {
+        expect.soft(resolveVoiceComposer()?.hasContent()).toBe(true);
+      }
 
       const retry = createDeferred<{ event_id: string }>();
       mxState.sendMessage.mockReturnValueOnce(retry.promise);
@@ -5242,12 +5249,9 @@ describe('RoomInput', () => {
         stagedAfterExit.push(...store.get(nextBoard).map(({ file }) => file));
       });
       await act(async () => {
-        if (change === 'encryption upgrade') {
-          room.hasEncryptionStateEvent = () => true;
-          retry.reject(new Error('Tail retry failed'));
-        } else {
-          retry.resolve({ event_id: '$sent' });
-        }
+        if (change === 'encryption upgrade') room.hasEncryptionStateEvent = () => true;
+        if (change === 'retry failure') retry.reject(new Error('Tail retry failed'));
+        else retry.resolve({ event_id: '$sent' });
         await sending.catch(() => undefined);
       });
       unsubscribe();
@@ -5256,9 +5260,10 @@ describe('RoomInput', () => {
         if (change === 'account exit') expect(stagedAfterExit).toEqual([]);
         expect(mxState.uploadContent).not.toHaveBeenCalled();
         expect(mxState.sendMessage).toHaveBeenCalledTimes(3);
+        if (change === 'encryption upgrade') expect(store.get(nextBoard)).toEqual([]);
       } finally {
         await act(async () => {
-          if (change === 'encryption upgrade') forgetComposerStateOfSession(store);
+          if (change !== 'account exit') forgetComposerStateOfSession(store);
           renderer.unmount();
         });
       }
