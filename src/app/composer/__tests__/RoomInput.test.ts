@@ -3261,7 +3261,9 @@ describe('RoomInput', () => {
     const retry = renderer.root.find(
       (node) => node.type === 'button' && node.children.includes('Retry')
     );
-    mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/encrypted-companion' });
+    mxState.uploadContent.mockResolvedValueOnce({
+      content_uri: 'mxc://mindroom/encrypted-companion',
+    });
     await act(async () => retry.props.onClick());
     await vi.waitFor(() => {
       const [replacement] = store.get(board);
@@ -7706,9 +7708,11 @@ describe("RoomInput as Home's ask field", () => {
       const tail = [{ ...second, deliveryError: 'Delivery failed' }];
       if (threadingEnabled) {
         const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$root');
+        const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
         expect(store.get(staged)).toEqual([]);
         expect(store.get(homeDraft())).toEqual([]);
-        expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(restored);
+        expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([]);
+        expect(store.get(blocked)).toEqual(restored);
         expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual(tail);
       } else {
         expect(onRoomMessageSent).not.toHaveBeenCalled();
