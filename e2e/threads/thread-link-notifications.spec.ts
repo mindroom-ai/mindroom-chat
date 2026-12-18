@@ -143,7 +143,12 @@ test('thread link markers leave unread counts alone @webkit', async ({
       const encrypted = references(rooms[secure.room]).at(-1);
       expect(clear).toMatchObject({
         type: PLAIN_MARKER,
-        content: { op: operation, [SUPPRESS]: true },
+        content: {
+          v: 2,
+          op: operation,
+          [SUPPRESS]: true,
+          ...(operation === 'link' && { peer_room_id: secure.room, peer_thread_id: secure.root }),
+        },
       });
       expect(encrypted).toMatchObject({
         type: ENCRYPTED,
@@ -157,6 +162,8 @@ test('thread link markers leave unread counts alone @webkit', async ({
       expect(encrypted?.content).not.toHaveProperty('id');
       expect(encrypted?.content).not.toHaveProperty('op');
       expect(encrypted?.content).not.toHaveProperty('v');
+      expect(encrypted?.content).not.toHaveProperty('peer_room_id');
+      expect(encrypted?.content).not.toHaveProperty('peer_thread_id');
       expect(unread(rooms), `${operation} recipient unread deltas`).toEqual([0, 0]);
       await expect.poll(writerUnread, { timeout: TIMEOUT }).toBe(1);
       expect(await notificationIds(), `${operation} unread notifications`).toEqual(

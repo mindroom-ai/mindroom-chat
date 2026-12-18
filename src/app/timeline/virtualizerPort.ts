@@ -21,7 +21,7 @@ type VirtualizerInternals = {
   _unseenLiveOffset?: () => number | null;
   _measureElement?: (row: Element, index: number) => void;
   applyScrollAdjustment?: (delta: number) => boolean;
-  pendingScrollAnchor?: unknown;
+  pendingScrollAnchor?: { kind: 'anchor'; delta: number } | { kind: 'follow' } | null;
   pendingWrite?: { target: number; lowMaxes?: number[] } | null;
   scrollState?: { phase?: string; toEnd?: boolean } | null;
   notify?: (sync: boolean) => void;
@@ -73,6 +73,24 @@ export const setPendingVirtualizerAnchor = (
   if (!internal) return;
   internal._clampedAdjustment = null;
   internal.pendingScrollAnchor = anchor;
+};
+
+/** Keep a mount measurement in the queued anchor when the shorter DOM has already clamped. */
+export const adjustPendingAnchorAtNativeClamp = (
+  virtualizer: Pick<Virtualizer<HTMLDivElement, Element>, 'scrollElement' | 'scrollOffset'>,
+  delta: number
+): boolean => {
+  const anchor = readInternals(virtualizer)?.pendingScrollAnchor;
+  const { scrollElement, scrollOffset } = virtualizer;
+  if (anchor?.kind !== 'anchor' || !scrollElement || scrollOffset === null) return false;
+  const max = scrollElement.scrollHeight - scrollElement.clientHeight;
+  if (Math.abs(scrollElement.scrollTop - max) >= 1 || max >= scrollOffset - anchor.delta)
+    return false;
+  // The new max already reflects the structural shrink. Treating it as unseen reader motion
+  // would add the pending negative delta a second time. Let the queued anchor write both changes.
+  virtualizer.scrollOffset = scrollOffset + delta;
+  anchor.delta += delta;
+  return true;
 };
 
 export const clearPendingVirtualizerAnchor = (virtualizer: unknown): void => {
