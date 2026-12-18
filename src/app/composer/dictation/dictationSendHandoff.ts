@@ -345,6 +345,15 @@ export const startDetachedDictationSend = (
     );
   };
 
+  // A file dropped by late encryption prep must not disappear while its original is still staged.
+  const hasUnpreparedRetainedCompanion = (room: Room, activeStaged: readonly TUploadItem[]) =>
+    !isDeferredSend &&
+    hasUnsentStaged(
+      attachments.snapshot(roomId).staged,
+      new Set(activeStaged.map((item) => item.originalFile)),
+      input.stagedSnapshot.filter((item) => needsUploadEncryption(room, item))
+    );
+
   const getActiveStaged = (): TUploadItem[] => {
     if (currentStaged.length === 0) return [];
     if (!input.tracksEnrollment) {
@@ -864,6 +873,11 @@ export const startDetachedDictationSend = (
 
   function retryAndSend() {
     if (!isLive() || currentEntry.status !== 'failed') return;
+    if (rebindRepairedCompanions()) {
+      const liveRoom = mx.getRoom(roomId);
+      if (liveRoom && hasUnpreparedRetainedCompanion(liveRoom, getActiveStaged()))
+        return markFailed('Could not upload attachment.');
+    }
     clearMatchingError();
     setEntryStatus('sending');
     void session
@@ -914,16 +928,7 @@ export const startDetachedDictationSend = (
 
     let sendStaged: TUploadItem[] | undefined;
     const activeStaged = getActiveStaged();
-    // Ordinary room uploads may send partially. But a file dropped from enrollment by late
-    // encryption prep must not disappear from the next press while its original is still staged.
-    if (
-      !isDeferredSend &&
-      hasUnsentStaged(
-        attachments.snapshot(roomId).staged,
-        new Set(activeStaged.map((item) => item.originalFile)),
-        input.stagedSnapshot.filter((item) => needsUploadEncryption(liveRoom, item))
-      )
-    ) {
+    if (hasUnpreparedRetainedCompanion(liveRoom, activeStaged)) {
       return markFailed('Could not upload attachment.');
     }
     if (isDeferredSend || activeStaged.some((item) => needsUploadEncryption(liveRoom, item))) {
@@ -1082,32 +1087,37 @@ export const startDetachedDictationSend = (
     }
   };
 
+  function rebindRepairedCompanions(): boolean {
+    if (isDeferredSend || !input.tracksEnrollment || !currentStaged.some((item) => item.prepError))
+      return false;
+    const { staged } = attachments.snapshot(roomId, true);
+    currentStaged = currentStaged.map((item) => {
+      if (!item.prepError || item.encInfo || !isUnsentCompanion(item)) return item;
+      // Card Retry replaces the failed row's File but preserves its original and metadata.
+      const replacement = staged.find(
+        (candidate) =>
+          candidate.originalFile === item.originalFile &&
+          candidate.metadata === item.metadata &&
+          candidate.file !== item.file &&
+          candidate.encInfo &&
+          isUnsentCompanion(candidate) &&
+          isUploadItemReady(candidate)
+      );
+      if (!replacement) return item;
+      enrolledFileRefs.delete(item.file);
+      enrolledFileRefs.add(replacement.file);
+      attachments.enroll([replacement]);
+      return replacement;
+    });
+    return true;
+  }
+
   function sendAsVoice() {
     if (!isLive() || currentEntry.status !== 'failed') return;
     // Voice fallback is a fresh media press, not part of the held text delivery.
     if (modelChange && getPendingThreadModelChange(mx, roomId, modelChange.threadId))
       return markFailed(modelChange.pendingMessage);
-    if (!isDeferredSend && input.tracksEnrollment && currentStaged.some((item) => item.prepError)) {
-      const { staged } = attachments.snapshot(roomId, true);
-      currentStaged = currentStaged.map((item) => {
-        if (!item.prepError || item.encInfo || !isUnsentCompanion(item)) return item;
-        // Card Retry replaces the failed row's File but preserves its original and metadata.
-        const replacement = staged.find(
-          (candidate) =>
-            candidate.originalFile === item.originalFile &&
-            candidate.metadata === item.metadata &&
-            candidate.file !== item.file &&
-            candidate.encInfo &&
-            isUnsentCompanion(candidate) &&
-            isUploadItemReady(candidate)
-        );
-        if (!replacement) return item;
-        enrolledFileRefs.delete(item.file);
-        enrolledFileRefs.add(replacement.file);
-        attachments.enroll([replacement]);
-        return replacement;
-      });
-    }
+    rebindRepairedCompanions();
     clearMatchingError();
     setEntryStatus('sending');
     void runSendAsVoice().catch((error: unknown) => {
