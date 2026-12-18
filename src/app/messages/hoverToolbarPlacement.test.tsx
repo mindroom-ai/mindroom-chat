@@ -87,6 +87,7 @@ const renderRow = (
     card?: Rect;
     cardBelow?: boolean;
     workingToggle?: Rect;
+    folded?: boolean;
     reactionHeight?: number;
     readingAside?: boolean;
     readingBodyTop?: number;
@@ -104,6 +105,7 @@ const renderRow = (
     card,
     cardBelow,
     workingToggle,
+    folded,
     reactionHeight,
     readingAside,
     readingBodyTop,
@@ -154,8 +156,8 @@ const renderRow = (
     );
     const liveReply = workingToggle && (
       <div data-collapsed-turn="">
-        <TimelineDisclosure kind="live" label="Working" open onToggle={() => {}} />
-        <div>{message}</div>
+        <TimelineDisclosure kind="live" label="Working" open={!folded} onToggle={() => {}} />
+        <div hidden={folded}>{!folded && message}</div>
       </div>
     );
     return (
@@ -186,7 +188,10 @@ const renderRow = (
             </div>
           </div>
         ) : (
-          (liveReply ?? message)
+          <>
+            {liveReply}
+            {(!liveReply || folded) && message}
+          </>
         )}
         {cardBelow && canvas}
       </div>
@@ -433,6 +438,27 @@ describe('useToolbarClearance', () => {
       onClearance,
     });
     expect(onClearance).toHaveBeenLastCalledWith({ offset, placement });
+  });
+
+  it.each([false, true])('guards sibling displacement from Working (canvas=%s)', (withCanvas) => {
+    const onClearance = vi.fn();
+    const place = (workingToggle?: Rect) =>
+      renderRow(400, 800, undefined, undefined, {
+        rowHeight: 58,
+        stopAt: 28,
+        toolbar: [-26, 32],
+        card: withCanvas ? { ...card, bottom: 392 } : undefined,
+        folded: true,
+        workingToggle,
+        onClearance,
+      });
+    expect(place()).toBe(withCanvas ? 0 : undefined);
+
+    place({ top: 356, bottom: 392, left: 760, right: 995 });
+    expect(onClearance).toHaveBeenLastCalledWith({
+      offset: 0,
+      placement: withCanvas ? undefined : 'obstructed',
+    });
   });
 
   it('keeps a quick reaction in place when its first chip grows a short headered row', () => {

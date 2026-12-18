@@ -62,7 +62,8 @@ export const MessageInlineCanvasContext = createContext<
 const FOLD_BUTTON = '[data-message-fold] > * > [data-message-disclosure] > button';
 // An overhanging pill must leave preceding controls reachable, just as it leaves controls
 // within the reply reachable when it moves down (#1022, #1687, #1762).
-const PRECEDING_CONTROLS = `[${INLINE_CANVAS_ATTRIBUTE}], [data-collapsed-turn] > * > [data-message-disclosure-toggle]`;
+const WORKING_TOGGLE = '[data-collapsed-turn] > * > [data-message-disclosure-toggle]';
+const PRECEDING_CONTROLS = `[${INLINE_CANVAS_ATTRIBUTE}], ${WORKING_TOGGLE}`;
 /**
  * Code block and file actions, and expanded activity headers. They can sit under a toolbar that
  * moves down into a row.
@@ -342,7 +343,10 @@ export const useToolbarClearance = (
               !row.contains(control) &&
               Boolean(control.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
           )
-          .flatMap((control) => controlSpan(control).map((span) => ({ ...span, ownRow: false })));
+          .flatMap((control) => {
+            const working = control.matches(WORKING_TOGGLE);
+            return controlSpan(control).map((span) => ({ ...span, ownRow: false, working }));
+          });
         const foldControls = [...folds, ...precedingControls];
         const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(
           controlSpan
@@ -353,34 +357,41 @@ export const useToolbarClearance = (
         // toolbar from above the line to below it.
         const usePaintedEdge = !!readingBody || (isThreadRoot && !senderLine);
         const covered = coveredUntilY(scroller, usePaintedEdge) - rowRect.top;
-        const placeBelow = (floor: number) =>
+        const placeBelow = (floor: number, controls = foldControls) =>
           toolbarOffset(
             resting,
             floor,
             rowRect.height,
             bar.height,
-            foldControls,
+            controls,
             senderLine,
             contentActions,
             currentEdge ? previous?.offset : undefined
           ) ?? resting;
-        let top = placeBelow(covered);
-        if (!readingBody) {
+        let fullInset: number | undefined;
+        const placeWithFallback = (controls = foldControls) => {
+          const top = placeBelow(covered, controls);
           // If the painted edge leaves a control covered, keep the full-inset placement.
-          if (usePaintedEdge && contentActions.some((span) => overlaps(top, span))) {
-            top = placeBelow(coveredUntilY(scroller, false) - rowRect.top);
-          }
+          return !readingBody &&
+            usePaintedEdge &&
+            contentActions.some((span) => overlaps(top, span))
+            ? placeBelow((fullInset ??= coveredUntilY(scroller, false) - rowRect.top), controls)
+            : top;
+        };
+        const top = placeWithFallback();
+        if (!readingBody) {
           // Keep the keyboard position, but don't trade a clear Working button for covered
           // reply controls or let the displaced pointer pill spill into the next row.
-          const displacedLiveReply =
+          const displacedByWorking =
             top > resting &&
-            !!row.closest('[data-collapsed-turn]') &&
-            (globalThis.matchMedia?.('(hover: hover)').matches ?? true);
+            precedingControls.some(({ working }) => working) &&
+            (globalThis.matchMedia?.('(hover: hover)').matches ?? true) &&
+            top > placeWithFallback([...folds, ...precedingControls.filter((p) => !p.working)]);
           obstructed =
             Array.from(row.querySelectorAll(FILE_ACTIONS))
               .flatMap(controlSpan)
               .some((span) => overlaps(top, span)) ||
-            (displacedLiveReply &&
+            (displacedByWorking &&
               (top + bar.height > rowRect.height ||
                 targetsIn(row, toolbar, READING_NEIGHBOR_TARGETS).some((span) =>
                   overlaps(top, span)
