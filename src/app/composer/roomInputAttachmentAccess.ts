@@ -52,8 +52,8 @@ export const hasSendableStagedFiles = ({
 };
 
 export type RoomInputAttachmentAccess = {
-  /** Without a room, staged items are editable ones; explicit rooms include claimed files. */
-  snapshot: (roomId?: string) => AttachmentSnapshot;
+  /** The current draft defaults to unclaimed files; an explicit room defaults to its full board. */
+  snapshot: (roomId?: string, unclaimedOnly?: boolean) => AttachmentSnapshot;
   append: (roomId: string, items: TUploadItem[]) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */

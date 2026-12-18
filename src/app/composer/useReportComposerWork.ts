@@ -1,24 +1,30 @@
 import { useContext, useLayoutEffect } from 'react';
 import { atom, useStore } from 'jotai';
 import { ConversationDraftViewContext } from '../navigation/conversationView';
-import type { composerReplyDraftAtom, composerUploadItemsAtom } from './roomInputDrafts';
+import type { composerReplyDraftAtom, StagedList } from './roomInputDrafts';
 
 /** Reports work that would be lost if this view stepped away. Draft text survives. */
 export function useReportComposerWork(
   reply: ReturnType<typeof composerReplyDraftAtom>,
-  files: ReturnType<typeof composerUploadItemsAtom>,
+  files: StagedList,
   transientWork: boolean
 ) {
-  const signal = useContext(ConversationDraftViewContext)?.composerWork;
+  const context = useContext(ConversationDraftViewContext);
+  const signal = context?.composerWork;
+  const durable = context?.view !== undefined;
   const store = useStore();
   useLayoutEffect(() => {
     if (!signal) return undefined;
-    // Read the draft atoms at the point of stepping, even before React sees an upload start.
+    // Read the atoms at the point of stepping, even before React sees preparation start.
     const work = atom(
       (get) =>
-        transientWork || !!get(reply) || get(files).length > 0 || get(files.pendingStaging) > 0
+        transientWork ||
+        get(files.pendingStaging) > 0 ||
+        (durable
+          ? get(files).some((item) => item.compression?.status === 'compressing')
+          : !!get(reply) || get(files).length > 0)
     );
     store.set(signal, work);
     return () => store.set(signal);
-  }, [transientWork, files, reply, signal, store]);
+  }, [durable, files, reply, signal, store, transientWork]);
 }

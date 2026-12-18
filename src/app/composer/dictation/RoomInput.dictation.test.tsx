@@ -219,7 +219,8 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
   useThreadStreamingState: () => false,
 }));
 vi.mock('../../models/ModelPicker', () => ({ ThreadModelPicker: () => null }));
-vi.mock('../useRoomInputSendSessionController', () => ({
+vi.mock('../useRoomInputSendSessionController', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../useRoomInputSendSessionController')>()),
   useRoomInputSendSessionController: () => ({
     startSendSession: layoutState.startSendSession,
     restoreText: vi.fn(),
@@ -228,6 +229,7 @@ vi.mock('../useRoomInputSendSessionController', () => ({
 vi.mock('../useRoomInputAttachments', () => ({
   useRoomInputAttachments: () => ({
     access: { snapshot: () => ({ staged: [] }) },
+    hasVisibleFiles: () => false,
     hasSendableFiles: layoutState.hasSendableFiles,
     board: null,
     dropZoneVisible: false,
@@ -347,6 +349,9 @@ describe('RoomInput dictation layout and submit guard', () => {
         transport: {} as never,
         sessions: {} as never,
         stagedList: {} as never,
+        hasVisibleFiles: () => false,
+        deferredDraft: false,
+        prepareAttachmentsForSend: vi.fn(async () => []),
         recover: false,
       });
       return <>{voice.microphone}</>;

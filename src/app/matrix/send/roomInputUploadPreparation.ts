@@ -2,6 +2,11 @@ import type { Room } from 'matrix-js-sdk';
 import type { TUploadItem, TUploadMetadata } from '../state/upload';
 import { encryptFile, toMatrixUploadError } from '../matrix';
 
+export const needsUploadEncryption = (
+  room: Pick<Room, 'hasEncryptionStateEvent'>,
+  item: Pick<TUploadItem, 'encInfo'>
+): boolean => !item.encInfo && room.hasEncryptionStateEvent();
+
 const defaultMetadata = (): TUploadMetadata => ({ markedAsSpoiler: false });
 
 /**

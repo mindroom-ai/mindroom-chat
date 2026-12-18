@@ -331,7 +331,7 @@ export function AllThreadsComposer({
           stagedDraftKey={draftKey}
           top={pane.selected ? undefined : destinationBar}
           threadingEnabled={roomThreadMode !== 'room'}
-          pauseModelDiscovery={passive}
+          passive={passive}
           onRestoreDestination={setChosenTargetRoomId}
           onRoomMessageSent={onRoomMessageSent}
         />
