@@ -3332,6 +3332,7 @@ describe('RoomInput', () => {
       act(() => renderer.unmount());
       vi.mocked(UploadCardRenderer).mockReset();
     });
+    setEditorText('');
     await submitComposer();
     const entry = () => store.get(detachedDictationSendsAtom).get(key);
     expect(entry()?.status).toBe('failed');
