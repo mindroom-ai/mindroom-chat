@@ -103,7 +103,7 @@ const renderHook = (
   const syncUploadWatches = vi.fn();
   const notify = vi.fn();
   const ownersRef = { current: new Map<TUploadContent, string | undefined>() };
-  const enrolledRef = { current: [] as TUploadItem[] };
+  const enrolled = new Set<TUploadContent>();
   const getTargetAtom = (targetRoomId: string) => composerUploadItemsAtom(targetRoomId, view);
   let api!: ReturnType<typeof useMediaCompression>;
 
@@ -126,7 +126,7 @@ const renderHook = (
       sendingDeferred,
       maxUploadSize: limit,
       owners: ownersRef,
-      enrolled: enrolledRef,
+      isClaimed: (item) => enrolled.has(item.file),
       getTargetAtom,
       keepNames,
       syncUploadWatches,
@@ -155,7 +155,7 @@ const renderHook = (
     store,
     mx: matrixClient,
     ownersRef,
-    enrolledRef,
+    enrolled,
     getTargetAtom,
     keepNames,
     syncUploadWatches,
@@ -468,13 +468,13 @@ describe('useMediaCompression', () => {
     harness.store.set(roomUploadAtomFamily(encCompressedImg), { promise: inflightPromise });
 
     // Enrolled items ignore Use original completely.
-    harness.enrolledRef.current = [compressedItem];
+    harness.enrolled.add(compressedItem.file);
     await harness.api.useOriginal(compressedItem);
     expect(harness.mx.cancelUpload).not.toHaveBeenCalled();
     expect(harness.store.get(targetAtom)).toContain(compressedItem);
 
     // Once un-enrolled, Use original cancels upload and swaps in encrypted sourceFile.
-    harness.enrolledRef.current = [];
+    harness.enrolled.clear();
     prepSpy.mockClear();
     await harness.api.useOriginal(compressedItem);
     expect(harness.mx.cancelUpload).toHaveBeenCalledWith(inflightPromise);

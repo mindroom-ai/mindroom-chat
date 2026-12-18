@@ -1,40 +1,23 @@
 import { expect, test, type Page } from '@playwright/test';
-import { loginWithPassword } from '../helpers/auth';
-import { createRoom } from '../helpers/createRoom';
-import {
-  DISPOSABLE_HOMESERVER as HOMESERVER,
-  registerDisposableUser,
-} from '../helpers/disposableAccounts';
-import {
-  addRoomToSpace,
-  createPrivateSpace,
-  joinRoom,
-  sendRoomMessage,
-  sendStateEvent,
-  sendThreadInRoom,
-  threadRelation,
-} from '../helpers/matrix';
+import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
+import { sendRoomMessage, threadRelation } from '../helpers/matrix';
 import { selectThreadLayout, threadOverview } from '../helpers/threadOverview';
 import {
-  PASSWORD,
-  RUN,
+  TINY_PNG,
   TOPICS,
+  backButton,
   banner,
   card,
   clearComposer,
   composer,
   composerText,
+  openAcrossRooms,
   openOrchard,
   openThread,
   settle,
   skipWithoutHomeserver,
 } from './thread-keys-fixture';
 
-const TINY_PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
-  'base64'
-);
-const backButton = (page: Page) => banner(page).getByRole('button', { name: 'Back', exact: true });
 const stepButtons = (page: Page) =>
   banner(page).getByRole('button', { name: /^Focus the (previous|next) thread$/ });
 
@@ -171,60 +154,6 @@ test('full-screen stepping leaves an invalid title draft available to correct', 
   await expect.poll(() => openThread(page)).toBe(second);
 });
 
-test('full-screen stepping cannot drop an attachment or reply draft', async ({ page }) => {
-  test.setTimeout(180_000);
-  const [, second, third] = (await openOrchard(page, 'staged', 1280)) as [string, string, string];
-  await card(page, second).click();
-  await expect(banner(page)).toBeVisible();
-
-  const column = page.getByTestId('thread-column');
-  const attachment = column.getByText('orchard-notes.txt', { exact: true });
-  const cancelReply = column.getByRole('button', { name: 'Cancel reply' });
-  const chooser = page.waitForEvent('filechooser');
-  await column.getByRole('button', { name: 'Attach files' }).click();
-  await (
-    await chooser
-  ).setFiles({
-    name: 'orchard-notes.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Orchard notes'),
-  });
-  await expect(attachment).toBeVisible();
-  await composer(page).click();
-  expect(await composerText(page)).toBe('');
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await settle(page);
-  expect(openThread(page)).toBe(second);
-  await backButton(page).focus();
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
-  await settle(page);
-  expect(openThread(page)).toBe(second);
-  await expect(attachment).toBeVisible();
-
-  const reply = column.locator('[data-message-id]').filter({ hasText: 'A first note on:' });
-  await reply.hover();
-  await reply.getByRole('button', { name: 'Reply', exact: true }).click();
-  await expect(cancelReply).toBeVisible();
-  await column.getByRole('button', { name: 'Remove All', exact: true }).click();
-  await expect(attachment).toHaveCount(0);
-  await backButton(page).focus();
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await settle(page);
-  expect(openThread(page)).toBe(second);
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
-  await settle(page);
-  expect(openThread(page)).toBe(second);
-  await expect(cancelReply).toBeVisible();
-
-  await cancelReply.click();
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await expect.poll(() => openThread(page)).toBe(third);
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
-  await expect.poll(() => openThread(page)).toBe(second);
-  await expect(cancelReply).toHaveCount(0);
-  await expect(attachment).toHaveCount(0);
-});
-
 test('full-screen stepping is only available without a kept thread', async ({ page }) => {
   test.setTimeout(180_000);
   const [first, neighbor] = (await openOrchard(page, 'kept', 1600)) as [string, string];
@@ -290,124 +219,6 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await expect(caption).toHaveText('Keep this orchard caption');
   await expect(replacement).toBeVisible();
   await row.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await expect.poll(() => openThread(page)).toBe(neighbor);
-});
-
-const openAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string = scope) => {
-  const { accessToken, username, userId } = await registerDisposableUser(
-    `thread_keys_${tag}_${RUN}`,
-    PASSWORD
-  );
-  // Workflow layouts are offered to spaces with an agent.
-  const agent =
-    scope === 'space'
-      ? await registerDisposableUser(`mindroom_thread_keys_${RUN}`, PASSWORD)
-      : undefined;
-  const rooms = await Promise.all([
-    createRoom(HOMESERVER, accessToken, { name: 'Orchard', invite: agent && [agent.userId] }),
-    createRoom(HOMESERVER, accessToken, { name: 'Workshop' }),
-  ]);
-  if (agent) await joinRoom(HOMESERVER, agent.accessToken, rooms[0]);
-  const roots = new Map<string, string>();
-  for (const [i, rootBody] of TOPICS.entries()) {
-    const roomId = rooms[scope === 'space' ? Number(i === TOPICS.length - 1) : i % 2]!;
-    // eslint-disable-next-line no-await-in-loop
-    const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
-      rootBody,
-      replyBody: `A first note on: ${rootBody}`,
-    });
-    roots.set(rootId, roomId);
-  }
-  let path = '/threads/';
-  if (scope === 'space') {
-    const space = await createPrivateSpace(HOMESERVER, accessToken, { name: 'Orchard Projects' });
-    await Promise.all(rooms.map((id) => addRoomToSpace(HOMESERVER, accessToken, space, id)));
-    const done = [...roots.keys()].at(-1)!;
-    await sendStateEvent(
-      HOMESERVER,
-      accessToken,
-      roots.get(done)!,
-      'com.mindroom.thread.tags',
-      JSON.stringify([done, 'resolved']),
-      { set_by: userId, set_at: new Date().toISOString() }
-    );
-    path = `/${encodeURIComponent(space)}/threads`;
-  }
-  await page.setViewportSize({ width: 1440, height: 800 });
-  await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
-  await page.goto(path);
-  const list = page.locator('[data-space-threads-list]');
-  const listCards = list.locator('[data-thread-root-id]');
-  const order = () =>
-    listCards.evaluateAll((nodes) =>
-      nodes.map((node) => node.getAttribute('data-thread-root-id')!)
-    );
-  const listed = (id: string) => list.locator(`[data-thread-root-id=${JSON.stringify(id)}]`);
-  await expect(listCards).toHaveCount(TOPICS.length, { timeout: 30_000 });
-  return { accessToken, roots, list, order, listed, origin: page.url() };
-};
-
-test('cross-room stepping waits for attachment preparation', async ({ page }) => {
-  test.setTimeout(180_000);
-  const { roots, order, listed } = await openAcrossRooms(page, 'all', 'preparing');
-  const initial = await order();
-  const boundary = initial.findIndex(
-    (id, i) => i + 1 < initial.length && roots.get(id) !== roots.get(initial[i + 1]!)
-  );
-  expect(boundary).toBeGreaterThanOrEqual(0);
-  const from = initial[boundary]!;
-  const neighbor = initial[boundary + 1]!;
-  await listed(from).click();
-  await expect(banner(page)).toBeVisible();
-
-  // Hold the compressor's PNG header read before it can stage a file. Pad a tiny PNG to reach
-  // the compression threshold without a large fixture.
-  await page.evaluate(() => {
-    const slice = File.prototype.slice;
-    const hold = new Promise<void>((resolve) => {
-      document.addEventListener('release-orchard-photo', () => resolve(), { once: true });
-    });
-    File.prototype.slice = function (this: File, ...args: Parameters<Blob['slice']>) {
-      const chunk = slice.apply(this, args);
-      if (this.name === 'orchard-photo.png') {
-        const read = chunk.arrayBuffer.bind(chunk);
-        chunk.arrayBuffer = async () => {
-          document.documentElement.dataset.orchardPhotoPreparing = 'true';
-          await hold;
-          return read();
-        };
-      }
-      return chunk;
-    };
-  });
-  const column = page.getByTestId('thread-column');
-  const attachment = column.getByText(/^orchard-photo\.(png|webp|jpg)$/);
-  try {
-    const chooser = page.waitForEvent('filechooser');
-    await column.getByRole('button', { name: 'Attach files' }).click();
-    await (
-      await chooser
-    ).setFiles({
-      name: 'orchard-photo.png',
-      mimeType: 'image/png',
-      buffer: Buffer.concat([TINY_PNG, Buffer.alloc(64 * 1024)]),
-    });
-    await expect(page.locator('html')).toHaveAttribute('data-orchard-photo-preparing', 'true');
-    await expect(attachment).toHaveCount(0);
-    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-    await settle(page);
-    expect(openThread(page)).toBe(from);
-  } finally {
-    await page.evaluate(() => document.dispatchEvent(new Event('release-orchard-photo')));
-  }
-
-  await expect(attachment).toBeVisible();
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await settle(page);
-  expect(openThread(page)).toBe(from);
-  await expect(attachment).toBeVisible();
-  await column.getByRole('button', { name: 'Remove All', exact: true }).click();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
   await expect.poll(() => openThread(page)).toBe(neighbor);
 });

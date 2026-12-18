@@ -838,11 +838,12 @@ function RoomContent() {
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels);
   const secondThread = useSecondThreadControl(second, roomId, request);
   const liveMain = main && routeReady && second.canMove(main) ? main : undefined;
+  const store = useStore();
   const promoteKept = (swapFrom?: typeof liveMain) => {
     if (!kept || !second.allows(kept)) return;
     if (swapFrom) {
       if (!second.move(swapFrom)) return;
-    } else saveThreadReadingPlace(client, kept);
+    } else saveThreadReadingPlace(client, store, kept);
     navigateRoomThread(kept.roomId, kept.rootId, undefined, {
       replace: !!threadId || isForkDraft,
       preserveOverviewOrigin: true,
@@ -864,7 +865,6 @@ function RoomContent() {
   const secondShown = secondFits && secondSurface ? kept?.rootId : undefined;
   // The return shortcut, transcript and sub-agent jobs ask for their panels as the room's own
   // buttons do, even if the panel is already open but folded.
-  const store = useStore();
   useEffect(() => {
     const takeRequest = () => {
       if (store.get(callPanelRequestAtom)?.roomId !== roomId) return;

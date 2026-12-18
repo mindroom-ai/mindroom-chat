@@ -2,13 +2,16 @@ import 'fake-indexeddb/auto';
 import React, { createRef } from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createEditor, type Descendant } from 'slate';
+import { createEditor, type Descendant, type Editor } from 'slate';
 import { isEmptyEditor, withInlineElements } from '../editor/utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixError, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { TUploadItem, TUploadMetadata } from '../matrix/state/upload';
+import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
+  composerUploadItemsAtom,
+  getBlockedCaptionDraftKey,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
   roomIdToMsgDraftAtomFamily,
@@ -24,7 +27,12 @@ import {
   getRoomInputPasteMarkerFileNames,
 } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
+import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { useRoomInputDraft } from './useRoomInputDraft';
+import {
+  ConversationDraftViewContext,
+  createComposerWorkSignal,
+} from '../navigation/conversationView';
 import { claimPendingUpload } from './pendingUploadSend';
 import { withHistory } from 'slate-history';
 import { createMentionElement } from '../editor/utils';
@@ -37,8 +45,8 @@ vi.mock('../messages/ThreadIndicator', () => ({ ThreadIndicator: () => null }));
 vi.mock('./voice/VoiceRecorderDialog', () => ({ VoiceRecorderComposer: () => null }));
 vi.mock('./upload/UploadCardRenderer', () => ({ UploadCardRenderer: () => null }));
 vi.mock('./upload/UploadBoard', () => ({
-  UploadBoard: () => null,
-  UploadBoardContent: () => null,
+  UploadBoard: ({ children }: { children: React.ReactNode }) => children,
+  UploadBoardContent: ({ children }: { children: React.ReactNode }) => children,
   UploadBoardHeader: () => null,
 }));
 
@@ -81,8 +89,13 @@ afterEach(async () => {
 });
 
 /** A composer opened on the draft a reload restores, with nothing staged. */
-const openRestoredDraft = async (draft = draftWithPaste(), store = createStore()) => {
-  store.set(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER, ROOM_ID)), draft);
+const openRestoredDraft = async (
+  draft = draftWithPaste(),
+  store = createStore(),
+  threadId?: string
+) => {
+  const key = getRoomInputDraftKey(USER, ROOM_ID, threadId);
+  store.set(roomIdToMsgDraftAtomFamily(key), draft);
   // The composer's editor treats a paste chip as an inline void element.
   const editor = withInlineElements(withHistory(createEditor()));
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
@@ -94,12 +107,13 @@ const openRestoredDraft = async (draft = draftWithPaste(), store = createStore()
   const mx = { cancelUpload: vi.fn() } as unknown as MatrixClient;
   let feature!: ReturnType<typeof useRoomInputAttachments>;
   const Harness = () => {
-    useRoomInputDraft(editor, getRoomInputDraftKey(USER, ROOM_ID));
+    useRoomInputDraft(editor, key);
     feature = useRoomInputAttachments({
       mx,
       userId: USER,
       room,
       roomId: ROOM_ID,
+      draftKey: threadId ? key : undefined,
       editor,
       isMarkdown: true,
       fileDropContainerRef: createRef<HTMLElement>(),
@@ -107,8 +121,22 @@ const openRestoredDraft = async (draft = draftWithPaste(), store = createStore()
     });
     return null;
   };
+  const content = React.createElement(Harness);
+  const view = threadId
+    ? React.createElement(
+        ConversationDraftViewContext,
+        {
+          value: {
+            view: threadId,
+            getDraftKey: () => key,
+            composerWork: createComposerWorkSignal(),
+          },
+        },
+        content
+      )
+    : content;
   await act(async () => {
-    renderers.push(create(React.createElement(Provider, { store }, React.createElement(Harness))));
+    renderers.push(create(React.createElement(Provider, { store }, view)));
   });
   // The kept text is read from IndexedDB.
   await act(async () => {
@@ -184,6 +212,29 @@ describe('large pastes in a draft restored after a reload', () => {
       .toBe(LOG);
   });
 
+  it('does not prune the paste in a blocked caption while the newer thread draft is open', async () => {
+    const threadId = '$file1';
+    const key = getRoomInputDraftKey(USER, ROOM_ID, threadId);
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    const store = createStore();
+    const orphan = 'mindroom-paste-000001.txt';
+    store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), draftWithPaste());
+    await keepPasteText(USER, key, marker.fileName, LOG);
+    await keepPasteText(USER, key, orphan, LOG);
+    const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
+    const { editor, feature } = await openRestoredDraft(newer, store, threadId);
+    await expect.poll(async () => (await readKeptPasteTexts(USER, [orphan], key)).size).toBe(0);
+    expect(store.get(draft)).toEqual(newer);
+    expect(
+      (await readKeptPasteTexts(USER, [marker.fileName], key)).get(marker.fileName)?.length
+    ).toBe(LOG.length);
+
+    await act(async () => store.set(draft, []));
+    expect([...getRoomInputPasteMarkerFileNames(editor.children)]).toEqual([marker.fileName]);
+    await act(async () => expect(await feature.settlePastes()).toBe(true));
+    expect(await feature.access.snapshot().staged[0]?.file.text()).toBe(LOG);
+  });
+
   it('keeps a leading mention and trailing paste staged and serialized after a whole-draft AI edit', async () => {
     const mention = createMentionElement('@dev:example.org', 'DevAgent', true);
     const paste = createRoomInputPasteMarkerElement({ ...marker, raw: createPasteMarker(marker) });
@@ -247,6 +298,127 @@ describe('large pastes in a draft restored after a reload', () => {
     await expect.poll(async () => (await readKeptPasteTexts(USER, [name])).get(name)).toBe(text);
   });
 
+  it.each(['retry', 'delete'] as const)('failed offscreen paste (%s)', async (action) => {
+    const store = createStore();
+    const view = 'app-thread';
+    const draftKey = getRoomInputDraftKey(USER, ROOM_ID, '$root');
+    const room = { roomId: ROOM_ID, hasEncryptionStateEvent: () => true } as unknown as Room;
+    const mx = { cancelUpload: vi.fn() } as unknown as MatrixClient;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let feature!: ReturnType<typeof useRoomInputAttachments>;
+    let activeEditor!: Editor;
+    const Harness = () => {
+      const [editor] = React.useState(() => withInlineElements(withHistory(createEditor())));
+      activeEditor = editor;
+      useRoomInputDraft(editor, draftKey);
+      feature = useRoomInputAttachments({
+        mx,
+        userId: USER,
+        room,
+        roomId: ROOM_ID,
+        draftKey,
+        editor,
+        isMarkdown: true,
+        fileDropContainerRef: createRef<HTMLElement>(),
+        createUploadItems: async (files, metadata) => {
+          await hold;
+          const [item] = await prepare(files, metadata);
+          return [{ ...item!, prepError: new MatrixError({ error: 'Encryption failed' }) }];
+        },
+      });
+      return feature.board;
+    };
+    const tree = React.createElement(
+      Provider,
+      { store },
+      React.createElement(
+        ConversationDraftViewContext,
+        {
+          value: { view, getDraftKey: () => draftKey, composerWork: createComposerWorkSignal() },
+        },
+        React.createElement(Harness)
+      )
+    );
+    const list = composerUploadItemsAtom(ROOM_ID, view);
+    act(() => {
+      renderers.push(create(tree));
+    });
+    act(() =>
+      feature.onPaste({
+        clipboardData: { files: [], getData: () => LOG },
+        preventDefault: vi.fn(),
+      } as unknown as React.ClipboardEvent<HTMLElement>)
+    );
+    expect(store.get(list.pendingStaging)).toBe(1);
+    act(() => renderers.pop()!.unmount());
+    await act(async () => {
+      release();
+    });
+    expect(store.get(list.pendingStaging)).toBe(0);
+
+    await act(async () => {
+      renderers.push(create(tree));
+    });
+    const [item] = feature.access.snapshot().staged;
+    expect(item?.prepError).toBeDefined();
+    const name = item?.metadata.mindroomPasteAttachment?.fileName;
+    expect(name).toBeDefined();
+    expect(await item?.originalFile.text()).toBe(LOG);
+    expect(
+      getRoomInputPasteMarkerFileNames(store.get(roomIdToMsgDraftAtomFamily(draftKey)))
+    ).toEqual(new Set([name]));
+    expect((await readKeptPasteTexts(USER, [name!])).size).toBe(0);
+    expect(await feature.settlePastes()).toBe(true);
+    if (action === 'delete') {
+      const draftBefore = activeEditor.children;
+      act(() => {
+        activeEditor.children = [{ type: 'paragraph', children: [{ text: 'Redacted' }] }];
+        feature.onEditorChange(draftBefore);
+      });
+      expect(feature.access.snapshot().staged).toEqual([]);
+      return;
+    }
+    const recovered = {
+      ...item!,
+      file: new File(['ciphertext'], 'encrypted'),
+      encInfo: {} as NonNullable<TUploadItem['encInfo']>,
+      prepError: undefined,
+    };
+    const retry = vi
+      .spyOn(uploadPreparation, 'createRoomUploadItems')
+      .mockResolvedValue([recovered]);
+    try {
+      const card = renderers.at(-1)!.root.findByType(UploadCardRenderer);
+      const { onPrepareRetry } = card.props as React.ComponentProps<typeof UploadCardRenderer>;
+      const withChip = activeEditor.children;
+      retry.mockImplementationOnce(async () => {
+        activeEditor.children = [{ type: 'paragraph', children: [{ text: 'Redacted' }] }];
+        return [recovered];
+      });
+      await act(async () => onPrepareRetry!());
+      expect(feature.access.snapshot().staged).toEqual([item]);
+      // An action rendered before the chip was deleted must not retry it either.
+      await act(async () => onPrepareRetry!());
+      expect(retry).toHaveBeenCalledTimes(1);
+
+      activeEditor.children = withChip;
+      retry.mockClear();
+      await act(async () => onPrepareRetry!());
+      expect(retry).toHaveBeenCalledExactlyOnceWith(
+        [item?.originalFile],
+        room,
+        expect.any(Function)
+      );
+      expect(feature.access.snapshot().staged).toEqual([recovered]);
+      expect((await readKeptPasteTexts(USER, [name!])).size).toBe(0);
+    } finally {
+      retry.mockRestore();
+    }
+  });
+
   it('leaves a room draft kept paste intact when Home ask opens targeting that room', async () => {
     await keepPasteText(USER, getRoomInputDraftKey(USER, ROOM_ID), marker.fileName, LOG);
 
@@ -298,10 +470,11 @@ describe('large pastes in a draft restored after a reload', () => {
     ];
     const room = { roomId: ROOM_ID, name: 'Log review', hasEncryptionStateEvent: () => false };
     const homeDraftKey = getHomeAskDraftKey(USER);
+    const mx = { cancelUpload: vi.fn() } as unknown as MatrixClient;
     let feature!: ReturnType<typeof useRoomInputAttachments>;
     const HomeHarness = () => {
       feature = useRoomInputAttachments({
-        mx: { cancelUpload: vi.fn() } as never,
+        mx,
         userId: USER,
         room: room as unknown as Room,
         roomId: ROOM_ID,

@@ -97,6 +97,7 @@ vi.mock('../../matrix/hooks/useMatrixClient', async (importOriginal) => ({
   useMatrixClient: () => ({
     getRooms: () => [],
     getHomeserverUrl: () => 'https://mindroom.chat',
+    getUserId: () => '@alice:example.org',
     getSafeUserId: () => '@alice:example.org',
     getRoom: () => null,
     on: () => undefined,
