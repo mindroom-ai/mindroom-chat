@@ -858,6 +858,21 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     api.uploadsRef.current = [loadingUpload(slow)];
     await act(async () => {
       await api.startSendSession();
+      for (const key of ['cancelled-first', 'cancelled-second']) {
+        const items = [createUploadItem(createFile(`${key}.txt`))];
+        const finished = vi.fn();
+        const pending = claimPendingUpload(
+          getDefaultStore(),
+          key,
+          mx as never,
+          { room: { roomId: '!room:example.org' } as never, items },
+          finished
+        )!;
+        await api.startSendSession({ pending, batch: { fileItems: items } });
+        expect(pending.active()).toBe(true);
+        pending.cancel();
+        expect(finished).toHaveBeenCalledExactlyOnceWith('restore');
+      }
       await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'text only' } });
     });
 
