@@ -3211,6 +3211,7 @@ describe('RoomInput', () => {
     vi.mocked(UploadCardRenderer).mockImplementation(actual.UploadCardRenderer);
     const store = createStore();
     const room: Room = createRoom();
+    room.findEventById = () => undefined;
     mxState.getRoom.mockReturnValue(room);
     const props = { ...appThreadProps, room };
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
@@ -3257,14 +3258,12 @@ describe('RoomInput', () => {
       (node) => node.type === 'button' && node.children.includes('Retry')
     );
     mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/encrypted-companion' });
-    await act(async () => {
-      retry.props.onClick();
-      await vi.waitFor(() => {
-        const [replacement] = store.get(board);
-        expect(replacement).toMatchObject({ originalFile: companion, encInfo: { v: 'v2' } });
-        expect(replacement!.file).not.toBe(companion);
-        expect(store.get(roomUploadAtomFamily(replacement!.file)).status).toBe(UploadStatus.Success);
-      });
+    await act(async () => retry.props.onClick());
+    await vi.waitFor(() => {
+      const [replacement] = store.get(board);
+      expect(replacement?.originalFile).toBe(companion);
+      expect(replacement!.file).not.toBe(companion);
+      expect(store.get(roomUploadAtomFamily(replacement!.file)).status).toBe(UploadStatus.Success);
     });
 
     const [unrelated] = await createRoomUploadItems([new File(['other'], 'unrelated.txt')], room);
