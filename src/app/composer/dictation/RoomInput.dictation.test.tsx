@@ -271,6 +271,7 @@ const renderInput = (
   opts: {
     screenSize?: ScreenSize;
     text?: string;
+    passive?: boolean;
     forkFrom?: { threadId: string; eventId: string };
     stagedDraftKey?: string;
     ask?: React.ComponentProps<typeof RoomInput>['ask'];
@@ -287,6 +288,7 @@ const renderInput = (
           fileDropContainerRef={createRef<HTMLElement>()}
           roomId={room.roomId}
           room={room}
+          passive={opts.passive}
           forkFrom={opts.forkFrom}
           stagedDraftKey={opts.stagedDraftKey}
           ask={opts.ask}
@@ -462,6 +464,32 @@ describe('RoomInput dictation layout and submit guard', () => {
     expect(inSlot('after', 'send-btn')).not.toBeNull();
     expect(layoutState.sendAlone).toBe(true);
   });
+
+  it.each([
+    { placement: 'before', available: false, text: '' },
+    { placement: 'after', available: true, text: '' },
+    { placement: 'menu', available: true, text: 'Bring the chart.' },
+  ])(
+    'keeps phone Record in $placement during a swipe preview',
+    ({ placement, available, text }) => {
+      layoutState.dictationAvailable = available;
+      renderInput({ screenSize: ScreenSize.Mobile, passive: true, text });
+
+      expect({
+        before: Boolean(inSlot('before', 'voice-btn')),
+        after: Boolean(inSlot('after', 'voice-btn')),
+        menu: layoutState.actionsMenuVoiceAction?.label,
+        send: Boolean(inSlot('after', 'send-btn')),
+        dictate: Boolean(inSlot('after', 'dictate-btn')),
+      }).toEqual({
+        before: placement === 'before',
+        after: placement === 'after',
+        menu: placement === 'menu' ? 'Record voice' : undefined,
+        send: placement !== 'after',
+        dictate: available,
+      });
+    }
+  );
 
   it('keeps Dictate beside Send in after on phones when ask.pickers replaces the before slot', () => {
     renderInput({

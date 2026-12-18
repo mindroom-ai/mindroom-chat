@@ -731,11 +731,10 @@ export function RoomInput({
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dictationOwnerKey = `${textKey}:${view ?? 'room'}`;
-  // A fork draft neither shows nor sends a recording: one would start a thread, not the fork.
-  // Home's ask field neither shows nor sends a voice recording either. Neither
-  // brings one back from disk: it would hold it from a tab that can show it.
-  // A gesture preview must not recover or register as the owner of a recording either.
-  const voiceActive = !passive && !forkFrom && !ask;
+  // A recording would start a thread, not the fork, and Home's Ask does not offer voice messages.
+  const voiceEligible = !forkFrom && !ask;
+  // An inert phone swipe preview keeps its controls but must not recover or own a recording.
+  const voiceActive = !passive && voiceEligible;
   const swappableVoice = desktopTools && voiceActive;
   const visibleInlineOwner = useLatestRef(
     swappableVoice && !conversationHidden ? dictationOwnerKey : undefined
@@ -1522,7 +1521,10 @@ export function RoomInput({
     !hasVoice &&
     !dictationCanSend;
   const showPhoneEmptyVoice =
-    phone && voiceActive && dictation.available && !dictation.active && composerEmpty;
+    phone && voiceEligible && dictation.available && !dictation.active && composerEmpty;
+  const showMenuVoice = phone
+    ? voiceEligible && dictation.available && !showPhoneEmptyVoice
+    : voiceActive;
   // A visible command can have no sendable text. A file can be staged but not sendable yet.
   const showDesktopEmptyVoice =
     swappableVoice &&
@@ -1778,7 +1780,7 @@ export function RoomInput({
                 onEmoji={phone ? (anchor) => openBoard('Emoji', anchor) : undefined}
                 onCreatePoll={pollAllowed ? () => openPollEditor() : undefined}
                 voiceAction={
-                  voiceActive && (!phone || (dictation.available && !showPhoneEmptyVoice))
+                  showMenuVoice
                     ? {
                         label: voice.microphoneLabel,
                         icon: VoiceMessageIcon,
@@ -1793,7 +1795,7 @@ export function RoomInput({
                 }
               />
               {phone ? (
-                !dictation.available && voiceActive && voice.microphone
+                !dictation.available && voiceEligible && voice.microphone
               ) : (
                 <>
                   <ComposerIconButton
