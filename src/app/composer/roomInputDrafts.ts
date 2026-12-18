@@ -707,6 +707,9 @@ export const voiceComposerKey = ({
 /** The composers of thread views that are mounted, by `voiceComposerKey`, each one entry. */
 export const threadViewVoiceComposersAtom = atom<readonly { key: string; view: string }[]>([]);
 
+// Missing means not started or rearmed, and null means settled.
+export const voiceDraftRestoresAtom = atom<ReadonlyMap<string, Promise<void> | null>>(new Map());
+
 export type AppThreadDraft = {
   client: MatrixClient;
   view: string;
@@ -722,27 +725,43 @@ export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new
 /**
  * A destination's composers (including drafts left offscreen) against an offered draft.
  * A returning send may exclude its own claim, but not a different pending submission.
+ * An adopter checks the destination without counting the parked batch it is trying to take.
  */
 export const composerOfferAtom = (
-  key: [string, string, string?],
+  key: [string, string, string?] | string,
   offer: Descendant[],
   confirm: (room: Room, threadId?: string) => string | undefined, // a parked echo root, confirmed
-  ownPendingUpload?: PendingUploadSend
+  ownPendingUpload?: PendingUploadSend,
+  adoptingView?: string
 ) =>
   atom((get): 'empty' | 'offered' | 'busy' => {
-    const [, roomId, threadId] = key;
+    const [userId, roomId, threadId] = typeof key === 'string' ? parseDraftKey(key) : key;
+    if (
+      typeof userId !== 'string' ||
+      typeof roomId !== 'string' ||
+      (threadId !== undefined && typeof threadId !== 'string')
+    )
+      return 'busy';
+    const draftKey = typeof key === 'string' ? key : getRoomInputDraftKey(...key);
     const owner = voiceComposerKey({ roomId, threadId, threadView: threadId !== undefined });
-    const draftViews: (string | undefined)[] = threadId
+    const registered = threadId
       ? get(threadViewVoiceComposersAtom).flatMap((c) => (c.key === owner ? [c.view] : []))
-      : [undefined];
+      : [];
+    const draftViews: (string | undefined)[] = threadId ? [...registered] : [undefined];
     const appView = threadId && get(appThreadDraftsAtom).get(owner)?.view;
     if (appView && !draftViews.includes(appView)) draftViews.push(appView);
+    if (adoptingView !== undefined && !draftViews.includes(adoptingView))
+      draftViews.push(adoptingView);
     const voice = get(pendingVoiceSendDraftAtom)?.context;
     const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
-    const draftKey = getRoomInputDraftKey(...key);
     const pendingUpload = get(pendingUploadSendsAtom).get(draftKey);
     const busy =
-      (threadId !== undefined && get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0) ||
+      (adoptingView === undefined &&
+        threadId !== undefined &&
+        get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0) ||
+      (adoptingView !== undefined &&
+        registered.includes(adoptingView) &&
+        get(voiceDraftRestoresAtom).get(userId) !== null) ||
       (!!parked && voiceComposerKey(parked) === owner) ||
       (!!pendingUpload && pendingUpload !== ownPendingUpload) ||
       draftViews.some((v) => {
@@ -753,7 +772,11 @@ export const composerOfferAtom = (
       });
     const draft = get(roomIdToMsgDraftAtomFamily(draftKey));
     if (busy || draft.length === 0) return busy ? 'busy' : 'empty';
-    return JSON.stringify(draft) === JSON.stringify(offer) ? 'offered' : 'busy';
+    const matches =
+      adoptingView === undefined
+        ? JSON.stringify(draft) === JSON.stringify(offer)
+        : draft === get(roomIdToUploadItemsAtomFamily(draftKey).offeredCaption);
+    return matches ? 'offered' : 'busy';
   });
 
 // What a reload would lose.

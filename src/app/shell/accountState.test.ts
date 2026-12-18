@@ -36,8 +36,6 @@ const KEPT_MODULES: Record<string, string> = {
     "this device's voice message speed and volume, saved in localStorage",
   'src/app/desktop-profiles/desktopProfilesModal.ts':
     'the desktop profile manager is shared across accounts and can be opened while signed out',
-  'src/app/composer/voice/savedVoiceDraft.ts':
-    'tracks restore state by user ID, so a different user never uses the previous restore',
   'src/app/room/threadLayout.ts':
     'how the thread column shows on this device, beside the messages or filling the page, saved in localStorage',
   'src/app/theme/useTheme.ts':
@@ -140,6 +138,10 @@ const keptAtoms = (): Map<object, string> =>
     [
       loaded.drafts.pendingVoiceSendDraftAtom,
       'names the account that recorded it: no other account sends it, its own can retry',
+    ],
+    [
+      loaded.drafts.voiceDraftRestoresAtom,
+      'tracks voice restoration by user ID, so a different user never uses the previous restore',
     ],
     [
       loaded.drafts.threadViewVoiceComposersAtom,

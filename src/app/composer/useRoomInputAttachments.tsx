@@ -22,7 +22,9 @@ import { UploadBoard, UploadBoardContent, UploadBoardHeader } from './upload/Upl
 import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { useFileDropZone } from '../lib/hooks/useFileDrop';
 import { useFilePicker } from '../lib/hooks/useFilePicker';
+import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import {
+  composerOfferAtom,
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   discardStagedUpload,
@@ -31,7 +33,6 @@ import {
   roomIdToUploadItemsAtomFamily,
   roomUploadAtomFamily,
   composerUploadItemsAtom,
-  composerReplyDraftAtom,
   type StagedList,
 } from './roomInputDrafts';
 import {
@@ -674,22 +675,20 @@ export const useRoomInputAttachments = ({
     const parked = roomIdToUploadItemsAtomFamily(draftKey);
     const draft = roomIdToMsgDraftAtomFamily(draftKey);
     const blockedCaption = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(draftKey));
-    const reply = composerReplyDraftAtom(roomId, view);
+    const eligibility = composerOfferAtom(
+      draftKey,
+      [],
+      resolveCanonicalThreadRootId,
+      undefined,
+      view
+    );
     const ready = atom((get) => {
       const blocked = get(blockedCaption).length > 0;
       if (!get(parked).length && !blocked) return false;
-      const offered = get(parked.offeredCaption);
       // Non-app views still recover their own legacy offscreen sends as before.
-      if (!durable && !offered && !blocked) return true;
-      const text = get(draft);
-      // The same fragment may already be saved by recovery into a previously empty draft.
-      return (
-        !get(itemsAtom).length &&
-        !get(itemsAtom.pendingStaging) &&
-        !get(reply) &&
-        (!text.length || (!blocked && text === offered)) &&
-        !get(pendingUploadSendsAtom).has(draftKey)
-      );
+      if (!durable && !get(parked.offeredCaption) && !blocked) return true;
+      const state = get(eligibility);
+      return state === 'empty' || (!blocked && state === 'offered');
     });
     let disposed = false;
     const adopt = () => {
@@ -704,8 +703,8 @@ export const useRoomInputAttachments = ({
         store.set(blockedCaption, []);
       }
     };
-    // Let Slate finish saving before restoring a caption. Layout cleanup revokes the old view
-    // on Back or a step, even when adoption was already queued.
+    // Recheck after Slate saves and the voice view registers in layout. Cleanup revokes a queued
+    // adoption when its view leaves on Back or a step.
     const scheduleAdoption = () => {
       if (store.get(ready)) queueMicrotask(adopt);
     };

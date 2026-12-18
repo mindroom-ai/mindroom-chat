@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { atom, useAtomValue, useStore } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isJoined } from '../../matrix/state/roomList';
@@ -10,6 +10,7 @@ import {
   pendingVoiceSendDraftAtom,
   replyDraftAtRest,
   voiceAutoSendPendingAtom,
+  voiceDraftRestoresAtom,
   type IReplyDraft,
   type PendingVoiceSendContext,
   type PendingVoiceSendDraft,
@@ -117,8 +118,7 @@ const saveVoiceDraft = async (
   });
 };
 
-// Missing means not started, and null means settled. The microphone waits for the restore.
-export const voiceDraftRestoresAtom = atom<ReadonlyMap<string, Promise<void> | null>>(new Map());
+export { voiceDraftRestoresAtom } from '../roomInputDrafts';
 
 const voiceSlotTaken = (store: ReturnType<typeof useStore>) =>
   !!store.get(pendingVoiceSendDraftAtom) ||

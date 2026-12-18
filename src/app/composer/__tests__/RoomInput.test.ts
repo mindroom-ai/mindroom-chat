@@ -1434,7 +1434,7 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['Back', 'promotion'])(
+  it.each(['Back', 'promotion', 'SDK after Back'])(
     'keeps the undelivered file and caption together in the confirmed Compact thread after %s',
     async (action) => {
       const onRoomMessageSent = vi.fn(() => true);
@@ -1461,9 +1461,22 @@ describe('RoomInput', () => {
       const pane = renderer.root.findByType(PendingSubmissionPane);
       expect(pane.props.back).toBeTypeOf('function');
       expect(floatingAiEdit(renderer)?.props.hasFloatingUploadBoard).toBe(false);
-      if (action === 'Back') {
+      if (action !== 'promotion') {
         await act(async () => pane.findByType('button').props.onClick());
         expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
+      }
+      const sdkView = 'sdk-after-back';
+      const sdk =
+        action === 'SDK after Back'
+          ? await renderRoomInput(store, { threadId: '$file1', view: sdkView })
+          : undefined;
+      if (sdk) {
+        onTestFinished(() => {
+          act(() => sdk.renderer.unmount());
+        });
+        await act(async () => {
+          await store.get(voiceDraftRestoresAtom).get(USER_ID);
+        });
       }
       await act(async () => {
         delivery.resolve({ event_id: '$file1' });
@@ -1473,12 +1486,13 @@ describe('RoomInput', () => {
       expect(
         mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
       ).toEqual(['first.txt', 'second.txt']);
-      if (action === 'Back') expect(onRoomMessageSent).not.toHaveBeenCalled();
-      else expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file1');
+      if (action === 'promotion') expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file1');
+      else expect(onRoomMessageSent).not.toHaveBeenCalled();
       const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$file1');
-      expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual([
-        { ...second, deliveryError: 'Delivery failed' },
-      ]);
+      const parked = roomIdToUploadItemsAtomFamily(key);
+      const board = sdk ? composerUploadItemsAtom(ROOM_ID, sdkView) : parked;
+      expect(store.get(board)).toEqual([{ ...second, deliveryError: 'Delivery failed' }]);
+      if (sdk) expect(store.get(parked)).toEqual([]);
       expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([
         { type: 'paragraph', children: [{ text: caption }] },
       ]);
@@ -2194,7 +2208,9 @@ describe('RoomInput', () => {
     store.set(parked, { type: 'PUT', item: file });
     const sdkView = 'sdk-thread';
     const sdk = await renderRoomInput(store, { room, threadId, view: sdkView });
-    onTestFinished(() => act(() => sdk.renderer.unmount()));
+    onTestFinished(() => {
+      act(() => sdk.renderer.unmount());
+    });
     const sdkBoard = composerUploadItemsAtom(ROOM_ID, sdkView);
     expect.soft(store.get(reply)).toBe(ownReply);
     expect.soft(store.get(draft)).toEqual([]);
