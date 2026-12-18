@@ -11,6 +11,7 @@ import { isMarkActive, toggleMark } from '../editor/keyboard';
 import { getActiveBlockFormat, toggleBlockFormat } from '../editor/blockFormat';
 import { documentIsRightToLeft } from '../ui/directional';
 import { IconTooltip } from '../ui/IconTooltip';
+import { mobileOrTablet } from '../lib/user-agent';
 import { preventRepeatedEnterActivation } from './composerButtonKeys';
 import * as css from './ComposerFormattingToolbar.css';
 import * as roomCss from './RoomInput.css';
@@ -171,8 +172,16 @@ export function ComposerInlineFormatting({
       onClickCapture={(event) => {
         // Pointer activation targets this draft while keyboard activation stays in the toolbar.
         if (event.detail <= 0 || !(event.target instanceof Element)) return;
-        if (!event.target.closest('button')) return;
-        if (!ReactEditor.isFocused(editor)) ReactEditor.focus(editor);
+        const button = event.target.closest('button');
+        if (!button) return;
+        if (!ReactEditor.isFocused(editor)) {
+          // Revealing tools is not editing. An idle tablet can keep focus on its toggle.
+          if (button.hasAttribute('aria-expanded') && mobileOrTablet()) {
+            button.focus({ preventScroll: true });
+            return;
+          }
+          ReactEditor.focus(editor);
+        }
         if (!editor.selection) Transforms.select(editor, Editor.end(editor, []));
       }}
       onKeyDown={(event) => {

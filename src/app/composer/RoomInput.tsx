@@ -210,6 +210,19 @@ export type RoomInputProps = {
 
 // The composer card lines up with the approval and typing bars above it.
 const ROOM_INPUT_NAME = 'RoomInput';
+
+// A keyed boundary can see which control owns focus before React removes it from the slot.
+function InlineTrailingAction({
+  children,
+  onRetire,
+}: {
+  children: ReactNode;
+  onRetire?: () => void;
+}) {
+  const retire = useLatestRef(onRetire);
+  useLayoutEffect(() => () => retire.current?.(), [retire]);
+  return children;
+}
 const COMPOSER_STYLE: React.CSSProperties = { marginInline: composerGutter };
 
 // Shown over the composer while files are dragged in; it never takes the drop itself. Built
@@ -780,17 +793,32 @@ export function RoomInput({
     target?.focus({ preventScroll: true });
     return true;
   };
-  const restoreFocusAfterMenuAction = (action: 'send' | 'record', clicks: number) => {
-    // The trap has released its listeners. Wait only for the closing commit to detach the item.
+  const restoreInlineOwnerFocus = (restore: () => void) => {
     queueMicrotask(() => {
       if (
-        visibleInlineOwner.current !== dictationOwnerKey ||
-        document.activeElement !== document.body
+        visibleInlineOwner.current === dictationOwnerKey &&
+        document.activeElement === document.body
       )
-        return;
+        restore();
+    });
+  };
+  const restoreFocusAfterMenuAction = (action: 'send' | 'record', clicks: number) => {
+    // The trap has released its listeners. Wait only for the closing commit to detach the item.
+    restoreInlineOwnerFocus(() => {
       const marks = editor.marks;
       acceptInlinePress(action, clicks === 0 ? 0 : 1);
       editor.marks = marks;
+    });
+  };
+  const restoreFocusAfterTrailingSwap = () => {
+    const retiring = document.activeElement;
+    if (!retiring?.hasAttribute('data-inline-trailing-action')) return;
+    // The persistent opener's callback ref can be detached until this commit finishes.
+    const owner = retiring.closest('[data-composer-expanded]');
+    restoreInlineOwnerFocus(() => {
+      const opener = actionsTriggerRef.current;
+      if (owner && owner === rootRef.current && !retiring.isConnected && opener?.isConnected)
+        opener.focus({ preventScroll: true });
     });
   };
   const dictation = useRoomInputDictation({
@@ -1558,7 +1586,6 @@ export function RoomInput({
   // A visible command can have no sendable text. A file can be staged but not sendable yet.
   const showDesktopEmptyVoice =
     swappableVoice &&
-    !voice.microphoneDisabled &&
     composerEmpty &&
     empty &&
     !attachments.hasVisibleFiles() &&
@@ -1895,36 +1922,44 @@ export function RoomInput({
             )}
             {!desktopTools && <AiEditSparkle ai={aiEdit} />}
             {dictation.button}
-            {showPhoneEmptyVoice || showDesktopEmptyVoice ? (
-              voice.microphone
-            ) : (
-              <ComposerSendButton
-                label={sendLabel}
-                upArrow={desktopTools}
-                alone={phone && !dictation.available}
-                agentReplying={agentReplying}
-                hasContent={() =>
-                  buildTextContent(midTurnSend) !== undefined ||
-                  attachments.hasSendableFiles ||
-                  hasVoice ||
-                  dictationCanSend
-                }
-                empty={composerEmpty}
-                defaultMode={midTurnSend}
-                disabled={
-                  askBlocked || !!pendingUpload || dictation.blocksSubmit || attachments.isPreparing
-                }
-                acceptClick={
-                  swappableVoice ? (clicks) => acceptInlinePress('send', clicks) : undefined
-                }
-                restoreFocusAfterMenuSend={
-                  swappableVoice
-                    ? (clicks) => restoreFocusAfterMenuAction('send', clicks)
-                    : undefined
-                }
-                onSend={handleSend}
-              />
-            )}
+            <InlineTrailingAction
+              key={showDesktopEmptyVoice ? 'record' : 'send'}
+              onRetire={swappableVoice ? restoreFocusAfterTrailingSwap : undefined}
+            >
+              {showPhoneEmptyVoice || showDesktopEmptyVoice ? (
+                voice.microphone
+              ) : (
+                <ComposerSendButton
+                  label={sendLabel}
+                  upArrow={desktopTools}
+                  alone={phone && !dictation.available}
+                  agentReplying={agentReplying}
+                  hasContent={() =>
+                    buildTextContent(midTurnSend) !== undefined ||
+                    attachments.hasSendableFiles ||
+                    hasVoice ||
+                    dictationCanSend
+                  }
+                  empty={composerEmpty}
+                  defaultMode={midTurnSend}
+                  disabled={
+                    askBlocked ||
+                    !!pendingUpload ||
+                    dictation.blocksSubmit ||
+                    attachments.isPreparing
+                  }
+                  acceptClick={
+                    swappableVoice ? (clicks) => acceptInlinePress('send', clicks) : undefined
+                  }
+                  restoreFocusAfterMenuSend={
+                    swappableVoice
+                      ? (clicks) => restoreFocusAfterMenuAction('send', clicks)
+                      : undefined
+                  }
+                  onSend={handleSend}
+                />
+              )}
+            </InlineTrailingAction>
           </>
         }
       />

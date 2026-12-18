@@ -291,6 +291,7 @@ export function ComposerSendButton({
         keepsTextFocus
         aria-haspopup={agentReplying ? 'menu' : undefined}
         aria-expanded={agentReplying ? anchor !== undefined : undefined}
+        data-inline-trailing-action={acceptClick ? '' : undefined}
         tooltipHidden={anchor !== undefined}
       />
     </PopOut>

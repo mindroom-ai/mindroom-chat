@@ -195,6 +195,106 @@ test('typing immediately after canceling a poll stays in the beside thread', asy
   await expect(threadFooter.getByRole('button', { name: 'Emoji', exact: true })).toBeFocused();
 });
 
+test('tablet formatting reveal and hide do not wake an idle beside-thread editor', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 1180, height: 820 },
+    isMobile: true,
+    hasTouch: true,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  });
+  try {
+    const page = await context.newPage();
+    const { roomFooter, thread, threadFooter } = await openBesideThread(page, 'tablet_formats');
+    const idle = roomFooter.getByRole('button', { name: 'More actions', exact: true });
+    const reveal = threadFooter.getByRole('button', { name: 'Formatting', exact: true });
+    const hide = threadFooter.getByRole('button', { name: 'Hide formatting', exact: true });
+    const bold = threadFooter.getByRole('button', { name: 'Bold', exact: true });
+    await thread.fill('Blue compass');
+    await thread.evaluate((node) =>
+      node.addEventListener('focusin', () => node.setAttribute('data-test-editor-focused', 'true'))
+    );
+    for (const [tap, next] of [
+      [reveal, hide],
+      [hide, reveal],
+    ]) {
+      await idle.focus();
+      await expect(idle).toBeFocused();
+      await thread.evaluate((node) => node.removeAttribute('data-test-editor-focused'));
+      await tap.tap();
+      expect.soft(await thread.getAttribute('data-test-editor-focused')).toBeNull();
+      await expect.soft(next).toBeFocused({ timeout: 1_000 });
+    }
+
+    await thread.tap();
+    await page.keyboard.press('ControlOrMeta+a');
+    await reveal.tap();
+    await expect(thread).toBeFocused();
+    await bold.tap();
+    await expect(thread.locator('strong')).toHaveText('Blue compass');
+    await hide.tap();
+    await expect(thread).toBeFocused();
+  } finally {
+    await context.close();
+  }
+});
+
+test('the pending Send swap keeps the beside thread unless focus already moved', async ({
+  page,
+}) => {
+  const { room, thread, threadFooter } = await openBesideThread(page, 'sidecar_focus');
+  const send = threadFooter.getByRole('button', { name: 'Send message', exact: true });
+  const record = threadFooter.getByRole('button', { name: 'Record voice message', exact: true });
+  const more = threadFooter.getByRole('button', { name: 'More actions', exact: true });
+  const isUpload = (url: URL) => /\/media\/(?:v3|r0|v1)\/upload$/.test(url.pathname);
+  const roomDraft = 'Room draft: keep the lantern.';
+  for (const focusMoves of [false, true]) {
+    await room.fill(roomDraft);
+    const upload = Promise.withResolvers<void>();
+    await page.route(
+      isUpload,
+      async (route) => {
+        await upload.promise;
+        await route.continue();
+      },
+      { times: 1 }
+    );
+    try {
+      await thread.fill(
+        `Long thread note ${focusMoves}.\n${'Lotus chart compass. '.repeat(2_200)}`
+      );
+      const requested = page.waitForRequest((request) => isUpload(new URL(request.url())));
+      await page.keyboard.press('Enter');
+      await requested;
+      await thread.fill('');
+      await expect(send).toBeVisible();
+      for (
+        let i = 0;
+        i < 12 && !(await send.evaluate((el) => el === document.activeElement));
+        i++
+      ) {
+        await page.keyboard.press('Tab');
+      }
+      await expect(send).toBeFocused();
+      if (focusMoves) await room.click();
+      upload.resolve();
+      await expect(record).toBeVisible();
+      if (focusMoves) {
+        await expect(room).toBeFocused();
+      } else {
+        expect.soft(await more.evaluate((el) => el === document.activeElement)).toBe(true);
+        await page.keyboard.type('Thread followup');
+        await expect.soft(thread).toHaveText('Thread followup', { timeout: 1_000 });
+        await expect.soft(room).toHaveText(roomDraft, { timeout: 1_000 });
+      }
+    } finally {
+      upload.resolve();
+    }
+  }
+});
+
 for (const input of ['keyboard', 'mouse'] as const) {
   test(`Send and Record keep follow-up typing in the thread (${input})`, async ({
     page,

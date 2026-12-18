@@ -818,6 +818,7 @@ export const useRoomInputVoice = ({
           radii="300"
           disabled={microphoneDisabled}
           aria-label={microphoneLabel}
+          data-inline-trailing-action={acceptMicrophoneClick ? '' : undefined}
           {...shortcutAttributes(voiceShortcut)}
           className={ComposerIconButton}
         >

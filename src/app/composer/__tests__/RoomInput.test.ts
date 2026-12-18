@@ -4953,6 +4953,14 @@ describe('RoomInput', () => {
     expect(micButton.props.disabled).toBe(true);
     expect(micButton.props['aria-label']).toContain(ROOM_ID);
 
+    const trailingMic = renderer.root
+      .findByProps({ 'data-room-input-slot': 'after' })
+      .find(
+        (node) =>
+          node.type === 'button' && node.props['aria-label'] === micButton.props['aria-label']
+      );
+    expect(trailingMic.props.disabled).toBe(true);
+
     consoleError.mockRestore();
     renderer.unmount();
   });
@@ -6488,6 +6496,14 @@ describe('RoomInput', () => {
       composer(renderer, name).find(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Send message'
       );
+    const pressViewSendKey = async (renderer: ReactTestRenderer) => {
+      await act(async () => {
+        composer(renderer, 'view').findByType(CustomEditor).props.onKeyDown({
+          key: 'Enter',
+          preventDefault: vi.fn(),
+        });
+      });
+    };
     const openRecorder = async (renderer: ReactTestRenderer, name: 'page' | 'view') => {
       await act(async () => {
         micOf(renderer, name).props.onClick();
@@ -6700,9 +6716,7 @@ describe('RoomInput', () => {
       });
       expect(voiceRecorderState.byView.has(VIEW)).toBe(false);
       expect(micOf(renderer, 'view').props.disabled).toBe(true);
-      await act(async () => {
-        await sendOf(renderer, 'view').props.onClick();
-      });
+      await pressViewSendKey(renderer);
       expect(voiceRecorderState.send).not.toHaveBeenCalled();
       expect(mxState.sendMessage).not.toHaveBeenCalled();
       act(() => renderer.unmount());
@@ -6721,9 +6735,7 @@ describe('RoomInput', () => {
 
       await parkFailedSend(store, context);
       expect(voiceRecorderState.byView.has(VIEW)).toBe(false);
-      await act(async () => {
-        await sendOf(renderer, 'view').props.onClick();
-      });
+      await pressViewSendKey(renderer);
       expect(voiceRecorderState.send).not.toHaveBeenCalled();
       act(() => renderer.unmount());
     });
