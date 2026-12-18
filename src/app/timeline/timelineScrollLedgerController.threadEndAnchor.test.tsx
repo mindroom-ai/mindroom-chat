@@ -374,17 +374,15 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       });
 
       const readerTookOver = () => !bottomFollow.isOpeningThread(visit);
-      const opening = useThreadOpeningReveal({
-        visit,
+      const hiddenByReveal = useThreadOpeningReveal({
+        viewKey: '!room:example.org|$thread-1',
         trace,
         opensAtLatest: empty,
-        selectUnread: false,
-        bottomFollow,
-        rowCount: keys.length,
+        rows: keys.map((event_id) => new MatrixEvent({ event_id })),
         scrollRef,
-        onPresented: () => undefined,
+        readerTookOver,
       });
-      const hideRows = coldStub === 'hidden' || opening.phase !== 'shown';
+      const hideRows = coldStub === 'hidden' || hiddenByReveal;
       useThreadAutoPaginateBack({
         scrollElement,
         virtualizerRef: useRef(controller.virtualizer),
@@ -396,7 +394,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         allowShortWheel: opensAtLatest && coldStub !== 'preview',
         paginateBack,
       });
-      const onBeforeEditApplied = useTimelineLiveEnd({
+      const followRepairedEdits = useTimelineLiveEnd({
         bottomFollow,
         widthReflowRef,
         surface: 'thread',
@@ -404,8 +402,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           visit,
           trace,
           hasRows: keys.length > 0,
-          lastTile: itemCount - 1,
-          landed: () => opening.complete.current('landed'),
           scrollThreadToEnd,
           setAtBottom: () => undefined,
         },
@@ -436,8 +432,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         readEditResetEpoch: () => 0,
         beginThreadCacheWrite: () => () => undefined,
         notifyThreadEventsChanged: () => undefined,
-        onBeforeEditApplied,
         onEditsApplied: () => {
+          followRepairedEdits();
           controller.virtualizer.resizeItem(repairSource.index, ROW_HEIGHT + 200);
         },
       });

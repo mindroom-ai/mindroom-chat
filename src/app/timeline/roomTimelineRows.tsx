@@ -897,8 +897,8 @@ export const renderTimelineTiles = (p: {
             p.windowStart ?? 0,
             (event) => isRowHidden(event) || !rowOwnsDate(event, isUndatedBreak(foldAt(event)))
           ),
-    getAbsoluteIndex: threadId ? (index) => index : getRoomAbsoluteIndex,
-    readUptoAbsoluteIndex: p.readUptoAbsoluteIndex,
+    getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
+    readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
     groupStartIndex: p.forkDivider?.index,
     showFirstDate: p.showFirstDate,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),

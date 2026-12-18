@@ -73,8 +73,6 @@ const initialState = {
 
 type ThreadSessionState = typeof initialState & {
   cacheCoverage?: ThreadCacheCoverage;
-  /** The live segment proven during this bootstrap, or null for a window without an SDK model. */
-  openingWindow?: EventTimeline | null;
   detachedTarget?: { route: ThreadRoute; event: MatrixEvent };
   /** Complete cache is independent of first-page initialization, but not a room sync gap or newer SDK state. */
   completeCacheProof?: { roomWindow: EventTimeline; replyCount: number };
@@ -719,7 +717,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             publish((current) => ({
               ...current,
               sdkReady: true,
-              openingWindow: cacheOnly ? undefined : (liveTimeline ?? null),
               tailLoaded: tailReady || current.tailLoaded,
               timelineRevision: current.timelineRevision + 1,
             }));
@@ -806,7 +803,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   } = state;
   const thread = runtimeRef.current?.room.getThread(route.threadId);
   const backwardStart = readBackwardStart(thread);
-  const live = thread?.getUnfilteredTimelineSet().getLiveTimeline();
   const loadError = !!failedBackward;
   useLayoutEffect(() => {
     if (!thread || !failedBackward || failedBackward.firstPageLoaded) return undefined;
@@ -897,11 +893,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         initialCacheHydrated,
         sdkReady,
         settled: initialCacheHydrated && !openInFlight && (sdkReady || loadError),
-        windowReady:
-          tailLoaded &&
-          !firstPaintHeld &&
-          !live?.getPaginationToken(Direction.Forward) &&
-          (state.openingWindow === (live ?? null) || completeCacheValid),
         firstPaintHeld,
         editResetEpoch,
         loadError,

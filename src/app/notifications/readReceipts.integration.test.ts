@@ -13,21 +13,12 @@ import {
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
-import { markClientDeactivated } from '../matrix/client/closeClient';
-import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
-import {
-  acceptedMainReceiptState,
-  exactThreadReceiptState,
-  isAfterThreadReceipt,
-} from '../matrix/receiptReadTs';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import { SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
 import * as roomUnread from '../matrix/state/roomToUnread';
-import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { deferred } from '../threads/open/test-utils/deferred';
-import { selectThreadOpening } from '../timeline/threadOpeningUnread';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
 const ROOM_ID = '!receipts:example.org';
@@ -61,19 +52,6 @@ const editReply = (id: string, ts: number, target: string, status?: string) =>
       },
     },
   });
-
-const openingRow = (room: Room, threadId: string, ...events: MatrixEvent[]) => {
-  const opening = selectThreadOpening({
-    room,
-    thread: room.getThread(threadId),
-    threadId,
-    viewerId: USER_ID,
-    events,
-    historyStartsAtRoot: true,
-    visibleRow: (event) => event.getId(),
-  });
-  return opening && (opening.eventId ?? null);
-};
 
 const setupRoom = async (pendingEventOrdering = PendingEventOrdering.Chronological) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
@@ -121,127 +99,8 @@ describe('thread receipt unread state with SDK models', () => {
 
   afterEach(() => {
     clearThreadReceiptTargets(USER_ID);
-    clearScopedReceiptAcks(USER_ID);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
-  });
-
-  it('keeps accepted scoped positions and tied finish identity across replay', async () => {
-    const { mx, thread, requests } = await setupRoom();
-    thread.rootEvent!.event.sender = USER_ID;
-    const reply = message('$reply', 3000, '$root');
-    const finish = editReply('$finish', 3000, '$reply', 'completed');
-    reply.makeReplaced(finish);
-    const replay = new Room(ROOM_ID, mx, USER_ID);
-    const read = () => exactThreadReceiptState(replay, USER_ID, '$root', { evidence: 'accepted' });
-    const dispatch = () =>
-      markThreadAsRead(mx, ROOM_ID, '$root', true, undefined, [reply], { target: finish });
-    const pending = deferred<Record<string, never>>();
-    requests.mockReturnValueOnce(pending.promise);
-    const rejected = dispatch();
-    await vi.waitFor(() => expect(requests).toHaveBeenCalled());
-    expect(read().readUpToTs).toBeUndefined();
-    pending.reject(new Error('receipt not accepted'));
-    await rejected;
-    expect(read().readUpToTs).toBeUndefined();
-    expect(openingRow(replay, '$root', reply)).toBe('$reply');
-
-    const older = message('$older', 2500, '$root');
-    const delayed = deferred<Record<string, never>>();
-    requests.mockReturnValueOnce(delayed.promise);
-    const olderRead = markThreadAsRead(mx, ROOM_ID, '$root', false, undefined, [older]);
-    await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
-    const accepted = deferred<Record<string, never>>();
-    requests.mockReturnValueOnce(accepted.promise);
-    // A same-page Jump reads the same scoped finish as the failed opening.
-    const jump = () => markThreadAsRead(mx, ROOM_ID, '$root', true, undefined, [reply]);
-    const first = jump();
-    await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(3));
-    const concurrent = jump();
-    await Promise.resolve();
-    accepted.resolve({});
-    await Promise.all([first, concurrent]);
-    expect(requests).toHaveBeenCalledTimes(3);
-    delayed.resolve({});
-    await olderRead;
-    expect(requests).toHaveBeenLastCalledWith(
-      'POST',
-      expect.stringMatching(/m\.read\.private\/%24finish$/),
-      undefined,
-      { thread_id: '$root' }
-    );
-    expect(read().readPositions.get('$finish')).toBe(3000);
-    expect(isAfterThreadReceipt(read(), reply, finish)).toBe(false);
-    expect(openingRow(replay, '$root', reply)).toBeNull();
-    expect(exactThreadReceiptState(replay, USER_ID, '$root').readUpToTs).toBeUndefined();
-    expect(openingRow(replay, '$other', message('$other-reply', 2500, '$other'))).toBe(
-      '$other-reply'
-    );
-    vi.spyOn(mx, 'getRoom').mockReturnValue(replay);
-    await jump();
-    expect(requests).toHaveBeenCalledTimes(3);
-    const main = message('$main', 4000);
-    replay.getUnfilteredTimelineSet().addLiveEvent(main, { addToState: false });
-    await markMainTimelineAsRead(mx, ROOM_ID, false);
-    expect(requests).toHaveBeenCalledTimes(4);
-    const nextReplay = new Room(ROOM_ID, mx, USER_ID);
-    nextReplay.getUnfilteredTimelineSet().addLiveEvent(main, { addToState: false });
-    expect(getMainTimelineReadTs(nextReplay, USER_ID)).toBe(-Infinity);
-    expect(isMainTimelineMessageUnread(nextReplay, main, USER_ID)).toBe(true);
-    expect(openingRow(nextReplay, '$main', main)).toBeNull();
-    expect(openingRow(nextReplay, '$other', message('$other-reply', 2500, '$other'))).toBe(
-      '$other-reply'
-    );
-    expect(read().readUpToTs).toBe(3000);
-    vi.mocked(mx.getRoom).mockReturnValue(nextReplay);
-    await markThreadAsRead(mx, ROOM_ID, '$main', false, undefined, [], { target: undefined });
-    expect(requests).toHaveBeenCalledTimes(4);
-  });
-
-  it.each([true, false])(
-    'opens from an explicit room read only if accepted (%s)',
-    async (accepted) => {
-      const { mx, room, thread, requests } = await setupRoom();
-      const card = message('$card', 4000);
-      room.getUnfilteredTimelineSet().addLiveEvent(card, { addToState: false });
-      if (!accepted) requests.mockRejectedValueOnce(new Error('Receipt failed'));
-      await markRoomAndThreadsAsRead(mx, ROOM_ID, true);
-      expect(requests).toHaveBeenCalledExactlyOnceWith(
-        'POST',
-        expect.stringMatching(/m\.read\.private\/%24card$/),
-        undefined,
-        {}
-      );
-
-      const replay = new Room(ROOM_ID, mx, USER_ID);
-      const reply = message('$reply', 3000, '$root');
-      const later = message('$later', 5000, '$root');
-      expect(openingRow(replay, '$root', thread.rootEvent!)).toBe(accepted ? null : '$root');
-      expect(openingRow(replay, '$root', reply, later)).toBe(accepted ? '$later' : '$reply');
-      expect(exactThreadReceiptState(replay, USER_ID, '$root').readUpToTs).toBeUndefined();
-      const otherRoom = new Room('!other:example.org', mx, USER_ID);
-      expect(acceptedMainReceiptState(otherRoom, USER_ID, []).readUpToTs).toBeUndefined();
-    }
-  );
-
-  it('does not carry a guest echo or a late signout response into a reload', async () => {
-    const { mx, room, requests } = await setupRoom();
-    const root = room.findEventById('$root')!;
-    const replay = () => openingRow(new Room(ROOM_ID, mx, USER_ID), '$root', root);
-    vi.spyOn(mx, 'isGuest').mockReturnValue(true);
-    await markMainTimelineAsRead(mx, ROOM_ID, false);
-    expect(requests).not.toHaveBeenCalled();
-    expect(replay()).toBe('$root');
-    vi.mocked(mx.isGuest).mockReturnValue(false);
-    const pending = deferred<Record<string, never>>();
-    requests.mockReturnValueOnce(pending.promise);
-    const sent = markMainTimelineAsRead(mx, ROOM_ID, false);
-    await vi.waitFor(() => expect(requests).toHaveBeenCalled());
-    expect(openingRow(room, '$root', root)).toBe('$root');
-    markClientDeactivated(mx);
-    pending.resolve({});
-    await sent;
-    expect(replay()).toBe('$root');
   });
 
   it('never posts a main receipt on live link metadata with its referenced root loaded', async () => {

@@ -11,7 +11,6 @@ import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
-import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import {
   clearSeenThreadRoots,
@@ -31,10 +30,7 @@ const USER_ID = '@alice:example.org';
 
 const THREAD_ID = '$thread-root';
 
-afterEach(() => {
-  clearThreadReceiptTargets(USER_ID);
-  clearScopedReceiptAcks(USER_ID);
-});
+afterEach(() => clearThreadReceiptTargets(USER_ID));
 
 const makeMessageEvent = (eventId: string, ts = 1) =>
   new MatrixEvent({

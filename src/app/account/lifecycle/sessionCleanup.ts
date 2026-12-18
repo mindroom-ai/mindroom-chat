@@ -32,7 +32,6 @@ import {
   sidebarFoldsPendingStorageKey,
 } from '../../preferences/accountStorageKeys';
 import { listSessions } from '../../matrix/session/sessions';
-import { clearScopedReceiptAcks } from '../../matrix/scopedReceiptAcks';
 import { clearSeenThreadRoots } from '../../matrix/seenThreadRoots';
 import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import { clearNavScrollMemory } from '../../ui/nav/navScrollMemoryState';
@@ -129,7 +128,6 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
   clearCallWindowStore(userId);
   clearThreadSidebarPreferencesStore(userId);
   clearSeenThreadRoots(userId);
-  clearScopedReceiptAcks(userId);
   clearThreadReceiptTargets(userId);
   const sessions = listSessions();
   clearClosedNavCategoriesStore(

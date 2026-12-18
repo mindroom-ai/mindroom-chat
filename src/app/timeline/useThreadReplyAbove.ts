@@ -262,12 +262,11 @@ export const useThreadReplyAbove = ({
           const viewedBefore = viewed.has(finishId);
           if (!visible && !viewedBefore && !candidate.canNotify) continue;
           if (thread && viewerId && isThreadFinishRead(thread, viewerId, finish, state)) continue;
-          const reached = row && visible && row.bottom <= bottom + 1;
-          if (reading && reached) viewed.add(finishId);
+          if (reading && visible) viewed.add(finishId);
           if (
             reading &&
             !finishToRead &&
-            (reached || viewedBefore) &&
+            (visible || viewedBefore) &&
             !sent.has(finishId) &&
             candidate.replyId !== displayOnlyEvent?.getId() &&
             viewerId !== candidate.senderId &&

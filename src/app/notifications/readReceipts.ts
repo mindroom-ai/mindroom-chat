@@ -21,18 +21,13 @@ import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtil
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { untilAborted } from '../lib/mindroomRequestError';
-import { isClientDeactivated } from '../matrix/client/closeClient';
+import { isClientClosed } from '../matrix/client/closeClient';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import { exactThreadReceiptState } from '../matrix/receiptReadTs';
 import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
 import { getThreadRootReadAction } from '../matrix/room';
-import {
-  inFlightScopedReceipts,
-  mainReceiptAckTs,
-  sendScopedReceipt,
-} from '../matrix/scopedReceiptAcks';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { rememberThreadReceiptTargets } from '../matrix/threadReceiptTargets';
@@ -76,7 +71,7 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
   hasOwnTerminalStreamMetadata(event.getContent());
 
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
-const finishingEditOf = (reply: MatrixEvent, thread?: Thread): MatrixEvent | undefined => {
+const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
   const edit = getFinishingEdit(reply, thread);
   return isConfirmed(edit) ? edit : undefined;
 };
@@ -193,7 +188,7 @@ const readMainTimeline = async (
   if (readIndex === -1 && userId && target.getTs() <= getMainTimelineReadTs(room, userId)) return;
   await send(
     sendOwnReceipt(() =>
-      sendScopedReceipt(mx, target, receiptTypeFor(hideActivity), MAIN_ROOM_TIMELINE)
+      mx.sendReceipt(target, receiptTypeFor(hideActivity), { thread_id: MAIN_ROOM_TIMELINE })
     )
   );
 };
@@ -290,7 +285,7 @@ const sendThreadReceipt = (
   hideActivity: boolean,
   parent?: MatrixEvent
 ) => {
-  if (isClientDeactivated(mx) || mx.isGuest?.()) return undefined;
+  if (isClientClosed(mx)) return undefined;
   const type = receiptTypeFor(hideActivity);
   const userId = mx.getUserId();
   if (userId) {
@@ -307,7 +302,7 @@ const sendThreadReceipt = (
       },
     ]);
   }
-  return sendScopedReceipt(mx, forThreadReceipt(event, room.roomId, rootId), type, rootId);
+  return mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId });
 };
 
 /**
@@ -316,27 +311,22 @@ const sendThreadReceipt = (
  * back, so none is sent then, though timestamps may tie.
  */
 const threadReceiptReads = (
-  mx: MatrixClient,
   room: Room,
-  rootId: string,
-  thread: Thread | null,
+  thread: Thread,
+  userId: string | null,
   target: MatrixEvent,
   parent?: MatrixEvent
 ) => {
   const targetId = target.getId();
   if (!targetId) return true;
-  const userId = mx.getUserId();
   if (!userId) return false;
-  const finish = getFinishingEdit(target, thread ?? undefined);
-  const { readPositions } = exactThreadReceiptState(room, userId, rootId, {
+  const finish = getFinishingEdit(target, thread);
+  const { readPositions } = exactThreadReceiptState(room, userId, thread.id, {
     thread,
     knownEvents: [target, parent, finish],
-    evidence: 'accepted',
+    includeUnresolvedUnthreaded: false,
   });
-  for (const [, , id, ts] of inFlightScopedReceipts(mx, room.roomId, rootId)) {
-    if (!readPositions.has(id)) readPositions.set(id, ts);
-  }
-  const events = thread?.events ?? [];
+  const events = thread.events ?? [];
   const position = (id: string | undefined) => events.findIndex((event) => event.getId() === id);
   const targetPosition = position(targetId);
   const finishId = finish?.getId();
@@ -389,7 +379,7 @@ export const markThreadFinishAsRead = async (
     loadedTail?.find((event) => event.getId() === finish.relationEventId) ??
     thread.replyToEvent ??
     undefined;
-  if (threadReceiptReads(mx, thread.room, thread.id, thread, finish, parent)) return;
+  if (threadReceiptReads(thread.room, thread, userId, finish, parent)) return;
 
   const sendFinish = () =>
     sendThreadReceipt(mx, thread.room, thread.id, finish, hideActivity, parent);
@@ -411,8 +401,7 @@ const markThreadRootAsRead = async (
 ): Promise<void> => {
   const userId = mx.getUserId();
   const root = room.findEventById(rootId) ?? room.getThread(rootId)?.rootEvent;
-  if (!userId || !isConfirmed(root) || root.getTs() <= mainReceiptAckTs(userId, room.roomId))
-    return;
+  if (!userId || !isConfirmed(root)) return;
   const action = getThreadRootReadAction(mx, room, root);
   if (action === 'seen') {
     rememberSeenThreadRoot(userId, room.roomId, root, getMainTimelineReadTs(room, userId));
@@ -457,23 +446,6 @@ const reachedReply = (
   return reply === renderTail ? target : newer(finishingEditOf(renderTail, thread), target);
 };
 
-/** Freeze the opening receipt before a mutable reply can acquire a later finish. */
-export const threadOpeningReceiptTarget = (
-  room: Room,
-  rootId: string,
-  shown: readonly MatrixEvent[]
-): MatrixEvent | undefined => {
-  const thread = room.getThread(rootId);
-  let target = reachedReply(shown, thread, room);
-  for (const reply of shown) {
-    if (reply.threadRootId !== rootId || !isConfirmedReply(reply, room)) continue;
-    const finish = finishingEditOf(reply, thread ?? undefined);
-    // A tied finish can advance its own reply, but not displace a later reply.
-    target = reply === target ? newer(target, finish) : newer(finish, target);
-  }
-  return target;
-};
-
 /**
  * Reads one thread: its root (`markThreadRootAsRead`), then a receipt scoped to the thread on its
  * newest reply or the edit that finished one (`latestThreadReply`), or on `seen`, an event of the
@@ -488,8 +460,7 @@ export const markThreadAsRead = async (
   rootId: string,
   hideActivity: boolean,
   seen?: MatrixEvent,
-  shown?: readonly MatrixEvent[],
-  opening?: { target: MatrixEvent | undefined }
+  shown?: readonly MatrixEvent[]
 ): Promise<void> => {
   // A thread still being created has nothing the server could acknowledge.
   if (!isConfirmedMatrixEventId(rootId)) return;
@@ -502,18 +473,15 @@ export const markThreadAsRead = async (
   const known = newer(tail?.target, isConfirmed(seen) ? seen : undefined);
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
-  const fetched =
-    !opening && !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
-  const target = opening
-    ? opening.target
-    : shown
-      ? reachedReply(shown, thread, room)
-      : (known ??
-        fetched?.target ??
-        room
-          .getLiveTimeline()
-          .getEvents()
-          .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
+  const fetched = !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
+  const target = shown
+    ? reachedReply(shown, thread, room)
+    : (known ??
+      fetched?.target ??
+      room
+        .getLiveTimeline()
+        .getEvents()
+        .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
   const targetId = target?.getId();
   if (!target || !targetId || !isConfirmed(target)) return;
   const current = shown ? thread : room.getThread(rootId);
@@ -522,7 +490,7 @@ export const markThreadAsRead = async (
     shown?.find((event) => event.getId() === target.relationEventId) ??
     (target === tail?.target ? tail.parent : undefined) ??
     sdkTail;
-  if (threadReceiptReads(mx, room, rootId, current, target, parent)) return;
+  if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent)) return;
   const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
   // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
   const liveTail = !shown && current ? wholeThreadTail(room, current).target : undefined;
@@ -547,6 +515,7 @@ const readShownThreadReplies = async (
     if (!isConfirmedReply(event, room) && !isConfirmedFinishingEdit(event)) return;
     newestByThread.set(rootId, newer(newestByThread.get(rootId), event) ?? event);
   });
+  const userId = mx.getUserId();
   await Promise.all(
     [...newestByThread].map(async ([rootId, seen]) => {
       const thread = room.getThread(rootId);
@@ -555,7 +524,7 @@ const readShownThreadReplies = async (
           ? (newer(seen, finishingEditOf(seen, thread)) ?? seen)
           : seen;
       const parent = shown.find((event) => event.getId() === target.relationEventId);
-      if (threadReceiptReads(mx, room, rootId, thread, target, parent)) return;
+      if (thread && threadReceiptReads(room, thread, userId, target, parent)) return;
       await send(
         sendOwnReceipt(() => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent))
       );
@@ -671,7 +640,7 @@ export const markRoomAndThreadsAsRead = async (
   const target = newer(latestLocal, remote?.ok ? remote.event : undefined);
   if (!target) return;
   const sendReceipt = () =>
-    sendScopedReceipt(mx, inRoom(target, roomId), receiptTypeFor(hideActivity), '');
+    mx.sendReadReceipt(inRoom(target, roomId), receiptTypeFor(hideActivity), true);
   try {
     await (remote?.ok === false ? sendReceipt() : sendOwnReceipt(sendReceipt));
   } catch {

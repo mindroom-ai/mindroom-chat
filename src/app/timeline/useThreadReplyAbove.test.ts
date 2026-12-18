@@ -12,8 +12,7 @@ import {
 import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { clearScopedReceiptAcks } from '../matrix/scopedReceiptAcks';
+import { describe, expect, it, vi } from 'vitest';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { readThreadSignals } from '../threads/cross-room/threadSignals';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds } from './threadTurnFolds';
@@ -111,7 +110,6 @@ const renderViewport = (
 };
 
 const setupBundledFinish = async (corrected = false) => {
-  onTestFinished(() => clearScopedReceiptAcks(VIEWER));
   const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
@@ -513,27 +511,6 @@ describe('a reply above newer rows', () => {
       }
     }
   );
-
-  it('does not read a long finish until its end comes into view', async () => {
-    const viewport = offscreenViewport();
-    document.body.append(viewport.scroller);
-    const reply = stream();
-    edit(reply, '$finish', 120, 'completed');
-    const row = mountRow(viewport, '$reply', 40);
-    row.getBoundingClientRect = () => new DOMRect(0, 40, 200, 800);
-    const { onVisibleFinish, unmount } = renderViewport(viewport, [reply]);
-    try {
-      expect(onVisibleFinish).not.toHaveBeenCalled();
-      row.getBoundingClientRect = () => new DOMRect(0, -540, 200, 800);
-      await act(async () => {
-        viewport.scroller.dispatchEvent(new Event('scroll'));
-      });
-      expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
-    } finally {
-      unmount();
-      viewport.scroller.remove();
-    }
-  });
 
   it('reads a visible finish only after its reply belongs to history', () => {
     const reply = stream();

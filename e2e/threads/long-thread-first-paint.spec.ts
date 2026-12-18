@@ -12,7 +12,6 @@ import {
   createDefaultThreadFilterState,
   joinRoom,
   matrixFetch,
-  postReadReceipt,
   registerAgentAccount,
   seedRoomOverviewState,
   type MatrixSession,
@@ -194,8 +193,6 @@ const longThreadOpensAtItsNewestReplies = async (page: Page, browserName: string
     // eslint-disable-next-line no-await-in-loop
     newestId = await send(index % 3 === 0 ? agent : colleague, roomId, replyContent(index, rootId));
   }
-  // This is a regression test for a cold open at Latest, not an unread backlog.
-  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, newestId, rootId);
 
   await page.addInitScript(installFrameSampler, {
     newest: NEWEST_KEY,

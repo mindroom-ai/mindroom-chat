@@ -13,7 +13,7 @@ export type RowEventCapture = {
 };
 
 // A failed event already has a clear m.room.message placeholder, even during a key retry.
-export const isFirstDecryptionPending = (event: MatrixEvent): boolean =>
+const isFirstDecryptionPending = (event: MatrixEvent): boolean =>
   matchesEnum(event.getType(), EventType.RoomMessageEncrypted) && isUnreadableYet(event);
 
 /**

@@ -25,7 +25,6 @@ import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
-import { clearScopedReceiptAcks } from '../../matrix/scopedReceiptAcks';
 import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import {
   FINISHED_AFTER_MS,
@@ -1024,7 +1023,6 @@ describe('readThreadSignals in a loaded thread with edits', () => {
   });
 
   afterEach(() => {
-    clearScopedReceiptAcks(ME);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
   });

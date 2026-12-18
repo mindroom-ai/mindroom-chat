@@ -110,8 +110,6 @@ type ReadReceiptControllerOptions = {
    */
   threadEvents?: readonly MatrixEvent[];
   threadTailLoaded?: boolean;
-  hasUnreadableThreadReplies?: boolean;
-  threadEndParked?: () => boolean;
   timelineAtLiveEnd: boolean;
   unreadInfo?: { inLiveTimeline: boolean; readUptoEventId: string };
 };
@@ -168,7 +166,7 @@ const readRoomOnNextFrame = (
  */
 const readThreadOnceLanded = (context: ReadContext, stillReading: StillReading): void => {
   const { hideActivity, mx, room, threadId } = context;
-  if (!threadId || !context.threadTailLoaded || context.threadEndParked?.()) return;
+  if (!threadId || !context.threadTailLoaded) return;
   if (context.threadInitialRenderMode === 'loading' || !context.threadEventsLength) return;
   const { roomId } = room;
   const threadEvents = context.threadEvents ?? EMPTY_EVENTS;
@@ -214,7 +212,6 @@ export const useTimelineReadReceiptController = (
     getScrollElement,
     latestAtTop = false,
     hideActivity,
-    hasUnreadableThreadReplies,
     mx,
     readUptoEventIdRef,
     room,
@@ -249,14 +246,7 @@ export const useTimelineReadReceiptController = (
       if (!mountedRef.current || context.room.roomId !== roomId || context.threadId !== threadId)
         return false;
       const anchor = atBottomAnchorRef.current;
-      if (
-        !anchor ||
-        !atLiveEndRef.current ||
-        context.threadEndParked?.() ||
-        context.hasUnreadableThreadReplies ||
-        !readerSees()
-      )
-        return false;
+      if (!anchor || !atLiveEndRef.current || !readerSees()) return false;
       return isLatestAnchorInReach(anchor, getScrollElement(), latestAtTopRef.current, reach);
     },
     [atBottomAnchorRef, atLiveEndRef, contextRef, getScrollElement, latestAtTopRef, readerSees]
@@ -385,13 +375,11 @@ export const useTimelineReadReceiptController = (
   // A thread that opens at its newest reply, or gets a reply while the reader sits at its
   // bottom with the window focused, is read.
   useEffect(() => {
-    if (!threadId || !atBottom || !timelineAtLiveEnd || hasUnreadableThreadReplies || !readerSees())
-      return;
+    if (!threadId || !atBottom || !timelineAtLiveEnd || !readerSees()) return;
     readThreadOnceLanded(contextRef.current, stillReading);
   }, [
     atBottom,
     contextRef,
-    hasUnreadableThreadReplies,
     readerSees,
     stillReading,
     threadEventsLength,

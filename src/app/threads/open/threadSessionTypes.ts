@@ -25,8 +25,6 @@ export type ThreadSessionSnapshot = Readonly<{
     sdkReady: boolean;
     /** The initial cache lookup and SDK opening work, including the latest refresh, are done. */
     settled: boolean;
-    /** The current visit has a connected tail, not just seeded rows or a ready root. */
-    windowReady: boolean;
     /** The first paint waits for the replies the open's first rows would leave out. */
     firstPaintHeld: boolean;
     editResetEpoch: number;

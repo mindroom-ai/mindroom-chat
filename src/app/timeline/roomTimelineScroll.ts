@@ -138,10 +138,7 @@ const readRoomRowsPlace = (
 };
 
 export type ThreadReadingPlace = { eventId: string; offset: number };
-export type ThreadReadingMemory = {
-  place?: ThreadReadingPlace | { latest: true };
-  capture?: () => void;
-};
+export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => void };
 
 /** A handoff target is read once per conversation view. A permalink or Latest supersedes it. */
 export const useInitialThreadReadingPlace = (
@@ -152,9 +149,6 @@ export const useInitialThreadReadingPlace = (
   const [place, setPlace] = useViewScopedState(viewKey, () =>
     eventId ? undefined : memory?.place
   );
-  useLayoutEffect(() => {
-    if (memory?.place && 'latest' in memory.place) memory.place = undefined;
-  }, [memory, viewKey]);
   if (eventId && place) setPlace(undefined);
   return [eventId ? undefined : place, useCallback(() => setPlace(undefined), [setPlace])] as const;
 };
@@ -168,11 +162,11 @@ export const useThreadReadingPlace = (
 ) => {
   useLayoutEffect(() => {
     if (!memory || !scrollElement || suspended) return undefined;
-    const capture = (moving = false) => {
+    const capture = () => {
       const view = scrollElement.getBoundingClientRect();
       if (!view.height) return;
       if (atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
-        memory.place = moving ? { latest: true } : undefined;
+        memory.place = undefined;
         return;
       }
       const top = view.top + readScrollPadding(scrollElement).top;
@@ -188,16 +182,15 @@ export const useThreadReadingPlace = (
     };
     let capturedForMove = false;
     const forMove = () => {
-      capture(true);
+      capture();
       capturedForMove = true;
     };
     memory.capture = forMove;
-    const onScroll = () => capture();
-    scrollElement.addEventListener('scroll', onScroll, { passive: true });
+    scrollElement.addEventListener('scroll', capture, { passive: true });
     return () => {
       if (!capturedForMove) capture();
       if (memory.capture === forMove) memory.capture = undefined;
-      scrollElement.removeEventListener('scroll', onScroll);
+      scrollElement.removeEventListener('scroll', capture);
     };
   }, [atLiveEndRef, memory, scrollElement, suspended]);
 };

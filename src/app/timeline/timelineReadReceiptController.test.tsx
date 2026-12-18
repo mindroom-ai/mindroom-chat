@@ -3,13 +3,7 @@ import React from 'react';
 import { getDefaultStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  Direction,
-  MatrixEvent,
-  MatrixEventEvent,
-  type MatrixClient,
-  type Room,
-} from 'matrix-js-sdk';
+import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   markMainTimelineAsRead,
   markRoomAndThreadsAsRead,
@@ -17,7 +11,6 @@ import {
   markThreadAsRead,
 } from '../notifications/readReceipts';
 import type { DesktopShellEvent } from '../lib/desktopBridge';
-import { useDecryptionRepaint } from './message-rendering/useDecryptionRepaint';
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
 import { useReaderSees } from './useReaderSees';
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
@@ -634,45 +627,6 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       }
       await rest();
       expect(markThreadAsRead).toHaveBeenCalledTimes(1);
-    });
-
-    it('leaves a fitting encrypted reply unread after reveal until the renderer can show it', () => {
-      const reply = new MatrixEvent({ event_id: '$encrypted', type: 'm.room.encrypted' });
-      const crypto = {
-        getCrypto: () => ({}) as ReturnType<MatrixClient['getCrypto']>,
-        decryptEventIfNeeded: vi.fn().mockResolvedValue(undefined),
-      };
-      const options = optionsWith({ ...openThread, threadEvents: [reply], threadEventsLength: 1 });
-      function FittingThread() {
-        const events = React.useRef<MatrixEvent[]>([]);
-        const { deferUntilDecrypted } = useDecryptionRepaint(events, crypto);
-        const pending = deferUntilDecrypted(reply);
-        useTimelineReadReceiptController({ ...options, hasUnreadableThreadReplies: pending });
-        return pending ? null : <div data-message-id="$encrypted" />;
-      }
-      act(() => {
-        probe = create(<FittingThread />);
-      });
-      reportAnchor(true);
-      focusWindow();
-      runFrames();
-      expect(probe?.toJSON()).toBeNull();
-      expect(markThreadAsRead).not.toHaveBeenCalled();
-
-      act(() => {
-        vi.spyOn(reply, 'getType').mockReturnValue('m.room.message');
-        reply.emit(MatrixEventEvent.Decrypted, reply);
-      });
-      runFrames();
-      expect(probe?.root.findByProps({ 'data-message-id': '$encrypted' })).toBeDefined();
-      expect(markThreadAsRead).toHaveBeenCalledExactlyOnceWith(
-        mx,
-        room.roomId,
-        '$thread',
-        false,
-        undefined,
-        [reply]
-      );
     });
 
     it('does not read the thread when the reader stays 38 px above the bottom', async () => {

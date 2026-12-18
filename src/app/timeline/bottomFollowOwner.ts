@@ -28,13 +28,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let canceledThrough = -1;
   let revision = 0;
   let threadVisit: string | undefined;
-  let placement: 'opening' | 'parked' | undefined;
-  let onOpeningCanceled: (() => void) | undefined;
-  const cancelOpening = () => {
-    if (placement !== 'opening') return;
-    placement = undefined;
-    onOpeningCanceled?.();
-  };
+  let opening = false;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
   let onRowLayersClosed: (() => void) | undefined;
@@ -46,26 +40,17 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     revision += 1;
   };
   return {
-    commitThreadVisit: (visit: string, opensAtLatest: boolean, onCanceled?: () => void) => {
+    commitThreadVisit: (visit: string, opensAtLatest: boolean) => {
       if (threadVisit === visit) return;
       threadVisit = visit;
       cancelPins();
-      placement = opensAtLatest ? 'opening' : undefined;
-      onOpeningCanceled = onCanceled;
+      opening = opensAtLatest;
       contact = undefined;
       rowLayers.clear();
     },
     // Only the render planning the next visit can use the route's initial destination.
     isOpeningThread: (visit: string, nextVisitOpensAtLatest = false) =>
-      threadVisit === visit ? placement === 'opening' : nextVisitOpensAtLatest,
-    parkThread: () => {
-      placement = 'parked';
-      cancelPins();
-    },
-    isThreadParked: () => placement === 'parked',
-    returnToThreadEnd: () => {
-      if (placement === 'parked') placement = undefined;
-    },
+      threadVisit === visit ? opening : nextVisitOpensAtLatest,
     pauseForContact: (token: object) => {
       intent = undefined;
       canceledThrough = readCount();
@@ -83,7 +68,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       if (threadVisit !== visit) return;
       const layer = {};
       rowLayers.add(layer);
-      cancelOpening();
+      opening = false;
       cancelPins();
       return () => {
         if (rowLayers.delete(layer) && rowLayers.size === 0) onRowLayersClosed?.();
@@ -98,22 +83,19 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     canAutoWrite,
     hasActiveRowLayer,
     arm: (kind?: 'own-send') => {
-      cancelOpening();
-      placement = undefined;
+      opening = false;
       if (kind !== 'own-send') contact = undefined;
       rowLayers.clear();
       intent = kind === 'own-send' ? 'own-send' : 'explicit';
     },
     disarm: () => {
-      cancelOpening();
+      opening = false;
       cancelPins();
     },
     isArmed: () => intent !== undefined,
     readRevision: () => revision,
     isFollowing: (scroll: Geometry | null | undefined, latestAtTop = false) =>
-      canAutoWrite() &&
-      (intent !== undefined ||
-        (placement !== 'parked' && !!scroll && isAtLatestEdge(scroll, latestAtTop))),
+      canAutoWrite() && (intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop))),
     onSettledAtEnd: () => {
       // Landing one live frame does not settle a send: its durable reply can grow again.
       if (intent !== 'own-send') intent = undefined;

@@ -7,10 +7,6 @@ import {
   type RefObject,
 } from 'react';
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
-import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
-import { isReadableEdit } from '../matrix/room';
 import {
   isAtLatestEdge,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
@@ -30,7 +26,6 @@ import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS, waitForScrollQuiescence } from './scrollQuiescence';
 import type { ThreadViewportTrace } from './threadViewportTrace';
 import { listShrinkNotRendered } from './timelineListShrink';
-import { hasMeasuredThreadOpeningWindow, threadUnreadOpeningTop } from './timelineOpeningGeometry';
 import type {
   DirectLiveEndPinFollow,
   TimelineScrollLedgerController,
@@ -274,16 +269,6 @@ export interface TimelineLiveEndOptions {
     visit: string;
     trace?: ThreadViewportTrace;
     hasRows: boolean;
-    hidden?: boolean;
-    lastTile?: number | undefined;
-    landed?: () => void;
-    unread?: {
-      divider: RefObject<HTMLElement | null>;
-      virtualizer: Parameters<typeof hasMeasuredThreadOpeningWindow>[2] &
-        Pick<Virtualizer<HTMLDivElement, Element>, 'scrollToOffset'>;
-    };
-    room?: Room;
-    threadId?: string;
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
   };
@@ -434,9 +419,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const prev = openingPositionRef.current;
       const revision = bottomFollow.readRevision();
       const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
-      // A divider can supersede the provisional Latest position before rows are revealed.
-      if (opening.unread) openingPositionRef.current = undefined;
-      else if (prev?.revision === revision) {
+      if (prev?.revision === revision) {
         const top = element.scrollTop;
         const expectedTop =
           readPendingVirtualizerLanding(cur.virtualizer, top) ??
@@ -457,23 +440,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       if (!placement) return false;
       const cur = latestRef.current;
       const { opening, revision, correction } = placement;
-      if (opening.unread) {
-        const { divider, virtualizer } = opening.unread;
-        const marker = divider.current;
-        if (!marker || !element.contains(marker)) return true;
-        const top = threadUnreadOpeningTop(element, marker);
-        if (Math.abs(element.scrollTop - top) > 1)
-          virtualizer.scrollToOffset(top, { behavior: 'auto' });
-        else if (
-          !cur.listHeightHeld &&
-          hasMeasuredThreadOpeningWindow(element, marker, virtualizer)
-        ) {
-          opening.setAtBottom(distanceBelowView(element) <= 1);
-          bottomFollow.parkThread();
-          opening.landed?.();
-        }
-        return true;
-      }
       const previousTop = element.scrollTop;
       const firstPlacement = openingPositionRef.current?.revision !== revision;
       const needsPlacement =
@@ -485,18 +451,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       // A fitting preview can reveal at scrollTop 0; sample the first actual placement write.
       if (needsPlacement) opening.trace?.('placement', element);
       if (firstPlacement || element.scrollTop !== previousTop) opening.setAtBottom(true);
-      if (
-        opening.landed &&
-        opening.lastTile !== undefined &&
-        element.clientHeight > 0 &&
-        distanceBelowView(element) <= 1 &&
-        element.querySelector(`[data-index="${opening.lastTile}"]`) &&
-        element.querySelector('[data-message-id]')
-      )
-        opening.landed();
       return true;
     },
-    [bottomFollow, latestRef, readOpening]
+    [latestRef, readOpening]
   );
 
   const resolveActivePin = useCallback(
@@ -555,11 +512,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         return height;
       };
       const opening = readOpening(ctx.scrollElement);
-      if (
-        opening &&
-        !opening.opening.unread &&
-        openingPositionRef.current?.revision === opening.revision
-      ) {
+      if (opening && openingPositionRef.current?.revision === opening.revision) {
         const written = followDirectLiveEnd(ctx, readTargetSpacer(), opening.opening.trace);
         if (written !== undefined) {
           openingPositionRef.current = {
@@ -722,10 +675,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       seenScrollHeight = scrollElement.scrollHeight;
       lastViewportHeight = scrollElement.clientHeight;
     };
-    const passiveEdge = () =>
-      !bottomFollow.isThreadParked() &&
-      isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
-    let atObservedEdge = passiveEdge();
+    let atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
     const resetGrowthFollow = (atEdge = false) => {
       followRevision = bottomFollow.readRevision();
       pinned = false;
@@ -734,7 +684,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     };
     // Sample the actual edge and frame baseline at dismissal, before another frame arrives.
     const stopWatchingRowLayers = bottomFollow.onRowLayersClosed(() =>
-      resetGrowthFollow(passiveEdge())
+      resetGrowthFollow(isAtLatestEdge(scrollElement, latestRef.current.latestAtTop))
     );
     const release = (keepReaderChoice = false, scrollRelease = false) => {
       const cur = latestRef.current;
@@ -751,7 +701,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       cur.virtualizer?.cancelScroll();
       cur.onReaderGesture?.();
       // Cancel explicit ownership, but a gesture clamped at the edge need not emit a scroll.
-      resetGrowthFollow(!keepReaderChoice && passiveEdge());
+      resetGrowthFollow(!keepReaderChoice && isAtLatestEdge(scrollElement, cur.latestAtTop));
     };
     // Run before the virtualizer's synchronous scroll render can replay a pin. Only an already
     // pinned reader can be clamped by the composer shrinking in the same pass as a live frame.
@@ -784,11 +734,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll)
         release(false, true);
       else if (atEdge || pendingShrink) {
-        if (atEdge && top !== lastTop && !layoutScroll && !grew) bottomFollow.returnToThreadEnd();
         markPinned(scrollElement);
       }
-      if (!grew && (top !== lastTop || !heldByContact()))
-        atObservedEdge = atEdge && !bottomFollow.isThreadParked();
+      if (!grew && (top !== lastTop || !heldByContact())) atObservedEdge = atEdge;
       lastTop = top;
       lastViewportHeight = clientHeight;
     };
@@ -852,7 +800,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
               pinned = followsNow();
             }
             if (!isThread || grew || shrank || scrollElement.scrollTop !== lastTop)
-              atObservedEdge = passiveEdge();
+              atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
           }
         }
         if (probe && !held && (!isThread || threadWriteSafe(scrollElement))) {
@@ -1097,39 +1045,21 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     visit,
   ]);
 
-  return useCallback(
-    (reply: MatrixEvent, edit: MatrixEvent) => {
-      const cur = latestRef.current;
-      const area = cur.scrollElement;
-      const opening = cur.threadOpening;
-      if (!area || !opening?.hasRows || !cur.atLiveEndRef?.current || cur.hasThreadReaderChoice?.())
-        return;
-      if (bottomFollow.isOpeningThread(opening.visit)) {
-        const { room, threadId } = opening;
-        if (
-          !opening.hidden &&
-          room &&
-          threadId &&
-          cur.matchesReply?.(reply.getId() ?? '') &&
-          reply.getSender() !== room.myUserId &&
-          hasOwnTerminalStreamMetadata(edit.getContent()) &&
-          isReadableEdit(edit) &&
-          isAfterThreadReceipt(
-            exactThreadReceiptState(room, room.myUserId, threadId, {
-              knownEvents: [reply, edit],
-              evidence: 'accepted',
-            }),
-            reply,
-            edit
-          )
-        )
-          bottomFollow.parkThread();
-        return;
-      }
-      // Decide before the replacement changes the geometry, including for a deliberate return.
-      if (cur.scrollToBottomRef && bottomFollow.isFollowing(area) && threadWriteSafe(area))
-        requestBottomPin(cur.scrollToBottomRef, false, { followGrowth: true });
-    },
-    [bottomFollow, latestRef, threadWriteSafe]
-  );
+  return useCallback(() => {
+    const cur = latestRef.current;
+    const area = cur.scrollElement;
+    const opening = cur.threadOpening;
+    // Repairs use the ordinary live pin, not the visit's opening permission.
+    if (
+      area &&
+      opening?.hasRows &&
+      cur.scrollToBottomRef &&
+      cur.atLiveEndRef?.current &&
+      !bottomFollow.isOpeningThread(opening.visit, true) &&
+      bottomFollow.isFollowing(area) &&
+      threadWriteSafe(area) &&
+      !cur.hasThreadReaderChoice?.()
+    )
+      requestBottomPin(cur.scrollToBottomRef, false, { followGrowth: true });
+  }, [bottomFollow, latestRef, threadWriteSafe]);
 };

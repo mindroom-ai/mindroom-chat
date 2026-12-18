@@ -1,101 +1,64 @@
 // @vitest-environment jsdom
-import { useLayoutEffect, useState } from 'react';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as deepTrace from '../diagnostics/deepTrace';
 import * as timelineDebug from '../diagnostics/timelineDebug';
-import { reactionOrEditEvent } from '../matrix/room';
-import { createBottomFollowOwner } from './bottomFollowOwner';
 import { createThreadViewportTrace, type ThreadViewportTrace } from './threadViewportTrace';
-import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { THREAD_REVEAL_AFTER_MS, useThreadOpeningReveal } from './useThreadOpeningReveal';
 
 type Geometry = {
   scrollHeight: number;
   clientHeight: number;
   scrollTop: number;
+  /** The virtual list's mounted rows, by index. */
   mounted?: number[];
 };
-const scrollArea = ({ mounted = [20], ...geometry }: Geometry) => {
-  const area = document.createElement('div');
-  Object.defineProperties(
-    area,
-    Object.fromEntries(Object.entries(geometry).map(([key, value]) => [key, { value }]))
-  );
-  for (const index of mounted) {
-    const tile = document.createElement('div');
-    tile.dataset.index = `${index}`;
-    tile.dataset.messageId = `$${index}`;
-    area.append(tile);
-  }
-  return area;
-};
-const messages = (count: number) =>
-  Array.from(
-    { length: count },
-    (_, index) =>
-      new MatrixEvent({
-        event_id: `$${index}`,
-        type: 'm.room.message',
-        content: { body: `${index}` },
-      })
-  );
+
+/** A scroll area whose geometry and mounted rows the test sets. */
+const scrollArea = ({ mounted = [20], ...geometry }: Geometry) =>
+  ({
+    ...geometry,
+    querySelector: (selector: string) =>
+      mounted.some((index) => selector === `[data-index="${index}"]`) ? {} : null,
+  }) as unknown as HTMLElement;
+
+const message = (index: number) =>
+  new MatrixEvent({ event_id: `$${index}`, type: 'm.room.message', content: { body: `${index}` } });
 const edit = (index: number) =>
   new MatrixEvent({
     event_id: `$edit${index}`,
     type: 'm.room.message',
     content: { body: '* edited', 'm.relates_to': { rel_type: 'm.replace', event_id: '$1' } },
   });
+const messages = (count: number) => Array.from({ length: count }, (_, index) => message(index));
 
-const present = vi.fn();
-let opening: ReturnType<typeof useThreadOpeningReveal>;
-let owner: ReturnType<typeof createBottomFollowOwner>;
-function Harness({
-  trace,
-  visit = '!room|$thread',
-  opensAtLatest = true,
-  rows = messages(21),
-  geometry,
-  selecting = false,
-}: {
+type Props = {
   trace?: ThreadViewportTrace;
-  visit?: string;
+  viewKey?: string;
   opensAtLatest?: boolean;
   rows?: MatrixEvent[];
   geometry: Geometry;
-  selecting?: boolean;
-}) {
-  const [bottomFollow] = useState(createBottomFollowOwner);
-  owner = bottomFollow;
-  const area = scrollArea(geometry);
-  opening = useThreadOpeningReveal({
-    visit,
+  tookOver?: boolean;
+};
+
+const shown: { hidden?: boolean } = {};
+
+function Harness({
+  trace,
+  viewKey = '!room|$thread',
+  opensAtLatest = true,
+  rows = messages(21),
+  geometry,
+  tookOver = false,
+}: Props) {
+  shown.hidden = useThreadOpeningReveal({
+    viewKey,
     trace,
     opensAtLatest,
-    selectUnread: selecting,
-    bottomFollow,
-    rowCount: rows.length,
-    scrollRef: { current: area },
-    onPresented: present,
-  });
-  const { complete, phase } = opening;
-  useLayoutEffect(() => {
-    bottomFollow.commitThreadVisit(visit, opensAtLatest, () => complete.current('canceled'));
-  }, [bottomFollow, complete, opensAtLatest, visit]);
-  const last = rows.findLastIndex((row) => !reactionOrEditEvent(row));
-  useTimelineLiveEnd({
-    surface: 'thread',
-    bottomFollow,
-    scrollElement: area,
-    threadOpening: {
-      visit,
-      hasRows: rows.length > 0,
-      lastTile: last,
-      ...(phase === 'placing' && !selecting ? { landed: () => complete.current('landed') } : {}),
-      scrollThreadToEnd: () => undefined,
-      setAtBottom: () => undefined,
-    },
+    rows,
+    scrollRef: { current: scrollArea(geometry) },
+    readerTookOver: () => tookOver,
   });
   return null;
 }
@@ -105,7 +68,7 @@ const AT_END = { scrollHeight: 2400, clientHeight: 800, scrollTop: 1600 };
 
 describe('useThreadOpeningReveal', () => {
   let renderer: ReactTestRenderer | undefined;
-  const render = (props: Parameters<typeof Harness>[0]) =>
+  const render = (props: Props) =>
     act(() => {
       if (renderer) renderer.update(<Harness {...props} />);
       else renderer = create(<Harness {...props} />);
@@ -113,8 +76,8 @@ describe('useThreadOpeningReveal', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    present.mockClear();
   });
+
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
@@ -122,75 +85,117 @@ describe('useThreadOpeningReveal', () => {
     vi.restoreAllMocks();
   });
 
-  it('waits for the measured end and its last tile, then keeps the thread shown', () => {
+  it('hides the rows of a thread opening at its newest reply until they rest at the end', () => {
     render({ geometry: AT_TOP });
-    expect(opening.phase).toBe('placing');
+    expect(shown.hidden).toBe(true);
+
+    // At the end of the range while the list still holds the rows of the top.
     render({ geometry: { ...AT_END, mounted: [0, 1, 2] } });
-    expect(opening.phase).toBe('placing');
+    expect(shown.hidden).toBe(true);
+
     render({ geometry: AT_END });
-    expect(opening.phase).toBe('shown');
+    expect(shown.hidden).toBe(false);
+
+    // Shown once, the rows stay shown, wherever the reader goes.
     render({ geometry: AT_TOP });
-    expect(opening.phase).toBe('shown');
+    expect(shown.hidden).toBe(false);
   });
 
-  it('shows a targeted open at once', () => {
+  it('reads geometry only when the view, rows or virtual range can change the reveal', () => {
+    const rows = messages(21);
+    const scroll = scrollArea({ ...AT_END, mounted: [] });
+    const scrollRef = { current: scroll };
+    const readerTookOver = () => false;
+    const lastMounted = vi.spyOn(scroll, 'querySelector');
+    function Stable({ rangeEnd }: { rangeEnd: number }) {
+      shown.hidden = useThreadOpeningReveal({
+        viewKey: 'view',
+        opensAtLatest: true,
+        rows,
+        scrollRef,
+        readerTookOver,
+        rangeEnd,
+      });
+      return null;
+    }
+    act(() => {
+      renderer = create(<Stable rangeEnd={5} />);
+    });
+    expect(shown.hidden).toBe(true);
+    expect(lastMounted).toHaveBeenCalledTimes(1);
+    act(() => renderer?.update(<Stable rangeEnd={5} />));
+    expect(lastMounted).toHaveBeenCalledTimes(1);
+    lastMounted.mockReturnValue({} as Element);
+    act(() => renderer?.update(<Stable rangeEnd={20} />));
+    expect(shown.hidden).toBe(false);
+    expect(lastMounted).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the rows of a thread opened at a target event at once', () => {
     render({ geometry: AT_TOP, opensAtLatest: false });
-    expect(opening.phase).toBe('shown');
+    expect(shown.hidden).toBe(false);
   });
 
-  it('keeps an empty list hidden, then shows a short thread that fits', () => {
-    const geometry = { scrollHeight: 800, clientHeight: 800, scrollTop: 0, mounted: [0, 1] };
-    render({ geometry, rows: [] });
-    expect(opening.phase).toBe('placing');
-    render({ geometry, rows: messages(2) });
-    expect(opening.phase).toBe('shown');
+  it('keeps an empty list hidden at the end, and shows a short thread that fits', () => {
+    render({ geometry: { scrollHeight: 800, clientHeight: 800, scrollTop: 0 }, rows: [] });
+    expect(shown.hidden).toBe(true);
+    render({
+      geometry: { scrollHeight: 800, clientHeight: 800, scrollTop: 0, mounted: [0, 1] },
+      rows: messages(2),
+    });
+    expect(shown.hidden).toBe(false);
   });
 
-  it('shows the rows at Latest even when the trailing edits have no tiles', () => {
+  it('shows the rows at the end of a thread whose last rows are edits, which have no tiles', () => {
+    // Streamed replies leave their edits at the end of the list; once they measure to no height
+    // they have no tile, so the last tile is the last message's.
     const rows = [...messages(21), edit(21), edit(22), edit(23)];
     render({ geometry: { ...AT_END, mounted: [0, 1, 2] }, rows });
-    expect(opening.phase).toBe('placing');
-    render({ geometry: { ...AT_END, mounted: [18, 19, 20] }, rows });
-    expect(opening.phase).toBe('shown');
-  });
+    expect(shown.hidden).toBe(true);
 
-  it.each(['landed', 'canceled', 'deadline'] as const)(
-    'reveals once on %s, but only a landing commits the frozen receipt',
-    (reason) => {
-      const trace = vi.fn<ThreadViewportTrace>();
-      render({ geometry: AT_TOP, selecting: true, trace });
-      act(() => {
-        vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1);
-      });
-      const events = messages(2);
-      const receipt = { events, target: events[1] };
-      act(() => opening.choose({ eventId: '$1', receipt }));
-      expect(opening.phase).toBe('placing');
-      expect(present).not.toHaveBeenCalled();
-      act(() => {
-        if (reason === 'deadline') vi.advanceTimersByTime(1);
-        else if (reason === 'canceled') owner.disarm();
-        else opening.complete.current('landed');
-      });
-      expect(opening.phase).toBe('shown');
-      expect(opening.eventId).toBe(reason === 'landed' ? '$1' : undefined);
-      render({ geometry: AT_END, selecting: true, trace });
-      expect(present.mock.calls).toEqual(reason === 'landed' ? [[receipt]] : []);
-      expect(trace).toHaveBeenCalledExactlyOnceWith('reveal', expect.objectContaining(AT_TOP), {
-        timedOut: reason === 'deadline',
-        rowCount: 21,
-        openingActive: reason !== 'canceled',
-        readyAtEnd: false,
-      });
-    }
-  );
+    render({ geometry: { ...AT_END, mounted: [18, 19, 20] }, rows });
+    expect(shown.hidden).toBe(false);
+  });
 
   it('reveals without logging when deep trace recording is disabled', () => {
     vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(false);
     const log = vi.spyOn(timelineDebug, 'logTimelineDebug');
-    render({ geometry: AT_TOP, trace: createThreadViewportTrace('thread-open#1#synthetic') });
-    act(() => owner.disarm());
-    expect(opening.phase).toBe('shown');
+    const trace = createThreadViewportTrace('thread-open#1#synthetic');
+    render({ geometry: AT_TOP, trace });
+    render({ geometry: AT_TOP, tookOver: true, trace });
+    expect(shown.hidden).toBe(false);
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it('shows the rows when the reader takes over, or after a while', () => {
+    const trace = vi.fn<ThreadViewportTrace>();
+    const nextView = { viewKey: '!room|$other', trace };
+    render({ ...nextView, geometry: AT_TOP });
+    expect(shown.hidden).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1);
+    });
+    const changed = { ...AT_TOP, scrollHeight: 3100 };
+    render({ ...nextView, geometry: changed, rows: messages(28) });
+    expect(shown.hidden).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(shown.hidden).toBe(false);
+    expect(trace.mock.calls).toEqual([
+      [
+        'reveal',
+        expect.objectContaining(changed),
+        { timedOut: true, rowCount: 28, openingActive: true },
+      ],
+    ]);
+
+    render({ viewKey: '!room|$last', geometry: AT_TOP, tookOver: true, trace });
+    expect(shown.hidden).toBe(false);
+    expect(trace.mock.lastCall?.[2]).toMatchObject({
+      timedOut: false,
+      readyAtEnd: false,
+      openingActive: false,
+    });
   });
 });

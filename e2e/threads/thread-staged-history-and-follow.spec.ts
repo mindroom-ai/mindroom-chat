@@ -11,7 +11,6 @@ import {
   createPrivateRoom,
   joinRoom,
   matrixFetch,
-  postReadReceipt,
   publishActiveRuns,
   registerAgentAccount,
   seedRoomOverviewState,
@@ -86,9 +85,6 @@ const seed = async (tailLength: number, withOlder = false, tallPreview = false) 
     tail.push(await seedHuman({ ...tall(`Placeholder tail ${i}`), ...relation }));
   }
   /* eslint-enable no-await-in-loop */
-  // These cases stage geometry around an otherwise caught-up thread.
-  await postReadReceipt(homeserver, reader.accessToken, room, root, 'main');
-  await postReadReceipt(homeserver, reader.accessToken, room, tail.at(-1) ?? readerReply, root);
   const empty = await seedHuman({ body: 'Placeholder empty root' });
   return {
     reader,
@@ -425,7 +421,6 @@ for (const action of ['header action', 'held press', 'scroll away', 'edit reply'
     const editor = preview.locator('[data-editable-name="MessageEditor"]');
     let held = false;
     try {
-      await expect(preview).toBeVisible();
       await expect(preview).toBeInViewport();
       await expect(newest).toHaveCount(0);
       await expectAtEdge(rows);

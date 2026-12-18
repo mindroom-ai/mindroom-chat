@@ -22,7 +22,6 @@ const MAX_CONCURRENT_THREAD_EDIT_REPAIRS = 4;
 
 export const useThreadEditBackfillController = ({
   eventId,
-  onBeforeEditApplied,
   onEditsApplied,
   mx,
   beginThreadCacheWrite,
@@ -36,8 +35,6 @@ export const useThreadEditBackfillController = ({
   threadTailLoaded,
 }: {
   eventId?: string;
-  /** Yield Latest placement before an edit changes the row's geometry. */
-  onBeforeEditApplied?: (reply: MatrixEvent, edit: MatrixEvent) => void;
   onEditsApplied: () => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
@@ -144,7 +141,8 @@ export const useThreadEditBackfillController = ({
 
     const loadMissingThreadEdits = async () => {
       const persistThreadEventCache = beginThreadCacheWrite();
-      let repaired = 0;
+      let didUpdate = false;
+      let updatedCount = 0;
       const concurrency = MAX_CONCURRENT_THREAD_EDIT_REPAIRS - inFlight.size;
       let cursor = 0;
 
@@ -243,9 +241,9 @@ export const useThreadEditBackfillController = ({
               continue;
             }
 
-            onBeforeEditApplied?.(mEvent, latestEdit);
             mEvent.makeReplaced(latestEdit);
-            repaired += 1;
+            didUpdate = true;
+            updatedCount += 1;
             logEditDebug('threadBackfill:applied', {
               threadId,
               eventId: targetEventId,
@@ -273,7 +271,7 @@ export const useThreadEditBackfillController = ({
 
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-      if (repaired && !isStale()) {
+      if (didUpdate && !isStale()) {
         const currentThread = room.getThread(threadId);
         const currentThreadTimelineSet = currentThread?.getUnfilteredTimelineSet();
         const firstThreadTimeline = currentThreadTimelineSet
@@ -282,7 +280,7 @@ export const useThreadEditBackfillController = ({
 
         logEditDebug('threadBackfill:updated', {
           threadId,
-          updatedCount: repaired,
+          updatedCount,
         });
         persistThreadEventCache(
           threadId,
@@ -310,7 +308,6 @@ export const useThreadEditBackfillController = ({
   }, [
     approvalRepairOwned,
     eventId,
-    onBeforeEditApplied,
     onEditsApplied,
     mx,
     beginThreadCacheWrite,

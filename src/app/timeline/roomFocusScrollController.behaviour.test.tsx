@@ -834,8 +834,6 @@ it('treats the bottom of a history window as a reading place, not the live end',
   expect(memory.place).toEqual({ eventId: '$reply', offset: -100 });
   atLiveEnd.current = true;
   memory.capture?.();
-  expect(memory.place).toEqual({ latest: true });
-  area.dispatchEvent(new Event('scroll'));
   expect(memory.place).toBeUndefined();
 });
 
