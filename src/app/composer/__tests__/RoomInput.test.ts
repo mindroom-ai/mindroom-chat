@@ -43,6 +43,7 @@ import { MATRIX_AUDIO_DETAILS_PROPERTY_NAME } from '../../matrix/types/common';
 import {
   forgetComposerStateOfSession,
   forgetConversationComposerDraft,
+  getBlockedCaptionDraftKey,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
   getSpaceThreadsDraftKey,
@@ -65,7 +66,7 @@ import {
   voiceAutoSendPendingAtom,
 } from '../roomInputDrafts';
 import * as captureJournal from '../capture/captureJournal';
-import { captureAccountGuard, liveCaptureAtom } from '../capture/liveCapture';
+import { captureAccountGuard, liveCaptureAtom, trackCaptureDiscard } from '../capture/liveCapture';
 import { createVoiceSendDraftController } from '../voice/voiceSendDraftController';
 import { voiceDraftRestoresAtom } from '../voice/savedVoiceDraft';
 import type { VoiceCaptureSession } from '../voice/voiceCaptureSession';
@@ -2163,6 +2164,47 @@ describe('RoomInput', () => {
     expect.soft(store.get(sdkBoard)).toEqual([]);
     expect.soft(store.get(sdkReply)).toBeUndefined();
     await act(async () => sdk.renderer.unmount());
+  });
+
+  it('keeps a blocked caption behind the app reply left after Back', async () => {
+    const store = createStore();
+    const threadId = '$retained-reply';
+    const { renderer, room, view, restoreAccount } = await renderFullThreadComposer(
+      store,
+      threadId,
+      ['caption-owner', 'other-account']
+    );
+    onTestFinished(restoreAccount);
+    const reply = composerReplyDraftAtom(ROOM_ID, view);
+    const ownReply = createReplyDraft('$earlier-reply');
+    await act(async () => {
+      store.set(reply, ownReply);
+      renderer.unmount();
+      await store.get(voiceDraftRestoresAtom).get(USER_ID);
+    });
+    expect(store.get(appThreadDraftsAtom).size).toBe(1);
+
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
+    const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Failed file caption' }] }];
+    const file = createUploadItem(new File(['failed'], 'failed.txt'));
+    const parked = roomIdToUploadItemsAtomFamily(key);
+    store.set(blocked, caption);
+    store.set(parked, { type: 'PUT', item: file });
+    const sdkView = 'sdk-thread';
+    const sdk = await renderRoomInput(store, { room, threadId, view: sdkView });
+    onTestFinished(() => act(() => sdk.renderer.unmount()));
+    const sdkBoard = composerUploadItemsAtom(ROOM_ID, sdkView);
+    expect.soft(store.get(reply)).toBe(ownReply);
+    expect.soft(store.get(draft)).toEqual([]);
+    expect.soft(store.get(blocked)).toEqual(caption);
+    expect.soft(store.get(sdkBoard)).toEqual([]);
+
+    await act(async () => store.set(reply, undefined));
+    expect(store.get(draft)).toEqual(caption);
+    expect(store.get(blocked)).toEqual([]);
+    expect(store.get(sdkBoard)).toEqual([file]);
   });
 
   it('keeps a rejected app thread attachment after a same-root SDK view closes', async () => {
@@ -4482,8 +4524,8 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
-  it.each(['empty', 'failed', 'parked'] as const)(
-    'blocks the mic and voice key until draft restore settles (%s)',
+  it.each(['empty', 'failed', 'parked', 'blocked caption'] as const)(
+    'blocks the microphone and protects a waiting caption during voice restore (%s)',
     async (outcome) => {
       const read = createDeferred<unknown>();
       const db = {
@@ -4498,7 +4540,24 @@ describe('RoomInput', () => {
         .mockImplementation((name, version, callbacks) =>
           name === 'mindroom-voice-drafts' ? Promise.resolve(db) : openDB(name, version, callbacks)
         );
-      const { renderer, store } = await renderRoomInput(createStore(), undefined, shownComposer);
+      const store = createStore();
+      const threadId = outcome === 'blocked caption' ? '$cold-caption' : undefined;
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+      const draft = roomIdToMsgDraftAtomFamily(key);
+      const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
+      const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Waiting caption' }] }];
+      const discard = createDeferred<void>();
+      const discarding = threadId ? trackCaptureDiscard(store, () => discard.promise) : undefined;
+      if (threadId) store.set(blocked, caption);
+      const { renderer } = await renderRoomInput(
+        store,
+        threadId ? { ...appThreadProps, threadId } : undefined,
+        shownComposer
+      );
+      const staysBlocked = () => {
+        expect.soft(store.get(draft)).toEqual([]);
+        expect.soft(store.get(blocked)).toEqual(caption);
+      };
       const mic = () =>
         renderer.root.find(
           (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
@@ -4509,22 +4568,35 @@ describe('RoomInput', () => {
         expect(target?.start()).toBe(false);
         await act(async () => mic().props.onClick());
         expect(store.get(liveCaptureAtom)).toBeUndefined();
+        if (threadId) {
+          expect(store.get(voiceDraftRestoresAtom).has(USER_ID)).toBe(false);
+          staysBlocked();
+          await act(async () => {
+            discard.resolve();
+            await discarding;
+          });
+          expect(store.get(voiceDraftRestoresAtom).get(USER_ID)).toBeInstanceOf(Promise);
+          staysBlocked();
+        }
 
+        const parked = outcome === 'parked' || threadId !== undefined;
         await act(async () => {
           if (outcome === 'failed') read.reject(new Error('IndexedDB read failed'));
-          else if (outcome === 'parked') {
+          else if (parked) {
             read.resolve({
               roomId: ROOM_ID,
               audio: new Uint8Array([1, 2, 3]).buffer,
               fileName: 'example.ogg',
               fileType: 'audio/ogg',
+              threadId,
+              threadView: threadId !== undefined,
               duration: 1500,
               threadingEnabled: true,
               signalBridgedRoom: false,
             });
           } else read.resolve(undefined);
+          await store.get(voiceDraftRestoresAtom).get(USER_ID);
         });
-        const parked = outcome === 'parked';
         expect(mic().props.disabled).toBe(parked);
         expect(store.get(pendingVoiceSendDraftAtom)?.file.name).toBe(
           parked ? 'example.ogg' : undefined
@@ -4532,9 +4604,22 @@ describe('RoomInput', () => {
         await act(async () => {
           expect(target?.start()).toBe(!parked);
         });
+        if (threadId) {
+          expect(store.get(voiceDraftRestoresAtom).get(USER_ID)).toBeNull();
+          expect(store.get(pendingVoiceSendDraftAtom)?.context.threadId).toBe(threadId);
+          staysBlocked();
+          await act(async () => store.set(pendingVoiceSendDraftAtom, undefined));
+          expect(store.get(draft)).toEqual(caption);
+          expect(store.get(blocked)).toEqual([]);
+        }
       } finally {
-        read.resolve(undefined);
-        await act(async () => renderer.unmount());
+        await act(async () => {
+          renderer.unmount();
+          discard.resolve();
+          read.resolve(undefined);
+          await discarding;
+          await store.get(voiceDraftRestoresAtom).get(USER_ID);
+        });
         open.mockReset();
       }
     }
