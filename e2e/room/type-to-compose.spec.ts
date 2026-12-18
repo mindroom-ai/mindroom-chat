@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
+  CHROMIUM_WITH_SCROLLBARS,
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
@@ -23,7 +24,13 @@ const MESSAGE = 'The shed gets its second coat of paint on Saturday.';
 const VIEWPORT = { width: 1280, height: 800 };
 const PASTED = 'Bring the green brushes too.';
 
-test.use({ viewport: VIEWPORT });
+test.use({
+  viewport: VIEWPORT,
+  launchOptions: {
+    ...CHROMIUM_WITH_SCROLLBARS,
+    args: [...CHROMIUM_WITH_SCROLLBARS.args, '--use-fake-device-for-media-stream'],
+  },
+});
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
@@ -163,6 +170,72 @@ test('typing after attaching a file in a beside thread continues that draft', as
   await expect(thread).toHaveText('Thread draft.Caption...');
   await expect(room).toHaveText('Room draft.');
 });
+
+for (const input of ['keyboard', 'mouse'] as const) {
+  test(`Send and Record keep follow-up typing in the thread (${input})`, async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['microphone']);
+    const { room, thread, threadFooter } = await openBesideThread(page, `trailing_${input}`);
+    const column = page.getByTestId('thread-column');
+    const send = threadFooter.getByRole('button', { name: 'Send message', exact: true });
+    const record = threadFooter.getByRole('button', {
+      name: 'Record voice message',
+      exact: true,
+    });
+    const roomDraft = 'Check the room notes.';
+    const tabTo = async (action: Locator) => {
+      await thread.click();
+      for (let i = 0; i < 12; i++) {
+        if (await action.evaluate((button) => button === document.activeElement)) break;
+        await page.keyboard.press('Tab');
+      }
+      await expect(action).toBeFocused();
+    };
+
+    await thread.fill('The chalk is ready.');
+    await room.fill(roomDraft);
+    if (input === 'keyboard') {
+      await tabTo(send);
+      await page.keyboard.press('Space');
+    } else {
+      await expect(room).toBeFocused();
+      await send.click();
+    }
+    await expect(column.getByText('The chalk is ready.', { exact: true })).toBeVisible();
+    await expect(record).toBeEnabled();
+    await page.keyboard.type('Quartz followup');
+    await expect.soft(thread).toHaveText('Quartz followup', { timeout: 2_000 });
+    await expect.soft(room).toHaveText(roomDraft, { timeout: 2_000 });
+
+    await thread.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
+    await expect(record).toBeEnabled();
+    await room.fill(roomDraft);
+    const discard = column.getByRole('button', { name: 'Discard voice recording', exact: true });
+    if (input === 'keyboard') {
+      await tabTo(record);
+      await page.keyboard.down('Enter');
+      try {
+        await expect(column.getByText('0:01', { exact: true })).toBeVisible();
+        // A held Enter repeats in the editor after Record is replaced by Send.
+        await page.keyboard.down('Enter');
+        await expect(discard).toBeVisible();
+      } finally {
+        await page.keyboard.up('Enter');
+      }
+    } else {
+      await expect(room).toBeFocused();
+      await record.click();
+      await expect(discard).toBeVisible();
+    }
+    await page.keyboard.type('Caption followup');
+    await expect.soft(thread).toHaveText('Caption followup', { timeout: 2_000 });
+    await expect.soft(room).toHaveText(roomDraft, { timeout: 2_000 });
+  });
+}
 
 for (const where of ['room', 'thread'] as const) {
   test(`inline formatting targets the ${where} draft beside another draft`, async ({ page }) => {

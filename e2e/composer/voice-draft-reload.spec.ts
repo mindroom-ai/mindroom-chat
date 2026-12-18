@@ -305,48 +305,71 @@ const TITLE = 'a voice message whose send failed is still saved after a reload';
 const CLOSED = 'a recording survives closing the page without stopping';
 const desktop = LAYOUTS[0]!;
 
-test('a repeated pointer click cannot activate the replacement desktop action', async ({
-  browser,
-}) => {
-  test.setTimeout(120_000);
-  const world = await seed('trailing_action');
-  const context = await browser.newContext({ ...desktop.options, serviceWorkers: 'block' });
-  await context.addInitScript(toneMicrophone);
-  await context.grantPermissions(['microphone']);
-  try {
-    const page = await openVoiceRoom(context, world);
-    const record = page.getByRole('button', { name: voiceLabel, exact: true });
-    const send = page.getByRole('button', { name: 'Send message', exact: true });
-    const discard = page.getByRole('button', { name: 'Discard voice recording', exact: true });
-    const text = page.locator('[data-editable-name="RoomInput"]');
-    const secondClick = async (button: typeof send) => {
-      const { x, y, width, height } = (await button.boundingBox())!;
-      await page.mouse.move(x + width / 2, y + height / 2);
-      await page.mouse.down({ clickCount: 2 });
-      await page.mouse.up({ clickCount: 2 });
-    };
-    await expect(record).toBeEnabled();
-    await text.fill('The forecast is clear.');
-    await expect(record).toHaveCount(0);
-    await send.click();
-    await expect(record).toBeEnabled();
-    // Finishing the click sequence after the replacement must not start the microphone.
-    await secondClick(record);
-    await expect(record).toBeEnabled();
-    await expect(discard).toHaveCount(0);
+for (const first of ['Send message', voiceLabel] as const) {
+  test(`a rapid second touch cannot activate the action replacing ${first}`, async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const recordFirst = first === voiceLabel;
+    const world = await seed(recordFirst ? 'repeat_record' : 'repeat_send');
+    const context = await browser.newContext({
+      ...desktop.options,
+      hasTouch: true,
+      serviceWorkers: 'block',
+    });
+    await context.addInitScript(toneMicrophone);
+    await context.grantPermissions(['microphone']);
+    try {
+      const page = await openVoiceRoom(context, world);
+      const record = recordVoice(page);
+      const send = page.getByRole('button', { name: 'Send message', exact: true });
+      const discard = page.getByRole('button', { name: 'Discard voice recording', exact: true });
+      if (!recordFirst)
+        await page.locator('[data-editable-name="RoomInput"]').fill('The forecast is clear.');
+      const initial = recordFirst ? record : send;
+      await expect(initial).toBeEnabled();
+      await page.evaluate(() => {
+        const clicks: Array<[string | null, number]> = [];
+        document.addEventListener(
+          'click',
+          (event) => {
+            if (!(event.target instanceof Element)) return;
+            clicks.push([
+              event.target.closest('button')?.getAttribute('aria-label') ?? null,
+              event.detail,
+            ]);
+            document.body.dataset.trailingClicks = JSON.stringify(clicks);
+          },
+          true
+        );
+      });
+      const { x, y, width, height } = (await initial.boundingBox())!;
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await expect(page.locator('body')).toHaveAttribute(
+        'data-trailing-clicks',
+        JSON.stringify([
+          [first, 1],
+          [recordFirst ? 'Send message' : voiceLabel, 2],
+        ])
+      );
 
-    await record.click();
-    await expect(page.getByText('0:01', { exact: true })).toBeVisible();
-    await secondClick(send);
-    await expect(discard).toBeVisible();
-    expect(await voiceMessages(world)).toBe(0);
-    await send.click();
-    await expect.poll(() => voiceMessages(world)).toBe(1);
-    await expect(record).toBeEnabled();
-  } finally {
-    await context.close();
-  }
-});
+      if (recordFirst) {
+        await expect(page.getByText('0:01', { exact: true })).toBeVisible();
+        await expect(discard).toBeVisible();
+        expect(await voiceMessages(world)).toBe(0);
+        await send.click();
+        await expect.poll(() => voiceMessages(world)).toBe(1);
+      } else {
+        await expect(page.getByText('The forecast is clear.', { exact: true })).toBeVisible();
+        await expect(discard).toHaveCount(0);
+      }
+      await expect(record).toBeEnabled();
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 for (const confirm of [false, true]) {
   test(`a ${confirm ? 'long' : 'short'} discarded recording does not recover after reload`, async ({
