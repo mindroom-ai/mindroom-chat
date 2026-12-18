@@ -16,7 +16,7 @@ import { threadLinkIndex } from './threadLinkIndex';
 const PAGE_SIZE = 100;
 const PEER_CONCURRENCY = 6;
 const KEY_WAIT_MS = 2_000;
-const HISTORY_WAIT_MS = 9_000;
+export const HISTORY_WAIT_MS = 9_000;
 
 async function readMarkerPage(
   mx: MatrixClient,
@@ -78,7 +78,6 @@ export async function readThreadLinkRoot(
   const request = combineAbortSignals(lifetime.signal, requestSignal);
   const encrypted = room.hasEncryptionStateEvent();
   const type = encrypted ? null : MINDROOM_THREAD_LINK;
-  const markers: MatrixEvent[] = [];
   try {
     let from: string | undefined;
     for (let i = 0; i < (encrypted ? 3 : 1) && !request.signal.aborted; i += 1) {
@@ -94,42 +93,40 @@ export async function readThreadLinkRoot(
         request.signal
       );
       if (room.getLiveTimeline() !== timeline) return;
-      markers.push(
-        ...(await readMarkerPage(mx, room, page.chunk, lifetime.signal, request.signal))
-      );
+      const events = await readMarkerPage(mx, room, page.chunk, lifetime.signal, request.signal);
+      if (lifetime.signal.aborted || room.getLiveTimeline() !== timeline) return;
+      // Let live redactions see this page before fetching the next one.
+      for (const event of events) {
+        if (event.getRelation()?.event_id === threadId) index.record(event);
+      }
       from = page.next_batch;
       if (!from || room.getLiveTimeline() !== timeline) break;
     }
   } finally {
     request.cleanup();
     lifetime.cleanup();
-    if (!lifetime.signal.aborted && room.getLiveTimeline() === timeline) {
-      for (const event of markers) {
-        if (event.getRelation()?.event_id === threadId) index.record(event);
-      }
-    }
     lease?.release();
   }
 }
 
-/** Resolve only the focus root and the joined peers it declares. */
-export async function resolveThreadLinks(
+async function resolveHistory(
   mx: MatrixClient,
   room: Room,
   threadId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  includeFocus: boolean
 ) {
   if (!isJoinedRoom(room) || signal.aborted) return;
   const index = threadLinkIndex(mx);
   const sourceTimeline = room.getLiveTimeline();
   const lifetime = combineAbortSignals(signal, index.roomSignal(room.roomId));
   const deadline = abortDeadline(HISTORY_WAIT_MS, lifetime.signal);
-  const read = (room: Room | null, root: string, retain: boolean) =>
-    readThreadLinkRoot(mx, room, root, lifetime.signal, deadline.signal, retain).catch(() => {
+  const read = (target: Room | null, root: string, retain: boolean) =>
+    readThreadLinkRoot(mx, target, root, lifetime.signal, deadline.signal, retain).catch(() => {
       // A failed or aborted read must not block other peers or live links.
     });
   try {
-    await read(room, threadId, true);
+    if (includeFocus) await read(room, threadId, true);
     const candidates = index.peerCandidates({ roomId: room.roomId, threadId });
     const peers = candidates.values();
     await Promise.all(
@@ -145,4 +142,24 @@ export async function resolveThreadLinks(
     deadline.stop();
     lifetime.cleanup();
   }
+}
+
+/** Resolve only the focus root and the joined peers it declares. */
+export function resolveThreadLinks(
+  mx: MatrixClient,
+  room: Room,
+  threadId: string,
+  signal: AbortSignal
+) {
+  return resolveHistory(mx, room, threadId, signal, true);
+}
+
+/** Read the joined peers already declared by the focus root, without rereading it. */
+export function resolveThreadLinkPeers(
+  mx: MatrixClient,
+  room: Room,
+  threadId: string,
+  signal: AbortSignal
+) {
+  return resolveHistory(mx, room, threadId, signal, false);
 }

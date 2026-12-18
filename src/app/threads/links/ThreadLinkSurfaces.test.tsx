@@ -257,7 +257,20 @@ it('omits an existing historical pair when opened from a cold overview card', as
   });
 });
 
-it('fetches a newly declared peer of an already open thread', async () => {
+it('reads the focus root only once when cold discovery finds a peer', async () => {
+  const { room, show, unreadNetwork: relations } = setup();
+  relations.mockImplementation(async (_roomId, id) => ({
+    chunk: [id === '$source' ? marker('$source', '$target') : marker('$target', '$source')],
+  }));
+  show(<LinkedThreadsChip room={room} threadId="$source" />);
+  expect(await screen.findByRole('button', { name: 'Linked threads (1)' })).toBeTruthy();
+  expect(relations.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual([
+    [ROOM, '$source'],
+    [ROOM, '$target'],
+  ]);
+});
+
+it('fetches only the newly declared peer when a live marker arrives in an open thread', async () => {
   const { mx, room, show, unreadNetwork: relations } = setup();
   const other = new Room('!other:example.org', mx, ME);
   other.updateMyMembership(KnownMembership.Join);
@@ -278,14 +291,13 @@ it('fetches a newly declared peer of an already open thread', async () => {
   expect(await screen.findByRole('button', { name: 'Linked threads (1)' })).toBeTruthy();
   expect(relations.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual([
     [ROOM, '$source'],
-    [ROOM, '$source'],
     [other.roomId, '$target'],
   ]);
   // A duplicate declaration doesn't change the peer key or cause another history read.
   await act(async () => {
     mx.emit(ClientEvent.Event, new MatrixEvent({ ...local, event_id: '$duplicate' }));
   });
-  expect(relations).toHaveBeenCalledTimes(3);
+  expect(relations).toHaveBeenCalledTimes(2);
 });
 
 it('distinguishes same-title linked threads in one room by their visible root times', () => {
@@ -415,9 +427,16 @@ it.each([
   } else expect(navigateRoomThread).not.toHaveBeenCalled();
 });
 
-it.each(['source', 'counterpart', 'source during initial discovery', 'source during reconnect'])(
+it.each([
+  ['source', null],
+  ['counterpart', null],
+  ['source during initial discovery', null],
+  ['source during an error', SyncState.Error],
+  ['source during reconnect', SyncState.Reconnecting],
+  ['source during catchup', SyncState.Catchup],
+] as const)(
   'rediscovers a mounted link chip after a reset of the %s',
-  async (reset) => {
+  async (reset, recoveryState) => {
     const { mx, room, show, unreadNetwork: relations } = setup();
     const other = new Room('!other:example.org', mx, ME);
     other.updateMyMembership(KnownMembership.Join);
@@ -439,27 +458,27 @@ it.each(['source', 'counterpart', 'source during initial discovery', 'source dur
     show(<LinkedThreadsChip room={room} threadId="$source" />);
     if (!initialPending) await screen.findByRole('button', label);
     else expect(relations).toHaveBeenCalledOnce();
+    const initialRequest = relations.mock.calls[0]?.[4];
     relations.mockClear();
 
-    const syncState = reset === 'source during reconnect' && vi.spyOn(mx, 'getSyncState');
-    if (syncState) syncState.mockReturnValue(SyncState.Reconnecting);
+    const syncState = vi.spyOn(mx, 'getSyncState');
+    if (recoveryState) syncState.mockReturnValue(recoveryState);
     act(() => resetRoom.resetLiveTimeline('gap', null));
     expect(screen.queryByRole('button', label)).toBeNull();
-    if (syncState) {
+    if (initialPending) expect(initialRequest?.abortSignal?.aborted).toBe(true);
+    if (recoveryState) {
       expect(relations).not.toHaveBeenCalled();
       syncState.mockReturnValue(SyncState.Syncing);
       act(() => {
-        mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, recoveryState);
       });
     }
     if (initialPending) pending.resolve({ chunk: [] });
 
     expect(await screen.findByRole('button', label)).toBeTruthy();
-    expect(relations.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual(
-      expect.arrayContaining([
-        [ROOM, '$source'],
-        [other.roomId, '$target'],
-      ])
-    );
+    expect(relations.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual([
+      [ROOM, '$source'],
+      [other.roomId, '$target'],
+    ]);
   }
 );

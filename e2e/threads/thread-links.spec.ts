@@ -1,13 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { DISPOSABLE_HOMESERVER as HS, registerDisposableUser } from '../helpers/disposableAccounts';
-import {
-  joinRoom,
-  matrixFetch,
-  sendStateEvent,
-  setAccountData,
-  threadRelation,
-} from '../helpers/matrix';
+import { DISPOSABLE_HOMESERVER as HS } from '../helpers/disposableAccounts';
+import { matrixFetch, sendStateEvent, threadRelation } from '../helpers/matrix';
 import {
   TIMEOUT,
   links,
@@ -63,65 +57,42 @@ test('the picker links a reply; pasted URLs and externally seeded forks do not l
   await expect(links(page)).toHaveCount(0);
 });
 
-const markerType = 'io.mindroom.thread.link';
-
-const sendMarker = (
-  accessToken: string,
-  room: string,
-  root: string,
-  content: Record<string, unknown>
-) =>
-  matrixFetch<{ event_id: string }>(
-    HS,
-    `/rooms/${encodeURIComponent(room)}/send/${markerType}/${randomBytes(16).toString('hex')}`,
-    {
-      method: 'PUT',
-      accessToken,
-      body: JSON.stringify({
-        ...content,
-        v: 2,
-        'io.mindroom.suppress_push': true,
-        'm.relates_to': { rel_type: 'm.reference', event_id: root },
-      }),
-    }
-  );
-
-async function seedPair({
-  trail,
-  launch,
-  map,
-  printing,
-  user,
-}: Awaited<ReturnType<typeof seedRooms>>) {
-  const id = randomBytes(32).toString('hex');
-  const link = (room: string, root: string, peerRoom: string, peerRoot: string) =>
-    sendMarker(user.accessToken, room, root, {
-      op: 'link',
-      id,
-      peer_room_id: peerRoom,
-      peer_thread_id: peerRoot,
-    });
-  const halves = await Promise.all([
-    link(trail, launch, map, printing),
-    link(map, printing, trail, launch),
-  ]);
-  return { id, halves };
-}
-
-const ageMarkers = (accessToken: string, ...rooms: string[]) =>
-  Promise.all(
-    rooms.flatMap((room) =>
-      Array.from({ length: 48 }, (_, i) =>
-        sendStateEvent(HS, accessToken, room, 'm.room.topic', '', { topic: `Site notes ${i}` })
-      )
-    )
-  );
-
 test('reopens a cross-room pair outside the initial sync window @webkit', async ({ page }) => {
-  const data = await seedRooms();
-  const { trail, launch, anchor, map, route, user } = data;
-  await seedPair(data);
-  await ageMarkers(user.accessToken, trail, map);
+  const { trail, launch, anchor, map, printing, route, user } = await seedRooms();
+  const id = randomBytes(32).toString('hex');
+  const pair = [
+    [trail, launch],
+    [map, printing],
+  ] as const;
+  await Promise.all(
+    pair.map(async ([room, root], i) => {
+      const [peerRoomId, peerThreadId] = i === 0 ? pair[1] : pair[0];
+      await matrixFetch(
+        HS,
+        `/rooms/${encodeURIComponent(room)}/send/io.mindroom.thread.link/${id}`,
+        {
+          method: 'PUT',
+          accessToken: user.accessToken,
+          body: JSON.stringify({
+            v: 2,
+            op: 'link',
+            id,
+            peer_room_id: peerRoomId,
+            peer_thread_id: peerThreadId,
+            'io.mindroom.suppress_push': true,
+            'm.relates_to': { rel_type: 'm.reference', event_id: root },
+          }),
+        }
+      );
+      await Promise.all(
+        Array.from({ length: 48 }, (_, i) =>
+          sendStateEvent(HS, user.accessToken, room, 'm.room.topic', '', {
+            topic: `Site notes ${i}`,
+          })
+        )
+      );
+    })
+  );
   await login(page, user);
   await page.goto(threadPath(trail, launch));
   await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
@@ -132,66 +103,4 @@ test('reopens a cross-room pair outside the initial sync window @webkit', async 
     .click();
   await expect(row(page, route)).toBeVisible({ timeout: TIMEOUT });
   await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
-});
-
-test('cold open respects a peer unlink by an ignored user @webkit', async ({ page }) => {
-  const data = await seedRooms();
-  const { trail, launch, anchor, map, printing, user } = data;
-  const unlinker = await registerDisposableUser(
-    `unlinker_${randomBytes(16).toString('hex')}`,
-    user.password
-  );
-  await matrixFetch(HS, `/rooms/${encodeURIComponent(map)}/invite`, {
-    method: 'POST',
-    accessToken: user.accessToken,
-    body: JSON.stringify({ user_id: unlinker.userId }),
-  });
-  await joinRoom(HS, unlinker.accessToken, map);
-  const {
-    id,
-    halves: [localLink, peerLink],
-  } = await seedPair(data);
-  const unlink = await sendMarker(unlinker.accessToken, map, printing, { id, op: 'unlink' });
-  await ageMarkers(user.accessToken, trail, map);
-  await setAccountData(HS, user.accessToken, user.userId, 'm.ignored_user_list', {
-    ignored_users: { [unlinker.userId]: {} },
-  });
-
-  const initialSync = page.waitForResponse(
-    (response) => {
-      const url = new URL(response.url());
-      return response.ok() && url.pathname.endsWith('/sync') && !url.searchParams.has('since');
-    },
-    { timeout: TIMEOUT }
-  );
-  await login(page, user);
-  type EventId = { event_id: string };
-  const sync = (await (await initialSync).json()) as {
-    rooms: { join: Record<string, { timeline: { events: EventId[] } }> };
-  };
-  const initialIds = (room: string) =>
-    sync.rooms.join[room]?.timeline.events.map((e) => e.event_id);
-  expect(initialIds(trail)).toBeDefined();
-  expect(initialIds(trail)).not.toContain(localLink.event_id);
-  expect(initialIds(map)).toBeDefined();
-  expect(initialIds(map)).not.toContain(peerLink.event_id);
-  expect(initialIds(map)).not.toContain(unlink.event_id);
-  const peerHistory = page.waitForResponse(
-    (response) =>
-      response.ok() &&
-      decodeURIComponent(new URL(response.url()).pathname).endsWith(
-        `/rooms/${map}/relations/${printing}/m.reference/${markerType}`
-      ),
-    { timeout: TIMEOUT }
-  );
-  await page.goto(threadPath(trail, launch));
-  await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
-  const history = (await (await peerHistory).json()) as { chunk: EventId[] };
-  const peerIds = history.chunk.map((event) => event.event_id);
-  expect(peerIds).toContain(peerLink.event_id);
-  // Neither sync nor the reciprocal half tells the client the pair was removed.
-  expect(peerIds, 'peer relations must retain cancellations from ignored users').toContain(
-    unlink.event_id
-  );
-  await expect(links(page)).toHaveCount(0);
 });

@@ -17,7 +17,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { deferred } from '../../threads/open/test-utils/deferred';
-import { resolveThreadLinks } from './threadLinkHistory';
+import { readThreadLinkRoot, resolveThreadLinks } from './threadLinkHistory';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v2.json';
 import { observeThreadLinks, threadLinkIndex } from './threadLinkIndex';
 
@@ -410,6 +410,56 @@ it('paginates encrypted relations up to three pages per root despite unreadable 
       ])
     )
   );
+});
+
+it('honors a sync redaction of a first-page marker while encrypted relations still paginate', async () => {
+  const { mx, work, index } = setup();
+  onTestFinished(observeThreadLinks(mx));
+  index.record(new MatrixEvent(b));
+  work.currentState.setStateEvents([
+    new MatrixEvent({
+      type: EventType.RoomEncryption,
+      state_key: '',
+      room_id: work.roomId,
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+  const wire = {
+    ...a,
+    type: EventType.RoomMessageEncrypted,
+    content: { ciphertext: 'opaque', 'm.relates_to': a.content['m.relates_to'] },
+  };
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    event['setClearData']({ clearEvent: { type: a.type, content: a.content } });
+  });
+  const page = deferred<{ chunk: IEvent[] }>();
+  onTestFinished(() => page.resolve({ chunk: [] }));
+  const relations = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce({ chunk: [wire], next_batch: 'second' })
+    .mockReturnValueOnce(page.promise);
+
+  const loading = readThreadLinkRoot(mx, work, source.threadId);
+  await vi.waitFor(() => expect(relations).toHaveBeenCalledTimes(2));
+  const before = index.connections(source);
+  mx.emit(
+    ClientEvent.Event,
+    new MatrixEvent({
+      type: EventType.RoomRedaction,
+      room_id: a.room_id,
+      sender: a.sender,
+      event_id: '$redact-first-page',
+      redacts: a.event_id,
+      content: {},
+    })
+  );
+  const after = index.connections(source);
+  page.resolve({ chunk: [] });
+  await loading;
+
+  expect(index.connections(source)).toEqual([]);
+  expect(before).toEqual([{ other, ids: [a.content.id] }]);
+  expect(after).toEqual([]);
 });
 
 it('decrypts a quiet cached-sync marker even without its root or a timeline placement', async () => {
