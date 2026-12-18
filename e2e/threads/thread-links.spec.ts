@@ -164,17 +164,7 @@ test('cold open respects a peer unlink by an ignored user @webkit', async ({ pag
     },
     { timeout: TIMEOUT }
   );
-  const peerHistory = page.waitForResponse(
-    (response) =>
-      response.ok() &&
-      decodeURIComponent(new URL(response.url()).pathname).endsWith(
-        `/rooms/${map}/relations/${printing}/m.reference/${markerType}`
-      ),
-    { timeout: TIMEOUT }
-  );
   await login(page, user);
-  await page.goto(threadPath(trail, launch));
-  await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
   type EventId = { event_id: string };
   const sync = (await (await initialSync).json()) as {
     rooms: { join: Record<string, { timeline: { events: EventId[] } }> };
@@ -186,6 +176,16 @@ test('cold open respects a peer unlink by an ignored user @webkit', async ({ pag
   expect(initialIds(map)).toBeDefined();
   expect(initialIds(map)).not.toContain(peerLink.event_id);
   expect(initialIds(map)).not.toContain(unlink.event_id);
+  const peerHistory = page.waitForResponse(
+    (response) =>
+      response.ok() &&
+      decodeURIComponent(new URL(response.url()).pathname).endsWith(
+        `/rooms/${map}/relations/${printing}/m.reference/${markerType}`
+      ),
+    { timeout: TIMEOUT }
+  );
+  await page.goto(threadPath(trail, launch));
+  await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
   const history = (await (await peerHistory).json()) as { chunk: EventId[] };
   const peerIds = history.chunk.map((event) => event.event_id);
   expect(peerIds).toContain(peerLink.event_id);
