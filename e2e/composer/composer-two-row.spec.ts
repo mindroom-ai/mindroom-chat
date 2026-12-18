@@ -465,14 +465,12 @@ const expectOwnRow = async (page: Page, what: string, control: Locator) => {
   ).toBeLessThanOrEqual((await boxOf('a control', control)).y);
 };
 
-const expectInlineGeometry = async (page: Page, toolbar: Locator, footer = roomFooter(page)) => {
-  const at = await geometry(page, 'Send message', footer);
+const expectInlineGeometry = async (page: Page, toolbar: Locator, action = 'Send message') => {
+  const footer = roomFooter(page);
+  const at = await geometry(page, action, footer);
   expect(at.sendBelowText).toBe(true);
   expect(at.sendInside).toBe(true);
-  const send = await boxOf(
-    'Send',
-    footer.getByRole('button', { name: 'Send message', exact: true })
-  );
+  const send = await boxOf(action, footer.getByRole('button', { name: action, exact: true }));
   const atToolbar = await boxOf('formatting toolbar', toolbar);
   expect(Math.abs(atToolbar.y + atToolbar.height / 2 - send.y - send.height / 2)).toBeLessThan(2);
   const overlaps = await footer.locator('[data-editor-layout] button').evaluateAll((nodes) => {
@@ -585,7 +583,7 @@ test('phone and tablet formatting keep their layouts and a tablet tap keeps the 
     ).toBe(true);
     expect((await widths(page)).area).toBeGreaterThan(240);
     await expect(async () => {
-      await expectInlineGeometry(page, formattingToolbar(page));
+      await expectInlineGeometry(page, formattingToolbar(page), 'Record voice message');
     }).toPass({ timeout: 2_000 });
 
     await page.setViewportSize({ width: 900, height: 1100 });

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { attachFiles } from '../helpers/attachFiles';
+import { attachFiles, openComposerMenu } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -234,6 +234,17 @@ for (const input of ['keyboard', 'mouse'] as const) {
     await page.keyboard.type('Caption followup');
     await expect.soft(thread).toHaveText('Caption followup', { timeout: 2_000 });
     await expect.soft(room).toHaveText(roomDraft, { timeout: 2_000 });
+
+    if (input === 'mouse') {
+      await discard.click();
+      await thread.fill('A draft with a recording.');
+      const menu = await openComposerMenu(page, threadFooter);
+      await menu.getByRole('menuitem', { name: 'Record voice message', exact: true }).click();
+      await expect(column.getByText('0:01', { exact: true })).toBeVisible();
+      await page.keyboard.type('Caption');
+      await expect(thread).toHaveText('A draft with a recording.Caption');
+      await expect(room).toHaveText(roomDraft);
+    }
   });
 }
 

@@ -103,26 +103,44 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   test.setTimeout(420_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   const { reader, roomId, rootId } = await seed();
+  await page.addInitScript(() => localStorage.setItem('mindroom.threadColumn.layout', '"beside"'));
   await loginWithPassword(page, {
     homeserver: HOMESERVER,
     username: reader.username,
     password: PASSWORD,
   });
   await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
-  await expect(page.getByText(STREAMING).last()).toBeVisible({ timeout: 60_000 });
+  const thread = page.getByTestId('thread-column');
+  await expect(thread.getByRole('separator')).toBeVisible();
+  await expect(thread.getByText(STREAMING, { exact: true })).toBeVisible({ timeout: 60_000 });
+  const room = page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]');
+  const roomDraft = 'Room draft: check the lanterns.';
+  await room.fill(roomDraft);
 
-  await composer(page).click();
-  await page.keyboard.type('Also check the north pier.');
+  await composer(page).fill('Also check the north pier.');
+  await expect(composer(page)).toBeFocused();
   await holdSend(page);
   const menu = page.getByRole('menu', { name: 'Send while the agent replies' });
   await expect(menu).toBeVisible();
   // The hold sent nothing: the text waits in the composer for a pick.
   await expect(composer(page)).toContainText('Also check the north pier.');
-  await menu.getByRole('menuitem', { name: 'Queue' }).click();
+  const queue = menu.getByRole('menuitem', { name: 'Queue' });
+  for (let i = 0; i < 6; i += 1) {
+    if (await queue.evaluate((item) => item === document.activeElement)) break;
+    await page.keyboard.press('ArrowDown');
+  }
+  await expect(queue).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(menu).toBeHidden();
   const queued = await sentContent(reader.accessToken, roomId, 'Also check the north pier.');
   expect(queued['io.mindroom.mid_turn']).toBe('queue');
   expect(queued['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: rootId });
+
+  await page.keyboard.type('Queue followup');
+  await expect.soft(room).toHaveText(roomDraft, { timeout: 2_000 });
+  await expect(composer(page)).toHaveText('Queue followup', { timeout: 2_000 });
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
 
   // A tap sends with the default.
   await composer(page).click();
