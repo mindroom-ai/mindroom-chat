@@ -38,8 +38,8 @@ const splitQuestionHtml = (html: string | undefined, question: InteractiveQuesti
 const question = {
   text: 'Which **color** should the `snake_case_name` take?',
   options: [
-    { key: '🔴', label: 'Red' },
-    { key: '🟢', label: 'Green, *bright*' },
+    { key: '🔴', label: 'Red', value: 'r' },
+    { key: '🟢', label: 'Green, *bright*', value: 'g' },
   ],
 };
 
@@ -110,8 +110,8 @@ describe('placeQuestionCardInDom on the HTML the app formats from a body-only re
   const asked = {
     text: 'Which order should the work take? I recommend tests first (80%).',
     options: [
-      { key: '🗳️', label: 'Tests first, then the code' },
-      { key: '⏸️', label: 'Park it for now' },
+      { key: '🗳️', label: 'Tests first, then the code', value: 'tests' },
+      { key: '⏸️', label: 'Park it for now', value: 'park' },
     ],
   };
   // As MindRoom writes the block into the body (`_render_question_text`).

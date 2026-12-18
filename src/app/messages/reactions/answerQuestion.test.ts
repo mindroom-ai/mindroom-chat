@@ -1,6 +1,7 @@
 import { MatrixEvent, RelationType } from 'matrix-js-sdk';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { readLiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { answerQuestion } from './answerQuestion';
 
 const ME = '@alice:x';
@@ -13,14 +14,17 @@ const client = () =>
   }) as unknown as MatrixClient & { sendEvent: ReturnType<typeof vi.fn> };
 
 describe('answerQuestion', () => {
-  const question = {
-    eventId: '$q',
-    text: 'Ship it?',
-    options: [
-      { key: '✅', label: 'Yes' },
-      { key: '❌', label: 'No' },
-    ],
-  };
+  const text = 'Ship it?';
+  const event = new MatrixEvent({
+    event_id: '$q',
+    room_id: '!r:x',
+    sender: '@mindroom_code:x',
+    type: 'm.room.message',
+    content: {
+      'io.mindroom.interactive': { question_text: text, options: { '✅': 'Yes', '❌': 'No' } },
+    },
+  });
+  const question = readLiveQuestion({ event, content: event.getContent() })!;
   const reaction = (sender: string, key: string) =>
     new MatrixEvent({
       event_id: `$${sender}${key}`,
@@ -40,9 +44,9 @@ describe('answerQuestion', () => {
       }),
     }) as unknown as Room;
 
-  it('answers with the option reaction in the thread', async () => {
+  it('answers with the option reaction in the thread even with a detached original', async () => {
     const mx = client();
-    await answerQuestion(mx, roomWith([]), '$root', question, '✅');
+    expect(await answerQuestion(mx, roomWith([]), '$root', question, '✅')).toBe('sent');
     expect(mx.sendEvent).toHaveBeenCalledWith(
       '!r:x',
       '$root',

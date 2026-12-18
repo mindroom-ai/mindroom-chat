@@ -12,6 +12,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { readLiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../../messages/question/QuestionCard';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import { ShortcutRoot } from './ShortcutRoot';
@@ -55,6 +56,22 @@ const text = (id: string, sender: string, body: string, ts: number, rootId?: str
       ...(rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
     },
   });
+
+const questionEvent = (
+  id: string,
+  prompt: string,
+  options: Record<string, string>,
+  recommendedKey: string,
+  rootId?: string
+) => {
+  const event = text(id, AGENT, prompt, 2, rootId);
+  event.getContent()['io.mindroom.interactive'] = {
+    question_text: prompt,
+    options,
+    recommended_key: recommendedKey,
+  };
+  return event;
+};
 
 const sourceId = (name: string) => `$${name.replaceAll(' ', '-')}`;
 
@@ -151,7 +168,13 @@ it.each([
     const fetchFn = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json({ event_id: '$reaction' }));
-    const question = text(questionId, AGENT, 'Which file format?', 2, questionThread);
+    const question = questionEvent(
+      questionId,
+      'Which file format?',
+      { '📄': 'PDF', '📝': 'Text' },
+      '📝',
+      questionThread
+    );
     const root = text('$root', VIEWER, 'Export the report', 1);
     const other = text('$other', VIEWER, 'A separate thread', 1);
     const view = (threadId: string | undefined) => (
@@ -160,15 +183,7 @@ it.each([
         <Pane
           timelineChildren={
             <QuestionCard
-              question={{
-                text: 'Which file format?',
-                options: [
-                  { key: '📄', label: 'PDF' },
-                  { key: '📝', label: 'Text' },
-                ],
-                recommendedKey: '📝',
-              }}
-              mEvent={question}
+              question={readLiveQuestion({ event: question, content: question.getContent() })!}
               roomId={ROOM}
               threadId={threadId}
               recommendationShortcut
@@ -234,7 +249,13 @@ it.each(['cached history', 'a detached page'])(
   'keeps a thread question from %s clickable without advertising a shortcut',
   async (history) => {
     const root = text('$root', VIEWER, 'Pick a color', 1);
-    const question = text('$question', AGENT, 'Which color?', 2, '$root');
+    const question = questionEvent(
+      '$question',
+      'Which color?',
+      { '🔴': 'Red', '🟢': 'Green' },
+      '🟢',
+      '$root'
+    );
     const live = text(sourceId('Blue'), AGENT, 'Blue', 3, '$root');
     const choose = vi.fn();
     const hit = mockReadingLayout();
@@ -257,15 +278,7 @@ it.each(['cached history', 'a detached page'])(
           timelineChildren={
             <>
               <QuestionCard
-                question={{
-                  text: 'Which color?',
-                  options: [
-                    { key: '🔴', label: 'Red' },
-                    { key: '🟢', label: 'Green' },
-                  ],
-                  recommendedKey: '🟢',
-                }}
-                mEvent={question}
+                question={readLiveQuestion({ event: question, content: question.getContent() })!}
                 roomId={ROOM}
                 threadId="$root"
                 recommendationShortcut

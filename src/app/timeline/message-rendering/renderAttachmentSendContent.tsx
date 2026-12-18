@@ -89,6 +89,7 @@ export const renderAttachmentSendContent = ({
         threadId={root && root !== id ? root : template.threadId}
         getContent={(() => content) as <T>() => T}
         edited={edited}
+        contentRevision={edit ?? event}
         attachmentEdit={edit}
         albumMore={albumMore}
         withinFileGroup={withinFileGroup}

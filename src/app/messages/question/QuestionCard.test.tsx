@@ -3,14 +3,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { EventEmitter } from 'events';
 import {
+  ClientEvent,
+  createClient,
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
+  Room,
   type IContent,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { aggregateSyncedQuestionAnswers } from '../../matrix/client/clientSyncPolicy';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
@@ -80,12 +84,16 @@ describe('QuestionCard', () => {
       readOnly = false,
       recommendationShortcut,
       relationsOf,
+      liveRoom,
+      registerQuestion,
       originalContent = content,
     }: {
       sender?: string;
       readOnly?: boolean;
       recommendationShortcut?: boolean;
       relationsOf?: () => unknown;
+      liveRoom?: Room;
+      registerQuestion?: (event: MatrixEvent) => void;
       originalContent?: IContent;
     } = {}
   ) => {
@@ -102,7 +110,9 @@ describe('QuestionCard', () => {
       on: () => undefined,
       removeListener: () => undefined,
     };
-    const room = {
+    if (registerQuestion) registerQuestion(mEvent);
+    else liveRoom?.getUnfilteredTimelineSet().addLiveEvent(mEvent, { addToState: false });
+    const room = liveRoom ?? {
       roomId: ROOM_ID,
       getMember: (userId: string) =>
         userId === COLLEAGUE ? { userId, roomId: ROOM_ID, rawDisplayName: 'Kai' } : null,
@@ -115,12 +125,13 @@ describe('QuestionCard', () => {
         },
       }),
     };
-    const mx = {
+    if (liveRoom) liveRoom.client.store.storeRoom(liveRoom);
+    const mx = liveRoom?.client ?? ({
       getUserId: () => VIEWER,
       getRoom: (roomId: string) => (roomId === ROOM_ID ? room : null),
       on: () => undefined,
       removeListener: () => undefined,
-    } as unknown as MatrixClient;
+    } as unknown as MatrixClient);
     act(() =>
       root.render(
         <MatrixClientProvider value={mx}>
@@ -187,7 +198,7 @@ describe('QuestionCard', () => {
         expect.anything(),
         expect.objectContaining({ roomId: ROOM_ID }),
         '$root',
-        expect.objectContaining({ eventId: '$q' }),
+        expect.objectContaining({ revision: expect.objectContaining({ eventId: '$q' }) }),
         key
       );
       render(content, [reaction(VIEWER, key)]);
@@ -231,7 +242,7 @@ describe('QuestionCard', () => {
       expect.anything(),
       expect.objectContaining({ roomId: ROOM_ID }),
       '$root',
-      expect.objectContaining({ eventId: '$q' }),
+      expect.objectContaining({ revision: expect.objectContaining({ eventId: '$q' }) }),
       '🟢'
     );
     expect(buttons().every((button) => button.disabled)).toBe(true);
@@ -281,6 +292,165 @@ describe('QuestionCard', () => {
     act(() => chosen?.click());
     expect(buttons()).toEqual([chosen]);
   });
+
+  it('does not retarget an original card to a newer edit that reuses its choices', async () => {
+    const { answerQuestion: realAnswer } = await vi.importActual<
+      typeof import('../reactions/answerQuestion')
+    >('../reactions/answerQuestion');
+    answerQuestion.mockImplementationOnce(realAnswer);
+    const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+    const room = new Room(ROOM_ID, mx, VIEWER);
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$sent' });
+    const content = questionContent(QUESTION_HTML);
+    render(content, [], {
+      liveRoom: room,
+      registerQuestion: (event) => {
+        room.addKnownEvent(event);
+        // The held SDK message got an edit, but this row still displays the original.
+        event.makeReplaced(new MatrixEvent({
+          ...event.event,
+          event_id: '$new-revision',
+          origin_server_ts: 2,
+          content: {
+            'm.new_content': content,
+            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$q' },
+          },
+        }));
+      },
+    });
+    await act(async () => buttons()[1]?.click());
+    expect(send).not.toHaveBeenCalled();
+    expect(card()?.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it('updates on the first committed reference and keeps its choice over a losing reaction', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+    const room = new Room(ROOM_ID, mx, VIEWER);
+    const content = questionContent(QUESTION_HTML);
+    // Both options have the same value. Selection 2 must identify the green label.
+    const prompt = {
+      question_text: 'Which color?',
+      options: { '🔴': 'same', '1': 'same', '🟢': 'same', '2': 'same' },
+      option_labels: { '🔴': 'Red', '1': 'Red', '🟢': 'Green', '2': 'Green' },
+    };
+    render({ ...content, 'io.mindroom.interactive': prompt }, [], { liveRoom: room });
+    expect(card()?.dataset.questionCard).toBe('waiting');
+    const winner = new MatrixEvent({
+      event_id: '$winner',
+      room_id: ROOM_ID,
+      sender: AGENT,
+      type: 'io.mindroom.interactive_answer',
+      origin_server_ts: 3,
+      content: {
+        version: 1,
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+        revision_event_id: '$q',
+        selection_key: '2',
+        answerer_user_id: VIEWER,
+        'io.mindroom.suppress_push': true,
+      },
+    });
+    await act(async () => room.addLiveEvents([winner], { addToState: false }));
+    expect(card()?.dataset.questionCard).toBe('answered');
+    expect(buttons().map((button) => button.textContent)).toEqual(['🟢GreenYou chose']);
+    await act(async () => room.addLiveEvents([reaction(COLLEAGUE, '🔴')], { addToState: false }));
+    expect(buttons().map((button) => button.textContent)).toEqual(['🟢GreenYou chose']);
+  });
+
+  it.each([true, false])(
+    'live encrypted reference reaches mounted card (SDK has question: %s)',
+    async (loaded) => {
+      const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const room = new Room(ROOM_ID, mx, VIEWER);
+      onTestFinished(aggregateSyncedQuestionAnswers(mx));
+      room.currentState.setStateEvents([new MatrixEvent({
+        event_id: '$create',
+        room_id: ROOM_ID,
+        sender: VIEWER,
+        type: 'm.room.create',
+        state_key: '',
+        content: { room_version: '11' },
+      })]);
+      const rootEvent = new MatrixEvent({
+        event_id: '$root',
+        room_id: ROOM_ID,
+        sender: VIEWER,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Root' },
+      });
+      room.getUnfilteredTimelineSet().addLiveEvent(rootEvent, { addToState: false });
+      const thread = room.createThread('$root', rootEvent, [], false);
+      const content = {
+        ...questionContent(QUESTION_HTML),
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      };
+      render(content, [], {
+        liveRoom: room,
+        registerQuestion: (event) => {
+          if (loaded) thread.timelineSet.addLiveEvent(event, { addToState: false });
+        },
+      });
+      expect(!!room.findEventById('$q')).toBe(loaded);
+      const malformed = new MatrixEvent({
+        event_id: '$malformed',
+        room_id: ROOM_ID,
+        sender: AGENT,
+        type: 'io.mindroom.interactive_answer',
+        content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: 'error' } },
+      });
+      expect(() => mx.emit(ClientEvent.Event, malformed)).not.toThrow();
+      const relation = { rel_type: RelationType.Reference, event_id: '$q' };
+      const sealed = mx.getEventMapper({ decrypt: false })({
+        event_id: '$winner',
+        room_id: ROOM_ID,
+        sender: AGENT,
+        type: 'm.room.encrypted',
+        origin_server_ts: 3,
+        content: {
+          'm.relates_to': relation,
+          'io.mindroom.suppress_push': true,
+          ciphertext: 'opaque',
+        },
+      });
+      await act(async () => {
+        await room.addLiveEvents([sealed], { addToState: false });
+        mx.emit(ClientEvent.Event, sealed);
+      });
+      expect(card()?.dataset.questionCard).toBe('waiting');
+      await act(async () =>
+        sealed.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: {
+              type: 'io.mindroom.interactive_answer',
+              content: {
+                version: 1,
+                'm.relates_to': relation,
+                revision_event_id: '$q',
+                selection_key: '2',
+                answerer_user_id: VIEWER,
+                'io.mindroom.suppress_push': true,
+              },
+            },
+          }),
+        } as never)
+      );
+      expect(room.relations.getAllChildEventsForEvent('$q')).toContain(sealed);
+      expect(card()?.dataset.questionCard).toBe('answered');
+      const withdraw = (sender: string) => room.addLiveEvents([new MatrixEvent({
+        event_id: `$redaction-${sender}`,
+        room_id: ROOM_ID,
+        sender,
+        type: 'm.room.redaction',
+        origin_server_ts: 4,
+        content: { redacts: '$winner' },
+      })], { addToState: false });
+      await act(async () => withdraw('@outsider:elsewhere.org'));
+      expect(card()?.dataset.questionCard).toBe('answered');
+      await act(async () => withdraw(AGENT));
+      expect(card()?.dataset.questionCard).toBe('waiting');
+    }
+  );
 
   it('follows reactions as they come and go, from the first one on', () => {
     // None until the first reaction creates them, as the SDK does.

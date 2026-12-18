@@ -21,9 +21,9 @@ import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { htmlBlockStarts } from '../matrix/protocol/toolPositions';
 import {
   INTERACTIVE_INSTRUCTION_TEXT,
-  readInteractiveQuestion,
-  readQuestionAnswer,
-  type InteractiveQuestion,
+  readLiveQuestion,
+  readRoomQuestionAnswer,
+  type LiveQuestion,
 } from '../matrix/protocol/interactiveQuestion';
 import {
   getCachedLongTextContent,
@@ -35,12 +35,7 @@ import {
   isTrustedAgentSender,
   sanitizeContentForSender,
 } from '../matrix/protocol/untrustedContent';
-import {
-  getEditedEvent,
-  getEventReactions,
-  getLatestMessageContent,
-  trimReplyFromBody,
-} from '../matrix/room';
+import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../matrix/room';
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
 import { countWrappedLines } from '../lib/textWrap';
@@ -529,7 +524,7 @@ type RowEstimate = PollEstimateState & {
   hydratedContent?: object;
   previewUrls: readonly string[];
   previewRaws: readonly (IPreviewUrlResponse | undefined)[];
-  question?: InteractiveQuestion;
+  question?: LiveQuestion;
   questionAnswered?: boolean;
   isPoll: boolean;
   pollLanguage?: string;
@@ -613,10 +608,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     urlPreviewCacheOwner && urls.length
       ? urls.map((url) => peekUrlPreview(urlPreviewCacheOwner, url, event.getTs()))
       : NO_PREVIEWS;
-  const isAnswered = (iq: InteractiveQuestion) => {
-    const list = id && timelineSet ? getEventReactions(timelineSet, id)?.getRelations() : undefined;
-    return !!list?.length && !!readQuestionAnswer(list, iq, sender);
-  };
+  const isAnswered = (question: LiveQuestion) =>
+    !!readRoomQuestionAnswer(timelineSet?.room, question, timelineSet?.room?.myUserId ?? sender, timelineSet);
 
   const isAgent = isTrustedAgentSender(sender, event.getRoomId?.());
   const known = rowEstimates.get(event);
@@ -658,9 +651,10 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
       }
     : base;
 
-  const q = isAgent ? readInteractiveQuestion(content, event.getOriginalContent?.()) : undefined;
+  const q = isAgent ? readLiveQuestion({ event, edit: resolvedEdit, content }) : undefined;
   const answered = !!q && isAnswered(q);
-  const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
+  const optionCount = q?.prompt.options.length;
+  const qCounts = optionCount ? { total: optionCount, shown: answered ? 1 : optionCount } : undefined;
   const isSummaryMarker = !!getThreadSummaryInfo(content)?.summaryText;
   const isCanvasReceipt =
     matchesEnum(type, EventType.RoomMessage) && !longTextSource && !!readCanvasResponse(base);

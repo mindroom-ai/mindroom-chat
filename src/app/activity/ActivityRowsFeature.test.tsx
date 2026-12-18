@@ -14,10 +14,12 @@ import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { createInitializedThreadForRoot } from '../event-store/sdk/threadBootstrapSdk';
+import { aggregateSyncedQuestionAnswers } from '../matrix/client/clientSyncPolicy';
 import { markClientClosed } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import {
@@ -202,7 +204,11 @@ it('refreshes unread replies and actors as soon as a receipt target is proven', 
     );
 
     // Hold the index fixed so its batched refresh cannot hide a stale Activity row.
-    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', currentUserId: me });
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      currentUserId: me,
+    });
     if (!entry) throw new Error('Expected the thread to be indexed');
     const store = createStore();
     store.set(crossRoomThreadIndexAtom, (index) => ({
@@ -246,6 +252,115 @@ it('refreshes unread replies and actors as soon as a receipt target is proven', 
     await act(async () => renderer?.unmount());
     markClientClosed(mx);
     clearThreadReceiptTargets(me);
+    Thread.hasServerSideSupport = previousThreadSupport;
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+it('clears the mounted Needs you row when an answer decrypts without index or unread changes', async () => {
+  vi.useFakeTimers();
+  const previousThreadSupport = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  const viewer = '@alice:example.org';
+  const agent = '@mindroom_code:example.org';
+  const roomId = '!question:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  onTestFinished(aggregateSyncedQuestionAnswers(mx));
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+    const room = new Room(roomId, mx, viewer, { timelineSupport: true });
+    room.updateMyMembership('join');
+    mx.store.storeRoom(room);
+    const now = Date.now();
+    const map = mx.getEventMapper({ decrypt: false });
+    const event = (id: string, offset: number, fields: Partial<IEvent>) =>
+      map({
+        event_id: id,
+        room_id: roomId,
+        sender: agent,
+        type: 'm.room.message',
+        origin_server_ts: now + offset,
+        ...fields,
+      });
+    const root = event('$root', -3_000, {
+      sender: viewer,
+      content: { msgtype: 'm.text', body: 'Choose a report' },
+    });
+    const question = event('$question', -2_000, {
+      content: {
+        msgtype: 'm.text',
+        body: 'Which report?',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+        'io.mindroom.interactive': {
+          question_text: 'Which report?',
+          options: { '✅': 'Good', '1': 'Good' },
+        },
+      },
+    });
+    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    room.createThread('$root', root, [], false);
+    await room.addLiveEvents([question], { addToState: false });
+    const reference = { rel_type: RelationType.Reference, event_id: '$question' };
+    const answer = event('$answer', -1_000, {
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': reference },
+    });
+    await room.addLiveEvents([answer], { addToState: false });
+    mx.emit(ClientEvent.Event, answer);
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      currentUserId: viewer,
+    });
+    if (!entry) throw new Error('Expected the thread to be indexed');
+    const store = createStore();
+    store.set(crossRoomThreadIndexAtom, (index) => ({
+      ...index,
+      entries: new Map([[entry.key, entry]]),
+      bootstrapped: true,
+    }));
+    const index = store.get(crossRoomThreadIndexAtom);
+    const unreads = store.get(roomToUnreadAtom);
+    await act(async () => {
+      renderer = create(
+        <Provider store={store}>
+          <MatrixClientProvider value={mx}>
+            <ActivityRowsFeature />
+          </MatrixClientProvider>
+        </Provider>
+      );
+    });
+    expect(store.get(activityRowsAtom).rows[0]?.kind).toBe('question');
+    expect(store.get(activityNeedsYouAtom)).toBe(true);
+    await act(async () => {
+      await answer.attemptDecryption({
+        decryptEvent: async () => ({
+          clearEvent: {
+            type: 'io.mindroom.interactive_answer',
+            content: {
+              version: 1,
+              'm.relates_to': reference,
+              revision_event_id: '$question',
+              selection_key: '1',
+              answerer_user_id: viewer,
+              'io.mindroom.suppress_push': true,
+            },
+          },
+        }),
+      } as never);
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(store.get(crossRoomThreadIndexAtom)).toBe(index);
+    expect(store.get(roomToUnreadAtom)).toBe(unreads);
+    expect(store.get(activityNeedsYouAtom)).toBe(false);
+    expect(store.get(activityRowsAtom).rows[0]?.kind).not.toBe('question');
+  } finally {
+    await act(async () => renderer?.unmount());
+    markClientClosed(mx);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
     vi.useRealTimers();

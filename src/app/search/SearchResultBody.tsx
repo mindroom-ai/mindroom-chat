@@ -16,7 +16,7 @@ import { getMxIdLocalPart } from '../matrix/matrix';
 import { MessageEvent, StateEvent } from '../matrix/types/room';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import {
-  getSearchResultEffectiveContent,
+  getSearchResultPresentation,
   getSearchResultLightweightCustomBody,
   getSearchResultPreviewText,
   isSearchResultEdited,
@@ -26,6 +26,7 @@ import type { ResultItem } from './useMessageSearch';
 import * as css from './SearchResultBody.css';
 import { matchesEnum } from '../lib/matchesEnum';
 import { readCallTranscript } from '../matrix/protocol/callTranscript';
+import { readQuestionSnapshot } from '../matrix/protocol/interactiveQuestion';
 import { revealDirectionControls } from '../ui/directional';
 import { ThreadSummaryCard } from '../messages/thread-summary/ThreadSummaryCard';
 import { useThreadSummaryStateMap } from '../event-store/threads/threadSummaryState';
@@ -129,15 +130,16 @@ export function SearchResultBody({
   const mediaAutoLoad = useSettingValue(settingsAtom, 'mediaAutoLoad');
   const { event } = item;
   const trustVersion = useAgentTrustVersion(room.roomId);
-  const content = useMemo(() => {
+  const matrixEvent = useMemo(() => new MatrixEvent(event), [event]);
+  const { content, revision } = useMemo(() => {
     void trustVersion;
-    return getSearchResultEffectiveContent(event);
-  }, [event, trustVersion]);
+    const { content, replacement } = getSearchResultPresentation(event);
+    return { content, revision: replacement ? new MatrixEvent(replacement) : matrixEvent };
+  }, [event, matrixEvent, trustVersion]);
   const preview = useMemo(
     () => getSearchResultPreviewText(event, highlights, t, content),
     [event, highlights, t, content]
   );
-  const matrixEvent = useMemo(() => new MatrixEvent(event), [event]);
   // A mention opens its profile card or room here, as it does in the timeline.
   const openMention = useMentionClickHandler(room.roomId);
   const parserOptions = useMemo(
@@ -173,6 +175,16 @@ export function SearchResultBody({
   }
 
   const edited = isSearchResultEdited(event);
+  const original =
+    target.mainEventId === event.event_id ? matrixEvent : room.findEventById?.(target.mainEventId);
+  const questionSnapshot = readQuestionSnapshot(
+    content,
+    matrixEvent,
+    revision,
+    original?.getRoomId() === room.roomId && original.getSender() === matrixEvent.getSender()
+      ? original
+      : undefined
+  );
   let body: React.ReactNode;
   // A call's transcript shows as its card, open at the match, whatever the length of its body.
   if (shouldUseLightweightSearchResultBody(content) && !readCallTranscript(content)) {
@@ -194,9 +206,11 @@ export function SearchResultBody({
     );
   } else {
     const sender = event.sender;
+    // Search shows a question snapshot; Open takes the user to the live revision to answer.
     body = (
       <RenderMessageContent
         mEvent={matrixEvent}
+        questionSnapshot={questionSnapshot ?? null}
         eventId={target.mainEventId}
         roomId={room.roomId}
         eventType={event.type}

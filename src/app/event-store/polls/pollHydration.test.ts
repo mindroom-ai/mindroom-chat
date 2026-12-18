@@ -130,6 +130,10 @@ it('aborts paging and detaches all listeners before stopping the client', async 
     RelationType.Reference,
     local.getType()
   );
+  if (!collection) throw new Error('Expected the SDK poll vote collection');
+  const changes = [RelationsEvent.Add, RelationsEvent.Remove, RelationsEvent.Redaction];
+  const relationListeners = () => changes.map((event) => collection.listenerCount(event));
+  const sdkRelationListeners = relationListeners();
   const request = vi.spyOn(mx, 'fetchRelations');
   const sdkTimelineListeners = room.listenerCount(RoomEvent.Timeline);
   let finishPage: (result: Awaited<ReturnType<typeof mx.fetchRelations>>) => void = () => undefined;
@@ -144,16 +148,14 @@ it('aborts paging and detaches all listeners before stopping the client', async 
   const observer = findPollObserver(room, pollId);
   const signal = request.mock.calls[0]?.[4]?.abortSignal;
   expect(signal?.aborted).toBe(false);
-  expect(collection?.listenerCount(RelationsEvent.Add)).toBe(1);
+  expect(relationListeners()).toEqual(sdkRelationListeners.map((count) => count + 1));
   expect(local.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(2);
   const stop = vi.spyOn(mx, 'stopClient').mockImplementation(() => {
     expect(signal?.aborted).toBe(true);
     expect(mx.listenerCount(ClientEvent.Event)).toBe(0);
     expect(room.listenerCount(RoomEvent.Timeline)).toBe(sdkTimelineListeners);
     expect(root.listenerCount(MatrixEventEvent.Replaced)).toBe(0);
-    expect(collection?.listenerCount(RelationsEvent.Add)).toBe(0);
-    expect(collection?.listenerCount(RelationsEvent.Remove)).toBe(0);
-    expect(collection?.listenerCount(RelationsEvent.Redaction)).toBe(0);
+    expect(relationListeners()).toEqual(sdkRelationListeners);
     expect(local.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(1);
   });
   closeClient(mx);

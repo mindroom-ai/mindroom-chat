@@ -100,7 +100,10 @@ import {
 import { CanvasResponseReceipt } from '../canvas/CanvasResponseReceipt';
 import { readCallTranscript } from '../../matrix/protocol/callTranscript';
 import { CallTranscriptCard } from './CallTranscriptCard';
-import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
+import {
+  readLiveQuestion,
+  type QuestionSnapshot,
+} from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../question/QuestionCard';
 import { ownDirectionLine } from '../../ui/directional';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -145,6 +148,8 @@ export type RenderAgentMessageContentOptions = {
   ts?: number;
   edited?: boolean;
   contentRevisionTs?: number;
+  contentRevision?: MatrixEvent;
+  questionSnapshot?: QuestionSnapshot | null;
   content: Record<string, unknown>;
   pluginFormattedBody?: string;
   pendingSend?: boolean;
@@ -331,38 +336,35 @@ function AgentReplyBody({
       ? (getAiRunInfo(renderableContent) ?? getAiRunInfo(outerContent))?.error
       : undefined
   );
-  const question = useStableJson(
-    fromMindroomAgent && mEvent
-      ? readInteractiveQuestion(outerContent, mEvent.getOriginalContent())
-      : undefined
-  );
+  const { questionSnapshot, contentRevision, roomId, threadId, readOnly, recommendationShortcut, passive } = options;
+  const edit = contentRevision === mEvent ? undefined : contentRevision;
+  const eventId = mEvent?.getId();
+  const revisionId = edit?.getId() ?? eventId;
+  const displayed = useMemo(() => {
+    // SDK events can receive their server ID without changing the object or content.
+    void eventId;
+    void revisionId;
+    if (!fromMindroomAgent) return undefined;
+    if (questionSnapshot !== undefined) return questionSnapshot ?? undefined;
+    return mEvent && readLiveQuestion({ event: mEvent, edit, content: outerContent });
+  }, [fromMindroomAgent, questionSnapshot, mEvent, edit, outerContent, eventId, revisionId]);
+  const question = useStableJson(displayed?.prompt);
   const renderQuestionCard = useMemo(
     () =>
-      question && mEvent
+      displayed
         ? (showText: boolean) => (
             <QuestionCard
-              question={question}
-              mEvent={mEvent}
-              roomId={options.roomId ?? mEvent.getRoomId()}
-              threadId={options.threadId}
-              askedAt={options.contentRevisionTs}
-              readOnly={options.readOnly}
-              recommendationShortcut={options.recommendationShortcut}
-              passive={options.passive}
+              question={displayed}
+              roomId={roomId ?? mEvent?.getRoomId()}
+              threadId={threadId}
+              readOnly={readOnly}
+              recommendationShortcut={recommendationShortcut}
+              passive={passive}
               showText={showText}
             />
           )
         : undefined,
-    [
-      question,
-      mEvent,
-      options.roomId,
-      options.threadId,
-      options.contentRevisionTs,
-      options.readOnly,
-      options.recommendationShortcut,
-      options.passive,
-    ]
+    [displayed, roomId, mEvent, threadId, readOnly, recommendationShortcut, passive]
   );
 
   // Layer 2: DOM-native structural transforms on the cached canonical DOM.

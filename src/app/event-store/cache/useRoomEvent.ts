@@ -22,7 +22,7 @@ import {
   isEventOrderedAfter,
   isSameSenderEditEvent,
 } from '../../matrix/editEvent';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { getRedactionTargetId, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getAppliedEdit, isUsableEdit } from '../../matrix/protocol/untrustedContent';
 import { collectMessageEdits, getLatestEdit } from '../../matrix/room';
 import { findHistoryReply } from '../timeline/classicHistoryReplies';
@@ -299,9 +299,8 @@ export function useRoomEvent(
   useEffect(() => {
     if (!current) return undefined;
     const onRedaction = (event: MatrixEvent) => {
-      if (!event.isRedaction() || event.getRoomId() !== room.roomId) return;
-      const redacts: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
-      if (typeof redacts !== 'string') return;
+      const redacts = getRedactionTargetId(event);
+      if (!redacts || event.getRoomId() !== room.roomId) return;
       const state = queryClient.getQueryState<RoomEventObservation>(queryKey);
       const data = state?.data;
       const observed = observedRoomEvent(data);

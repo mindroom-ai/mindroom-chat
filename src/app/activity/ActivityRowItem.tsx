@@ -22,7 +22,7 @@ import {
 import { threadRootPluginEvent } from '../threads/cross-room/threadSignals';
 import type { ActivityRow } from './activityRows';
 import { needsYou } from './activityRows';
-import { answerQuestion } from '../messages/reactions/answerQuestion';
+import { answerQuestion, type AnswerQuestionResult } from '../messages/reactions/answerQuestion';
 import { answerApproval } from './activityActions';
 import { agentMember } from '../approvals/approvalPeople';
 import { ApprovalArguments } from '../approvals/ApprovalArguments';
@@ -83,7 +83,8 @@ type ActionState =
 /** What a row's buttons answer, so a row that comes to wait on something else starts afresh. */
 const actionTarget = (row: ActivityRow): string => {
   if (row.type === 'invite') return row.roomId;
-  return row.signals.pendingApproval?.eventId ?? row.signals.pendingQuestion?.eventId ?? '';
+  const question = row.signals.pendingQuestion;
+  return row.signals.pendingApproval?.eventId ?? question?.revision.revisionId ?? '';
 };
 
 /** The answer buttons of a row that waits for one, with their sending state and error. */
@@ -100,14 +101,26 @@ function RowActions({
   const mx = useMatrixClient();
   const [state, setState] = useState<ActionState>({ status: 'idle' });
 
-  const run = (action: () => Promise<void>, doneLabel: string) => (event: MouseEvent) => {
-    event.stopPropagation();
-    setState({ status: 'sending' });
-    action().then(
-      () => setState({ status: 'done', label: doneLabel }),
-      () => setState({ status: 'error' })
-    );
-  };
+  const run =
+    (action: () => Promise<void | AnswerQuestionResult>, doneLabel: string) =>
+    (event: MouseEvent) => {
+      event.stopPropagation();
+      setState({ status: 'sending' });
+      action().then(
+        (result) => {
+          if (result === 'stale') {
+            setState({ status: 'error' });
+            return;
+          }
+          setState({
+            status: 'done',
+            label:
+              result === 'answered' ? t('mindroomUi.messages.questionCard.answered') : doneLabel,
+          });
+        },
+        () => setState({ status: 'error' })
+      );
+    };
 
   if (state.status === 'done') {
     return (
@@ -171,24 +184,24 @@ function RowActions({
     ];
   } else if (row.kind === 'question' && row.signals.pendingQuestion && room) {
     const question = row.signals.pendingQuestion;
-    const threadId = row.entry.threadRootId;
-    buttons = question.options.map((option) => (
+    const { threadRootId, threadBundle } = row.entry;
+    buttons = question.prompt.options.map((option) => (
       <Button
         key={option.key}
         size="300"
         variant="Primary"
-        fill={option.key === question.recommendedKey ? 'Solid' : 'Soft'}
+        fill={option.key === question.prompt.recommendedKey ? 'Solid' : 'Soft'}
         radii="300"
         className={css.ActionButton}
         disabled={busy}
         onClick={run(
-          () => answerQuestion(mx, room, threadId, question, option.key),
-          t('activity.actions.answered', { label: option.label })
+          () => answerQuestion(mx, room, threadRootId, question, option.key, { bundle: threadBundle }),
+          t('featureUi.quickCapture.list.sent')
         )}
       >
         <Text size="B300" {...ownDirectionBlock}>
           {option.label}
-          {option.key === question.recommendedKey && (
+          {option.key === question.prompt.recommendedKey && (
             <> · {t('mindroomUi.messages.questionCard.recommended')}</>
           )}
         </Text>
@@ -279,7 +292,7 @@ export const ActivityRowItem = memo(function ActivityRowItem({
     const { approval } = row.signals.pendingApproval;
     preview = contactApprovalHeading([approval], t) ?? revealDirectionControls(approval.toolName);
   } else if (row.kind === 'question' && row.signals.pendingQuestion) {
-    preview = revealDirectionControls(row.signals.pendingQuestion.text);
+    preview = revealDirectionControls(row.signals.pendingQuestion.prompt.text);
   } else if (row.signals.lastOtherReply) {
     preview = replyPreview ?? threadPreviewText(t, row.signals.lastOtherReply.preview);
   } else if (!row.signals.lastReply) {

@@ -1,11 +1,25 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import { Direction, MatrixClient, MatrixEvent, Room, type IRoomEvent } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  INTERACTIVE_ANSWER_EVENT,
+  readLiveQuestion,
+  readRoomQuestionAnswer,
+} from '../../matrix/protocol/interactiveQuestion';
+import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import { getEditedEvent } from '../../matrix/room';
+import { createSessionId } from '../../matrix/session/sessions';
+import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
+import { loadLatestCachedRoomEvents, resetCacheStoreForTesting } from '../cache/db';
+import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
+import { createEnginePersistFacade } from '../engine/enginePersistFacade';
+import { prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import {
   getHistoryReplies,
   getShownHistoryReplies,
-  takePageThreadEvents,
+  takePageHistoryEvents,
 } from './classicHistoryReplies';
 import { paginateRoomHistory } from '../sdk/roomHistoryPageSdk';
 
@@ -108,7 +122,7 @@ describe('paginateRoomHistory', () => {
       expect(edge.getEvents().map((event) => event.getId())).toEqual(['$kept']);
       expect(live.getEvents().map((event) => event.getId())).toEqual(['$barrier']);
       expect(getHistoryReplies([edge]).map((event) => event.getId())).toEqual(['$keptReply']);
-      expect(takePageThreadEvents(edge).map((event) => event.getId())).toEqual(['$keptReply']);
+      expect(takePageHistoryEvents(edge).map((event) => event.getId())).toEqual(['$keptReply']);
       expect(edge.getBackwardPaginationTokenForCache()).toBeUndefined();
     }
   );
@@ -159,7 +173,7 @@ describe('paginateRoomHistory', () => {
     expect(request).not.toHaveBeenCalled();
     expect(edge.getEvents()).toEqual([]);
     expect(getHistoryReplies([edge])).toEqual([]);
-    expect(takePageThreadEvents(edge)).toEqual([]);
+    expect(takePageHistoryEvents(edge)).toEqual([]);
   });
 
   it('keeps no replies for the other views, and a redaction of an older event stays out quietly', async () => {
@@ -202,12 +216,12 @@ describe('paginateRoomHistory', () => {
   });
 });
 
-describe('takePageThreadEvents', () => {
+describe('takePageHistoryEvents', () => {
   it('hands the cache each page thread events once, with a reaction that came before its reply', async () => {
     const { mx, room, edge, request } = setup([reactionTo('$reply'), raw('$b', 4)]);
     await paginateRoomHistory(mx, room, edge, true, 50, true);
     // The reaction's reply, and so its thread, is not known yet.
-    expect(takePageThreadEvents(edge)).toEqual([]);
+    expect(takePageHistoryEvents(edge)).toEqual([]);
 
     request.mockImplementation(async () => ({
       chunk: [raw('$edit', 3, editOf('$reply')), raw('$reply', 2, inThread), raw('$root', 1)],
@@ -216,13 +230,141 @@ describe('takePageThreadEvents', () => {
     }));
     await paginateRoomHistory(mx, room, edge, true, 50, true);
 
-    const held = takePageThreadEvents(edge);
+    const held = takePageHistoryEvents(edge);
     expect(held.map((event) => [event.getId(), event.threadRootId])).toEqual([
       ['$edit', '$root'],
       ['$reply', '$root'],
       ['$reaction', '$root'],
     ]);
-    expect(takePageThreadEvents(edge)).toEqual([]);
+    expect(takePageHistoryEvents(edge)).toEqual([]);
+  });
+
+  const questionScopes = ['thread', 'room', 'encrypted room'];
+  it.each(questionScopes)('restores the winning answer in %s history', async (scope) => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    onTestFinished(() => {
+      resetCacheStoreForTesting();
+      vi.unstubAllGlobals();
+    });
+    const agent = '@mindroom_code:example.org';
+    const winner = '@bob:example.org';
+    const loser = '@charlie:example.org';
+    const question = {
+      ...raw('$question', 2, {
+        ...(scope === 'thread' ? inThread : {}),
+        'io.mindroom.interactive': {
+          question_text: 'Which report?',
+          options: { '✅': 'Good', '1': 'Good', '❌': 'Bad', '2': 'Bad' },
+        },
+      }),
+      sender: agent,
+    };
+    const answer: IRoomEvent = {
+      ...raw('$winner', 5),
+      sender: agent,
+      type: INTERACTIVE_ANSWER_EVENT,
+      content: {
+        version: 1,
+        revision_event_id: '$question',
+        selection_key: '1',
+        answerer_user_id: winner,
+        'io.mindroom.suppress_push': true,
+        'm.relates_to': { rel_type: 'm.reference', event_id: '$question' },
+      },
+    };
+    const reaction: IRoomEvent = {
+      ...reactionTo('$question'),
+      sender: loser,
+      origin_server_ts: 6,
+      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$question', key: '❌' } },
+    };
+    const encrypted = scope === 'encrypted room';
+    const clear = { type: answer.type, content: answer.content };
+    const sealed = {
+      ...answer,
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': answer.content['m.relates_to'], ciphertext: 'opaque' },
+    };
+    const { mx, room, edge, request } = setup(
+      encrypted
+        ? [sealed, raw('$newer', 4), question, raw('$root', 1)]
+        : [reaction, answer, raw('$newer', 4)]
+    );
+    if (encrypted) vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+    const pageIds = (timeline: typeof edge) => timeline.getEvents().map((event) => event.getId());
+    const viewer = mx.getSafeUserId();
+    trustAgentsOfViewer(viewer);
+    const sessionId = createSessionId(mx.getHomeserverUrl(), viewer);
+    const { persistRoomEventCache } = createEnginePersistFacade({ sessionId }).forRoom(room);
+    const persist = (ids: string[]) =>
+      persistRoomEventCache([
+        ...edge.getEvents().filter((event) => ids.includes(event.getId() ?? '')),
+        ...takePageHistoryEvents(edge),
+      ]);
+    if (!encrypted) {
+      await paginateRoomHistory(mx, room, edge, true, 50, true);
+      expect(pageIds(edge)).toEqual(['$newer']);
+      persist(['$newer']);
+      await vi.waitFor(async () =>
+        expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$newer')).toBeDefined()
+      );
+      request.mockResolvedValue({ chunk: [question, raw('$root', 1)], start: 'oldest' });
+    }
+    await paginateRoomHistory(mx, room, edge, true, 50, true);
+
+    const selected = (currentRoom: Room, timeline: typeof edge) => {
+      const replies = getShownHistoryReplies(currentRoom, [timeline], FILTERS);
+      expect(replies.map((reply) => reply.getId())).toEqual(scope === 'thread' ? ['$question'] : []);
+      expect(pageIds(timeline)).not.toContain('$winner');
+      const event = (scope === 'thread' ? replies : timeline.getEvents()).find(
+        (candidate) => candidate.getId() === '$question'
+      );
+      const shown = event && readLiveQuestion({ event, content: event.getContent() });
+      return shown && readRoomQuestionAnswer(currentRoom, shown, viewer);
+    };
+    const expected = { key: '✅', senderId: winner };
+    expect(selected(room, edge)).toEqual(encrypted ? undefined : expected);
+    persist(['$root', '$question', ...(encrypted ? ['$newer'] : [])]);
+    await vi.waitFor(async () =>
+      expect(await loadCachedRoomEvent(sessionId, ROOM_ID, '$root')).toBeDefined()
+    );
+
+    if (encrypted) resetCacheStoreForTesting();
+    const { mx: coldMx, room: coldRoom, edge: coldEdge } = setup([]);
+    if (scope === 'thread') {
+      await vi.waitFor(async () =>
+        expect(await loadCachedThreadEvent(sessionId, ROOM_ID, '$root', '$reaction')).toBeDefined()
+      );
+      await keepCachedHistoryReplies({
+        mx: coldMx,
+        room: coldRoom,
+        timeline: coldEdge,
+        sessionId,
+        from: { eventId: '$root', ts: 1 },
+      });
+    } else {
+      const { events, beforeToken } = await loadLatestCachedRoomEvents(sessionId, ROOM_ID, 50);
+      if (encrypted) {
+        expect(events.find((event) => event.event_id === '$winner')).toMatchObject(sealed);
+        type CryptoBackend = Parameters<MatrixEvent['attemptDecryption']>[0];
+        const decryptEvent: CryptoBackend['decryptEvent'] = async () => ({ clearEvent: clear });
+        const crypto = { decryptEvent } as CryptoBackend;
+        vi.spyOn(coldMx, 'decryptEventIfNeeded').mockImplementation((event) =>
+          event.getDecryptionPromise() ??
+          (event.shouldAttemptDecryption() ? event.attemptDecryption(crypto) : Promise.resolve())
+        );
+      }
+      await prependCachedRoomTimeline({
+        mx: coldMx,
+        room: coldRoom,
+        events: events.map(coldMx.getEventMapper()).reverse(),
+        firstTimeline: coldEdge,
+        beforeToken,
+        showThreadRepliesInRoom: true,
+      });
+      expect(pageIds(coldEdge)).toEqual(['$root', '$question', '$newer']);
+    }
+    await vi.waitFor(() => expect(selected(coldRoom, coldEdge)).toEqual(expected));
   });
 });
 

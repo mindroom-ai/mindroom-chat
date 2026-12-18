@@ -201,7 +201,7 @@ export function ThreadPeek({
       isFoldedSecretRequestEvent(reply, mx.getUserId() ?? undefined, room, revision?.content)
     )
       return undefined;
-    return { reply, content, loaded, edited: !!revision?.shown };
+    return { reply, content, loaded, edit: revision?.shown };
   };
   const resolveReply = (event: MatrixEvent) =>
     foldedReplyIds.has(event.getId() ?? '') ? undefined : resolveVisibleReply(event);
@@ -231,7 +231,7 @@ export function ThreadPeek({
   const caption =
     reply && attachments.sends.find(({ anchor }) => anchor.getId() === reply.getId())?.caption;
   const resolvedCaption = caption && resolveVisibleReply(caption);
-  const { reply: bodyEvent, content, edited } = resolvedCaption ?? selected ?? {};
+  const { reply: bodyEvent, content, edit } = resolvedCaption ?? selected ?? {};
   const captionLoaded = resolvedCaption?.loaded;
   const trackedReply = loadedLink ?? loaded;
   const tracked = useMemo(
@@ -365,7 +365,8 @@ export function ThreadPeek({
                   eventType={bodyEvent.getType()}
                   displayName={name}
                   ts={bodyEvent.getTs()}
-                  edited={edited}
+                  edited={!!edit}
+                  contentRevision={edit ?? bodyEvent}
                   msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
                   getContent={(() => content) as <T>() => T}
                   htmlReactParserOptions={htmlReactParserOptions}

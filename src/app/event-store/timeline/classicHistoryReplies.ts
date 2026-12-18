@@ -1,11 +1,12 @@
 import {
-  EventType,
   RelationType,
   THREAD_RELATION_TYPE,
   type EventTimeline,
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
+import { getQuestionAnswerRelations } from '../../matrix/protocol/interactiveQuestion';
+import { getEventReactions } from '../../matrix/room';
 import { getLinkedTimelines } from './linkedTimelines';
 import { isRenderableEvent } from './roomTimelineEvents';
 
@@ -64,45 +65,64 @@ export const keepHistoryReplies = (
 };
 
 /**
- * The thread events (replies, their edits and reactions) of the server pages each timeline took,
- * until the cache saves them: the room's own save takes only what its timelines hold.
+ * Events of a server page that bypassed the timeline, held until the cache saves them.
  */
 const unsavedByTimeline = new WeakMap<EventTimeline, MatrixEvent[]>();
 
 /**
- * Holds for the cache the thread events of a server page `timeline` took, and the reactions to its
- * new replies `kept` that came with a newer page, before their reply: they are in its thread now.
+ * Holds a page's thread events and out-of-timeline answers for the cache.
+ * Relations can have arrived on a newer page before the parent was known.
  */
-export const holdPageThreadEvents = (
+export const holdPageHistoryEvents = (
   room: Room,
   timeline: EventTimeline,
   threadedEvents: MatrixEvent[],
-  kept: MatrixEvent[]
+  kept: MatrixEvent[],
+  placed: MatrixEvent[],
+  unplaced: MatrixEvent[]
 ): void => {
-  const lateReactions = kept.flatMap((reply) => {
+  const timelineSet = room.getUnfilteredTimelineSet();
+  const lateRelations = kept.flatMap((reply) => {
     const replyId = reply.getId();
     const rootId = reply.threadRootId;
     if (!replyId || !rootId) return [];
-    const reactions = room.relations
-      .getChildEventsForEvent(replyId, RelationType.Annotation, EventType.Reaction)
-      ?.getRelations();
-    return (reactions ?? []).filter((reaction) => {
-      if (reaction.threadRootId) return false;
-      reaction.setThreadId(rootId);
+    return [
+      ...(getEventReactions(timelineSet, replyId)?.getRelations() ?? []),
+      ...(getQuestionAnswerRelations(timelineSet, replyId)?.getRelations() ?? []),
+    ].filter((child) => {
+      if (child.threadRootId) return false;
+      child.setThreadId(rootId);
       return true;
     });
+  });
+  const roomAnswers = placed.flatMap((parent) => {
+    const id = parent.getId();
+    if (!id) return [];
+    return (getQuestionAnswerRelations(timelineSet, id)?.getRelations() ?? []).filter(
+      (answer) => !timelineSet.findEventById(answer.getId()!)
+    );
+  });
+  // A same-page room parent can now be placed before its encrypted reference has a clear type.
+  const sealedRoomReferences = unplaced.filter((event) => {
+    if (!event.isEncrypted() || !event.isRelation(RelationType.Reference)) return false;
+    if (event.getClearContent() && !event.isDecryptionFailure()) return false;
+    const parentId = event.relationEventId;
+    const parent = parentId ? timelineSet.findEventById(parentId) : undefined;
+    return !!parent && parent.getSender() === event.getSender();
   });
   // A thread's root is a room event as well, saved with the room's own.
   const events = [
     ...threadedEvents.filter((event) => event.threadRootId !== event.getId()),
-    ...lateReactions,
+    ...lateRelations,
+    ...roomAnswers,
+    ...sealedRoomReferences,
   ];
   if (events.length === 0) return;
   unsavedByTimeline.set(timeline, [...(unsavedByTimeline.get(timeline) ?? []), ...events]);
 };
 
-/** The thread events held for the cache with `timeline`, handed out once. */
-export const takePageThreadEvents = (timeline: EventTimeline): MatrixEvent[] => {
+/** The out-of-timeline events held for the cache with `timeline`, handed out once. */
+export const takePageHistoryEvents = (timeline: EventTimeline): MatrixEvent[] => {
   const events = unsavedByTimeline.get(timeline) ?? [];
   unsavedByTimeline.delete(timeline);
   return events;

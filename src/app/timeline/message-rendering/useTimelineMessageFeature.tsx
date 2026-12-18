@@ -872,6 +872,7 @@ export const useTimelineMessageFeature = ({
         ts: event.getTs(),
         edited: !!editedEvent || !!event.replacingEvent(),
         contentRevisionTs: workflowRunCardUpdatedAt(event, editedEvent),
+        contentRevision: editedEvent ?? event,
         pendingSend,
         failedSend,
         getContent: (() => content) as <T>() => T,

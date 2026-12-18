@@ -15,6 +15,7 @@ import {
 } from '../threads/cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../threads/cross-room/threadSignals';
 import { getThreadSignalsReader } from '../threads/cross-room/threadSignalsReader';
+import { useRoomSignalsVersion } from '../threads/cross-room/useWaitingSignals';
 import { receiptThreadIds } from '../threads/overview/threadOverviewRefreshCounter';
 import { buildActivityRows, type ActivityRow, type ActivityRowsResult } from './activityRows';
 import { readActivityInvites } from './activityInvites';
@@ -27,15 +28,18 @@ const QUIET: ThreadSignals = {
   automation: false,
 };
 
-/**
- * Activity's rows from the cross-room thread index and the pending invites, rebuilt when the
- * index or a room's unread counts change, every minute, and when a snooze ends; a thread's signals
- * come from the client's shared cache.
- */
+/** Activity's rows from the cross-room index, the client's shared signals cache and pending invites. */
 const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } => {
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
   const index = useAtomValue(crossRoomThreadIndexAtom);
+  const roomKey = useMemo(
+    () =>
+      [...new Set(Array.from(index.entries.values(), ({ roomId }) => roomId))].sort().join('\0'),
+    [index.entries]
+  );
+  const roomIds = useMemo(() => (roomKey ? roomKey.split('\0') : []), [roomKey]);
+  const { version: signalsVersion } = useRoomSignalsVersion(mx, roomIds, { enabled: !!roomKey });
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const inviteIds = useAtomValue(allInvitesAtom);
   const showAutomations = useAtomValue(activityShowAutomationsAtom);
@@ -95,6 +99,7 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
     receiptRevision,
     roomUnreads,
     showAutomations,
+    signalsVersion,
     userId,
   ]);
   return { result, now };

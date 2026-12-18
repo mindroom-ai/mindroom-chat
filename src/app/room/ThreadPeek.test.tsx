@@ -671,6 +671,39 @@ describe('Thread Peek on message links', () => {
     expect(remove.mock.calls).toContainEqual(tracked);
   });
 
+  it('matches a committed answer to the revision the peek actually shows', () => {
+    const original = event('$question', 'Should I merge?', {
+      root: ROOT,
+      ts: 20,
+      content: {
+        'io.mindroom.interactive': {
+          question_text: 'Should I merge?',
+          options: { '✅': 'yes', '1': 'yes' },
+        },
+      },
+    });
+    edit(original, { body: 'A retracted revision.' });
+    const editId = original.replacingEvent()?.getId();
+    expect(editId).toBeDefined();
+    f.room.redactedBundledEdits.add(editId!);
+    f.summary.mockReturnValue(original);
+    f.room.relations.aggregateChildEvent(
+      event('$winner', '', {
+        type: 'io.mindroom.interactive_answer',
+        content: {
+          version: 1,
+          'm.relates_to': { rel_type: 'm.reference', event_id: '$question' },
+          revision_event_id: '$question',
+          selection_key: '1',
+          answerer_user_id: ME,
+          'io.mindroom.suppress_push': true,
+        },
+      })
+    );
+    render(f.view());
+    expect(openPeek().getByText('You chose')).toBeTruthy();
+  });
+
   it('cannot drop another reader’s live frames when its SDK copy is stale', () => {
     edit(f.first, { body: 'A stale final edit.', 'io.mindroom.stream_status': 'completed' });
     f.store.ingest(

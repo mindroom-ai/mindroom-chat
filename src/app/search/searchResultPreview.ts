@@ -90,56 +90,36 @@ export const getSearchResultBodySnippet = (
   return `${prefix}${body.slice(from, to).trim()}${suffix}`;
 };
 
-const getSerializedReplacementContent = (
-  event: IEventWithRoomId
-): IEventWithRoomId['content'] | undefined => {
+const getSerializedReplacement = (event: IEventWithRoomId) => {
   const replacement = getSameSenderBundledEdit(event);
-  if (!replacement || !isRecord(replacement.content)) return undefined;
-
-  const replacementNewContent = replacement.content['m.new_content'];
-  if (isRecord(replacementNewContent)) {
-    return replacementNewContent;
-  }
-
-  return replacement.content;
+  return replacement && isRecord(replacement.content) ? replacement : undefined;
 };
 
-const getLatestContent = (event: IEventWithRoomId): IEventWithRoomId['content'] => {
-  const relation = event.content?.['m.relates_to'];
-  const inlineNewContent = event.content?.['m.new_content'];
-  if (relation?.rel_type === RelationType.Replace && isRecord(inlineNewContent)) {
-    return inlineNewContent;
-  }
-
-  const serializedReplacementContent = getSerializedReplacementContent(event);
-  if (serializedReplacementContent) {
-    return serializedReplacementContent;
-  }
-
-  if (isRecord(inlineNewContent)) {
-    return inlineNewContent;
-  }
-
-  return event.content;
+/** A hit displays its own content snapshot, not revisions that arrived on sync later. */
+export const getSearchResultPresentation = (event: IEventWithRoomId) => {
+  const directEdit =
+    event.content?.['m.relates_to']?.rel_type === RelationType.Replace &&
+    isRecord(event.content?.['m.new_content']);
+  const replacement = directEdit ? undefined : getSerializedReplacement(event);
+  const source = replacement?.content ?? event.content;
+  const newContent = source?.['m.new_content'];
+  return {
+    content: sanitizeContentForSender(
+      isRecord(newContent) ? newContent : source,
+      event.sender,
+      isTrustedAgentSender(event.sender, event.room_id)
+    ),
+    replacement,
+  };
 };
 
-/**
- * A hit's latest content as the timeline reads its event: the same shape and agent-key checks,
- * and an agent's tool markers back in its text. Every preview of a hit starts from this.
- */
-export const getSearchResultEffectiveContent = (
-  event: IEventWithRoomId
-): IEventWithRoomId['content'] =>
-  sanitizeContentForSender(
-    getLatestContent(event),
-    event.sender,
-    isTrustedAgentSender(event.sender, event.room_id)
-  );
+export const getSearchResultEffectiveContent = (event: IEventWithRoomId) =>
+  getSearchResultPresentation(event).content;
 
 export const isSearchResultEdited = (event: IEventWithRoomId): boolean =>
   event.content?.['m.relates_to']?.rel_type === RelationType.Replace ||
   isRecord(event.content?.['m.new_content']) ||
-  !!getSerializedReplacementContent(event);
+  !!getSerializedReplacement(event);
 
 export const shouldUseLightweightSearchResultBody = (
   content: IEventWithRoomId['content']

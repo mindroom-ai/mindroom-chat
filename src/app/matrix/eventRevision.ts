@@ -3,6 +3,7 @@ import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEven
 import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
+import { isEventId } from '../lib/matrixIds';
 
 export type ReplacementRevision = {
   readonly eventId: string;
@@ -184,6 +185,13 @@ export const collectEmbeddedRelationEventIds = (
   };
   rawEvents.forEach(collect);
   return eventIds;
+};
+
+/** An exact sync redaction target, not proof that the redaction was authorized. */
+export const getRedactionTargetId = (event: MatrixEvent): string | undefined => {
+  if (!event.isRedaction()) return undefined;
+  const target: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
+  return isEventId(target) ? target : undefined;
 };
 
 /** Whether the SDK redacted this event in place or accepted its redaction from a bundle alone. */

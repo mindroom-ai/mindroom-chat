@@ -1,8 +1,16 @@
-import { ClientEvent, Filter, MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  Filter,
+  MatrixClient,
+  MatrixEventEvent,
+  RelationType,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
 import { buildFeatureSupportMap, Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { readCachedSpecVersions } from '../cachedSpecVersions';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { isEventId } from '../../lib/matrixIds';
 import { getSafeLocalStorage, removeStorageItemSafe } from '../../lib/safeLocalStorage';
 import { isClientClosed, onClientClose } from './closeClient';
 import { dropRoomsForgottenElsewhere } from './roomsForgottenElsewhere';
@@ -14,6 +22,8 @@ import { relistThreadsAfterGaps } from './threadListGaps';
 import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepSyncedEdits } from './syncedEdits';
+import { aggregateQuestionAnswer, INTERACTIVE_ANSWER_EVENT } from '../protocol/interactiveQuestion';
+import { isTrustedMindroomAgent } from '../protocol/agentTrustStore';
 import { emptySupersededJobsState } from './supersededJobsState';
 import { keepUnsentMessages } from './unsentMessages';
 import { recordRecentLiveEvents } from './recentLiveEvents';
@@ -88,6 +98,37 @@ export const clearSyncFilterIds = (userId: string): void => {
   );
 };
 
+/** The SDK buffers non-annotation relations on unopened threads until their first page. */
+export const aggregateSyncedQuestionAnswers = (mx: MatrixClient) => {
+  const aggregate = (event: MatrixEvent) => {
+    const targetId = event.relationEventId;
+    if (
+      !isEventId(targetId) ||
+      !event.isRelation(RelationType.Reference) ||
+      event.isState() ||
+      event.isRedacted()
+    )
+      return;
+    const room = mx.getRoom(event.getRoomId());
+    if (!room) return;
+    if (event.getType() === INTERACTIVE_ANSWER_EVENT)
+      aggregateQuestionAnswer(room, event, targetId);
+    // An unopened thread can hold this outside the events the SDK normally decrypts on sync.
+    // The encrypted envelope exposes the reference, but not its plaintext event type.
+    else if (
+      event.shouldAttemptDecryption() &&
+      isTrustedMindroomAgent(event.getSender(), mx.getUserId(), room)
+    )
+      void mx.decryptEventIfNeeded(event).catch(() => undefined);
+  };
+  mx.on(ClientEvent.Event, aggregate);
+  mx.on(MatrixEventEvent.Decrypted, aggregate);
+  return () => {
+    mx.off(ClientEvent.Event, aggregate);
+    mx.off(MatrixEventEvent.Decrypted, aggregate);
+  };
+};
+
 const countedClients = new WeakSet<MatrixClient>();
 
 /** Starts syncing: bounded timelines, lazy-loaded members, threads and live reply frames. */
@@ -114,6 +155,7 @@ export const startClient = async (
     onClientClose(mx, keepRedactionsInSavedSync(mx, isNavigationMotionActive, isInteractionActive));
     dropRoomsForgottenElsewhere(mx);
     keepSyncedEdits(mx);
+    onClientClose(mx, aggregateSyncedQuestionAnswers(mx));
     emptySupersededJobsState(mx);
     onClientClose(mx, keepUnthreadedReceiptEvents(mx));
     onClientClose(mx, keepEncryptedRoomCounts(mx));

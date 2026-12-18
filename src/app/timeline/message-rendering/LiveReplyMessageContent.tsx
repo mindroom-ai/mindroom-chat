@@ -99,6 +99,7 @@ export function LiveReplyMessageContent({
       {...props}
       msgType={typeof content.msgtype === 'string' ? content.msgtype : props.msgType}
       getContent={getLiveContent}
+      contentRevision={held ? (edit ?? mEvent) : props.contentRevision}
       urlPreview={urlPreview && !live}
     />
   );

@@ -10,6 +10,7 @@ import {
   RelationType,
   Room,
   RoomEvent,
+  type IEvent,
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
@@ -20,9 +21,11 @@ import { buildActivityRows, unreadCount } from '../../activity/activityRows';
 import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
+import { aggregateSyncedQuestionAnswers } from '../../matrix/client/clientSyncPolicy';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
+import { answerQuestion } from '../../messages/reactions/answerQuestion';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
@@ -111,6 +114,23 @@ const question = (id: string, ts: number) =>
       },
     },
   });
+
+const committedAnswer = {
+  event_id: '$winner',
+  room_id: ROOM_ID,
+  sender: AGENT,
+  type: 'io.mindroom.interactive_answer',
+  origin_server_ts: 2500,
+  unsigned: {},
+  content: {
+    version: 1,
+    'm.relates_to': { rel_type: RelationType.Reference, event_id: '$q' },
+    revision_event_id: '$q',
+    selection_key: '2',
+    answerer_user_id: BOB,
+    'io.mindroom.suppress_push': true,
+  },
+} satisfies IEvent;
 
 const triggerHealth = (ts: number, sender = AGENT, status = 'failed') =>
   event({
@@ -222,7 +242,7 @@ describe('readThreadSignals', () => {
     const local = { waiting: [pending], repliesRead: true };
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
     expect(readThreadSignals(room, ROOT, ME, NOW, undefined, local)).toMatchObject({
-      pendingQuestion: { eventId: '$pending' },
+      pendingQuestion: { revision: { eventId: '$pending' } },
       newCount: 0,
     });
     expect(
@@ -465,14 +485,15 @@ describe('readThreadSignals', () => {
   it('finds an unanswered agent question with its emoji options', async () => {
     const { room } = await setup(ME, [question('$q', 2000)]);
 
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toEqual({
-      eventId: '$q',
-      senderId: AGENT,
-      text: 'Which deck should I polish?',
-      options: [
-        { key: '✅', label: 'v3 final' },
-        { key: '📄', label: 'v4 draft' },
-      ],
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toMatchObject({
+      revision: { eventId: '$q', revisionId: '$q', senderId: AGENT },
+      prompt: {
+        text: 'Which deck should I polish?',
+        options: [
+          { key: '✅', label: 'v3 final', value: 'v3', selectionKey: '1' },
+          { key: '📄', label: 'v4 draft', value: 'v4', selectionKey: '2' },
+        ],
+      },
     });
   });
 
@@ -510,7 +531,7 @@ describe('readThreadSignals', () => {
 
     // A thread-list refresh changes the conversational reply while the SDK still shows the title.
     setBundledReply(question('$question', 3000));
-    expect(read().pendingQuestion).toMatchObject({ eventId: '$question' });
+    expect(read().pendingQuestion).toMatchObject({ revision: { eventId: '$question' } });
   });
 
   it('refreshes cached fallback signals when only the matching latest event gains an edit', async () => {
@@ -550,12 +571,12 @@ describe('readThreadSignals', () => {
   it('stops waiting on a question nobody answered once it is a week old', async () => {
     const { room } = await setup(ME, [question('$q', 2000)]);
     expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
-      pendingQuestion: { eventId: '$q' },
+      pendingQuestion: { revision: { eventId: '$q' } },
       waitsUntil: 2000 + QUESTION_WAITS_MS,
     });
     expect(
       readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS - 1).pendingQuestion
-    ).toMatchObject({ eventId: '$q' });
+    ).toMatchObject({ revision: { eventId: '$q' } });
     // It lapses at waitsUntil itself, when a view's timer reads it again, as an approval does.
     const lapsed = readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS);
     expect(lapsed.pendingQuestion).toBeUndefined();
@@ -594,7 +615,7 @@ describe('readThreadSignals', () => {
       content: { 'com.mindroom.original_sender': ME },
     });
     const { room: mine } = await setup(ME, [relay, asks('$q', '$relay')]);
-    expect(readThreadSignals(mine, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(mine, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
   });
 
   it("drops a question someone else answered, and keeps one with only the agent's own options", async () => {
@@ -609,9 +630,211 @@ describe('readThreadSignals', () => {
       });
     const { room } = await setup(ME, [question('$q', 2000)]);
     room.getUnfilteredTimelineSet().relations.aggregateChildEvent(react(AGENT, '✅'));
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
     room.getUnfilteredTimelineSet().relations.aggregateChildEvent(react(BOB, '✅'));
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+  });
+
+  it('closes a question on a live reference to an unopened thread reply without adding unread', async () => {
+    const { mx, room } = await setup(ME, [question('$q', 2000)]);
+    const before = readThreadSignals(room, ROOT, ME, NOW);
+    expect(before.pendingQuestion?.revision.eventId).toBe('$q');
+    const receipt = new MatrixEvent({ ...committedAnswer });
+    onTestFinished(aggregateSyncedQuestionAnswers(mx));
+    await room.addLiveEvents([receipt], { addToState: false });
+    mx.emit(ClientEvent.Event, receipt);
+    const after = readThreadSignals(room, ROOT, ME, NOW);
+    expect(after.pendingQuestion).toBeUndefined();
+    expect(after.hasUnansweredQuestion).toBeFalsy();
+    expect(after.newCount).toBe(before.newCount);
+    expect(after.lastReply).toEqual(before.lastReply);
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$loser' });
+    await answerQuestion(mx, room, ROOT, before.pendingQuestion!, '✅', {});
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(['10', '11', 'org.matrix.hydra.11'])(
+    'applies a v%s receipt redaction after saved sync saw the answer before its parent',
+    async (version) => {
+      const { mx, room, thread } = await setup(ME, []);
+      onTestFinished(aggregateSyncedQuestionAnswers(mx));
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          event_id: '$create',
+          room_id: ROOM_ID,
+          sender: AGENT,
+          type: 'm.room.create',
+          state_key: '',
+          content: { creator: AGENT, room_version: version },
+        }),
+      ]);
+      expect(room.getVersion()).toBe(version);
+      const winner = new MatrixEvent(structuredClone(committedAnswer));
+      await room.addLiveEvents([winner], { addToState: false, fromCache: true });
+      expect(room.findEventById('$winner')).toBeUndefined();
+      expect(thread.replayEvents?.some((event) => event.getId() === '$winner')).not.toBe(true);
+      expect(room.relations.getAllChildEventsForEvent('$q')).toContain(winner);
+      thread.addEvents([question('$q', 2000)], false);
+      await vi.waitFor(() => expect(room.findEventById('$q')).toBeDefined());
+      const read = () => readThreadSignals(room, ROOT, ME, NOW).pendingQuestion;
+      expect(read()).toBeUndefined();
+      const redact = async (id: string, sender: string) => {
+        const redaction = mx.getEventMapper()({
+          event_id: id,
+          room_id: ROOM_ID,
+          sender,
+          type: 'm.room.redaction',
+          origin_server_ts: 3000,
+          ...(version === '10'
+            ? { redacts: '$winner', content: {} }
+            : { content: { redacts: '$winner' } }),
+        });
+        await room.addLiveEvents([redaction], { addToState: false, fromCache: true });
+        return redaction;
+      };
+      const rejected = await redact('$wrong-server', '@outsider:elsewhere.org');
+      expect(rejected.event.redacts).toBeUndefined();
+      expect(rejected.event.content?.redacts).toBeUndefined();
+      expect(read()).toBeUndefined();
+      await redact('$right-server', AGENT);
+      expect(read()?.revision.eventId).toBe('$q');
+      expect(winner.isRedacted()).toBe(true);
+      await room.addLiveEvents([new MatrixEvent(structuredClone(committedAnswer))], {
+        addToState: false,
+        fromCache: true,
+      });
+      expect(read()?.revision.eventId).toBe('$q');
+    }
+  );
+
+  it('answers a detached io.mindroom.latest_reply question only before a winner arrives', async () => {
+    const root = event({ id: ROOT, ts: 1000, sender: ME });
+    const title = event({
+      id: '$title',
+      ts: 4000,
+      sender: AGENT,
+      content: {
+        msgtype: 'm.notice',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+        body: 'Trip planning',
+        'io.mindroom.thread_summary': { version: 1, summary: 'Trip planning' },
+      },
+    });
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': {
+          count: 2,
+          latest_event: title.event,
+          'io.mindroom.latest_reply': question('$q', 2000).event,
+        },
+      },
+    });
+    const { mx, room, thread } = await setup(root, []);
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+    vi.mocked(mx.http.authedRequest).mockResolvedValue({ chunk: [title.event], next_batch: 'older' });
+    await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
+    expect(room.findEventById('$q')).toBeUndefined();
+    const pending = readThreadSignals(room, ROOT, ME, NOW).pendingQuestion!;
+    expect(pending.revision.eventId).toBe('$q');
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$sent' });
+    expect(await answerQuestion(mx, room, ROOT, pending, '✅', {})).toBe('sent');
+    expect(room.findEventById('$q')).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+    const winner = new MatrixEvent(structuredClone(committedAnswer));
+    await room.addLiveEvents([winner], { addToState: false, fromCache: true });
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+    expect(await answerQuestion(mx, room, ROOT, pending, '✅', {})).toBe('answered');
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])(
+    'recovers a committed answer from a cold recursive page (encrypted: %s)',
+    async (encrypted) => {
+      const prompt = question('$q', 2000);
+      const root = event({ id: ROOT, ts: 1000, sender: ME });
+      root.setUnsigned({
+        'm.relations': {
+          'm.thread': { count: 1, latest_event: prompt.event, current_user_participated: true },
+        },
+      });
+      const { mx, room, thread } = await setup(root, []);
+      vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+      onTestFinished(aggregateSyncedQuestionAnswers(mx));
+      const fetch = vi.spyOn(mx, 'fetchRelations');
+      const sealed = {
+        ...committedAnswer,
+        type: 'm.room.encrypted',
+        content: {
+          'm.relates_to': committedAnswer.content['m.relates_to'],
+          'io.mindroom.suppress_push': true,
+          ciphertext: 'opaque',
+        },
+      };
+      let sealedReceipt: MatrixEvent | undefined;
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+        if (event.getId() === '$winner') sealedReceipt = event;
+      });
+      vi.mocked(mx.http.authedRequest).mockResolvedValue({
+        chunk: [encrypted ? sealed : committedAnswer, prompt.event],
+      });
+      await thread.initialize();
+      expect(fetch).toHaveBeenCalledWith(
+        ROOM_ID,
+        ROOT,
+        null,
+        null,
+        expect.objectContaining({ recurse: true })
+      );
+      const signals = readThreadSignals(room, ROOT, ME, NOW);
+      expect(signals.lastReply?.eventId).toBe('$q');
+      if (encrypted) {
+        expect(signals.pendingQuestion?.revision.eventId).toBe('$q');
+        expect(sealedReceipt).toBeDefined();
+        await sealedReceipt?.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: {
+              type: committedAnswer.type,
+              content: committedAnswer.content,
+            },
+          }),
+        } as never);
+      }
+      expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+      expect(thread.length).toBe(1);
+    }
+  );
+
+  it('waits for the key of an encrypted winner buffered on an unopened thread', async () => {
+    const { mx, room } = await setup(ME, [question('$q', 2000)]);
+    onTestFinished(aggregateSyncedQuestionAnswers(mx));
+    const entry = buildRoomThreadSignalsEntry(room, ROOT, ME)!;
+    const reader = getThreadSignalsReader(mx);
+    const read = () => reader.read(room, entry, ME, NOW);
+    const receipt = mx.getEventMapper({ decrypt: false })({
+      ...committedAnswer,
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': committedAnswer.content['m.relates_to'] },
+    });
+    const decryptEvent = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
+      )
+      .mockResolvedValue({
+        clearEvent: { type: committedAnswer.type, content: committedAnswer.content },
+      });
+    const crypto = { decryptEvent } as never;
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (candidate) => {
+      if (candidate === receipt && candidate.shouldAttemptDecryption())
+        await candidate.attemptDecryption(crypto);
+    });
+    await room.addLiveEvents([receipt], { addToState: false });
+    mx.emit(ClientEvent.Event, receipt);
+    await vi.waitFor(() => expect(receipt.isDecryptionFailure()).toBe(true));
+    expect(read().pendingQuestion?.revision.eventId).toBe('$q');
+
+    await receipt.attemptDecryption(crypto);
+    expect(read().pendingQuestion).toBeUndefined();
   });
 
   it('drops a question the user answered by reaction or by writing', async () => {
@@ -673,7 +896,7 @@ describe('readThreadSignals', () => {
         },
       }),
     ]);
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
   });
 
   it('counts a failed trigger health notice without clearing the question or run outcome', async () => {
@@ -700,7 +923,7 @@ describe('readThreadSignals', () => {
     readUpTo(room, '$finished', finishedAt);
 
     expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
-      pendingQuestion: { eventId: '$q' },
+      pendingQuestion: { revision: { eventId: '$q' } },
       outcome: { kind: 'finished', ts: finishedAt },
       newCount: 1,
       newSenderIds: [AGENT],
@@ -1359,7 +1582,7 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       ],
       { opened: true }
     );
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
     const resolved = readThreadSignals(room, ROOT, ME, NOW, 2500);
     expect(resolved.newsTs).toBe(3000);
     expect(resolved.pendingQuestion).toBeUndefined();
@@ -1375,14 +1598,14 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     });
     const { room, thread } = await setup(ME, [original, finish], { opened: true });
     const activityQuestion = () => readThreadSignals(room, ROOT, ME, NOW).pendingQuestion;
-    expect(activityQuestion()?.recommendedKey).toBe('📄');
+    expect(activityQuestion()?.prompt.recommendedKey).toBe('📄');
 
     const correction = edit('$q-corrected', '$q', 4000, { body: 'Which deck should I update?' });
     thread.addEvents([correction], false);
     await vi.waitFor(() => expect(thread.findEventById('$q-corrected')).toBeDefined());
     // Activity's detached revision resolver, before the timeline can mutate the replacement.
-    expect(activityQuestion()?.options.map((option) => option.key)).toEqual(['✅', '📄']);
-    expect(activityQuestion()?.recommendedKey).toBeUndefined();
+    expect(activityQuestion()?.prompt.options.map((option) => option.key)).toEqual(['✅', '📄']);
+    expect(activityQuestion()?.prompt.recommendedKey).toBeUndefined();
 
     const shown = getEditedEvent('$q', original, thread.timelineSet);
     const content = getLatestMessageContent(original, shown);
@@ -1411,7 +1634,7 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       ],
       { opened: true }
     );
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
 
     thread.addEvent(event({ id: '$bob', ts: 3500, sender: BOB }), false);
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
@@ -1605,7 +1828,7 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       ],
       { opened: true }
     );
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.revision.eventId).toBe('$q');
 
     room.getUnfilteredTimelineSet().relations.aggregateChildEvent(
       new MatrixEvent({
