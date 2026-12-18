@@ -33,7 +33,7 @@ Do not add polling, another timeout, unbounded storage, a new network request or
 Keep bounded acknowledgement persistence beside the other Matrix receipt helpers, separate from unacknowledged event facts.
 
 **Interfaces:** Expose opening readiness in `ThreadSessionSnapshot.open` independently of `settled` and leave existing callers of `settled` alone.
-Use the existing `exactThreadReceiptState` and `getMainTimelineReadTs` entry points without changing their default read state.
+Keep the default display and count semantics of `exactThreadReceiptState` and `getMainTimelineReadTs` separate from exact opening evidence.
 
 - [ ] In `e2e/threads/unread-thread-open-landing.spec.ts`, hold the next live sync across an opening with real history and check `firstShown: true`, `newestShown: false` and a visible divider before releasing sync.
 - [ ] Cover immediate reload after Jump with stale replay, checking `newestShown: true`, `dividerTop: null` and no duplicate receipt.
@@ -45,3 +45,18 @@ Use the existing `exactThreadReceiptState` and `getMainTimelineReadTs` entry poi
 - [ ] Run `npx vitest run src/app/threads/open src/app/notifications src/app/matrix/receiptReadTs.test.ts src/app/timeline/useThreadOpeningReveal.test.tsx` and the relevant account cleanup and receipt helper tests.
 - [ ] Run `npx playwright test e2e/threads/unread-thread-open-landing.spec.ts e2e/threads/long-thread-first-paint.spec.ts e2e/threads/thread-staged-history-and-follow.spec.ts e2e/threads/thread-unread-pane-handoff.spec.ts --workers=1 --retries=0` and require no failed journeys.
 - [ ] Verify strict types, application types, lint and formatting before handing the committed change to independent review.
+
+## Task 2: Replace split placement and acknowledgement decisions
+
+**Files:** `matrix/receiptReadTs.ts` resolves accepted event positions, `timeline/threadOpeningUnread.ts` derives the opening snapshot and `timeline/useThreadOpeningReveal.ts` coordinates its single reveal with `timeline/ThreadTimeline.tsx`.
+The existing `timeline/bottomFollowOwner.ts` and `timeline/timelineLiveEnd.ts` own scroll intent and placement, while `threads/open/threadEditBackfillController.ts` reports an accepted replacement before mutation.
+
+- [ ] In the Matrix and opening tests, reproduce an absent receipt target older than the root with a newer posting time, then load that target.
+- [ ] In the held replacement browser fixture, open on the unread placeholder as well as a previously read one and prove the late answer currently jumps and sends an unwanted receipt.
+- [ ] Check that the first send actually happens in `notifications/readReceipts.firstThreadReceipt.test.ts` before checking deduplication.
+- [ ] Resolve acknowledged main and thread positions from named event evidence, leaving a relevant missing position undecided rather than estimating it.
+- [ ] Derive the divider and frozen read target together, and check readability over the covered range rather than virtual overscan.
+- [ ] Replace the two reveal flags and inferred landing with one visit-scoped transition driven by measured placement, cancellation or deadline.
+- [ ] Distinguish an automatic unread landing from a deliberate return to Latest in the existing follow owner, removing batch-level scroll policy from the repair workers.
+- [ ] Verify the first and last paragraphs, actual receipt IDs and explicit return to Latest alongside the existing browser journeys with zero retries.
+- [ ] Run the affected Matrix, notification, session and timeline suites with Vitest and repeat the static checks from Task 1.
