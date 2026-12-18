@@ -2067,7 +2067,7 @@ describe('dictationSendHandoff', () => {
     );
   });
 
-  it('surfaces off-thread empty transcription in detachedDictationErrorAtom without sending', async () => {
+  it('keeps the no-speech notice and blocked Finish & Send recovery out of a forward preview', async () => {
     const store = createStore();
     const root = new MatrixEvent({
       event_id: '$threadA',
@@ -2088,26 +2088,25 @@ describe('dictationSendHandoff', () => {
     const restoreRootModelDraft = vi.fn();
     const sEmpty = makeMockSession();
 
-    startDetachedDictationSend(
-      makeStartInput({
-        store,
+    const input = makeStartInput({
+      store,
+      room,
+      session: sEmpty.session,
+      ownerKey: keyA,
+      sendContext: {
+        roomId: room.roomId,
         room,
-        session: sEmpty.session,
-        ownerKey: keyA,
-        sendContext: {
-          roomId: room.roomId,
-          room,
-          threadId: '$threadA',
-          replyDraft,
-          threadingEnabled: true,
-          signalBridgedRoom: false,
-        },
-        rootModel,
-        restoreReplyDraft,
-        restoreRootModelDraft,
-        sessions: { startSendSession, restoreText: vi.fn() },
-      })
-    );
+        threadId: '$threadA',
+        replyDraft,
+        threadingEnabled: true,
+        signalBridgedRoom: false,
+      },
+      rootModel,
+      restoreReplyDraft,
+      restoreRootModelDraft,
+      sessions: { startSendSession, restoreText: vi.fn() },
+    });
+    startDetachedDictationSend(input);
 
     await act(async () => {
       sEmpty.resolveFinish({ status: 'completed', text: '   ' });
@@ -2129,6 +2128,52 @@ describe('dictationSendHandoff', () => {
     });
     expect(restoreReplyDraft).toHaveBeenCalledWith(replyDraft);
     expect(restoreRootModelDraft).toHaveBeenCalledWith(room, rootModel);
+
+    const notice = store.get(detachedDictationErrorAtom);
+    const speech = makeMockSession();
+    const item = makeFileItem('notes.txt');
+    const { access } = makeAttachmentAccess([item]);
+    access.enroll([item]);
+    restoreReplyDraft.mockClear();
+    startDetachedDictationSend({
+      ...input,
+      session: speech.session,
+      rootModel: undefined,
+      docSnapshot: makeDoc('/bogus'),
+      stagedSnapshot: [item],
+      tracksEnrollment: true,
+      attachments: access,
+    });
+    const previewEditor = withInlineElements(createEditor());
+    previewEditor.children = makeDoc();
+    const restorePreview = vi.fn();
+    function Preview() {
+      useRoomInputDictation({
+        editor: previewEditor,
+        roomId: room.roomId,
+        threadId: '$threadA',
+        rootRef: useRef<HTMLDivElement>(null),
+        ownerKey: `${keyA}:preview`,
+        sendKey: keyA,
+        voiceRestoreEnabled: false,
+        restoreReplyDraft: restorePreview,
+        restoreAttachments: restorePreview,
+      });
+      return null;
+    }
+    const preview = render(
+      <Provider store={store}>
+        <Preview />
+      </Provider>
+    );
+    expect.soft(store.get(detachedDictationErrorAtom)).toBe(notice);
+    await act(async () => speech.resolveFinish({ status: 'completed', text: 'details' }));
+    preview.unmount();
+    expect.soft(restorePreview).not.toHaveBeenCalled();
+    expect(readEditorText(previewEditor)).toBe('');
+    expect(restoreReplyDraft).toHaveBeenCalledExactlyOnceWith(replyDraft);
+    expect(access.snapshot().staged).toEqual([item]);
+    expect(startSendSession).not.toHaveBeenCalled();
   });
 
   it.each([
