@@ -279,6 +279,7 @@ vi.mock('./useRoomInputAttachments', () => ({
       subscribe: () => () => {},
     },
     board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
+    hasVisibleFiles: () => state.staged.length > 0,
     hasSendableFiles: hasSendableStagedFiles({
       staged: state.staged,
       uploads: state.uploads,

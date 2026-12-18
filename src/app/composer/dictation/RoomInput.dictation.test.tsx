@@ -229,6 +229,7 @@ vi.mock('../useRoomInputSendSessionController', async (importOriginal) => ({
 vi.mock('../useRoomInputAttachments', () => ({
   useRoomInputAttachments: () => ({
     access: { snapshot: () => ({ staged: [] }) },
+    hasVisibleFiles: () => false,
     hasSendableFiles: layoutState.hasSendableFiles,
     board: null,
     dropZoneVisible: false,
