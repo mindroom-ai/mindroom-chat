@@ -86,7 +86,7 @@ it('treats a five-reply thread with an SDK hole as unclear without the session p
     type: 'm.room.message',
     content: { msgtype: 'm.text', body: 'Thread root' },
   });
-  const thread = room.createThread(threadId, root, []);
+  const thread = room.createThread(threadId, root, [], false);
   thread.initialEventsFetched = true;
   const one = reply('$reply-1', 1000);
   const two = reply('$reply-2', 2000);

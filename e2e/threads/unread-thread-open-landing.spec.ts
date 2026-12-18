@@ -75,14 +75,24 @@ const aiRun = () => ({
   model: { config: 'default', display_name: 'Fast', id: 'fast-model', provider: 'openai' },
 });
 
-/** A thread of REPLIES replies, agent and people in turn; the newest mentions the reader. */
+const tallReport = () => {
+  const checks = Array.from({ length: 40 }, (_, index) => `Check ${index + 1}: passed.`);
+  return {
+    body: checks.join('\n\n'),
+    format: 'org.matrix.custom.html',
+    formatted_body: checks.map((check) => `<p>${check}</p>`).join(''),
+  };
+};
+
+/** A thread of alternating agent and human replies; the newest mentions the reader. */
 const seedThread = async (
   roomId: string,
   topic: string,
   [starter, colleague]: [MatrixSession, MatrixSession],
   agent: MatrixSession,
   reader: DisposableUser,
-  count = REPLIES
+  count = REPLIES,
+  tallAt?: number
 ): Promise<{ rootId: string; replyIds: string[]; newestId: string }> => {
   const rootId = await sendRoomMessage(HOMESERVER, starter.accessToken, roomId, {
     msgtype: 'm.text',
@@ -107,9 +117,13 @@ const seedThread = async (
       const calls = index % 4 === 0 ? 1 + (index % 3) : 0;
       content = {
         msgtype: 'm.text',
-        body: `Reply ${
-          index + 1
-        } on "${topic}": checked the logs and the open tickets, noted the next step and who owns it.`,
+        ...(index === tallAt
+          ? tallReport()
+          : {
+              body: `Reply ${
+                index + 1
+              } on "${topic}": checked the logs and the open tickets, noted the next step and who owns it.`,
+            }),
         'io.mindroom.stream_status': 'completed',
         'io.mindroom.ai_run': aiRun(),
         ...(calls > 0 && { 'io.mindroom.tool_trace': toolTrace(calls) }),
@@ -515,34 +529,29 @@ test.describe('first unread on a phone', () => {
     await Promise.all(
       [writer, agent].map(({ accessToken }) => joinRoom(HOMESERVER, accessToken, roomId))
     );
-    const rootId = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: 'Long agent report',
-    });
-    const readId = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: 'Please include every check.',
-      ...threadRelation(rootId, rootId),
-    });
-    const checks = Array.from({ length: 40 }, (_, index) => `Check ${index + 1}: passed.`);
-    const tallId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: checks.join('\n\n'),
-      format: 'org.matrix.custom.html',
-      formatted_body: checks.map((check) => `<p>${check}</p>`).join(''),
-      'io.mindroom.stream_status': 'completed',
-      'io.mindroom.ai_run': aiRun(),
-      ...threadRelation(rootId, readId),
-    });
-    await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: 'Thanks for the report.',
-      ...threadRelation(rootId, tallId),
-    });
+    const topic = 'Long agent report';
+    const { rootId, replyIds } = await seedThread(
+      roomId,
+      topic,
+      [writer, writer],
+      agent,
+      reader,
+      24,
+      6
+    );
+    const readId = replyIds[5];
+    const tallId = replyIds[6];
+    if (!readId || !tallId) throw new Error('Missing seeded replies');
     await postReadReceipt(HOMESERVER, reader.accessToken, roomId, readId, rootId);
     await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-    await expect(page.getByRole('link', { name: roomName }).first()).toBeVisible({
-      timeout: 60_000,
+    const roomLink = page.getByRole('link', { name: roomName }).first();
+    await expect(roomLink).toBeVisible({ timeout: 60_000 });
+    await roomLink.click();
+    // Test a room that is ready before the bare open, not a cold deep link into it.
+    await expect(
+      page.getByText(`${topic}. Can you take a look?`, { exact: true }).first()
+    ).toBeVisible({
+      timeout: 30_000,
     });
     await expect(page.locator('[data-sync-status-announcement]')).toHaveText('');
     await navigateInApp(page, threadHistory.threadPath(roomId, rootId));
