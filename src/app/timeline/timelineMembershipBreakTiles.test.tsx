@@ -19,17 +19,6 @@ import { estimateRoomRowHeight } from './timelineRowEstimate';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 
-vi.mock('./TurnBreak.css', () => ({
-  TurnBreak: 'TurnBreak',
-  MembershipBreak: 'MembershipBreak',
-  Line: 'Line',
-  Pill: 'Pill',
-  MembershipPill: 'MembershipPill',
-  PillLabel: 'PillLabel',
-  Chevron: 'Chevron',
-  Dots: 'Dots',
-}));
-
 const DAY_1 = new Date(2026, 10, 3, 12, 0).getTime();
 const DAY_MS = 24 * 60 * 60 * 1000;
 

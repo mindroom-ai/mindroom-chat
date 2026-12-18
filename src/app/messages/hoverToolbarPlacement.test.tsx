@@ -2,6 +2,7 @@
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TimelineDisclosure } from '../timeline/TimelineDisclosure';
 import { STICKY_ACTIVITY_HEADER_ATTRIBUTE } from '../ui/disclosureReveal';
 import { THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import {
@@ -80,9 +81,13 @@ const renderRow = (
   actionsAttribute = 'data-code-block-actions',
   options: {
     rowHeight?: number;
+    senderBottom?: number;
+    stopAt?: number;
     toolbar?: [number, number];
     card?: Rect;
     cardBelow?: boolean;
+    workingToggle?: Rect;
+    folded?: boolean;
     reactionHeight?: number;
     readingAside?: boolean;
     readingBodyTop?: number;
@@ -94,9 +99,13 @@ const renderRow = (
 ) => {
   const {
     rowHeight = 80,
+    senderBottom = 26,
+    stopAt,
     toolbar: [offset, height] = [-30, 36],
     card,
     cardBelow,
+    workingToggle,
+    folded,
     reactionHeight,
     readingAside,
     readingBodyTop,
@@ -134,10 +143,21 @@ const renderRow = (
           )}
         </div>
         {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
+        {stopAt !== undefined && (
+          <button type="button" data-testid="stop">
+            Stop reply
+          </button>
+        )}
         {codeActionsAt !== undefined && <div {...{ [actionsAttribute]: '' }} data-testid="code" />}
         {(readingAside || readingBodyTop !== undefined) && (
           <div data-reading-body="" data-testid="body" />
         )}
+      </div>
+    );
+    const liveReply = workingToggle && (
+      <div data-collapsed-turn="">
+        <TimelineDisclosure kind="live" label="Working" open={!folded} onToggle={() => {}} />
+        <div hidden={folded}>{!folded && message}</div>
       </div>
     );
     return (
@@ -168,13 +188,17 @@ const renderRow = (
             </div>
           </div>
         ) : (
-          message
+          <>
+            {liveReply}
+            {(!liveReply || folded) && message}
+          </>
         )}
         {cardBelow && canvas}
       </div>
     );
   }
   const codeTop = rowTop + (codeActionsAt ?? 0);
+  const stopTop = rowTop + (stopAt ?? 0);
   const rects: Record<string, Rect> = {
     scroller: { top: 0, bottom: 800, left: 0, right: 1000 },
     row: rowRect,
@@ -184,13 +208,17 @@ const renderRow = (
     previous: { ...rowRect, top: rowTop - 50, bottom: rowTop },
     clip: { ...rowRect, top: rowTop - 45, bottom: rowTop - 1 },
     link: { ...rowRect, top: collapsedLinkTop ?? 0, bottom: rowRect.bottom + 40 },
-    sender: { top: rowTop + 4, bottom: rowTop + 26, left: 60, right: senderRight ?? 0 },
+    sender: { top: rowTop + 4, bottom: rowTop + senderBottom, left: 60, right: senderRight ?? 0 },
+    stop: { top: stopTop, bottom: stopTop + 28, left: 875, right: 957 },
     code: { top: codeTop, bottom: codeTop + 24, left: 900, right: 980 },
     ...(card && { canvas: card }),
   };
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(
     this: HTMLElement
   ) {
+    if (workingToggle && this.hasAttribute('data-message-disclosure-toggle')) {
+      return rectOf(workingToggle);
+    }
     if (this.dataset.testid === 'toolbar') {
       const top = rowTop + Number.parseFloat(this.style.insetBlockStart);
       return rectOf({ top, bottom: top + height, left: 850, right: 1000 });
@@ -378,6 +406,59 @@ describe('useToolbarClearance', () => {
   it('refuses to float a short narrow headered row above its sender line onto the canvas', () => {
     expect(nearCanvas(-10, { rowHeight: 60 }, 1000)).toBe(-32);
     expect(nearCanvas(-10, { rowHeight: 60, card }, 1000)).toBe(34);
+  });
+
+  it('keeps Working and the sender clear of the toolbar on a short live reply', () => {
+    const toggle = { top: 359, bottom: 395, left: 760, right: 995 };
+    const place = (workingToggle: Rect) =>
+      renderRow(400, 1000, undefined, undefined, {
+        rowHeight: 70,
+        toolbar: [-32, 32],
+        workingToggle,
+      });
+
+    expect(place(toggle)).toBe(34);
+    expect(place({ ...toggle, right: 800 })).toBeUndefined();
+  });
+
+  it.each([
+    { rowHeight: 58, senderRight: 800, stopAt: 28, offset: 0, placement: 'obstructed' },
+    { rowHeight: 80, senderRight: 1000, stopAt: 40, offset: 32, placement: 'obstructed' },
+    { rowHeight: 102, senderRight: 1000, stopAt: 72, offset: 32, placement: undefined },
+    { rowHeight: 58, senderRight: 1000, stopAt: undefined, offset: 32, placement: 'obstructed' },
+  ])('checks $offset px toolbar clearance on a $rowHeight px live reply', (fixture) => {
+    const { rowHeight, senderRight, stopAt, offset, placement } = fixture;
+    const onClearance = vi.fn();
+    renderRow(400, senderRight, undefined, undefined, {
+      rowHeight,
+      senderBottom: 24,
+      stopAt,
+      toolbar: [-26, 32],
+      workingToggle: { top: 356, bottom: 392, left: 760, right: 995 },
+      onClearance,
+    });
+    expect(onClearance).toHaveBeenLastCalledWith({ offset, placement });
+  });
+
+  it.each([false, true])('guards sibling displacement from Working (canvas=%s)', (withCanvas) => {
+    const onClearance = vi.fn();
+    const place = (workingToggle?: Rect) =>
+      renderRow(400, 800, undefined, undefined, {
+        rowHeight: 58,
+        stopAt: 28,
+        toolbar: [-26, 32],
+        card: withCanvas ? { ...card, bottom: 392 } : undefined,
+        folded: true,
+        workingToggle,
+        onClearance,
+      });
+    expect(place()).toBe(withCanvas ? 0 : undefined);
+
+    place({ top: 356, bottom: 392, left: 760, right: 995 });
+    expect(onClearance).toHaveBeenLastCalledWith({
+      offset: 0,
+      placement: withCanvas ? undefined : 'obstructed',
+    });
   });
 
   it('keeps a quick reaction in place when its first chip grows a short headered row', () => {

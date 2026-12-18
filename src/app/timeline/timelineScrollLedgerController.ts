@@ -43,6 +43,7 @@ import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
 import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowAnchor';
 import {
+  adjustPendingAnchorAtNativeClamp,
   applyVirtualizerScrollAdjustment,
   canWriteScroll,
   clearVirtualizerHoldOffset,
@@ -1206,7 +1207,12 @@ export const useTimelineScrollLedgerController = ({
         if (delta < 0) measurementCorrectionPxRef.current += delta;
         if (holdOffset === 0) unrenderedRowMovesPxRef.current += delta;
         renderRowMoveBeforePaint();
-        return true;
+        return !(
+          pendingAnchor &&
+          nativeOffset != null &&
+          canWriteScroll(instance) &&
+          adjustPendingAnchorAtNativeClamp(instance, delta)
+        );
       }
       let endCorrection = 0;
       let shownPx: number | undefined;

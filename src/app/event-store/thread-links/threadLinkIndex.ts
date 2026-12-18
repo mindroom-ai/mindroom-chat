@@ -26,7 +26,7 @@ export type ThreadConnection = { other: ThreadEndpoint; ids: string[] };
 export const endpointKey = ({ roomId, threadId }: ThreadEndpoint) =>
   JSON.stringify([roomId, threadId]);
 
-type Marker = LinkRecord & { roomId: string; sender: string };
+type Marker = LinkRecord & { sender: string };
 type RoomMarkers = {
   lifetime: AbortController;
   pending: WeakSet<MatrixEvent>;
@@ -81,71 +81,69 @@ function createIndex(mx: MatrixClient) {
     }
     if (event.status && event.status !== EventStatus.SENT) return;
     const record = readLinkRecord(event.getOriginalContent());
-    if (!record) return;
+    if (
+      !record ||
+      (record.op === 'link' &&
+        record.peerRoomId === roomId &&
+        record.peerThreadId === record.threadId)
+    )
+      return;
     const { markers, redacted } = roomData(roomId);
     if (markers.has(eventId) || redacted.has(eventId)) return;
-    markers.set(eventId, { ...record, roomId, sender });
+    markers.set(eventId, { ...record, sender });
     refresh();
+  };
+  const declarations = ({ roomId, threadId }: ThreadEndpoint) => {
+    const links = new Map<string, { id: string; peers: Map<string, ThreadEndpoint> }>();
+    if (!isJoinedRoom(mx.getRoom(roomId))) return links;
+    const canceled = new Set<string>();
+    for (const marker of rooms.get(roomId)?.markers.values() ?? []) {
+      if (marker.threadId !== threadId) continue;
+      const { id, sender } = marker;
+      if (marker.op === 'unlink') canceled.add(id);
+      else if (!mx.isUserIgnored(sender)) {
+        const pair = JSON.stringify([sender, id]);
+        const { peers } = links.get(pair) ?? { peers: new Map<string, ThreadEndpoint>() };
+        const peer = { roomId: marker.peerRoomId, threadId: marker.peerThreadId };
+        peers.set(endpointKey(peer), peer);
+        links.set(pair, { id, peers });
+      }
+    }
+    for (const [pair, { id }] of links) if (canceled.has(id)) links.delete(pair);
+    return links;
   };
   const project = (source: ThreadEndpoint) => {
     const connections = new Map<string, ThreadConnection>();
-    const unpaired = new Set<string>();
-    const local = rooms.get(source.roomId);
-    if (!local || !isJoinedRoom(mx.getRoom(source.roomId))) return { connections, unpaired };
+    const remote = new Map<string, ReturnType<typeof declarations>>();
     const here = endpointKey(source);
-    const ids = new Set(
-      [...local.markers.values()]
-        .filter(
-          (marker) =>
-            marker.op === 'link' &&
-            marker.threadId === source.threadId &&
-            !mx.isUserIgnored(marker.sender)
-        )
-        .map(({ id }) => id)
-    );
-    if (!ids.size) return { connections, unpaired };
-    const links = new Map<string, Map<string, Marker>>();
-    const unlinks = new Map<string, Set<string>>();
-    rooms.forEach(({ markers }, roomId) => {
-      if (!isJoinedRoom(mx.getRoom(roomId))) return;
-      markers.forEach((marker) => {
-        const { id, sender, op } = marker;
-        if (!ids.has(id)) return;
-        const key = endpointKey(marker);
-        if (op === 'unlink') {
-          const removed = unlinks.get(id) ?? new Set<string>();
-          removed.add(key);
-          unlinks.set(id, removed);
-        } else if (!mx.isUserIgnored(sender)) {
-          const pair = JSON.stringify([id, sender]);
-          const endpoints = links.get(pair) ?? new Map<string, Marker>();
-          endpoints.set(key, marker);
-          links.set(pair, endpoints);
-        }
-      });
-    });
-    links.forEach((endpoints) => {
-      const first = endpoints.get(here);
-      if (!first || endpoints.size > 2) return;
-      const removed = unlinks.get(first.id);
-      if (removed?.has(here)) return;
-      if (endpoints.size === 1) {
-        unpaired.add(first.id);
-        return;
+    for (const [pair, { id, peers }] of declarations(source)) {
+      if (peers.size !== 1) continue;
+      const [key, other] = peers.entries().next().value!;
+      const links = remote.get(key) ?? declarations(other);
+      remote.set(key, links);
+      const reciprocal = links.get(pair)?.peers;
+      if (reciprocal?.size !== 1 || !reciprocal.has(here)) continue;
+      const connection = connections.get(key) ?? { other, ids: [] };
+      if (!connection.ids.includes(id)) connection.ids.push(id);
+      connections.set(key, connection);
+    }
+    return connections;
+  };
+  const peerCandidates = (source: ThreadEndpoint) => {
+    const candidates = new Map<string, ThreadEndpoint>();
+    for (const { peers } of declarations(source).values()) {
+      for (const [key, peer] of peers) {
+        if (isJoinedRoom(mx.getRoom(peer.roomId))) candidates.set(key, peer);
       }
-      endpoints.forEach(({ roomId, threadId }, key) => {
-        if (key === here || removed?.has(key)) return;
-        const connection = connections.get(key) ?? { other: { roomId, threadId }, ids: [] };
-        if (!connection.ids.includes(first.id)) connection.ids.push(first.id);
-        connections.set(key, connection);
-      });
-    });
-    return { connections, unpaired };
+    }
+    return [...candidates.keys()].sort().map((key) => candidates.get(key)!);
   };
   const forget = (roomId: string) => {
     const data = rooms.get(roomId);
     data?.lifetime.abort();
-    if (rooms.delete(roomId)) refresh();
+    rooms.delete(roomId);
+    // A room can be a candidate even before it has any indexed markers.
+    refresh();
   };
   return {
     record,
@@ -197,7 +195,7 @@ function createIndex(mx: MatrixClient) {
       }
       // SDK key retries can emit after the timeline and its evidence are gone.
       data.pending = new WeakSet();
-      // Even an empty room projection can have a discovery request in flight.
+      // Even an empty room projection can have a relations request in flight.
       gapRevision += 1;
       refresh();
     },
@@ -225,9 +223,9 @@ function createIndex(mx: MatrixClient) {
       };
     },
     connectionTo: (source: ThreadEndpoint, target: ThreadEndpoint) =>
-      project(source).connections.get(endpointKey(target)),
-    connections: (source: ThreadEndpoint) => [...project(source).connections.values()],
-    unpairedIds: (source: ThreadEndpoint) => project(source).unpaired,
+      project(source).get(endpointKey(target)),
+    connections: (source: ThreadEndpoint) => [...project(source).values()],
+    peerCandidates,
     getRevision: () => revision,
     getGapRevision: () => gapRevision,
     subscribe: (listener: () => void) => {
@@ -279,6 +277,11 @@ export function observeThreadLinks(mx: MatrixClient) {
   };
   const membership = (room: Room) => {
     if (!isJoinedRoom(room)) forget(room.roomId);
+    else if (mx.getRoom(room.roomId) === room) index.refresh();
+  };
+  const onRoom = (room: Room) => {
+    // A new room can emit MyMembership before becoming visible to getRoom.
+    if (isJoinedRoom(room)) index.refresh();
   };
   const accountData = (event: MatrixEvent) => {
     if (matchesEnum(event.getType(), EventType.IgnoredUserList)) index.refresh();
@@ -288,6 +291,7 @@ export function observeThreadLinks(mx: MatrixClient) {
   mx.on(RoomEvent.TimelineReset, onReset);
   mx.on(RoomEvent.Redaction, onRedaction);
   mx.on(RoomEvent.MyMembership, membership);
+  mx.on(ClientEvent.Room, onRoom);
   mx.on(ClientEvent.DeleteRoom, forget);
   mx.on(ClientEvent.AccountData, accountData);
   mx.on(MatrixEventEvent.Decrypted, recordDecrypted);
@@ -297,6 +301,7 @@ export function observeThreadLinks(mx: MatrixClient) {
     mx.removeListener(RoomEvent.TimelineReset, onReset);
     mx.removeListener(RoomEvent.Redaction, onRedaction);
     mx.removeListener(RoomEvent.MyMembership, membership);
+    mx.removeListener(ClientEvent.Room, onRoom);
     mx.removeListener(ClientEvent.DeleteRoom, forget);
     mx.removeListener(ClientEvent.AccountData, accountData);
     mx.removeListener(MatrixEventEvent.Decrypted, recordDecrypted);

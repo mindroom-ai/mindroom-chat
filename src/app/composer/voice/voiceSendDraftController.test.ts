@@ -107,28 +107,33 @@ it('keeps the disk copy of a failed send, unlocked, once its account was left', 
   expect(journal.releaseCapture).toHaveBeenCalledExactlyOnceWith('journal-id');
 });
 
-it('parks nothing when a retry fails after its account was left', async () => {
-  journal.releaseCapture.mockClear();
-  const draft = { ...createDraft(), recovered: true, recordingId: 'journal-id' };
-  const store = createDraftStore(draft);
-  const gate = deferred();
-  let sameAccount = true;
-  const onFailure = vi.fn();
-  const retry = createVoiceSendDraftController(store).retry({
-    claim: () => true,
-    context: () => createContext('!destination:example.org'),
-    sendRecording: () => gate.promise,
-    onFailure,
-    sameAccount: () => sameAccount,
-  });
-  sameAccount = false;
-  gate.reject(new Error('offline'));
-  expect(await retry).toBe(false);
-  // Not written back under the next account, pinned to the room of that Retry.
-  expect(store.read()).toBeUndefined();
-  expect(journal.releaseCapture).toHaveBeenCalledExactlyOnceWith('journal-id');
-  expect(onFailure).toHaveBeenCalledOnce();
-});
+it.each(['account exit', 'room loss'] as const)(
+  'unlocks failed retries without parking on %s',
+  async (cause) => {
+    journal.releaseCapture.mockClear();
+    const draft = { ...createDraft(), recovered: true, recordingId: 'journal-id' };
+    const store = createDraftStore(draft);
+    const gate = deferred();
+    let sameAccount = true;
+    const onFailure = vi.fn();
+    const retry = createVoiceSendDraftController(store).retry({
+      claim: () => true,
+      context: () => createContext('!destination:example.org'),
+      sendRecording: () => gate.promise,
+      onFailure,
+      sameAccount: () => sameAccount,
+    });
+    if (cause === 'account exit') sameAccount = false;
+    else store.write(undefined);
+    expect(journal.releaseCapture).not.toHaveBeenCalled();
+    gate.reject(new Error('offline'));
+    expect(await retry).toBe(false);
+    // Do not resurrect the hidden draft or pin it to the room of that retry.
+    expect(store.read()).toBeUndefined();
+    expect(journal.releaseCapture).toHaveBeenCalledExactlyOnceWith('journal-id');
+    expect(onFailure).toHaveBeenCalledTimes(cause === 'account exit' ? 1 : 0);
+  }
+);
 
 it('sends recovered audio from the composer that claimed it and parks a failure there', async () => {
   const draft = { ...createDraft(), recovered: true };

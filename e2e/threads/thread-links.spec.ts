@@ -65,7 +65,8 @@ test('reopens a cross-room pair outside the initial sync window @webkit', async 
     [map, printing],
   ] as const;
   await Promise.all(
-    pair.map(async ([room, root]) => {
+    pair.map(async ([room, root], i) => {
+      const [peerRoomId, peerThreadId] = i === 0 ? pair[1] : pair[0];
       await matrixFetch(
         HS,
         `/rooms/${encodeURIComponent(room)}/send/io.mindroom.thread.link/${id}`,
@@ -73,9 +74,11 @@ test('reopens a cross-room pair outside the initial sync window @webkit', async 
           method: 'PUT',
           accessToken: user.accessToken,
           body: JSON.stringify({
-            v: 1,
+            v: 2,
             op: 'link',
             id,
+            peer_room_id: peerRoomId,
+            peer_thread_id: peerThreadId,
             'io.mindroom.suppress_push': true,
             'm.relates_to': { rel_type: 'm.reference', event_id: root },
           }),

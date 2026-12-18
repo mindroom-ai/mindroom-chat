@@ -7,12 +7,22 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { sendThreadInRoom } from '../helpers/matrix';
+import {
+  addRoomToSpace,
+  createPrivateSpace,
+  joinRoom,
+  sendStateEvent,
+  sendThreadInRoom,
+} from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 
 export const PASSWORD = 'thread-keys-spec-password';
 export const RUN = Date.now().toString(36);
 export const MAC = process.platform === 'darwin';
+export const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  'base64'
+);
 export const TOPICS = [
   'Prune the apple trees',
   'Order new ladders',
@@ -27,6 +37,8 @@ export const cardOrder = (page: Page) =>
     elements.map((element) => element.getAttribute('data-thread-root-id') ?? '')
   );
 export const banner = (page: Page) => page.locator('[data-thread-context-banner]');
+export const backButton = (page: Page) =>
+  banner(page).getByRole('button', { name: 'Back', exact: true });
 export const openThread = (page: Page) => new URL(page.url()).searchParams.get('threadId');
 export const composer = (page: Page) =>
   page.locator('[data-room-footer]').getByRole('textbox').last();
@@ -96,4 +108,63 @@ export const openOrchard = async (
     element.scrollTop = 0;
   });
   return order;
+};
+
+export const seedAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string) => {
+  const { accessToken, username, userId } = await registerDisposableUser(
+    `thread_keys_${tag}_${RUN}`,
+    PASSWORD
+  );
+  // Workflow layouts are offered to spaces with an agent.
+  const agent =
+    scope === 'space'
+      ? await registerDisposableUser(`mindroom_thread_keys_${RUN}`, PASSWORD)
+      : undefined;
+  const rooms = await Promise.all([
+    createRoom(HOMESERVER, accessToken, { name: 'Orchard', invite: agent && [agent.userId] }),
+    createRoom(HOMESERVER, accessToken, { name: 'Workshop' }),
+  ]);
+  if (agent) await joinRoom(HOMESERVER, agent.accessToken, rooms[0]);
+  const roots = new Map<string, string>();
+  for (const [i, rootBody] of TOPICS.entries()) {
+    const roomId = rooms[scope === 'space' ? Number(i === TOPICS.length - 1) : i % 2]!;
+    // eslint-disable-next-line no-await-in-loop
+    const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+      rootBody,
+      replyBody: `A first note on: ${rootBody}`,
+    });
+    roots.set(rootId, roomId);
+  }
+  let path = '/threads/';
+  if (scope === 'space') {
+    const space = await createPrivateSpace(HOMESERVER, accessToken, { name: 'Orchard Projects' });
+    await Promise.all(rooms.map((id) => addRoomToSpace(HOMESERVER, accessToken, space, id)));
+    const done = [...roots.keys()].at(-1)!;
+    await sendStateEvent(
+      HOMESERVER,
+      accessToken,
+      roots.get(done)!,
+      'com.mindroom.thread.tags',
+      JSON.stringify([done, 'resolved']),
+      { set_by: userId, set_at: new Date().toISOString() }
+    );
+    path = `/${encodeURIComponent(space)}/threads`;
+  }
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+  return { accessToken, roots, rooms, path };
+};
+
+export const openAcrossRooms = async (page: Page, scope: 'all' | 'space', tag: string = scope) => {
+  const { accessToken, roots, path } = await seedAcrossRooms(page, scope, tag);
+  await page.goto(path);
+  const list = page.locator('[data-space-threads-list]');
+  const listCards = list.locator('[data-thread-root-id]');
+  const order = () =>
+    listCards.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('data-thread-root-id')!)
+    );
+  const listed = (id: string) => list.locator(`[data-thread-root-id=${JSON.stringify(id)}]`);
+  await expect(listCards).toHaveCount(TOPICS.length, { timeout: 30_000 });
+  return { accessToken, roots, list, order, listed, origin: page.url() };
 };

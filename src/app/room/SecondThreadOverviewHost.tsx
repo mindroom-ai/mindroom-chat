@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Box } from 'folds';
+import { useStore } from 'jotai';
 import { useLocation } from 'react-router-dom';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
@@ -36,6 +37,7 @@ function OverviewContent({
   children: ReactNode;
 }) {
   const mx = useMatrixClient();
+  const store = useStore();
   const location = useLocation();
   const { navigateRoomThread } = useRoomNavigate();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -72,7 +74,7 @@ function OverviewContent({
 
   const expand = () => {
     if (thread && second.allows(thread)) {
-      saveThreadReadingPlace(mx, thread);
+      saveThreadReadingPlace(mx, store, thread);
       navigateRoomThread(thread.roomId, thread.rootId, undefined, { returnToOrigin: true });
     }
   };

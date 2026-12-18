@@ -378,7 +378,12 @@ describe('createMatrixClient message sends', () => {
             respond = resolve;
           })
       );
-      const content = linkRecordContent({ op, id: 'a'.repeat(64), threadId: '$root' });
+      const root = { id: 'a'.repeat(64), threadId: '$root' };
+      const content = linkRecordContent(
+        op === 'link'
+          ? { ...root, op, peerRoomId: '!peer:example.org', peerThreadId: '$peer' }
+          : { ...root, op }
+      );
       if (op === 'unlink') {
         room.once(RoomEvent.LocalEchoUpdated, (event) => {
           const wire = { ciphertext: 'test', 'm.relates_to': content['m.relates_to'] };

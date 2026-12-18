@@ -114,7 +114,7 @@ type UploadCardRendererProps = UploadHandlers & {
   isEncrypted?: boolean;
   /** Starts uploading on mount; false defers encryption and upload until Send (Home). */
   autoUpload?: boolean;
-  onDeferredRetry?: () => void;
+  onPrepareRetry?: () => void;
 };
 
 /** A staged composer attachment: uploads on mount (unless deferred) and shows progress, errors and options. */
@@ -122,7 +122,7 @@ export const UploadCardRenderer = ({
   fileItem,
   isEncrypted,
   autoUpload = true,
-  onDeferredRetry,
+  onPrepareRetry,
   setMetadata,
   onRemove,
   onUseOriginal,
@@ -281,7 +281,7 @@ export const UploadCardRenderer = ({
               maxUploadSize={maxUploadSize}
               onCompressToZip={canCompressToZip ? () => onCompressToZip(fileItem) : undefined}
               onRetry={
-                autoUpload ? (!blocked ? () => void startUpload() : undefined) : onDeferredRetry
+                onPrepareRetry ?? (autoUpload && !blocked ? () => void startUpload() : undefined)
               }
             />
           )

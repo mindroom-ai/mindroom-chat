@@ -210,6 +210,7 @@ const startTestSend = (
       commandsSnapshot: {},
       mindroomCommands: [],
       attachments: makeTestAttachments(store),
+      deferredDraft: true,
       prepareAttachmentsForSend: async (_room, items) => items,
       sessions: { startSendSession, restoreText: vi.fn() },
       restoreReplyDraft: vi.fn(),

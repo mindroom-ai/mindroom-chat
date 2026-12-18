@@ -58,6 +58,7 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
+  appThreadDictationSendKey,
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
@@ -70,7 +71,11 @@ import {
 } from './roomInputDrafts';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { useConversationDraftView, useConversationHidden } from '../navigation/conversationView';
+import {
+  ConversationViewContext,
+  useAppThreadDraftView,
+  useConversationHidden,
+} from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
@@ -102,17 +107,18 @@ import { sendComposerSticker } from './composerSticker';
 import { isRoomInputAutocompleteQuery, RoomInputReplyContext } from './RoomInputExtensions';
 import { getAgentCommandQuery } from './commands/agentCommandQuery';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
-import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
 import {
-  hasSendableStagedFiles,
-  prepareAndUploadDeferredAttachments,
-} from './roomInputAttachmentAccess';
+  createRoomUploadItems,
+  needsUploadEncryption,
+} from '../matrix/send/roomInputUploadPreparation';
+import { prepareAndUploadDeferredAttachments } from './roomInputAttachmentAccess';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { useReportComposerWork } from './useReportComposerWork';
 import { useKeptComposerState } from './useKeptComposerState';
 import { useOptionalClientConfig } from '../config/useClientConfig';
 import {
+  hasFailedPasteMarkerInText,
   skipsRootModel,
   useRoomInputSendSessionController,
 } from './useRoomInputSendSessionController';
@@ -173,8 +179,8 @@ export type RoomInputProps = {
    * defers attachment encryption and upload until Send.
    */
   stagedDraftKey?: string;
-  /** Keeps the model pick visible without discovering runtimes while this composer is parked. */
-  pauseModelDiscovery?: boolean;
+  /** A swipe preview shows the composer without taking over its draft work. */
+  passive?: boolean;
   /** Optional header inside the editor surface. Its controls don't expand the editor. */
   top?: ReactNode;
   /** Restores the picker owner's destination room when a failed send falls back off-room. */
@@ -300,7 +306,7 @@ export function RoomInput({
   onPollOpenerChange,
   forkFrom,
   stagedDraftKey,
-  pauseModelDiscovery,
+  passive = false,
   onRestoreDestination,
   top,
   ask,
@@ -325,7 +331,11 @@ export function RoomInput({
   const draftKey = deferredDraft || draftThreadId ? textKey : undefined;
   // Another view of the room (a plugin's thread view) has a reply of its own. Fork and staged
   // drafts take none: a room's timeline reply stays with that room's own composer.
-  const view = useConversationDraftView();
+  const paneView = React.useContext(ConversationViewContext);
+  const appDraftView = useAppThreadDraftView();
+  const dictationSendKey =
+    appDraftView === undefined ? textKey : appThreadDictationSendKey(textKey);
+  const view = appDraftView ?? paneView;
   const replyAtom = composerReplyDraftAtom(roomId, view);
   const viewReplyDraft = useAtomValue(replyAtom);
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
@@ -398,7 +408,7 @@ export function RoomInput({
       room={room}
       threadId={threadId}
       newThread={newThread}
-      pauseDiscovery={pauseModelDiscovery}
+      pauseDiscovery={passive}
       conversationHidden={conversationHidden}
     />
   );
@@ -431,7 +441,7 @@ export function RoomInput({
   const [empty, setEmpty] = useState(() => isEmptyEditor({ children: initialValue }));
   const { lostFileNames, dismissLostFiles } = useKeptComposerState(userId, roomId, stagedDraftKey);
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
-  const mindroomCommands = useRoomMindroomCommands(room, { paused: pauseModelDiscovery });
+  const mindroomCommands = useRoomMindroomCommands(room, { paused: passive });
   const replyThread = getReplyThreadRootId(replyDraft?.relation);
   const sendThreadId = threadingEnabled ? (replyThread ?? threadId) : undefined;
   const sendTarget = useMemo(
@@ -506,10 +516,10 @@ export function RoomInput({
       );
       if (!acceptedText) return;
       const notice = store.get(detachedDictationErrorAtom);
-      if (notice?.ownerKey === textKey && notice.kind === 'modelChangeNotConfirmed')
+      if (notice?.ownerKey === dictationSendKey && notice.kind === 'modelChangeNotConfirmed')
         store.set(detachedDictationErrorAtom, undefined);
     },
-    [store, textKey]
+    [dictationSendKey, store]
   );
 
   useLayoutEffect(() => {
@@ -538,6 +548,7 @@ export function RoomInput({
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,
+    passive,
     pendingUpload,
     uploadItem: transport.uploadItem,
   });
@@ -554,25 +565,25 @@ export function RoomInput({
       replyDraft?: IReplyDraft;
     }) => {
       if (!ownsReplyDraft()) return;
-      const replyAtom = composerReplyDraftAtom(replyRoomId, view);
+      const target = replyRoomId === roomId ? replyAtom : composerReplyDraftAtom(replyRoomId, view);
       // A reply chosen after this send started stays for the next message.
-      if (consumed && hasMatchingReplyDraft(consumed, store.get(replyAtom))) {
-        store.set(replyAtom, undefined);
+      const matchesReply = appDraftView === undefined ? hasMatchingReplyDraft : Object.is;
+      if (consumed && matchesReply(consumed, store.get(target))) {
+        store.set(target, undefined);
         // The composer may show another room by now; its kept reply goes too.
         if (userId && view === undefined) keepReplyDraft(userId, replyRoomId, undefined);
       }
     },
-    [ownsReplyDraft, store, userId, view]
+    [appDraftView, ownsReplyDraft, replyAtom, roomId, store, userId, view]
   );
 
   const restoreReplyDraft = useCallback(
     (saved: IReplyDraft) => {
-      const replyAtom = composerReplyDraftAtom(roomId, view);
-      if (store.get(replyAtom) !== undefined) return;
+      if (!ownsReplyDraft() || store.get(replyAtom) !== undefined) return;
       store.set(replyAtom, saved);
       if (userId && view === undefined) keepReplyDraft(userId, roomId, saved);
     },
-    [roomId, store, userId, view]
+    [ownsReplyDraft, replyAtom, roomId, store, userId, view]
   );
 
   const restoreDictationAttachments = useCallback(
@@ -634,6 +645,7 @@ export function RoomInput({
     sendTypingStatus,
     attachments: attachments.access,
     mountedRef,
+    passive,
     buildUploadMessageContent: async (item, mxc, signalBridgedRoom) => {
       const content = await buildUploadMessageContent(mx, item, mxc, signalBridgedRoom);
       return askedAgent ? withMention(content, askedAgent) : content;
@@ -722,7 +734,8 @@ export function RoomInput({
   // A fork draft neither shows nor sends a recording: one would start a thread, not the fork.
   // Home's ask field neither shows nor sends a voice recording either. Neither
   // brings one back from disk: it would hold it from a tab that can show it.
-  const voiceActive = !forkFrom && !ask;
+  // A gesture preview must not recover or register as the owner of a recording either.
+  const voiceActive = !passive && !forkFrom && !ask;
   const swappableVoice = desktopTools && voiceActive;
   const visibleInlineOwner = useLatestRef(
     swappableVoice && !conversationHidden ? dictationOwnerKey : undefined
@@ -755,9 +768,10 @@ export function RoomInput({
     roomId,
     threadId,
     thread: threadId !== undefined || forkFrom !== undefined,
+    passive,
     voiceRestoreEnabled: voiceActive,
     ownerKey: dictationOwnerKey,
-    sendKey: textKey,
+    sendKey: dictationSendKey,
     draftKey: textKey,
     rootRef,
     containerRef: fileDropContainerRef,
@@ -774,7 +788,6 @@ export function RoomInput({
     },
   });
 
-  const prepareAttachmentsForSend = deferredDraft ? attachments.prepareForSend : undefined;
   const voice = useRoomInputVoice({
     mx,
     composer,
@@ -788,8 +801,10 @@ export function RoomInput({
       ? (clicks) => acceptInlinePress('record', clicks)
       : undefined,
     stagedList: attachments.itemsAtom,
+    hasVisibleFiles: attachments.hasVisibleFiles,
     stagedDraftKey,
-    prepareAttachmentsForSend,
+    deferredDraft,
+    prepareAttachmentsForSend: attachments.prepareForSend,
   });
 
   const closeAutocomplete = useCallback(() => setAutocompleteQuery(undefined), []);
@@ -858,7 +873,7 @@ export function RoomInput({
 
   const dictationHandoffRef = useLatestRef({
     composerKey: dictationOwnerKey,
-    ownerKey: textKey,
+    ownerKey: dictationSendKey,
     draftKey: textKey,
     room,
     roomId,
@@ -880,6 +895,7 @@ export function RoomInput({
 
   const submit = useCallback(
     async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
+      if (passive) return;
       const sameAccount = captureAccountGuard(store);
       const voiceOnly = options?.voiceOnly === true;
       if (store.get(pendingUploadSendsAtom).has(textKey)) return;
@@ -908,10 +924,7 @@ export function RoomInput({
         (voiceOnly || voice.hasVoice || store.get(liveCaptureAtom)?.kind === 'voice')
       )
         return refuseModelSend();
-      const getDraftAttachments = () => {
-        const { staged, enrolled } = attachments.access.snapshot();
-        return staged.filter((item) => !enrolled.some((entry) => entry.file === item.file));
-      };
+      const getDraftAttachments = () => attachments.access.snapshot().staged;
       if (!waited && liveDictation === 'sendable') {
         const startKey = dictationHandoffRef.current.composerKey;
         if (modelChange && getDraftAttachments().length > 0) return refuseModelSend();
@@ -941,6 +954,8 @@ export function RoomInput({
         const { composerKey: _composerKey, ...live } = dictationHandoffRef.current;
         if (store.get(pendingUploadSendsAtom).has(live.draftKey)) return;
         if (isLocalEchoEventId(live.threadId) || (live.ask && !live.ask.canSend())) return;
+        const preExistingContent = buildTextContent(mode);
+        if (hasFailedPasteMarkerInText(preExistingContent, getDraftAttachments())) return;
         const detached = dictation.detachForSend();
         if (!detached) return;
         clearModelSendWait();
@@ -964,7 +979,7 @@ export function RoomInput({
               return true;
             },
           },
-          preExistingContent: buildTextContent(mode),
+          preExistingContent,
           midTurnMode: mode,
           explicitMidTurnMode: explicitMode !== undefined,
           ownUserId: mx.getUserId() ?? undefined,
@@ -974,7 +989,8 @@ export function RoomInput({
             getModelController(mx).restoreRootModelDraft(target, content),
           createVoiceUploadItems: transport.createVoiceUploadItems,
           uploadItem: transport.uploadItem,
-          prepareAttachmentsForSend,
+          deferredDraft,
+          prepareAttachmentsForSend: attachments.prepareForSend,
           clearReplyDraft,
           resetComposer: composer.resetText,
           stopTyping: () => sendTypingStatus(false),
@@ -1051,6 +1067,11 @@ export function RoomInput({
       const stillHere = () =>
         sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       const composerContext = { roomId, threadId: draftThreadId };
+      const owner = getActiveSession()?.sessionId;
+      const restoreForRetainedSession = (fragment: Descendant[]) => {
+        if (owner && listSessions().some((s) => s.sessionId === owner))
+          restoreTextToDraft(store, textKey, fragment);
+      };
       const message = {
         textContent,
         midTurnMode: mode,
@@ -1058,24 +1079,24 @@ export function RoomInput({
       };
       if (items.length > 0) {
         if (modelChange) return refuseModelSend();
-        const owner = getActiveSession()?.sessionId;
-        let pendingFallback = textContent ? composer.snapshotText() : undefined;
         let pendingRootModel: ThreadModelContent | undefined;
         const release = attachments.access.protectPasteItems(items);
-        const restorePendingFallback = (disposed: boolean) => {
-          if (!pendingFallback) return;
-          if (!disposed && sameAccount()) sessions.restoreText(composerContext, pendingFallback);
-          else if (owner && listSessions().some((s) => s.sessionId === owner))
-            restoreTextToDraft(store, textKey, pendingFallback);
-          pendingFallback = undefined;
-        };
         const pending = claimPendingUpload(
           store,
           textKey,
           mx,
-          { room, caption: textContent?.body, items },
-          (stop) => {
-            if (stop) restorePendingFallback(stop === 'dispose');
+          {
+            room,
+            caption: textContent?.body,
+            captionDraft: textContent ? composer.snapshotText() : undefined,
+            items,
+          },
+          (stop, fragment) => {
+            if (fragment) {
+              if (stop === 'restore' && sameAccount())
+                sessions.restoreText(composerContext, fragment);
+              else restoreForRetainedSession(fragment);
+            }
             if (sameAccount()) {
               if (pendingRootModel && stop !== 'dispose')
                 getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
@@ -1088,14 +1109,17 @@ export function RoomInput({
         clearModelSendBlocked(textContent !== undefined);
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
-        if (pendingFallback) {
+        if (pending.captionDraft?.fragment) {
           composer.resetText();
           saveDraft();
           sendTypingStatus(false);
         }
         if (threadingEnabled && !threadId && !replyDraft) pendingThread?.select(pending);
         try {
-          if (deferredDraft) {
+          const toPrepare = deferredDraft
+            ? items
+            : items.filter((item) => needsUploadEncryption(room, item));
+          if (toPrepare.length > 0) {
             const prep = {
               isAborted: () => !pending.active(),
               onReplace: pending.replace,
@@ -1103,12 +1127,12 @@ export function RoomInput({
             };
             const { aborted } = await prepareAndUploadDeferredAttachments({
               room,
-              items,
+              items: toPrepare,
               batchItems: items,
               textContent,
               prepareForSend: (target, batch) => attachments.prepareForSend(target, batch, prep),
               onPrepared: (prepared) => {
-                if (prepared.length !== items.length) pending.finish('restore');
+                if (prepared.length !== toPrepare.length) pending.finish('restore');
               },
               uploadItem: (item) =>
                 transport.uploadItem(item).then(
@@ -1130,13 +1154,12 @@ export function RoomInput({
             rootModel: pendingRootModel ?? null,
             batch: { fileItems: pending.items },
             completeWithinCall: deferredDraft,
-            composerFallback: pendingFallback,
             composerAlreadyReset: true,
             onUploadSent: () => {
               pendingRootModel = undefined;
             },
-            onTextConsumed: () => {
-              pendingFallback = undefined;
+            onTextConsumed: (restored, stop) => {
+              if (stop && restored) restoreForRetainedSession(restored);
             },
           });
         } catch (error) {
@@ -1199,12 +1222,12 @@ export function RoomInput({
                 return !refusedForModel && beforeSend(sentTo);
               }
             : ask && beforeSend,
-          onTextConsumed: modelChange
-            ? (restored) => {
-                if (restored && refusedForModel && stillHere())
-                  showModelSendProblem(t('composer.modelChangeNotConfirmed'));
-              }
-            : undefined,
+          onTextConsumed: (restored, stop) => {
+            if (!restored) return;
+            if (stop) restoreForRetainedSession(restored);
+            else if (refusedForModel && stillHere())
+              showModelSendProblem(t('composer.modelChangeNotConfirmed'));
+          },
           onLocalEchoCreated:
             ask?.onLocalEcho &&
             ((id, sent) => {
@@ -1241,13 +1264,13 @@ export function RoomInput({
       liveSendTarget,
       midTurnSend,
       mindroomCommands,
+      passive,
       pendingThread,
       replyDraft,
       saveDraft,
       threadId,
       threadingEnabled,
       mx,
-      prepareAttachmentsForSend,
       runActingCommand,
       sendTarget,
       sendThreadId,
@@ -1321,14 +1344,11 @@ export function RoomInput({
       ? (getAgentCommandQuery(editor, range) ??
         getAutocompleteQuery(editor, range, AUTOCOMPLETE_PREFIXES))
       : undefined;
-    if (
-      !pauseModelDiscovery &&
-      (isRoomInputAutocompleteQuery(query) || isSlashCommandQuery(editor, query))
-    ) {
+    if (!passive && (isRoomInputAutocompleteQuery(query) || isSlashCommandQuery(editor, query))) {
       refreshRoomCommands(mx, room);
     }
     setAutocompleteQuery(query);
-  }, [editor, mx, room, pauseModelDiscovery]);
+  }, [editor, mx, room, passive]);
   // Escape closes the suggestions as the key goes down; its release must not reopen them.
   const resyncAfterKey = useCallback(
     (event?: KeyboardEvent<HTMLDivElement>) => {
@@ -1347,6 +1367,7 @@ export function RoomInput({
     const draftAtom = roomIdToMsgDraftAtomFamily(textKey);
     const draftBefore = store.get(draftAtom);
     saveDraft();
+    const draftChanged = store.get(draftAtom) !== draftBefore;
     setCommandProblem((previous) =>
       previous?.document === editor.children ? previous : undefined
     );
@@ -1357,7 +1378,7 @@ export function RoomInput({
       clearModelSendWait(wait)
     )
       showModelSendProblem(t('composer.modelChangeDraftEdited'));
-    attachments.onEditorChange();
+    attachments.onEditorChange(draftChanged ? draftBefore : undefined);
     onAiEditChange();
     const empty = isEmptyEditor(editor);
     setNoText(holdsNoText(editor, parseCommands));
@@ -1365,7 +1386,7 @@ export function RoomInput({
     // An empty editor holds no query. The query follows key releases, and a reset (a send by
     // tap, a cleared draft) comes without one, which would leave it naming text that is gone.
     if (empty) setAutocompleteQuery(undefined);
-    if (store.get(draftAtom) !== draftBefore) sendTypingStatus(!empty);
+    if (draftChanged) sendTypingStatus(!empty);
   }, [
     attachments,
     clearModelSendWait,
@@ -1447,7 +1468,6 @@ export function RoomInput({
   // The voice key records here (useVoiceHoldShortcut): a send takes the same path as Enter,
   // and only from a composer with nothing else in it. In a thread whose root is unconfirmed, the
   // key sends nothing (the recording keeps going), as Enter's send would wait for the root.
-  const hasStagedFiles = () => attachments.access.snapshot().staged.length > 0;
   useVoiceComposer(
     voiceActive
       ? {
@@ -1455,7 +1475,7 @@ export function RoomInput({
           root: () => rootRef.current,
           container: () => fileDropContainerRef?.current ?? null,
           thread: threadId !== undefined,
-          hasContent: () => !isEmptyEditor(editor) || hasStagedFiles(),
+          hasContent: () => !isEmptyEditor(editor) || attachments.hasVisibleFiles(),
           send: () => {
             if (!isLocalEchoEventId(threadId)) void handleSend();
           },
@@ -1507,7 +1527,7 @@ export function RoomInput({
     !voice.microphoneDisabled &&
     composerEmpty &&
     empty &&
-    !hasStagedFiles() &&
+    !attachments.hasVisibleFiles() &&
     !recorder &&
     !dictation.active &&
     !dictation.blocksSubmit &&
@@ -1569,7 +1589,7 @@ export function RoomInput({
     conversationHidden ||
     !empty ||
     !composerEmpty ||
-    attachments.access.snapshot().staged.length > 0 ||
+    attachments.hasVisibleFiles() ||
     !!replyDraft ||
     dictation.active ||
     dictation.blocksSubmit ||
@@ -1843,9 +1863,7 @@ export function RoomInput({
                 agentReplying={agentReplying}
                 hasContent={() =>
                   buildTextContent(midTurnSend) !== undefined ||
-                  (deferredDraft
-                    ? attachments.hasSendableFiles
-                    : hasSendableStagedFiles(attachments.access.snapshot())) ||
+                  attachments.hasSendableFiles ||
                   hasVoice ||
                   dictationCanSend
                 }
