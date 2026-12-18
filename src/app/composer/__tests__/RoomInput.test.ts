@@ -1571,7 +1571,7 @@ describe('RoomInput', () => {
     expect(restore).toBeInstanceOf(Promise);
     // Feed the recovered draft to the same mocked Slate editor used by the real Enter handler.
     vi.mocked(Transforms.insertFragment).mockImplementationOnce((editor, nodes) => {
-      if (Array.isArray(nodes)) editor.children = nodes;
+      if (Array.isArray(nodes)) editor.children = nodes as Descendant[];
     });
     await act(async () => {
       delivery.reject(new Error('Delivery failed'));
@@ -2346,6 +2346,47 @@ describe('RoomInput', () => {
     act(() => reopened.renderer.unmount());
     expect.soft(sdkFiles).toEqual([]);
     expect(files).toEqual([item.file]);
+  });
+
+  it('adopts a failed SDK file with its caption when the app opens the same thread', async () => {
+    const store = createStore();
+    const { threadId, appDraftView } = appThreadProps;
+    const view = 'sdk-thread';
+    const item = createUploadItem(new File(['notes'], 'notes.txt'));
+    store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(item.file), { mxc: 'mxc://mindroom/notes' });
+    const delivery = createDeferred<{ event_id: string }>();
+    mxState.sendMessage.mockReturnValueOnce(delivery.promise);
+    const { renderer: sdk } = await renderRoomInput(store, { threadId, view });
+    const caption = 'Please review these notes';
+    stageComposerText(caption);
+    resetEditorOnNextSend();
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(sdk).props.onClick();
+    });
+    expect(sentBodies()).toEqual(['notes.txt']);
+    await act(async () => sdk.unmount());
+    forgetConversationComposerDraft(ROOM_ID, view);
+    await act(async () => {
+      delivery.reject(new Error('Delivery refused'));
+      await sending;
+    });
+
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+    const failed = [{ ...item, deliveryError: 'Delivery refused' }];
+    expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual(failed);
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    expect.soft(store.get(draft)).toEqual([]);
+    const { renderer: app } = await renderRoomInput(store, appThreadProps);
+    await act(async () => {
+      await store.get(voiceDraftRestoresAtom).get(USER_ID);
+    });
+    const board = composerUploadItemsAtom(ROOM_ID, appDraftView);
+    expect.soft(store.get(board)).toEqual(failed);
+    expect.soft(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+    expect.soft(sentBodies()).toEqual(['notes.txt']);
+    act(() => app.unmount());
   });
 
   it('re-encrypts an uploaded draft file if encryption is enabled while the thread is closed', async () => {
