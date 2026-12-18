@@ -3482,6 +3482,7 @@ describe('RoomInput', () => {
 
   it.each([
     'keep sending',
+    'withdraw queued dictation attachment',
     'switch after cancelling',
     'switch with queued attachment',
     'switch',
@@ -3519,6 +3520,36 @@ describe('RoomInput', () => {
       expect(store.get(detachedDictationSendsAtom).size).toBe(0);
       expect(store.get(pendingUploadSendsAtom).size).toBe(0);
       expect(store.get(roomUploadAtomFamily(item.file)).status).toBe(UploadStatus.Loading);
+
+      const queuedDictation = 'Second dictation transcript';
+      if (exit === 'withdraw queued dictation attachment') {
+        const file = new File(['file'], 'withdrawn.txt');
+        act(() => {
+          store.set(board, { type: 'PUT', item: createUploadItem(file) });
+          store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/withdrawn' });
+        });
+        dictationState.detachForSend.mockReturnValueOnce({
+          session: {
+            ...session,
+            finish: async () => ({ status: 'completed', text: queuedDictation }),
+          },
+          savedSelection: null,
+        });
+        stageComposerText('');
+        const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+        const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+        try {
+          await submitComposer();
+        } finally {
+          serializer.mockRestore();
+        }
+        expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+        const card = renderer.root
+          .findAllByType(UploadCardRenderer)
+          .find((entry) => entry.props.fileItem.file === file)!;
+        act(() => card.props.onRemove(file));
+        expect(store.get(roomUploadAtomFamily(file)).status).toBe(UploadStatus.Idle);
+      }
 
       dictationState.canSend = false;
       dictationState.getLiveStatus.mockReturnValue('idle');
@@ -3564,12 +3595,15 @@ describe('RoomInput', () => {
       const newer = 'Newer work';
       stageComposerText(newer);
       editorOutputState.emptyEditor = false;
-      if (exit === 'keep sending') {
+      if (exit === 'keep sending' || exit === 'withdraw queued dictation attachment') {
         const later = stageLater();
         await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
         expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toEqual([
           expect.objectContaining({ body: 'held.txt' }),
           expect.objectContaining({ body: typed }),
+          ...(exit === 'withdraw queued dictation attachment'
+            ? [expect.objectContaining({ body: queuedDictation })]
+            : []),
           expect.objectContaining({ body: followUp }),
         ]);
         expect(store.get(board)).toEqual([later]);
