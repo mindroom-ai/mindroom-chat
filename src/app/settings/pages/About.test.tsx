@@ -61,21 +61,6 @@ vi.mock('folds', async (importOriginal) => ({
   Icon: () => null,
   Icons: { Code: 'code', Cross: 'cross', Heart: 'heart', Reload: 'reload' },
   Spinner: () => React.createElement('i'),
-  Switch: ({
-    value,
-    onChange,
-    disabled,
-  }: {
-    value: boolean;
-    onChange: (value: boolean) => void;
-    disabled?: boolean;
-  }) =>
-    React.createElement('input', {
-      type: 'checkbox',
-      checked: value,
-      disabled,
-      onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.checked),
-    }),
 }));
 
 vi.mock('../../ui/page/Page', () => ({

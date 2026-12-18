@@ -1,4 +1,4 @@
-import { createVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { inDarkTheme } from '../../preferences/themeNames';
@@ -36,8 +36,14 @@ export const Count = style({
   whiteSpace: 'nowrap',
   selectors: { [`&${ErrorText}`]: { color: color.Critical.Main } },
 });
+const coarseControlMinimum = createVar();
 export const TouchControl = style({
-  '@media': { '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.5rem)' } } } },
+  '@media': {
+    '(pointer: coarse)': {
+      vars: { [coarseControlMinimum]: 'max(44px, 2.5rem)' },
+      selectors: { '&&': { minBlockSize: coarseControlMinimum } },
+    },
+  },
 });
 export const ControlFocus = style({
   selectors: {
@@ -157,7 +163,11 @@ globalStyle(`${Inset}::placeholder, ${Inset} > input::placeholder, ${Quiet} > in
     },
   },
 });
-export const LargeInput = style({ selectors: { '&&&': { minBlockSize: toRem(48) } } });
+export const LargeInput = style({
+  selectors: {
+    '&&&': { minBlockSize: `max(${toRem(48)}, ${fallbackVar(coarseControlMinimum, '0px')})` },
+  },
+});
 export const SmallInput = style({ minBlockSize: toRem(30) });
 const inputStartPadding = createVar();
 const inputEndPadding = createVar();
@@ -218,7 +228,7 @@ export const Area = style({
   paddingBlock: toRem(8),
   resize: 'vertical',
   '@media': { '(pointer: coarse), (max-width: 750px)': { resize: 'none' } },
-  selectors: { '&&': { lineHeight: 1.45 }, '&&&:not([rows])': { minBlockSize: toRem(80) } },
+  selectors: { '&&': { lineHeight: 1.45 }, '&&&': { minBlockSize: toRem(80) } },
 });
 export const NativeScheme = style({
   colorScheme: 'light',

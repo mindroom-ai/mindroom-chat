@@ -46,6 +46,7 @@ const params = new URLSearchParams(location.search);
 const oppositeDir = params.get('dir') === 'rtl' ? 'ltr' : 'rtl';
 const defaultTitle = params.get('title');
 const longForm = params.has('longForm');
+const fieldSizes = params.has('fieldSizes');
 const theme = THEMES.find(({ name }) => name === params.get('theme')) ?? LightTheme;
 applyThemeToDom(theme);
 if (params.get('dir') === 'rtl') {
@@ -294,13 +295,14 @@ function Gallery() {
               <SectionLabel>Field samples</SectionLabel>
               <TextField
                 label="Board name"
+                size={fieldSizes ? 'lg' : undefined}
                 value={name}
                 onChange={(event) => setName(event.currentTarget.value)}
                 clear={name ? { label: 'Clear board name', onClear: () => setName('') } : undefined}
               />
               <TextAreaField
                 label="Description"
-                rows={3}
+                rows={fieldSizes ? 2 : 3}
                 hint="Shown on the trail card."
                 value={description}
                 onChange={(event) => setDescription(event.currentTarget.value)}

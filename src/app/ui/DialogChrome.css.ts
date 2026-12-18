@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from './styles/corners';
 import { Viewport } from './InsetScrollbar.css';
@@ -20,7 +20,7 @@ export const SheetTitleBar = style({
   paddingInline: config.space.S400,
 });
 
-// Hide browser search cancel mark; fields render their own clear control when needed.
+// Inset surface and focus treatment for the reminder note field.
 export const InsetField = style({
   selectors: {
     '&&': {
@@ -35,7 +35,7 @@ export const InsetField = style({
     },
   },
   '@media': {
-    // Definite height keeps Folds' height:100% inner <input> filling the full 44px touch target.
+    // Keep the note field at least 44px high on touch screens.
     '(pointer: coarse)': {
       selectors: { '&&': { height: 'max(44px, 2.5rem)' } },
     },
@@ -46,8 +46,6 @@ export const InsetField = style({
     },
   },
 });
-globalStyle(`${InsetField} input::-webkit-search-cancel-button`, { display: 'none' });
-globalStyle(`${InsetField} > svg`, { flexShrink: 0, color: color.SurfaceVariant.OnContainer });
 
 export const SheetScrollFrame = style({
   position: 'relative',

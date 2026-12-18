@@ -101,7 +101,6 @@ vi.mock('folds', async (importOriginal) => {
     Icon: () => null,
     Icons: { Check: 'check' },
     Text: element('span'),
-    TextArea: (props: Record<string, unknown>) => React.createElement('textarea', domProps(props)),
   };
 });
 

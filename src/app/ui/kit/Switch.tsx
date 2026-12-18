@@ -37,7 +37,6 @@ export function Switch({ checked, tone = 'primary', onChange, className, ...prop
       type="button"
       role="switch"
       aria-checked={checked}
-      data-checked={checked}
       className={classNames(css.SwitchControl, className)}
       onClick={() => {
         if (props.disabled || props['aria-disabled'] === true || props['aria-disabled'] === 'true')

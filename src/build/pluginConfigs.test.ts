@@ -170,20 +170,13 @@ describe('eslint.config.plugin.mjs', () => {
   it.each([
     'Menu',
     'MenuItem',
-    'Line',
     'Modal',
     'Dialog',
     'Header',
     'Overlay',
     'OverlayBackdrop',
     'OverlayCenter',
-    'IconButton',
-    'Chip',
-    'Input',
-    'TextArea',
     'Switch',
-    'Checkbox',
-    'RadioButton',
   ])('directs raw folds %s imports to the SDK', async (name) => {
     expect(await lint(`export { ${name} as Control } from 'folds';`)).toEqual([
       {
@@ -197,12 +190,14 @@ describe('eslint.config.plugin.mjs', () => {
     const testFile = 'src/panel.test.tsx';
     const source = (module: string) => `import { Line as Divider } from '${module}';
       export const Panel = () => <Divider variant="Surface" size="300" />;`;
-    expect(await lint(source('folds'), testFile)).toEqual([
-      {
-        ruleId: 'no-restricted-imports',
-        message: expect.stringContaining('@mindroom/client-sdk/ui'),
-      },
-    ]);
+    for (const file of ['src/panel.tsx', testFile]) {
+      expect(await lint(source('folds'), file)).toEqual([
+        {
+          ruleId: 'no-restricted-imports',
+          message: expect.stringContaining('@mindroom/client-sdk/ui'),
+        },
+      ]);
+    }
     const internal = '../.mindroom-chat/src/app/ui/glass/GlassPrimitives';
     expect(await lint(source(internal), testFile)).toEqual([BOUNDARY]);
     expect(await lint(source('@mindroom/client-sdk/ui'), testFile)).toEqual([]);

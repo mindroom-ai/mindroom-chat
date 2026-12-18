@@ -24,9 +24,6 @@ vi.mock('folds', async (importOriginal) => ({
       {children}
     </button>
   ),
-  Checkbox: (props: React.InputHTMLAttributes<HTMLInputElement>) => (
-    <input type="checkbox" {...props} />
-  ),
   Chip: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button type="button" {...props}>
       {children}

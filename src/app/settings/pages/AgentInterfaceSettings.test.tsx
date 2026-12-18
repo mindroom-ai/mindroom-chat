@@ -23,11 +23,6 @@ vi.mock('folds', async (importOriginal) => {
     ...(await importOriginal<typeof import('folds')>()),
     Box: ({ children, ...rest }: { children?: React.ReactNode }) =>
       reactModule.createElement('div', rest, children),
-    Switch: ({ value, onChange }: { value: boolean; onChange: (value: boolean) => void }) =>
-      reactModule.createElement('button', {
-        'aria-pressed': value,
-        onClick: () => onChange(!value),
-      }),
     Text: ({ children }: { children?: React.ReactNode }) =>
       reactModule.createElement('span', null, children),
   };

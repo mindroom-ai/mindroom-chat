@@ -5,13 +5,17 @@ import { Switch } from '../../src/app/ui/kit/Switch';
 
 export function ChoiceSample({ legacySwitch }: { legacySwitch: boolean }) {
   const [notifications, setNotifications] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [status, setStatus] = useState<string>();
   return (
     <form
       style={{ padding: '1rem' }}
       onSubmit={(event) => {
         event.preventDefault();
-        setSaved(new FormData(event.currentTarget).has('shareTrailMap'));
+        setStatus(
+          new FormData(event.currentTarget).has('shareTrailMap')
+            ? 'Choices saved'
+            : 'Trail map consent missing'
+        );
       }}
     >
       <Box direction="Column" gap="200" alignItems="Start">
@@ -36,7 +40,7 @@ export function ChoiceSample({ legacySwitch }: { legacySwitch: boolean }) {
         <Button type="submit" variant="Primary">
           Save choices
         </Button>
-        {saved && <Text role="status">Choices saved</Text>}
+        {status && <Text role="status">{status}</Text>}
       </Box>
     </form>
   );

@@ -47,11 +47,7 @@ vi.mock('folds', async (original) => {
     IconButton: tag('button'),
     Icons: {},
     Spinner: () => React.createElement('progress'),
-    Switch: ({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) =>
-      React.createElement('input', { type: 'checkbox', checked: value, onChange }),
     Text: tag('span'),
-    TextArea: ({ value, onChange }: { value: string; onChange: () => void }) =>
-      React.createElement('textarea', { value, onChange }),
   };
 });
 vi.mock('./Invites.css', () => ({ Notice: 'Notice', Invitation: 'Invitation' }));

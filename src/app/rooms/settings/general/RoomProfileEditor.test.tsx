@@ -56,7 +56,6 @@ vi.mock('folds', async (importOriginal) => {
     Button: element('button'),
     Text: element('span'),
     Input: (props: Record<string, unknown>) => React.createElement('input', props),
-    TextArea: (props: Record<string, unknown>) => React.createElement('textarea', props),
   };
 });
 

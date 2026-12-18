@@ -16,16 +16,10 @@ const KEY = 'featureUi.settings.devices.verification';
 
 const EMPHASIS = { strong: <strong /> };
 
-/** A button that reads as a link inside a sentence: no box, the sentence's own type and color. */
+/** Keep the link appearance at rest, not only on hover or focus. */
 const INLINE_BUTTON: CSSProperties = {
   appearance: 'none',
-  background: 'none',
-  border: 'none',
-  padding: 0,
-  color: 'inherit',
-  font: 'inherit',
   textDecoration: 'underline',
-  cursor: 'pointer',
 };
 
 type StepsProps = {
