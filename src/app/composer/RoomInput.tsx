@@ -752,7 +752,7 @@ export function RoomInput({
       ?.focus({ preventScroll: true });
     return true;
   };
-  const restoreFocusAfterMenuSend = (clicks: number) => {
+  const restoreFocusAfterMenuAction = (action: 'send' | 'record', clicks: number) => {
     // The trap has released its listeners. Wait only for the closing commit to detach the item.
     queueMicrotask(() => {
       if (
@@ -760,7 +760,9 @@ export function RoomInput({
         document.activeElement !== document.body
       )
         return;
-      acceptInlinePress('send', clicks === 0 ? 0 : 1);
+      const marks = editor.marks;
+      acceptInlinePress(action, clicks === 0 ? 0 : 1);
+      editor.marks = marks;
     });
   };
   const dictation = useRoomInputDictation({
@@ -1783,6 +1785,9 @@ export function RoomInput({
                         disabled: voice.microphoneDisabled,
                         shortcut: phone ? undefined : voice.voiceShortcut,
                         onSelect: voice.startRecording,
+                        afterClose: swappableVoice
+                          ? (clicks) => restoreFocusAfterMenuAction('record', clicks)
+                          : undefined,
                       }
                     : undefined
                 }
@@ -1875,7 +1880,11 @@ export function RoomInput({
                 acceptClick={
                   swappableVoice ? (clicks) => acceptInlinePress('send', clicks) : undefined
                 }
-                restoreFocusAfterMenuSend={swappableVoice ? restoreFocusAfterMenuSend : undefined}
+                restoreFocusAfterMenuSend={
+                  swappableVoice
+                    ? (clicks) => restoreFocusAfterMenuAction('send', clicks)
+                    : undefined
+                }
                 onSend={handleSend}
               />
             )}

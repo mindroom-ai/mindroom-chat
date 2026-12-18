@@ -16,7 +16,6 @@ import {
   Room,
 } from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
-import { CustomEditor } from '../../editor/Editor';
 import * as idb from 'idb';
 import { CustomEditor } from '../../editor/Editor';
 import * as editorOutput from '../../editor/output';

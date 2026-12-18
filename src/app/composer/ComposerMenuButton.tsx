@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type MouseEventHandler,
   type MutableRefObject,
   type ReactNode,
 } from 'react';
@@ -22,7 +23,10 @@ import * as css from './RoomInput.css';
 
 export type ComposerMenuControls = {
   /** Schedules the close and runs the action synchronously. */
-  choose(action: () => void, options?: { restoreTriggerFocus?: boolean }): () => void;
+  choose(
+    action: () => void | boolean,
+    options?: { restoreTriggerFocus?: boolean; afterClose?: (clickCount: number) => void }
+  ): MouseEventHandler<HTMLButtonElement>;
   /** Closes the menu, then runs the action at the button's place (a board that opens there). */
   chooseAt(action: (anchor: RectCords) => void): () => void;
 };
@@ -85,18 +89,22 @@ export function ComposerMenuButton({
     return true;
   };
   const controls: ComposerMenuControls = {
-    choose: (action, options) => () => {
-      // A picker's choice brings focus back to its button, as Escape does.
-      afterCloseRef.current = face && !sheet ? focusButton : undefined;
-      if (options?.restoreTriggerFocus && !face && !sheet) {
-        afterCloseRef.current = () => {
-          // If closing left focus on the body, keep typing in this composer's pane.
-          if (document.activeElement === document.body) focusButton();
-        };
-      }
-      setOpen(undefined);
-      action();
-    },
+    choose:
+      (action, options) =>
+      ({ detail }) => {
+        // A picker's choice brings focus back to its button, as Escape does.
+        afterCloseRef.current = face && !sheet ? focusButton : undefined;
+        if (options?.restoreTriggerFocus && !face && !sheet) {
+          afterCloseRef.current = () => {
+            // If closing left focus on the body, keep typing in this composer's pane.
+            if (document.activeElement === document.body) focusButton();
+          };
+        }
+        const afterClose = options?.afterClose;
+        if (afterClose && !sheet) afterCloseRef.current = () => afterClose(detail);
+        setOpen(undefined);
+        if (action() === false && afterClose) afterCloseRef.current = undefined;
+      },
     chooseAt: (action) => () => {
       const at = buttonRef.current?.getBoundingClientRect() ?? anchor;
       setOpen(undefined);

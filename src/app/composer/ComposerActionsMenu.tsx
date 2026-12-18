@@ -12,7 +12,8 @@ export type ComposerExtraVoiceAction = {
   icon: IconSrc;
   disabled?: boolean;
   shortcut?: ShortcutId;
-  onSelect: () => void;
+  onSelect: () => void | boolean;
+  afterClose?: (clickCount: number) => void;
 };
 
 type ComposerActionsMenuProps = {
@@ -101,7 +102,7 @@ export function ComposerActionsMenu({
               disabled={voiceAction.disabled}
               shortcut={voiceAction.shortcut}
               onSelect={choose(voiceAction.onSelect, {
-                restoreTriggerFocus: !!editorOnTriggerDismiss,
+                afterClose: voiceAction.afterClose,
               })}
             />
           )}
