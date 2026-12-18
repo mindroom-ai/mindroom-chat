@@ -107,9 +107,6 @@ function CurrentStep({
         <PasswordInput
           id={inputId}
           name="recoveryInput"
-          size="400"
-          variant="Background"
-          outlined
           required
           autoFocus
           autoComplete="off"
