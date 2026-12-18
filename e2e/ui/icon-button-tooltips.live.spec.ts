@@ -59,12 +59,14 @@ test('icon buttons in the composer and the message toolbar show their names', as
 
     const footer = page.locator('[data-room-footer]');
     const voiceLabel = 'Record voice message';
+    const apple = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.platform));
+    const voiceKeys = apple ? '⌃⇧Space' : 'Ctrl+Shift+Space';
     for (const name of ['More actions', 'Formatting', 'Emoji', voiceLabel]) {
       const button = footer.getByRole('button', { name, exact: true });
       // eslint-disable-next-line no-await-in-loop
       await pointAt(page, button);
       // eslint-disable-next-line no-await-in-loop
-      await expect(tooltip).toHaveText(name);
+      await expect(tooltip).toHaveText(name === voiceLabel ? `${voiceLabel}${voiceKeys}` : name);
       // eslint-disable-next-line no-await-in-loop
       await page.mouse.move(0, 0);
       // eslint-disable-next-line no-await-in-loop
@@ -80,11 +82,7 @@ test('icon buttons in the composer and the message toolbar show their names', as
     const microphone = actions.getByRole('menuitem', { name: voiceLabel, exact: true });
     await expect(microphone).toHaveAccessibleName(voiceLabel);
     await expect(microphone).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+Space');
-    const apple = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.platform));
-    await expect(microphone.locator('kbd[data-keys]')).toHaveAttribute(
-      'data-keys',
-      apple ? '⌃⇧Space' : 'Ctrl+Shift+Space'
-    );
+    await expect(microphone.locator('kbd[data-keys]')).toHaveAttribute('data-keys', voiceKeys);
     await page.keyboard.press('Escape');
 
     // The toolbar shows while the pointer rests on the message. The room header

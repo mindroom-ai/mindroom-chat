@@ -186,7 +186,8 @@ for (const input of ['keyboard', 'mouse'] as const) {
     });
     const roomDraft = 'Check the room notes.';
     const tabTo = async (action: Locator) => {
-      await thread.click();
+      if (!(await thread.evaluate((editor) => editor === document.activeElement)))
+        await thread.click();
       for (let i = 0; i < 12; i++) {
         if (await action.evaluate((button) => button === document.activeElement)) break;
         await page.keyboard.press('Tab');
@@ -235,16 +236,56 @@ for (const input of ['keyboard', 'mouse'] as const) {
     await expect.soft(thread).toHaveText('Caption followup', { timeout: 2_000 });
     await expect.soft(room).toHaveText(roomDraft, { timeout: 2_000 });
 
-    if (input === 'mouse') {
-      await discard.click();
-      await thread.fill('A draft with a recording.');
-      const menu = await openComposerMenu(page, threadFooter);
-      await menu.getByRole('menuitem', { name: 'Record voice message', exact: true }).click();
-      await expect(column.getByText('0:01', { exact: true })).toBeVisible();
-      await page.keyboard.type('Caption');
-      await expect(thread).toHaveText('A draft with a recording.Caption');
-      await expect(room).toHaveText(roomDraft);
+    await discard.click();
+    await thread.fill('A draft with a recording.');
+    const more = threadFooter.getByRole('button', { name: 'More actions', exact: true });
+    const menu = page.getByRole('menu', { name: 'More actions', exact: true });
+    const recordFromMenu = menu.getByRole('menuitem', {
+      name: 'Record voice message',
+      exact: true,
+    });
+    let fileChoosers = 0;
+    let sends = 0;
+    page.on('filechooser', () => {
+      fileChoosers += 1;
+    });
+    page.on('request', (request) => {
+      if (request.method() === 'PUT' && request.url().includes('/send/m.room.message/')) sends += 1;
+    });
+    if (input === 'keyboard') {
+      await tabTo(more);
+      await page.keyboard.press('Enter');
+      for (let i = 0; i < 12; i += 1) {
+        if (await recordFromMenu.evaluate((item) => item === document.activeElement)) break;
+        await page.keyboard.press('ArrowDown');
+      }
+      await expect(recordFromMenu).toBeFocused();
+      const reopened: string[] = [];
+      await page.keyboard.down('Enter');
+      try {
+        await expect(column.getByText('0:01', { exact: true })).toBeVisible();
+        for (let i = 0; i < 4; i += 1) {
+          await page.keyboard.down('Enter');
+          if (await menu.isVisible()) reopened.push('More actions');
+          await page.waitForTimeout(65);
+        }
+      } finally {
+        await page.keyboard.up('Enter');
+      }
+      expect.soft(reopened).toEqual([]);
+    } else {
+      await openComposerMenu(page, threadFooter);
+      await recordFromMenu.click();
+      await expect(discard).toBeVisible();
     }
+    await expect.soft(thread).toBeFocused({ timeout: 1_000 });
+    await page.keyboard.press('Space');
+    await page.keyboard.type('Caption');
+    await expect.soft(thread).toHaveText('A draft with a recording. Caption', { timeout: 2_000 });
+    await expect.soft(room).toHaveText(roomDraft, { timeout: 2_000 });
+    await expect(discard).toBeVisible();
+    expect(fileChoosers).toBe(0);
+    expect(sends).toBe(0);
   });
 }
 
