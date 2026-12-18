@@ -1,5 +1,6 @@
+import { Switch } from '../../../ui/kit/Switch';
 import { useEffect, useState } from 'react';
-import { Box, Button, Spinner, Switch, Text, color } from 'folds';
+import { Box, Button, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import { type Room, Visibility } from 'matrix-js-sdk';
@@ -147,9 +148,8 @@ function PublishTile({ room, space }: OptionProps) {
           <Spinner size="100" variant="Secondary" />
         ) : (
           <Switch
-            variant="Primary"
             aria-label={t(`${GENERAL}.roomPublish.publishToDirectory`)}
-            value={listed}
+            checked={listed}
             disabled={busy || !allowed}
             onChange={toggle}
           />

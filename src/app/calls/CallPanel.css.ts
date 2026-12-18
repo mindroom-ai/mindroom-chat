@@ -300,10 +300,10 @@ export const DeviceGroupLabel = style({
 
 // Ending the call is the one solid control, so it is found without looking.
 export const EndControl = style({
-  background: color.Critical.Main,
-  color: color.Critical.OnMain,
   selectors: {
-    '&:hover, &:focus-visible': { background: color.Critical.MainHover },
-    '&:active': { background: color.Critical.MainActive },
+    // Keep the fill and foreground paired even when the IconButton's flat styles load later.
+    '&&&': { background: color.Critical.Main, color: color.Critical.OnMain },
+    '&&&:hover, &&&:focus-visible': { background: color.Critical.MainHover },
+    '&&&:active': { background: color.Critical.MainActive },
   },
 });

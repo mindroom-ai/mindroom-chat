@@ -1,6 +1,6 @@
 import { ReactNode } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop, OverlayCenter } from 'folds';
+import { OverlayLayer } from '../OverlayLayer';
 import { stopPropagation } from '../../lib/keyboard';
 
 /** Escape (kept from the settings dialog underneath), Tab out or a click outside dismiss it. */
@@ -18,14 +18,11 @@ type SettingsOverlayProps = {
 
 /** A dialog over the settings dialog: confirmations and authentication prompts. */
 export function SettingsOverlay({ onDismiss, children }: SettingsOverlayProps) {
-  const backdrop = <OverlayBackdrop />;
   return (
-    <Overlay backdrop={backdrop} open>
-      <OverlayCenter>
-        <FocusTrap focusTrapOptions={dismissingTrap(onDismiss)}>
-          <div>{children}</div>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <OverlayLayer center>
+      <FocusTrap focusTrapOptions={dismissingTrap(onDismiss)}>
+        <div>{children}</div>
+      </FocusTrap>
+    </OverlayLayer>
   );
 }

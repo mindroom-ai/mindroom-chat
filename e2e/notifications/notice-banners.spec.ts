@@ -1,5 +1,4 @@
 import { expect, Page, test } from '@playwright/test';
-import { blockWebKitServiceWorkers } from '../helpers/webkit';
 
 // The banners render above every screen, so the sign-in page shows them without a homeserver.
 const LONG_URL = `https://status.example.org/incidents/2026-10-24/${'tuwunel-migration-'.repeat(
@@ -92,9 +91,8 @@ const setKeyboardViewport = async (page: Page, height: number | undefined) => {
     .toBe(height === undefined ? '' : `${height}px`);
 };
 
-// Chromium and the WebKit project both run these; WebKit routes notices.json only without the
-// app's service worker.
-test.use(blockWebKitServiceWorkers);
+// Keep the notices.json route in charge even after a reload in both browsers.
+test.use({ serviceWorkers: 'block' });
 
 for (const theme of ['light', 'dark'] as const) {
   test(`notice banners at phone width in ${theme} mode @webkit`, async ({ page }, testInfo) => {
@@ -137,7 +135,12 @@ for (const theme of ['light', 'dark'] as const) {
 
     // With the keyboard open, iOS shrinks #root through --app-height while dvh stays large.
     // Expanded notices still leave the app at least half of #root.
-    await status.getByRole('button', { name: 'Show more' }).click();
+    const showMore = status.getByRole('button', { name: 'Show more' });
+    await showMore.hover();
+    await expect(showMore).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(showMore).toHaveCSS('padding-block-start', '0px');
+    await expect(showMore).toHaveCSS('padding-block-end', '0px');
+    await showMore.click();
     await expect(status.getByRole('button', { name: 'Show less' })).toBeVisible();
     await setKeyboardViewport(page, 320);
     const keyboardLayout = await page.evaluate(() => {

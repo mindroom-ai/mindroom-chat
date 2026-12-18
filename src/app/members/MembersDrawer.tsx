@@ -1,3 +1,4 @@
+import { TextField } from '../ui/kit/TextField';
 import React, {
   ChangeEvent,
   CSSProperties,
@@ -10,19 +11,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {
-  Avatar,
-  Box,
-  Chip,
-  Icon,
-  IconButton,
-  Icons,
-  Input,
-  type RectCords,
-  Text,
-  config,
-  toRem,
-} from 'folds';
+import { Avatar, Box, Icon, Icons, type RectCords, Text, config, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { PopOut, ownDirectionLine } from '../ui/directional';
 import { markOverlayDismissed } from '../lib/overlayFocus';
@@ -30,7 +19,7 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Room, RoomMember } from 'matrix-js-sdk';
-import { Header } from '../ui/glass/GlassPrimitives';
+import { Header, Chip, IconButton } from '../ui/glass/GlassPrimitives';
 import { ScrollHeaderProvider } from '../ui/glass/SurfaceContext';
 import { InsetScrollbar } from '../ui/InsetScrollbar';
 import { Viewport } from '../ui/InsetScrollbar.css';
@@ -500,14 +489,11 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
                 </PopOut>
               )}
             </Box>
-            <Input
+            <TextField
               value={query}
               onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
               placeholder={searchLabel}
               aria-label={searchLabel}
-              variant="Surface"
-              size="400"
-              radii="500"
               style={SEARCH_STYLE}
               before={<Icon size="50" src={Icons.Search} />}
             />

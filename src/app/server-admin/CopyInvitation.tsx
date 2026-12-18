@@ -1,5 +1,6 @@
+import { Chip } from '../ui/glass/GlassPrimitives';
 import { useState } from 'react';
-import { Button, Chip, Text } from 'folds';
+import { Button, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useOptionalClientConfig } from '../config/useClientConfig';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';

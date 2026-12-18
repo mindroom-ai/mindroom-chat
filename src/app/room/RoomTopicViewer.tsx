@@ -1,7 +1,8 @@
+import { OverlayLayer } from '../ui/OverlayLayer';
 import { type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
-import { Box, Overlay, OverlayBackdrop, OverlayCenter, Text, config, toRem } from 'folds';
+import { Box, Text, config, toRem } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { Header, Modal } from '../ui/glass/GlassPrimitives';
 import { PageScroll } from '../ui/page/PageScroll';
@@ -47,18 +48,16 @@ export function RoomTopicViewer({ name, topic, requestClose }: RoomTopicViewerPr
   );
 
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        <FocusTrap focusTrapOptions={headerDismissTrap(requestClose)}>
-          <Modal size="300" flexHeight role="dialog" aria-label={name} style={VIEWER_STYLE}>
-            <PageScroll header={title}>
-              <Text size="T300" priority="400" style={TOPIC_STYLE}>
-                {topic}
-              </Text>
-            </PageScroll>
-          </Modal>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <OverlayLayer center>
+      <FocusTrap focusTrapOptions={headerDismissTrap(requestClose)}>
+        <Modal size="300" flexHeight role="dialog" aria-label={name} style={VIEWER_STYLE}>
+          <PageScroll header={title}>
+            <Text size="T300" priority="400" style={TOPIC_STYLE}>
+              {topic}
+            </Text>
+          </PageScroll>
+        </Modal>
+      </FocusTrap>
+    </OverlayLayer>
   );
 }

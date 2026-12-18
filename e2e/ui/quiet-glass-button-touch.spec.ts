@@ -263,3 +263,63 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test.describe('lone Settings actions', () => {
+  const settingsPath = `${path}?actionEdges=settings`;
+  const restores = (page: Page) => page.getByRole('button', { name: /^Restore / });
+
+  test.describe('touch pointer', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' });
+
+    test('adjacent Settings actions retain independent hits at minimum Page Zoom @webkit', async ({
+      page,
+    }) => {
+      await page.addInitScript((pageZoom) => {
+        localStorage.setItem('settings', JSON.stringify({ pageZoom }));
+      }, PAGE_ZOOM_MIN);
+      await page.goto(settingsPath);
+      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+      const root = page.locator('html');
+      await expect
+        .poll(() => root.evaluate((node) => node.style.fontSize))
+        .toBe(`${PAGE_ZOOM_MIN}%`);
+      const actions = restores(page);
+      await expect(actions).toHaveCount(3);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await expectNoCompetingHits(actions);
+
+      let calls = '';
+      for (const name of ['Alder', 'Birch', 'Cedar']) {
+        const action = page.getByRole('button', { name: `Restore ${name}`, exact: true });
+        const slot = await bounds(action.locator('..'));
+        expect(slot.height).toBeGreaterThanOrEqual(44);
+        expect(slot.width).toBeGreaterThanOrEqual(44);
+        const { left, top, width, height } = await bounds(action);
+        expect(height).toBeLessThan(44);
+        const x = Math.round(left + width / 2);
+        const y = Math.round(top + height / 2);
+        for (const [dx, dy] of [
+          [0, -21],
+          [0, 21],
+          [-21, 0],
+          [21, 0],
+        ] as const) {
+          await page.touchscreen.tap(x + dx, y + dy);
+          calls += `${name}:true;`;
+          await expect(root).toHaveAttribute('data-touch-action', calls);
+        }
+      }
+    });
+  });
+
+  test('Settings slots stay compact with a fine pointer @webkit', async ({ page }) => {
+    await page.goto(settingsPath);
+    expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(true);
+    const action = restores(page).first();
+    await expect(action).toBeVisible();
+    const button = await bounds(action);
+    const slot = await bounds(action.locator('..'));
+    expect(slot.height).toBe(button.height);
+    expect(slot.height).toBeLessThan(44);
+  });
+});

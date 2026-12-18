@@ -22,7 +22,7 @@ import {
   removeSession,
 } from '../matrix/session/sessions';
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   type Props = { children?: React.ReactNode; [key: string]: unknown };
   const element =
@@ -37,6 +37,7 @@ vi.mock('folds', async () => {
       );
 
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: element('div'),
     Button: element('button'),
     Header: element('header'),
@@ -44,11 +45,6 @@ vi.mock('folds', async () => {
     Scroll: element('div'),
     Spinner: () => null,
     Text: element('span'),
-    color: {
-      Critical: { Main: 'critical' },
-      Success: { Main: 'success' },
-      Warning: { Main: 'warning' },
-    },
   };
 });
 

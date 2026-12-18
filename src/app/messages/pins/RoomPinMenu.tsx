@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState, useId, type MouseEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { Avatar, Box, Chip, Icon, IconButton, Icons, Scroll, Spinner, Text, config } from 'folds';
-import { Menu } from '../../ui/glass/GlassPrimitives';
+import { Avatar, Box, Icon, Icons, Scroll, Spinner, Text, config } from 'folds';
+import { Menu, Chip, IconButton } from '../../ui/glass/GlassPrimitives';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import {
   MessageBadEncryptedContent,

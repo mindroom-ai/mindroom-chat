@@ -214,7 +214,7 @@ Runs all checks in parallel against a clean archive of `--rev` (default `HEAD`, 
 
 - `build`: `e2e-slot --preview` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
 - `tsc` and `strict`: `config/tsconfig.app.json` and `config/tsconfig.strict.json`.
-- `lint`: ESLint on changed files in `base...rev` (or full `npm run lint` when `eslint.config.mjs`, `scripts/eslint-shared.mjs`, `scripts/eslint-legacy-ui.mjs`, `tsconfig.json`, or `config/tsconfig.strict.json` changed).
+- `lint`: ESLint on changed files in `base...rev` (or full `npm run lint` when `eslint.config.mjs`, `scripts/eslint-shared.mjs`, `scripts/eslint-raw-folds-elements.mjs`, `tsconfig.json`, or `config/tsconfig.strict.json` changed).
 - `vitest`: full unit suite with one automatic rerun of failed test files.
 - `keys`: scans new git objects in `base..rev` against values in `$PUSH_GATE_KEY_FILE` (default `~/.config/mindroom-chat/llm.env`), printing key names only.
 - `e2e`: runs 15 smoke specs via `e2e-suite.sh` after `build` and `vitest` finish. Logs stay in `$PUSH_GATE_ROOT` (default `/tmp/mindroom-client-push-gate`).

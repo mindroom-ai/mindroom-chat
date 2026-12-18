@@ -1,10 +1,10 @@
 import { useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtomValue, useStore } from 'jotai';
-import { Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { unignoreThread } from '../../preferences/roamingIgnoredThreads';
-import { Surface } from '../../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../../ui/glass/GlassPrimitives';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../../ui/noticeSlots';
 import { useNoticeCountdown } from '../../ui/useNoticeCountdown';
 import { threadIgnoreUndoAtom } from './threadIgnoreUndo';

@@ -1,5 +1,6 @@
+import { TextField } from '../../../ui/kit/TextField';
 import { FormEvent, useCallback, useMemo, useState } from 'react';
-import { Box, Button, Input, Spinner, Text } from 'folds';
+import { Box, Button, Spinner, Text } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import type { IIdentityProvider, MatrixClient, MatrixError } from 'matrix-js-sdk';
@@ -147,35 +148,18 @@ export function PasswordResetForm({ defaultEmail, loginLink }: PasswordResetForm
         />
       </Text>
       <AuthField caption={t('sharedUi.passwordResetForm.email')}>
-        <Input
-          name="emailInput"
-          type="email"
-          defaultValue={defaultEmail}
-          outlined
-          required
-          size="500"
-          variant="Background"
-        />
+        <TextField name="emailInput" type="email" defaultValue={defaultEmail} required size="lg" />
       </AuthField>
       <AuthField caption={t('sharedUi.passwordResetForm.newPassword')}>
-        <Input
-          name="passwordInput"
-          type="password"
-          outlined
-          required
-          size="500"
-          variant="Background"
-        />
+        <TextField name="passwordInput" type="password" required size="lg" />
       </AuthField>
       <AuthField caption={t('sharedUi.passwordResetForm.confirmPassword')}>
-        <Input
+        <TextField
           name="confirmPasswordInput"
           type="password"
           aria-invalid={mismatch || undefined}
-          outlined
           required
-          size="500"
-          variant={mismatch ? 'Critical' : 'Background'}
+          size="lg"
         />
       </AuthField>
       {error && EMAIL_RESET_UNAVAILABLE.has(error.errcode ?? '') && (

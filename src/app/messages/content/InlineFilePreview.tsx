@@ -1,7 +1,8 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useCallback, useId, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { Icon, IconButton, Icons, Spinner } from 'folds';
+import { Icon, Icons, Spinner } from 'folds';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { revealDirectionControls } from '../../ui/directional';
 import { HtmlViewer } from '../viewers/HtmlViewer';

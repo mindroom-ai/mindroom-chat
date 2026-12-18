@@ -1,8 +1,9 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Relations, Room } from 'matrix-js-sdk';
-import { Box, Icon, IconButton, Icons } from 'folds';
+import { Box, Icon, Icons } from 'folds';
 import classNames from 'classnames';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { IconTooltip } from '../../ui/IconTooltip';

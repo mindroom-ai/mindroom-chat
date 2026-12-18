@@ -1,5 +1,7 @@
+import { Chip, IconButton } from '../../../ui/glass/GlassPrimitives';
+import { TextField } from '../../../ui/kit/TextField';
 import { FormEventHandler, useMemo, useState } from 'react';
-import { Box, Button, Chip, Icon, IconButton, Icons, Input, Spinner, Text, config } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Page, PageContent, PageHeader } from '../../../ui/page/Page';
 import { PageScroll } from '../../../ui/page/PageScroll';
@@ -168,11 +170,10 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
                       <Text size="L400">
                         {t('featureUi.commonSettings.permissions.powersEditor.power')}
                       </Text>
-                      <Input
+                      <TextField
                         name="powerInput"
                         type="number"
-                        size="300"
-                        radii="300"
+                        size="sm"
                         required
                         style={{ width: '6rem' }}
                       />
@@ -181,7 +182,7 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
                       <Text size="L400">
                         {t('featureUi.commonSettings.permissions.powersEditor.name')}
                       </Text>
-                      <Input name="nameInput" size="300" radii="300" required />
+                      <TextField name="nameInput" size="sm" required />
                     </Box>
                     <Button type="submit" size="300" variant="Success" radii="300">
                       <Text size="B300">

@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Chip, Icon, Icons, Spinner, Text, as } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, as } from 'folds';
 import classNames from 'classnames';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { IEncryptedFile, IImageInfo } from '../../matrix/types/common';
@@ -23,6 +23,7 @@ import {
 } from '../../event-store/cache/attachmentRepository';
 import { canUseServerThumbnail, loadServerScaledPicture } from './serverThumbnail';
 import { revealDirectionControls } from '../../ui/directional';
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import { useRowInteraction } from '../../ui/rowInteraction';
 import { getBlobSafeMimeType, FALLBACK_MIMETYPE, isHeicMimeType } from '../../lib/mimeTypes';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';

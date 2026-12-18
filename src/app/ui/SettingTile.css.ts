@@ -1,10 +1,33 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { Button as kitButton } from './kit/Button.css';
+import { Button as kitButton, touchBlockReach, touchInlineReach } from './kit/Button.css';
+import { SwitchControl } from './kit/Switch.css';
 import { globalTouchTarget } from './styles/touchTarget';
 
-/** A tile's trailing slot. A lone control there (a switch, a picker) is 44 px to a finger. */
+/** A tile's trailing slot. */
 export const After = style({});
-globalTouchTarget(`${After} > button:only-child:not(.${kitButton.classNames.base})`, '22px');
+const loneButton = `button:only-child:not(.${SwitchControl})`;
+const kitBase = kitButton.classNames.base;
+
+// Keep the 44px hit area inside the slot instead of letting it reach into adjacent rows.
+// Switch already reserves that space itself, and groups own their own spacing.
+globalStyle(`${After}:has(> ${loneButton})`, {
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      minBlockSize: '44px',
+      minInlineSize: '44px',
+    },
+  },
+});
+// Use the kit button's own hit layer; Folds buttons keep the slot's single hit layer.
+globalStyle(`${After} > ${loneButton}.${kitBase}`, {
+  '@media': {
+    '(pointer: coarse)': { vars: { [touchBlockReach]: '22px', [touchInlineReach]: '22px' } },
+  },
+});
+globalTouchTarget(`${After} > ${loneButton}:not(.${kitBase})`, '22px');
 
 export const Main = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
 

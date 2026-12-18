@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtomValue, useStore } from 'jotai';
-import { Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ShortcutKeys, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import { revealDirectionControls } from '../../ui/directional';
-import { Surface } from '../../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../../ui/glass/GlassPrimitives';
 import {
   NOTICE_LEAVE_MS,
   bottomNoticeSlotAtom,

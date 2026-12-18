@@ -360,7 +360,7 @@ test.describe.serial('Space Threads overview', () => {
       await expect(excludeCI).toHaveAttribute('aria-pressed', 'true');
       await expect(filtersButton).toHaveAccessibleName('Filters 2');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
-      await expect(platformCheckbox).toHaveAttribute('aria-checked', 'true');
+      await expect(platformCheckbox).toBeChecked();
       await expect(threadsPage.getByText('Cache build artifacts across runners')).toBeHidden();
       await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
 

@@ -1,6 +1,7 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconButton, Spinner, Text } from 'folds';
+import { Spinner, Text } from 'folds';
 import { useAvatarImage } from '../../avatars/useAvatarImage';
 import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
 import { getBlobSafeMimeType } from '../../lib/mimeTypes';

@@ -1,17 +1,7 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { Switch } from '../../ui/kit/Switch';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, ReactNode } from 'react';
-import {
-  Box,
-  Button,
-  Icon,
-  IconButton,
-  Icons,
-  Spinner,
-  Switch,
-  Text,
-  color,
-  config,
-  toRem,
-} from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import { useSetAtom } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { ViewerOverlay } from '../../messages/content/FileContent';
@@ -202,8 +192,7 @@ function DeepTraceSetting() {
             <Text size="B300">{t('featureUi.settings.about.clearTrace')}</Text>
           </Button>
           <Switch
-            variant="Primary"
-            value={enabled}
+            checked={enabled}
             onChange={(next) => void handleToggle(next)}
             disabled={pending}
           />
@@ -248,12 +237,7 @@ function DebugModeSetting({
       title={t('featureUi.settings.about.debugMode')}
       description={t('featureUi.settings.about.debugModeDescription')}
       after={
-        <Switch
-          variant="Primary"
-          value={enabled}
-          onChange={(next) => void handleToggle(next)}
-          disabled={pending}
-        />
+        <Switch checked={enabled} onChange={(next) => void handleToggle(next)} disabled={pending} />
       }
     />
   );

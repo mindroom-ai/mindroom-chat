@@ -30,8 +30,6 @@ globalTouchTarget(`${Header} > button`, space.S100);
 
 /** The Unread label beside its switch; a press on either toggles it. */
 export const Toggle = style({ ...strip, columnGap: space.S100, cursor: 'pointer' });
-// The switch is 44 px wide already; to a finger it reaches 44 px tall too.
-globalTouchTarget(`${Toggle} > [role="switch"]`, '0px');
 
 export const Tabs = style([
   InlineScrollFade,

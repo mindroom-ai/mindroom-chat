@@ -97,18 +97,7 @@ import {
   type RefObject,
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import {
-  Avatar,
-  Box,
-  Button,
-  Icon,
-  IconButton as FoldsIconButton,
-  Icons,
-  Text,
-  color,
-  config,
-  type RectCords,
-} from 'folds';
+import { Avatar, Box, Button, Icon, Icons, Text, color, config, type RectCords } from 'folds';
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import {
   commandUsage,
@@ -1262,8 +1251,8 @@ const GreetingButton: ThreadHeaderSlotComponent = ({ room, threadId }) => {
   return (
     <IconTooltip label={label}>
       {(triggerRef) => (
-        // As the banner draws its own buttons: folds' button without a fill, 2rem square.
-        <FoldsIconButton
+        // Match the other thread banner buttons: a 2rem square with no fill.
+        <IconButton
           ref={triggerRef}
           variant="SurfaceVariant"
           fill="None"
@@ -1274,7 +1263,7 @@ const GreetingButton: ThreadHeaderSlotComponent = ({ room, threadId }) => {
           onClick={() => window.alert(label)}
         >
           <Icon size="100" src={Icons.Smile} />
-        </FoldsIconButton>
+        </IconButton>
       )}
     </IconTooltip>
   );

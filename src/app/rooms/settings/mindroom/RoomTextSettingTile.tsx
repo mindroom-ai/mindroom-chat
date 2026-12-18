@@ -1,5 +1,6 @@
+import { TextAreaField } from '../../../ui/kit/TextAreaField';
 import { type FormEvent, useId, useState } from 'react';
-import { Box, Button, Icon, Icons, Text, TextArea, color } from 'folds';
+import { Box, Button, Icon, Icons, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import type { RoomTextSettingDefinition } from './roomSettingDefinitions';
@@ -66,7 +67,7 @@ export function RoomTextSettingTile({
           {t(definition.description)}
         </Text>
       </Box>
-      <TextArea
+      <TextAreaField
         id={fieldId}
         value={text}
         onChange={(evt) => {
@@ -78,8 +79,6 @@ export function RoomTextSettingTile({
         placeholder={canEdit ? t(definition.placeholder) : undefined}
         maxLength={definition.maxLength}
         aria-describedby={describedBy.join(' ')}
-        variant="Background"
-        radii="300"
         rows={4}
       />
       <Box alignItems="Center" gap="200" wrap="Wrap">

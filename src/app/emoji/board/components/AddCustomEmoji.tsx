@@ -1,6 +1,7 @@
+import { TextField } from '../../../ui/kit/TextField';
 import { ChangeEventHandler, FormEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Input, Spinner, Text, color } from 'folds';
+import { Box, Button, Spinner, Text, color } from 'folds';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../../lib/hooks/useAlive';
@@ -173,13 +174,10 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
       </Box>
       <Box direction="Column" gap="100">
         <Text size="L400">{t('sharedUi.emojiBoard.addCustomEmojiName')}</Text>
-        <Input
+        <TextField
           name="shortcodeInput"
           value={name}
           onChange={handleNameChange}
-          variant="Background"
-          size="400"
-          radii="300"
           required
           autoFocus={!mobileOrTablet()}
           readOnly={busy}

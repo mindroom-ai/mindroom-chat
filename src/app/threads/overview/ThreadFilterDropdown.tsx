@@ -1,7 +1,8 @@
+import { Checkbox } from '../../ui/kit/Checkbox';
 import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { IconMinus } from '@tabler/icons-react';
-import { Checkbox, config, Text, toRem } from 'folds';
+import { config, Text, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { TextField } from '../../ui/kit/TextField';
@@ -23,8 +24,6 @@ export type ThreadFilterOption = {
   rowValue?: string;
   checked: boolean;
   checkboxLabel?: string;
-  /** Partial group selection: renders as indeterminate (`aria-checked="mixed"`). */
-  indeterminate?: boolean;
   /** Checked to hide the threads it matches rather than to keep them. */
   excluded?: boolean;
   /** A separate action for rows that offer both inclusion and exclusion. */
@@ -156,18 +155,11 @@ export function ThreadFilterPanel({
               {...{ [option.rowAttribute ?? optionAttribute]: option.rowValue ?? option.id }}
             >
               <Checkbox
-                ref={(el) => {
-                  if (el) el.indeterminate = Boolean(option.indeterminate);
-                }}
-                className={option.indeterminate ? css.CheckboxIndeterminate : undefined}
-                variant={option.excluded ? 'Critical' : 'Primary'}
-                size="200"
+                tone={option.excluded ? 'critical' : 'primary'}
+                size="sm"
                 checked={option.checked}
                 aria-label={option.checkboxLabel}
-                aria-checked={option.indeterminate ? 'mixed' : option.checked}
-                // folds leaves onChange out of its Checkbox type; the click toggles the choice.
-                readOnly
-                onClick={() => onToggle(option.id)}
+                onChange={() => onToggle(option.id)}
               />
               {option.content}
               {option.count > 0 && (

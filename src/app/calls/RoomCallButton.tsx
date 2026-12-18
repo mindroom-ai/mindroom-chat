@@ -1,6 +1,7 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Badge, Icon, IconButton, Icons, Text } from 'folds';
+import { Badge, Icon, Icons, Text } from 'folds';
 import { IconTooltip } from '../ui/IconTooltip';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isActiveCallShownIn, useActiveCall, useCallPanel, useRoomCallMembers } from './callStore';

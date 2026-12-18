@@ -154,6 +154,43 @@ test.describe('workflow run cards fixture', () => {
   }
 });
 
+test('free-text workflow answers keep Send beside the field until the pane is narrow @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 844 });
+  await page.goto('/e2e/fixtures/workflow-run.html?lang=en&layout=stress');
+  const question = page.getByRole('region', {
+    name: 'Which release note line should be included?',
+  });
+  const field = question.getByRole('textbox');
+  const send = question.getByRole('button', { name: 'Send', exact: true });
+  await expect(send).toBeDisabled();
+  await field.fill('Improved the sample export.');
+  await expect(send).toBeEnabled();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  const fieldWide = (await field.boundingBox())!;
+  const sendWide = (await send.boundingBox())!;
+  expect(sendWide.y, 'Wide controls share a row').toBeLessThan(fieldWide.y + fieldWide.height);
+  expect(fieldWide.x + fieldWide.width, 'Wide field ends before Send').toBeLessThanOrEqual(
+    sendWide.x
+  );
+
+  await page.setViewportSize({ width: 280, height: 844 });
+  const fieldNarrow = (await field.boundingBox())!;
+  const sendNarrow = (await send.boundingBox())!;
+  const card = (await question.boundingBox())!;
+  expect(sendNarrow.y, 'Send wraps below the field').toBeGreaterThanOrEqual(
+    fieldNarrow.y + fieldNarrow.height
+  );
+  expect(Math.max(fieldNarrow.x + fieldNarrow.width, sendNarrow.x + sendNarrow.width)).toBeLessThan(
+    card.x + card.width
+  );
+  await expect(send).toHaveAttribute('type', 'submit');
+  await send.click();
+  await expect(send).toBeDisabled();
+});
+
 test('keeps crowded live headers and a 12-run German shelf readable at phone width', async ({
   page,
 }, testInfo) => {

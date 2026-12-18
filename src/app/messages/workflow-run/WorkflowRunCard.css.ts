@@ -1,5 +1,6 @@
 import { globalStyle, keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { textFieldInset } from '../../ui/kit/Fields.css';
 import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 
 const { space, radii, borderWidth, fontWeight } = config;
@@ -216,7 +217,11 @@ export const ErrorLine = style({
   ...critical,
   overflowWrap: 'anywhere',
 });
-export const FreeTextInput = style({ flex: '1 1 auto', minInlineSize: 0 });
+// Folds sizes its input to one character. Reserve the native default of 20 columns before wrapping.
+export const FreeTextInput = style({
+  flex: `1 1 calc(20ch + 2 * ${textFieldInset})`,
+  minInlineSize: 0,
+});
 
 // Expanded shelves contain real message rows whose hover actions must not be clipped.
 export const Shelf = style([Surface, { overflow: 'visible' }]);

@@ -1,9 +1,9 @@
 import { MouseEventHandler, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
-import { Box, Button, Chip, config, Icon, Icons, type RectCords, Text, toRem } from 'folds';
+import { Box, Button, config, Icon, Icons, type RectCords, Text, toRem } from 'folds';
 import { PopOut } from '../../ui/directional';
-import { Menu } from '../../ui/glass/GlassPrimitives';
+import { Menu, Chip } from '../../ui/glass/GlassPrimitives';
 import { SettingTile } from '../../ui/SettingTile';
 import { SequenceCard } from '../../ui/SequenceCard';
 

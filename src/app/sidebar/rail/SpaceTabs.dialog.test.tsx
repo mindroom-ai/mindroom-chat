@@ -28,12 +28,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('folds', () => ({
-  Icon: () => null,
-  Icons: { ChevronTop: 'ChevronTop' },
-  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-}));
-
 vi.mock('@dnd-kit/core', () => ({
   DndContext: ({ children }: { children?: ReactNode }) => <>{children}</>,
   MouseSensor: class {},

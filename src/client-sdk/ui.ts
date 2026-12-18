@@ -25,6 +25,7 @@ export {
   Dialog,
   Header,
   IconButton,
+  Line,
   Menu,
   MenuItem,
   Modal,
@@ -39,6 +40,7 @@ export { ActionDialog } from '../app/ui/ActionDialog';
 export { BottomSheet, type BottomSheetProps } from '../app/ui/BottomSheet';
 export { ModalLayer, type ModalLayerProps, type ModalLayerFocus } from '../app/ui/ModalLayer';
 export { KitButton as Button, type KitButtonProps as ButtonProps } from '../app/ui/kit/Button';
+export { Checkbox, type CheckboxProps } from '../app/ui/kit/Checkbox';
 export { DateField, type DateFieldProps, type DatePreset } from '../app/ui/kit/DateField';
 export { FormSheet, type FormSheetProps } from '../app/ui/kit/FormSheet';
 export { InlineEditableText, type InlineEditableTextProps } from '../app/ui/kit/InlineEditableText';
@@ -60,6 +62,7 @@ export {
   type SheetActionsProps,
 } from '../app/ui/kit/PropertyList';
 export { Select, type SelectProps, type SelectOption } from '../app/ui/kit/Select';
+export { Switch, type SwitchProps } from '../app/ui/kit/Switch';
 export { TextAreaField, type TextAreaFieldProps } from '../app/ui/kit/TextAreaField';
 export { TextField, type TextFieldProps } from '../app/ui/kit/TextField';
 export { NavButton, NavItem, NavItemContent } from '../app/ui/nav/NavItem';

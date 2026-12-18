@@ -1,6 +1,7 @@
+import { TextField } from '../ui/kit/TextField';
 import { ChangeEvent, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Input, Text, color } from 'folds';
+import { Box, Button, Text, color } from 'folds';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
 import { useClientConfig } from '../config/useClientConfig';
@@ -84,7 +85,7 @@ export function ComputerSettings({ className }: { className?: string }) {
           description={t('settings.general.computers.description')}
         >
           <Box gap="200" direction="Column">
-            <Input
+            <TextField
               aria-label={fieldLabel}
               type="url"
               inputMode="url"
@@ -93,9 +94,6 @@ export function ComputerSettings({ className }: { className?: string }) {
               placeholder={placeholder}
               value={draft}
               onChange={handleChange}
-              variant="Background"
-              size="400"
-              radii="300"
             />
             <Box wrap="Wrap" gap="200">
               <Button onClick={save} variant="Primary" fill="Soft" size="300" radii="300">

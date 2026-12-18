@@ -1,6 +1,7 @@
+import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Input, Text, color, config, toRem } from 'folds';
+import { Box, Button, Icon, Icons, Text, color, config, toRem } from 'folds';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -87,13 +88,11 @@ function ImageEditForm({ shortcode, image, isTaken, onSave, onCancel }: ImageEdi
           <Text as="label" size="L400" htmlFor={`${fieldId}-shortcode`}>
             {t('sharedUi.imageTile.shortcode')}
           </Text>
-          <Input
+          <TextField
             id={`${fieldId}-shortcode`}
             value={nextShortcode}
             onChange={(evt) => setNextShortcode(evt.currentTarget.value)}
-            variant="Background"
-            size="300"
-            radii="300"
+            size="sm"
             autoFocus
             aria-invalid={!!problem}
           />
@@ -107,13 +106,11 @@ function ImageEditForm({ shortcode, image, isTaken, onSave, onCancel }: ImageEdi
           <Text as="label" size="L400" htmlFor={`${fieldId}-body`}>
             {t('sharedUi.imageTile.body')}
           </Text>
-          <Input
+          <TextField
             id={`${fieldId}-body`}
             value={body}
             onChange={(evt) => setBody(evt.currentTarget.value)}
-            variant="Background"
-            size="300"
-            radii="300"
+            size="sm"
           />
         </Box>
         <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">

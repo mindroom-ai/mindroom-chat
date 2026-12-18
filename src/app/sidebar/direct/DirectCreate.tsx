@@ -1,5 +1,6 @@
+import { Switch } from '../../ui/kit/Switch';
 import { FormEvent, useEffect, useState } from 'react';
-import { Box, Button, Spinner, Switch, Text, color, config } from 'folds';
+import { Box, Button, Spinner, Text, color, config } from 'folds';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../../ui/SequenceCard';
@@ -81,8 +82,7 @@ export function DirectCreate() {
         }}
         disabled={creating}
         autoFocus={!requestedUserId}
-        radii="400"
-        variant={invalid ? 'Critical' : 'SurfaceVariant'}
+        invalid={invalid}
         menuLabel={t('featureUi.createChat.userSuggestions')}
       />
       {invalid ? (
@@ -94,7 +94,7 @@ export function DirectCreate() {
   );
 
   const encryptionToggle = (
-    <Switch disabled={creating} value={encryption} variant="Primary" onChange={setEncryption} />
+    <Switch disabled={creating} checked={encryption} onChange={setEncryption} />
   );
 
   return (

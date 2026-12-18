@@ -242,7 +242,7 @@ describe('DeviceVerificationSetup recovery password', () => {
 
     expect(buttonNamed(renderer, 'Done')?.props.disabled).toBe(true);
     act(() => {
-      renderer.root.findByType('input').props.onClick();
+      renderer.root.findByType('input').props.onChange();
     });
     expect(buttonNamed(renderer, 'Done')?.props.disabled).toBe(false);
   });

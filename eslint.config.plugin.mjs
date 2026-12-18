@@ -13,6 +13,7 @@ import {
   DIRECTIONAL_COMPONENTS,
   LINTED_FILES,
   RAW_FOLDS_SURFACES,
+  RAW_FOLDS_CONTROLS,
   RAW_FOLDS_OVERLAYS,
   RESOLVER_EXTENSIONS,
   RUNTIME_GLOBALS,
@@ -24,9 +25,8 @@ import {
 
 const ROOT_DIR = fs.realpathSync(path.dirname(fileURLToPath(import.meta.url)));
 const GLASS_RESTRICTIONS = rawFoldsRestrictions(
-  // Line has a native wrapper but no SDK export. Plugins can still use the Folds divider.
-  [...RAW_FOLDS_SURFACES.filter((name) => name !== 'Line'), ...RAW_FOLDS_OVERLAYS],
-  'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.'
+  [...RAW_FOLDS_SURFACES, ...RAW_FOLDS_OVERLAYS, ...RAW_FOLDS_CONTROLS],
+  'Use Quiet Glass surfaces and controls from @mindroom/client-sdk/ui.'
 );
 
 // The plugin's end-to-end specs in its e2e/ count as tests, as the app's own do.
@@ -85,6 +85,10 @@ export default [
   {
     files: LINTED_FILES,
     rules: {
+      'mindroom/no-raw-folds-element': [
+        'error',
+        'Use Quiet Glass controls from @mindroom/client-sdk/ui.',
+      ],
       'no-restricted-imports': [
         'error',
         {
@@ -149,7 +153,7 @@ export default [
   },
   ...logicalSidesOverrides('', TESTS, {
     controls: {
-      message: 'Use Quiet Glass form controls from @mindroom/client-sdk/ui.',
+      message: 'Use Quiet Glass controls from @mindroom/client-sdk/ui.',
     },
   }),
 ];

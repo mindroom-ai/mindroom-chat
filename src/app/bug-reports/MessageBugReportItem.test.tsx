@@ -1,4 +1,4 @@
-import React from 'react';
+import { Icon, Icons } from 'folds';
 import { act, create } from 'react-test-renderer';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
@@ -20,31 +20,6 @@ const mocks = vi.hoisted(() => ({
   }) => null,
 }));
 
-vi.mock('folds', () => ({
-  as:
-    (render: (props: object, ref: React.Ref<unknown>) => React.ReactNode) =>
-    ({ ref, ...props }: { ref?: React.Ref<unknown> } & Record<string, unknown>) =>
-      render(props, ref ?? null),
-  Icon: ({ src }: { src: string }) => <i data-icon={src} />,
-  Icons: { Flag: 'flag' },
-  MenuItem: ({
-    before,
-    children,
-    after,
-    ref,
-    ...props
-  }: React.ComponentPropsWithRef<'button'> & {
-    before?: React.ReactNode;
-    after?: React.ReactNode;
-  }) => (
-    <button ref={ref} type="button" {...props}>
-      {before}
-      {children}
-      {after}
-    </button>
-  ),
-  Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
-}));
 vi.mock('../messages/styles.css', () => ({}));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) }));
 vi.mock('../matrix/hooks/useAutoDiscoveryInfo', () => ({
@@ -191,7 +166,7 @@ describe('MessageBugReportItem', () => {
 
   it("uses its own icon, not the moderation Report item's warning icon", async () => {
     const renderer = await render();
-    expect(renderer.root.findByType('i').props['data-icon']).toBe('flag');
+    expect(renderer.root.findByType(Icon).props.src).toBe(Icons.Flag);
   });
 
   it('does not offer a retry when opening the thread fails after a successful send', async () => {

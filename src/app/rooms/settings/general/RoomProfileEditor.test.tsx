@@ -45,18 +45,18 @@ vi.mock('../../../ui/SettingTile', () => ({
     after?: React.ReactNode;
   }) => React.createElement('div', null, title, description, after),
 }));
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
   const element =
     (tag: string) =>
     ({ as, children, ...props }: { as?: string; children?: React.ReactNode }) =>
       React.createElement(as ?? tag, props, children);
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: element('div'),
     Button: element('button'),
     Text: element('span'),
     Input: (props: Record<string, unknown>) => React.createElement('input', props),
     TextArea: (props: Record<string, unknown>) => React.createElement('textarea', props),
-    color: { Critical: { Main: 'red' } },
   };
 });
 

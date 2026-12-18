@@ -1,8 +1,9 @@
+import { TextField } from '../ui/kit/TextField';
 import { ChangeEvent, useMemo, useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Input, Text, config } from 'folds';
+import { Box, Button, Icon, Icons, Text, config } from 'folds';
 import { Menu, MenuItem } from '../ui/glass/GlassPrimitives';
 import { RoomIcon } from '../avatars/RoomAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -98,10 +99,8 @@ export function SearchRoomPicker({
       >
         <Box direction="Column" gap="200" className={css.RoomPickerHead}>
           <Text size="L400">{t('mindroomUi.message-search.searchFilters.selectRooms')}</Text>
-          <Input
-            size="300"
-            radii="300"
-            variant="Background"
+          <TextField
+            size="sm"
             autoFocus
             before={<Icon size="50" src={Icons.Search} />}
             placeholder={t('mindroomUi.message-search.searchFilters.search')}

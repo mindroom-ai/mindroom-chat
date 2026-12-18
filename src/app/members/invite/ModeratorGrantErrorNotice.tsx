@@ -1,8 +1,8 @@
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue } from 'jotai';
-import { Box, Icon, IconButton, Icons, Text, color, toRem } from 'folds';
-import { Surface } from '../../ui/glass/GlassPrimitives';
+import { Box, Icon, Icons, Text, color, toRem } from 'folds';
+import { Surface, IconButton } from '../../ui/glass/GlassPrimitives';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../../ui/noticeSlots';
 import { PageSlot, noticeCard } from '../../ui/noticeSlots.css';
 import { detachedGrantErrorAtom } from './moderatorInvite';

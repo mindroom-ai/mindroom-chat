@@ -1,5 +1,6 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useRef, useState } from 'react';
-import { Icon, IconButton, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
   ComposerMenuButton,

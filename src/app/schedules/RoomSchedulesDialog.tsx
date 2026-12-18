@@ -1,3 +1,4 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import {
   Fragment,
   type MouseEvent,
@@ -12,7 +13,7 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Box, Button, Icon, Icons, Text } from 'folds';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { copyToClipboard } from '../lib/dom';
 import { RoomDialogEmpty, RoomDialogFrame } from '../ui/RoomDialogOverlay';

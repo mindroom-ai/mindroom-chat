@@ -133,6 +133,7 @@ export function TaskListItem({
   const bodyId = useId();
   return (
     <li {...props} className={classNames(css.TaskListItem, className)}>
+      {/* eslint-disable-next-line no-restricted-syntax -- Passive disabled checkbox marks a rendered task without making it editable. */}
       <input
         type="checkbox"
         checked={checked}

@@ -1,6 +1,7 @@
+import { OverlayLayer } from '../../ui/OverlayLayer';
 import { CSSProperties, ReactNode, useRef } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop, OverlayCenter, config, toRem } from 'folds';
+import { config, toRem } from 'folds';
 import { stopPropagation } from '../../lib/keyboard';
 
 // The dialog fills the box, so the box is no wider than a folds dialog may grow: a wider one left
@@ -45,12 +46,10 @@ export function SecurityOverlay({ onClose, dismissible = true, children }: Secur
     initialFocus: false as const,
   };
   return (
-    <Overlay ref={layerRef} backdrop={<OverlayBackdrop />} open>
-      <OverlayCenter>
-        <FocusTrap focusTrapOptions={trap}>
-          <div style={DIALOG_WIDTH}>{children}</div>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <OverlayLayer ref={layerRef} center>
+      <FocusTrap focusTrapOptions={trap}>
+        <div style={DIALOG_WIDTH}>{children}</div>
+      </FocusTrap>
+    </OverlayLayer>
   );
 }

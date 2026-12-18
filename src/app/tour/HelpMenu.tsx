@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, type FocusEvent, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Button, Icon, IconButton, Icons, Text, type IconSrc } from 'folds';
+import { Button, Icon, Icons, Text, type IconSrc } from 'folds';
 import { IconKeyboard } from '@tabler/icons-react';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +10,7 @@ import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
 import { helpMenuOpenAtom, tourAtom, type TourLevel } from '../navigation/tourState';
 import { ShortcutHint, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { PopOut } from '../ui/directional';
-import { Line, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
+import { Line, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../ui/glass/menuBehaviour';
 import { useViewportMenuPlacement } from '../ui/useViewportMenuPlacement';
 import { useContextualTip } from './useContextualTip';

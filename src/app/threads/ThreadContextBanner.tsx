@@ -1,3 +1,4 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import React, {
   lazy,
   Suspense,
@@ -13,7 +14,7 @@ import React, {
 import classNames from 'classnames';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
-import { Box, Icon, IconButton, Icons, Text, type RectCords } from 'folds';
+import { Box, Icon, Icons, Text, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
 import { Room } from 'matrix-js-sdk';

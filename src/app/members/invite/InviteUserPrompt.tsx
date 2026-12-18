@@ -1,8 +1,9 @@
+import { Switch } from '../../ui/kit/Switch';
 import { ChangeEvent, KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
 import classNames from 'classnames';
-import { Avatar, Box, Icon, Icons, Spinner, Switch, Text } from 'folds';
+import { Avatar, Box, Icon, Icons, Spinner, Text } from 'folds';
 import {
   KnownMembership,
   RoomEvent,
@@ -838,9 +839,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
                   </Box>
                   <Switch
                     id={moderatorSwitchId}
-                    variant="Primary"
-                    className={dialogCss.TouchIcon}
-                    value={grantModerator}
+                    checked={grantModerator}
                     onChange={setGrantOverride}
                     aria-describedby={modInfoOpen ? moderatorHelpId : undefined}
                   />

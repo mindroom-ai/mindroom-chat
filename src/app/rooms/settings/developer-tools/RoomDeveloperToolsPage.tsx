@@ -1,5 +1,6 @@
+import { Chip } from '../../../ui/glass/GlassPrimitives';
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Button, Chip, Icon, Icons, Text, config, toRem } from 'folds';
+import { Box, Button, Icon, Icons, Text, config, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { EventTimeline, type MatrixEvent, type Room, RoomEvent } from 'matrix-js-sdk';
 import { SettingTile } from '../../../ui/SettingTile';

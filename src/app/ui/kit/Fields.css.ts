@@ -52,7 +52,8 @@ export const ControlFocus = style({
     },
   },
 });
-const invalid = '&&:is([data-invalid], :has(input[data-invalid]))';
+const invalid =
+  '&&:is([data-invalid], [aria-invalid=true], :has(input:is([data-invalid], [aria-invalid=true])))';
 // The appearance supplies the inset; TextInput puts it on the input or occupied slot edge.
 export const textFieldInset = createVar();
 export const Inset = style([
@@ -156,6 +157,8 @@ globalStyle(`${Inset}::placeholder, ${Inset} > input::placeholder, ${Quiet} > in
     },
   },
 });
+export const LargeInput = style({ selectors: { '&&&': { minBlockSize: toRem(48) } } });
+export const SmallInput = style({ minBlockSize: toRem(30) });
 const inputStartPadding = createVar();
 const inputEndPadding = createVar();
 export const TextInput = style({
@@ -215,7 +218,7 @@ export const Area = style({
   paddingBlock: toRem(8),
   resize: 'vertical',
   '@media': { '(pointer: coarse), (max-width: 750px)': { resize: 'none' } },
-  selectors: { '&&': { lineHeight: 1.45 }, '&&&': { minBlockSize: toRem(80) } },
+  selectors: { '&&': { lineHeight: 1.45 }, '&&&:not([rows])': { minBlockSize: toRem(80) } },
 });
 export const NativeScheme = style({
   colorScheme: 'light',

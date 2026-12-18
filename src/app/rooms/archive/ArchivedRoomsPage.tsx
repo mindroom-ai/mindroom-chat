@@ -1,3 +1,4 @@
+import { InlineAction } from '../../ui/kit/InlineAction';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Text, color } from 'folds';
@@ -22,22 +23,7 @@ function ArchivedRoomRow({ roomId, name, onOpen }: ArchivedRoomRowProps) {
   return (
     <SettingTile
       focusId="archivedRooms"
-      title={
-        <Box
-          as="button"
-          type="button"
-          onClick={onOpen}
-          style={{
-            all: 'unset',
-            cursor: 'pointer',
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {name}
-        </Box>
-      }
+      title={<InlineAction onClick={onOpen}>{name}</InlineAction>}
       after={
         <Button
           size="300"

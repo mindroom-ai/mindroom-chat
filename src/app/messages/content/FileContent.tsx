@@ -9,19 +9,9 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap, type FocusTrapProps } from 'focus-trap-react';
-import {
-  Box,
-  Button,
-  Icon,
-  IconButton,
-  Icons,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Spinner,
-  Text,
-} from 'folds';
-import { Chip, Modal } from '../../ui/glass/GlassPrimitives';
+import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
+import { Chip, IconButton, Modal } from '../../ui/glass/GlassPrimitives';
+import { OverlayLayer } from '../../ui/OverlayLayer';
 import { revealDirectionControls } from '../../ui/directional';
 import { useViewerFrame } from './viewerFrame';
 import { bytesToSize } from '../../lib/common';
@@ -137,27 +127,25 @@ export function ViewerOverlay({
   };
   const { centerClassName, modalClassName, modalStyle, modalAppearance } = useViewerFrame();
   return (
-    <Overlay backdrop={<OverlayBackdrop />} open>
-      <OverlayCenter className={centerClassName}>
-        <FocusTrap focusTrapOptions={trapOptions}>
-          <Modal
-            ref={dialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={revealDirectionControls(label)}
-            tabIndex={focusDialog ? -1 : undefined}
-            size="500"
-            appearance={modalAppearance}
-            className={modalClassName}
-            style={modalStyle}
-            // The message under the viewer has its own context menu; keep right-clicks here.
-            onContextMenu={(evt: React.MouseEvent) => evt.stopPropagation()}
-          >
-            <DockCloseContext value={closeForDock}>{children}</DockCloseContext>
-          </Modal>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <OverlayLayer center={{ className: centerClassName }}>
+      <FocusTrap focusTrapOptions={trapOptions}>
+        <Modal
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label={revealDirectionControls(label)}
+          tabIndex={focusDialog ? -1 : undefined}
+          size="500"
+          appearance={modalAppearance}
+          className={modalClassName}
+          style={modalStyle}
+          // The message under the viewer has its own context menu; keep right-clicks here.
+          onContextMenu={(evt: React.MouseEvent) => evt.stopPropagation()}
+        >
+          <DockCloseContext value={closeForDock}>{children}</DockCloseContext>
+        </Modal>
+      </FocusTrap>
+    </OverlayLayer>
   );
 }
 

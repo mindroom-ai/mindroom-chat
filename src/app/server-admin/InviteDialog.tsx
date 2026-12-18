@@ -1,5 +1,8 @@
+import { Chip } from '../ui/glass/GlassPrimitives';
+import { Switch } from '../ui/kit/Switch';
+import { TextAreaField } from '../ui/kit/TextAreaField';
 import { useId, useMemo, useState } from 'react';
-import { Box, Button, Chip, Icon, Icons, Switch, Text, TextArea, color } from 'folds';
+import { Box, Button, Icon, Icons, Text, color } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useAlive } from '../lib/hooks/useAlive';
@@ -159,13 +162,10 @@ export function InviteDialog({
         <Text as="label" htmlFor={addressesId} size="L400">
           {t('serverAccounts.invites.addresses')}
         </Text>
-        <TextArea
+        <TextAreaField
           id={addressesId}
           value={pasted}
           onChange={(event) => setPasted(event.currentTarget.value)}
-          variant="Background"
-          size="300"
-          radii="300"
           rows={3}
           autoComplete="off"
           spellCheck={false}
@@ -241,9 +241,8 @@ export function InviteDialog({
         description={t('serverAccounts.invites.externalHint')}
         after={
           <Switch
-            variant="Primary"
             aria-label={t('serverAccounts.invites.external')}
-            value={external}
+            checked={external}
             onChange={setExternalAndRooms}
           />
         }

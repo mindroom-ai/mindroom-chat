@@ -1,17 +1,7 @@
+import { Checkbox } from '../ui/kit/Checkbox';
+import { TextField } from '../ui/kit/TextField';
 import React, { useMemo, useState } from 'react';
-import {
-  Avatar,
-  Box,
-  Button,
-  Checkbox,
-  Icon,
-  Icons,
-  Input,
-  Spinner,
-  Text,
-  color,
-  config,
-} from 'folds';
+import { Avatar, Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -95,12 +85,9 @@ function CandidateRow({ room, chosen, onToggle }: CandidateRowProps) {
         {revealDirectionControls(room.name)}
       </Text>
       <Checkbox
-        variant="Primary"
         aria-label={revealDirectionControls(room.name)}
         checked={chosen}
-        // folds leaves onChange out of its Checkbox type; the change event toggles the choice.
-        readOnly
-        onClick={onToggle}
+        onChange={onToggle}
       />
     </Box>
   );
@@ -244,10 +231,7 @@ export function AddExistingModal({ kind, into, requestClose }: AddExistingModalP
       footer={applyBar}
     >
       <Box direction="Column" gap="400">
-        <Input
-          variant="SurfaceVariant"
-          size="400"
-          radii="400"
+        <TextField
           value={query}
           onChange={(event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
           placeholder={t('featureUi.addExisting.search')}

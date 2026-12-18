@@ -1,6 +1,7 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, IconButton, Icons } from 'folds';
+import { Icon, Icons } from 'folds';
 import { AttachmentViewer } from '../messages/viewers/AttachmentViewer';
 import type { AttachmentMode } from '../messages/viewers/attachmentDock';
 import {

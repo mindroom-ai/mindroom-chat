@@ -21,7 +21,8 @@ vi.mock('./useAgentServers', () => ({
   useOpenIdBindingState: () => 'bound',
   useAgentServerUrls: () => discovery.urls,
 }));
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   Text: ({ children, role }: { children?: React.ReactNode; role?: string }) => (
     <span role={role}>{children}</span>
@@ -36,7 +37,6 @@ vi.mock('folds', () => ({
   }: Omit<React.ComponentProps<'input'>, 'size'> & { size?: string; variant?: string }) => (
     <input {...props} />
   ),
-  color: { Critical: { Main: 'red' } },
 }));
 vi.mock('../ui/SequenceCard', () => ({
   SequenceCard: ({ children }: { children?: React.ReactNode }) => <section>{children}</section>,

@@ -1,5 +1,5 @@
+import { Switch } from '../../ui/kit/Switch';
 import { useTranslation } from 'react-i18next';
-import { Switch } from 'folds';
 import { SettingTile } from '../../ui/SettingTile';
 import { APP_LANGUAGES } from '../../i18n/i18nLanguages';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -46,7 +46,7 @@ function Hour24ClockTile() {
     <SettingTile
       focusId="hour24Clock"
       title={title}
-      after={<Switch variant="Primary" aria-label={title} value={on} onChange={setOn} />}
+      after={<Switch aria-label={title} checked={on} onChange={setOn} />}
     />
   );
 }

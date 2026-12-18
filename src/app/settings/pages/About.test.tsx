@@ -39,7 +39,8 @@ const mocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn(async () => true),
 }));
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ children, as = 'div' }: { children?: React.ReactNode; as?: string }) =>
     React.createElement(as, null, children),
   Scroll: ({ children }: { children?: React.ReactNode }) =>
@@ -75,9 +76,6 @@ vi.mock('folds', () => ({
       disabled,
       onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.checked),
     }),
-  config: { space: { S100: '0.25rem', S300: '0.75rem', S400: '1rem' }, radii: { R300: '0.5rem' } },
-  color: { Background: { Container: 'background' }, Critical: { Main: 'critical' } },
-  toRem: (value: number) => `${value / 16}rem`,
 }));
 
 vi.mock('../../ui/page/Page', () => ({
@@ -218,8 +216,12 @@ const diagnosticsButton = (renderer: ReactTestRenderer): ReactTestInstance =>
 const deepTraceTile = (renderer: ReactTestRenderer): ReactTestInstance =>
   renderer.root.findByProps({ 'data-setting-title': 'Deep diagnostic tracing' });
 
+const switchIn = (tile: ReactTestInstance) =>
+  tile.find((node) => node.type === 'button' && node.props.role === 'switch');
 const deepTraceSwitch = (renderer: ReactTestRenderer): ReactTestInstance =>
-  deepTraceTile(renderer).findByType('input');
+  switchIn(deepTraceTile(renderer));
+const clearTraceButton = (renderer: ReactTestRenderer) =>
+  deepTraceTile(renderer).find((node) => node.type === 'button' && node.props.role !== 'switch');
 
 describe('About diagnostics export', () => {
   let deepTraceStatusListener: ((status: string) => void) | undefined;
@@ -297,19 +299,19 @@ describe('About diagnostics export', () => {
       renderer = create(<About requestClose={vi.fn()} />);
     });
     const debugSwitch = () =>
-      renderer.root.findByProps({ 'data-setting-title': 'Debug mode' }).findByType('input');
+      switchIn(renderer.root.findByProps({ 'data-setting-title': 'Debug mode' }));
     expect(diagnosticsTile(renderer)).toBeDefined();
-    expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(false);
 
     for (const next of [true, false]) {
       await act(async () => {
-        debugSwitch().props.onChange({ target: { checked: next } });
+        debugSwitch().props.onClick();
       });
       expect(mocks.setDebugModeEnabled).toHaveBeenLastCalledWith(next, { keepRecorders: true });
-      expect(debugSwitch().props.checked).toBe(next);
+      expect(debugSwitch().props['aria-checked']).toBe(next);
       // The diagnostics tiles stay, and the deep trace keeps its own switch.
       expect(diagnosticsTile(renderer)).toBeDefined();
-      expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+      expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(false);
     }
     expect(mocks.setDeepTraceEnabled).not.toHaveBeenCalled();
     expect(mocks.clearDeepTrace).not.toHaveBeenCalled();
@@ -331,20 +333,20 @@ describe('About diagnostics export', () => {
     const shown = (title: string) =>
       renderer.root.findAllByProps({ 'data-setting-title': title }).length;
     const debugSwitch = () =>
-      renderer.root.findByProps({ 'data-setting-title': 'Debug mode' }).findByType('input');
+      switchIn(renderer.root.findByProps({ 'data-setting-title': 'Debug mode' }));
 
     expect(shown('On-device diagnostics')).toBe(0);
     expect(shown('Deep diagnostic tracing')).toBe(0);
 
     await act(async () => {
-      debugSwitch().props.onChange({ target: { checked: true } });
+      debugSwitch().props.onClick();
     });
     expect(mocks.setDebugModeEnabled).toHaveBeenCalledWith(true, { keepRecorders: false });
     expect(shown('On-device diagnostics')).toBe(1);
     expect(shown('Deep diagnostic tracing')).toBe(1);
 
     await act(async () => {
-      debugSwitch().props.onChange({ target: { checked: false } });
+      debugSwitch().props.onClick();
     });
     expect(shown('On-device diagnostics')).toBe(0);
     renderer.unmount();
@@ -363,14 +365,14 @@ describe('About diagnostics export', () => {
       renderer = create(<About requestClose={vi.fn()} />);
     });
     const debugSwitch = () =>
-      renderer.root.findByProps({ 'data-setting-title': 'Debug mode' }).findByType('input');
-    expect(debugSwitch().props.checked).toBe(true);
+      switchIn(renderer.root.findByProps({ 'data-setting-title': 'Debug mode' }));
+    expect(debugSwitch().props['aria-checked']).toBe(true);
 
     await act(async () => {
-      debugSwitch().props.onChange({ target: { checked: false } });
+      debugSwitch().props.onClick();
     });
 
-    expect(debugSwitch().props.checked).toBe(false);
+    expect(debugSwitch().props['aria-checked']).toBe(false);
     expect(debugSwitch().props.disabled).toBe(false);
     renderer.unmount();
   });
@@ -393,12 +395,12 @@ describe('About diagnostics export', () => {
       });
       const mounted = renderer!;
       const debugSwitch = () =>
-        mounted.root.findByProps({ 'data-setting-title': 'Debug mode' }).findByType('input');
+        switchIn(mounted.root.findByProps({ 'data-setting-title': 'Debug mode' }));
       expect(diagnosticsTile(mounted)).toBeDefined();
-      expect(deepTraceSwitch(mounted).props.checked).toBe(false);
+      expect(deepTraceSwitch(mounted).props['aria-checked']).toBe(false);
 
       await act(async () => {
-        debugSwitch().props.onChange({ target: { checked: true } });
+        debugSwitch().props.onClick();
       });
       expect(mocks.setDebugModeEnabled).toHaveBeenLastCalledWith(true, { keepRecorders: true });
       expect(diagnosticsTile(mounted)).toBeDefined();
@@ -506,19 +508,19 @@ describe('About diagnostics export', () => {
     });
 
     await act(async () => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: true } });
+      deepTraceSwitch(renderer).props.onClick();
       await Promise.resolve();
     });
     expect(mocks.setDeepTraceEnabled).toHaveBeenLastCalledWith(true);
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
     expect(deepTraceTile(renderer).props['data-description']).toContain('Recording');
 
     await act(async () => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: false } });
+      deepTraceSwitch(renderer).props.onClick();
       await Promise.resolve();
     });
     expect(mocks.setDeepTraceEnabled).toHaveBeenLastCalledWith(false);
-    expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(false);
     renderer.unmount();
   });
 
@@ -530,11 +532,11 @@ describe('About diagnostics export', () => {
     });
 
     await act(async () => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: true } });
+      deepTraceSwitch(renderer).props.onClick();
       await Promise.resolve();
     });
 
-    expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(false);
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'Trace storage unavailable.'
     );
@@ -555,11 +557,11 @@ describe('About diagnostics export', () => {
     });
 
     await act(async () => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: true } });
+      deepTraceSwitch(renderer).props.onClick();
       await Promise.resolve();
     });
 
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'Enabled, but trace storage is currently unavailable.'
     );
@@ -579,7 +581,7 @@ describe('About diagnostics export', () => {
       deepTraceStatusListener?.('unavailable');
     });
 
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'Enabled, but trace storage is currently unavailable.'
     );
@@ -597,7 +599,7 @@ describe('About diagnostics export', () => {
     act(() => {
       deepTraceStatusListener?.('memory-only');
     });
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
     expect(deepTraceTile(renderer).props['data-description']).toContain('Recording in memory');
     expect(deepTraceTile(renderer).props['data-description']).toContain('restart');
     renderer.unmount();
@@ -618,7 +620,7 @@ describe('About diagnostics export', () => {
       renderer = create(<About requestClose={vi.fn()} />);
     });
 
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'Enabled, but trace storage is currently unavailable.'
     );
@@ -634,11 +636,11 @@ describe('About diagnostics export', () => {
     });
 
     await act(async () => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: true } });
+      deepTraceSwitch(renderer).props.onClick();
       await Promise.resolve();
     });
 
-    expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(false);
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'Trace storage unavailable.'
     );
@@ -659,16 +661,16 @@ describe('About diagnostics export', () => {
     });
 
     await act(async () => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: false } });
+      deepTraceSwitch(renderer).props.onClick();
       await Promise.resolve();
     });
 
-    expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(false);
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'may re-enable after restart'
     );
 
-    const clearButton = deepTraceTile(renderer).findByType('button');
+    const clearButton = clearTraceButton(renderer);
     mocks.clearDeepTrace.mockRejectedValueOnce(new DOMException('storage failed'));
     await act(async () => {
       await clearButton.props.onClick();
@@ -683,7 +685,7 @@ describe('About diagnostics export', () => {
     await act(async () => {
       await clearButton.props.onClick();
     });
-    expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(false);
     expect(deepTraceTile(renderer).props['data-description']).not.toContain(
       'Trace storage unavailable.'
     );
@@ -710,13 +712,13 @@ describe('About diagnostics export', () => {
     });
 
     act(() => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: true } });
+      deepTraceSwitch(renderer).props.onClick();
     });
     expect(deepTraceSwitch(renderer).props.disabled).toBe(true);
-    expect(deepTraceTile(renderer).findByType('button').props.disabled).toBe(true);
+    expect(clearTraceButton(renderer).props.disabled).toBe(true);
 
     await act(async () => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: false } });
+      deepTraceSwitch(renderer).props.onClick();
       await Promise.resolve();
     });
     expect(mocks.setDeepTraceEnabled).toHaveBeenCalledOnce();
@@ -726,7 +728,7 @@ describe('About diagnostics export', () => {
       await pendingEnable;
     });
 
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
     expect(deepTraceSwitch(renderer).props.disabled).toBe(false);
     renderer.unmount();
   });
@@ -748,13 +750,13 @@ describe('About diagnostics export', () => {
     });
 
     act(() => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: true } });
+      deepTraceSwitch(renderer).props.onClick();
     });
     expect(deepTraceSwitch(renderer).props.disabled).toBe(true);
-    expect(deepTraceTile(renderer).findByType('button').props.disabled).toBe(true);
+    expect(clearTraceButton(renderer).props.disabled).toBe(true);
 
     await act(async () => {
-      deepTraceSwitch(renderer).props.onChange({ target: { checked: false } });
+      deepTraceSwitch(renderer).props.onClick();
       await Promise.resolve();
     });
     expect(mocks.setDeepTraceEnabled).toHaveBeenCalledOnce();
@@ -764,7 +766,7 @@ describe('About diagnostics export', () => {
       await pendingEnable;
     });
 
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
     renderer.unmount();
   });
 
@@ -778,14 +780,14 @@ describe('About diagnostics export', () => {
       act(() => {
         renderer = create(<About requestClose={vi.fn()} />);
       });
-      const clearButton = deepTraceTile(renderer).findByType('button');
+      const clearButton = clearTraceButton(renderer);
 
       await act(async () => {
         await clearButton.props.onClick();
       });
 
       expect(mocks.clearDeepTrace).toHaveBeenCalledOnce();
-      expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+      expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
       expect(deepTraceTile(renderer).props['data-description']).toContain(
         fails ? 'Trace storage unavailable.' : 'Recording'
       );
@@ -800,14 +802,14 @@ describe('About diagnostics export', () => {
     act(() => {
       renderer = create(<About requestClose={vi.fn()} />);
     });
-    const clearButton = deepTraceTile(renderer).findByType('button');
+    const clearButton = clearTraceButton(renderer);
 
     await act(async () => {
       await clearButton.props.onClick();
     });
 
     expect(mocks.clearDeepTrace).toHaveBeenCalledOnce();
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+    expect(deepTraceSwitch(renderer).props['aria-checked']).toBe(true);
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'Enabled, but trace storage is currently unavailable.'
     );

@@ -176,11 +176,11 @@ a handshake it refused shows only as a socket that closes before it opens, so th
 
 ### `ui`
 
-`ui` has the app's own components, with the app's props, so a plugin's menus, dialogs, pop-outs and rows look like the app's, in its theme: the glass `Menu`, `Dialog`, `Header` and `IconButton`;
-`MenuEntry` and `MenuGroup`, the room menu's rows and the groups they come in;
-`NavItem`, `NavButton` and `NavItemContent`, the sidebar's rows;
-`PopOut`, folds' pop-out placed in reading order, so on a right-to-left page its `position` `Left` and `Right` trade places, and so do its `align` `Start` and `End` along the anchor's top or bottom;
-and `IconTooltip`, an icon button's tooltip, placed so too.
+`ui` shares Chat's Quiet Glass `Surface`, `Menu`, `MenuItem`, `Line`, `Dialog`, `Modal`, `Header`, `IconButton` and `Chip` with plugins.
+Use `MenuEntry` and `MenuGroup` for the rows and groups used in Chat's room menus.
+Use `NavItem`, `NavButton` and `NavItemContent` for sidebar rows.
+`PopOut` swaps `Left` and `Right` placement and swaps `Start` and `End` alignment along the anchor's top or bottom on right-to-left pages.
+`IconTooltip` places an icon button's tooltip in the same reading direction.
 
 In SDK version 81, `MenuEntry`'s `icon` is optional and normally leads the label. Use `before` for custom leading content and omit `icon` if you want only that content.
 In `menuitemradio` rows or rows with custom `before` content, the icon still trails the label as a fallback. A non-nullish `after` takes precedence over `trailing` and replaces the icon.
@@ -196,9 +196,31 @@ Use `ActionDialog` for quick actions and `FormSheet` for property editors. A `Fo
 
 `Button`, `TextField`, `TextAreaField`, `NativeSelect`, `Select`, `MultiSelect`, `MemberPicker`, `DateField`, and `InlineEditableText` cover the common controls. `PropertyList`, `PropertyRow`, `SectionLabel`, and `SheetActions` compose their layout. `Chip`, `Surface`, `MenuItem`, `MenuSwitchEntry`, and `ChoiceMenu` are also available, along with the kit's prop and option types. `MemberPicker` takes display data, not Matrix objects.
 
-For an anchored dialog popover, compose `PopOut` with `<Menu role="dialog" aria-label="...">` and the shared `FocusTrap` from `focus-trap-react`. For a custom floating card or panel, use `Surface`, whose default `level="overlay"` has an overridable 14px radius. See [anchored dialog popovers and floating surfaces](design/components.md#anchored-dialog-popovers-and-floating-surfaces) for focus and dismissal guidance.
+For an anchored dialog popover, compose `PopOut` with `<Menu role="dialog" aria-label="...">` and the shared `FocusTrap` from `focus-trap-react`.
+For a custom floating card or panel, use `Surface`, whose default `level="overlay"` has an overridable `1.25rem` radius.
+See [anchored dialog popovers and floating surfaces](design/components.md#anchored-dialog-popovers-and-floating-surfaces) for focus and dismissal guidance.
 
-When migrating a plugin, replace raw `folds` surface and overlay imports and raw JSX `<input>`, `<select>`, `<textarea>`, and `<dialog>` elements with their SDK equivalents. `eslint.config.plugin.mjs` rejects these imports and elements, except `<input type="file">`. See the [component cookbook](design/components.md) for recipes.
+#### Standard controls (version 90)
+
+The existing SDK `Button` and `ButtonProps` are unchanged.
+`IconButton`, `Chip` and `MenuItem` now default to `type="button"` when rendering a button, without adding a default type to links.
+This behavior applies on updated hosts regardless of the plugin's declared `apiVersion`.
+Set `type="submit"` explicitly on shared controls that are meant to submit a form.
+`Switch` takes `checked` and `onChange(nextChecked)` and never submits a form.
+On coarse pointers, its button reserves at least 44 × 44 CSS px in layout while the compact track follows Page Zoom.
+`Checkbox` takes native input props, supports labels and refs, and participates in form validation and submission.
+`SwitchProps` and `CheckboxProps` are available from the same SDK subpath.
+Use `Line` from `@mindroom/client-sdk/ui` beside `MenuItem` for the same inset dividers as Chat.
+An existing `<Line variant="Surface" size="300" />` needs only an import change.
+
+When advancing an external plugin's `.mindroom-chat` pin, migrate raw `folds` controls, surfaces and overlays to their SDK equivalents before running lint with the updated config.
+`eslint.config.plugin.mjs` rejects those imports except the direct named Folds `Button` export, which remains supported during this phase.
+It also rejects literal and inline `as` targets that render Folds layout as controls, and direct JSX `<input>`, `<select>`, `<textarea>` and `<dialog>` elements other than literal `<input type="file">`.
+The polymorphic check does not follow data flow through variables or prop spreads.
+Folds layout, icons and theme tokens remain available.
+A follow-up will migrate and guard the remaining boxed Folds `Button` usages.
+A separate change after that will classify and guard native `<button>` usages, which remain legal for now.
+See the [component cookbook](design/components.md) for recipes.
 
 #### Text as the app shows it
 
@@ -267,8 +289,10 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 89), naming the plugin.
-The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 90), naming the plugin.
+The SDK version gates additive exports and contribution declarations, so plugins using older SDK exports still build and plugins that declare a newer requirement do not build into a host that lacks it.
+Declaring an older version does not select older host behavior, so the shared `IconButton`, `Chip` and `MenuItem` use their `type="button"` default on actual buttons for all plugins.
+Set `type="submit"` explicitly wherever an existing shared action is meant to submit a form.
 
 ### What each version added
 
@@ -360,6 +384,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 87 `ClientPlugin.matchHistoricalActivity` and `HistoricalActivityEvent` in `core`
 - version 88 `HistoricalActivityMatch` in `core` adds a structured join result to `matchHistoricalActivity`
 - version 89 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
+- Version 90 `ui` adds `Switch`, `Checkbox` and the inset `Line` divider, plus `fill` on `IconButton`, `fill` and `outlined` on `Chip` and named `size` options on `TextField`.
 
 ## Page zoom
 
@@ -715,7 +740,8 @@ A detail that throws shows nothing, and the failure is logged and reported with 
 
 The thread header slot (`threadHeaderSlot`, `src/app/threads/ThreadHeaderSlot.tsx`) is the twelfth kind: components that get `{ room, threadId }`, the open thread's room (matrix-js-sdk's `Room`) and the ID of its root event, and render a control in the thread's banner, or nothing (`ThreadHeaderSlotComponent` in `core`).
 `src/app/threads/ThreadContextBanner.tsx` shows them in build order just before its More button, and, while the banner is collapsed, after its approval chips; only for a thread whose root the server confirmed (`$` IDs), as the thread menu's details.
-A component draws icon-sized controls that match the banner's own buttons (a folds `IconButton`, `SurfaceVariant` without a fill, `2rem` tall, in an `IconTooltip`), also on short screens, where the banner hides its own buttons but More.
+Use `IconButton` from `@mindroom/client-sdk/ui` for icon-sized controls, with `variant="SurfaceVariant"`, `fill="None"` and an `IconTooltip` to match the banner's own controls.
+On short screens the banner hides its own buttons except More.
 It renders inside the room's page, so `useRoomSidePanel` and `useShownThread` have the room's context, and it mounts afresh for each thread.
 A component that loads its code (a `lazy` component) shows nothing until the code has loaded; one that throws shows nothing, and the failure is logged and reported with `[plugin <id>@<version>]`.
 

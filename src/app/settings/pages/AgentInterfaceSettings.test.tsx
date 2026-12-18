@@ -16,10 +16,11 @@ vi.mock('../../config/useClientConfig', () => ({
 }));
 vi.mock('../../local-mindroom/useShowLocalMindroom', () => ({ useShowLocalMindroom: () => false }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
 
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: ({ children, ...rest }: { children?: React.ReactNode }) =>
       reactModule.createElement('div', rest, children),
     Switch: ({ value, onChange }: { value: boolean; onChange: (value: boolean) => void }) =>
@@ -29,7 +30,6 @@ vi.mock('folds', async () => {
       }),
     Text: ({ children }: { children?: React.ReactNode }) =>
       reactModule.createElement('span', null, children),
-    color: { Critical: { Main: 'red' } },
   };
 });
 
@@ -100,7 +100,7 @@ describe('AgentInterfaceSettings', () => {
       renderer.update(React.createElement(AgentInterfaceSettings));
     });
     const tile = renderer.root.findByProps(title);
-    expect(tile.findByType('button').props['aria-pressed']).toBe(true);
+    expect(tile.findByType('button').props['aria-checked']).toBe(true);
     await act(async () => {
       tile.findByType('button').props.onClick();
     });

@@ -1,5 +1,6 @@
+import { TextField } from '../../ui/kit/TextField';
 import React, { type FormEvent, useMemo, useState } from 'react';
-import { Box, Button, Icon, Icons, Input, Spinner, Text, color, config } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
@@ -77,14 +78,12 @@ function NewPackForm({
     >
       <Box as="form" gap="200" alignItems="Center" onSubmit={create}>
         <Box grow="Yes" direction="Column">
-          <Input
+          <TextField
             value={name}
             onChange={(evt) => setName(evt.currentTarget.value)}
             aria-label={t(`${PACKS}.name`)}
             placeholder={t(`${PACKS}.name`)}
-            variant="Background"
-            size="300"
-            radii="300"
+            size="sm"
           />
         </Box>
         <Button

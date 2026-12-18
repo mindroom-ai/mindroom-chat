@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, create, ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // ISSUE-207 P6.1 / D4: mocks folds, sequence-card, setting-tile, and
@@ -8,6 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // FocusTrap; both are mocked so the selector click simply drives the
 // setter through the MenuItem children.
 
+const text = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(text).join('');
+
 const state = vi.hoisted(() => ({
   prefetchScope: 'current-room-only',
   setPrefetchScope: vi.fn(),
@@ -15,10 +18,11 @@ const state = vi.hoisted(() => ({
   setCacheBudgetBytes: vi.fn(),
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
 
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: ({ children, ...rest }: { children?: React.ReactNode }) =>
       reactModule.createElement('div', rest, children),
     Button: ({
@@ -51,8 +55,6 @@ vi.mock('folds', async () => {
       ),
     Text: ({ children }: { children?: React.ReactNode }) =>
       reactModule.createElement('span', null, children),
-    config: { space: { S100: 4 } },
-    toRem: (value: number) => `${value}px`,
   };
 });
 
@@ -151,7 +153,7 @@ describe('PrefetchSettings (ISSUE-207 P6.1 / D4)', () => {
     expect(buttons[0]!.props['aria-description']).toBe('Prefetch scope');
     expect(buttons[0]!.props['aria-haspopup']).toBe('menu');
     expect(buttons[0]!.props['aria-expanded']).toBe(false);
-    const labels = buttons.map((button) => button.findByType('span').children.join(''));
+    const labels = buttons.map(text);
     expect(labels).toEqual([
       'All rooms',
       'Current room only',
@@ -202,17 +204,11 @@ describe('PrefetchSettings (ISSUE-207 P6.1 / D4)', () => {
 
     const trigger = () => renderer!.root.findAllByType('button')[0]!;
     const items = () => renderer!.root.findAllByType('button').slice(1);
-    expect(trigger().findByType('span').children.join('')).toBe('2 GB');
+    expect(text(trigger())).toBe('2 GB');
     expect(trigger().props['aria-description']).toBe('Cache size limit');
     expect(trigger().props['aria-haspopup']).toBe('menu');
     expect(trigger().props['aria-expanded']).toBe(false);
-    expect(items().map((item) => item.findByType('span').children.join(''))).toEqual([
-      '512 MB',
-      '1 GB',
-      '2 GB',
-      '4 GB',
-      '8 GB',
-    ]);
+    expect(items().map(text)).toEqual(['512 MB', '1 GB', '2 GB', '4 GB', '8 GB']);
     expect(items().map((item) => item.props.role)).toEqual([
       'menuitemradio',
       'menuitemradio',

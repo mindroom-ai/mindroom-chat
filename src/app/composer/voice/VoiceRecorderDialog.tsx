@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next';
 import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Box, Button, Overlay, OverlayBackdrop, OverlayCenter, Text, config } from 'folds';
+import { Box, Button, Text, config } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { useAtomValue, useStore } from 'jotai';
 import { Dialog } from '../../ui/glass/GlassPrimitives';
+import { OverlayLayer } from '../../ui/OverlayLayer';
 import { localizeVoiceErrorMessage } from './voiceErrorMessage';
 import { DiscardCaptureDialog } from '../capture/DiscardCaptureDialog';
 import { VoiceRecordingCapsule } from './VoiceRecordingCapsule';
@@ -162,77 +163,75 @@ export function VoiceRecorderComposer({
 
   return (
     <>
-      <Overlay open={showPendingSendError} backdrop={<OverlayBackdrop />}>
-        <OverlayCenter>
-          <FocusTrap
-            focusTrapOptions={{
-              // Backdrop click and Escape key dismiss the overlay without
-              // discarding the draft. The capsule remains visible so the user
-              // can defer the retry/discard decision. Both signals come from
-              // PER-EVENT predicates so they only fire on actual user-defer
-              // intent — NOT on the trap-teardown that happens when Retry or
-              // Discard flips showPendingSendError to false. (Earlier
-              // revisions used onDeactivate, which focus-trap-react snapshots
-              // at first mount and invokes on every teardown — that
-              // mis-deferred valid Retry / Discard transitions.)
-              clickOutsideDeactivates: captureDeferDismiss,
-              escapeDeactivates: (event) => {
-                // stopPropagation returns false when an editable element has
-                // focus inside the trap — in that case keep the trap and let
-                // the editable own the Escape.
-                if (!stopPropagation(event)) return false;
-                return captureDeferDismiss();
-              },
-            }}
-          >
-            {/* div lets FocusTrap attach its ref even when Dialog is a
+      <OverlayLayer open={showPendingSendError} center>
+        <FocusTrap
+          focusTrapOptions={{
+            // Backdrop click and Escape key dismiss the overlay without
+            // discarding the draft. The capsule remains visible so the user
+            // can defer the retry/discard decision. Both signals come from
+            // PER-EVENT predicates so they only fire on actual user-defer
+            // intent, not on the trap teardown that happens when Retry or
+            // Discard flips showPendingSendError to false. (Earlier
+            // revisions used onDeactivate, which focus-trap-react snapshots
+            // at first mount and invokes on every teardown, mis-deferring
+            // valid Retry / Discard transitions.)
+            clickOutsideDeactivates: captureDeferDismiss,
+            escapeDeactivates: (event) => {
+              // stopPropagation returns false when an editable element has
+              // focus inside the trap. In that case keep the trap and let
+              // the editable own the Escape.
+              if (!stopPropagation(event)) return false;
+              return captureDeferDismiss();
+            },
+          }}
+        >
+          {/* div lets FocusTrap attach its ref even when Dialog is a
                 non-forwardRef function component (folds Dialog supports
                 refs in production but the test mock doesn't). */}
-            <div>
-              <Dialog
-                variant="Surface"
-                role="dialog"
-                aria-modal="true"
-                aria-label={t('mindroomUi.voice.voiceRecorderDialog.voiceSendFailed')}
+          <div>
+            <Dialog
+              variant="Surface"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('mindroomUi.voice.voiceRecorderDialog.voiceSendFailed')}
+            >
+              <Box
+                direction="Column"
+                gap="300"
+                style={{ padding: config.space.S400, maxWidth: 360 }}
               >
-                <Box
-                  direction="Column"
-                  gap="300"
-                  style={{ padding: config.space.S400, maxWidth: 360 }}
-                >
-                  <Text size="H5">{t('mindroomUi.voice.voiceRecorderDialog.voiceSendFailed')}</Text>
-                  <Box direction="Column" gap="100">
-                    <Text size="T300">{displayErrorMessage}</Text>
-                    <Text size="T300">
-                      {t('mindroomUi.voice.voiceRecorderDialog.yourRecordingIsStillSaved')}
-                    </Text>
-                  </Box>
-                  <Box justifyContent="End" gap="200">
-                    <Button
-                      variant="Secondary"
-                      onClick={handleRequestDiscard}
-                      fill="Soft"
-                      outlined
-                      radii="300"
-                    >
-                      {t('mindroomUi.voice.voiceRecorderDialog.discard')}
-                    </Button>
-                    <Button
-                      variant="Primary"
-                      onClick={onRetryRequest}
-                      fill="Soft"
-                      outlined
-                      radii="300"
-                    >
-                      {t('mindroomUi.voice.voiceRecorderDialog.retry')}
-                    </Button>
-                  </Box>
+                <Text size="H5">{t('mindroomUi.voice.voiceRecorderDialog.voiceSendFailed')}</Text>
+                <Box direction="Column" gap="100">
+                  <Text size="T300">{displayErrorMessage}</Text>
+                  <Text size="T300">
+                    {t('mindroomUi.voice.voiceRecorderDialog.yourRecordingIsStillSaved')}
+                  </Text>
                 </Box>
-              </Dialog>
-            </div>
-          </FocusTrap>
-        </OverlayCenter>
-      </Overlay>
+                <Box justifyContent="End" gap="200">
+                  <Button
+                    variant="Secondary"
+                    onClick={handleRequestDiscard}
+                    fill="Soft"
+                    outlined
+                    radii="300"
+                  >
+                    {t('mindroomUi.voice.voiceRecorderDialog.discard')}
+                  </Button>
+                  <Button
+                    variant="Primary"
+                    onClick={onRetryRequest}
+                    fill="Soft"
+                    outlined
+                    radii="300"
+                  >
+                    {t('mindroomUi.voice.voiceRecorderDialog.retry')}
+                  </Button>
+                </Box>
+              </Box>
+            </Dialog>
+          </div>
+        </FocusTrap>
+      </OverlayLayer>
 
       <DiscardCaptureDialog
         kind="voice"

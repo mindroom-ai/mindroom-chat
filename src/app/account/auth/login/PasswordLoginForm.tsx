@@ -1,5 +1,6 @@
+import { TextField } from '../../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
-import { Box, Button, Input, Spinner, Text } from 'folds';
+import { Box, Button, Spinner, Text } from 'folds';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PasswordInput } from '../../../ui/PasswordInput';
@@ -97,24 +98,10 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
       onSubmit={(event: FormEvent<HTMLFormElement>) => void handleSubmit(event)}
     >
       <AuthField caption={t('sharedUi.passwordLoginForm.username2')}>
-        <Input
-          autoComplete="username"
-          name="usernameInput"
-          outlined
-          required
-          size="500"
-          variant="Background"
-        />
+        <TextField autoComplete="username" name="usernameInput" required size="lg" />
       </AuthField>
       <AuthField caption={t('sharedUi.passwordLoginForm.password')}>
-        <PasswordInput
-          autoComplete="current-password"
-          name="passwordInput"
-          outlined
-          required
-          size="500"
-          variant="Background"
-        />
+        <PasswordInput autoComplete="current-password" name="passwordInput" required size="lg" />
         <Box justifyContent="End">
           <Text as={Link} size="T200" to={resetLink}>
             {t('sharedUi.passwordLoginForm.forgotPassword')}

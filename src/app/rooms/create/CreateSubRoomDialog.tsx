@@ -1,5 +1,6 @@
+import { TextField } from '../../ui/kit/TextField';
 import { type FormEvent, useId, useState } from 'react';
-import { Box, Button, Input, Spinner, Text, color } from 'folds';
+import { Box, Button, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import type { Room } from 'matrix-js-sdk';
@@ -87,11 +88,9 @@ export function CreateSubRoomDialog({ parent, spaceId, requestClose }: CreateSub
           <Text as="label" htmlFor={nameId} size="L400">
             {t('featureUi.createRoom.name')}
           </Text>
-          <Input
+          <TextField
             id={nameId}
-            variant="SurfaceVariant"
-            size="500"
-            radii="400"
+            size="lg"
             disabled={creating}
             autoComplete="off"
             autoFocus
