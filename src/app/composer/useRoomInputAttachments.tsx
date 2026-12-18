@@ -122,6 +122,8 @@ type RoomInputAttachments = {
   itemsAtom: StagedList;
   /** The upload board above the composer, or null without staged files. */
   board: ReactNode;
+  /** Reads whether the current board has any visible files, including enrolled files. */
+  hasVisibleFiles: () => boolean;
   /** Whether at least one staged file has no prep or upload error and can be sent. */
   hasSendableFiles: boolean;
   /** Whether any staged file is compressing or inline staging is in flight for this composer. */
