@@ -11,6 +11,7 @@ import {
 import { createParagraphElement, isEmptyEditor, withInlineElements } from '../../editor/utils';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import { isSignalBridgeRoom } from '../../matrix/bridgeDetection';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
 import { getActiveSession, listSessions } from '../../matrix/session/sessions';
@@ -51,7 +52,11 @@ import {
   type StartRoomInputSendSessionOptions,
 } from '../useRoomInputSendSessionController';
 import { deleteCapture, releaseCapture } from '../capture/captureJournal';
-import { captureAccountGuard, trackCaptureDiscard } from '../capture/liveCapture';
+import {
+  captureAccountGuard,
+  restoreLiveCapture,
+  trackCaptureDiscard,
+} from '../capture/liveCapture';
 import type { DictationFinishResult, DictationSession } from './dictationSession';
 import { resolveErrorTarget } from './dictationErrorTarget';
 import { insertDictatedText } from './insertDictatedText';
@@ -975,6 +980,13 @@ export const startDetachedDictationSend = (
       };
 
       if (!isDeferredSend) {
+        if (isClientDeactivated(mx)) {
+          aborted = true;
+          restoreDraftAndCleanup(input.docSnapshot);
+          // If another capture took the slot, keep this recording on disk for recovery.
+          if (!restoreLiveCapture(store, { kind: 'dictation', session })) session.reset();
+          return;
+        }
         // Normal rooms hand readyVoiceItem to the composer board + real send controller so it
         // natively handles companion uploads, retries, thread-root continuity, and queuing.
         // Settle the dictation journal on handoff (matching Attach as voice) so removing a
