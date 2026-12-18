@@ -110,13 +110,7 @@ type SendSession = RoomInputSendSessionState & {
   composer: SessionComposer;
   /** The thread its root opened (Compact): the session parks for that thread's composer. */
   openedThreadId?: string;
-  /** An app thread's own send may only return to the same retained draft. */
-  originDraftParkKey?: string;
-  /**
-   * Parking key computed at send creation: a staged-draft key, or the originating composer's
-   * `voiceComposerKey` (so a thread view taking over a room composer's send parks it back for
-   * the room's composer when the view closes).
-   */
+  /** Parking key captured at the press, before the slot or its view can change hands. */
   originParkKey?: string;
 };
 
@@ -146,7 +140,7 @@ type SessionComposer = {
  */
 type SendSlot = {
   session?: SendSession;
-  processing: false | 'working' | 'sending';
+  processing?: { phase: 'working' | 'sending' };
   queued: ((stop?: 'dispose') => void)[];
   textsBeside: Promise<void>;
   /** Ends the session's watch of its uploads. */
@@ -157,7 +151,11 @@ type SendSlot = {
   /** The current session came from another composer. */
   adopted?: boolean;
   /** Starts a send with the composer holding the slot, for the sends queued in it. */
-  start?: (options: StartRoomInputSendSessionOptions, slot: SendSlot) => Promise<void>;
+  start?: (
+    options: StartRoomInputSendSessionOptions,
+    slot: SendSlot,
+    originParkKey: string
+  ) => Promise<void>;
 };
 
 /**
@@ -193,7 +191,6 @@ export const openedThreadParkKey = (
     .find((key) => mountedViewKeys.includes(key));
 
 const createSendSlot = (): SendSlot => ({
-  processing: false,
   queued: [],
   textsBeside: Promise.resolve(),
 });
@@ -673,7 +670,8 @@ export const useRoomInputSendSessionController = ({
   );
   const composerKey =
     stagedDraftKey ?? voiceComposerKey({ roomId, threadId: composerThreadId, threadView });
-  const draftParkKey = draftView === undefined ? undefined : `app-thread-draft:${draftView}`;
+  // The held send can outlive an empty app draft handle. Only the app may take it back.
+  const draftParkKey = draftView === undefined ? undefined : `app-thread-draft:${composerKey}`;
   const composerKeyRef = useLatestRef(composerKey);
   const clientRef = useLatestRef(mx);
   const composerContextRef = useRef({ roomId, threadId: composerThreadId });
@@ -731,6 +729,7 @@ export const useRoomInputSendSessionController = ({
       if (!session.textContent) return;
       if (!canSendSession(session)) throw new BeforeSendRefusedError();
 
+      const processing = sendSlot?.processing;
       const { content, relation, settleFork } = await placeMessage(session, session.textContent);
       const markedContent = withSubmissionMarker(session, content, undefined);
       // Content too large for one event goes as a long-text sidecar, as MindRoom's long replies do.
@@ -763,7 +762,7 @@ export const useRoomInputSendSessionController = ({
         settleFork?.();
         throw new BeforeSendRefusedError();
       }
-      if (sendSlot) sendSlot.processing = 'sending';
+      if (processing) processing.phase = 'sending';
       const sendPromise = mx.sendMessage(session.roomId, eventContent as never, txnId);
       const localEvent = session.room.getEventForTxnId(txnId);
       const localEventId = localEvent?.getId();
@@ -804,7 +803,7 @@ export const useRoomInputSendSessionController = ({
       } else {
         await sent;
       }
-      if (sendSlot) sendSlot.processing = 'working';
+      if (processing) processing.phase = 'working';
 
       if (sendSlot && sendSlot.session !== session) return;
       session.textPending = false;
@@ -822,6 +821,7 @@ export const useRoomInputSendSessionController = ({
       mxc: string,
       isRoot: boolean
     ) => {
+      const processing = sendSlot.processing;
       const { attachments, buildUploadMessageContent } = session.composer;
       const fileItem = trackedAttachments(attachments.snapshot(session.roomId)).get(file);
       if (!fileItem) throw new Error('Missing upload item for send session.');
@@ -866,7 +866,7 @@ export const useRoomInputSendSessionController = ({
         settleFork?.();
         throw new BeforeSendRefusedError();
       }
-      sendSlot.processing = 'sending';
+      if (processing) processing.phase = 'sending';
       const response = await mx
         .sendMessage(session.roomId, eventContent as never, txnId)
         .catch((error: unknown) => {
@@ -875,7 +875,7 @@ export const useRoomInputSendSessionController = ({
           discardFailedLocalEcho(mx, session.room.getEventForTxnId(txnId));
           throw error;
         });
-      sendSlot.processing = 'working';
+      if (processing) processing.phase = 'working';
       if (!relation) session.rootModel = undefined;
       settleFork?.(response.event_id);
       if (sendSlot.session !== session) return;
@@ -916,9 +916,10 @@ export const useRoomInputSendSessionController = ({
     async (sendSlot: SendSlot = slotRef.current) => {
       if (sendSlot.processing) return;
 
-      sendSlot.processing = 'working';
+      const processing: NonNullable<SendSlot['processing']> = { phase: 'working' };
+      sendSlot.processing = processing;
       try {
-        while (sendSlot.session) {
+        while (sendSlot.processing === processing && sendSlot.session) {
           const session = sendSlot.session;
           // Already-issued requests update delivery above. Never admit another event after exit.
           if (!canSendSession(session)) {
@@ -1018,8 +1019,10 @@ export const useRoomInputSendSessionController = ({
           if (sendSlot.session !== session) return;
         }
       } finally {
-        sendSlot.processing = false;
-        if (!sendSlot.session || canSendSession(sendSlot.session)) releaseQueuedSends(sendSlot);
+        if (sendSlot.processing === processing) {
+          sendSlot.processing = undefined;
+          if (!sendSlot.session || canSendSession(sendSlot.session)) releaseQueuedSends(sendSlot);
+        }
       }
     },
     [mx, sendSessionText, sendSessionUpload, slotRef]
@@ -1031,9 +1034,8 @@ export const useRoomInputSendSessionController = ({
       target.offerKey = undefined;
       const { session } = target;
       if (!session) return;
-      // A room send can follow the thread it opened; an app draft already has its own identity.
+      // A room send can follow the thread it opened, or return to its originating composer.
       const key =
-        session.originDraftParkKey ??
         (session.openedThreadId
           ? openedThreadParkKey(
               session.room,
@@ -1073,7 +1075,8 @@ export const useRoomInputSendSessionController = ({
         onLocalEchoCreated,
         onTextConsumed,
       }: StartRoomInputSendSessionOptions = {},
-      sendSlot: SendSlot = slotRef.current
+      sendSlot: SendSlot = slotRef.current,
+      queuedParkKey?: string
     ) => {
       if (pending && !pending.active()) return;
       // The session takes what it needs of this composer now: it may outlive it.
@@ -1104,18 +1107,13 @@ export const useRoomInputSendSessionController = ({
       const resolvedMidTurnMode =
         (isMidTurnMode(midTurnMode) ? midTurnMode : undefined) ?? readMidTurnMode(textContent);
       const targetComposerContext = composerContext ?? { roomId, threadId: composerThreadId };
+      const originParkKey =
+        queuedParkKey ??
+        stagedDraftKey ??
+        (sameComposerContext(targetComposerContext, { roomId, threadId: composerThreadId })
+          ? (draftParkKey ?? composerKey)
+          : voiceComposerKey({ ...targetComposerContext, threadView }));
       let activeSlot = sendSlot;
-      if (
-        pending &&
-        activeSlot.processing &&
-        !activeSlot.session &&
-        activeSlot === slotRef.current
-      ) {
-        activeSlot = createSendSlot();
-        activeSlot.start = sendSlot.start;
-        slotRef.current = activeSlot;
-        refreshSlot();
-      }
       if (
         activeSlot === slotRef.current &&
         ((composerContext &&
@@ -1253,7 +1251,8 @@ export const useRoomInputSendSessionController = ({
               onLocalEchoCreated,
               onTextConsumed,
             },
-            activeSlot
+            activeSlot,
+            originParkKey
           ).catch((error: unknown) => {
             // eslint-disable-next-line no-console
             console.warn('[room-input] could not send the queued message', error);
@@ -1323,17 +1322,15 @@ export const useRoomInputSendSessionController = ({
         onTextConsumed,
         composer,
       });
-      session.originParkKey =
-        stagedDraftKey ?? voiceComposerKey({ ...targetComposerContext, threadView });
-      session.originDraftParkKey = draftParkKey;
+      session.originParkKey = originParkKey;
       activeSlot.session = session;
       if (pending)
         pending.abortSession = (stop): true | void => {
           if (activeSlot.session !== session) return;
-          if (stop === 'dispose') {
+          if (stop === 'dispose' || !session.composer.accountActive()) {
             // A running operation settles the snapshot after preparation or delivery. Logout
             // may remove its owner while that work is pending, even after deactivation.
-            if (!activeSlot.processing) clearSendSession(mx, activeSlot, stop);
+            if (!activeSlot.processing) clearSendSession(mx, activeSlot, 'dispose');
             return true;
           }
           const { composer: owner, composerContext: origin, roomId: target } = session;
@@ -1371,6 +1368,11 @@ export const useRoomInputSendSessionController = ({
           }
           if (root) consumeSessionText(session);
           else restoreComposerFallback(session);
+          // An unadmitted upload no longer owns the slot. Its preparation may still settle,
+          // but only the current worker can release the slot and advance the queue.
+          if (pending.cancellable && activeSlot.processing?.phase === 'working') {
+            activeSlot.processing = undefined;
+          }
           clearSendSession(mx, activeSlot);
           if (!activeSlot.processing) releaseQueuedSends(activeSlot);
         };
@@ -1413,7 +1415,7 @@ export const useRoomInputSendSessionController = ({
         }
         throw error;
       }
-      if (completeWithinCall && activeSlot.session) {
+      if (completeWithinCall && activeSlot.session === session) {
         if (pending) return pending.finish('restore');
         clearSendSession(mx, activeSlot);
         throw new Error(LIFECYCLE_COMPLETE_UNFINISHED_ERROR);
@@ -1430,6 +1432,7 @@ export const useRoomInputSendSessionController = ({
       takeRootModelDraft,
       draftView,
       draftParkKey,
+      composerKey,
       slotRef,
       replyDraft,
       threadingEnabled,

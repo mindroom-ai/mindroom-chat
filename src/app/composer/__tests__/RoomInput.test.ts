@@ -54,6 +54,7 @@ import {
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   composerOfferAtom,
+  appThreadDictationSendKey,
   appThreadDraftsAtom,
   detachedDictationSendsAtom,
   roomIdToMsgDraftAtomFamily,
@@ -2963,7 +2964,9 @@ describe('RoomInput', () => {
       const threadId = action === 'Send as Voice' ? '$voice-fallback' : `$finish-${ready}`;
       const props = { view: 'column', appDraftView: 'app-orchard', threadId, room };
       const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
-      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
+      const key = appThreadDictationSendKey(
+        getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId)
+      );
       const file = new File(['notes'], 'orchard.txt', { type: 'text/plain' });
       const item = createUploadItem(file);
       const { renderer } = await renderRoomInput(store, props);
@@ -3097,7 +3100,9 @@ describe('RoomInput', () => {
     const store = createStore();
     const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
-    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
+    const key = appThreadDictationSendKey(
+      getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId)
+    );
     const { file, raw, item, stageCaption } = createPasteFixture();
     store.set(board, { type: 'PUT', item });
     store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/pasted' });

@@ -685,6 +685,9 @@ export type DetachedDictationError = {
   readonly target: DetachedDictationErrorTarget;
 };
 
+/** App threads recover a dictation separately from SDK views of the same text draft. */
+export const appThreadDictationSendKey = (draftKey: string): string => `app-thread:${draftKey}`;
+
 /** In-flight and failed background Finish & Send dictations, keyed by stable composer send key. */
 export const detachedDictationSendsAtom = atom<ReadonlyMap<string, DetachedDictationSend>>(
   new Map()

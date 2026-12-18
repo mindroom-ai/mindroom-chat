@@ -46,6 +46,7 @@ import { useRoomInputDraft } from '../useRoomInputDraft';
 import { useRoomInputAttachments } from '../useRoomInputAttachments';
 import {
   ALL_THREADS_SCOPE_KEY,
+  appThreadDictationSendKey,
   clearRoomInputDrafts,
   composersHoldUnsavedWork,
   detachedDictationErrorAtom,
@@ -2559,8 +2560,9 @@ describe('dictationSendHandoff', () => {
       const { roomId } = room;
       const threadId = '$full-thread';
       const userId = '@alice:example.org';
-      const ownerKey = getRoomInputDraftKey(userId, roomId, threadId);
-      const oldDraft = roomIdToMsgDraftAtomFamily(ownerKey);
+      const draftKey = getRoomInputDraftKey(userId, roomId, threadId);
+      const ownerKey = appThreadDictationSendKey(draftKey);
+      const oldDraft = roomIdToMsgDraftAtomFamily(draftKey);
       const typed = makeDoc('Typed context');
       store.set(oldDraft, typed);
       const sendMessage = vi.fn(async () => ({ event_id: '$sent' }));
@@ -2591,7 +2593,7 @@ describe('dictationSendHandoff', () => {
       let sessions!: ReturnType<typeof useRoomInputSendSessionController>;
       let resetComposer!: () => void;
       function Composer() {
-        const { saveDraft } = useRoomInputDraft(editor, ownerKey);
+        const { saveDraft } = useRoomInputDraft(editor, draftKey);
         resetComposer = () => {
           resetEditor(editor);
           saveDraft();
@@ -2601,7 +2603,7 @@ describe('dictationSendHandoff', () => {
           userId,
           room,
           roomId,
-          draftKey: ownerKey,
+          draftKey,
           editor,
           fileDropContainerRef,
           isMarkdown: false,
@@ -2647,6 +2649,7 @@ describe('dictationSendHandoff', () => {
             mx,
             room,
             ownerKey,
+            draftKey,
             attachments: access,
             sessions,
             session: speech.session,
@@ -2728,7 +2731,7 @@ describe('dictationSendHandoff', () => {
       expect(captionSent ? mocks.releaseCapture : mocks.deleteCapture).not.toHaveBeenCalled();
       expect(sendMessage).toHaveBeenCalledTimes(captionSent ? 1 : 0);
       const expectedDraft = exit === 'logout' ? [] : captionSent ? newer : [...newer, ...typed];
-      expect(createStore().get(roomIdToMsgDraftAtomFamily(ownerKey))).toEqual(expectedDraft);
+      expect(createStore().get(roomIdToMsgDraftAtomFamily(draftKey))).toEqual(expectedDraft);
     }
   );
 

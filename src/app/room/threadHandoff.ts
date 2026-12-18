@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { pendingUploadSendsAtom } from '../composer/pendingUploadSend';
 import {
+  appThreadDictationSendKey,
   appThreadDraftsAtom,
   composerReplyDraftAtom,
   composerUploadItemsAtom,
@@ -54,7 +55,7 @@ const createDraft = (
       !!get(reply) ||
       get(uploads).length > 0 ||
       get(uploads.pendingStaging) > 0 ||
-      get(detachedDictationSendsAtom).has(draftKey()) ||
+      get(detachedDictationSendsAtom).has(appThreadDictationSendKey(draftKey())) ||
       get(pendingUploadSendsAtom).has(draftKey())
   );
   let readers = 0;

@@ -3,6 +3,7 @@ import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
+import { isClientDeactivated } from '../matrix/client/closeClient';
 import { needsUploadEncryption } from '../matrix/send/roomInputUploadPreparation';
 import type { Descendant } from 'slate';
 import { Icon } from 'folds';
@@ -588,6 +589,10 @@ export const useRoomInputVoice = ({
           return logAndThrowUploadError(err, 'upload');
         }
         ensureSameAccount();
+        if (isClientDeactivated(mx)) throw new Error(t('composer.voiceRoomUnavailable'));
+        if (needsUploadEncryption(room, fileItem)) {
+          throw new Error(t('mindroomUi.voice.errors.sendFailed'));
+        }
         try {
           sentEventIdToNotify = await sendVoiceItem(
             liveContext,

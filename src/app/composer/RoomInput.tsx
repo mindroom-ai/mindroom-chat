@@ -57,6 +57,7 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
+  appThreadDictationSendKey,
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
@@ -333,6 +334,8 @@ export function RoomInput({
   // drafts take none: a room's timeline reply stays with that room's own composer.
   const paneView = React.useContext(ConversationViewContext);
   const appDraftView = useAppThreadDraftView();
+  const dictationSendKey =
+    appDraftView === undefined ? textKey : appThreadDictationSendKey(textKey);
   const view = appDraftView ?? paneView;
   const replyAtom = composerReplyDraftAtom(roomId, view);
   const viewReplyDraft = useAtomValue(replyAtom);
@@ -513,10 +516,10 @@ export function RoomInput({
       );
       if (!acceptedText) return;
       const notice = store.get(detachedDictationErrorAtom);
-      if (notice?.ownerKey === textKey && notice.kind === 'modelChangeNotConfirmed')
+      if (notice?.ownerKey === dictationSendKey && notice.kind === 'modelChangeNotConfirmed')
         store.set(detachedDictationErrorAtom, undefined);
     },
-    [store, textKey]
+    [dictationSendKey, store]
   );
 
   useLayoutEffect(() => {
@@ -741,7 +744,7 @@ export function RoomInput({
     passive,
     voiceRestoreEnabled: voiceActive,
     ownerKey: dictationOwnerKey,
-    sendKey: textKey,
+    sendKey: dictationSendKey,
     draftKey: textKey,
     rootRef,
     containerRef: fileDropContainerRef,
@@ -839,7 +842,7 @@ export function RoomInput({
 
   const dictationHandoffRef = useLatestRef({
     composerKey: dictationOwnerKey,
-    ownerKey: textKey,
+    ownerKey: dictationSendKey,
     draftKey: textKey,
     room,
     roomId,
