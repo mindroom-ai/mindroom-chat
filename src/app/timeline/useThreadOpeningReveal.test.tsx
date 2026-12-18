@@ -159,7 +159,9 @@ describe('useThreadOpeningReveal', () => {
     (reason) => {
       const trace = vi.fn<ThreadViewportTrace>();
       render({ geometry: AT_TOP, selecting: true, trace });
-      act(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1));
+      act(() => {
+        vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1);
+      });
       const events = messages(2);
       const receipt = { events, target: events[1] };
       act(() => opening.choose({ eventId: '$1', receipt }));
