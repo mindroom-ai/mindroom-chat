@@ -80,13 +80,14 @@ export function startExternalCall({
   const lifetime = new AbortController();
   const work = new AbortController();
   const stopStartRetry = new AbortController();
+  const stopVad = new AbortController();
   const speech = createSpeechUploader();
   let audio = new AbortController();
   let result: ExternalCallReceipt | undefined;
   let control: Promise<void> | undefined;
   let ending: Promise<FinishResult> | undefined;
   let stopAt: number | undefined;
-  let lastAckAt = 0;
+  let idleDue = 0;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let wakeDrain: (() => void) | undefined;
   let possibleLines = 0;
@@ -108,8 +109,7 @@ export function startExternalCall({
       /* Observers cannot strand posting or cleanup. */
     }
   };
-  const drainDue = () =>
-    stopAt === undefined ? Infinity : Math.min(stopAt + 120_000, lastAckAt + UPLOAD_MS);
+  const drainDue = () => (stopAt === undefined ? Infinity : Math.min(stopAt + 120_000, idleDue));
   const resetLane = (lane: Lane) => {
     clearTimeout(lane.timer);
     lane.at = lane.floor = lane.failures = 0;
@@ -375,32 +375,46 @@ export function startExternalCall({
   const runHead = async (source: Stretch['source'], lane: Lane, signal: AbortSignal) => {
     const head = spool.peek(source);
     if (!head) return;
+    const current = () => canSend(signal) && spool.peek(source) === head;
+    const ack = () => {
+      spool.ack(head);
+      resetLane(lane);
+      idleDue = Date.now() + UPLOAD_MS;
+      armDrain();
+    };
     const event = await spool.read(head);
-    if (!event || !canSend(signal)) return;
+    if (!event || !current()) return;
     const prepared = await speech.prepare(
       event,
       resumeAfter ?? startedAtMs,
       resumeAfter !== undefined,
-      signal
+      signal,
+      stopVad.signal
     );
-    if (!canSend(signal)) return;
+    if (!current()) return;
     if (!prepared) {
       spool.quarantine(head);
       resetLane(lane);
       notify(onGap);
       return;
     }
-    if (prepared.clipped && !lane.clipped) {
+    const clipped = prepared.clipped && !lane.clipped;
+    if ('silent' in prepared) {
+      ack();
+      if (clipped) notify(onGap);
+      return;
+    }
+    if (clipped) {
       lane.clipped = true;
       notify(onGap);
     }
     for (;;) {
-      if (!canSend(signal)) return;
+      if (!current()) return;
       const budget = abortDeadline(UPLOAD_MS, signal);
       let outcome;
       try {
         outcome = await speech.attempt(prepared, budget.signal, (init) => {
-          if (!canSend(budget.signal)) return undefined;
+          if (budget.signal.aborted || !current()) return undefined;
           possibleLines += 1;
           return http.send(path(result!.callId, 'speech'), init);
         });
@@ -417,10 +431,7 @@ export function startExternalCall({
         lane.at = Date.now() + local;
         lane.floor = outcome.floor;
       } else if (outcome.kind === 'ack') {
-        spool.ack(head);
-        resetLane(lane);
-        lastAckAt = Date.now();
-        armDrain();
+        ack();
         if (outcome.line === 'gap') notify(onGap);
       } else if (outcome.kind === 'fatal') fail();
       else {
@@ -542,7 +553,9 @@ export function startExternalCall({
     pause,
     finish(stoppedAt = Date.now()) {
       if (!ending) {
-        stopAt = lastAckAt = stoppedAt;
+        stopAt = stoppedAt;
+        idleDue = stoppedAt + UPLOAD_MS;
+        stopVad.abort();
         if (!spool.hasPending()) stopStartRetry.abort();
         armDrain();
         ending = Promise.resolve().then(finish);
