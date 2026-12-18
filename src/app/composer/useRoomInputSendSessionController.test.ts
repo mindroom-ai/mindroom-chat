@@ -46,7 +46,8 @@ vi.mock('react', async (importOriginal) => {
   return { ...react, useMemo };
 });
 
-vi.mock('../editor/utils', () => ({
+vi.mock('../editor/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../editor/utils')>()),
   resetEditor: mocks.resetEditor,
   resetEditorHistory: mocks.resetEditorHistory,
   restoreEditorContent: mocks.restoreEditorContent,
@@ -2822,14 +2823,15 @@ describe('useRoomInputSendSessionController submission markers', () => {
     expect(onTextConsumed).not.toHaveBeenCalled();
     act(() => closeClient(client));
     expect(restore).toHaveBeenCalledExactlyOnceWith('dispose');
-    expect(onTextConsumed).toHaveBeenCalledExactlyOnceWith(draft, 'dispose');
-    expect(api.hasActiveSendSession()).toBe(false);
+    expect(pending.active()).toBe(false);
+    expect(onTextConsumed).not.toHaveBeenCalled();
     await act(async () => {
       sidecar.resolve({ content_uri: 'mxc://mindroom/late-caption' });
       await sending;
     });
     expect(sentBodies(mx)).toEqual(['handover.txt']);
-    expect(onTextConsumed).toHaveBeenCalledTimes(1);
+    expect(onTextConsumed).toHaveBeenCalledExactlyOnceWith(draft, 'dispose');
+    expect(api.hasActiveSendSession()).toBe(false);
   });
 
   it('holds a built file back while another file it waits for uploads again', async () => {

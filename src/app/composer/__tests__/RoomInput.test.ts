@@ -3373,8 +3373,11 @@ describe('RoomInput', () => {
         ? [{ type: 'paragraph', children: [{ text: 'Newer thread draft' }] }]
         : [];
       expect(store.get(draft)).toEqual(beforeExit);
+      if (removed) {
+        act(() => markClientDeactivated(mx));
+        expect(store.get(draft)).toEqual(beforeExit);
+      }
       await act(async () => {
-        if (removed) markClientDeactivated(mx); // Logout deactivates before removing the record.
         storedSessions.active = bob;
         if (removed) storedSessions.list = [bob];
         forgetComposerStateOfSession(store);

@@ -12,7 +12,7 @@ import { useStore } from 'jotai';
 import { IContent, MatrixClient, RelationType, Room } from 'matrix-js-sdk';
 import { Descendant, Editor } from 'slate';
 import { BlockType } from '../editor/types';
-import { resetEditor, resetEditorHistory, restoreEditorContent } from '../editor/utils';
+import { isEmptyEditor, resetEditor, resetEditorHistory, restoreEditorContent } from '../editor/utils';
 import {
   composerOfferAtom,
   getBlockedCaptionDraftKey,
@@ -693,9 +693,15 @@ export const useRoomInputSendSessionController = ({
   );
   const restoreRetainedText = useCallback(
     (context: ComposerContext, fragment: Descendant[]) => {
-      if (!ownerSessionId || !listSessions().some((s) => s.sessionId === ownerSessionId)) return;
+      if (
+        !ownerSessionId ||
+        isEmptyEditor({ children: fragment }) ||
+        !listSessions().some((s) => s.sessionId === ownerSessionId)
+      )
+        return;
       const key =
-        stagedDraftKey ?? getRoomInputDraftKey(mx.getUserId() ?? '', context.roomId, context.threadId);
+        stagedDraftKey ??
+        getRoomInputDraftKey(mx.getUserId() ?? '', context.roomId, context.threadId);
       restoreTextToDraft(store, key, fragment);
     },
     [mx, ownerSessionId, stagedDraftKey, store]
@@ -1318,8 +1324,9 @@ export const useRoomInputSendSessionController = ({
         pending.abortSession = (stop): true | void => {
           if (activeSlot.session !== session) return;
           if (stop === 'dispose') {
-            // Issued requests own settlement. Preparation can release the slot and its queue now.
-            if (activeSlot.processing !== 'sending') clearSendSession(mx, activeSlot, stop);
+            // A running operation settles the snapshot after preparation or delivery. Logout
+            // may remove its owner while that work is pending, even after deactivation.
+            if (!activeSlot.processing) clearSendSession(mx, activeSlot, stop);
             return true;
           }
           const { composer: owner, composerContext: origin, roomId: target } = session;
