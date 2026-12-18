@@ -1538,13 +1538,20 @@ describe('attachment staging ownership', () => {
         },
       });
 
-      // Reactive canUseOriginal updates when enrolled changes.
-      const cardBefore = harness.renderer.root.findByType(UploadCardRenderer);
-      expect(cardBefore.props.canUseOriginal).toBe(true);
-      act(() => harness.feature.access.enroll([stagedImg!]));
-      expect(harness.renderer.root.findByType(UploadCardRenderer).props.canUseOriginal).toBe(false);
+      // Only the owning send can retry a failed deferred upload until it releases the card.
+      const card = () => harness.renderer.root.findByType(UploadCardRenderer);
+      expect(card().props.canUseOriginal).toBe(true);
+      act(() => {
+        harness.feature.access.enroll([stagedImg!]);
+        harness.store.set(roomUploadAtomFamily(stagedImg!.file), {
+          error: new Error('Temporary upload failure'),
+        });
+      });
+      expect(card().props.canUseOriginal).toBe(false);
+      expect.soft(card().props.onPrepareRetry).toBeUndefined();
       act(() => harness.feature.access.clearEnrollment([stagedImg!.file]));
-      expect(harness.renderer.root.findByType(UploadCardRenderer).props.canUseOriginal).toBe(true);
+      expect(card().props.canUseOriginal).toBe(true);
+      expect(card().props.onPrepareRetry).toBeTypeOf('function');
       act(() => harness.feature.access.remove(ROOM_ID, [stagedImg!.file]));
 
       // 2. Async video compression keeps isPreparing true, hasSendableFiles false, and prepareForSend skips unready placeholders.
