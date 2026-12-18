@@ -768,6 +768,7 @@ export function RoomInput({
     onRoomMessageSent,
     recover: voiceActive,
     stagedList: attachments.itemsAtom,
+    hasVisibleFiles: attachments.hasVisibleFiles,
     stagedDraftKey,
     deferredDraft,
     prepareAttachmentsForSend: attachments.prepareForSend,

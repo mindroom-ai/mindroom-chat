@@ -1528,14 +1528,15 @@ describe('RoomInput', () => {
       onRoomMessageSent,
     });
     const { second } = await stageCompactBatch(store);
-    const upload = createDeferred<{ content_uri: string }>();
-    store.set(roomUploadAtomFamily(second.file), { promise: upload.promise });
+    const delivery = createDeferred<{ event_id: string }>();
     const threadId = '$promoted';
-    mxState.sendMessage.mockResolvedValueOnce({ event_id: threadId });
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: threadId })
+      .mockReturnValueOnce(delivery.promise);
     let sending!: Promise<void>;
     onTestFinished(async () => {
       await act(async () => {
-        upload.resolve({ content_uri: 'mxc://mindroom/second.txt' });
+        delivery.resolve({ event_id: '$delivered' });
         await sending;
         source.unmount();
       });
@@ -1556,7 +1557,7 @@ describe('RoomInput', () => {
 
     expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
     expect(mxState.uploadContent.mock.calls[0]![0]).toBe(voice);
-    expect(sentBodies()).toEqual(['first.txt', 'voice.m4a']);
+    expect(sentBodies()).toEqual(['first.txt', 'second.txt', 'voice.m4a']);
   });
 
   it('keeps the failed Compact file and caption together during cold voice restore', async () => {

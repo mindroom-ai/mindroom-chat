@@ -123,7 +123,7 @@ type RoomInputAttachments = {
   /** The upload board above the composer, or null without staged files. */
   board: ReactNode;
   /** Reads whether the current board has any visible files, including enrolled files. */
-  hasVisibleFiles: () => boolean;
+  hasVisibleFiles: (predicate?: (item: TUploadItem) => boolean) => boolean;
   /** Whether at least one staged file has no prep or upload error and can be sent. */
   hasSendableFiles: boolean;
   /** Whether any staged file is compressing or inline staging is in flight for this composer. */
@@ -330,13 +330,17 @@ export const useRoomInputAttachments = ({
 
   // Paste files belong to the draft they were pasted into; other files to the room's composer,
   // whichever conversation it shows.
-  const ownedByCurrent = useCallback(
-    (item: TUploadItem) =>
+  const ownedByDraft = useCallback(
+    (item: TUploadItem, targetDraftKey: string | undefined) =>
       durable ||
       !isPasteItem(item) ||
       !owners.current.has(item.file) ||
-      owners.current.get(item.file) === current.current.draftKey,
+      owners.current.get(item.file) === targetDraftKey,
     [durable]
+  );
+  const ownedByCurrent = useCallback(
+    (item: TUploadItem) => ownedByDraft(item, current.current.draftKey),
+    [ownedByDraft]
   );
 
   // Upload progress of every staged or claimed file wakes the listeners too: a send session
@@ -1139,7 +1143,7 @@ export const useRoomInputAttachments = ({
   const claimed = useAtomValue(claimedUploadFilesAtom);
   // An enrolled file can still be visible after its pending send finishes.
   const isOnBoard = (item: TUploadItem, pendingClaims: ReadonlySet<TUploadContent>) =>
-    ownedByCurrent(item) && !pendingClaims.has(item.file);
+    ownedByDraft(item, draftKey) && !pendingClaims.has(item.file);
   const boardItems = useStableList(roomItems.filter((item) => isOnBoard(item, claimed)));
   // A foreground prep error leaves inline text, not a chip. Read the existing draft for the
   // Retry button, including on reopen before Slate hydrates; check the live editor on Retry.
@@ -1303,9 +1307,11 @@ export const useRoomInputAttachments = ({
     access,
     itemsAtom,
     board,
-    hasVisibleFiles: () => {
+    hasVisibleFiles: (predicate) => {
       const pendingClaims = store.get(claimedUploadFilesAtom);
-      return store.get(itemsAtom).some((item) => isOnBoard(item, pendingClaims));
+      return store
+        .get(itemsAtom)
+        .some((item) => isOnBoard(item, pendingClaims) && (!predicate || predicate(item)));
     },
     hasSendableFiles,
     isPreparing,

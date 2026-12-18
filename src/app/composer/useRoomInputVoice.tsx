@@ -100,6 +100,7 @@ type UseRoomInputVoiceOptions = {
   recover?: boolean;
   /** The upload list atom holding staged companions (differs from roomId for staged drafts). */
   stagedList: StagedList;
+  hasVisibleFiles: (predicate: (item: TUploadItem) => boolean) => boolean;
   /** Fixed draft key for fallback text restore when not tied to a single room draft. */
   stagedDraftKey?: string;
   deferredDraft: boolean;
@@ -142,6 +143,7 @@ type PendingVoiceComposerBundle = {
   companionItems: TUploadItem[];
   /** The list they were staged in, which a thread view drops from its family as it closes. */
   stagedList: StagedList;
+  hasVisibleFiles: UseRoomInputVoiceOptions['hasVisibleFiles'];
   composerReset: boolean;
   handedOff: boolean;
   releasePasteProtection: () => void;
@@ -159,6 +161,7 @@ export const useRoomInputVoice = ({
   onRoomMessageSent,
   recover = true,
   stagedList,
+  hasVisibleFiles,
   stagedDraftKey,
   deferredDraft,
   prepareAttachmentsForSend,
@@ -478,9 +481,9 @@ export const useRoomInputVoice = ({
           composerBundle &&
           (composerBundle.textContent ||
             eligibleCompanionItems.length > 0 ||
-            store
-              .get(composerBundle.stagedList)
-              .some((item) => hasActiveSendSession(item.file) && canSendCompanion(item)));
+            composerBundle.hasVisibleFiles(
+              (item) => hasActiveSendSession(item.file) && canSendCompanion(item)
+            ));
         if (hasActiveSendSession() && hasWorkBesideVoice()) {
           // Retry this slot's earlier files without claiming them for the new voice bundle.
           await startSendSession();
@@ -682,6 +685,7 @@ export const useRoomInputVoice = ({
         composerFallback: content ? snapshotText() : undefined,
         companionItems,
         stagedList,
+        hasVisibleFiles,
         releasePasteProtection: attachmentAccess.protectPasteItems(companionItems),
         composerReset: false,
         handedOff: false,
@@ -707,6 +711,7 @@ export const useRoomInputVoice = ({
       attachmentAccess,
       defaultMidTurnModeRef,
       getContext,
+      hasVisibleFiles,
       ownsPendingVoiceDraft,
       snapshotText,
       stagedList,

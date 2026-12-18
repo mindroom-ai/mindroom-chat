@@ -60,6 +60,7 @@ function Composer({ onVoiceKey }: { onVoiceKey?: (key: VoiceKey) => void }) {
     transport: {} as never,
     sessions: {} as never,
     stagedList: {} as never,
+    hasVisibleFiles: () => false,
     deferredDraft: false,
     prepareAttachmentsForSend: vi.fn(async () => []),
   });
