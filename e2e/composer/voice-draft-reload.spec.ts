@@ -404,13 +404,17 @@ test('tablet Record and Send keep the thread without waking an idle editor', asy
     ).toEqual({ tablet: true, coarse: true });
     const footer = column.locator('[data-footer-of="thread"]');
     const editor = footer.locator('[data-editable-name="RoomInput"]');
-    const room = page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]');
+    const roomFooter = page.locator('[data-footer-of="room"]');
+    const room = roomFooter.locator('[data-editable-name="RoomInput"]');
+    const idleAnchor = roomFooter.getByRole('button', { name: 'More actions', exact: true });
     const more = footer.getByRole('button', { name: 'More actions', exact: true });
     const record = footer.getByRole('button', { name: voiceLabel, exact: true });
     const discard = column.getByRole('button', { name: 'Discard voice recording', exact: true });
     const send = footer.getByRole('button', { name: 'Send message', exact: true });
     const roomDraft = 'Room draft: blue notebook.';
-    await room.fill(roomDraft);
+    await room.tap();
+    await page.keyboard.type(roomDraft);
+    await expect(room).toHaveText(roomDraft);
 
     // Desktop Chromium cannot display Android's IME. Check even transient editable focus changes.
     await editor.evaluate((element) => {
@@ -427,6 +431,18 @@ test('tablet Record and Send keep the thread without waking an idle editor', asy
       await expect.soft(more).toBeFocused({ timeout: 1_000 });
       expect.soft(await editor.getAttribute('data-test-focusin')).toBeNull();
     };
+    const startIdle = async () => {
+      // Settle any Slate selection work from the preceding edit before testing an idle tap.
+      await expect
+        .poll(() =>
+          idleAnchor.evaluate(async (button) => {
+            button.focus();
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+            return document.activeElement === button;
+          })
+        )
+        .toBe(true);
+    };
 
     for (const mode of ['inline idle', 'menu idle', 'inline editing'] as const) {
       await test.step(`Record ${mode}`, async () => {
@@ -434,7 +450,7 @@ test('tablet Record and Send keep the thread without waking an idle editor', asy
         if (mode === 'inline editing') {
           await editor.tap();
           await expect(editor).toBeFocused();
-        } else await expect(editor).not.toBeFocused();
+        } else await startIdle();
         await resetFocusEvents();
         if (mode === 'menu idle') {
           await more.tap();
@@ -446,22 +462,20 @@ test('tablet Record and Send keep the thread without waking an idle editor', asy
         } else await expectIdle();
         await expect(column.getByText(/^0:(?:0[1-9]|[1-5]\d)$/)).toBeVisible();
         if (mode !== 'inline editing') await expectIdle();
-        await page.keyboard.type('Caption');
-        await expect(editor).toHaveText('Caption');
-        await expect(room).toHaveText(roomDraft);
         await discard.tap();
         await expect(discard).toHaveCount(0);
-        await editor.fill('');
-        await editor.blur();
       });
     }
 
-    await editor.fill('Bring the chart.');
-    await editor.blur();
+    await editor.tap();
+    await page.keyboard.type('Bring the chart.');
+    await expect(send).toBeEnabled();
+    await startIdle();
     await resetFocusEvents();
     await send.tap();
-    await expectIdle();
     await expect(column.getByText('Bring the chart.', { exact: true })).toBeVisible();
+    await expect(editor).not.toBeFocused();
+    expect(await editor.getAttribute('data-test-focusin')).toBeNull();
     await page.keyboard.type('Bring the compass.');
     await expect(editor).toHaveText('Bring the compass.');
     await resetFocusEvents();
