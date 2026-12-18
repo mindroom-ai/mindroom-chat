@@ -308,7 +308,10 @@ test.afterEach(async ({ page }) => {
 });
 
 const recoverFinish = async (page: Page, wasRead: boolean, returnToEdge: boolean) => {
-  const reader = await registerDisposableUser(`repair_reader_${RUN}_${wasRead}_${returnToEdge}`, PASSWORD);
+  const reader = await registerDisposableUser(
+    `repair_reader_${RUN}_${wasRead}_${returnToEdge}`,
+    PASSWORD
+  );
   const agent = await registerAgentAccount(HOMESERVER, 'reviewer');
   const name = `Answer recovery ${RUN} ${wasRead} ${returnToEdge}`;
   const room = await createRoom(HOMESERVER, reader.accessToken, { name, invite: [agent.userId] });

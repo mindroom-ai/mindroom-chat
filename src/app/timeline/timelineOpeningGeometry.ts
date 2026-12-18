@@ -22,6 +22,8 @@ export const hasMeasuredThreadOpeningWindow = (
   if (!inner || scroller.clientHeight === 0) return false;
   const origin = inner.getBoundingClientRect().top;
   const { top, bottom } = readableScrollBounds(scroller);
+  const marker = divider.getBoundingClientRect();
+  if (marker.bottom <= top || marker.top >= bottom) return false;
   const start = Math.max(0, top - origin);
   const first = virtualizer.getVirtualItemForOffset(start);
   const rows = readVirtualizerMeasurements(virtualizer);

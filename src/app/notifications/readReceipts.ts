@@ -331,8 +331,7 @@ const threadReceiptReads = (
   const { readPositions } = exactThreadReceiptState(room, userId, rootId, {
     thread,
     knownEvents: [target, parent, finish],
-    includeUnresolvedUnthreaded: false,
-    acknowledgedOnly: true,
+    evidence: 'accepted',
   });
   for (const [, , id, ts] of inFlightScopedReceipts(mx, room.roomId, rootId)) {
     if (!readPositions.has(id)) readPositions.set(id, ts);

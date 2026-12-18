@@ -111,6 +111,7 @@ type ReadReceiptControllerOptions = {
   threadEvents?: readonly MatrixEvent[];
   threadTailLoaded?: boolean;
   hasUnreadableThreadReplies?: boolean;
+  threadEndParked?: () => boolean;
   timelineAtLiveEnd: boolean;
   unreadInfo?: { inLiveTimeline: boolean; readUptoEventId: string };
 };
@@ -167,7 +168,7 @@ const readRoomOnNextFrame = (
  */
 const readThreadOnceLanded = (context: ReadContext, stillReading: StillReading): void => {
   const { hideActivity, mx, room, threadId } = context;
-  if (!threadId || !context.threadTailLoaded) return;
+  if (!threadId || !context.threadTailLoaded || context.threadEndParked?.()) return;
   if (context.threadInitialRenderMode === 'loading' || !context.threadEventsLength) return;
   const { roomId } = room;
   const threadEvents = context.threadEvents ?? EMPTY_EVENTS;
@@ -248,7 +249,13 @@ export const useTimelineReadReceiptController = (
       if (!mountedRef.current || context.room.roomId !== roomId || context.threadId !== threadId)
         return false;
       const anchor = atBottomAnchorRef.current;
-      if (!anchor || !atLiveEndRef.current || context.hasUnreadableThreadReplies || !readerSees())
+      if (
+        !anchor ||
+        !atLiveEndRef.current ||
+        context.threadEndParked?.() ||
+        context.hasUnreadableThreadReplies ||
+        !readerSees()
+      )
         return false;
       return isLatestAnchorInReach(anchor, getScrollElement(), latestAtTopRef.current, reach);
     },

@@ -37,8 +37,8 @@ export const useThreadEditBackfillController = ({
 }: {
   eventId?: string;
   /** Yield Latest placement before an edit changes the row's geometry. */
-  onBeforeEditApplied?: (reply: MatrixEvent, edit: MatrixEvent) => boolean;
-  onEditsApplied: (keepPosition: boolean) => void;
+  onBeforeEditApplied?: (reply: MatrixEvent, edit: MatrixEvent) => void;
+  onEditsApplied: () => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
@@ -145,7 +145,6 @@ export const useThreadEditBackfillController = ({
     const loadMissingThreadEdits = async () => {
       const persistThreadEventCache = beginThreadCacheWrite();
       let repaired = 0;
-      let keepPosition = false;
       const concurrency = MAX_CONCURRENT_THREAD_EDIT_REPAIRS - inFlight.size;
       let cursor = 0;
 
@@ -244,7 +243,7 @@ export const useThreadEditBackfillController = ({
               continue;
             }
 
-            if (onBeforeEditApplied?.(mEvent, latestEdit)) keepPosition = true;
+            onBeforeEditApplied?.(mEvent, latestEdit);
             mEvent.makeReplaced(latestEdit);
             repaired += 1;
             logEditDebug('threadBackfill:applied', {
@@ -292,7 +291,7 @@ export const useThreadEditBackfillController = ({
           firstThreadTimeline?.getBackwardPaginationTokenForCache(),
           threadTailLoaded
         );
-        onEditsApplied(keepPosition);
+        onEditsApplied();
         notifyThreadEventsChanged();
       } else {
         logEditDebug('threadBackfill:noUpdate', {

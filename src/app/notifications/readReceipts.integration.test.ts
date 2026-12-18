@@ -127,8 +127,7 @@ describe('thread receipt unread state with SDK models', () => {
     const finish = editReply('$finish', 3000, '$reply', 'completed');
     reply.makeReplaced(finish);
     const replay = new Room(ROOM_ID, mx, USER_ID);
-    const read = () =>
-      exactThreadReceiptState(replay, USER_ID, '$root', { acknowledgedOnly: true });
+    const read = () => exactThreadReceiptState(replay, USER_ID, '$root', { evidence: 'accepted' });
     const dispatch = () =>
       markThreadAsRead(mx, ROOM_ID, '$root', true, undefined, [reply], { target: finish });
     const pending = deferred<Record<string, never>>();

@@ -3,25 +3,22 @@ import { isSeenThreadRoot } from './seenThreadRoots';
 import { isUnmarkedNotice } from './protocol/conversationNotice';
 import { hasActiveRoomMindroomAgent } from './protocol/agentTrustStore';
 import { contextReceiptReadTs, receiptReadTs, type RoomReceiptLookup } from './receiptReadTs';
-import { mainReceiptAckTs } from './scopedReceiptAcks';
 
 /**
  * When the user last read the room's main timeline: the newest of the events their main and
  * unthreaded receipts, public or private, name (`contextReceiptReadTs`), and the receipts the SDK
- * keeps for it, its own local echoes included by default. The server reads the room up to that
+ * keeps for it, its own local echoes included. The server reads the main timeline up to that
  * event, wherever it is: an unthreaded receipt often names a thread reply, which the main timeline
  * does not hold.
  */
 export const getMainTimelineReadTs = (
   room: Room,
   userId: string,
-  lookup?: RoomReceiptLookup,
-  acknowledgedOnly = false
+  lookup?: RoomReceiptLookup
 ): number => {
-  let readTs = contextReceiptReadTs(room, userId, lookup, acknowledgedOnly) ?? -Infinity;
-  if (acknowledgedOnly) readTs = Math.max(readTs, mainReceiptAckTs(userId, room.roomId));
-  for (const type of [ReceiptType.Read, ReceiptType.ReadPrivate]) {
-    for (const ignoreSynthesized of acknowledgedOnly ? [true] : [false, true]) {
+  let readTs = contextReceiptReadTs(room, userId, lookup) ?? Number.NEGATIVE_INFINITY;
+  [ReceiptType.Read, ReceiptType.ReadPrivate].forEach((type) => {
+    [false, true].forEach((ignoreSynthesized) => {
       // Optional call: room stand-ins in tests often have no receipts.
       const receipt = room.getReadReceiptForUserId?.(userId, ignoreSynthesized, type);
       if (receipt) {
@@ -30,8 +27,8 @@ export const getMainTimelineReadTs = (
           receiptReadTs(room, room, receipt.eventId, receipt.data.ts, lookup, userId)
         );
       }
-    }
-  }
+    });
+  });
   return readTs;
 };
 
