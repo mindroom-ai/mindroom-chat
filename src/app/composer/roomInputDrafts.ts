@@ -596,6 +596,27 @@ export const discardStagedUpload = (store: JotaiStore, mx: MatrixClient, item: T
   roomUploadAtomFamily.remove(item.file);
 };
 
+/** Forgets a conversation view's in-memory draft, without ending work it may have handed off. */
+export const forgetConversationComposerDraft = (roomId: string, view: string): void => {
+  const stateKey = composerStateKey(roomId, view);
+  roomIdToUploadItemsAtomFamily.remove(stateKey);
+  roomIdToReplyDraftAtomFamily.remove(stateKey);
+};
+
+/** Disposes an app thread's board and reply after its pending sends have been notified. */
+export const discardAppThreadComposerDraft = (
+  mx: MatrixClient,
+  store: JotaiStore,
+  roomId: string,
+  view: string,
+  items: readonly TUploadItem[]
+): void => {
+  store.set(composerUploadItemsAtom(roomId, view), { type: 'RESET' });
+  store.set(composerReplyDraftAtom(roomId, view), undefined);
+  items.forEach((item) => discardStagedUpload(store, mx, item));
+  forgetConversationComposerDraft(roomId, view);
+};
+
 /**
  * Keeps the names of the files staged under canonical `draftKey`, so the composer after a reload
  * can say which ones it lost; none staged forgets them.

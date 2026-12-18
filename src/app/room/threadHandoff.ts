@@ -10,18 +10,17 @@ import {
 import { pendingUploadSendsAtom } from '../composer/pendingUploadSend';
 import {
   appThreadDraftsAtom,
+  composerReplyDraftAtom,
+  composerUploadItemsAtom,
   detachedDictationSendsAtom,
-  discardStagedUpload,
+  discardAppThreadComposerDraft,
   getRoomInputDraftKey,
-  roomIdToReplyDraftAtomFamily,
-  roomIdToUploadItemsAtomFamily,
   voiceComposerKey,
   type AppThreadDraft,
 } from '../composer/roomInputDrafts';
 import { disposeDraftUploadSends } from '../composer/useRoomInputSendSessionController';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
-import { composerStateKey } from '../navigation/conversationView';
 import type { ThreadDragData } from '../navigation/secondThread';
 import type { ThreadReadingMemory } from '../timeline/roomTimelineScroll';
 
@@ -47,9 +46,8 @@ const createDraft = (
 ): AppThreadDraft => {
   const { roomId } = room;
   let key = identity(roomId, rootId);
-  const stateKey = composerStateKey(roomId, view);
-  const uploads = roomIdToUploadItemsAtomFamily(stateKey);
-  const reply = roomIdToReplyDraftAtomFamily(stateKey);
+  const uploads = composerUploadItemsAtom(roomId, view);
+  const reply = composerReplyDraftAtom(roomId, view);
   const draftKey = () => getRoomInputDraftKey(mx.getUserId() ?? '', roomId, rootId);
   const work = atom(
     (get) =>
@@ -119,11 +117,7 @@ const createDraft = (
       if (pending?.room === room) pending.finish('dispose');
       const items = store.get(uploads);
       disposeDraftUploadSends(mx, items);
-      store.set(uploads, { type: 'RESET' });
-      store.set(reply, undefined);
-      items.forEach((item) => discardStagedUpload(store, mx, item));
-      roomIdToUploadItemsAtomFamily.remove(stateKey);
-      roomIdToReplyDraftAtomFamily.remove(stateKey);
+      discardAppThreadComposerDraft(mx, store, roomId, view, items);
     },
   };
   return draft;

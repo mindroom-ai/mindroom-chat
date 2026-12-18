@@ -157,8 +157,7 @@ type ActiveClaim = {
 // Explicit removal reaches detached enrollments. Refresh must not replace their registry or
 // a voice operation's lease on the original paste File, even if encryption replaced its payload.
 const hotData = import.meta.hot?.data as
-  | { activeClaims?: Set<ActiveClaim>; pasteLeases?: WeakMap<TUploadContent, number> }
-  | undefined;
+  { activeClaims?: Set<ActiveClaim>; pasteLeases?: WeakMap<TUploadContent, number> } | undefined;
 const claims = hotData?.activeClaims ?? new Set<ActiveClaim>();
 const pasteLeases = hotData?.pasteLeases ?? new WeakMap<TUploadContent, number>();
 if (hotData) {
@@ -1202,7 +1201,17 @@ export const useRoomInputAttachments = ({
       }
       void uploadItem(item).catch(() => undefined);
     }
-  }, [boardOpen, claimed, deferUpload, maxUploadSize, passive, room, store, uploadItem, visibleItems]);
+  }, [
+    boardOpen,
+    claimed,
+    deferUpload,
+    maxUploadSize,
+    passive,
+    room,
+    store,
+    uploadItem,
+    visibleItems,
+  ]);
 
   // "Remove all" on the board removes the board's files, and `remove` cancels those still
   // uploading. A file that is not on the board (a recording a send holds) keeps its upload.
