@@ -104,6 +104,8 @@ import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
+import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
@@ -1223,6 +1225,27 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     indexOffset: threadLeadingOffset,
     scrollRef,
     readerTookOver,
+    beforeReveal: () => {
+      const scroller = scrollRef.current;
+      if (!scroller || !visitOpensAtLatest || forkAt || session.targets.getPending()) return;
+      const row = getUnreadThreadOpeningRow(
+        threadState.thread,
+        viewerId,
+        scroller,
+        (event, id) =>
+          threadHiddenIds.has(id) ||
+          closedBreakKeys.has(id) ||
+          ignoredUsersSet.has(event.getSender() ?? '') ||
+          isHiddenBeforeTurnFolds(event) ||
+          isTurnQuietMarker(event)
+      );
+      if (!row) return;
+      const { top, bottom } = readableScrollBounds(scroller);
+      const rect = row.getBoundingClientRect();
+      if (rect.height <= bottom - top || rect.top >= top || rect.bottom <= top) return;
+      bottomFollow.disarm();
+      scrollToElement(row, { align: 'start', behavior: 'instant' });
+    },
     readerScrolled: threadUserScrolled,
     scrollOffset: virtualizer.scrollOffset,
     contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
@@ -1289,7 +1312,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadId,
       threadInitialRenderMode,
       threadEvents: readThreadEvents,
-      threadTailLoaded: threadTailLoaded && !restoring,
+      threadTailLoaded: threadTailLoaded && !restoring && !hideOpeningThreadRows,
       timelineAtLiveEnd: timelineAtLiveEnd && !restoring,
     }
   );

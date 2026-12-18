@@ -1,0 +1,17 @@
+import type { MatrixEvent, Thread } from 'matrix-js-sdk';
+import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
+import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
+
+/** Only the reply that makes the badge unread can change the opening position. */
+export const getUnreadThreadOpeningRow = (
+  thread: Thread | null | undefined,
+  viewerId: string | undefined,
+  scroller: HTMLElement,
+  isHidden: (reply: MatrixEvent, id: string) => boolean
+): HTMLElement | null => {
+  if (!thread || !viewerId) return null;
+  const reply = getUnreadThreadReply(thread, viewerId);
+  const id = reply?.getId();
+  if (!reply || !id || isHidden(reply, id)) return null;
+  return getEventElementById(scroller, id);
+};

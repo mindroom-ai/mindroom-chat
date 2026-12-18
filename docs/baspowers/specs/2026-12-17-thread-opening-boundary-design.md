@@ -1,0 +1,12 @@
+# Opening an unread thread
+
+A bare thread open lands at the top of the reply that makes the thread unread if that reply is rendered and taller than the readable viewport.
+The top respects the sticky header's scroll padding.
+Earlier unread replies can sit above the landing point.
+
+The decision is made once when the thread would normally reveal at Latest, with no additional wait or unread-history lookup.
+A read thread, a fitting or unavailable reply, a jump to an event, a restored place, or a fork retains its ordinary placement.
+Fitting replies keep following Latest as they stream.
+
+An unread tall reply stays unread until the reader reaches Latest.
+There is no new divider or read marker.
