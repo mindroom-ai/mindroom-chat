@@ -131,6 +131,46 @@ test('the 288px editor wraps its toolbar at 150% and keeps max effort reachable'
 test.describe('coarse pointer', () => {
   test.use({ hasTouch: true, viewport: { width: 1300, height: 1100 } });
 
+  test('wide touch tools own separate halves at 50% and fit expanded at 720px', async ({
+    page,
+  }) => {
+    await openComposer(page, '50%', 720);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await control(page, 'Formatting').tap();
+    const toolbar = frame(page).getByRole('toolbar');
+    await expect(toolbar.locator('button[aria-pressed]')).toHaveCount(11);
+    await expectReachable(page);
+    const box = async (name: string) => (await control(page, name).boundingBox())!;
+    expect((await box('Bold')).y).toBeCloseTo((await box('Send message')).y);
+
+    for (const [from, to] of [
+      ['More actions', 'Emoji'],
+      ['Dictate', 'Send message'],
+    ] as const) {
+      const [left, right] = await Promise.all([box(from), box(to)]);
+      const gap = right.x - (left.x + left.width);
+      expect(gap).toBeGreaterThan(0);
+      const names = await frame(page).evaluate(
+        (host, { edge, gap, y }) =>
+          [0.25, 0.75].map((fraction) =>
+            document
+              .elementsFromPoint(edge + gap * fraction, y)
+              .filter((element) => host.contains(element) && element.matches('button'))
+              .map((element) => element.getAttribute('aria-label'))
+          ),
+        { edge: left.x + left.width, gap, y: left.y + left.height / 2 }
+      );
+      expect(names, `${from} and ${to}`).toEqual([[from], [to]]);
+    }
+
+    const [chip, more] = await Promise.all([model(page).boundingBox(), box('More actions')]);
+    const halfGap = (more.x - (chip!.x + chip!.width)) / 2;
+    const modelReach = await model(page).evaluate(
+      (element) => -parseFloat(getComputedStyle(element, '::after').right)
+    );
+    expect(modelReach).toBeLessThanOrEqual(halfGap);
+  });
+
   for (const zoom of ['50%', '150%']) {
     test(`128px touch editor keeps its wrapped controls reachable at ${zoom}`, async ({ page }) => {
       await openComposer(page, zoom, 128);

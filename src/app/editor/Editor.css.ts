@@ -157,6 +157,7 @@ export const EditorGridInline = style({
   '@media': {
     [shortViewport]: shortInlineText,
     '(pointer: fine)': { vars: { [textPaddingBottom]: toRem(2), [compactControlGap]: '2px' } },
+    '(pointer: coarse)': { vars: { [compactControlGap]: `max(4px, ${config.space.S100})` } },
   },
   '@container': {
     [shortRoomArea]: shortInlineText,
