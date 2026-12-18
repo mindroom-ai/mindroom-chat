@@ -349,6 +349,7 @@ describe('RoomInput dictation layout and submit guard', () => {
         transport: {} as never,
         sessions: {} as never,
         stagedList: {} as never,
+        hasVisibleFiles: () => false,
         deferredDraft: false,
         prepareAttachmentsForSend: vi.fn(async () => []),
         recover: false,

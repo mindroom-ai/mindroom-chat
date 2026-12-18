@@ -1546,9 +1546,11 @@ describe('RoomInput', () => {
       await vi.waitFor(() => expect(onRoomMessageSent).toHaveBeenCalledWith(threadId));
     });
     const { renderer: reply } = await renderRoomInput(store, { ...appThreadProps, threadId });
-    onTestFinished(() => act(() => reply.unmount()));
+    onTestFinished(() => {
+      act(() => reply.unmount());
+    });
     // Promotion replaces the room composer after the reply has mounted and can adopt its send.
-    act(() => source.update(null));
+    act(() => source.update(React.createElement(React.Fragment)));
     const adoptedItems = store.get(composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView));
     expect(adoptedItems.map(({ file }) => file)).toContain(second.file);
     expect(reply.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
