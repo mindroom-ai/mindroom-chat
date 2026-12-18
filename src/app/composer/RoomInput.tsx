@@ -110,10 +110,7 @@ import {
   createRoomUploadItems,
   needsUploadEncryption,
 } from '../matrix/send/roomInputUploadPreparation';
-import {
-  hasSendableStagedFiles,
-  prepareAndUploadDeferredAttachments,
-} from './roomInputAttachmentAccess';
+import { prepareAndUploadDeferredAttachments } from './roomInputAttachmentAccess';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { useReportComposerWork } from './useReportComposerWork';
@@ -1433,8 +1430,7 @@ export function RoomInput({
           root: () => rootRef.current,
           container: () => fileDropContainerRef?.current ?? null,
           thread: threadId !== undefined,
-          hasContent: () =>
-            !isEmptyEditor(editor) || attachments.access.snapshot().staged.length > 0,
+          hasContent: () => !isEmptyEditor(editor) || attachments.hasVisibleFiles(),
           send: () => {
             if (!isLocalEchoEventId(threadId)) void handleSend();
           },
@@ -1533,7 +1529,7 @@ export function RoomInput({
     conversationHidden ||
     !empty ||
     !composerEmpty ||
-    attachments.access.snapshot().staged.length > 0 ||
+    attachments.hasVisibleFiles() ||
     !!replyDraft ||
     dictation.active ||
     dictation.blocksSubmit ||
@@ -1810,9 +1806,7 @@ export function RoomInput({
                 agentReplying={agentReplying}
                 hasContent={() =>
                   buildTextContent(midTurnSend) !== undefined ||
-                  (deferredDraft
-                    ? attachments.hasSendableFiles
-                    : hasSendableStagedFiles(attachments.access.snapshot())) ||
+                  attachments.hasSendableFiles ||
                   hasVoice ||
                   dictationCanSend
                 }

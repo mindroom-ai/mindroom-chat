@@ -474,26 +474,21 @@ export const useRoomInputVoice = ({
         const getEligibleCompanionItems = () =>
           companionItems.filter((item) => stillStaged(item) && canSendCompanion(item));
         let eligibleCompanionItems = getEligibleCompanionItems();
-        if (
+        const hasWorkBesideVoice = () =>
           composerBundle &&
-          hasActiveSendSession() &&
           (composerBundle.textContent ||
             eligibleCompanionItems.length > 0 ||
             store
               .get(composerBundle.stagedList)
-              .some((item) => hasActiveSendSession(item.file) && canSendCompanion(item)))
-        ) {
+              .some((item) => hasActiveSendSession(item.file) && canSendCompanion(item)));
+        if (hasActiveSendSession() && hasWorkBesideVoice()) {
           // Retry this slot's earlier files without claiming them for the new voice bundle.
           await startSendSession();
           ensureSameAccount();
           eligibleCompanionItems = getEligibleCompanionItems();
         }
         const activeSendSession = hasActiveSendSession();
-        if (
-          composerBundle &&
-          (composerBundle.textContent || eligibleCompanionItems.length > 0) &&
-          activeSendSession
-        ) {
+        if (activeSendSession && hasWorkBesideVoice()) {
           throw new Error(t('composer.voiceBundleBlocked'));
         }
         const shouldCombineWithCompanions =

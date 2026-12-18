@@ -1135,7 +1135,10 @@ export const useRoomInputAttachments = ({
   // Rendering reads the owner map, so a staged list change re-renders through `roomItems`.
   const visibleItems = useStableList(roomItems.filter(ownedByCurrent));
   const claimed = useAtomValue(claimedUploadFilesAtom);
-  const boardItems = useStableList(visibleItems.filter((item) => !claimed.has(item.file)));
+  // An enrolled file can still be visible after its pending send finishes.
+  const isOnBoard = (item: TUploadItem, pendingClaims: ReadonlySet<TUploadContent>) =>
+    ownedByCurrent(item) && !pendingClaims.has(item.file);
+  const boardItems = useStableList(roomItems.filter((item) => isOnBoard(item, claimed)));
   // A foreground prep error leaves inline text, not a chip. Read the existing draft for the
   // Retry button, including on reopen before Slate hydrates; check the live editor on Retry.
   const failedPasteChips = useAtomValue(
@@ -1298,6 +1301,10 @@ export const useRoomInputAttachments = ({
     access,
     itemsAtom,
     board,
+    hasVisibleFiles: () => {
+      const pendingClaims = store.get(claimedUploadFilesAtom);
+      return store.get(itemsAtom).some((item) => isOnBoard(item, pendingClaims));
+    },
     hasSendableFiles,
     isPreparing,
     isPreparingNow,
