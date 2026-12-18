@@ -154,7 +154,8 @@ type SendSlot = {
   start?: (
     options: StartRoomInputSendSessionOptions,
     slot: SendSlot,
-    originParkKey: string
+    originParkKey: string,
+    startAtOrigin: () => Promise<void>
   ) => Promise<void>;
 };
 
@@ -190,7 +191,8 @@ export const openedThreadParkKey = (
     .map((id) => voiceComposerKey({ roomId, threadId: id, threadView: true }))
     .find((key) => mountedViewKeys.includes(key));
 
-const createSendSlot = (): SendSlot => ({
+const createSendSlot = (detached?: true): SendSlot => ({
+  detached,
   queued: [],
   textsBeside: Promise.resolve(),
 });
@@ -1067,9 +1069,13 @@ export const useRoomInputSendSessionController = ({
         onTextConsumed,
       }: StartRoomInputSendSessionOptions = {},
       sendSlot: SendSlot = slotRef.current,
-      queuedParkKey?: string
+      queuedParkKey?: string,
+      startAtOrigin?: () => Promise<void>
     ) => {
       if (pending && !pending.active()) return;
+      // A queued send settles on its original draft, which a matching remount can now own.
+      if (startAtOrigin && queuedParkKey !== (stagedDraftKey ?? draftParkKey ?? composerKey))
+        return startAtOrigin();
       // The session takes what it needs of this composer now: it may outlive it.
       const composer: SessionComposer = {
         accountActive,
@@ -1115,8 +1121,7 @@ export const useRoomInputSendSessionController = ({
             isSessionStalled(activeSlot.session) &&
             (batch?.fileItems.length ?? 0) > 0))
       ) {
-        activeSlot = createSendSlot();
-        activeSlot.detached = true;
+        activeSlot = createSendSlot(true);
       }
       const restoreResetFallback = () => {
         if (!composerAlreadyReset || !composerFallback) return;
@@ -1259,7 +1264,6 @@ export const useRoomInputSendSessionController = ({
               ({ file }) => !withdrawable.has(file) || tracked.has(file)
             );
           }
-          // The starter may now belong to an adopter, which enrolls the surviving batch itself.
           releasePreEnrollment();
           if (
             queuedItems.length !== capturedItems.length &&
@@ -1271,26 +1275,25 @@ export const useRoomInputSendSessionController = ({
             }
             return;
           }
-          void start(
-            {
-              textContent,
-              midTurnMode: resolvedMidTurnMode,
-              explicitMidTurnMode,
-              rootModel: nextRootModel ?? null,
-              pending,
-              // An implicit follow-up is text only. Do not pick up a later board.
-              batch: { ...batch, fileItems: queuedItems },
-              context: nextContext,
-              composerFallback: fallback,
-              composerContext: targetComposerContext,
-              composerAlreadyReset: true,
-              onUploadSent,
-              beforeSend,
-              onLocalEchoCreated,
-              onTextConsumed,
-            },
-            activeSlot,
-            originParkKey
+          const options: StartRoomInputSendSessionOptions = {
+            textContent,
+            midTurnMode: resolvedMidTurnMode,
+            explicitMidTurnMode,
+            rootModel: nextRootModel ?? null,
+            pending,
+            // An implicit follow-up is text only. Do not pick up a later board.
+            batch: { ...batch, fileItems: queuedItems },
+            context: nextContext,
+            composerFallback: fallback,
+            composerContext: targetComposerContext,
+            composerAlreadyReset: true,
+            onUploadSent,
+            beforeSend,
+            onLocalEchoCreated,
+            onTextConsumed,
+          };
+          void start(options, activeSlot, originParkKey, () =>
+            startSendSession(options, createSendSlot(true), originParkKey)
           ).catch((error: unknown) => {
             // eslint-disable-next-line no-console
             console.warn('[room-input] could not send the queued message', error);
