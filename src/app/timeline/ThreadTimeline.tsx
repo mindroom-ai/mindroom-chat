@@ -1242,9 +1242,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           isTurnQuietMarker(event)
       );
       if (!row) return;
-      const { top, bottom } = readableScrollBounds(scroller);
-      const rect = row.getBoundingClientRect();
-      if (rect.height <= bottom - top || rect.top >= top || rect.bottom <= top) return;
+      const { top } = readableScrollBounds(scroller);
+      if (row.getBoundingClientRect().top >= top - 1) return;
       bottomFollow.disarm();
       landedTallReply.current.value = scrollToElement(row, { align: 'start', behavior: 'instant' });
     },

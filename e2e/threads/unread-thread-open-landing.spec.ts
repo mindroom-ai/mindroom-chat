@@ -382,8 +382,8 @@ test('an unread thread opened from a link lands at its newest reply (phone, Chro
   }
 });
 
-const tallReport = () => {
-  const checks = Array.from({ length: 60 }, (_, index) => `Check ${index + 1}: passed.`);
+const tallReport = (name = 'Check') => {
+  const checks = Array.from({ length: 60 }, (_, index) => `${name} ${index + 1}: passed.`);
   return {
     body: checks.join('\n\n'),
     format: 'org.matrix.custom.html',
@@ -391,8 +391,51 @@ const tallReport = () => {
   };
 };
 
+const finishingContent = (replyId: string, content: { body: string }) => ({
+  body: `* ${content.body}`,
+  'm.new_content': {
+    msgtype: 'm.text',
+    ...content,
+    'io.mindroom.stream_status': 'completed',
+  },
+  'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
+});
+
 const gapToLatest = (box: Locator) =>
   box.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+
+const distanceFromReadableTop = (reply: Locator) =>
+  reply.evaluate((row) => {
+    const scroller = row.closest<HTMLElement>('[data-thread-header-scroller]')!;
+    const paddedTop =
+      scroller.getBoundingClientRect().top +
+      (Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0);
+    return Math.abs(row.getBoundingClientRect().top - paddedTop);
+  });
+
+const setLandingTheme = (page: Page) =>
+  page.addInitScript((themeId) => {
+    localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
+  }, THEME);
+
+const openFixtureThreadCard = async (
+  page: Page,
+  roomId: string,
+  userId: string,
+  roomName: string,
+  rootId: string
+) => {
+  await seedRoomOverviewState({ page, roomId, userId, viewMode: 'compact' });
+  await page.bringToFront();
+  await page.goto(`/home/${encodeURIComponent(roomId)}`);
+  await expect(page.getByRole('heading', { name: roomName }).first()).toBeVisible({
+    timeout: 30_000,
+  });
+  const card = page.locator(`[data-thread-root-id="${rootId}"]`);
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await expect(card).toHaveAttribute('data-thread-unread', 'true');
+  return card;
+};
 
 const checkBareOpen = async (
   page: Page,
@@ -426,17 +469,7 @@ const checkBareOpen = async (
       : finalContent),
     ...threadRelation(rootId, lastId),
   });
-  const readId = edit
-    ? await send({
-        body: `* ${finalContent.body}`,
-        'm.new_content': {
-          msgtype: 'm.text',
-          ...finalContent,
-          'io.mindroom.stream_status': 'completed',
-        },
-        'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
-      })
-    : replyId;
+  const readId = edit ? await send(finishingContent(replyId, finalContent)) : replyId;
   const noticeId = await send({
     msgtype: 'm.notice',
     body: 'Release Checklist',
@@ -444,9 +477,7 @@ const checkBareOpen = async (
     ...threadRelation(rootId, replyId),
   });
 
-  await page.addInitScript((themeId) => {
-    localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
-  }, THEME);
+  await setLandingTheme(page);
   const [sync] = await Promise.all([
     page.waitForResponse(
       (response) => {
@@ -463,15 +494,7 @@ const checkBareOpen = async (
   const initialIds = initial.rooms.join[roomId]?.timeline.events.map((event) => event.event_id);
   expect(initialIds, 'the latest title notice arrives in initial sync').toContain(noticeId);
   expect(initialIds?.includes(rootId), 'root in the initial sync window').toBe(count === 3);
-  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'compact' });
-  await page.bringToFront();
-  await page.goto(`/home/${encodeURIComponent(roomId)}`);
-  await expect(page.getByRole('heading', { name: roomName }).first()).toBeVisible({
-    timeout: 30_000,
-  });
-  const card = page.locator(`[data-thread-root-id="${rootId}"]`);
-  await expect(card).toBeVisible({ timeout: 30_000 });
-  await expect(card).toHaveAttribute('data-thread-unread', 'true');
+  const card = await openFixtureThreadCard(page, roomId, reader.userId, roomName, rootId);
   if (read) {
     await postReadReceipt(HOMESERVER, reader.accessToken, roomId, noticeId, rootId);
     await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
@@ -484,17 +507,9 @@ const checkBareOpen = async (
   await expect(reply).toBeVisible({ timeout: 30_000 });
   if (tall && !read) {
     await expect
-      .poll(
-        () =>
-          reply.evaluate((row) => {
-            const scroller = row.closest<HTMLElement>('[data-thread-header-scroller]')!;
-            const paddedTop =
-              scroller.getBoundingClientRect().top +
-              (Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0);
-            return Math.abs(row.getBoundingClientRect().top - paddedTop);
-          }),
-        { message: 'the tall reply starts just below the header' }
-      )
+      .poll(() => distanceFromReadableTop(reply), {
+        message: 'the tall reply starts just below the header',
+      })
       .toBeLessThanOrEqual(LANDED_PX);
     expect(await gapToLatest(box)).toBeGreaterThan(200);
     await expect(box.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
@@ -531,6 +546,60 @@ test.describe('bare thread opens', () => {
 
   test('lands at a tall finished reply with the root outside initial sync', async ({ page }) => {
     await checkBareOpen(page, 'long', { count: 24, edit: true });
+  });
+
+  test('lands at an earlier reply that finishes after the later tall reply was read', async ({
+    page,
+  }) => {
+    const reader = await registerDisposableUser(`utol_finish_order_${RUN}`, PASSWORD);
+    const first = await registerAgentAccount(HOMESERVER, 'utol_first');
+    const second = await registerAgentAccount(HOMESERVER, 'utol_second');
+    const roomName = 'Two Release Checklists';
+    const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+      name: roomName,
+      invite: [first.userId, second.userId],
+    });
+    await Promise.all(
+      [first, second].map(({ accessToken }) => joinRoom(HOMESERVER, accessToken, roomId))
+    );
+    const send = (session: MatrixSession, content: Record<string, unknown>) =>
+      sendRoomMessage(HOMESERVER, session.accessToken, roomId, { msgtype: 'm.text', ...content });
+    const rootId = await send(reader, { body: 'Are both release checklists ready?' });
+    const earlierId = await send(first, {
+      ...tallReport('Draft'),
+      ...threadRelation(rootId),
+      'io.mindroom.stream_status': 'streaming',
+    });
+    const laterId = await send(second, {
+      ...tallReport('Appendix'),
+      ...threadRelation(rootId, earlierId),
+    });
+    await setLandingTheme(page);
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    const card = await openFixtureThreadCard(page, roomId, reader.userId, roomName, rootId);
+    await postReadReceipt(HOMESERVER, reader.accessToken, roomId, laterId, rootId);
+    await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
+    const finishId = await send(first, finishingContent(earlierId, tallReport('Reviewed')));
+    await expect(card).toHaveAttribute('data-thread-unread', 'true');
+
+    const receipts = trackReads(page)(rootId);
+    const box = scrollBox(page);
+    const earlier = box.locator(`[data-message-id="${earlierId}"]`);
+    await card.click();
+    await expect(earlier).toContainText('Reviewed 60: passed.', { timeout: 30_000 });
+    await expect
+      .poll(() => distanceFromReadableTop(earlier), {
+        message: 'the earlier finished reply starts just below the header',
+      })
+      .toBeLessThanOrEqual(LANDED_PX);
+    await settlePaint(page);
+    expect(receipts.dispatched, 'no read attempt before reaching the bottom').toEqual([]);
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: `${SHOTS}/bare-open-earlier-finish.png` });
+    }
+    await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
+    await expect.poll(() => receipts.acknowledged).toContain(finishId);
   });
 
   test('opens a read thread with a tall reply at Latest', async ({ page }) => {
