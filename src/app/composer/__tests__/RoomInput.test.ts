@@ -3547,7 +3547,9 @@ describe('RoomInput', () => {
         const card = renderer.root
           .findAllByType(UploadCardRenderer)
           .find((entry) => entry.props.fileItem.file === file)!;
-        act(() => card.props.onRemove(file));
+        act(() => {
+          card.props.onRemove(file);
+        });
         expect(store.get(roomUploadAtomFamily(file)).status).toBe(UploadStatus.Idle);
       }
 
