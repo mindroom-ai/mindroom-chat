@@ -322,7 +322,7 @@ const inSlot = (slot: 'before' | 'after', id: string) =>
   screen.getByTestId(`slot-${slot}`).querySelector(`[data-testid="${id}"]`);
 
 describe('RoomInput dictation layout and submit guard', () => {
-  it('renders fixed waveform voice icon and keeps desktop layout across dictation states', async () => {
+  it('renders the fixed waveform voice icon', async () => {
     const { useRoomInputVoice: actualUseRoomInputVoice } =
       await vi.importActual<typeof import('../useRoomInputVoice')>('../useRoomInputVoice');
     function RealVoiceButton() {
@@ -361,26 +361,38 @@ describe('RoomInput dictation layout and submit guard', () => {
       voiceRender.container.querySelector('path[d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"]')
     ).not.toBeNull();
     voiceRender.unmount();
-
-    layoutState.dictationAvailable = false;
-    const unavailable = renderInput({ screenSize: ScreenSize.Desktop });
-    expect(screen.queryByTestId('dictate-btn')).toBeNull();
-    expect(screen.queryByTestId('voice-btn')).toBeNull();
-    expect(layoutState.actionsMenuVoiceAction?.label).toBe('Record voice');
-    unavailable.unmount();
-
-    layoutState.dictationAvailable = true;
-    renderInput({ screenSize: ScreenSize.Desktop });
-    expect(inSlot('before', 'more-actions')).not.toBeNull();
-    expect(screen.queryByTestId('voice-btn')).toBeNull();
-    expect(layoutState.actionsMenuVoiceAction).toMatchObject({
-      label: 'Record voice',
-      shortcut: 'voiceRecord',
-    });
-    expect(inSlot('after', 'dictate-btn')).not.toBeNull();
-    expect(inSlot('after', 'send-btn')).not.toBeNull();
-    expect(layoutState.sendAlone).toBe(false);
   });
+
+  it.each([false, true])(
+    'keeps the desktop voice action independent of Dictate (available: %s)',
+    (available) => {
+      layoutState.dictationAvailable = available;
+      const expectVoiceMenuAction = () =>
+        expect(layoutState.actionsMenuVoiceAction).toMatchObject({
+          label: 'Record voice',
+          icon: VoiceMessageIcon,
+          shortcut: 'voiceRecord',
+          disabled: false,
+        });
+      const empty = renderInput({ screenSize: ScreenSize.Desktop });
+      expect(inSlot('before', 'more-actions')).not.toBeNull();
+      expect(inSlot('before', 'voice-btn')).toBeNull();
+      expect(inSlot('after', 'voice-btn')).not.toBeNull();
+      expect(screen.queryByTestId('send-btn')).toBeNull();
+      expect(Boolean(inSlot('after', 'dictate-btn'))).toBe(available);
+      expectVoiceMenuAction();
+      empty.unmount();
+
+      renderInput({ screenSize: ScreenSize.Desktop, text: 'Bring the chart.' });
+      expect(inSlot('after', 'send-btn')).not.toBeNull();
+      expect(layoutState.sendHasContent?.()).toBe(true);
+      expect(layoutState.sendDisabled).toBe(false);
+      expect(layoutState.sendAlone).toBe(false);
+      expect(screen.queryByTestId('voice-btn')).toBeNull();
+      expect(Boolean(inSlot('after', 'dictate-btn'))).toBe(available);
+      expectVoiceMenuAction();
+    }
+  );
 
   it('enables Dictate with Send in forkFrom drafts on desktop and phone while hiding voice messages', () => {
     const forkFrom = { threadId: '$root', eventId: '$point' };
