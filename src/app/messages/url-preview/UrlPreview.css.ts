@@ -2,6 +2,7 @@ import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config } from 'folds';
 import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
+import { UrlPreviewHolderTrack } from './UrlPreviewCard.css';
 
 export const Card = style([
   DefaultReset,
@@ -14,6 +15,12 @@ export const Card = style([
     alignItems: 'stretch',
     borderRadius: config.radii.R400,
     color: color.SurfaceVariant.OnContainer,
+    selectors: {
+      [`${UrlPreviewHolderTrack} > &:not(:only-child)`]: {
+        // At either settled edge, leave room for the size-300 arrow, its inset and a gap.
+        maxWidth: `calc(100% - 1.875rem - ${config.space.S100} * 2)`,
+      },
+    },
   },
 ]);
 export const Rich = style({ width: '100%', maxWidth: '30rem', flexDirection: 'column' });
