@@ -5251,11 +5251,17 @@ describe('RoomInput', () => {
         await sending.catch(() => undefined);
       });
       unsubscribe();
-      renderer.unmount();
 
-      if (change === 'account exit') expect(stagedAfterExit).toEqual([]);
-      expect(mxState.uploadContent).not.toHaveBeenCalled();
-      expect(mxState.sendMessage).toHaveBeenCalledTimes(3);
+      try {
+        if (change === 'account exit') expect(stagedAfterExit).toEqual([]);
+        expect(mxState.uploadContent).not.toHaveBeenCalled();
+        expect(mxState.sendMessage).toHaveBeenCalledTimes(3);
+      } finally {
+        await act(async () => {
+          if (change === 'encryption upgrade') forgetComposerStateOfSession(store);
+          renderer.unmount();
+        });
+      }
     }
   );
 
