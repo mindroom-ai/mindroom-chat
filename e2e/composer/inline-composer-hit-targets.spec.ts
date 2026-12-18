@@ -4,14 +4,18 @@ const frame = (page: Page) => page.locator('div:has(> [data-editor-layout])');
 const control = (page: Page, name: string) =>
   frame(page).getByRole('button', { name, exact: true });
 const model = (page: Page) => frame(page).getByRole('button', { name: /^Choose model/ });
+const modelPicker = (page: Page) =>
+  page.getByRole('dialog', { name: 'Choose model for the next thread' });
+const filledEffortBars = (page: Page) =>
+  model(page).locator('[data-effort-glyph] rect[data-filled="true"]');
 
 async function chooseMaxEffort(page: Page) {
   await model(page).click();
-  const picker = page.getByRole('dialog', { name: 'Choose model for the next thread' });
+  const picker = modelPicker(page);
   await picker.getByRole('option', { name: /^Sketch/ }).click();
   await picker.getByRole('radio', { name: 'Max', exact: true }).click();
   await expect(picker).toBeHidden();
-  await expect(model(page).locator('[data-effort-glyph] rect[data-filled="true"]')).toHaveCount(6);
+  await expect(filledEffortBars(page)).toHaveCount(6);
 }
 
 async function openComposer(page: Page, zoom: string, width: number) {
@@ -71,9 +75,23 @@ test('the 288px editor wraps its toolbar at 150% and keeps max effort reachable'
   await control(page, 'Formatting').click();
   await expectWrapping(page);
   await expectReachable(page);
-  await chooseMaxEffort(page);
+
+  const picker = modelPicker(page);
+  const max = picker.getByRole('radio', { name: 'Max', exact: true });
+  const high = picker.getByRole('radio', { name: 'High', exact: true });
+  await model(page).click();
+  await expect(max).toBeChecked();
+  await high.click();
+  await expect(picker).toBeHidden();
+  await expect(model(page)).toHaveAccessibleName(/Sketch · High$/);
+
   await control(page, 'Hide formatting').click();
-  await chooseMaxEffort(page);
+  await model(page).click();
+  await expect(high).toBeChecked();
+  await max.click();
+  await expect(picker).toBeHidden();
+  await expect(model(page)).toHaveAccessibleName(/Sketch · Max$/);
+  await expect(filledEffortBars(page)).toHaveCount(6);
 });
 
 test.describe('coarse pointer', () => {
