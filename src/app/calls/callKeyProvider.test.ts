@@ -166,26 +166,31 @@ describe('screen consent', () => {
     roomId: '!call:test',
     deviceId: 'MYDEVICE',
     shareId: 'nonce',
+    mediaE2EE: true,
     trackSid: 'TR_sid',
     active: true,
     to: agent,
   };
-  it('sends only the bound tuple to one exact Olm device, never room state', async () => {
-    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
-    await sendScreenConsent(mx, consent);
-    expect(encryptToDeviceMessages).toHaveBeenCalledExactlyOnceWith(
-      'io.mindroom.screen_share.v1',
-      [agent],
-      {
-        v: 1,
-        room_id: '!call:test',
-        device_id: 'MYDEVICE',
-        share_id: 'nonce',
-        track_sid: 'TR_sid',
-        active: true,
-      }
-    );
-    expect(sendToDevice).toHaveBeenCalledExactlyOnceWith('m.room.encrypted', sentContent);
+  it.each([true, false])('binds start and stop over Olm (media E2EE: %s)', async (mediaE2EE) => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true, true);
+    for (const active of [true, false]) {
+      await sendScreenConsent(mx, { ...consent, active, mediaE2EE });
+      expect(encryptToDeviceMessages).toHaveBeenLastCalledWith(
+        'io.mindroom.screen_share.v1',
+        [agent],
+        {
+          v: 1,
+          room_id: '!call:test',
+          device_id: 'MYDEVICE',
+          share_id: 'nonce',
+          track_sid: 'TR_sid',
+          active,
+          ...(mediaE2EE ? {} : { media_e2ee: false }),
+        }
+      );
+      expect(sendToDevice).toHaveBeenLastCalledWith('m.room.encrypted', sentContent);
+    }
+    expect(sendToDevice).toHaveBeenCalledTimes(2);
   });
   it('rechecks permission after key discovery and rejects plaintext transport', async () => {
     const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(false, true);

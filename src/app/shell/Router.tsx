@@ -15,7 +15,8 @@ import {
 import type { ClientConfig } from '../config/useClientConfig';
 import { setAfterLoginRedirectPath } from '../routes/afterLoginRedirectPath';
 import { useHistoryStackRecorder } from '../routes/historyStack';
-import { decodeRouteParam, getSpaceLobbyPath } from '../routes/pathUtils';
+import { decodeRouteParam, getAppRouterAddressing, getSpaceLobbyPath } from '../routes/pathUtils';
+import { AUTH_PAGE_PATHS, AUTH_ROUTE_ID } from '../routes/brandedRoutes';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
   resolveProtectedRouteRedirect,
@@ -43,12 +44,9 @@ import {
   ACTIVITY_INVITES_PATH,
   ACTIVITY_PATH,
   ACTIVITY_ROOM_PATH,
-  LOGIN_PATH,
   PLUGIN_ROOT_PATH,
   QUICK_CAPTURE_PATH,
   SHELL_APPROVAL_PATH,
-  REGISTER_PATH,
-  RESET_PASSWORD_PATH,
   ROOT_PATH,
   ROOM_LINK_PATH,
   SETTINGS_PATH,
@@ -60,7 +58,6 @@ import {
   THREADS_PATH,
   THREADS_ROOM_PATH,
 } from '../routes/paths';
-import { getAppBasePath } from '../lib/basePath';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
 import { desktopBridge } from '../lib/nativeShell';
 import { ActionDialog } from '../ui/ActionDialog';
@@ -240,8 +237,6 @@ function HistoryStackRecorder() {
   return null;
 }
 
-export const AUTH_ROUTE_ID = 'authentication';
-
 export const createRouter = (clientConfig: ClientConfig) => {
   // Only these fields: ClientConfigLoader keeps a refreshed configuration that changes them for the
   // next load, and applies any other change to the mounted router's pages at once.
@@ -286,9 +281,9 @@ export const createRouter = (clientConfig: ClientConfig) => {
         }
       />
       <Route id={AUTH_ROUTE_ID} element={<AuthLayout />}>
-        <Route path={LOGIN_PATH} Component={Login} />
-        <Route path={REGISTER_PATH} Component={Register} />
-        <Route path={RESET_PASSWORD_PATH} Component={ResetPassword} />
+        <Route path={AUTH_PAGE_PATHS.login} Component={Login} />
+        <Route path={AUTH_PAGE_PATHS.register} Component={Register} />
+        <Route path={AUTH_PAGE_PATHS.resetPassword} Component={ResetPassword} />
       </Route>
       <Route
         id={SIGNED_IN_ROUTE_ID}
@@ -400,9 +395,9 @@ export const createRouter = (clientConfig: ClientConfig) => {
 
   // The hash router keeps routes after `#`, for hosts that cannot send every path to index.html;
   // the browser router lives under the deployment base path.
-  const hashMode = hashRouter?.enabled === true;
+  const { hashMode, basename } = getAppRouterAddressing(hashRouter);
   // A Universal Link the native app was opened with, before this router: where it starts.
-  if (hashMode) moveWaitingUniversalLinkAfterHash(hashRouter?.basename);
+  if (hashMode) moveWaitingUniversalLinkAfterHash(basename);
   const makeRouter = hashMode ? createHashRouter : createBrowserRouter;
-  return makeRouter(routes, { basename: hashMode ? hashRouter?.basename : getAppBasePath() });
+  return makeRouter(routes, { basename });
 };

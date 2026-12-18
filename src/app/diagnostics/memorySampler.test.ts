@@ -10,6 +10,20 @@ import {
   startMemorySampler,
 } from './memorySampler';
 
+const native = vi.hoisted(() => ({
+  ios: false,
+  recordResourceSample: vi.fn(),
+  clearResourceSamples: vi.fn(),
+}));
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: () => native.ios,
+    getPlatform: () => (native.ios ? 'ios' : 'web'),
+    isPluginAvailable: () => native.ios,
+  },
+  registerPlugin: () => native,
+}));
+
 const trace = vi.hoisted(() => ({
   recording: false,
   listeners: new Set<(status: DeepTraceRuntimeStatus) => void>(),
@@ -49,6 +63,9 @@ describe('memory sampler', () => {
     trace.recording = false;
     trace.listeners.clear();
     trace.record.mockClear();
+    native.ios = false;
+    native.recordResourceSample.mockReset().mockResolvedValue(undefined);
+    native.clearResourceSamples.mockReset().mockResolvedValue(undefined);
     setVisibility('visible');
   });
 
@@ -95,6 +112,37 @@ describe('memory sampler', () => {
     );
     // The reason goes first, ahead of the trace's field limit.
     expect(Object.keys(samples()[0]!)[0]).toBe('reason_thread_open');
+  });
+
+  it('sends only allowed counters to iOS on the existing sample cadence, and clears the live trail on stop', () => {
+    native.ios = true;
+    cleanups.push(
+      registerMemoryGauges('matrix', () => ({
+        sdk_non_live_events: 12,
+        sdk_pending_pagination: -1,
+        other: 33,
+      }))
+    );
+    cleanups.push(startMemorySampler());
+    sampleMemory('hidden');
+    expect(native.recordResourceSample).not.toHaveBeenCalled();
+    expect(native.clearResourceSamples).not.toHaveBeenCalled();
+
+    setStatus('recording');
+    expect(native.recordResourceSample).toHaveBeenCalledOnce();
+    const [sample] = native.recordResourceSample.mock.calls[0] as [
+      { gauges: Record<string, number> },
+    ];
+    expect(sample).toMatchObject({
+      reason: 'start',
+      gauges: { sdk_non_live_events: 12, canvas_mb: 0 },
+    });
+    expect(sample.gauges).not.toHaveProperty('other');
+    expect(sample.gauges).not.toHaveProperty('sdk_pending_pagination');
+    setStatus('disabled');
+    sampleMemory('thread_open');
+    expect(native.recordResourceSample).toHaveBeenCalledOnce();
+    expect(native.clearResourceSamples).toHaveBeenCalledExactlyOnceWith();
   });
 
   it('writes interval samples with the next batch, and reads a group of gauges in one call', () => {

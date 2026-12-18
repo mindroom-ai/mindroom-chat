@@ -3,6 +3,16 @@ import { MatrixHttpDiscoveryError, MindroomServerError } from '../../lib/mindroo
 import { createMeetingSpool } from './meetingSpool';
 import { startExternalCall, type ExternalCall, type ExternalCallHttp } from './externalCall';
 
+const { loadVad } = vi.hoisted(() => ({
+  loadVad: vi.fn<typeof import('../../lib/sileroVad').loadSileroVad>(),
+}));
+vi.mock('../../lib/sileroVad', () => ({ loadSileroVad: loadVad }));
+const vadWith = (score: (frame: Float32Array) => Promise<number>) => ({
+  score,
+  reset: vi.fn(),
+  release: vi.fn(async () => {}),
+});
+
 vi.mock('./encodeSpeechOgg', () => ({
   encodeSpeechOgg: async () => ({
     blob: new Blob(['Ogg'], { type: 'audio/ogg' }),
@@ -84,6 +94,7 @@ const online = (value: boolean) => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(session.startedAtMs);
+  loadVad.mockReset().mockImplementation(async () => vadWith(async () => 0.7));
   calls = [];
   browser = new EventTarget();
   network = { onLine: true };
@@ -99,6 +110,7 @@ afterEach(() => {
 
 function start({
   personalOnly = false,
+  resumeAfter,
   control = (path: string, init?: RequestInit): Promise<unknown> => {
     if (path === `${callPath}/pause`) {
       const body = JSON.parse(String(init?.body)) as { paused: boolean };
@@ -110,6 +122,7 @@ function start({
   upload = (): Promise<Response> => Promise.resolve(Response.json({ line: null })),
 }: {
   personalOnly?: boolean;
+  resumeAfter?: number;
   control?: (path: string, init?: RequestInit) => Promise<unknown>;
   upload?: ExternalCallHttp['send'];
   renew?: ExternalCallHttp['send'];
@@ -128,6 +141,7 @@ function start({
     session,
     http,
     personalOnly,
+    resumeAfter,
     onFailure,
     onGap,
     onReady,
@@ -179,6 +193,7 @@ describe('external call transport', () => {
     call.push(stretch(13, 'remote'));
     await flush();
     expect(ids(send)).toEqual(['self:0', 'remote:11']);
+    expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
     expect(onGap).not.toHaveBeenCalled();
     expect(request).toHaveBeenCalledTimes(1);
     const [path, init] = send.mock.calls[1]!;
@@ -198,6 +213,41 @@ describe('external call transport', () => {
       `${callPath}/leave`,
       expect.objectContaining({ method: 'POST' }),
     ]);
+  });
+
+  it('filters live silence on both lanes without a POST or receipt, preserving a real consent gap', async () => {
+    loadVad.mockImplementation(async () => vadWith(async () => 0.01));
+    const { call, send, onGap, request } = start({ resumeAfter: 1_020 });
+    call.push(pcmStretch(21, 'remote'));
+    call.push(pcmStretch(0, 'self'));
+    await flush();
+    expect(loadVad).toHaveBeenCalledTimes(2);
+    expect(onGap).toHaveBeenCalledOnce();
+    await expect(call.finish()).resolves.toBe('empty');
+    expect(send).not.toHaveBeenCalled();
+    expect(request.mock.lastCall?.[0]).toBe(`${callPath}/leave`);
+    expect(onGap).toHaveBeenCalledOnce();
+  });
+
+  it('releases an aborted score and cannot upload the stale head after resume', async () => {
+    const score = deferred<number>();
+    const vad = vadWith(vi.fn(() => score.promise));
+    loadVad.mockResolvedValueOnce(vad);
+    const { call, send, onFailure } = start();
+    call.push(pcmStretch(0, 'self'));
+    await flush();
+    expect(vad.score).toHaveBeenCalledOnce();
+    call.pause(true);
+    call.pause(false);
+    await flush();
+    score.resolve(0.99);
+    call.push(pcmStretch(1, 'self'));
+    await flush();
+    await expect(call.finish()).resolves.toBe('empty');
+    expect(ids(send)).toEqual(['self:1']);
+    expect(loadVad).toHaveBeenCalledTimes(2);
+    expect(vad.release).toHaveBeenCalledOnce();
+    expect(onFailure).not.toHaveBeenCalled();
   });
 
   it('drops both paused lanes, serializes server pause and resume, and drops untrimmable stale stretches', async () => {
@@ -299,7 +349,7 @@ describe('external call transport', () => {
     call.push(pcmStretch(680, 'self')); // Discarded by the host pause gate even if its clock looks new.
     call.pause(false);
     await flush(700);
-    const self = pcmStretch(680, 'self');
+    const self = pcmStretch(296, 'self'); // Only one Silero frame (96 ms) survives trimming.
     const remote = pcmStretch(690, 'remote');
     const fresh = pcmStretch(710, 'remote');
     call.push(pcmStretch(200, 'self')); // Ends exactly at the cutoff; no retained samples.
@@ -309,6 +359,8 @@ describe('external call transport', () => {
     resume.resolve(snapshot());
     await flush();
     expect(onGap).toHaveBeenCalledTimes(2); // The whole first self stretch and the second one's prefix.
+    expect(ids(send)).toEqual(['self:700']);
+    expect(loadVad).not.toHaveBeenCalled();
     const invalid = pcmStretch(699, 'remote');
     invalid.wav[36] = 0; // Not canonical data framing; it must not be rewritten.
     call.push(invalid);
@@ -322,7 +374,9 @@ describe('external call transport', () => {
     expect(onGap).toHaveBeenCalledTimes(5); // Two per lane plus the malformed crossing WAV.
     for (const [i, event] of [self, remote, fresh].entries()) {
       const form = send.mock.calls[i]?.[1]?.body as FormData;
-      const bytes = await (form.get('audio') as File).arrayBuffer();
+      const audio = form.get('audio') as File;
+      expect(audio.type).toBe('audio/wav');
+      const bytes = await audio.arrayBuffer();
       const data = new DataView(bytes);
       const skipped = Math.max(0, 1_700 - event.startedAtMs) * 32;
       expect(data.getUint32(4, true)).toBe(bytes.byteLength - 8);
@@ -495,11 +549,14 @@ describe('external call transport', () => {
     second.resolve(Response.json({ line: { kind: 'speech' } }));
     await flush(20_000);
     call.push(pcmStretch(1, 'remote'));
+    await flush();
     await expect(call.finish()).resolves.toMatchObject({ callId: 'call-1' });
     expect(heartbeat).toHaveBeenCalledTimes(2);
     expect(formats()).toEqual(['audio/ogg', 'audio/ogg', 'audio/wav', 'audio/wav', 'audio/wav']);
     expect(ids(send)[2]).toEqual(ids(send)[0]);
     expect(ids(send)[3]).toEqual(ids(send)[0]);
+    // Two initial sessions, one fresh session for the retry, and one for the new remote head.
+    expect(loadVad).toHaveBeenCalledTimes(4);
     expect(onGap).not.toHaveBeenCalled();
   });
 
@@ -536,6 +593,32 @@ describe('external call transport', () => {
     await expect(finished).resolves.toMatchObject({ callId: 'call-1' });
     expect(heartbeat).toHaveBeenCalledTimes(2);
     expect(ids(send)).toEqual(['remote:0', 'self:1']);
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
+  it('drains a live reconnect backlog after just one VAD timeout', async () => {
+    const vad = vadWith(vi.fn(() => new Promise<number>(() => {})));
+    loadVad.mockResolvedValue(vad);
+    const { call, send, heartbeat, onGap } = start({
+      upload: async () => Response.json({ line: { kind: 'speech' } }),
+    });
+    await flush();
+    online(false);
+    for (let id = 0; id < 40; id++) call.push(pcmStretch(id, 'self'));
+    await flush(60_000);
+    expect(loadVad).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+
+    online(true);
+    await flush(1);
+    expect(heartbeat).toHaveBeenCalledOnce();
+    expect(vad.score).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    await flush(5_000);
+    expect(ids(send)).toEqual(Array.from({ length: 40 }, (_, id) => `self:${id}`));
+    await expect(call.finish()).resolves.toMatchObject({ callId: 'call-1' });
+    expect(loadVad).toHaveBeenCalledOnce();
+    expect(vad.release).toHaveBeenCalledOnce();
     expect(onGap).not.toHaveBeenCalled();
   });
 
@@ -722,6 +805,77 @@ describe('external call transport', () => {
     expect(request.mock.calls.map(([path]) => path)).toEqual([join, join, `${callPath}/leave`]);
     expect(ids(send)).toEqual(['remote:0']);
     expect(send.mock.invocationCallOrder[0]).toBeLessThan(request.mock.invocationCallOrder[2]!);
+  });
+
+  it('posts the WAV without loading Silero when Stop precedes admission', async () => {
+    loadVad.mockImplementation((signal) => untilAbort(signal));
+    const admission = deferred<unknown>();
+    const { call, send, onGap } = start({
+      control: async (path) => (path === join ? admission.promise : {}),
+      upload: async () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve(Response.json({ line: { kind: 'speech' } })), 2_000)
+        ),
+    });
+    call.push(pcmStretch(0, 'self'));
+    const finished = call.finish();
+    await flush(13_000);
+    admission.resolve(snapshot());
+    await flush();
+    expect(ids(send)).toEqual(['self:0']);
+    expect(loadVad).not.toHaveBeenCalled();
+    expect((send.mock.lastCall?.[1]?.body as FormData).get('audio')).toMatchObject({
+      type: 'audio/wav',
+    });
+    await flush(3_000);
+    await expect(finished).resolves.toMatchObject({ callId: 'call-1' });
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
+  it('cancels in-flight scoring and model startup on Stop without dropping consented audio', async () => {
+    const score = deferred<number>();
+    const vad = vadWith(vi.fn(() => score.promise));
+    loadVad.mockResolvedValueOnce(vad).mockImplementationOnce((signal) => untilAbort(signal));
+    const { call, send, onGap } = start({ resumeAfter: 1_020 });
+    const clipped = pcmStretch(0, 'self');
+    call.push(clipped);
+    await flush();
+    call.push(pcmStretch(21, 'remote'));
+    await flush();
+    expect(vad.score).toHaveBeenCalledOnce();
+    expect(loadVad).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+
+    await expect(call.finish()).resolves.toBe('empty');
+    expect(loadVad.mock.calls.map(([signal]) => signal?.aborted)).toEqual([true, true]);
+    expect(vad.release).toHaveBeenCalledOnce();
+    const delivered = ids(send);
+    expect(delivered.toSorted()).toEqual(['remote:21', 'self:20']);
+    const form = send.mock.calls[delivered.indexOf('self:20')]?.[1]?.body as FormData;
+    const audio = form.get('audio') as File;
+    expect(audio.type).toBe('audio/wav');
+    const bytes = await audio.arrayBuffer();
+    expect(new DataView(bytes).getUint32(40, true)).toBe(480 * 32);
+    expect(new Uint8Array(bytes, 44)).toEqual(clipped.wav.subarray(44 + 20 * 32));
+    expect(onGap).toHaveBeenCalledOnce();
+    score.resolve(0.01);
+    await flush();
+    expect(ids(send)).toEqual(delivered);
+  });
+
+  it('disposes an in-flight score without failing open to an upload', async () => {
+    const vad = vadWith(vi.fn(() => new Promise<number>(() => {})));
+    loadVad.mockResolvedValueOnce(vad);
+    const { call, send, onGap, onFailure } = start();
+    call.push(pcmStretch(0, 'remote'));
+    await flush();
+    expect(vad.score).toHaveBeenCalledOnce();
+    call.dispose();
+    await expect(call.finish()).resolves.toBeNull();
+    expect(vad.release).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect(onGap).toHaveBeenCalledOnce();
+    expect(onFailure).not.toHaveBeenCalled();
   });
 
   it.each(['finish', 'dispose'])(
@@ -974,12 +1128,42 @@ describe('external call transport', () => {
     }
   );
 
+  it.each(['self', 'remote'] as const)(
+    'acks seven 17-second uploads before the hard ceiling after reconnect when the first %s scorer would stall',
+    async (source) => {
+      const stall = vi.fn(() => new Promise<number>(() => {}));
+      loadVad.mockResolvedValue(vadWith(stall));
+      let acknowledged = 0;
+      const { call, send, onGap } = start({
+        upload: (_path, init) =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              if (init?.signal?.aborted) return;
+              acknowledged++;
+              resolve(Response.json({ line: { kind: 'speech' } }));
+            }, 17_000);
+          }),
+      });
+      await flush();
+      online(false);
+      for (let id = 0; id < 7; id++) call.push(pcmStretch(id, source));
+      const finished = call.finish();
+      online(true);
+      await flush(120_000);
+      expect(acknowledged).toBe(7);
+      expect(loadVad).not.toHaveBeenCalled();
+      expect(ids(send)).toEqual(Array.from({ length: 7 }, (_, id) => `${source}:${id}`));
+      await expect(finished).resolves.toMatchObject({ callId: 'call-1' });
+      expect(onGap).not.toHaveBeenCalled();
+    }
+  );
+
   it('hits the 120 s hard ceiling even with valid progress all the way to the cutoff', async () => {
     const { call, send, onGap, request } = start({
       upload: async () =>
         new Promise((resolve) => setTimeout(() => resolve(Response.json({ line: null })), 23_000)),
     });
-    for (let id = 0; id < 10; id++) call.push(stretch(id));
+    for (let id = 0; id < 10; id++) call.push(pcmStretch(id, 'self'));
     const finished = call.finish();
     await flush(119_999);
     expect(send).toHaveBeenCalledTimes(6);

@@ -12,7 +12,7 @@ import { RoomNotificationMode } from '../../matrix/hooks/useRoomsNotificationPre
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { useRoomUnread } from '../../matrix/state/useUnread';
 import { RoomActionsMenu } from '../../room/RoomActionsMenu';
-import { useRoomActionDialog } from '../../room/useRoomActionDialog';
+import { useRoomActionDialog, type RoomActionDialog } from '../../room/useRoomActionDialog';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
 import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
@@ -300,7 +300,19 @@ const pointerAnchor = (event: React.MouseEvent): RectCords => ({
  * for a call, local draft or agent background jobs, and a menu on hover or focus, by right-click
  * or by a long press, which phones need: they show no options button and iOS fires no contextmenu.
  */
-export function RoomNavItem({
+export function RoomNavItem(props: RoomNavItemProps) {
+  const { dialog, showDialog } = useRoomActionDialog();
+  // Reset room interactions on replacement without closing a dialog that captured the old room.
+  return (
+    <>
+      <RoomNavRow key={props.room.roomId} {...props} showDialog={showDialog} />
+      {dialog}
+    </>
+  );
+}
+
+/** The room-bound row and menu; the caller owns any dialog their actions open. */
+export function RoomNavRow({
   room,
   selected,
   linkPath,
@@ -317,11 +329,11 @@ export function RoomNavItem({
   inBranch = false,
   branch,
   activityTimestamp,
-}: RoomNavItemProps) {
+  showDialog,
+}: RoomNavItemProps & { showDialog: (dialog: RoomActionDialog) => void }) {
   const { t } = useTranslation();
   const [engaged, engagementProps] = useRowEngagement();
   const [optionsAnchor, setOptionsAnchor] = useState<RectCords>();
-  const { dialog, showDialog } = useRoomActionDialog();
   const roomName = useRoomName(room);
   // Direction controls in the name show as code points, so they cannot reorder it.
   const name = revealDirectionControls(nameOverride ?? roomName);
@@ -447,7 +459,6 @@ export function RoomNavItem({
     </NavItem>
   );
 
-  // The dialogs sit beside the row, so their pointer and focus events do not reach its handlers.
   return (
     <>
       {row}
@@ -466,7 +477,6 @@ export function RoomNavItem({
           </Tooltip>
         }
       />
-      {dialog}
     </>
   );
 }

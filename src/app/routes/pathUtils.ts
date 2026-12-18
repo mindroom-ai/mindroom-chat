@@ -35,8 +35,20 @@ import {
   AUDIT_PATH,
 } from './paths';
 
+type HashRouterSettings = { enabled?: boolean; basename?: string };
+
 /** Hash router settings from the client config; `true` means enabled without a basename. */
-type HashRouterOption = { enabled?: boolean; basename?: string } | boolean | undefined;
+type HashRouterOption = HashRouterSettings | boolean | undefined;
+
+/** Routing mode and basename used by the mounted router and the paint before it mounts. */
+export const getAppRouterAddressing = (hashRouter?: HashRouterSettings) => {
+  const hashMode = hashRouter?.enabled === true;
+  const configuredBasename = hashMode ? hashRouter?.basename : getAppBasePath();
+  const basename =
+    typeof configuredBasename === 'string' && configuredBasename ? configuredBasename : '/';
+  // Data routers add a missing leading slash; standalone matchRoutes does not.
+  return { hashMode, basename: basename.startsWith('/') ? basename : `/${basename}` };
+};
 
 // generatePath encodes each parameter with encodeURIComponent; an empty one drops its segment.
 const optionalSegment = (value: string | undefined): string | null => value || null;

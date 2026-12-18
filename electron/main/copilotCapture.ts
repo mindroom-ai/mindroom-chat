@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, systemPreferences } from 'electron';
+import type { CopilotStop } from '../../src/app/lib/desktopBridge';
+import { isRecord } from './desktopBridgeStatus';
 import { handle, isAuthorized, onMainFrameNavigation, type Result } from './ipc';
 
 /** Never accepted over renderer IPC. The native picker pins this until it exits. */
@@ -39,6 +41,8 @@ function sourceOf(input: unknown): CopilotSource | undefined {
 }
 
 let current: ReturnType<typeof openPicker> | undefined;
+// A fast rejection can precede even the start reply. Retain only a failure, never a live binding.
+const refused = new WeakMap<Electron.WebFrameMain, { shareId: string; code: string }>();
 // Keep Quick Capture exclusions through process retirement, even if a new picker opens.
 const pickers = new Set<number>();
 export const getPickerPids = () => [...pickers];
@@ -54,20 +58,25 @@ function openPicker(
   owners: Owners,
   binary: string,
   agent: string,
+  mediaE2EE: boolean,
   hud: HudWindows
 ) {
   const win = BrowserWindow.fromWebContents(sender);
   if (!win?.isVisible() || win.isMinimized()) throw new Error('No visible call window');
   const shareId = randomUUID();
-  const child = spawn(binary, ['--parent-pid', String(process.pid), '--agent', agent], {
+  const args = ['--parent-pid', String(process.pid), '--agent', agent];
+  if (!mediaE2EE) args.push('--no-media-e2ee');
+  const child = spawn(binary, args, {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   const { pid } = child;
   if (pid !== undefined) pickers.add(pid);
   let exited = false;
   const senderFrame = sender.mainFrame;
+  refused.delete(senderFrame);
   const valid = () => owners().includes(sender) && isAuthorized({ sender, senderFrame }, sender);
   let selected: CopilotSource | undefined;
+  let initial = true;
   let lastRequest = -Infinity;
   let healthyUntil = -Infinity;
   let resolveReady!: (result: Result<boolean>) => void;
@@ -78,7 +87,7 @@ function openPicker(
   let timeout: NodeJS.Timeout;
   let buffer = '';
   const stop = () => finish(true);
-  const finish = (unavailable: boolean) => {
+  const finish = (reason: CopilotStop) => {
     if (current?.shareId !== shareId) return;
     current = undefined;
     clearTimeout(timeout);
@@ -89,11 +98,14 @@ function openPicker(
     sender.off('render-process-gone', stop);
     unwatchNavigation();
     if (!exited) child.kill();
-    resolveReady(unavailable ? closed : { ok: true, value: false });
+    if (typeof reason === 'string') {
+      refused.set(senderFrame, { shareId, code: reason });
+      resolveReady({ ok: false, code: reason });
+    } else resolveReady(reason ? closed : { ok: true, value: false });
     pending?.(closed);
     changed();
     hud(child, []);
-    if (valid()) senderFrame.send('desktop:copilot-stopped', shareId, unavailable);
+    if (valid()) senderFrame.send('desktop:copilot-stopped', shareId, reason);
   };
   const expire = (ms: number) => {
     clearTimeout(timeout);
@@ -114,7 +126,12 @@ function openPicker(
     const message = JSON.parse(line) as Record<string, unknown>;
     if (!valid()) return stop();
     if (message.type === 'stop') return finish(false);
-    if (message.type === 'unavailable') return stop();
+    if (message.type === 'unavailable') {
+      const { reason } = message;
+      if (initial && (reason === 'no-windows' || reason === 'unverified')) return finish(reason);
+      return stop();
+    }
+    initial = false;
     if (exited) return;
     if (message.type === 'selected' && !selected) {
       const ids = message.windowIds;
@@ -122,7 +139,8 @@ function openPicker(
       if (!selected || !Array.isArray(ids) || ids.length !== 1 || !positiveId(ids[0]))
         return stop();
       hud(child, [ids[0]]);
-      expire(15_000); // Bounded wait for encrypted publication and device consent.
+      // Wait for a publication matching the call's media mode and encrypted device consent.
+      expire(15_000);
       return resolveReady({ ok: true, value: true });
     }
     // A pipe callback can run before an overdue timer after a main-loop stall.
@@ -200,20 +218,35 @@ export function registerCopilotCapture(owners: Owners, binary: string, hud: HudW
     args.length === 1 && typeof args[0] === 'string' ? args[0] : undefined;
   const session = (id: string, sender: Electron.WebContents) =>
     current?.shareId === id && current.sender === sender ? current : undefined;
-  handle<string, string>('desktop:copilot-start', owners, parseId, async (agent, sender) => {
-    if (current || agent.length > 255 || !/^@[a-zA-Z0-9._=+/-]+:[a-zA-Z0-9.[\]:-]+$/.test(agent))
+  // A single object, not an optional argument: older shells reject it rather than
+  // silently omitting the disclosure. Never accept the old mode-less request here.
+  const parseStart = (args: unknown[]) => {
+    const [request] = args;
+    if (args.length !== 1 || !isRecord(request) || Object.keys(request).length !== 2)
+      return undefined;
+    const { agentId, mediaE2EE } = request;
+    return typeof agentId === 'string' && typeof mediaE2EE === 'boolean'
+      ? { agentId, mediaE2EE }
+      : undefined;
+  };
+  handle('desktop:copilot-start', owners, parseStart, async ({ agentId, mediaE2EE }, sender) => {
+    if (
+      current ||
+      agentId.length > 255 ||
+      !/^@[a-zA-Z0-9._=+/-]+:[a-zA-Z0-9.[\]:-]+$/.test(agentId)
+    )
       return closed;
     if (systemPreferences.getMediaAccessStatus('screen') !== 'granted')
       return { ok: false, code: 'SCREEN_PERMISSION' };
-    current = openPicker(sender, owners, binary, agent, hud);
+    current = openPicker(sender, owners, binary, agentId, mediaE2EE, hud);
     return { ok: true, value: current.shareId };
   });
-  handle(
-    'desktop:copilot-ready',
-    owners,
-    parseId,
-    async (id, sender) => session(id, sender)?.ready ?? closed
-  );
+  handle('desktop:copilot-ready', owners, parseId, async (id, sender) => {
+    const failure = refused.get(sender.mainFrame);
+    if (failure?.shareId !== id) return session(id, sender)?.ready ?? closed;
+    refused.delete(sender.mainFrame);
+    return { ok: false, code: failure.code };
+  });
   handle(
     'desktop:copilot-frame',
     owners,

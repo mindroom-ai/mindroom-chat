@@ -19,7 +19,10 @@ import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { onReceiptProofHydrated } from '../../matrix/receiptReadTs';
-import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
+import {
+  MINDROOM_ACTIVE_RUNS_EVENT,
+  onActiveRunsLive,
+} from '../../matrix/protocol/activeRunsContract';
 import {
   hasActiveRoomMindroomAgent,
   subscribeAgentTrust,
@@ -313,6 +316,12 @@ export const useAllThreadsRooms = (
       mx.removeListener(RoomStateEvent.Events, onState);
     };
     if (passive) return stopReadEvents;
+    // A cached run can become live without another room state event.
+    const stopWaitingForActiveRuns = indexOnly
+      ? undefined
+      : onActiveRunsLive(mx, () => {
+          latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
+        });
     onDirectSummary.current = (room) => {
       const current = latest.current;
       const id = room.roomId;
@@ -356,6 +365,7 @@ export const useAllThreadsRooms = (
     return () => {
       unsubscribePendingTags?.();
       stopTrust?.();
+      stopWaitingForActiveRuns?.();
       catalogDirtyOnReveal.current = true;
       onDirectSummary.current = undefined;
       clearTimeout(timer);

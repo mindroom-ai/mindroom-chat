@@ -190,6 +190,15 @@ const NATIVE_SCREEN_SHARE_STATUS_KEYS = {
   stopped: 'featureUi.calls.panel.nativeScreenShareStopped',
 } as const satisfies Record<NativeScreenShareStatus, string>;
 
+const SHARE_PROBLEM_KEYS = {
+  'no-windows': 'featureUi.calls.panel.shareNoWindows',
+  unverified: 'featureUi.calls.panel.shareUnverified',
+  unavailable: 'featureUi.calls.panel.shareUnavailable',
+  protected: 'featureUi.calls.panel.shareProtected',
+  stopped: 'featureUi.calls.panel.nativeScreenShareStopped',
+  agent: 'featureUi.calls.panel.shareAgentError',
+} as const;
+
 /** MindRoom starts its notices with "Voice call error:"; the panel names the error itself. */
 const withoutErrorPrefix = (message: string) => message.replace(/^voice call error:\s*/i, '');
 
@@ -238,9 +247,10 @@ function JoinedCall({
   const stopNotice = STOP_NOTICES.filter(({ flag }) => state[flag])
     .map(({ flag }) => flag)
     .join();
-  const selectingShare = state.copilotStatus === 'selecting';
-  const startingShare = selectingShare || state.copilotStatus === 'publishing';
-  const shareProblem = startingShare ? undefined : state.copilotStatus;
+  const { copilotStatus } = state;
+  const selectingShare = copilotStatus === 'selecting';
+  const startingShare = selectingShare || copilotStatus === 'publishing';
+  const shareProblem = startingShare ? undefined : copilotStatus;
   const liveShare =
     agentCall && state.copilotShare?.agentUserId === agentUserId ? state.copilotShare : undefined;
   const live =
@@ -628,13 +638,7 @@ function JoinedCall({
         >
           {shareProblem === 'permission'
             ? `${t('featureUi.desktopAccess.permissions.allowScreenRecording')}. ${t('featureUi.desktopAccess.permissions.screenRecordingRelaunchHint')}`
-            : shareProblem === 'protected'
-              ? t('featureUi.calls.panel.shareProtected')
-              : shareProblem === 'stopped'
-                ? t('featureUi.calls.panel.nativeScreenShareStopped')
-                : shareProblem === 'agent'
-                  ? t('featureUi.calls.panel.shareAgentError')
-                  : t('featureUi.calls.panel.shareUnavailable')}
+            : t(SHARE_PROBLEM_KEYS[shareProblem])}
         </Notice>
       )}
       {state.audioBlocked && (

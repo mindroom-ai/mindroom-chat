@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { createSpeechUploader, retryFloor } from './meetingSpeech';
 
@@ -29,31 +29,47 @@ function pcmStretch(durationMs: number) {
   };
 }
 
-const { encode, imports } = vi.hoisted(() => ({
+const { encode, imports, load, score, release } = vi.hoisted(() => ({
   encode:
     vi.fn<
       (pcm: Uint8Array, signal: AbortSignal) => Promise<{ blob: Blob; playableSamples: number }>
     >(),
   imports: vi.fn(),
+  load: vi.fn<typeof import('../../lib/sileroVad').loadSileroVad>(),
+  score: vi.fn<(frame: Float32Array) => Promise<number>>(),
+  release: vi.fn<() => Promise<void>>(),
 }));
+vi.mock('../../lib/sileroVad', () => ({ loadSileroVad: load }));
 vi.mock('./encodeSpeechOgg', () => {
   imports();
   return { encodeSpeechOgg: encode };
+});
+beforeEach(() => {
+  load.mockReset().mockResolvedValue({ score, release, reset: vi.fn() });
+  score.mockReset().mockResolvedValue(0.6);
+  release.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
   vi.useRealTimers();
   encode.mockReset();
 });
 
+function uploadable(
+  prepared: Awaited<ReturnType<ReturnType<typeof createSpeechUploader>['prepare']>>
+) {
+  if (!prepared || 'silent' in prepared) throw new Error('Expected uploadable speech');
+  return prepared;
+}
+
 it('only loads the encoder for a canonical, positively negotiated head, and rechecks the latch at dispatch', async () => {
   const uploader = createSpeechUploader();
   const event = pcmStretch(400);
   const signal = new AbortController().signal;
   const send = vi.fn((_init: RequestInit) => Promise.resolve(Response.json({ line: null })));
-  const prepare = () => uploader.prepare(event, 0, false, signal);
+  const prepare = async () => uploadable(await uploader.prepare(event, 0, false, signal));
   for (const hint of [undefined, 'audio/ogg', ['audio/ogg', 1], ['audio/wav']]) {
     uploader.advertise(hint);
-    expect((await prepare())?.ogg).toBeUndefined();
+    expect((await prepare()).ogg).toBeUndefined();
   }
   expect(imports).not.toHaveBeenCalled();
   uploader.advertise(['audio/wav', 'audio/ogg']);
@@ -61,13 +77,13 @@ it('only loads the encoder for a canonical, positively negotiated head, and rech
     blob: new Blob(['Ogg'], { type: 'audio/ogg' }),
     playableSamples: 19_200,
   });
-  const head = (await prepare())!;
+  const head = await prepare();
   expect(head.ogg?.type).toBe('audio/ogg');
   expect(encode.mock.calls[0]?.[0]).toEqual(event.wav.subarray(44));
   const rejectOgg = vi.fn(() => Promise.resolve(Response.json({}, { status: 415 })));
   expect(await uploader.attempt(head, signal, rejectOgg)).toEqual({ kind: 'downgrade' });
   uploader.advertise(['audio/ogg']);
-  expect((await prepare())?.ogg).toBeUndefined();
+  expect((await prepare()).ogg).toBeUndefined();
   expect(await uploader.attempt(head, signal, send)).toEqual({ kind: 'ack', line: null });
   const form = send.mock.calls[0]?.[0].body as FormData;
   expect(form.get('audio')).toMatchObject({ name: 'speech.wav', type: 'audio/wav' });
@@ -131,7 +147,7 @@ it('uses only the clipped WAV tail, including after a capability change', async 
   const event = pcmStretch(500);
   event.wav.fill(5, 44, 44 + 32 * 20);
   event.wav.fill(12, 44 + 32 * 20);
-  const head = (await uploader.prepare(event, 1020, true, signal))!;
+  const head = uploadable(await uploader.prepare(event, 1020, true, signal));
   expect(head).toMatchObject({ clipped: true, event: { startedAtMs: 1020, durationMs: 480 } });
   expect(encode).not.toHaveBeenCalled();
   expect(await uploader.prepare(event, 1500, true, signal)).toBeUndefined();
@@ -145,6 +161,61 @@ it('uses only the clipped WAV tail, including after a capability change', async 
   event.wav[36] = 0;
   expect(await uploader.prepare(event, 1020, true, signal)).toBeUndefined();
 });
+
+it('skips a score on Stop without inhibiting Ogg preparation', async () => {
+  const uploader = createSpeechUploader();
+  uploader.advertise(['audio/ogg']);
+  encode.mockResolvedValue({
+    blob: new Blob(['Ogg'], { type: 'audio/ogg' }),
+    playableSamples: 19_200,
+  });
+  const signal = new AbortController().signal;
+  const stopVad = AbortSignal.abort();
+  const head = uploadable(await uploader.prepare(pcmStretch(400), 0, false, signal, stopVad));
+  expect(head.ogg?.type).toBe('audio/ogg');
+  expect(load).not.toHaveBeenCalled();
+});
+
+it('scores the consented little-endian PCM only, pads just the last frame and skips codec work on silence', async () => {
+  const uploader = createSpeechUploader();
+  uploader.advertise(['audio/ogg']);
+  score.mockResolvedValue(0.01);
+  const event = pcmStretch(500);
+  const bytes = new DataView(event.wav.buffer, event.wav.byteOffset, event.wav.byteLength);
+  bytes.setInt16(44, 24_000, true); // Before consent, never scored.
+  bytes.setInt16(44 + 21 * 32, -32_768, true);
+  bytes.setInt16(46 + 21 * 32, 32_767, true);
+  bytes.setInt16(event.wav.length - 2, 16_384, true);
+  expect(await uploader.prepare(event, 1021, true, new AbortController().signal)).toEqual({
+    silent: true,
+    clipped: true,
+  });
+  expect(score).toHaveBeenCalledTimes(5);
+  expect(score.mock.calls[0]?.[0].slice(0, 3)).toEqual(Float32Array.of(-1, 32_767 / 32_768, 0));
+  expect(score.mock.lastCall?.[0].slice(1519)).toEqual(
+    Float32Array.of(0.5, ...Array<number>(16).fill(0))
+  );
+  expect(encode).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it.each(['load', 'score', 'NaN', 'timeout'] as const)(
+  'fails open on %s and never waits for release',
+  async (failure) => {
+    vi.useFakeTimers();
+    const uploader = createSpeechUploader();
+    const event = pcmStretch(400);
+    release.mockImplementation(() => new Promise(() => {}));
+    if (failure === 'load') load.mockRejectedValueOnce(new Error('Model unavailable'));
+    if (failure === 'score') score.mockRejectedValueOnce(new Error('Inference failed'));
+    if (failure === 'NaN') score.mockResolvedValueOnce(NaN);
+    if (failure === 'timeout') score.mockImplementationOnce(() => new Promise(() => {}));
+    const prepared = uploader.prepare(event, 0, false, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(await prepared).toEqual({ event, clipped: false });
+    expect(release).toHaveBeenCalledTimes(failure === 'load' ? 0 : 1);
+  }
+);
 
 it('fences an outstanding encode when capture aborts, and latches only on local timeout', async () => {
   const uploader = createSpeechUploader();
@@ -178,10 +249,10 @@ it('chooses WAV per head for resume padding, a size non-win or a withdrawn capab
     uploader.advertise(['audio/ogg']);
     const blob = new Blob(['Ogg'], { type: 'audio/ogg' });
     encode.mockResolvedValue({ blob, playableSamples: 19_848 });
-    expect((await uploader.prepare(event, 1000, true, signal))?.ogg).toBeUndefined();
+    expect(uploadable(await uploader.prepare(event, 1000, true, signal)).ogg).toBeUndefined();
     encode.mockResolvedValueOnce({ blob: new Blob([event.wav]), playableSamples: 19_200 });
-    expect((await uploader.prepare(event, 0, false, signal))?.ogg).toBeUndefined();
-    const head = (await uploader.prepare(event, 0, false, signal))!;
+    expect(uploadable(await uploader.prepare(event, 0, false, signal)).ogg).toBeUndefined();
+    const head = uploadable(await uploader.prepare(event, 0, false, signal));
     expect(head.ogg).toBe(blob);
     uploader.advertise(['audio/wav']);
     const send = vi.fn((_init: RequestInit) => Promise.resolve(Response.json({ line: null })));

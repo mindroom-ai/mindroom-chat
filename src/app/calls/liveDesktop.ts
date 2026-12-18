@@ -73,7 +73,6 @@ export function startLiveDesktop(
     const { phase, copilotShare } = call.getState();
     return (
       phase === 'connected' &&
-      call.encrypted &&
       call.room.roomId === roomId &&
       session.isJoined() &&
       mx.getUserId() === userId &&
@@ -86,16 +85,15 @@ export function startLiveDesktop(
       membership &&
       membership === roster() &&
       media.state === ConnectionState.Connected &&
-      media.isE2EEEnabled &&
-      local.isE2EEEnabled &&
       local.identity === call.identity &&
       media.remoteParticipants.size === 1 &&
       media.remoteParticipants.get(identity) === peer &&
       peer?.identity === identity &&
+      call.matchesShareMedia(media, peer) &&
       local.getTrackPublication(Track.Source.ScreenShare) === track &&
       track?.trackSid === trackSid &&
       track.trackName === `mindroom.screen.v1:${shareId}` &&
-      track.isEncrypted &&
+      track.isEncrypted === call.encrypted &&
       !track.isMuted &&
       track.track?.mediaStreamTrack.readyState === 'live'
     );
@@ -159,12 +157,12 @@ export function startLiveDesktop(
     encryption,
     sender
   ) => {
-    // The SDK must preserve reliable routing and GCM metadata across E2EE.
-    // LiveKit cannot attest the target here. Python authenticates the complete device binding.
+    // Only the outer LiveKit layer follows the call mode. The paired helper and agent
+    // independently encrypt and authenticate commands and replies in both modes.
     if (
       topic !== TOPIC ||
       kind !== DataPacket_Kind.RELIABLE ||
-      encryption !== Encryption_Type.GCM ||
+      encryption !== (call.encrypted ? Encryption_Type.GCM : Encryption_Type.NONE) ||
       from !== peer ||
       sender !== identity ||
       !check()

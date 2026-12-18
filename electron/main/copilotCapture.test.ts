@@ -43,8 +43,9 @@ const invoke = (name: string, ...args: unknown[]): Promise<DesktopResult<string>
 const source = { kind: 'window', windowId: 5, appId: 'com.apple.TextEdit', pid: 42 };
 const selected = JSON.stringify({ type: 'selected', source, windowIds: [9] });
 const agent = '@agent:example.org:8448';
+const picking = { agentId: agent, mediaE2EE: true };
 const start = async () => {
-  const result = await invoke('start', agent);
+  const result = await invoke('start', picking);
   if (!result.ok) throw new Error('no picker');
   return result.value;
 };
@@ -64,9 +65,26 @@ afterEach(() => {
 });
 
 describe('native copilot session', () => {
+  it.each([true, false])(
+    'requires explicit mode and passes the warning flag only without media E2EE: %s',
+    async (mediaE2EE) => {
+      for (const stale of [agent, { agentId: agent }, { agentId: agent, mediaE2EE: 'false' }])
+        expect(await invoke('start', stale)).toMatchObject({ ok: false });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(await invoke('start', { agentId: agent, mediaE2EE })).toMatchObject({ ok: true });
+      expect(spawn.mock.calls[0]?.[1]).toEqual([
+        '--parent-pid',
+        String(process.pid),
+        '--agent',
+        agent,
+        ...(mediaE2EE ? [] : ['--no-media-e2ee']),
+      ]);
+    }
+  );
+
   it('reports missing Screen Recording without requesting access or starting a child', async () => {
     permission.mockReturnValueOnce('not-determined');
-    expect(await invoke('start', agent)).toEqual({ ok: false, code: 'SCREEN_PERMISSION' });
+    expect(await invoke('start', picking)).toEqual({ ok: false, code: 'SCREEN_PERMISSION' });
     expect(permission).toHaveBeenCalledWith('screen');
     expect(spawn).not.toHaveBeenCalled();
   });
@@ -75,6 +93,35 @@ describe('native copilot session', () => {
     const id = await start();
     child.stdout.write('{"type":"unavailable"}\n');
     expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', id, true);
+  });
+
+  it.each([
+    ['no-windows', true],
+    ['unverified', false],
+  ] as const)(
+    'drains %s after helper exit for both Stop and ready (ready pending: %s)',
+    async (reason, pendingReady) => {
+      const id = await start();
+      const pending = pendingReady ? invoke('ready', id) : undefined;
+      child.emit('exit', 0, null);
+      child.stdout.write(`${JSON.stringify({ type: 'unavailable', reason })}\n`);
+      child.emit('close', 0, null);
+      expect(sender.mainFrame.send.mock.calls).toEqual([['desktop:copilot-stopped', id, reason]]);
+      expect(await invoke('ready', 'wrong')).toEqual({ ok: false, code: 'NOT_READY' });
+      expect(await (pending ?? invoke('ready', id))).toEqual({ ok: false, code: reason });
+      expect(await invoke('frame', id)).toMatchObject({ ok: false });
+      expect(getCopilotCapture(owner)).toBeUndefined();
+    }
+  );
+
+  it.each([false, true])('drops unknown or late reasons (selected: %s)', async (picked) => {
+    const id = await start();
+    if (picked) child.stdout.write(`${selected}\n`);
+    child.emit('exit', 0, null);
+    const reason = picked ? 'no-windows' : 'arbitrary detail';
+    child.stdout.write(`${JSON.stringify({ type: 'unavailable', reason })}\n`);
+    expect(sender.mainFrame.send.mock.calls).toEqual([['desktop:copilot-stopped', id, true]]);
+    expect(await invoke('ready', id)).toEqual({ ok: false, code: 'NOT_READY' });
   });
 
   it('fences an exited child immediately but drains a final normal Stop, not late pixels', async () => {
@@ -93,12 +140,14 @@ describe('native copilot session', () => {
   });
 
   it('pins one native source, rejects renderer selection, fences Stop and drops late frames', async () => {
-    expect(await invoke('start', agent, source)).toMatchObject({ ok: false });
-    expect(await invoke('start', '@agent:host\n')).toMatchObject({ ok: false });
+    expect(await invoke('start', { ...picking, source })).toMatchObject({ ok: false });
+    expect(await invoke('start', { ...picking, agentId: '@agent:host\n' })).toMatchObject({
+      ok: false,
+    });
     expect(spawn).not.toHaveBeenCalled();
     const shareId = await start();
     expect(shareId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(await invoke('start', agent)).toMatchObject({ ok: false });
+    expect(await invoke('start', picking)).toMatchObject({ ok: false });
     const ready = invoke('ready', shareId);
     child.stdout.write(selected.slice(0, 4));
     child.stdout.write(`${selected.slice(4)}\n`);

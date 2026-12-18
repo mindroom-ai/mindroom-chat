@@ -1,13 +1,10 @@
 import {
-  ClientEvent,
   RoomEvent,
   RoomStateEvent,
-  SyncState,
   type MatrixEvent,
   type Room,
   type RoomMember,
   type RoomState,
-  type SyncStateData,
 } from 'matrix-js-sdk';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isTrustedMindroomAgent, subscribeRoomAgentTrust } from '../protocol/agentTrustStore';
@@ -15,15 +12,13 @@ import { isAgentTrustStateEvent } from '../protocol/roomAgentTrust';
 import {
   createExpiryTimer,
   MINDROOM_ACTIVE_RUNS_EVENT,
+  onActiveRunsLive,
   roomActiveRuns,
   type RoomActiveRuns,
 } from '../protocol/activeRunsContract';
 
-const isCachedSync = (room: Room | null): boolean =>
-  room?.client?.getSyncStateData?.()?.fromCache === true;
-
 const toValue = (room: Room | null): RoomActiveRuns => {
-  const { runs, threads } = roomActiveRuns(isCachedSync(room) ? null : room);
+  const { runs, threads } = roomActiveRuns(room);
   return { runs, threads };
 };
 
@@ -45,11 +40,8 @@ export const useRoomActiveRuns = (room: Room | null): RoomActiveRuns => {
 
   useEffect(() => {
     if (!room) return undefined;
-    // Replaying a saved sync warms the room, but its running jobs may have already finished.
-    // Once synced, an unchanged run in the store is still current; a delta need not repeat it.
-    let awaitingServer = isCachedSync(room);
     const sync = () => {
-      const { runs, threads, nextExpiryTs } = roomActiveRuns(awaitingServer ? null : room);
+      const { runs, threads, nextExpiryTs } = roomActiveRuns(room);
       expiryTimer.arm(nextExpiryTs);
       if (threads === valueRef.current.threads && runs === valueRef.current.runs) return;
       const next = { runs, threads };
@@ -68,13 +60,7 @@ export const useRoomActiveRuns = (room: Room | null): RoomActiveRuns => {
       )
         sync();
     };
-    const onSync = (next: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
-      if ((next !== SyncState.Prepared && next !== SyncState.Syncing) || data?.fromCache) return;
-      awaitingServer = false;
-      room.client.removeListener(ClientEvent.Sync, onSync);
-      sync();
-    };
-    if (awaitingServer) room.client.on(ClientEvent.Sync, onSync);
+    const stopWaitingForActiveRuns = onActiveRunsLive(room.client, sync);
     room.on(RoomStateEvent.Events, onState);
     room.on(RoomStateEvent.Members, onMember);
     room.on(RoomEvent.CurrentStateUpdated, sync);
@@ -84,7 +70,7 @@ export const useRoomActiveRuns = (room: Room | null): RoomActiveRuns => {
     return () => {
       unsubscribeTrust();
       expiryTimer.clear();
-      if (awaitingServer) room.client.removeListener(ClientEvent.Sync, onSync);
+      stopWaitingForActiveRuns();
       room.removeListener(RoomStateEvent.Events, onState);
       room.removeListener(RoomStateEvent.Members, onMember);
       room.removeListener(RoomEvent.CurrentStateUpdated, sync);
