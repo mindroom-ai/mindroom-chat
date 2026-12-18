@@ -101,6 +101,63 @@ test.describe('coarse pointer', () => {
     });
   }
 
+  for (const [width, direction] of [
+    [72, 'rtl'],
+    [84, 'ltr'],
+  ] as const) {
+    test(`Aa opens every format directly at ${width}px (${direction}) without moving Send`, async ({
+      page,
+    }) => {
+      await openZoomedComposer(page, '150%', width);
+      await page.evaluate((dir) => {
+        document.documentElement.dir = dir;
+      }, direction);
+      const editor = frame(page);
+      const send = editor.getByRole('button', { name: 'Send message' });
+      const formatting = editor.getByRole('button', { name: 'Formatting', exact: true });
+      const selection = editor.locator('[contenteditable="true"]');
+      await page.mouse.move(0, 0);
+      expect(
+        await editor.getByRole('button').evaluateAll((nodes) =>
+          nodes.flatMap((node) => {
+            const { left, right, top, bottom } = node.getBoundingClientRect();
+            const host = node.closest('div:has(> [data-editor-layout])')!.getBoundingClientRect();
+            const css = getComputedStyle(node);
+            const painted =
+              css.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+              css.backdropFilter !== 'none' ||
+              css.boxShadow !== 'none' ||
+              getComputedStyle(node, '::before').display !== 'none';
+            return left < host.left ||
+              right > host.right ||
+              !node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) ||
+              (painted && node.getAttribute('aria-label') !== 'Send message')
+              ? [node.getAttribute('aria-label')]
+              : [];
+          })
+        )
+      ).toEqual([]);
+      await selection.fill('format me');
+      await selection.press('Shift+ArrowLeft');
+      await selection.press('Shift+ArrowLeft');
+      const sendAt = await send.boundingBox();
+      const frameAt = await editor.boundingBox();
+      await formatting.tap();
+      const menu = page.getByRole('menu', { name: 'Formatting', exact: true });
+      await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(11);
+      await expect(menu.getByRole('separator')).toBeVisible();
+      expect(await send.boundingBox()).toEqual(sendAt);
+      expect(await editor.boundingBox()).toEqual(frameAt);
+      await menu.getByRole('menuitemcheckbox', { name: 'Bold', exact: true }).tap();
+      await expect(selection.locator('strong')).toHaveText('me');
+      await expect(selection).toBeFocused();
+      await expect(menu).toBeHidden();
+      await formatting.tap();
+      await page.keyboard.press('Escape');
+      await expect(formatting).toBeFocused();
+    });
+  }
+
   test('the Dictate and Send touch layers own separate halves of the gap at 150% zoom', async ({
     page,
   }) => {

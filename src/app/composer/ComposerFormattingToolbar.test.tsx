@@ -47,13 +47,13 @@ describe('computeVisibleFormattingCount', () => {
 
 const button = (name: string) => screen.getByRole('button', { name });
 const toolbar = () => screen.getByRole('toolbar', { name: 'Formatting' });
-const menu = () => screen.getByRole('menu', { name: 'More formatting' });
+const menu = (name = 'More formatting') => screen.getByRole('menu', { name });
 const visibleFormatNames = () =>
   within(toolbar())
     .getAllByRole('button', { pressed: false })
     .map((entry) => entry.getAttribute('aria-label'));
-const overflowFormatNames = () =>
-  within(menu())
+const overflowFormatNames = (name?: string) =>
+  within(menu(name))
     .getAllByRole('menuitemcheckbox')
     .map((entry) => entry.textContent);
 
@@ -80,11 +80,16 @@ function renderFormatting(initialWidth = 500) {
   const computed = window.getComputedStyle;
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
     const style = document.createElement('div').style;
-    if (element.hasAttribute('data-inline-formatting')) style.width = `${width}px`;
-    else if (element.getAttribute('aria-label') === 'Hide formatting')
+    if (element.hasAttribute('data-inline-formatting')) {
+      style.width = `${width}px`;
+      style.columnGap = `${metrics.gap}px`;
+    } else if (
+      ['Formatting', 'More formatting', 'Hide formatting'].includes(
+        element.getAttribute('aria-label') ?? ''
+      )
+    ) {
       style.width = `${metrics.button}px`;
-    else if (element.getAttribute('role') === 'toolbar') style.columnGap = `${metrics.gap}px`;
-    else return computed(element, pseudo);
+    } else return computed(element, pseudo);
     return style;
   });
   const editor = withReact(createEditor());
@@ -120,15 +125,31 @@ it('moves formats into and out of an open overflow menu with no duplicates', () 
   expect(overflowFormatNames()).toEqual(all.slice(1));
   expect(within(menu()).getByRole('separator')).toBeTruthy();
 
+  resize(67);
+  expect(screen.queryByRole('toolbar')).toBeNull();
+  expect(overflowFormatNames('Formatting')).toEqual(all);
+  fireEvent.keyDown(button('Formatting'), { key: 'Escape' });
+  expect(document.activeElement).toBe(button('Formatting'));
+
+  resize(68);
+  expect(button('Hide formatting')).toBeTruthy();
+  expect(document.activeElement).toBe(button('More formatting'));
+  fireEvent.click(button('More formatting'));
   resize(500);
   expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(button('Hide formatting'));
   expect(visibleFormatNames()).toEqual(all);
 });
 
-it.each([false, true])(
-  'formats Slate text from overflow and restores focus (caret=%s)',
-  async (caret) => {
-    const { editor, text } = renderFormatting(70);
+it.each([
+  { caret: false, width: 70 },
+  { caret: true, width: 70 },
+  { caret: false, width: 50 },
+  { caret: true, width: 50 },
+])(
+  'formats Slate text and restores focus (caret=$caret, slot=$width)',
+  async ({ caret, width }) => {
+    const { editor, text } = renderFormatting(width);
     const selection = {
       anchor: Editor.start(editor, []),
       focus: caret ? Editor.start(editor, []) : Editor.end(editor, []),
@@ -137,14 +158,19 @@ it.each([false, true])(
       Transforms.select(editor, selection);
       ReactEditor.focus(editor);
     });
-    if (caret) act(() => Editor.addMark(editor, 'italic', true));
+    if (caret) await act(async () => Editor.addMark(editor, 'italic', true));
     fireEvent.click(button('Formatting'));
-    fireEvent.click(button('More formatting'));
-    fireEvent.click(within(menu()).getByRole('menuitemcheckbox', { name: 'Bold', checked: false }));
+    if (width === 70) fireEvent.click(button('More formatting'));
+    fireEvent.click(
+      within(menu(width === 50 ? 'Formatting' : undefined)).getByRole('menuitemcheckbox', {
+        name: 'Bold',
+        checked: false,
+      })
+    );
     expect(screen.queryByRole('menu')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(text));
     expect(editor.selection).toEqual(selection);
-    if (caret) act(() => Editor.insertText(editor, 'X'));
+    if (caret) await act(async () => Editor.insertText(editor, 'X'));
     expect(Editor.leaf(editor, [0, 0])[0]).toEqual({
       text: caret ? 'X' : 'format me',
       bold: true,

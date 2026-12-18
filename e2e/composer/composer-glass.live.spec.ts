@@ -189,29 +189,40 @@ for (const [themeId, width] of [
       expect(await typingBar.evaluate((el) => getComputedStyle(el).backgroundColor)).toMatch(
         /(?:rgba|color\().*(?:0\.[0-9]+\))$/
       );
-      // Check every visible composer button's shared glass styling and report offending styles.
-      expect(
-        await buttons.evaluateAll((nodes) =>
-          nodes.flatMap((node) => {
-            const css = getComputedStyle(node);
-            const rim = getComputedStyle(node, '::before');
-            return css.backdropFilter === 'none' ||
-              css.backgroundImage !== 'none' ||
-              rim.display === 'none' ||
-              !rim.backgroundImage.includes('linear-gradient(')
-              ? [
-                  {
-                    label: node.getAttribute('aria-label'),
-                    blur: css.backdropFilter,
-                    background: css.backgroundImage,
-                    rimDisplay: rim.display,
-                    rimBackground: rim.backgroundImage,
-                  },
-                ]
-              : [];
-          })
-        )
-      ).toEqual([]);
+      const checkToolMaterial = async () => {
+        // The phone and Send retain glass; the desktop tools under the editor are bare at rest.
+        expect(
+          await buttons.evaluateAll(
+            (nodes, desktop) =>
+              nodes.flatMap((node) => {
+                const label = node.getAttribute('aria-label');
+                const bare = desktop && label !== 'Send message';
+                const css = getComputedStyle(node);
+                const rim = getComputedStyle(node, '::before');
+                const hasRim =
+                  rim.display !== 'none' && rim.backgroundImage.includes('linear-gradient(');
+                const hasBlur = css.backdropFilter !== 'none';
+                const noFill = css.backgroundColor === 'rgba(0, 0, 0, 0)';
+                return (bare
+                  ? hasRim || hasBlur || !noFill || css.boxShadow !== 'none'
+                  : !hasRim || !hasBlur || noFill) || css.backgroundImage !== 'none'
+                  ? [
+                      {
+                        label,
+                        bare,
+                        hasRim,
+                        hasBlur,
+                        background: css.backgroundColor,
+                        shadow: css.boxShadow,
+                      },
+                    ]
+                  : [];
+              }),
+            width > 480
+          )
+        ).toEqual([]);
+      };
+      await checkToolMaterial();
 
       // The notice stays while the server reports typing, so only the button can hide it.
       await page.getByRole('button', { name: 'Drop Typing Status' }).click();
@@ -238,11 +249,8 @@ for (const [themeId, width] of [
       };
       await toggleFormatting(false);
       await expect.poll(() => buttons.count()).toBeGreaterThan(buttonCount);
-      expect(
-        await buttons.evaluateAll((nodes) =>
-          nodes.every((node) => getComputedStyle(node).backdropFilter !== 'none')
-        )
-      ).toBe(true);
+      await page.mouse.move(0, 0);
+      await checkToolMaterial();
       await page.screenshot({ path: testInfo.outputPath('composer-formatting.png') });
       await toggleFormatting(true);
       await expect(buttons).toHaveCount(buttonCount);

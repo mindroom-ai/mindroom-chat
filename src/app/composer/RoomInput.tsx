@@ -1690,6 +1690,7 @@ export function RoomInput({
             <>
               {modelPicker}
               <ComposerActionsMenu
+                icon={desktopTools ? Icons.Plus : undefined}
                 editorOnTriggerDismiss={desktopTools ? editor : undefined}
                 formattingOpen={phone ? formattingOpen : undefined}
                 onAttach={attachments.pickFiles}

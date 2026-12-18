@@ -33,7 +33,8 @@ export type ComposerMenuControls = {
 type ComposerMenuButtonProps = {
   /** The button's tooltip and aria-label, and the menu's name. */
   label: string;
-  icon: IconSrc;
+  icon?: IconSrc;
+  triggerContent?: ReactNode;
   buttonClassName?: string;
   /**
    * A picker's button: what is chosen, shown before the icon, and the button's name for it; the
@@ -68,6 +69,7 @@ const arrowKey = (name: 'arrowdown' | 'arrowup') => (event: KeyboardEvent) =>
 export function ComposerMenuButton({
   label,
   icon,
+  triggerContent,
   buttonClassName,
   face,
   phoneSheetCloseLabel,
@@ -224,7 +226,7 @@ export function ComposerMenuButton({
             )}
           >
             {face?.content}
-            <Icon size={face ? '50' : undefined} src={icon} />
+            {triggerContent ?? (icon && <Icon size={face ? '50' : undefined} src={icon} />)}
           </IconButton>
         )}
       </IconTooltip>

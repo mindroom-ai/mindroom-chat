@@ -61,7 +61,11 @@ export function InlineComposerGlass() {
                 }}
               />
               <span className={TriggerDivider} aria-hidden="true" />
-              <ComposerActionsMenu onAttach={() => {}} onAttachAppLogs={() => {}} />
+              <ComposerActionsMenu
+                icon={Icons.Plus}
+                onAttach={() => {}}
+                onAttachAppLogs={() => {}}
+              />
               <ComposerIconButton label="Emoji" icon={Icons.Smile} onPress={() => {}} />
               <ComposerIconButton label="AI edit" icon={Icons.Bulb} onPress={() => {}} />
             </>

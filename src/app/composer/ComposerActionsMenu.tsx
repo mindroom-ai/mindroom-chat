@@ -16,6 +16,7 @@ export type ComposerExtraVoiceAction = {
 };
 
 type ComposerActionsMenuProps = {
+  icon?: IconSrc;
   editorOnTriggerDismiss?: Editor;
   formattingOpen?: boolean;
   onAttach(): void;
@@ -35,6 +36,7 @@ type ComposerActionsMenuProps = {
  * Emoji here to leave more room for text.
  */
 export function ComposerActionsMenu({
+  icon = Icons.PlusCircle,
   editorOnTriggerDismiss,
   formattingOpen,
   onAttach,
@@ -50,7 +52,7 @@ export function ComposerActionsMenu({
   return (
     <ComposerMenuButton
       label={t('composer.moreActions')}
-      icon={Icons.PlusCircle}
+      icon={icon}
       editorOnTriggerDismiss={editorOnTriggerDismiss}
     >
       {({ choose, chooseAt }) => (

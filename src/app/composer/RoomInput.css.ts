@@ -5,7 +5,14 @@ import {
   compactControlPadding,
   compactControlWidth,
   EditorFrame,
+  tinyFrame,
 } from '../editor/Editor.css';
+import {
+  modelTriggerReach,
+  Trigger as ModelPickerTrigger,
+  TriggerDivider,
+} from '../models/ModelPicker.css';
+import { glassExpanded } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 
 const noSelect = {
@@ -39,22 +46,64 @@ export const ComposerDesktopSend = style({
   },
 });
 
-// Idle tools recede into the desktop conversation composer; only Send keeps a solid fill.
-const desktopTool = `${EditorFrame} ${ComposerIconButton}:not(${ComposerDesktopSend})`;
-const idleDesktopTool = `${desktopTool}:not(:is(:hover, :focus-visible, :active, [aria-pressed="true"], [aria-expanded="true"]))`;
-const translucent =
-  '(prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none)';
-globalStyle(idleDesktopTool, {
+// Outrank the opaque glass variant too, without changing the ::after touch target.
+const desktopTool = `${EditorFrame}${EditorFrame} button:is(${ComposerIconButton}, ${ModelPickerTrigger}):not(${ComposerDesktopSend})`;
+globalStyle(desktopTool, {
+  background: 'transparent',
+  border: 0,
+  boxShadow: 'none',
+  outline: 'none',
+  backdropFilter: 'none',
+  WebkitBackdropFilter: 'none',
+});
+globalStyle(`${desktopTool}::before`, { display: 'none' });
+
+const contrast = '(prefers-contrast: more)';
+const forced = '(forced-colors: active)';
+const hover = '(hover: hover)';
+const stateLine = { boxShadow: `inset 0 0 0 1px ${color.SurfaceVariant.OnContainer}` };
+const systemHighlight = {
+  forcedColorAdjust: 'none',
+  backgroundColor: 'Highlight',
+  color: 'HighlightText',
+} as const;
+globalStyle(`${desktopTool}:hover:not(:disabled)`, {
   '@media': {
-    [translucent]: {
-      backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 16%, transparent)`,
-      boxShadow: 'none',
+    [hover]: { backgroundColor: color.SurfaceVariant.ContainerHover },
+    [`${hover} and ${contrast}`]: stateLine,
+    [`${hover} and ${forced}`]: systemHighlight,
+  },
+});
+// The model's expanded glass rule repeats its class six times. Hide formatting is not a popover.
+const open = `[aria-haspopup][aria-expanded="true"]`;
+globalStyle(
+  `${desktopTool}:is(:active, [aria-pressed="true"], ${open}, ${glassExpanded}${glassExpanded}${open}):not(:disabled)`,
+  {
+    backgroundColor: color.SurfaceVariant.ContainerActive,
+    '@media': { [contrast]: stateLine, [forced]: systemHighlight },
+  }
+);
+globalStyle(`${desktopTool}:focus-visible`, {
+  outline: `2px solid ${color.Primary.Main}`,
+  '@media': { [forced]: { outlineColor: 'Highlight' } },
+});
+
+const modelTrigger = `${EditorFrame} button${ModelPickerTrigger}`;
+globalStyle(modelTrigger, {
+  '@container': {
+    [tinyFrame]: {
+      maxInlineSize: '100%',
+      gap: compactControlGap,
+      paddingInline: compactControlPadding,
+      vars: { [modelTriggerReach]: `calc(${compactControlGap} / 2)` },
     },
   },
 });
-globalStyle(`${idleDesktopTool}::before`, { '@media': { [translucent]: { opacity: 0.22 } } });
-globalStyle(`${desktopTool}[aria-expanded="true"]`, {
-  backgroundColor: color.SurfaceVariant.ContainerActive,
+globalStyle(`${modelTrigger} > :is(svg, img)`, {
+  '@container': { [tinyFrame]: { minInlineSize: 0 } },
+});
+globalStyle(`${EditorFrame} ${TriggerDivider}`, {
+  '@container': { [tinyFrame]: { display: 'none' } },
 });
 
 /** A picker in the composer's row (Home's agent and room): its choice, then a chevron. */

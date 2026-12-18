@@ -168,9 +168,11 @@ export function ComposerInlineFormatting({
 }) {
   const { t } = useTranslation();
   const editor = useSlate();
-  const [visibleCount, setVisibleCount] = useState<number>();
+  // null means even More and Hide cannot fit, so Aa opens the whole menu.
+  const [visibleCount, setVisibleCount] = useState<number | null>(0);
+  const directMenu = visibleCount === null;
+  const showToolbar = expanded && !directMenu;
   const slotRef = useRef<HTMLDivElement>(null);
-  const toolbarRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const overflowRef = useRef<HTMLButtonElement>(null);
   const focusSwap = useRef(false);
@@ -183,24 +185,32 @@ export function ComposerInlineFormatting({
 
   useLayoutEffect(() => {
     const slot = slotRef.current;
-    const toggle = toggleRef.current;
-    const toolbar = toolbarRef.current;
-    if (!expanded || !slot || !toggle || !toolbar) return undefined;
+    const trigger = toggleRef.current ?? overflowRef.current;
+    if (!slot || !trigger) return undefined;
     const measure = () => {
-      const count = computeVisibleFormattingCount(parseFloat(getComputedStyle(slot).width), {
-        button: parseFloat(getComputedStyle(toggle).width),
-        gap: parseFloat(getComputedStyle(toolbar).columnGap),
-        divider: 1,
-      });
-      // A focused inline button can move into the menu. Leave focus on a surviving control.
-      const focused = Array.from(toolbar.querySelectorAll('button[aria-pressed]')).indexOf(
-        document.activeElement as HTMLButtonElement
+      const { width, columnGap } = getComputedStyle(slot);
+      const slotWidth = parseFloat(width);
+      const button = parseFloat(getComputedStyle(trigger).width);
+      const gap = parseFloat(columnGap);
+      if (!(slotWidth > 0 && button > 0 && gap >= 0)) return;
+      const count =
+        slotWidth < 2 * button + gap
+          ? null
+          : computeVisibleFormattingCount(slotWidth, { button, gap, divider: 1 });
+      const active = document.activeElement;
+      const focused = Array.from(slot.querySelectorAll('button[aria-pressed]')).indexOf(
+        active as HTMLButtonElement
       );
+      // If a reflow removes the focused button, move focus to the surviving trigger.
       if (
-        focused >= count ||
-        (count === formatCount && document.activeElement === overflowRef.current)
+        focused >= (count ?? 0) ||
+        (active &&
+          (count === null
+            ? active === toggleRef.current
+            : (!expanded || count === formatCount) && active === overflowRef.current))
       ) {
-        toggle.focus();
+        if (count !== null && toggleRef.current) toggleRef.current.focus();
+        else focusSwap.current = true;
       }
       setVisibleCount(count);
     };
@@ -209,22 +219,26 @@ export function ComposerInlineFormatting({
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(slot);
-    observer.observe(toggle);
+    observer.observe(trigger);
     return () => observer.disconnect();
-  }, [expanded]);
+  }, [expanded, directMenu]);
 
   useEffect(() => {
-    if (!focusSwap.current || (expanded && visibleCount === undefined)) return;
+    if (!focusSwap.current) return;
     focusSwap.current = false;
-    (toolbarRef.current?.querySelector('button') ?? toggleRef.current)?.focus();
+    slotRef.current?.querySelector('button')?.focus();
   }, [expanded, visibleCount]);
 
   const toggle = (keyboard: boolean) => {
-    focusSwap.current = keyboard || !!toolbarRef.current?.contains(document.activeElement);
-    setVisibleCount(undefined);
+    focusSwap.current = keyboard || !!slotRef.current?.contains(document.activeElement);
     onToggle();
   };
-  const toggleButton = (
+  const aa = (
+    <span className={css.RevealGlyph} dir="ltr" aria-hidden="true">
+      Aa
+    </span>
+  );
+  const toggleButton = !directMenu && (
     <IconTooltip position="Top" label={label}>
       {(tooltipRef) => (
         <IconButton
@@ -244,9 +258,7 @@ export function ComposerInlineFormatting({
             <Icon size="100" src={Icons.ChevronLeft} data-directional />
           ) : (
             <>
-              <span className={css.RevealGlyph} dir="ltr" aria-hidden="true">
-                Aa
-              </span>
+              {aa}
               <Icon
                 className={css.RevealChevron}
                 src={Icons.ChevronRight}
@@ -259,95 +271,95 @@ export function ComposerInlineFormatting({
       )}
     </IconTooltip>
   );
-  const actions = expanded ? formatActions(editor) : [];
+  const actions = showToolbar || directMenu ? formatActions(editor) : [];
   const count = visibleCount ?? 0;
   return (
-    <div ref={slotRef} className={css.Slot} data-inline-formatting="">
-      {expanded ? (
-        <div
-          ref={toolbarRef}
-          role="toolbar"
-          aria-label={t('composer.formatting')}
-          className={css.Toolbar}
-          onKeyDown={(event) => {
-            if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node))
-              return;
-            if (event.key === 'Escape') {
-              // FocusTrap handles Escape at document level, even before focus enters its menu.
-              if (overflowRef.current?.getAttribute('aria-expanded') === 'true') return;
-              event.preventDefault();
-              event.stopPropagation();
-              toggle(true);
-            } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-              const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
-              const index = buttons.findIndex((button) => button === event.target);
-              if (index < 0) return;
-              event.preventDefault();
-              const forward = (event.key === 'ArrowRight') !== documentIsRightToLeft();
-              buttons[(index + (forward ? 1 : buttons.length - 1)) % buttons.length]?.focus();
-            }
-          }}
-        >
-          {renderFormatButtons(actions.slice(0, count), t, true)}
-          <ComposerMenuButton
-            icon={Icons.HorizontalDots}
-            label={t('composer.moreFormatting')}
-            buttonClassName={css.Button}
-            triggerButtonRef={overflowRef}
-            liveAnchor
-            available={count < formatCount}
-            unavailableFocus={toggleRef}
-            editorOnTriggerDismiss={editor}
-            beforeOpen={() => {
-              savedSelection.current = {
-                document: editor.children,
-                range: editor.selection,
-                marks: editor.marks,
-              };
-            }}
-          >
-            {({ choose }) =>
-              actions.slice(count).map(({ format, icon, labelKey, pressed, onPress }, index) => (
-                <Fragment key={format}>
-                  {index > 0 && count + index === markCount && <Line role="separator" size="300" />}
-                  <MenuEntry
-                    role="menuitemcheckbox"
-                    aria-checked={pressed}
-                    fill={pressed ? 'Soft' : 'None'}
-                    className={roomCss.ComposerMenuItem}
-                    label={t(labelKey)}
-                    icon={icon}
-                    trailing={pressed && <Icon size="50" src={Icons.Check} aria-hidden="true" />}
-                    onSelect={choose(
-                      () => {
-                        const saved = savedSelection.current;
-                        savedSelection.current = undefined;
-                        // A restore can replace the document without changing the draft key.
-                        if (!saved?.range || saved.document !== editor.children) return;
-                        if (!editor.selection || !Range.equals(saved.range, editor.selection)) {
-                          Transforms.select(editor, saved.range);
-                        }
-                        editor.marks = saved.marks;
-                        onPress();
-                      },
-                      () => {
-                        // Focusing can restore the DOM selection through Slate, which resets marks.
-                        const marks = editor.marks;
-                        ReactEditor.focus(editor);
-                        editor.marks = marks;
-                      }
-                    )}
-                  />
-                </Fragment>
-              ))
-            }
-          </ComposerMenuButton>
-          {toggleButton}
-        </div>
-      ) : (
-        toggleButton
-      )}
+    <div
+      ref={slotRef}
+      className={classNames(css.Slot, showToolbar && css.Toolbar)}
+      data-inline-formatting=""
+      role={showToolbar ? 'toolbar' : undefined}
+      aria-label={showToolbar ? t('composer.formatting') : undefined}
+      onKeyDown={(event) => {
+        if (
+          !showToolbar ||
+          event.defaultPrevented ||
+          !event.currentTarget.contains(event.target as Node)
+        )
+          return;
+        if (event.key === 'Escape') {
+          // FocusTrap handles Escape at document level, even before focus enters its menu.
+          if (overflowRef.current?.getAttribute('aria-expanded') === 'true') return;
+          event.preventDefault();
+          event.stopPropagation();
+          toggle(true);
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+          const index = buttons.findIndex((button) => button === event.target);
+          if (index < 0) return;
+          event.preventDefault();
+          const forward = (event.key === 'ArrowRight') !== documentIsRightToLeft();
+          buttons[(index + (forward ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+        }
+      }}
+    >
+      {showToolbar && renderFormatButtons(actions.slice(0, count), t, true)}
+      <ComposerMenuButton
+        icon={Icons.HorizontalDots}
+        label={t(directMenu ? 'composer.formatting' : 'composer.moreFormatting')}
+        triggerContent={directMenu ? aa : undefined}
+        buttonClassName={css.Button}
+        triggerButtonRef={overflowRef}
+        liveAnchor
+        available={directMenu || (showToolbar && count < formatCount)}
+        unavailableFocus={toggleRef}
+        editorOnTriggerDismiss={editor}
+        beforeOpen={() => {
+          savedSelection.current = {
+            document: editor.children,
+            range: editor.selection,
+            marks: editor.marks,
+          };
+        }}
+      >
+        {({ choose }) =>
+          actions.slice(count).map(({ format, icon, labelKey, pressed, onPress }, index) => (
+            <Fragment key={format}>
+              {index > 0 && count + index === markCount && <Line role="separator" size="300" />}
+              <MenuEntry
+                role="menuitemcheckbox"
+                aria-checked={pressed}
+                fill={pressed ? 'Soft' : 'None'}
+                className={roomCss.ComposerMenuItem}
+                label={t(labelKey)}
+                icon={icon}
+                trailing={pressed && <Icon size="50" src={Icons.Check} aria-hidden="true" />}
+                onSelect={choose(
+                  () => {
+                    const saved = savedSelection.current;
+                    savedSelection.current = undefined;
+                    // A restore can replace the document without changing the draft key.
+                    if (!saved?.range || saved.document !== editor.children) return;
+                    if (!editor.selection || !Range.equals(saved.range, editor.selection)) {
+                      Transforms.select(editor, saved.range);
+                    }
+                    editor.marks = saved.marks;
+                    onPress();
+                  },
+                  () => {
+                    // Focusing can restore the DOM selection through Slate, which resets marks.
+                    const marks = editor.marks;
+                    ReactEditor.focus(editor);
+                    editor.marks = marks;
+                  }
+                )}
+              />
+            </Fragment>
+          ))
+        }
+      </ComposerMenuButton>
+      {toggleButton}
     </div>
   );
 }

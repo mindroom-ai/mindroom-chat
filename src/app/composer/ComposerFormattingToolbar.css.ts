@@ -2,7 +2,13 @@ import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-
 import { config, toRem } from 'folds';
 import { compactControlGap, compactControlWidth } from '../editor/Editor.css';
 
-export const Slot = style({ flex: 1, minWidth: 0 });
+export const Slot = style({
+  flex: 1,
+  minWidth: 0,
+  display: 'flex',
+  alignItems: 'center',
+  gap: fallbackVar(compactControlGap, config.space.S100),
+});
 const revealFrom = createVar();
 const reveal = keyframes({
   from: { opacity: 0.55, clipPath: revealFrom },
@@ -10,9 +16,6 @@ const reveal = keyframes({
 });
 
 export const Toolbar = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: fallbackVar(compactControlGap, config.space.S100),
   '@media': {
     '(prefers-reduced-motion: no-preference)': { animation: `${reveal} 150ms ease-out` },
   },
@@ -20,7 +23,7 @@ export const Toolbar = style({
   selectors: { 'html[dir="rtl"] &': { vars: { [revealFrom]: 'inset(-4px -4px -4px 55%)' } } },
 });
 
-// These buttons and More formatting share width; only the collapse button needs measuring.
+// The buttons share a width, so any trigger measures all of them.
 export const Button = style({
   flexShrink: 0,
   width: fallbackVar(compactControlWidth, toRem(32)),
@@ -48,8 +51,10 @@ export const RevealGlyph = style({
   font: '600 12px / 1 system-ui, sans-serif',
   textAlign: 'center',
   selectors: {
-    [`${Button}:is(:hover, :focus-visible) &`]: { translate: '-4px' },
-    [`html[dir="rtl"] ${Button}:is(:hover, :focus-visible) &`]: { translate: '4px' },
+    [`${Button}:not([aria-haspopup]):is(:hover, :focus-visible) &`]: { translate: '-4px' },
+    [`html[dir="rtl"] ${Button}:not([aria-haspopup]):is(:hover, :focus-visible) &`]: {
+      translate: '4px',
+    },
   },
   '@media': { '(prefers-reduced-motion: no-preference)': { transition: 'translate 120ms' } },
 });

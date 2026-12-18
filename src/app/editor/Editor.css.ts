@@ -54,7 +54,9 @@ const narrowWidth = '(width < 32rem)';
 const narrowFrame = `${frame} ${narrowWidth}`;
 // At 150% zoom the six-bar model, three leading icons, More, Hide, Dictate and Send
 // need about 280px including dividers and gaps.
-const tinyFrame = `${frame} (width < 280px)`;
+export const tinyFrame = `${frame} (width < 280px)`;
+// Three 24px tools, a 4px gap and 16px of slot padding at most.
+const separateFormattingRow = `${frame} (width < 92px)`;
 const stackedAreas = '"text text text" "bottom bottom bottom" "before . after"';
 export const compactControlWidth = createVar();
 export const compactControlPadding = createVar();
@@ -167,12 +169,19 @@ export const EditorGridInline = style({
       },
       '@media': { '(pointer: coarse)': { vars: { [compactControlGap]: '4px' } } },
     },
+    [separateFormattingRow]: {
+      gridTemplateColumns: 'minmax(0, 1fr)',
+      gridTemplateAreas: '"text" "before" "bottom" "after"',
+    },
   },
 });
 
 export const EditorSlotBefore = style({ gridArea: 'before' });
 export const EditorSlotText = style({ gridArea: 'text', alignSelf: 'stretch' });
-export const EditorSlotAfter = style({ gridArea: 'after' });
+export const EditorSlotAfter = style({
+  gridArea: 'after',
+  '@container': { [separateFormattingRow]: { justifySelf: 'end' } },
+});
 
 export const EditorSlotBottom = style({
   gridArea: 'bottom',
@@ -182,6 +191,13 @@ export const EditorSlotBottom = style({
   gap: fallbackVar(compactControlGap, config.space.S200),
   padding: bottomPadding,
   flexWrap: bottomWrap,
+  '@container': {
+    [separateFormattingRow]: {
+      // Reserve just Aa, even though the row has room for more on its own.
+      inlineSize: `calc(${compactControlWidth} + 2 * ${compactControlGap})`,
+      '@media': { '(pointer: coarse)': { paddingBlock: 'max(0px, calc((44px - 2rem) / 2))' } },
+    },
+  },
   selectors: {
     // The hairline between the leading controls and formatting.
     '&::before': {
