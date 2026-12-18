@@ -401,17 +401,21 @@ vi.mock('../../editor/autocomplete/EmoticonAutocomplete', () => ({
   EmoticonAutocomplete: () => null,
 }));
 
-vi.mock('../../editor/utils', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  createEmoticonElement: vi.fn(),
-  getMentions: () => ({ users: new Set<string>(), room: false }),
-  getPrevWorldRange: () => (customEditorState.autocompleteQuery ? {} : undefined),
-  moveCursor: editorMocks.moveCursor,
-  isEmptyEditor: () => editorOutputState.emptyEditor,
-  resetEditor: editorMocks.resetEditor,
-  resetEditorHistory: editorMocks.resetEditorHistory,
-  restoreEditorContent: editorMocks.restoreEditorContent,
-}));
+vi.mock('../../editor/utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../editor/utils')>();
+  return {
+    ...actual,
+    createEmoticonElement: vi.fn(),
+    getMentions: () => ({ users: new Set<string>(), room: false }),
+    getPrevWorldRange: () => (customEditorState.autocompleteQuery ? {} : undefined),
+    moveCursor: editorMocks.moveCursor,
+    isEmptyEditor: (editor: Parameters<typeof actual.isEmptyEditor>[0]) =>
+      'selection' in editor ? editorOutputState.emptyEditor : actual.isEmptyEditor(editor),
+    resetEditor: editorMocks.resetEditor,
+    resetEditorHistory: editorMocks.resetEditorHistory,
+    restoreEditorContent: editorMocks.restoreEditorContent,
+  };
+});
 
 vi.mock('../../emoji/board/LazyEmojiBoard', () => ({
   EmojiBoard: () => null,
@@ -3354,7 +3358,9 @@ describe('RoomInput', () => {
       if (preparing) await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledOnce());
       else
         await vi.waitFor(() =>
-          expect(mxState.sendMessage.mock.calls[uploads.length]?.[1]).toMatchObject({ body: caption })
+          expect(mxState.sendMessage.mock.calls[uploads.length]?.[1]).toMatchObject({
+            body: caption,
+          })
         );
       const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
       const nextDraft = roomIdToMsgDraftAtomFamily(
@@ -3362,7 +3368,9 @@ describe('RoomInput', () => {
       );
       if (partial) {
         expect(store.get(pendingUploadSendsAtom).size).toBe(0);
-        expect(store.get(board)).toMatchObject([{ file: uploads[1], deliveryError: expect.any(String) }]);
+        expect(store.get(board)).toMatchObject([
+          { file: uploads[1], deliveryError: expect.any(String) },
+        ]);
         act(() => {
           stageComposerText('Newer thread draft');
           editorOutputState.emptyEditor = false;

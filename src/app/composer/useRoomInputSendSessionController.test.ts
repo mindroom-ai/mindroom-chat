@@ -2408,7 +2408,9 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
         if (earlierSent) earlier.resolve({ event_id: '$porto' });
         else earlier.reject(new Error('offline'));
         if (outcome === 'leave during media build')
-          media.resolve(await buildFileContent(api.selectedFilesRef.current[0]!, 'mxc://mindroom/photo'));
+          media.resolve(
+            await buildFileContent(api.selectedFilesRef.current[0]!, 'mxc://mindroom/photo')
+          );
         await sending;
       });
       expect(sentBodies(mx)).toEqual(['Try Porto']);
