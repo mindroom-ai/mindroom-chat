@@ -41,6 +41,7 @@ import { useAppThreadDraftView, useInConversationView } from '../navigation/conv
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import {
+  hasMissingPasteAttachmentForText,
   hasPasteMarkerInText,
   trackedAttachments,
   type RoomInputAttachmentAccess,
@@ -1215,6 +1216,14 @@ export const useRoomInputSendSessionController = ({
           return;
         }
         // Otherwise it follows the message still going out, in order.
+        const capturedItems = batch?.fileItems ?? [];
+        const trackedAtQueue =
+          !pending && capturedItems.length > 0
+            ? trackedAttachments(attachments.snapshot(nextContext.roomId))
+            : undefined;
+        const withdrawable = new Set(
+          capturedItems.filter(({ file }) => trackedAtQueue?.has(file)).map(({ file }) => file)
+        );
         activeSlot.queued.push((stop) => {
           if (pending?.active() === false) return;
           const start = activeSlot.start;
@@ -1231,6 +1240,32 @@ export const useRoomInputSendSessionController = ({
             return;
           }
           const fallback = pending?.captionDraft ? undefined : takeSendDraftSnapshot(nextDraft);
+          let queuedItems = capturedItems;
+          if (withdrawable.size > 0) {
+            // Read the originating board even when an adopter now starts this slot's sends.
+            const tracked = trackedAttachments(attachments.snapshot(nextContext.roomId));
+            queuedItems = capturedItems.filter(
+              ({ file }) => !withdrawable.has(file) || tracked.has(file)
+            );
+          }
+          if (
+            queuedItems.length !== capturedItems.length &&
+            hasMissingPasteAttachmentForText(textContent, capturedItems, queuedItems)
+          ) {
+            attachments.clearEnrollment(
+              queuedItems
+                .map(({ file }) => file)
+                .filter(
+                  (file) =>
+                    withdrawable.has(file) && !activeSlot.session?.orderedFiles.includes(file)
+                )
+            );
+            if (fallback) {
+              restoreText(targetComposerContext, fallback);
+              onTextConsumed?.(fallback);
+            }
+            return;
+          }
           void start(
             {
               textContent,
@@ -1239,7 +1274,7 @@ export const useRoomInputSendSessionController = ({
               rootModel: nextRootModel ?? null,
               pending,
               // An implicit follow-up is text only. Do not pick up a later board.
-              batch: batch ?? { fileItems: [] },
+              batch: { ...batch, fileItems: queuedItems },
               context: nextContext,
               composerFallback: fallback,
               composerContext: targetComposerContext,
