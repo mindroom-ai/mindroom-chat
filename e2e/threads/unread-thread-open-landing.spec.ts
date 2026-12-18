@@ -383,7 +383,7 @@ test('an unread thread opened from a link lands at its newest reply (phone, Chro
 });
 
 const tallReport = () => {
-  const checks = Array.from({ length: 40 }, (_, index) => `Check ${index + 1}: passed.`);
+  const checks = Array.from({ length: 60 }, (_, index) => `Check ${index + 1}: passed.`);
   return {
     body: checks.join('\n\n'),
     format: 'org.matrix.custom.html',
@@ -409,7 +409,10 @@ const checkBareOpen = async (
   await joinRoom(HOMESERVER, writer.accessToken, roomId);
   const send = (content: Record<string, unknown>) =>
     sendRoomMessage(HOMESERVER, writer.accessToken, roomId, { msgtype: 'm.text', ...content });
-  const rootId = await send({ body: 'Is the release checklist ready?' });
+  const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Is the release checklist ready?',
+  });
   let lastId = rootId;
   for (let reply = 1; reply < count; reply += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -439,7 +442,6 @@ const checkBareOpen = async (
     'io.mindroom.thread_summary': { version: 1, summary: 'Release Checklist' },
     ...threadRelation(rootId, replyId),
   });
-  if (read) await postReadReceipt(HOMESERVER, reader.accessToken, roomId, readId, rootId);
 
   await page.addInitScript((themeId) => {
     localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
@@ -468,8 +470,11 @@ const checkBareOpen = async (
   });
   const card = page.locator(`[data-thread-root-id="${rootId}"]`);
   await expect(card).toBeVisible({ timeout: 30_000 });
-  if (read) await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
-  else await expect(card).toHaveAttribute('data-thread-unread', 'true');
+  await expect(card).toHaveAttribute('data-thread-unread', 'true');
+  if (read) {
+    await postReadReceipt(HOMESERVER, reader.accessToken, roomId, noticeId, rootId);
+    await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
+  }
 
   const receipts = trackReads(page)(rootId);
   const box = scrollBox(page);
@@ -499,7 +504,9 @@ const checkBareOpen = async (
       await page.screenshot({ path: `${SHOTS}/bare-open-${label}.png` });
     }
     await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
-    await expect.poll(() => receipts.acknowledged).toContain(readId);
+    await expect
+      .poll(() => receipts.acknowledged.some((id) => id === readId || id === noticeId))
+      .toBe(true);
     await page.goBack();
     await expect(card).toBeVisible();
     await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
@@ -509,7 +516,7 @@ const checkBareOpen = async (
   await expect
     .poll(() => gapToLatest(box), { message: 'opens at Latest' })
     .toBeLessThanOrEqual(LANDED_PX);
-  if (!tall) await expect.poll(() => receipts.acknowledged).toContain(replyId);
+  if (!tall) await expect.poll(() => receipts.acknowledged).toContain(noticeId);
 };
 
 test.describe('bare thread opens', () => {

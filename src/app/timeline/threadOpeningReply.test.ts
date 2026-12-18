@@ -38,15 +38,17 @@ it('uses the unread badge reply only when its own row can be shown', () => {
   const events = [reply, notice, edit];
   vi.spyOn(thread, 'events', 'get').mockReturnValue(events);
   const scroller = document.createElement('div');
-  scroller.innerHTML = '<div data-message-id="$reply"></div><div data-message-id="$notice"></div>';
-  const row = scroller.firstElementChild;
+  scroller.innerHTML = ['$reply', '$notice', '$edit', '$own']
+    .map((id) => `<div data-message-id="${id}"></div>`)
+    .join('');
+  const row = scroller.firstElementChild!;
   const select = (hiddenId?: string) =>
     getUnreadThreadOpeningRow(thread, viewerId, scroller, (_, id) => id === hiddenId);
   expect(select()).toBe(row);
   expect(select('$reply')).toBeNull();
-  row?.remove();
+  row.remove();
   expect(select()).toBeNull();
-  scroller.append(row!);
+  scroller.append(row);
 
   const own = message('$own', 5, relation, viewerId);
   events.push(own);
