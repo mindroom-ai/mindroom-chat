@@ -513,13 +513,16 @@ const checkBareOpen = async (
       .toBeLessThanOrEqual(LANDED_PX);
     expect(await gapToLatest(box)).toBeGreaterThan(200);
     await expect(box.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+    const jumpToLatest = page.getByRole('button', { name: 'Jump to Latest', exact: true });
+    await expect(jumpToLatest).toBeVisible();
     await settlePaint(page);
-    expect(receipts.dispatched, 'no read attempt before reaching the bottom').toEqual([]);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
       await page.screenshot({ path: `${SHOTS}/bare-open-${label}.png` });
     }
-    await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
+    expect(await distanceFromReadableTop(reply)).toBeLessThanOrEqual(LANDED_PX);
+    expect(receipts.dispatched, 'no read attempt before reaching the bottom').toEqual([]);
+    await jumpToLatest.click();
     await expect
       .poll(() => receipts.acknowledged.some((id) => id === readId || id === noticeId))
       .toBe(true);
@@ -592,13 +595,16 @@ test.describe('bare thread opens', () => {
         message: 'the earlier finished reply starts just below the header',
       })
       .toBeLessThanOrEqual(LANDED_PX);
+    const jumpToLatest = page.getByRole('button', { name: 'Jump to Latest', exact: true });
+    await expect(jumpToLatest).toBeVisible();
     await settlePaint(page);
-    expect(receipts.dispatched, 'no read attempt before reaching the bottom').toEqual([]);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
       await page.screenshot({ path: `${SHOTS}/bare-open-earlier-finish.png` });
     }
-    await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
+    expect(await distanceFromReadableTop(earlier)).toBeLessThanOrEqual(LANDED_PX);
+    expect(receipts.dispatched, 'no read attempt before reaching the bottom').toEqual([]);
+    await jumpToLatest.click();
     await expect.poll(() => receipts.acknowledged).toContain(finishId);
   });
 

@@ -8,5 +8,5 @@ The decision is made once when the thread would normally reveal at Latest, with 
 A read thread, an unavailable reply or one already readable from its start, a jump to an event, a restored place, or a fork retains its ordinary placement.
 Fitting replies keep following Latest as they stream.
 
-An unread tall reply stays unread until the reader reaches Latest.
+After landing on an unread reply, the reader must reach Latest before the reply is marked read.
 There is no new divider or read marker.

@@ -91,6 +91,7 @@ import {
   getEventElementById,
   isAtLatestEdge,
   isTimelineAtLiveEnd,
+  TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import {
@@ -1219,7 +1220,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
-  const landedTallReply = useViewScopedFlag(visit);
+  const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
@@ -1243,9 +1244,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
-      if (row.getBoundingClientRect().top >= top - 1) return;
+      if (row.getBoundingClientRect().top >= top - TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX) return;
       bottomFollow.disarm();
-      landedTallReply.current.value = scrollToElement(row, { align: 'start', behavior: 'instant' });
+      holdFinishUntilLatest.current.value = scrollToElement(row, {
+        align: 'start',
+        behavior: 'instant',
+      });
     },
     readerScrolled: threadUserScrolled,
     scrollOffset: virtualizer.scrollOffset,
@@ -1281,14 +1285,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isHidden: isReplyAboveRowHidden,
     folds: turnFolds.view,
     displayOnlyEvent,
-    // A finishing edit can normally be read on partial visibility. Keep the opening reply
-    // unread until this visit reaches Latest, without hiding the reply-above affordance.
-    canReadFinish: landedTallReply.current.value
+    // After landing on an unread reply, defer partial-visibility finish receipts until Latest
+    // without hiding the reply-above affordance.
+    canReadFinish: holdFinishUntilLatest.current.value
       ? () => {
           const scroller = scrollRef.current;
           if (scroller && atLiveEndRef.current && isAtLatestEdge(scroller))
-            landedTallReply.current.value = false;
-          return !landedTallReply.current.value;
+            holdFinishUntilLatest.current.value = false;
+          return !holdFinishUntilLatest.current.value;
         }
       : undefined,
     onVisibleFinish: (finish) => {
