@@ -1521,6 +1521,44 @@ describe('RoomInput', () => {
     }
   );
 
+  it('sends voice in a blank Compact reply while its adopted attachment is still claimed', async () => {
+    const onRoomMessageSent = vi.fn(() => true);
+    const { store, renderer: source } = await renderRoomInput(createStore(), {
+      pendingPane: { context: ROOM_ID },
+      onRoomMessageSent,
+    });
+    const { second } = await stageCompactBatch(store);
+    const upload = createDeferred<{ content_uri: string }>();
+    store.set(roomUploadAtomFamily(second.file), { promise: upload.promise });
+    const threadId = '$promoted';
+    mxState.sendMessage.mockResolvedValueOnce({ event_id: threadId });
+    let sending!: Promise<void>;
+    onTestFinished(async () => {
+      await act(async () => {
+        upload.resolve({ content_uri: 'mxc://mindroom/second.txt' });
+        await sending;
+        source.unmount();
+      });
+    });
+    await act(async () => {
+      sending = getPrimarySendButton(source).props.onClick();
+      await vi.waitFor(() => expect(onRoomMessageSent).toHaveBeenCalledWith(threadId));
+    });
+    const { renderer: reply } = await renderRoomInput(store, { ...appThreadProps, threadId });
+    onTestFinished(() => act(() => reply.unmount()));
+    const adoptedItems = store.get(composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView));
+    expect(adoptedItems.map(({ file }) => file)).toContain(second.file);
+    expect(reply.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
+    await openVoiceRecorder(reply);
+    const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
+    queuePrimaryVoiceSend(voice, 900);
+    await act(async () => getPrimarySendButton(reply).props.onClick());
+
+    expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+    expect(mxState.uploadContent.mock.calls[0]![0]).toBe(voice);
+    expect(sentBodies()).toEqual(['first.txt', 'voice.m4a']);
+  });
+
   it('keeps the failed Compact file and caption together during cold voice restore', async () => {
     const { read, open } = await deferVoiceDraftRead();
     const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
