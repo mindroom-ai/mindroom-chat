@@ -1552,6 +1552,7 @@ describe('RoomInput', () => {
     const adoptedItems = store.get(composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView));
     expect(adoptedItems.map(({ file }) => file)).toContain(second.file);
     expect(reply.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
+    stageComposerText('');
     await openVoiceRecorder(reply);
     const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
     queuePrimaryVoiceSend(voice, 900);
