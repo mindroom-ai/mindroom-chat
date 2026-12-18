@@ -2246,7 +2246,11 @@ describe('RoomInput', () => {
     onTestFinished(restoreAccount);
     const sidecar = createDeferred<{ content_uri: string }>();
     mxState.uploadContent.mockReturnValueOnce(sidecar.promise);
-    stageComposerText('First message. '.repeat(5_000));
+    await act(async () => {
+      stageComposerText('First message. '.repeat(5_000));
+      editorOutputState.emptyEditor = false;
+      customEditorState.props!.onChange?.();
+    });
     resetEditorOnNextSend();
     let sending!: Promise<void>;
     await act(async () => {
@@ -2264,7 +2268,11 @@ describe('RoomInput', () => {
 
     const reopened = await mount();
     expect(reopened.view).not.toBe(view);
-    stageComposerText('Second message');
+    await act(async () => {
+      stageComposerText('Second message');
+      editorOutputState.emptyEditor = false;
+      customEditorState.props!.onChange?.();
+    });
     resetEditorOnNextSend();
     await act(async () => {
       void getPrimarySendButton(reopened.renderer).props.onClick();

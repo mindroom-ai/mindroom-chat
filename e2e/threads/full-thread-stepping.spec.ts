@@ -157,7 +157,11 @@ test('full-screen stepping leaves an invalid title draft available to correct', 
 
 test('full-screen stepping cannot drop an attachment or reply draft', async ({ page }) => {
   test.setTimeout(180_000);
-  const [, second, third] = (await openOrchard(page, 'staged', 1280)) as [string, string, string];
+  const [, second, third] = (await openOrchard(page, 'staged_attachment', 1280)) as [
+    string,
+    string,
+    string,
+  ];
   await card(page, second).click();
   await expect(banner(page)).toBeVisible();
 
@@ -272,7 +276,7 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
 
 test('cross-room stepping waits for attachment preparation', async ({ page }) => {
   test.setTimeout(180_000);
-  const { roots, order, listed } = await openAcrossRooms(page, 'all', 'preparing');
+  const { roots, order, listed } = await openAcrossRooms(page, 'all', 'preparing_attachment');
   const initial = await order();
   const boundary = initial.findIndex(
     (id, i) => i + 1 < initial.length && roots.get(id) !== roots.get(initial[i + 1]!)

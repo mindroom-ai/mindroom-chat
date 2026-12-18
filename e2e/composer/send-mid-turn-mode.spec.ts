@@ -139,12 +139,9 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   await page.keyboard.type('Queue followup');
   await expect.soft(room).toHaveText(roomDraft, { timeout: 2_000 });
   await expect(composer(page)).toHaveText('Queue followup', { timeout: 2_000 });
-  await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.press('Backspace');
 
-  // A tap sends with the default.
-  await composer(page).click();
-  await page.keyboard.type('And the south breakwater.');
+  // Replace the follow-up draft so a tap still tests the default mode with a new message.
+  await composer(page).fill('And the south breakwater.');
   await sendButton(page).click();
   const tapped = await sentContent(reader.accessToken, roomId, 'And the south breakwater.');
   expect(tapped['io.mindroom.mid_turn']).toBe('auto');
