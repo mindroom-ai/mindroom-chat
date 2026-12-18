@@ -240,7 +240,8 @@ test('answering the last question folds the turn without losing the selected rep
     formatted_body:
       Array.from(
         { length: rows },
-        (_, i) => `<p>${i + 1}. Checked the sorting rules and verified the dates for this batch.</p>`
+        (_, i) =>
+          `<p>${i + 1}. Checked the sorting rules and verified the dates for this batch.</p>`
       ).join('') + ending,
   });
   const reply = (body: string, content: Record<string, unknown>) =>
@@ -294,16 +295,38 @@ test('answering the last question folds the turn without losing the selected rep
     await route.continue();
   });
   const choice = card.getByRole('button', { name: /Spreadsheet/ });
+  const visibility = await paragraph.evaluateHandle((element) => {
+    const viewport = element.closest<HTMLElement>('[data-thread-header-scroller]')!;
+    let firstHidden: { top: number; bottom: number; scrollTop: number } | null = null;
+    let frame: number;
+    const sample = () => {
+      const { top, bottom } = element.getBoundingClientRect();
+      const clip = viewport.getBoundingClientRect();
+      if (!element.isConnected || top < clip.top - 1 || bottom > clip.bottom + 1) {
+        firstHidden ??= { top, bottom, scrollTop: viewport.scrollTop };
+      }
+      frame = requestAnimationFrame(sample);
+    };
+    sample();
+    return {
+      stop: () => {
+        cancelAnimationFrame(frame);
+        return firstHidden;
+      },
+    };
+  });
   try {
     await choice.click();
     await expect(choice).toHaveAttribute('aria-pressed', 'true');
     await expect(scroller.locator('[data-turn-break]')).toContainText('4 earlier messages');
-    await expect(paragraph).toBeInViewport({ ratio: 1 });
     expect(await readSelection()).toBe(selection);
   } finally {
     release();
   }
   await expect(card.getByRole('button')).toHaveCount(1);
-  await expect(paragraph).toBeInViewport({ ratio: 1 });
   await expect.poll(gap).toBeLessThanOrEqual(2);
+  const firstHidden = await visibility.evaluate(
+    ({ stop }) => new Promise((resolve) => requestAnimationFrame(() => resolve(stop())))
+  );
+  expect(firstHidden, 'selected paragraph was offscreen during the answer').toBeNull();
 });
