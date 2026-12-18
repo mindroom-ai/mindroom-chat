@@ -34,11 +34,21 @@ Combine it with existing positions without moving backwards, including when a fi
 Clear it with the account and tolerate unavailable storage.
 A read on another device that has not arrived yet can still change the next visit, not move the current one.
 
-The timeline maps the decision to a visible row and freezes the opening target once.
+One visit decision freezes the destination and the eligible receipt target from the same window of events.
+For both the root and replies, a missing named event leaves the boundary unknown unless independent evidence already settles it.
+The time a receipt was posted cannot establish which message it covers.
+A pending first decryption anywhere in the range to acknowledge prevents an opening receipt across that event, even outside the mounted viewport.
+This does not delay showing a readable first row.
+
 The existing viewport owner places the divider or Latest and gives way to reader actions.
+A measured divider landing ends placement but is not a reader request to follow Latest, even when the whole message fits.
+Only a successful visible landing can commit the frozen opening receipt, not a timeout or the loss of placement ownership.
+The divider stays with the visit, but a later edit cannot enlarge the snapshot.
 The existing 1,500 ms cutoff always reveals available content and ends unread selection without a speculative opening receipt.
 Ordinary Latest placement still owns a caught-up opening when an answer grows after reveal or when the first page arrives after the cutoff.
-A recovered unread finish on a revealed read placeholder instead keeps the start of the answer in view until the reader reaches the end.
+A recovered unread finish keeps the start of the answer in view whether the placeholder was read before opening or first shown on this visit.
+The viewport owner decides before the replacement changes geometry, independently of the placeholder receipt request.
+A deliberate return to Latest still follows the answer.
 No second timer, full-history fetch, extra sync request or post-reveal unread jump is needed.
 
 ## Proof
@@ -47,3 +57,5 @@ Hold live sync across a cold open while delivering real thread history, then che
 Repeat after an acknowledged Jump with a stale saved sync, and with a failed receipt that must not survive reload.
 Check a delayed first page, a delayed long answer, an encrypted row that cannot yet render, arrival while reading above, Back and pane handoff.
 Exercise both desktop and narrow Chromium and WebKit.
+Check both placeholder starting states against deliberate return to Latest, and inspect actual receipt targets before and after the finish arrives.
+Resolve an initially absent main receipt target on either side of the root and verify that the posting time never chooses the destination.
