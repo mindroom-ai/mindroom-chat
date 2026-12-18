@@ -1,12 +1,24 @@
 import { atom, type createStore } from 'jotai';
 import { type MatrixClient, type Room } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import type { TUploadItem } from '../matrix/state/upload';
 
 export type PendingUploadStop = 'restore' | 'dispose';
+
+export type SendDraftSnapshot = { fragment?: Descendant[] };
+
+export const takeSendDraftSnapshot = (draft?: SendDraftSnapshot): Descendant[] | undefined => {
+  if (!draft) return undefined;
+  const { fragment } = draft;
+  draft.fragment = undefined;
+  return fragment;
+};
 export type PendingUploadSend = {
   room: Room;
   caption?: string;
+  /** One recoverable draft, distinct from the wire caption and its row preview. */
+  captionDraft?: SendDraftSnapshot;
   items: TUploadItem[];
   cancellable: boolean;
   active: () => boolean;
@@ -29,8 +41,13 @@ export const claimPendingUpload = (
   store: ReturnType<typeof createStore>,
   key: string,
   mx: MatrixClient,
-  details: Pick<PendingUploadSend, 'room' | 'caption' | 'items'>,
-  onFinish: (stop?: PendingUploadStop, awaitingDelivery?: true) => void
+  {
+    captionDraft,
+    ...details
+  }: Pick<PendingUploadSend, 'room' | 'caption' | 'items'> & {
+    captionDraft?: Descendant[];
+  },
+  onFinish: (stop?: PendingUploadStop, restoredCaption?: Descendant[]) => void
 ): PendingUploadSend | undefined => {
   if (store.get(pendingUploadSendsAtom).has(key) || isClientClosed(mx)) return undefined;
   const publish = (value?: PendingUploadSend) => {
@@ -41,6 +58,7 @@ export const claimPendingUpload = (
   };
   const pending: PendingUploadSend = {
     ...details,
+    captionDraft: captionDraft ? { fragment: captionDraft } : undefined,
     cancellable: true,
     active: () => store.get(pendingUploadSendsAtom).get(key) === pending,
     admit: () => {
@@ -57,7 +75,9 @@ export const claimPendingUpload = (
       if (!pending.active()) return;
       publish();
       unhook();
-      if (stop && pending.abortSession?.(stop)) onFinish(stop, true);
+      const restore = stop && !pending.abortSession?.(stop);
+      const fragment = restore ? takeSendDraftSnapshot(pending.captionDraft) : undefined;
+      if (fragment) onFinish(stop, fragment);
       else onFinish(stop);
     },
     replace: (old, next) => {

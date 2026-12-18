@@ -3057,6 +3057,7 @@ describe('RoomInput', () => {
   it.each([
     'keep sending',
     'switch after cancelling',
+    'switch with queued attachment',
     'switch',
     'client close',
     'logout',
@@ -3117,11 +3118,22 @@ describe('RoomInput', () => {
           }
         }
         const followUp = 'Independent typed follow-up';
+        const hasAttachment = exit === 'switch with queued attachment';
+        if (hasAttachment) {
+          const later = createUploadItem(new File(['file'], 'later.txt'));
+          act(() => {
+            store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item: later });
+            store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
+          });
+        }
         stageComposerText(followUp);
         resetEditorOnNextSend();
         await submitComposer();
         expect(getEditorText()).toBe('');
         expect(mxState.sendMessage).not.toHaveBeenCalled();
+        const queued = [...store.get(pendingUploadSendsAtom).values()];
+        expect(queued).toHaveLength(Number(hasAttachment));
+        expect(queued[0]?.abortSession).toBeUndefined();
 
         const newer = 'Newer work';
         stageComposerText(newer);
@@ -3153,9 +3165,12 @@ describe('RoomInput', () => {
         await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
         expect(mxState.cancelUpload).toHaveBeenCalledExactlyOnceWith(upload.promise);
         expect(mxState.sendMessage).not.toHaveBeenCalled();
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
         const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+        // The queued batch restores when its row is disposed, before the upload slot wakes.
+        const captions = hasAttachment ? [followUp, typed] : [typed, followUp];
         expect(store.get(draft)).toEqual(
-          (exit === 'logout' ? [newer] : [newer, typed, followUp]).map((text) => ({
+          (exit === 'logout' ? [newer] : [newer, ...captions]).map((text) => ({
             type: 'paragraph',
             children: [{ text }],
           }))
@@ -3289,82 +3304,105 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['accepts', 'rejects', 'switch during sidecar', 'logout during sidecar'] as const)(
-    'settles a pending caption after account exit (%s)',
-    async (outcome) => {
-      const store = createStore();
-      const alice = { userId: USER_ID, sessionId: 'caption-owner' };
-      const bob = { userId: '@bob:example.org', sessionId: 'other-account' };
-      storedSessions.active = alice;
-      storedSessions.list = [alice, bob];
-      const threadId = '$pending-caption';
-      const { renderer, view, mx, room, useClient } = await renderFullThreadComposer(
-        store,
-        threadId
+  it.each([
+    'accepts',
+    'rejects',
+    'partial batch accepts',
+    'partial batch rejects',
+    'switch during sidecar',
+    'logout during sidecar',
+  ] as const)('settles a pending caption after account exit (%s)', async (outcome) => {
+    const store = createStore();
+    const alice = { userId: USER_ID, sessionId: 'caption-owner' };
+    const bob = { userId: '@bob:example.org', sessionId: 'other-account' };
+    storedSessions.active = alice;
+    storedSessions.list = [alice, bob];
+    const threadId = '$pending-caption';
+    const { renderer, view, mx, room, useClient } = await renderFullThreadComposer(store, threadId);
+    // Without a local echo, the request must succeed before the timeline owns the caption.
+    room.getEventForTxnId = () => undefined;
+    try {
+      const partial = outcome.startsWith('partial batch');
+      const preparing = outcome.endsWith('sidecar');
+      const removed = outcome === 'logout during sidecar';
+      const accepts = outcome.endsWith('accepts');
+      const uploads = (partial ? ['companion.txt', 'failed.txt'] : ['companion.txt']).map(
+        (name) => new File(['attachment'], name)
       );
-      // A send without a local echo is not owned by the timeline until its request succeeds.
-      room.getEventForTxnId = () => undefined;
-      try {
-        const companion = new File(['attachment'], 'companion.txt');
-        act(() => {
-          store.set(composerUploadItemsAtom(ROOM_ID, view), {
-            type: 'PUT',
-            item: createUploadItem(companion),
-          });
-          store.set(roomUploadAtomFamily(companion), { mxc: 'mxc://mindroom/companion' });
-        });
-        const preparing = outcome.endsWith('sidecar');
-        const removed = outcome === 'logout during sidecar';
-        const gate = createDeferred<{ event_id: string }>();
-        const sidecar = createDeferred<{ content_uri: string }>();
-        if (preparing) mxState.uploadContent.mockReturnValueOnce(sidecar.promise);
-        mxState.sendMessage
-          .mockResolvedValueOnce({ event_id: '$companion' })
-          .mockReturnValueOnce(gate.promise);
-        const caption = preparing ? 'Long pending caption '.repeat(4_000) : 'pending caption';
-        stageComposerText(caption);
-        resetEditorOnNextSend();
-        let sending!: Promise<void>;
-        await act(async () => {
-          sending = getPrimarySendButton(renderer).props.onClick();
-        });
-        if (preparing) await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledOnce());
-        else
-          await vi.waitFor(() =>
-            expect(mxState.sendMessage.mock.calls[1]?.[1]).toMatchObject({ body: caption })
-          );
-        const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
-        const nextDraft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(bob.userId, ROOM_ID, threadId));
-        await act(async () => {
-          markClientDeactivated(mx);
-          storedSessions.active = bob;
-          if (removed) storedSessions.list = [bob];
-          forgetComposerStateOfSession(store);
-          renderer.unmount();
-        });
-        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
-        if (!preparing) expect(store.get(draft)).toEqual([]);
-        await act(async () => {
-          if (preparing) sidecar.resolve({ content_uri: 'mxc://mindroom/late' });
-          else if (outcome === 'accepts') gate.resolve({ event_id: '$caption' });
-          else gate.reject(new Error('caption rejected by Matrix'));
-          await sending;
-        });
-        expect(mxState.sendMessage).toHaveBeenCalledTimes(preparing ? 1 : 2);
-        expect(store.get(nextDraft)).toEqual([]);
-        expect(store.get(draft)).toEqual(
-          outcome === 'accepts' || removed
-            ? []
-            : [{ type: 'paragraph', children: [{ text: caption }] }]
-        );
-      } finally {
-        act(() => renderer.unmount());
-        useClient.mockRestore();
-        storedSessions.active = undefined;
-        storedSessions.list = [];
+      const board = composerUploadItemsAtom(ROOM_ID, view);
+      act(() => {
+        for (const file of uploads) {
+          store.set(board, { type: 'PUT', item: createUploadItem(file) });
+          store.set(roomUploadAtomFamily(file), { mxc: `mxc://mindroom/${file.name}` });
+        }
+      });
+      const delivery = createDeferred<{ event_id: string }>();
+      const sidecar = createDeferred<{ content_uri: string }>();
+      if (preparing) mxState.uploadContent.mockReturnValueOnce(sidecar.promise);
+      mxState.sendMessage.mockResolvedValueOnce({ event_id: '$companion' });
+      if (partial) {
+        mxState.sendMessage.mockRejectedValueOnce(new Error('second file rejected by Matrix'));
       }
+      mxState.sendMessage.mockReturnValueOnce(delivery.promise);
+      const caption = preparing ? 'Long pending caption '.repeat(4_000) : 'pending caption';
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      if (preparing) await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledOnce());
+      else
+        await vi.waitFor(() =>
+          expect(mxState.sendMessage.mock.calls[uploads.length]?.[1]).toMatchObject({ body: caption })
+        );
+      const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+      const nextDraft = roomIdToMsgDraftAtomFamily(
+        getRoomInputDraftKey(bob.userId, ROOM_ID, threadId)
+      );
+      if (partial) {
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+        expect(store.get(board)).toMatchObject([{ file: uploads[1], deliveryError: expect.any(String) }]);
+        act(() => {
+          stageComposerText('Newer thread draft');
+          editorOutputState.emptyEditor = false;
+          customEditorState.props!.onChange?.();
+        });
+      }
+      const beforeExit = partial
+        ? [{ type: 'paragraph', children: [{ text: 'Newer thread draft' }] }]
+        : [];
+      expect(store.get(draft)).toEqual(beforeExit);
+      await act(async () => {
+        if (removed) markClientDeactivated(mx); // Logout deactivates before removing the record.
+        storedSessions.active = bob;
+        if (removed) storedSessions.list = [bob];
+        forgetComposerStateOfSession(store);
+      });
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      if (!preparing) expect(store.get(draft)).toEqual(beforeExit);
+      await act(async () => {
+        if (preparing) sidecar.resolve({ content_uri: 'mxc://mindroom/late' });
+        else if (accepts) delivery.resolve({ event_id: '$caption' });
+        else delivery.reject(new Error('caption rejected by Matrix'));
+        await sending;
+      });
+      expect(
+        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+      ).toEqual([...uploads.map(({ name }) => name), ...(preparing ? [] : [caption])]);
+      expect(store.get(nextDraft)).toEqual([]);
+      expect(store.get(draft)).toEqual(
+        accepts || removed
+          ? beforeExit
+          : [...beforeExit, { type: 'paragraph', children: [{ text: caption }] }]
+      );
+    } finally {
+      act(() => renderer.unmount());
+      useClient.mockRestore();
+      storedSessions.active = undefined;
+      storedSessions.list = [];
     }
-  );
+  });
 
   it('keeps the combined send pending and completes it after the composer unmounts', async () => {
     const store = createStore();
