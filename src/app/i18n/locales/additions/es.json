@@ -963,6 +963,8 @@
         "shareAgentError": "Se dejó de compartir la pantalla. No se pudo verificar la conexión para compartir la pantalla con el agente. Espera a que se una y vuelve a intentarlo.",
         "shareWithAgent": "Compartir con {{agent}}",
         "shareUnavailable": "Se necesitan la app de Mac en macOS 15.2 o posterior, una llamada privada con el agente y una ventana compatible.",
+        "shareNoWindows": "Abre una ventana de una app compatible como TextEdit en este escritorio y vuelve a intentarlo.",
+        "shareUnverified": "No se pudo verificar si es seguro compartir. Haz clic fuera de los campos de contraseña, cierra las ventanas protegidas y vuelve a intentarlo.",
         "shareProtected": "Se dejó de compartir por privacidad. Cierra las ventanas protegidas antes de volver a compartir.",
         "screenShareStoppedInBackground": "Se detuvo la pantalla compartida al salir de la aplicación.",
         "shareAgain": "Compartir de nuevo",
