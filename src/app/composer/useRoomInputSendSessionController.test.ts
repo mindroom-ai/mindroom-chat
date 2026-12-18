@@ -24,6 +24,7 @@ import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import { parseLongTextJsonSidecar } from '../matrix/protocol/longText';
 import { threadForkContent, type ThreadForkRef } from '../event-store/threads/threadFork';
+import { deferred as createDeferred } from '../threads/open/test-utils/deferred';
 import {
   StartRoomInputSendSessionOptions,
   openedThreadParkKey,
@@ -55,7 +56,6 @@ vi.mock('../editor/utils', async (importOriginal) => ({
 
 type HarnessApi = {
   selectedFilesRef: MutableRefObject<TUploadItem[]>;
-  sendSessionFilesRef: MutableRefObject<TUploadContent[]>;
   sendSessionUploadItemsRef: MutableRefObject<TUploadItem[]>;
   uploadsRef: MutableRefObject<Upload[]>;
   mountedRef: MutableRefObject<boolean>;
@@ -68,16 +68,8 @@ type HarnessApi = {
 
 const createFile = (name: string) => new File(['content'], name, { type: 'text/plain' });
 
-const createDeferred = <T>() => {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((promiseResolve, promiseReject) => {
-    resolve = promiseResolve;
-    reject = promiseReject;
-  });
-
-  return { promise, resolve, reject };
-};
+const enrolledFiles = ({ sendSessionUploadItemsRef }: HarnessApi) =>
+  sendSessionUploadItemsRef.current.map(({ file }) => file);
 
 const createUploadItem = (file: File, prepError?: MatrixError): TUploadItem => ({
   file,
@@ -194,7 +186,6 @@ const TestHarness = ({
   buildUploadMessageContent?: BuildUploadMessageContent;
 }) => {
   const selectedFilesRef = useRef<TUploadItem[]>([]);
-  const sendSessionFilesRef = useRef<TUploadContent[]>([]);
   const sendSessionUploadItemsRef = useRef<TUploadItem[]>([]);
   const uploadsRef = useRef<Upload[]>([]);
   const mountedRef = useRef(true);
@@ -204,9 +195,6 @@ const TestHarness = ({
         const dropped = new Set(files);
         sendSessionUploadItemsRef.current = sendSessionUploadItemsRef.current.filter(
           (item) => !dropped.has(item.file)
-        );
-        sendSessionFilesRef.current = sendSessionFilesRef.current.filter(
-          (file) => !dropped.has(file)
         );
       }),
     []
@@ -228,12 +216,10 @@ const TestHarness = ({
       },
       enroll: (items) => {
         const known = new Set(sendSessionUploadItemsRef.current.map((item) => item.file));
-        const next = [
+        sendSessionUploadItemsRef.current = [
           ...sendSessionUploadItemsRef.current,
           ...items.filter((item) => !known.has(item.file)),
         ];
-        sendSessionUploadItemsRef.current = next;
-        sendSessionFilesRef.current = next.map((item) => item.file);
       },
       clearEnrollment: clearEnrollmentSpy,
       protectPasteItems: () => () => {},
@@ -249,9 +235,6 @@ const TestHarness = ({
       remove: (_roomId, uploadList) => {
         selectedFilesRef.current = selectedFilesRef.current.filter(
           (item) => !uploadList.includes(item.file)
-        );
-        sendSessionFilesRef.current = sendSessionFilesRef.current.filter(
-          (file) => !uploadList.includes(file)
         );
         sendSessionUploadItemsRef.current = sendSessionUploadItemsRef.current.filter(
           (item) => !uploadList.includes(item.file)
@@ -292,7 +275,6 @@ const TestHarness = ({
   useEffect(() => {
     onReady({
       selectedFilesRef,
-      sendSessionFilesRef,
       sendSessionUploadItemsRef,
       uploadsRef,
       mountedRef,
@@ -303,6 +285,21 @@ const TestHarness = ({
 
   return null;
 };
+
+const claimTestUpload = (
+  key: string,
+  mx: Parameters<typeof TestHarness>[0]['mx'],
+  items: TUploadItem[],
+  onFinish: Parameters<typeof claimPendingUpload>[4],
+  captionDraft?: Descendant[]
+) =>
+  claimPendingUpload(
+    getDefaultStore(),
+    key,
+    mx as never,
+    { room: { roomId: '!room:example.org' } as never, items, captionDraft },
+    onFinish
+  );
 
 const renderHarness = (
   options: {
@@ -864,13 +861,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
       for (const key of ['cancelled-first', 'cancelled-second']) {
         const items = [createUploadItem(createFile(`${key}.txt`))];
         const captionDraft: Descendant[] = [{ type: 'paragraph', children: [{ text: key }] }];
-        const pending = claimPendingUpload(
-          getDefaultStore(),
-          key,
-          mx as never,
-          { room: { roomId: '!room:example.org' } as never, items, captionDraft },
-          finished
-        )!;
+        const pending = claimTestUpload(key, mx, items, finished, captionDraft)!;
         await api.startSendSession({
           pending,
           batch: { fileItems: items },
@@ -943,7 +934,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     await act(async () => {
       await again.api.processSendSession();
     });
-    await vi.waitFor(() => expect(again.api.sendSessionFilesRef.current).toEqual([queued]));
+    await vi.waitFor(() => expect(enrolledFiles(again.api)).toEqual([queued]));
     expect(sentBodies(mx)).toEqual(['first.txt', 'queued text']);
     again.api.uploadsRef.current[1] = successUpload(queued);
     await act(async () => {
@@ -1209,7 +1200,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     const again = mountAgain();
     // The file shows on its board again, claimed by the send it took over.
     expect(again.api.selectedFilesRef.current.map((item) => item.file)).toEqual([file]);
-    expect(again.api.sendSessionFilesRef.current).toEqual([file]);
+    expect(enrolledFiles(again.api)).toEqual([file]);
 
     // Cancelled there, as the card's cancel removes it.
     again.api.selectedFilesRef.current = [];
@@ -1322,7 +1313,6 @@ describe('useRoomInputSendSessionController active session query', () => {
       expect(mx.sendMessage).toHaveBeenCalledTimes(expectedBodies.length);
       expect(sentBodies(mx)).toEqual([...expectedBodies]);
       expect(api.hasActiveSendSession()).toBe(false);
-      expect(api.sendSessionFilesRef.current).toEqual([]);
       expect(api.sendSessionUploadItemsRef.current).toEqual([]);
     }
   );
@@ -1431,7 +1421,7 @@ describe('useRoomInputSendSessionController prep-error uploads', () => {
       msgtype: 'm.text',
       body: 'text survives prep failure',
     });
-    expect(api.sendSessionFilesRef.current).toEqual([]);
+    expect(enrolledFiles(api)).toEqual([]);
   });
 
   it('blocks text containing a failed paste marker until the failed paste upload is removed', async () => {
@@ -2311,15 +2301,7 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
       const items = [createUploadItem(file)];
       api.selectedFilesRef.current = items;
       api.uploadsRef.current = [successUpload(file)];
-      const pending = claimed
-        ? claimPendingUpload(
-            getDefaultStore(),
-            'fork-draft',
-            mx as never,
-            { room: { roomId: '!room:example.org' } as never, items },
-            vi.fn()
-          )
-        : undefined;
+      const pending = claimed ? claimTestUpload('fork-draft', mx, items, vi.fn()) : undefined;
 
       await act(async () => {
         await api.startSendSession({
@@ -2743,16 +2725,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     api.selectedFilesRef.current = items;
     api.uploadsRef.current = [successUpload(file)];
     const submit = () => {
-      const pending = claimPendingUpload(
-        getDefaultStore(),
-        'cancel-build',
-        mx as never,
-        {
-          room: { roomId: '!room:example.org' } as never,
-          items,
-        },
-        vi.fn()
-      )!;
+      const pending = claimTestUpload('cancel-build', mx, items, vi.fn())!;
       const sending = api.startSendSession({
         pending,
         batch: { fileItems: items },
@@ -2796,13 +2769,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
       api.selectedFilesRef.current = items;
       api.uploadsRef.current = [successUpload(file)];
       const finish = vi.fn();
-      const pending = claimPendingUpload(
-        getDefaultStore(),
-        'cancel-thumbnail',
-        mx as never,
-        { room: { roomId: '!room:example.org' } as never, items },
-        finish
-      )!;
+      const pending = claimTestUpload('cancel-thumbnail', mx, items, finish)!;
       const sendText = (body: string) =>
         api.startSendSession({ textContent: { msgtype: 'm.text', body } });
       let imageSend!: Promise<void>;
@@ -2847,13 +2814,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     api.uploadsRef.current = [successUpload(file)];
     mx.uploadContent.mockReturnValueOnce(sidecar.promise);
     const restore = vi.fn();
-    const pending = claimPendingUpload(
-      getDefaultStore(),
-      'close-during-caption',
-      client,
-      { room: { roomId: '!room:example.org' } as never, items },
-      restore
-    )!;
+    const pending = claimTestUpload('close-during-caption', client, items, restore)!;
     let sending!: Promise<void>;
     await act(async () => {
       sending = api.startSendSession({
@@ -3366,18 +3327,12 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     mx.sendMessage
       .mockResolvedValueOnce({ event_id: '$first' })
       .mockRejectedValueOnce(new Error('attachment send failed'));
-    const pending = claimPendingUpload(
-      getDefaultStore(),
-      'thread-retry',
-      mx as never,
-      { room: { roomId: '!room:example.org' } as never, items },
-      vi.fn()
-    )!;
+    const pending = claimTestUpload('thread-retry', mx, items, vi.fn())!;
     await act(async () => {
       await api.startSendSession({ pending, batch: { fileItems: items } });
     });
     expect(pending.active()).toBe(false);
-    expect(api.sendSessionFilesRef.current).toEqual([failed]);
+    expect(enrolledFiles(api)).toEqual([failed]);
 
     await act(async () => {
       await api.startSendSession({
@@ -3387,7 +3342,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
       });
     });
     expect(sentBodies(mx)).toEqual(['first.txt', 'failed.txt', 'Follow-up']);
-    expect(api.sendSessionFilesRef.current).toEqual([failed]);
+    expect(enrolledFiles(api)).toEqual([failed]);
 
     await act(async () => {
       await api.startSendSession();
@@ -3536,7 +3491,6 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
 
     api.selectedFilesRef.current = [item];
     api.sendSessionUploadItemsRef.current = [item];
-    api.sendSessionFilesRef.current = [file];
     api.uploadsRef.current = [{ file, status: UploadStatus.Error, error: err413 }];
 
     await act(async () => {
@@ -3560,11 +3514,11 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     expect(api.selectedFilesRef.current).toEqual([item]);
     if (released) {
       expect(api.clearEnrollment).toHaveBeenCalledWith([file]);
-      expect(api.sendSessionFilesRef.current).toEqual([]);
+      expect(enrolledFiles(api)).toEqual([]);
       expect(onConsumed).toHaveBeenCalledTimes(1);
     } else {
       expect(api.clearEnrollment).not.toHaveBeenCalledWith([file]);
-      expect(api.sendSessionFilesRef.current).toEqual([file]);
+      expect(enrolledFiles(api)).toEqual([file]);
     }
   });
 });

@@ -958,26 +958,11 @@ export const useRoomInputSendSessionController = ({
             return;
           }
 
-          if (step.kind === 'send-text') {
-            try {
-              await sendSessionText(session, sendSlot);
-            } catch (error) {
-              if (sendSlot.session !== session) return;
-              if (!canSendSession(session)) {
-                if (session.failFast && !session.pending) throw error;
-                continue;
-              }
-              if (session.failFast && session.pending) throw error;
-              // Only a text that never got a row of its own fails here.
-              restoreComposerFallback(session);
-              if (session.failFast) {
-                throw error;
-              }
-            }
-            continue;
-          }
-
           try {
+            if (step.kind === 'send-text') {
+              await sendSessionText(session, sendSlot);
+              continue;
+            }
             await sendSessionUpload(sendSlot, session, step.file, step.mxc, step.isRoot);
           } catch (error) {
             if (sendSlot.session !== session) return;
@@ -985,15 +970,21 @@ export const useRoomInputSendSessionController = ({
               if (session.failFast && !session.pending) throw error;
               continue;
             }
+            if (step.kind === 'send-text') {
+              if (session.failFast && session.pending) throw error;
+              // Only a text that never got a row of its own fails here.
+              restoreComposerFallback(session);
+              if (session.failFast) throw error;
+              continue;
+            }
             const { pending } = session;
             if (pending) {
               if (!(error instanceof BeforeSendRefusedError))
                 session.composer.attachments.deliveryError?.(session.roomId, step.file, error);
-              const retryContext = session.threadId ? session.composerContext : undefined;
               if (
                 session.sentFiles.size === 0 ||
                 session.rootEventId ||
-                (session.threadId && !session.composer.showsContext(retryContext))
+                (session.threadId && !session.composer.showsContext(session.composerContext))
               ) {
                 pending.finish('restore');
                 return;
@@ -1132,6 +1123,31 @@ export const useRoomInputSendSessionController = ({
         restoreText(targetComposerContext, composerFallback);
         onTextConsumed?.(composerFallback);
       };
+      const captureDraft = (): SendDraftSnapshot =>
+        pending?.captionDraft ?? {
+          fragment: textContent
+            ? (composerFallback ?? structuredClone(editor.children))
+            : undefined,
+        };
+      const resetComposer = () => {
+        if (composerAlreadyReset) return;
+        resetEditor(editor);
+        resetEditorHistory(editor);
+        sendTypingStatus(false);
+      };
+      const contextWithReply = (reply: IReplyDraft | undefined) =>
+        withForkStart(
+          context ?? {
+            roomId,
+            room,
+            threadId,
+            replyDraft: reply,
+            threadingEnabled,
+            signalBridgedRoom: isSignalBridgeRoom(room),
+          },
+          roomId,
+          forkStart
+        );
       const existingSession = activeSlot.session;
       if (existingSession) {
         if (completeWithinCall) {
@@ -1168,27 +1184,10 @@ export const useRoomInputSendSessionController = ({
         }
         // The composer takes the message now, as it does any message; the reply draft the earlier
         // message took stays with that one.
-        const nextDraft = pending?.captionDraft ?? {
-          fragment: textContent
-            ? (composerFallback ?? structuredClone(editor.children))
-            : undefined,
-        };
-        if (!composerAlreadyReset) {
-          resetEditor(editor);
-          resetEditorHistory(editor);
-          sendTypingStatus(false);
-        }
-        const nextContext = withForkStart(
-          context ?? {
-            roomId,
-            room,
-            threadId,
-            replyDraft: replyDraft === existingSession.replyDraft ? undefined : replyDraft,
-            threadingEnabled,
-            signalBridgedRoom: isSignalBridgeRoom(room),
-          },
-          roomId,
-          forkStart
+        const nextDraft = captureDraft();
+        resetComposer();
+        const nextContext = contextWithReply(
+          replyDraft === existingSession.replyDraft ? undefined : replyDraft
         );
         const nextRootModel = acquireRootModel(nextContext, Boolean(batch?.fileItems.length));
         if (!pending && isSessionStalled(existingSession)) {
@@ -1296,18 +1295,7 @@ export const useRoomInputSendSessionController = ({
       }
       attachments.enroll(sendItems);
 
-      const sendContext = withForkStart(
-        context ?? {
-          roomId,
-          room,
-          threadId,
-          replyDraft,
-          threadingEnabled,
-          signalBridgedRoom: isSignalBridgeRoom(room),
-        },
-        roomId,
-        forkStart
-      );
+      const sendContext = contextWithReply(replyDraft);
       const session = createSendSession(sendContext, sendFiles, {
         textContent,
         midTurnMode: resolvedMidTurnMode,
@@ -1389,15 +1377,8 @@ export const useRoomInputSendSessionController = ({
         // session has snapshotted the text instead of when the text event goes out. Keep a
         // clone of the composer content so a caption that never gets a row of its own can be
         // restored (slate mutates editor.children in place).
-        session.composerFallback = pending?.captionDraft ?? {
-          fragment: composerFallback ?? structuredClone(editor.children),
-        };
-        if (!composerAlreadyReset) {
-          // Start the editor over, and stop the typing indicator, now that its text is captured.
-          resetEditor(editor);
-          resetEditorHistory(editor);
-          sendTypingStatus(false);
-        }
+        session.composerFallback = captureDraft();
+        resetComposer();
       }
       // A send queued in a parked slot or started off-context waits under its own key.
       if (activeSlot.detached) parkSlot(activeSlot, true);

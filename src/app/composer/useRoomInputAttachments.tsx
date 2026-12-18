@@ -403,18 +403,23 @@ export const useRoomInputAttachments = ({
       notify();
     };
 
-    const remove = (targetRoomId: string, files: TUploadContent[]) => {
-      if (files.length === 0 || !active()) return;
-      const removed = new Set(files);
+    const detachFromBoard = (targetRoomId: string, files: TUploadContent[], cancel = false) => {
+      const detached = new Set(files);
       const listAtom = getTargetAtom(targetRoomId);
-      const items = store.get(listAtom).filter((item) => removed.has(item.file));
+      const items = store.get(listAtom).filter((item) => detached.has(item.file));
       // A removed file's compression or upload in flight is cancelled; its card would otherwise finish it.
-      items.forEach((item) => discardStagedUpload(store, mx, item));
+      if (cancel) items.forEach((item) => discardStagedUpload(store, mx, item));
       if (items.length > 0) {
         store.set(listAtom, { type: 'DELETE', item: items });
         keepNames(targetRoomId);
       }
       files.forEach((file) => owners.current.delete(file));
+      return detached;
+    };
+
+    const remove = (targetRoomId: string, files: TUploadContent[]) => {
+      if (files.length === 0 || !active()) return;
+      const removed = detachFromBoard(targetRoomId, files, true);
       claims.forEach((claim) => claim.release(removed));
       syncUploadWatches();
       notify();
@@ -424,14 +429,7 @@ export const useRoomInputAttachments = ({
     // composer's claim, their uploads going on. A composer that went watches nothing again.
     const release = (targetRoomId: string, files: TUploadContent[]) => {
       if (files.length === 0) return;
-      const released = new Set(files);
-      const listAtom = getTargetAtom(targetRoomId);
-      const items = store.get(listAtom).filter((item) => released.has(item.file));
-      if (items.length > 0) {
-        store.set(listAtom, { type: 'DELETE', item: items });
-        keepNames(targetRoomId);
-      }
-      files.forEach((file) => owners.current.delete(file));
+      const released = detachFromBoard(targetRoomId, files);
       enrollment.release(released);
       syncUploadWatches();
       notify();

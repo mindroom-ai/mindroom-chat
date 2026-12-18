@@ -108,12 +108,7 @@ export const getMountedOwner = (
   return set && set.size > 0 ? [...set][set.size - 1] : undefined;
 };
 
-const hasDocContent = (children: Descendant[]): boolean => {
-  if (children.length === 0) return false;
-  const scratch = withInlineElements(createEditor());
-  scratch.children = children;
-  return !isEmptyEditor(scratch);
-};
+const hasDocContent = (children: Descendant[]): boolean => !isEmptyEditor({ children });
 
 /** Merges dictated text into a cloned Slate document off-DOM, keeping inline nodes and marks. */
 export const mergeDictatedDoc = (
@@ -442,6 +437,11 @@ export const startDetachedDictationSend = (
     }
   };
 
+  const restoreAndSettle = (fragment: Descendant[]) => {
+    restoreDraftAndCleanup(fragment);
+    settleJournal();
+  };
+
   const describeVoiceFallbackError = (error: unknown): string => {
     const message = error instanceof Error ? error.message.trim() : '';
     if (
@@ -716,8 +716,7 @@ export const startDetachedDictationSend = (
     const mergedFallback = structuredClone(scratch.children);
     const blockedCommand = detectBlockedSlashCommand(scratch.children);
     if (blockedCommand) {
-      restoreDraftAndCleanup(mergedFallback);
-      settleJournal();
+      restoreAndSettle(mergedFallback);
       if (blockedCommand.kind === 'unknown') {
         getMountedOwner(store, ownerKey)?.onCommandProblem(
           blockedCommand.command,
@@ -730,8 +729,7 @@ export const startDetachedDictationSend = (
     const textContent = composeDetachedTextContent(scratch);
     const activeStaged = getActiveStaged();
     if (!textContent && activeStaged.length === 0) {
-      restoreDraftAndCleanup(input.docSnapshot);
-      settleJournal();
+      restoreAndSettle(input.docSnapshot);
       const mountedOwner = getMountedOwner(store, ownerKey);
       if (mountedOwner) {
         mountedOwner.onNoSpeech();
@@ -752,8 +750,7 @@ export const startDetachedDictationSend = (
         return;
       }
       if (!modelChange.isApplied()) {
-        restoreDraftAndCleanup(mergedFallback);
-        settleJournal();
+        restoreAndSettle(mergedFallback);
         reportUnconfirmedModelChange();
         return;
       }
@@ -761,8 +758,7 @@ export const startDetachedDictationSend = (
 
     const liveRoom = mx.getRoom(roomId);
     if (!liveRoom || (ask && !ask.canSend(liveRoom))) {
-      restoreDraftAndCleanup(mergedFallback);
-      settleJournal();
+      restoreAndSettle(mergedFallback);
       return;
     }
 
@@ -776,10 +772,7 @@ export const startDetachedDictationSend = (
       return;
     }
     if (preparedStaged.status !== 'ready' || (!textContent && preparedStaged.items.length === 0)) {
-      restoreDraftAndCleanup(
-        preparedStaged.status === 'ready' ? input.docSnapshot : mergedFallback
-      );
-      settleJournal();
+      restoreAndSettle(preparedStaged.status === 'ready' ? input.docSnapshot : mergedFallback);
       return;
     }
     const sendStaged = preparedStaged.items;
@@ -1100,8 +1093,7 @@ export const startDetachedDictationSend = (
       input.savedSelection,
       input.pendingMarks
     );
-    restoreDraftAndCleanup(structuredClone(scratch.children));
-    settleJournal();
+    restoreAndSettle(structuredClone(scratch.children));
   }
 
   async function discard(): Promise<void> {

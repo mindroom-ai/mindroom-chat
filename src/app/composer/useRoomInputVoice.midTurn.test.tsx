@@ -201,64 +201,61 @@ it.each([
   { action: 'Retry', change: 'logout' },
   { action: 'Send', change: 'late encryption' },
   { action: 'Retry', change: 'late encryption' },
-])(
-  'keeps the recording after $change during a held voice $action',
-  async ({ action, change }) => {
-    const { mx, enableEncryption, store, getVoice, sendMessage, uploadItem } = setup();
-    const send = () => getVoice().sendAtPress(() => undefined, false);
-    if (action === 'Retry') {
-      sendMessage.mockRejectedValueOnce(new Error('Try again'));
-      await act(async () => {
-        await send();
-      });
-      expect(store.get(pendingVoiceSendDraftAtom)).toBeDefined();
-      sendMessage.mockClear();
-    }
-
-    let finishUpload!: (mxc: string) => void;
-    const upload = new Promise<string>((resolve) => {
-      finishUpload = resolve;
-    });
-    uploadItem.mockClear().mockReturnValueOnce(upload);
-    let sending: Promise<void> | undefined;
-    await act(async () => {
-      sending = send();
-    });
-    expect(uploadItem).toHaveBeenCalledOnce();
-    expect(sendMessage).not.toHaveBeenCalled();
-    const [item] = uploadItem.mock.calls[0]!;
-    const recording = item.originalFile;
-    expect(item.encInfo).toBeUndefined();
-    expect(item.file).toBe(recording);
-
-    await act(async () => {
-      if (change === 'logout') markClientDeactivated(mx);
-      else enableEncryption();
-      finishUpload('mxc://example.org/voice');
-      await sending;
-    });
-    expect(sendMessage).not.toHaveBeenCalled();
-    expect(store.get(pendingVoiceSendDraftAtom)?.file).toBe(recording);
-    expect(store.get(pendingVoiceSendDraftAtom)?.inFlight).toBeUndefined();
-
-    if (change === 'logout') return;
+])('keeps the recording after $change during a held voice $action', async ({ action, change }) => {
+  const { mx, enableEncryption, store, getVoice, sendMessage, uploadItem } = setup();
+  const send = () => getVoice().sendAtPress(() => undefined, false);
+  if (action === 'Retry') {
+    sendMessage.mockRejectedValueOnce(new Error('Try again'));
     await act(async () => {
       await send();
     });
-    expect(uploadItem).toHaveBeenCalledTimes(2);
-    const [retryItem] = uploadItem.mock.calls[1]!;
-    expect(retryItem.originalFile).toBe(recording);
-    expect(retryItem.file).not.toBe(recording);
-    expect(sendMessage).toHaveBeenCalledOnce();
-    const sentContent = sendMessage.mock.calls[0]?.[1];
-    expect(sentContent).toMatchObject({
-      msgtype: 'm.audio',
-      file: { url: 'mxc://example.org/encrypted-voice.ogg', v: 'v2' },
-    });
-    expect(sentContent).not.toHaveProperty('url');
-    expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+    expect(store.get(pendingVoiceSendDraftAtom)).toBeDefined();
+    sendMessage.mockClear();
   }
-);
+
+  let finishUpload!: (mxc: string) => void;
+  const upload = new Promise<string>((resolve) => {
+    finishUpload = resolve;
+  });
+  uploadItem.mockClear().mockReturnValueOnce(upload);
+  let sending: Promise<void> | undefined;
+  await act(async () => {
+    sending = send();
+  });
+  expect(uploadItem).toHaveBeenCalledOnce();
+  expect(sendMessage).not.toHaveBeenCalled();
+  const [item] = uploadItem.mock.calls[0]!;
+  const recording = item.originalFile;
+  expect(item.encInfo).toBeUndefined();
+  expect(item.file).toBe(recording);
+
+  await act(async () => {
+    if (change === 'logout') markClientDeactivated(mx);
+    else enableEncryption();
+    finishUpload('mxc://example.org/voice');
+    await sending;
+  });
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(store.get(pendingVoiceSendDraftAtom)?.file).toBe(recording);
+  expect(store.get(pendingVoiceSendDraftAtom)?.inFlight).toBeUndefined();
+
+  if (change === 'logout') return;
+  await act(async () => {
+    await send();
+  });
+  expect(uploadItem).toHaveBeenCalledTimes(2);
+  const [retryItem] = uploadItem.mock.calls[1]!;
+  expect(retryItem.originalFile).toBe(recording);
+  expect(retryItem.file).not.toBe(recording);
+  expect(sendMessage).toHaveBeenCalledOnce();
+  const sentContent = sendMessage.mock.calls[0]?.[1];
+  expect(sentContent).toMatchObject({
+    msgtype: 'm.audio',
+    file: { url: 'mxc://example.org/encrypted-voice.ogg', v: 'v2' },
+  });
+  expect(sentContent).not.toHaveProperty('url');
+  expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+});
 
 describe('useRoomInputVoice mid-turn mode', () => {
   it('sends standalone voice with an explicit pick or the default midTurnSend setting', async () => {

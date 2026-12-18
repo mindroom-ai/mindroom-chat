@@ -32,6 +32,7 @@ import {
 } from '../../navigation/conversationView';
 import { useAppThreadDraft } from '../../room/threadHandoff';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from '../../threads/all/roomCatalog';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import { pendingUploadSendsAtom } from '../pendingUploadSend';
@@ -124,14 +125,6 @@ vi.mock('../../ui/IconTooltip', () => ({
   IconTooltip: ({ children }: { children: (ref: () => void) => React.ReactNode }) =>
     children(() => undefined),
 }));
-
-const deferred = <T,>() => {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-};
 
 const makeDoc = (text = ''): Descendant[] => [
   { type: 'paragraph', children: [{ text }] } as unknown as Descendant,
@@ -1366,18 +1359,19 @@ describe('dictationSendHandoff', () => {
   });
 
   it.each([
-    ['text', true, 'paste', undefined],
-    ['text', false, 'none', undefined],
-    ['voice', true, 'paste', undefined],
-    ['voice', false, 'none', undefined],
-    ['voice', true, 'voice', undefined],
-    ['voice', true, 'caption', undefined],
-    ['voice', true, 'voice', 'ambiguous owner'],
-    ['voice', true, 'voice', 'different homeserver'],
-    ['voice', true, 'voice', 'replacement device'],
+    ['text', 'paste', undefined],
+    ['text', 'none', undefined],
+    ['voice', 'paste', undefined],
+    ['voice', 'none', undefined],
+    ['voice', 'voice', undefined],
+    ['voice', 'caption', undefined],
+    ['voice', 'voice', 'ambiguous owner'],
+    ['voice', 'voice', 'different homeserver'],
+    ['voice', 'voice', 'replacement device'],
   ] as const)(
-    'only restores unsent draft content after a dictation %s send exits (paste accepted: %s, last delivery: %s, owner change: %s)',
-    async (mode, accepted, lastDelivery, ownerChange) => {
+    'only restores unsent draft content after a dictation %s send exits (last delivery: %s, owner change: %s)',
+    async (mode, lastDelivery, ownerChange) => {
+      const accepted = lastDelivery !== 'none';
       const store = createStore();
       const room = makeRoom(
         `!paste-${mode}-${accepted ? 'accepted' : 'unsent'}-${lastDelivery}-${ownerChange?.replaceAll(' ', '-') ?? 'retained'}:example.org`
@@ -1385,13 +1379,8 @@ describe('dictationSendHandoff', () => {
       const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
       const draft = roomIdToMsgDraftAtomFamily(key);
       const paste = { id: 'paste-a3f19c', chars: 100, fileName: 'mindroom-paste-a3f19c.txt' };
-      const file = new File(['x'.repeat(paste.chars)], paste.fileName, { type: 'text/plain' });
-      const item: TUploadItem = {
-        file,
-        originalFile: file,
-        encInfo: undefined,
-        metadata: { markedAsSpoiler: false, mindroomPasteAttachment: paste },
-      };
+      const item = makeFileItem(paste.fileName, 'text/plain', 'x'.repeat(paste.chars));
+      item.metadata.mindroomPasteAttachment = paste;
       const transcript = 'dictated words';
       const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
         missingAudioPartialText: transcript,
@@ -1400,7 +1389,7 @@ describe('dictationSendHandoff', () => {
       const put = deferred<void>();
       const handoff = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
         await put.promise;
-        if (accepted) options?.onUploadSent?.(file);
+        if (accepted) options?.onUploadSent?.(item.file);
         if (lastDelivery === 'voice' || lastDelivery === 'caption') {
           options?.onUploadSent?.(voiceItem.file);
         }
@@ -2660,7 +2649,6 @@ describe('dictationSendHandoff', () => {
           roomId,
           threadId,
           threadingEnabled: true,
-          savedSelection: null,
           commands: {},
           takeRootModelDraft: () => undefined,
           createVoiceUploadItems: defaultCreateVoiceUploadItems(),

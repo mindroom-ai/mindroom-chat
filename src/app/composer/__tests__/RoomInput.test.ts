@@ -1079,6 +1079,9 @@ const getPrimarySendButton = (renderer: ReactTestRenderer) =>
     (node) => node.type === 'button' && node.props['aria-label'] === 'Send message'
   );
 
+const sentBodies = () =>
+  mxState.sendMessage.mock.calls.map(([, content]) => (content as { body?: string }).body);
+
 const floatingAiEdit = (renderer: ReactTestRenderer) =>
   renderer.root.findAllByType(ComposerAiEdit).find((edit) => edit.props.floating);
 
@@ -1312,17 +1315,17 @@ afterEach(() => {
   typingState.sendTypingStatus.mockReset();
 });
 
+const appThreadProps = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+
 const renderFullThreadComposer = async (
   store: ReturnType<typeof createStore>,
   threadId: string,
-  accountIds?: [owner: string, next: string]
+  [ownerSessionId, nextSessionId]: [owner: string, next: string]
 ) => {
-  if (accountIds) {
-    const alice = { userId: USER_ID, sessionId: accountIds[0] };
-    const bob = { userId: '@bob:example.org', sessionId: accountIds[1] };
-    storedSessions.active = alice;
-    storedSessions.list = [alice, bob];
-  }
+  const alice = { userId: USER_ID, sessionId: ownerSessionId };
+  const bob = { userId: '@bob:example.org', sessionId: nextSessionId };
+  storedSessions.active = alice;
+  storedSessions.list = [alice, bob];
   const room: Room = createRoom();
   room.findEventById = () => undefined;
   mxState.getRoom.mockReturnValue(room);
@@ -1363,7 +1366,7 @@ const renderFullThreadComposer = async (
     storedSessions.active = undefined;
     storedSessions.list = [];
   };
-  return { ...(await mount()), mount, mx, room, useClient, restoreAccount };
+  return { ...(await mount()), mount, mx, room, bob, restoreAccount };
 };
 
 describe('RoomInput', () => {
@@ -1951,7 +1954,7 @@ describe('RoomInput', () => {
 
   it.each([false, true])('clears only its own reply after Back (%s)', async (reselected) => {
     const store = createStore();
-    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const props = appThreadProps;
     const item = createUploadItem(new File(['notes'], 'slow.txt'));
     const files = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
     const media = createDeferred<{ content_uri: string }>();
@@ -1990,7 +1993,7 @@ describe('RoomInput', () => {
 
   it('keeps a claimed send on its thread through Back, forward preview, commit, Cancel, and reopen', async () => {
     const store = createStore();
-    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const props = appThreadProps;
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
     const item = createUploadItem(new File(['notes'], 'slow.txt'));
     const upload = createDeferred<{ content_uri: string }>();
@@ -2164,7 +2167,7 @@ describe('RoomInput', () => {
 
   it('keeps a rejected app thread attachment after a same-root SDK view closes', async () => {
     const store = createStore();
-    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const props = appThreadProps;
     const item = createUploadItem(new File(['notes'], 'orchard.txt'));
     store.set(composerUploadItemsAtom(ROOM_ID, props.appDraftView), { type: 'PUT', item });
     store.set(roomUploadAtomFamily(item.file), { mxc: 'mxc://mindroom/orchard' });
@@ -2195,7 +2198,7 @@ describe('RoomInput', () => {
     const room: Room = createRoom();
     let encrypted = false;
     room.hasEncryptionStateEvent = () => encrypted;
-    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread', room };
+    const props = { ...appThreadProps, room };
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
     const [item] = await createRoomUploadItems([new File(['notes'], 'orchard.txt')], room);
     const { renderer } = await renderRoomInput(store, props);
@@ -2234,7 +2237,7 @@ describe('RoomInput', () => {
     });
     const store = createStore();
     const room: Room = createRoom();
-    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread', room };
+    const props = { ...appThreadProps, room };
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
     const item = createUploadItem(new File(['notes'], 'orchard.txt'));
     mxState.uploadContent.mockRejectedValueOnce(new Error('Upload offline'));
@@ -2899,7 +2902,7 @@ describe('RoomInput', () => {
       const store = createStore();
       const room: Room = createRoom();
       mxState.getRoom.mockReturnValue(room);
-      const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread', room };
+      const props = { ...appThreadProps, room };
       const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
       const { file, raw, item, stageCaption } = createPasteFixture();
       const { renderer } = await renderRoomInput(store, props);
@@ -2962,7 +2965,7 @@ describe('RoomInput', () => {
       room.findEventById = () => undefined;
       mxState.getRoom.mockReturnValue(room);
       const threadId = action === 'Send as Voice' ? '$voice-fallback' : `$finish-${ready}`;
-      const props = { view: 'column', appDraftView: 'app-orchard', threadId, room };
+      const props = { ...appThreadProps, threadId, room };
       const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
       const key = appThreadDictationSendKey(
         getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId)
@@ -3098,7 +3101,7 @@ describe('RoomInput', () => {
 
   it('keeps a failed Finish & Send attachment for its retry after Back, reopen and a new Send', async () => {
     const store = createStore();
-    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const props = appThreadProps;
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
     const key = appThreadDictationSendKey(
       getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId)
@@ -3139,9 +3142,7 @@ describe('RoomInput', () => {
     stageComposerText('Unrelated text');
     editorOutputState.emptyEditor = false;
     await submitComposer();
-    const bodies = () =>
-      mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body);
-    const sentBeforeRetry = bodies();
+    const sentBeforeRetry = sentBodies();
     const filesBeforeRetry = store.get(board);
     const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
     const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
@@ -3153,7 +3154,7 @@ describe('RoomInput', () => {
     expect(session.retryFailed).toHaveBeenCalledOnce();
     expect(sentBeforeRetry).toEqual(['Unrelated text']);
     expect(filesBeforeRetry).toEqual([item]);
-    expect(bodies()).toEqual([
+    expect(sentBodies()).toEqual([
       'Unrelated text',
       file.name,
       expect.stringContaining(`Paste: ${raw}`),
@@ -3165,7 +3166,7 @@ describe('RoomInput', () => {
 
   it('delivers a claimed voice paste once when the thread is reopened and edited mid-send', async () => {
     const store = createStore();
-    const props = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+    const props = appThreadProps;
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
     const { file, raw, item, stageCaption } = createPasteFixture();
     const pasteUpload = createDeferred<{ content_uri: string }>();
@@ -3199,9 +3200,7 @@ describe('RoomInput', () => {
     });
     expect(filesAfterEdit).toEqual([item]);
     expect(mxState.cancelUpload).not.toHaveBeenCalled();
-    expect(
-      mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
-    ).toEqual([file.name, 'voice.m4a', `Paste: ${raw}`]);
+    expect(sentBodies()).toEqual([file.name, 'voice.m4a', `Paste: ${raw}`]);
     expect(store.get(board)).toEqual([]);
     expect(getEditorText()).toBe('Next message');
     act(() => reopened.renderer.unmount());
@@ -3216,18 +3215,19 @@ describe('RoomInput', () => {
     'logout',
   ] as const)('settles a queued Full-thread follow-up (%s)', async (exit) => {
     const store = createStore();
-    const alice = { userId: USER_ID, sessionId: 'old-account' };
-    const bob = { userId: '@bob:example.org', sessionId: 'next-account' };
-    storedSessions.active = alice;
-    storedSessions.list = [alice, bob];
     const threadId = '$follow-up';
-    const { renderer, view, mx, useClient } = await renderFullThreadComposer(store, threadId);
+    const { renderer, view, mx, bob, restoreAccount } = await renderFullThreadComposer(
+      store,
+      threadId,
+      ['old-account', 'next-account']
+    );
     try {
+      const board = composerUploadItemsAtom(ROOM_ID, view);
       const item = createUploadItem(new File(['file'], 'held.txt'));
       const upload = createDeferred<{ content_uri: string }>();
       act(() => {
         store.set(roomUploadAtomFamily(item.file), { promise: upload.promise });
-        store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item });
+        store.set(board, { type: 'PUT', item });
       });
       const session = {
         getJournalId: () => undefined,
@@ -3248,7 +3248,6 @@ describe('RoomInput', () => {
 
       dictationState.canSend = false;
       dictationState.getLiveStatus.mockReturnValue('idle');
-      const board = composerUploadItemsAtom(ROOM_ID, view);
       if (exit === 'keep sending' || exit === 'switch after cancelling') {
         for (const name of ['first-cancel.txt', 'second-cancel.txt']) {
           const cancelled = createUploadItem(new File(['file'], name));
@@ -3270,13 +3269,15 @@ describe('RoomInput', () => {
       }
       const followUp = 'Independent typed follow-up';
       const hasAttachment = exit === 'switch with queued attachment';
-      if (hasAttachment) {
+      const stageLater = () => {
         const later = createUploadItem(new File(['file'], 'later.txt'));
         act(() => {
-          store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item: later });
+          store.set(board, { type: 'PUT', item: later });
           store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
         });
-      }
+        return later;
+      };
+      if (hasAttachment) stageLater();
       stageComposerText(followUp);
       resetEditorOnNextSend();
       await submitComposer();
@@ -3290,11 +3291,7 @@ describe('RoomInput', () => {
       stageComposerText(newer);
       editorOutputState.emptyEditor = false;
       if (exit === 'keep sending') {
-        const later = createUploadItem(new File(['file'], 'later.txt'));
-        act(() => {
-          store.set(board, { type: 'PUT', item: later });
-          store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
-        });
+        const later = stageLater();
         await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
         expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toEqual([
           expect.objectContaining({ body: 'held.txt' }),
@@ -3327,10 +3324,8 @@ describe('RoomInput', () => {
         }))
       );
     } finally {
-      act(() => renderer?.unmount());
-      useClient.mockRestore();
-      storedSessions.active = undefined;
-      storedSessions.list = [];
+      act(() => renderer.unmount());
+      restoreAccount();
     }
   });
 
@@ -3345,12 +3340,12 @@ describe('RoomInput', () => {
     'settles a voice bundle by Matrix delivery after leaving its account (%s)',
     async (outcome) => {
       const store = createStore();
-      const alice = { userId: USER_ID, sessionId: 'voice-owner' };
-      const bob = { userId: '@bob:example.org', sessionId: 'other-account' };
-      storedSessions.active = alice;
-      storedSessions.list = [alice, bob];
       const threadId = '$voice-bundle';
-      const { renderer, view, mx, useClient } = await renderFullThreadComposer(store, threadId);
+      const { renderer, view, mx, bob, restoreAccount } = await renderFullThreadComposer(
+        store,
+        threadId,
+        ['voice-owner', 'other-account']
+      );
       const release = vi
         .spyOn(captureJournal, 'releaseCapture')
         .mockImplementation(() => undefined);
@@ -3402,8 +3397,6 @@ describe('RoomInput', () => {
         await act(async () => {
           sending = getPrimarySendButton(renderer).props.onClick();
         });
-        const sentBodies = () =>
-          mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body);
         const issued = voiceAccepted ? [companion.name, 'voice.m4a'] : [companion.name];
         await vi.waitFor(() => expect(sentBodies()).toEqual(issued));
         expect(mxState.uploadContent).toHaveBeenCalledOnce();
@@ -3430,14 +3423,14 @@ describe('RoomInput', () => {
           store.get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(userId, ROOM_ID, threadId)));
         expect(draft(bob.userId)).toEqual([]);
         if (paste) {
-          const restored = draft(alice.userId);
+          const restored = draft(USER_ID);
           expect(JSON.stringify(restored)).toContain('"text":"Paste: "');
           expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
             new Set(outcome === 'paste companion rejects' ? [paste.file.name] : [])
           );
           return;
         }
-        expect(draft(alice.userId)).toEqual(
+        expect(draft(USER_ID)).toEqual(
           outcome === 'logout'
             ? []
             : [{ type: 'paragraph', children: [{ text: 'caption for Alice' }] }]
@@ -3447,9 +3440,7 @@ describe('RoomInput', () => {
         release.mockRestore();
         remove.mockRestore();
         log.mockRestore();
-        useClient.mockRestore();
-        storedSessions.active = undefined;
-        storedSessions.list = [];
+        restoreAccount();
       }
     }
   );
@@ -3463,12 +3454,12 @@ describe('RoomInput', () => {
     'logout during sidecar',
   ] as const)('settles a pending caption after account exit (%s)', async (outcome) => {
     const store = createStore();
-    const alice = { userId: USER_ID, sessionId: 'caption-owner' };
-    const bob = { userId: '@bob:example.org', sessionId: 'other-account' };
-    storedSessions.active = alice;
-    storedSessions.list = [alice, bob];
     const threadId = '$pending-caption';
-    const { renderer, view, mx, room, useClient } = await renderFullThreadComposer(store, threadId);
+    const { renderer, view, mx, room, bob, restoreAccount } = await renderFullThreadComposer(
+      store,
+      threadId,
+      ['caption-owner', 'other-account']
+    );
     // Without a local echo, the request must succeed before the timeline owns the caption.
     room.getEventForTxnId = () => undefined;
     try {
@@ -3544,9 +3535,10 @@ describe('RoomInput', () => {
         else delivery.reject(new Error('caption rejected by Matrix'));
         await sending;
       });
-      expect(
-        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
-      ).toEqual([...uploads.map(({ name }) => name), ...(preparing ? [] : [caption])]);
+      expect(sentBodies()).toEqual([
+        ...uploads.map(({ name }) => name),
+        ...(preparing ? [] : [caption]),
+      ]);
       expect(store.get(nextDraft)).toEqual([]);
       expect(store.get(draft)).toEqual(
         accepts || removed
@@ -3555,9 +3547,7 @@ describe('RoomInput', () => {
       );
     } finally {
       act(() => renderer.unmount());
-      useClient.mockRestore();
-      storedSessions.active = undefined;
-      storedSessions.list = [];
+      restoreAccount();
     }
   });
 

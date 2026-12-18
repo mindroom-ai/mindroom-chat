@@ -7,6 +7,7 @@ import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { putSession, setActiveSession } from '../../matrix/session/sessions';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import {
   pendingVoiceSendDraftAtom,
   type PendingVoiceSendContext,
@@ -25,6 +26,7 @@ import type { VoiceCaptureSession, VoiceCaptureSnapshot } from './voiceCaptureSe
 import { createVoiceSendDraftController } from './voiceSendDraftController';
 
 const userId = '@alice:example.org';
+const login = { baseUrl: 'https://example.org', deviceId: 'TEST', accessToken: 'test' };
 let membership: KnownMembership = KnownMembership.Join;
 const room = {
   roomId: '!room:example.org',
@@ -76,14 +78,6 @@ const settle = async () => {
       });
     });
   }
-};
-
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((finish) => {
-    resolve = finish;
-  });
-  return { promise, resolve };
 };
 
 let reloaded: typeof pendingVoiceSendDraftAtom | undefined;
@@ -155,12 +149,11 @@ it.each(['other account', 'same MXID'] as const)(
     act(() => first.renderer.unmount());
 
     stubSessionStorage();
-    const login = { baseUrl: 'https://example.org', deviceId: 'TEST', accessToken: 'test' };
     const otherId = destination === 'same MXID' ? userId : '@bob:example.org';
     const other = putSession({ ...login, userId: otherId, baseUrl: 'https://other.example.org' });
     const alice = putSession({ ...login, userId });
-    const scanning = deferred();
-    const resume = deferred();
+    const scanning = deferred<void>();
+    const resume = deferred<void>();
     const held = stubLocks(undefined, () => {
       scanning.resolve();
       return resume.promise;
@@ -230,8 +223,8 @@ it.each([
   async (outcome) => {
     const journal = await import('../capture/captureJournal');
     const settlesDuringScan = outcome === 'companion accepted during return scan';
-    const scanning = deferred();
-    const resumeScan = deferred();
+    const scanning = deferred<void>();
+    const resumeScan = deferred<void>();
     stubLocks(
       settlesDuringScan
         ? () => {
@@ -241,7 +234,6 @@ it.each([
         : undefined
     );
     stubSessionStorage();
-    const login = { baseUrl: 'https://example.org', deviceId: 'TEST', accessToken: 'test' };
     const bobId = '@bob:example.org';
     const bob = putSession({ ...login, userId: bobId });
     const alice = putSession({ ...login, userId });
@@ -252,12 +244,9 @@ it.each([
     const oldClient = { ...mx } as MatrixClient;
     const currentClient = { ...mx } as MatrixClient;
     const bobClient = { ...mx, getUserId: () => bobId } as MatrixClient;
-    let acceptPut!: () => void;
-    const put = new Promise<void>((resolve) => {
-      acceptPut = resolve;
-    });
+    const put = deferred<void>();
     const oldSend = vi.fn(async () => {
-      await put;
+      await put.promise;
       if (outcome !== 'voice accepted') throw new Error('Only the companion was accepted');
     });
     const newSend = vi.fn();
@@ -350,7 +339,7 @@ it.each([
       }
 
       await act(async () => {
-        acceptPut();
+        put.resolve();
         expect(await delivery).toBe(outcome === 'voice accepted');
       });
       resumeScan.resolve();
@@ -500,7 +489,7 @@ describe('useSavedVoiceDraft', () => {
       act(() => first.renderer.unmount());
 
       const store = createStore();
-      const deletion = deferred();
+      const deletion = deferred<void>();
       const discarding =
         capture === 'pending discard' ? trackCaptureDiscard(store, () => deletion.promise) : null;
       const session = {
