@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { ClientEvent, SyncState, type Room } from 'matrix-js-sdk';
-import { discoverThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
+import { resolveThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 
@@ -9,6 +9,8 @@ export function useThreadLinks(room: Room, threadId: string, discover = false) {
   const index = threadLinkIndex(mx);
   useSyncExternalStore(index.subscribe, index.getRevision);
   const gapRevision = index.getGapRevision();
+  const source = { roomId: room.roomId, threadId };
+  const peerKey = discover ? JSON.stringify(index.peerCandidates(source)) : '';
   useEffect(() => {
     if (!discover) return undefined;
     let controller = new AbortController();
@@ -21,7 +23,7 @@ export function useThreadLinks(room: Room, threadId: string, discover = false) {
         return;
       controller.abort();
       controller = new AbortController();
-      void discoverThreadLinks(mx, room, threadId, controller.signal);
+      void resolveThreadLinks(mx, room, threadId, controller.signal);
     };
     // A gap during recovery and the return to live sync need only one history read.
     const state = mx.getSyncState();
@@ -30,12 +32,12 @@ export function useThreadLinks(room: Room, threadId: string, discover = false) {
       state !== SyncState.Reconnecting &&
       state !== SyncState.Catchup
     )
-      void discoverThreadLinks(mx, room, threadId, controller.signal);
+      void resolveThreadLinks(mx, room, threadId, controller.signal);
     mx.on(ClientEvent.Sync, onSync);
     return () => {
       mx.removeListener(ClientEvent.Sync, onSync);
       controller.abort();
     };
-  }, [discover, gapRevision, index, mx, room, threadId]);
-  return index.connections({ roomId: room.roomId, threadId });
+  }, [discover, gapRevision, index, mx, peerKey, room, threadId]);
+  return index.connections(source);
 }

@@ -439,7 +439,13 @@ describe('markRoomAndThreadsAsRead', () => {
       const marker = new MatrixEvent({
         ...makeMessageEvent('$link', 3).event,
         type: MINDROOM_THREAD_LINK,
-        content: linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: THREAD_ID }),
+        content: linkRecordContent({
+          op: 'link',
+          id: 'a'.repeat(64),
+          threadId: THREAD_ID,
+          peerRoomId: '!peer:example.org',
+          peerThreadId: '$peer',
+        }),
       });
       const quietPage = Array.from({ length: 30 }, (_, i) => ({
         ...marker.event,

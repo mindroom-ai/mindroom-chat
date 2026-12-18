@@ -751,7 +751,13 @@ describe('unread counts of an encrypted room', () => {
           ? {
               ...marker,
               type: MINDROOM_THREAD_LINK,
-              content: linkRecordContent({ op: 'link', threadId: ROOT, id: 'a'.repeat(64) }),
+              content: linkRecordContent({
+                op: 'link',
+                threadId: ROOT,
+                id: 'a'.repeat(64),
+                peerRoomId: '!peer:example.org',
+                peerThreadId: '$peer',
+              }),
             }
           : { ...marker, content: { ...marker.content, 'io.mindroom.suppress_push': true } },
       ]);

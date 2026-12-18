@@ -38,14 +38,24 @@ const SESSION = 'thread-link-surfaces';
 const ME = '@me:example.org';
 const AUTHOR = '@author:example.org';
 const ROOM = '!room:example.org';
-const marker = (threadId: string, roomId = ROOM, pair = 'b'): IEvent => ({
+const marker = (
+  threadId: string,
+  peerThreadId: string,
+  { roomId = ROOM, peerRoomId = ROOM, pair = 'b' } = {}
+): IEvent => ({
   room_id: roomId,
   sender: ME,
   event_id: `$link${threadId}${pair}`,
   origin_server_ts: 1,
   unsigned: {},
   type: MINDROOM_THREAD_LINK,
-  content: linkRecordContent({ op: 'link', id: pair.repeat(64), threadId }),
+  content: linkRecordContent({
+    op: 'link',
+    id: pair.repeat(64),
+    threadId,
+    peerRoomId,
+    peerThreadId,
+  }),
 });
 const cachedRoot = vi.hoisted(() => vi.fn());
 const navigateRoomThread = vi.hoisted(() => vi.fn());
@@ -213,14 +223,16 @@ it('recovers historical links after live sync resumes without reopening the cach
   cachedRoot.mockReturnValue(root('$source', 1));
   unreadNetwork
     .mockRejectedValueOnce(new Error('Offline'))
-    .mockResolvedValue({ chunk: [marker('$source')] });
-  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [marker('$target')] });
+    .mockImplementation(async (_room, id) => ({
+      chunk: [id === '$source' ? marker('$source', '$target') : marker('$target', '$source')],
+    }));
   const view = show(<LinkedThreadsChip room={room} threadId="$source" />);
   expect(screen.queryByRole('button', { name: 'Linked threads (1)' })).toBeNull();
   await act(async () => {
     mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
   });
   expect(await screen.findByRole('button', { name: 'Linked threads (1)' })).toBeTruthy();
+  unreadNetwork.mockClear();
   act(() => {
     mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
   });
@@ -228,20 +240,52 @@ it('recovers historical links after live sync resumes without reopening the cach
   act(() => {
     mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
   });
-  expect(unreadNetwork).toHaveBeenCalledTimes(2);
+  expect(unreadNetwork).not.toHaveBeenCalled();
 });
 
 it('omits an existing historical pair when opened from a cold overview card', async () => {
   const { mx, room, root, append, title, show, unreadNetwork } = setup();
   append(root('$target', 1));
   title('$target', 'Already linked');
-  unreadNetwork.mockResolvedValue({ chunk: [marker('$source')] });
-  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [marker('$target')] });
+  unreadNetwork.mockImplementation(async (_room, id) => ({
+    chunk: [id === '$source' ? marker('$source', '$target') : marker('$target', '$source')],
+  }));
   show(<ThreadLinkPicker room={room} threadId="$source" discover onClose={vi.fn()} />);
-  await waitFor(() =>
-    expect(screen.queryByRole('menuitemradio', { name: /Already linked/ })).toBeNull()
-  );
-  expect(unreadNetwork).toHaveBeenCalledTimes(1);
+  await waitFor(() => {
+    expect(threadLinkIndex(mx).connections({ roomId: ROOM, threadId: '$source' })).toHaveLength(1);
+    expect(screen.queryByRole('menuitemradio', { name: /Already linked/ })).toBeNull();
+  });
+});
+
+it('fetches a newly declared peer of an already open thread', async () => {
+  const { mx, room, show, unreadNetwork: relations } = setup();
+  const other = new Room('!other:example.org', mx, ME);
+  other.updateMyMembership(KnownMembership.Join);
+  mx.store.storeRoom(other);
+  onTestFinished(observeThreadLinks(mx));
+  relations.mockImplementation(async (roomId, id) => ({
+    chunk:
+      roomId === other.roomId && id === '$target' ? [marker('$target', '$source', { roomId })] : [],
+  }));
+  await act(async () => {
+    show(<LinkedThreadsChip room={room} threadId="$source" />);
+  });
+  expect(relations.mock.calls.map(([, id]) => id)).toEqual(['$source']);
+  const local = marker('$source', '$target', { peerRoomId: other.roomId });
+  act(() => {
+    mx.emit(ClientEvent.Event, new MatrixEvent(local));
+  });
+  expect(await screen.findByRole('button', { name: 'Linked threads (1)' })).toBeTruthy();
+  expect(relations.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual([
+    [ROOM, '$source'],
+    [ROOM, '$source'],
+    [other.roomId, '$target'],
+  ]);
+  // A duplicate declaration doesn't change the peer key or cause another history read.
+  await act(async () => {
+    mx.emit(ClientEvent.Event, new MatrixEvent({ ...local, event_id: '$duplicate' }));
+  });
+  expect(relations).toHaveBeenCalledTimes(3);
 });
 
 it('distinguishes same-title linked threads in one room by their visible root times', () => {
@@ -253,8 +297,11 @@ it('distinguishes same-title linked threads in one room by their visible root ti
     const target = `$${pair}`;
     append(root(target, ts));
     title(target, 'Shared title');
-    for (const threadId of ['$source', target])
-      threadLinkIndex(mx).record(new MatrixEvent(marker(threadId, ROOM, pair)));
+    for (const [from, to] of [
+      ['$source', target],
+      [target, '$source'],
+    ] as const)
+      threadLinkIndex(mx).record(new MatrixEvent(marker(from, to, { pair })));
   }
   show(<LinkedThreadsChip room={room} threadId="$source" />);
   fireEvent.click(screen.getByRole('button', { name: 'Linked threads (2)' }));
@@ -273,8 +320,11 @@ it.each(['live', 'cached', 'unloaded'])(
       cachedRoot.mockImplementation((_room, id: string) => (id === '$target' ? target : undefined));
     else if (initialRoot === 'live') append(target);
     title('$target', 'Shared state title');
-    for (const threadId of ['$source', '$target'])
-      threadLinkIndex(mx).record(new MatrixEvent(marker(threadId)));
+    for (const [from, to] of [
+      ['$source', '$target'],
+      ['$target', '$source'],
+    ] as const)
+      threadLinkIndex(mx).record(new MatrixEvent(marker(from, to)));
     show(<LinkedThreadsChip room={room} threadId="$source" />);
     fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
     const label = await screen.findByRole('button', { name: /^Shared state title/ });
@@ -308,7 +358,11 @@ it.each([
   'sender ignored with replies',
 ])('opens a linked destination only when appropriate: %s', async (outcome) => {
   const { mx, room, root, show, ignoreAuthor } = setup();
-  for (const id of ['$source', '$target']) threadLinkIndex(mx).record(new MatrixEvent(marker(id)));
+  for (const [from, to] of [
+    ['$source', '$target'],
+    ['$target', '$source'],
+  ] as const)
+    threadLinkIndex(mx).record(new MatrixEvent(marker(from, to)));
   const ignoredRoot = outcome.startsWith('ignored');
   const senderIgnored = outcome === 'sender ignored with replies';
   const target = root('$target', 1, ignoredRoot ? AUTHOR : ME);
@@ -372,37 +426,40 @@ it.each(['source', 'counterpart', 'source during initial discovery', 'source dur
     mx.reEmitter.reEmit(resetRoom, [RoomEvent.TimelineReset]);
     onTestFinished(observeThreadLinks(mx));
 
-    const local = marker('$source');
-    const remote = marker('$target', other.roomId);
+    const local = marker('$source', '$target', { peerRoomId: other.roomId });
+    const remote = marker('$target', '$source', { roomId: other.roomId });
     const pending = deferred<{ chunk: IEvent[] }>();
     const initialPending = reset === 'source during initial discovery';
-    relations.mockResolvedValue({ chunk: [local] });
-    if (initialPending) relations.mockReturnValueOnce(pending.promise);
-    else relations.mockResolvedValueOnce({ chunk: [local] }).mockReturnValueOnce(pending.promise);
-    vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) => ({
-      chunk: path.includes(encodeURIComponent(other.roomId)) ? [remote] : [],
+    relations.mockImplementation(async (_roomId, id) => ({
+      chunk: [id === '$source' ? local : remote],
     }));
+    if (initialPending) relations.mockReturnValueOnce(pending.promise);
 
     const label = { name: 'Linked threads (1)' };
     show(<LinkedThreadsChip room={room} threadId="$source" />);
     if (!initialPending) await screen.findByRole('button', label);
-    expect(relations).toHaveBeenCalledOnce();
+    else expect(relations).toHaveBeenCalledOnce();
+    relations.mockClear();
 
     const syncState = reset === 'source during reconnect' && vi.spyOn(mx, 'getSyncState');
     if (syncState) syncState.mockReturnValue(SyncState.Reconnecting);
     act(() => resetRoom.resetLiveTimeline('gap', null));
     expect(screen.queryByRole('button', label)).toBeNull();
     if (syncState) {
-      expect(relations).toHaveBeenCalledOnce();
+      expect(relations).not.toHaveBeenCalled();
       syncState.mockReturnValue(SyncState.Syncing);
       act(() => {
         mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
       });
     }
-    await waitFor(() => expect(relations).toHaveBeenCalledTimes(2));
-    pending.resolve({ chunk: [local] });
+    if (initialPending) pending.resolve({ chunk: [] });
 
     expect(await screen.findByRole('button', label)).toBeTruthy();
-    expect(relations).toHaveBeenCalledTimes(2);
+    expect(relations.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual(
+      expect.arrayContaining([
+        [ROOM, '$source'],
+        [other.roomId, '$target'],
+      ])
+    );
   }
 );
