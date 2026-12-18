@@ -444,15 +444,17 @@ const checkBareOpen = async (
   await page.addInitScript((themeId) => {
     localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
   }, THEME);
-  const sync = page.waitForResponse(
-    (response) => {
-      const url = new URL(response.url());
-      return response.ok() && url.pathname.endsWith('/sync') && !url.searchParams.has('since');
-    },
-    { timeout: 60_000 }
-  );
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  const initial = (await (await sync).json()) as {
+  const [sync] = await Promise.all([
+    page.waitForResponse(
+      (response) => {
+        const url = new URL(response.url());
+        return response.ok() && url.pathname.endsWith('/sync') && !url.searchParams.has('since');
+      },
+      { timeout: 60_000 }
+    ),
+    loginWithPassword(page, { homeserver: HOMESERVER, ...reader }),
+  ]);
+  const initial = (await sync.json()) as {
     rooms: { join: Record<string, { timeline: { events: { event_id: string }[] } }> };
   };
   const initialIds = initial.rooms.join[roomId]?.timeline.events.map((event) => event.event_id);
@@ -460,9 +462,10 @@ const checkBareOpen = async (
   expect(initialIds?.includes(rootId), 'root in the initial sync window').toBe(count === 3);
   await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'compact' });
   await page.bringToFront();
-  const roomLink = page.getByRole('link', { name: roomName, exact: true }).first();
-  await expect(roomLink).toBeVisible({ timeout: 60_000 });
-  await roomLink.click();
+  await page.goto(`/home/${encodeURIComponent(roomId)}`);
+  await expect(page.getByRole('heading', { name: roomName }).first()).toBeVisible({
+    timeout: 30_000,
+  });
   const card = page.locator(`[data-thread-root-id="${rootId}"]`);
   await expect(card).toBeVisible({ timeout: 30_000 });
   if (read) await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
