@@ -171,6 +171,30 @@ test('typing after attaching a file in a beside thread continues that draft', as
   await expect(room).toHaveText('Room draft.');
 });
 
+test('typing immediately after canceling a poll stays in the beside thread', async ({ page }) => {
+  const { room, thread, threadFooter } = await openBesideThread(page, 'thread_poll');
+  await room.fill('Room draft: moss.');
+  await thread.fill('Thread draft: chalk.');
+
+  const openPoll = async () => {
+    const menu = await openComposerMenu(page, threadFooter);
+    await menu.getByRole('menuitem', { name: 'Create poll', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Create poll', exact: true });
+    await expect(dialog.getByLabel('Question', { exact: true })).toBeFocused();
+    return dialog;
+  };
+  const dialog = await openPoll();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.keyboard.type('Followup');
+  await expect(room).toHaveText('Room draft: moss.');
+  await expect(thread).toHaveText('Thread draft: chalk.Followup');
+
+  const reopened = await openPoll();
+  await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.keyboard.press('Tab');
+  await expect(threadFooter.getByRole('button', { name: 'Emoji', exact: true })).toBeFocused();
+});
+
 for (const input of ['keyboard', 'mouse'] as const) {
   test(`Send and Record keep follow-up typing in the thread (${input})`, async ({
     page,

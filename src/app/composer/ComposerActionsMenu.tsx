@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Icons, type IconSrc, type RectCords } from 'folds';
+import type { RefObject } from 'react';
 import type { Editor } from 'slate';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import { MenuEntry } from '../ui/MenuEntry';
@@ -19,6 +20,7 @@ export type ComposerExtraVoiceAction = {
 type ComposerActionsMenuProps = {
   icon?: IconSrc;
   editorOnTriggerDismiss?: Editor;
+  triggerButtonRef?: RefObject<HTMLButtonElement | null>;
   formattingOpen?: boolean;
   onAttach(): void;
   /** Stages this device's diagnostics as a file; offered while debug mode is on. */
@@ -39,6 +41,7 @@ type ComposerActionsMenuProps = {
 export function ComposerActionsMenu({
   icon = Icons.PlusCircle,
   editorOnTriggerDismiss,
+  triggerButtonRef,
   formattingOpen,
   onAttach,
   onAttachAppLogs,
@@ -55,6 +58,7 @@ export function ComposerActionsMenu({
       label={t('composer.moreActions')}
       icon={icon}
       editorOnTriggerDismiss={editorOnTriggerDismiss}
+      triggerButtonRef={triggerButtonRef}
     >
       {({ choose, chooseAt }) => (
         <>
@@ -71,7 +75,7 @@ export function ComposerActionsMenu({
               className={css.ComposerMenuItem}
               label={t('composer.attachAppLogs')}
               icon={Icons.File}
-              onSelect={choose(onAttachAppLogs)}
+              onSelect={choose(onAttachAppLogs, { restoreTriggerFocus: !!editorOnTriggerDismiss })}
             />
           )}
           {onCreatePoll && (

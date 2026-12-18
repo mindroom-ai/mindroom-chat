@@ -395,12 +395,36 @@ export function RoomInput({
   const [pollRequest, setPollRequest] = useState<{
     destination: string;
     initialQuestion: string;
+    opener?: HTMLButtonElement;
   } | null>(null);
+  const actionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const pollFocusAfterClose = useRef<typeof pollRequest>(null);
   const pollDestination = `${roomId}:${threadId ?? 'room'}:${threadingEnabled}:${replyDraft?.eventId ?? ''}`;
   const openPollEditor = useCallback(
-    (initialQuestion = '') => setPollRequest({ destination: pollDestination, initialQuestion }),
+    (initialQuestion = '', opener?: HTMLButtonElement) =>
+      setPollRequest({ destination: pollDestination, initialQuestion, opener }),
     [pollDestination]
   );
+  const closePollEditor = () => {
+    pollFocusAfterClose.current = pollRequest?.opener ? pollRequest : null;
+    setPollRequest(null);
+  };
+  useLayoutEffect(() => {
+    const closed = pollFocusAfterClose.current;
+    pollFocusAfterClose.current = null;
+    if (pollRequest || !closed?.opener || closed.destination !== pollDestination) return;
+    const { opener } = closed;
+    // The dialog's trap has unmounted. Keep the next key in this pane without waiting for a timer.
+    if (
+      opener === actionsTriggerRef.current &&
+      opener.isConnected &&
+      !conversationHidden &&
+      !passive &&
+      opener.ownerDocument.activeElement === opener.ownerDocument.body
+    ) {
+      opener.focus({ preventScroll: true });
+    }
+  }, [conversationHidden, passive, pollDestination, pollRequest]);
   useEffect(() => setPollRequest(null), [pollDestination]);
   // A thread's model button starts the row, on phones too: its provider's logo, and a menu.
   const modelPicker = (
@@ -1631,7 +1655,7 @@ export function RoomInput({
             initialQuestion={pollRequest.initialQuestion}
             onReplyConsumed={clearReplyDraft}
             onRoomMessageSent={onRoomMessageSent}
-            onClose={() => setPollRequest(null)}
+            onClose={closePollEditor}
           />
         </React.Suspense>
       )}
@@ -1773,12 +1797,17 @@ export function RoomInput({
               <ComposerActionsMenu
                 icon={desktopTools ? Icons.Plus : undefined}
                 editorOnTriggerDismiss={desktopTools ? editor : undefined}
+                triggerButtonRef={desktopTools ? actionsTriggerRef : undefined}
                 formattingOpen={phone ? formattingOpen : undefined}
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}
                 onToggleFormatting={phone ? toggleFormatting : undefined}
                 onEmoji={phone ? (anchor) => openBoard('Emoji', anchor) : undefined}
-                onCreatePoll={pollAllowed ? () => openPollEditor() : undefined}
+                onCreatePoll={
+                  pollAllowed
+                    ? () => openPollEditor('', actionsTriggerRef.current ?? undefined)
+                    : undefined
+                }
                 voiceAction={
                   showMenuVoice
                     ? {
