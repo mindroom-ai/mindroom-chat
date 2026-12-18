@@ -89,6 +89,7 @@ import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
   getEventElementById,
+  isAtLatestEdge,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
@@ -1218,6 +1219,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
+  const landedTallReply = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
@@ -1244,7 +1246,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       const rect = row.getBoundingClientRect();
       if (rect.height <= bottom - top || rect.top >= top || rect.bottom <= top) return;
       bottomFollow.disarm();
-      scrollToElement(row, { align: 'start', behavior: 'instant' });
+      landedTallReply.current.value = scrollToElement(row, { align: 'start', behavior: 'instant' });
     },
     readerScrolled: threadUserScrolled,
     scrollOffset: virtualizer.scrollOffset,
@@ -1280,6 +1282,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isHidden: isReplyAboveRowHidden,
     folds: turnFolds.view,
     displayOnlyEvent,
+    // A finishing edit can normally be read on partial visibility. Keep the opening reply
+    // unread until this visit reaches Latest, without hiding the reply-above affordance.
+    canReadFinish: landedTallReply.current.value
+      ? () => {
+          const scroller = scrollRef.current;
+          if (scroller && atLiveEndRef.current && isAtLatestEdge(scroller))
+            landedTallReply.current.value = false;
+          return !landedTallReply.current.value;
+        }
+      : undefined,
     onVisibleFinish: (finish) => {
       const { thread } = threadState;
       if (thread) {
