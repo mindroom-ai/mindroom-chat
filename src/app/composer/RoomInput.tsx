@@ -769,10 +769,15 @@ export function RoomInput({
     // The next click in a multi-click sequence must not activate the other action in this slot.
     if (clicks > 1 && previous && previous.action !== action) return false;
     lastInlinePress.current = { action, clicks };
-    // Focus this editor before the button unmounts. Do not retry later if the user moves away.
-    rootRef.current
-      ?.querySelector<HTMLElement>(`[data-editable-name="${ROOM_INPUT_NAME}"]`)
-      ?.focus({ preventScroll: true });
+    const editable = rootRef.current?.querySelector<HTMLElement>(
+      `[data-editable-name="${ROOM_INPUT_NAME}"]`
+    );
+    // Keep the pane before the action unmounts without opening the keyboard on an idle tablet.
+    const target =
+      clicks > 0 && mobileOrTablet() && document.activeElement !== editable
+        ? actionsTriggerRef.current
+        : editable;
+    target?.focus({ preventScroll: true });
     return true;
   };
   const restoreFocusAfterMenuAction = (action: 'send' | 'record', clicks: number) => {
@@ -825,6 +830,7 @@ export function RoomInput({
     acceptMicrophoneClick: swappableVoice
       ? (clicks) => acceptInlinePress('record', clicks)
       : undefined,
+    keepMicrophoneTextFocus: swappableVoice && mobileOrTablet(),
     stagedList: attachments.itemsAtom,
     hasVisibleFiles: attachments.hasVisibleFiles,
     stagedDraftKey,

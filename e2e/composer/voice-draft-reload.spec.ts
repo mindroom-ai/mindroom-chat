@@ -88,11 +88,11 @@ const seed = async (name: string) => {
   const roomId = await createRoom(HOMESERVER, session.accessToken, {
     name: `Field notes ${name}`,
   });
-  await sendRoomMessage(HOMESERVER, session.accessToken, roomId, {
+  const rootId = await sendRoomMessage(HOMESERVER, session.accessToken, roomId, {
     msgtype: 'm.text',
     body: 'I will send the dock report as a voice message after the inspection.',
   });
-  return { session, roomId };
+  return { session, roomId, rootId };
 };
 
 const voiceEvents = async (world: Awaited<ReturnType<typeof seed>>) => {
@@ -370,6 +370,111 @@ for (const first of ['Send message', voiceLabel] as const) {
     }
   });
 }
+
+test('tablet Record and Send keep the thread without waking an idle editor', async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const world = await seed('tablet_inline_focus');
+  const context = await browser.newContext({
+    viewport: { width: 1180, height: 820 },
+    isMobile: true,
+    hasTouch: true,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    serviceWorkers: 'block',
+  });
+  await context.addInitScript(toneMicrophone);
+  await context.addInitScript(() =>
+    localStorage.setItem('mindroom.threadColumn.layout', '"beside"')
+  );
+  await context.grantPermissions(['microphone']);
+  try {
+    const page = await openVoiceRoom(context, world);
+    await page.goto(
+      `/home/${encodeURIComponent(world.roomId)}?threadId=${encodeURIComponent(world.rootId)}`
+    );
+    const column = page.getByTestId('thread-column');
+    await expect(column.getByRole('separator')).toBeVisible({ timeout: 30_000 });
+    expect(
+      await page.evaluate(() => ({
+        tablet: /Android.*Tablet/.test(navigator.userAgent),
+        coarse: matchMedia('(pointer: coarse)').matches,
+      }))
+    ).toEqual({ tablet: true, coarse: true });
+    const footer = column.locator('[data-footer-of="thread"]');
+    const editor = footer.locator('[data-editable-name="RoomInput"]');
+    const room = page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]');
+    const more = footer.getByRole('button', { name: 'More actions', exact: true });
+    const record = footer.getByRole('button', { name: voiceLabel, exact: true });
+    const discard = column.getByRole('button', { name: 'Discard voice recording', exact: true });
+    const send = footer.getByRole('button', { name: 'Send message', exact: true });
+    const roomDraft = 'Room draft: blue notebook.';
+    await room.fill(roomDraft);
+
+    // Desktop Chromium cannot display Android's IME. Check even transient editable focus changes.
+    await editor.evaluate((element) => {
+      for (const type of ['focusin', 'focusout']) {
+        element.addEventListener(type, () => element.setAttribute(`data-test-${type}`, 'true'));
+      }
+    });
+    const resetFocusEvents = () =>
+      editor.evaluate((element) => {
+        element.removeAttribute('data-test-focusin');
+        element.removeAttribute('data-test-focusout');
+      });
+    const expectIdle = async () => {
+      await expect.soft(more).toBeFocused({ timeout: 1_000 });
+      expect.soft(await editor.getAttribute('data-test-focusin')).toBeNull();
+    };
+
+    for (const mode of ['inline idle', 'menu idle', 'inline editing'] as const) {
+      await test.step(`Record ${mode}`, async () => {
+        await expect(record).toBeEnabled();
+        if (mode === 'inline editing') {
+          await editor.tap();
+          await expect(editor).toBeFocused();
+        } else await expect(editor).not.toBeFocused();
+        await resetFocusEvents();
+        if (mode === 'menu idle') {
+          await more.tap();
+          await page.getByRole('menuitem', { name: voiceLabel, exact: true }).tap();
+        } else await record.tap();
+        if (mode === 'inline editing') {
+          await expect.soft(editor).toBeFocused();
+          expect.soft(await editor.getAttribute('data-test-focusout')).toBeNull();
+        } else await expectIdle();
+        await expect(column.getByText(/^0:(?:0[1-9]|[1-5]\d)$/)).toBeVisible();
+        if (mode !== 'inline editing') await expectIdle();
+        await page.keyboard.type('Caption');
+        await expect(editor).toHaveText('Caption');
+        await expect(room).toHaveText(roomDraft);
+        await discard.tap();
+        await expect(discard).toHaveCount(0);
+        await editor.fill('');
+        await editor.blur();
+      });
+    }
+
+    await editor.fill('Bring the chart.');
+    await editor.blur();
+    await resetFocusEvents();
+    await send.tap();
+    await expectIdle();
+    await expect(column.getByText('Bring the chart.', { exact: true })).toBeVisible();
+    await page.keyboard.type('Bring the compass.');
+    await expect(editor).toHaveText('Bring the compass.');
+    await resetFocusEvents();
+    await send.tap();
+    await expect(editor).toBeFocused();
+    await expect(editor).not.toHaveAttribute('data-test-focusout', 'true');
+    await expect(column.getByText('Bring the compass.', { exact: true })).toBeVisible();
+    await expect(room).toHaveText(roomDraft);
+    expect(await voiceMessages(world)).toBe(0);
+  } finally {
+    await context.close();
+  }
+});
 
 for (const confirm of [false, true]) {
   test(`a ${confirm ? 'long' : 'short'} discarded recording does not recover after reload`, async ({

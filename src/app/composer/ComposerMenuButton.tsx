@@ -10,6 +10,7 @@ import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import type { Editor } from 'slate';
 import { ReactEditor } from 'slate-react';
+import { mobileOrTablet } from '../lib/user-agent';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { Box, Icon, Icons, toRem, type IconSrc, type RectCords } from 'folds';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -145,6 +146,10 @@ export function ComposerMenuButton({
                   afterCloseRef.current = () => {
                     const active = document.activeElement;
                     if (active !== document.body && active !== trigger) return;
+                    if (mobileOrTablet()) {
+                      trigger.focus({ preventScroll: true });
+                      return;
+                    }
                     const marks = editorOnTriggerDismiss.marks;
                     ReactEditor.focus(editorOnTriggerDismiss);
                     editorOnTriggerDismiss.marks = marks;

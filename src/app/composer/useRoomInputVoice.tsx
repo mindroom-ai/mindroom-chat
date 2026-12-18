@@ -100,6 +100,7 @@ type UseRoomInputVoiceOptions = {
   /** False in a composer that takes no recording: it brings none back from disk either. */
   recover?: boolean;
   acceptMicrophoneClick?: (clickCount: number) => boolean;
+  keepMicrophoneTextFocus?: boolean;
   /** The upload list atom holding staged companions (differs from roomId for staged drafts). */
   stagedList: StagedList;
   hasVisibleFiles: (predicate: (item: TUploadItem) => boolean) => boolean;
@@ -164,6 +165,7 @@ export const useRoomInputVoice = ({
   onRoomMessageSent,
   recover = true,
   acceptMicrophoneClick,
+  keepMicrophoneTextFocus,
   stagedList,
   hasVisibleFiles,
   stagedDraftKey,
@@ -806,6 +808,7 @@ export const useRoomInputVoice = ({
       {(triggerRef) => (
         <IconButton
           ref={triggerRef}
+          onMouseDown={keepMicrophoneTextFocus ? (event) => event.preventDefault() : undefined}
           onClick={(event) => {
             if (acceptMicrophoneClick?.(event.detail) === false) return;
             startRecording();
