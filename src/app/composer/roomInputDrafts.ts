@@ -4,10 +4,10 @@
  * attachments (only their names are kept), and a voice message whose send failed.
  */
 import { atom, type createStore, type WritableAtom } from 'jotai';
-import { pendingUploadSendsAtom } from './pendingUploadSend';
+import { claimedUploadFilesAtom, pendingUploadSendsAtom } from './pendingUploadSend';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
-import type { IEventRelation, Room } from 'matrix-js-sdk';
+import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
 import type { TUploadContent } from '../matrix/matrix';
 import { isRecord } from '../lib/isRecord';
 import {
@@ -17,7 +17,12 @@ import {
   removeStorageItemSafe,
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
-import { createUploadAtom, type TUploadAtom, type TUploadItem } from '../matrix/state/upload';
+import {
+  createUploadAtom,
+  UploadStatus,
+  type TUploadAtom,
+  type TUploadItem,
+} from '../matrix/state/upload';
 import { isEncryptedRoomOf } from '../matrix/client/encryptedRoomTextOffDisk';
 import { getActiveSession, subscribeToSessionStore } from '../matrix/session/sessions';
 import { clearKeptPastes } from './keptPastes';
@@ -563,6 +568,31 @@ export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 export const roomUploadAtomFamily = atomFamily((file: TUploadContent): TUploadAtom =>
   createUploadAtom(file)
 );
+
+/** Forgets a conversation view's in-memory draft, without ending work it may have handed off. */
+export const forgetConversationComposerDraft = (roomId: string, view: string): void => {
+  const stateKey = composerStateKey(roomId, view);
+  roomIdToUploadItemsAtomFamily.remove(stateKey);
+  roomIdToReplyDraftAtomFamily.remove(stateKey);
+};
+
+/** Disposes a released app thread draft; sends that already claimed files keep those uploads. */
+export const discardAppThreadComposerDraft = (
+  mx: MatrixClient,
+  store: JotaiStore,
+  roomId: string,
+  view: string
+): void => {
+  const claimed = store.get(claimedUploadFilesAtom);
+  for (const item of store.get(composerUploadItemsAtom(roomId, view))) {
+    if (claimed.has(item.file)) continue;
+    if (item.compression?.status === 'compressing') item.compression.cancel();
+    const upload = store.get(roomUploadAtomFamily(item.file));
+    if (upload.status === UploadStatus.Loading) mx.cancelUpload(upload.promise);
+    roomUploadAtomFamily.remove(item.file);
+  }
+  forgetConversationComposerDraft(roomId, view);
+};
 
 /**
  * Keeps the names of the files staged under canonical `draftKey`, so the composer after a reload
