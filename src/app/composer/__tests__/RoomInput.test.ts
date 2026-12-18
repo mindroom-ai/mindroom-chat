@@ -426,13 +426,12 @@ vi.mock('../upload/UploadCard', async (importOriginal) => ({
 
 type UploadCardRendererProps = React.ComponentProps<typeof UploadCardRenderer>;
 vi.mock('../upload/UploadCardRenderer', () => ({
-  UploadCardRenderer: vi.fn(
-    ({ fileItem, autoUpload = true, onRemove }: UploadCardRendererProps) =>
-      React.createElement('button', {
-        'aria-label': `Remove upload ${fileItem.file.name}`,
-        'data-auto-upload': String(autoUpload),
-        onClick: () => onRemove(fileItem.file),
-      })
+  UploadCardRenderer: vi.fn(({ fileItem, autoUpload = true, onRemove }: UploadCardRendererProps) =>
+    React.createElement('button', {
+      'aria-label': `Remove upload ${fileItem.file.name}`,
+      'data-auto-upload': String(autoUpload),
+      onClick: () => onRemove(fileItem.file),
+    })
   ),
 }));
 
@@ -2101,7 +2100,7 @@ describe('RoomInput', () => {
       act(() => renderer.unmount());
     });
     const retry = () =>
-      renderer.root.find((node) => node.type === 'button' && node.props.children === 'Retry');
+      renderer.root.find((node) => node.type === 'button' && node.children.includes('Retry'));
     encryptionState.encryptAttachment.mockRejectedValueOnce(new Error('Encryption unavailable'));
     await act(async () => retry().props.onClick());
     expect(store.get(board)[0]?.prepError).toBeDefined();
