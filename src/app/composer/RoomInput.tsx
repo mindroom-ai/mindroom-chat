@@ -811,7 +811,7 @@ export function RoomInput({
     });
   };
   const restoreFocusAfterTrailingSwap = () => {
-    const retiring = document.activeElement;
+    const retiring = globalThis.document?.activeElement;
     if (!retiring?.hasAttribute('data-inline-trailing-action')) return;
     // The persistent opener's callback ref can be detached until this commit finishes.
     const owner = retiring.closest('[data-composer-expanded]');
