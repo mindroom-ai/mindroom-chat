@@ -1242,7 +1242,7 @@ export const useRoomInputAttachments = ({
     if (passive) return undefined;
     const pasteName = deferUpload ? undefined : pasteFileNameOf(item);
     const canRetry = deferUpload
-      ? !!uploadItem
+      ? !!uploadItem && !isClaimed(item)
       : pasteName === undefined
         ? needsUploadEncryption(room, item)
         : !!item.prepError && failedPasteChips?.has(pasteName);
