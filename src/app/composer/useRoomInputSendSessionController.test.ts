@@ -6,13 +6,17 @@ import {
 } from '../matrix/protocol/threadModel';
 import { act, create } from 'react-test-renderer';
 import { EventStatus, IContent, MatrixError, RelationType } from 'matrix-js-sdk';
-import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
 import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
 import { claimPendingUpload } from './pendingUploadSend';
 import { closeClient } from '../matrix/client/closeClient';
-import { ConversationViewContext } from '../navigation/conversationView';
+import {
+  ConversationDraftViewContext,
+  ConversationViewContext,
+  createComposerWorkSignal,
+} from '../navigation/conversationView';
 import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
 import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
@@ -30,6 +34,16 @@ const mocks = vi.hoisted(() => ({
   resetEditorHistory: vi.fn(),
   restoreEditorContent: vi.fn(),
 }));
+
+const refresh = vi.hoisted(() => ({ revision: 0 }));
+
+// Model Fast Refresh discarding memo caches while preserving mounted state.
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>();
+  const useMemo: typeof react.useMemo = (factory, deps) =>
+    react.useMemo(factory, deps && [...deps, refresh.revision]);
+  return { ...react, useMemo };
+});
 
 vi.mock('../editor/utils', () => ({
   resetEditor: mocks.resetEditor,
@@ -198,8 +212,12 @@ const TestHarness = ({
 
   const attachments = useMemo<RoomInputAttachmentAccess>(
     () => ({
-      snapshot: () => ({
-        staged: selectedFilesRef.current,
+      snapshot: (targetRoomId, unclaimedOnly = targetRoomId === undefined) => ({
+        staged: unclaimedOnly
+          ? selectedFilesRef.current.filter(
+              (item) => !sendSessionUploadItemsRef.current.some((held) => held.file === item.file)
+            )
+          : selectedFilesRef.current,
         enrolled: sendSessionUploadItemsRef.current,
         uploads: uploadsRef.current,
       }),
@@ -287,6 +305,7 @@ const TestHarness = ({
 const renderHarness = (
   options: {
     threadId?: string;
+    appThread?: boolean;
     threadingEnabled?: boolean;
     forkFrom?: ThreadForkRef;
     onRoomMessageSent?: (eventId: string) => boolean | void;
@@ -339,13 +358,23 @@ const renderHarness = (
     },
   };
 
+  const composerWork = createComposerWorkSignal();
+  const show = (threadId?: string) => {
+    const input = React.createElement(TestHarness, { ...props, threadId });
+    return options.appThread
+      ? React.createElement(
+          ConversationViewContext,
+          { value: 'full' },
+          React.createElement(
+            ConversationDraftViewContext,
+            { value: { view: threadId, composerWork } },
+            input
+          )
+        )
+      : input;
+  };
   act(() => {
-    renderer = create(
-      React.createElement(TestHarness, {
-        ...props,
-        threadId: options.threadId,
-      })
-    );
+    renderer = create(show(options.threadId));
   });
 
   return {
@@ -357,7 +386,7 @@ const renderHarness = (
     clearReplyDraft,
     restoreComposerFallbackForRoom,
     changeThread: (threadId?: string) => {
-      act(() => renderer.update(React.createElement(TestHarness, { ...props, threadId })));
+      act(() => renderer.update(show(threadId)));
     },
     /** Moves the composer to another room, as the room's page does. */
     changeRoom: (roomId: string) => {
@@ -780,6 +809,93 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     expect(mx.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it('sends B independently of an uploading A and never picks up a staged file in C', async () => {
+    const { api, mx, changeThread, current, unmount } = renderHarness({
+      appThread: true,
+      threadId: '$a',
+    });
+    const slow = createFile('slow-in-a.txt');
+    api.selectedFilesRef.current = [createUploadItem(slow)];
+    api.uploadsRef.current = [loadingUpload(slow)];
+    await act(async () => {
+      await api.startSendSession();
+    });
+
+    changeThread('$b');
+    api.selectedFilesRef.current = [];
+    await act(async () => {
+      await current().startSendSession({ textContent: { msgtype: 'm.text', body: 'text in B' } });
+    });
+    const sentBeforeAUploads = sentBodies(mx);
+
+    changeThread('$c');
+    const own = createFile('unsent-in-c.txt');
+    api.selectedFilesRef.current = [createUploadItem(own)];
+    api.uploadsRef.current = [successUpload(slow), successUpload(own)];
+    await act(async () => {
+      getDefaultStore().set(roomUploadAtomFamily(slow), { mxc: 'mxc://mindroom/slow' });
+    });
+    expect(sentBeforeAUploads).toEqual(['text in B']);
+    expect(sentBodies(mx)).toEqual(['text in B', 'slow-in-a.txt']);
+    expect(relationOf(mx, 0)).toEqual(threadFallback('$b'));
+    expect(relationOf(mx, 1)).toEqual(threadFallback('$a'));
+    expect(api.selectedFilesRef.current.map((item) => item.file)).toEqual([own]);
+    unmount();
+  });
+
+  it('keeps the send and queue through Fast Refresh and stepping away and back', async () => {
+    const { api, mx, changeThread, current, unmount } = renderHarness({
+      appThread: true,
+      threadId: '$a',
+    });
+    onTestFinished(() => {
+      unmount();
+      refresh.revision = 0;
+    });
+    const slow = createFile('slow.txt');
+    const first = createUploadItem(slow);
+    api.selectedFilesRef.current = [first];
+    api.uploadsRef.current = [loadingUpload(slow)];
+    await act(async () => {
+      await api.startSendSession();
+      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'text only' } });
+    });
+
+    refresh.revision += 1;
+    changeThread('$a');
+    await act(async () => {
+      await current().startSendSession({
+        textContent: { msgtype: 'm.text', body: 'after refresh' },
+      });
+    });
+    const sentBeforeStepping = sentBodies(mx);
+
+    changeThread('$b');
+    const bHasSend = current().hasActiveSendSession();
+    await act(async () => {
+      await current().startSendSession({
+        textContent: { msgtype: 'm.text', body: 'text in B' },
+        batch: { fileItems: [] },
+      });
+    });
+    changeThread('$a');
+    const rejoined = current().joinedSendPending;
+
+    const later = createUploadItem(createFile('later.txt'));
+    api.selectedFilesRef.current = [first, later];
+    api.uploadsRef.current = [successUpload(slow), successUpload(later.file)];
+    await act(async () => {
+      await api.processSendSession();
+    });
+    expect(sentBeforeStepping).toEqual([]);
+    expect(bHasSend).toBe(false);
+    expect(rejoined).toBe(true);
+    expect(sentBodies(mx)).toEqual(['text in B', 'slow.txt', 'text only', 'after refresh']);
+    expect(relationOf(mx, 0)).toEqual(threadFallback('$b'));
+    expect(relationOf(mx, 3)).toEqual(threadFallback('$a'));
+    expect(api.selectedFilesRef.current).toEqual([later]);
+  });
+
   it('replays queued text and explicit files with the adopter without sending later drafts', async () => {
     const { api, mx, unmount, mountAgain } = renderHarness();
     const file = createFile('first.txt');
@@ -962,6 +1078,8 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     await act(async () => {
       await api.startSendSession();
     });
+    // Another composer of the room lists the same file, as a queued send of one that unmounted
+    // would read the room's board.
     const other = mountAgain('!other:example.org');
     other.api.selectedFilesRef.current = [item];
     other.api.uploadsRef.current = [successUpload(file)];
@@ -1424,7 +1542,10 @@ describe('useRoomInputSendSessionController caption send failures', () => {
           },
           context: {
             roomId: '!room:example.org',
-            room: { getEventForTxnId: () => undefined } as never,
+            room: {
+              getEventForTxnId: () => undefined,
+              hasEncryptionStateEvent: () => false,
+            } as never,
             threadId: '$retry',
             replyDraft: undefined,
             threadingEnabled: true,

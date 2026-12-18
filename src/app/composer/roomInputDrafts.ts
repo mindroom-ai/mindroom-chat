@@ -4,7 +4,7 @@
  * attachments (only their names are kept), and a voice message whose send failed.
  */
 import { atom, type createStore, type WritableAtom } from 'jotai';
-import { claimedUploadFilesAtom, pendingUploadSendsAtom } from './pendingUploadSend';
+import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
@@ -280,6 +280,10 @@ const createMsgDraftAtom = (draftKey: string): WritableAtom<Descendant[], [Desce
 /** The unsent message of a composer, keyed by `getRoomInputDraftKey`. */
 export const roomIdToMsgDraftAtomFamily = atomFamily(createMsgDraftAtom);
 
+/** A failed batch caption blocked by another draft, under the same account and cleanup. */
+export const getBlockedCaptionDraftKey = (draftKey: string): string =>
+  JSON.stringify([getDraftUserId(draftKey), null, 'blocked-caption', draftKey]);
+
 /**
  * In-memory draft updates written in the current store (`undefined` until this store writes the
  * key), so sidebar observers can react to live edits without touching `roomIdToMsgDraftAtomFamily`.
@@ -523,11 +527,14 @@ const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
 
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
+  // Identity only: this batch's caption already belongs to the ordinary text draft.
+  const offeredCaption = atom<Descendant[] | undefined>(undefined);
   const list = atom<TUploadItem[], [TUploadListAction], void>(
     (get) => get(itemsAtom),
     (get, set, action) => {
       const current = get(itemsAtom);
       if (action.type === 'RESET') {
+        set(offeredCaption, undefined);
         if (current.length > 0) set(itemsAtom, []);
         return;
       }
@@ -551,7 +558,7 @@ const createUploadListAtom = () => {
     }
   );
   // Inline preparation has no list entry yet, but belongs to the same draft and lifetime.
-  return Object.assign(list, { pendingStaging: atom(0) });
+  return Object.assign(list, { pendingStaging: atom(0), offeredCaption });
 };
 
 /** Files staged in a room's composer, in the order they were added. */
@@ -565,33 +572,28 @@ export const composerUploadItemsAtom = (roomId: string, view: string | undefined
 export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 
 /** The upload state of a staged file. */
-export const roomUploadAtomFamily = atomFamily((file: TUploadContent): TUploadAtom =>
-  createUploadAtom(file)
+const uploadAtoms = new WeakMap<TUploadContent, TUploadAtom>();
+export const roomUploadAtomFamily = Object.assign(
+  (file: TUploadContent): TUploadAtom => {
+    const existing = uploadAtoms.get(file);
+    if (existing) return existing;
+    const upload = createUploadAtom(file);
+    uploadAtoms.set(file, upload);
+    return upload;
+  },
+  { remove: (file: TUploadContent) => uploadAtoms.delete(file) }
 );
 
-/** Forgets a conversation view's in-memory draft, without ending work it may have handed off. */
-export const forgetConversationComposerDraft = (roomId: string, view: string): void => {
-  const stateKey = composerStateKey(roomId, view);
-  roomIdToUploadItemsAtomFamily.remove(stateKey);
-  roomIdToReplyDraftAtomFamily.remove(stateKey);
-};
-
-/** Disposes a released app thread draft; sends that already claimed files keep those uploads. */
-export const discardAppThreadComposerDraft = (
-  mx: MatrixClient,
-  store: JotaiStore,
-  roomId: string,
-  view: string
-): void => {
-  const claimed = store.get(claimedUploadFilesAtom);
-  for (const item of store.get(composerUploadItemsAtom(roomId, view))) {
-    if (claimed.has(item.file)) continue;
-    if (item.compression?.status === 'compressing') item.compression.cancel();
-    const upload = store.get(roomUploadAtomFamily(item.file));
-    if (upload.status === UploadStatus.Loading) mx.cancelUpload(upload.promise);
-    roomUploadAtomFamily.remove(item.file);
+/** Discards a staged file, invalidating any outstanding compression or upload. */
+export const discardStagedUpload = (store: JotaiStore, mx: MatrixClient, item: TUploadItem) => {
+  if (item.compression?.status === 'compressing') item.compression.cancel();
+  const uploadAtom = roomUploadAtomFamily(item.file);
+  const upload = store.get(uploadAtom);
+  if (upload.status === UploadStatus.Loading) {
+    store.set(uploadAtom, { status: UploadStatus.Idle });
+    mx.cancelUpload(upload.promise);
   }
-  forgetConversationComposerDraft(roomId, view);
+  roomUploadAtomFamily.remove(item.file);
 };
 
 /**
@@ -681,30 +683,51 @@ export const voiceComposerKey = ({
 /** The composers of thread views that are mounted, by `voiceComposerKey`, each one entry. */
 export const threadViewVoiceComposersAtom = atom<readonly { key: string; view: string }[]>([]);
 
+export type AppThreadDraft = {
+  client: MatrixClient;
+  view: string;
+  getDraftKey: () => string | undefined;
+  mount: () => () => void;
+  prune: () => void;
+  dispose: () => void;
+};
+
+/** App thread draft handles, keyed by room and canonical root, including work left offscreen. */
+export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new Map());
+
 /**
- * A destination's composers against an offered draft: empty, holding the offer, or busy with its
- * work, in each composer mounted for it (folded too): a thread's views, or the room's page.
+ * A destination's composers (including drafts left offscreen) against an offered draft.
+ * A returning send may exclude its own claim, but not a different pending submission.
  */
 export const composerOfferAtom = (
   key: [string, string, string?],
   offer: Descendant[],
-  confirm: (room: Room, threadId?: string) => string | undefined // a parked echo root, confirmed
+  confirm: (room: Room, threadId?: string) => string | undefined, // a parked echo root, confirmed
+  ownPendingUpload?: PendingUploadSend
 ) =>
   atom((get): 'empty' | 'offered' | 'busy' => {
     const [, roomId, threadId] = key;
     const owner = voiceComposerKey({ roomId, threadId, threadView: threadId !== undefined });
-    const draftViews = threadId
+    const draftViews: (string | undefined)[] = threadId
       ? get(threadViewVoiceComposersAtom).flatMap((c) => (c.key === owner ? [c.view] : []))
       : [undefined];
+    const appView = threadId && get(appThreadDraftsAtom).get(owner)?.view;
+    if (appView && !draftViews.includes(appView)) draftViews.push(appView);
     const voice = get(pendingVoiceSendDraftAtom)?.context;
     const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
+    const draftKey = getRoomInputDraftKey(...key);
+    const pendingUpload = get(pendingUploadSendsAtom).get(draftKey);
     const busy =
+      (threadId !== undefined && get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0) ||
       (!!parked && voiceComposerKey(parked) === owner) ||
-      draftViews.some(
-        (v) =>
-          get(composerUploadItemsAtom(roomId, v)).length || get(composerReplyDraftAtom(roomId, v))
-      );
-    const draft = get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(...key)));
+      (!!pendingUpload && pendingUpload !== ownPendingUpload) ||
+      draftViews.some((v) => {
+        const items = composerUploadItemsAtom(roomId, v);
+        return (
+          get(items).length || get(items.pendingStaging) || get(composerReplyDraftAtom(roomId, v))
+        );
+      });
+    const draft = get(roomIdToMsgDraftAtomFamily(draftKey));
     if (busy || draft.length === 0) return busy ? 'busy' : 'empty';
     return JSON.stringify(draft) === JSON.stringify(offer) ? 'offered' : 'busy';
   });
@@ -724,9 +747,10 @@ export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   store.get(captureDiscardsInFlightAtom) > 0 ||
   store.get(voiceAutoSendPendingAtom) ||
   store.get(detachedDictationSendsAtom).size > 0 ||
-  [...roomIdToUploadItemsAtomFamily.getParams()].some(
-    (roomId) => store.get(roomIdToUploadItemsAtomFamily(roomId)).length > 0
-  ) ||
+  [...roomIdToUploadItemsAtomFamily.getParams()].some((roomId) => {
+    const items = roomIdToUploadItemsAtomFamily(roomId);
+    return store.get(items).length > 0 || store.get(items.pendingStaging) > 0;
+  }) ||
   [...roomIdToReplyDraftAtomFamily.getParams()].some(
     (key) => store.get(roomIdToReplyDraftAtomFamily(key)) !== undefined
   );
@@ -748,6 +772,7 @@ const dropEveryEntry = (family: { setShouldRemove: (test: (() => boolean) | null
  * microphone is released at once, and neither writes anything under the next account.
  */
 export const forgetComposerStateOfSession = (store: JotaiStore): void => {
+  store.get(appThreadDraftsAtom).forEach((draft) => draft.dispose());
   abortAllMediaCompressions();
   dropEveryEntry(roomIdToReplyDraftAtomFamily);
   dropEveryEntry(roomIdToUploadItemsAtomFamily);

@@ -174,11 +174,16 @@ export function ThreadView({
   const outOfSight = folded || hidden || loadingRoot;
   const parentCollapsed = usePaneCollapsed();
   const { roomId } = room;
-  const draft = useAppThreadDraft(client, room, threadId, appOwned && !sourceRoom && !forkAt);
+  const draft = useAppThreadDraft(
+    client,
+    room,
+    threadId,
+    appOwned && !passive && !sourceRoom && !forkAt
+  );
   const [composerWork] = useState(createComposerWorkSignal);
   const draftView = useMemo(
-    () => ({ view: draft?.view, composerWork }),
-    [draft?.view, composerWork]
+    () => ({ view: draft?.view, getDraftKey: draft?.getDraftKey, composerWork }),
+    [draft?.view, draft?.getDraftKey, composerWork]
   );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
@@ -318,7 +323,7 @@ export function ThreadView({
                       threadId={forkFrom ? undefined : threadId}
                       forkFrom={forkFrom}
                       onRoomMessageSent={forkFrom ? openFork : undefined}
-                      pauseModelDiscovery={passive}
+                      passive={passive}
                       onPollOpenerChange={composerInteractive ? onPollOpenerChange : undefined}
                       editor={editor}
                       fileDropContainerRef={dropTarget}

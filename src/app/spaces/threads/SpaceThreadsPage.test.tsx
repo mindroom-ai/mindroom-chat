@@ -115,7 +115,7 @@ vi.mock('../../composer/RoomInput', () => ({
     roomId: string;
     stagedDraftKey?: string;
     top?: ReactNode;
-    pauseModelDiscovery?: boolean;
+    passive?: boolean;
     onRestoreDestination?: (roomId: string) => void;
     onRoomMessageSent?: (id: string) => boolean | void;
   }) => (
@@ -126,7 +126,7 @@ vi.mock('../../composer/RoomInput', () => ({
     >
       {props.top}
       {mocks.renderModelPicker && (
-        <ThreadModelPicker room={props.room} newThread pauseDiscovery={props.pauseModelDiscovery} />
+        <ThreadModelPicker room={props.room} newThread pauseDiscovery={props.passive} />
       )}
       <button
         type="button"

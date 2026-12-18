@@ -17,11 +17,19 @@ import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import {
   composerUploadItemsAtom,
   roomUploadAtomFamily,
+  getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   clearRoomInputDrafts,
+  forgetComposerStateOfSession,
   roomIdToMsgDraftAtomFamily,
+  roomIdToUploadItemsAtomFamily,
 } from './roomInputDrafts';
-import { ConversationViewContext, HOME_ASK_VIEW } from '../navigation/conversationView';
+import {
+  ConversationDraftViewContext,
+  createComposerWorkSignal,
+  ConversationViewContext,
+  HOME_ASK_VIEW,
+} from '../navigation/conversationView';
 import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { toMatrixUploadError } from '../matrix/matrix';
@@ -135,6 +143,7 @@ const renderHarness = (
   options?: {
     stagedListKey?: string;
     view?: string;
+    durable?: boolean;
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
     isMarkdown?: boolean;
@@ -188,6 +197,9 @@ const renderHarness = (
     });
     return feature.board;
   };
+  const draftView = options?.durable
+    ? { view: options.view, composerWork: createComposerWorkSignal() }
+    : undefined;
   const wrap = (
     props: { threadId?: string; roomId?: string; room?: Room } = {},
     activeStore = store
@@ -199,7 +211,11 @@ const renderHarness = (
         ? React.createElement(
             ConversationViewContext,
             { value: options.view },
-            React.createElement(Harness, props)
+            React.createElement(
+              ConversationDraftViewContext,
+              { value: draftView },
+              React.createElement(Harness, props)
+            )
           )
         : React.createElement(Harness, props)
     );
@@ -739,6 +755,66 @@ describe('smart paste routing', () => {
 });
 
 describe('attachment staging ownership', () => {
+  it('restores a parked caption when Slate clears newer text and keeps it after Back', async () => {
+    const harness = renderHarness(undefined, { view: 'parked-batch', durable: true });
+    const { store, editor } = harness;
+    const threadId = '$parked-batch';
+    harness.changeThread(threadId);
+    editor.onChange = harness.onEditorChange;
+    await act(async () => Transforms.insertText(editor, 'Newer draft'));
+    const key = getRoomInputDraftKey('@tester:example.org', ROOM_ID, threadId);
+    const parked = roomIdToUploadItemsAtomFamily(key);
+    const file = createUploadItem('undelivered.txt');
+    const caption = 'Caption for the undelivered file';
+    act(() => {
+      store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), [
+        { type: 'paragraph', children: [{ text: caption }] },
+      ]);
+      store.set(parked, { type: 'PUT', item: file });
+    });
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
+    expect(toPlainText(editor.children)).toBe('Newer draft');
+
+    await act(async () => Transforms.delete(editor, { at: Editor.range(editor, []) }));
+    expect(harness.feature.access.snapshot().staged).toEqual([file]);
+    expect(toPlainText(editor.children)).toBe(caption);
+
+    act(() => harness.renderer.update(React.createElement(React.Fragment)));
+    harness.changeThread(threadId);
+    expect(toPlainText(editor.children)).toBe(caption);
+    expect(harness.feature.access.snapshot().staged).toEqual([file]);
+    expect(store.get(parked)).toEqual([]);
+  });
+
+  it.each(['unmount', 'session ends'] as const)(
+    'finishes file preparation only for a surviving draft: %s',
+    async (exit) => {
+      let finish!: (items: TUploadItem[]) => void;
+      const prepare = vi.fn(
+        () =>
+          new Promise<TUploadItem[]>((resolve) => {
+            finish = resolve;
+          })
+      );
+      const harness = renderHarness(prepare, { view: 'stable-orchard-draft', durable: true });
+      const item = createUploadItem('notes.txt');
+      const files = harness.feature.itemsAtom;
+      act(() =>
+        harness.feature.onPaste({
+          clipboardData: { files: [item.file] },
+          preventDefault: vi.fn(),
+        } as never)
+      );
+      expect(harness.store.get(files.pendingStaging)).toBe(1);
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledWith([item.file]));
+      act(() => harness.renderer.unmount());
+      if (exit === 'session ends') forgetComposerStateOfSession(harness.store);
+      await act(async () => finish([item]));
+      expect(harness.store.get(files.pendingStaging)).toBe(0);
+      expect(harness.store.get(files)).toEqual(exit === 'unmount' ? [item] : []);
+    }
+  );
+
   it.each([false, true])(
     'does not recover a delayed paste after logout (preparation failure: %s)',
     async (fails) => {
@@ -1177,7 +1253,8 @@ describe('attachment staging ownership', () => {
     expect(harness.feature.access).not.toBe(access);
     expect(card().props.canUseOriginal).toBe(false);
     await act(() => card().props.onUseOriginal(item));
-    expect(harness.feature.access.snapshot().staged).toEqual([item]);
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([item]);
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
 
     await act(() => card().props.setMetadata(item, { markedAsSpoiler: true }));
     expect(access.snapshot().enrolled.map((entry) => entry.metadata)).toEqual([
@@ -1225,22 +1302,46 @@ describe('attachment staging ownership', () => {
       const release = access.protectPasteItems([item]);
       resetEditor(harness.editor);
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([item]);
+      expect(access.snapshot().staged).toEqual([]);
       access.remove(ROOM_ID, [item.file]);
       expect(access.snapshot().staged).toEqual([]);
       release();
     });
   });
 
-  it('cleans orphan paste items after protection is released', () => {
-    const harness = renderHarness();
+  it('leaves an enrolled paste on the shared board when a reopened composer edits text', async () => {
+    const harness = renderHarness(undefined, { view: 'stable-draft', durable: true });
     const { access } = harness.feature;
     const item = createPasteItem();
     act(() => {
       access.append(ROOM_ID, [item]);
+      access.enroll([item]);
+    });
+    act(() => harness.renderer.update(React.createElement(React.Fragment)));
+    harness.changeThread('$thread');
+
+    await act(async () => {
+      Transforms.insertText(harness.editor, 'Draft for the next message');
+      harness.onEditorChange();
+    });
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([item]);
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
+    act(() => access.clearEnrollment([item.file]));
+    act(harness.onEditorChange);
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([]);
+  });
+
+  it('protects the replacement file until the original paste lease is released', () => {
+    const harness = renderHarness();
+    const { access } = harness.feature;
+    const item = createPasteItem();
+    const replacement = { ...item, file: new File(['prepared bytes'], item.file.name) };
+    act(() => {
       const release = access.protectPasteItems([item]);
+      access.append(ROOM_ID, [replacement]);
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([replacement]);
       release();
       harness.feature.onEditorChange();
       expect(access.snapshot().staged).toEqual([]);
@@ -1258,7 +1359,7 @@ describe('attachment staging ownership', () => {
       releaseFirst();
       releaseFirst();
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([item]);
       releaseSecond();
       harness.feature.onEditorChange();
       expect(access.snapshot().staged).toEqual([]);

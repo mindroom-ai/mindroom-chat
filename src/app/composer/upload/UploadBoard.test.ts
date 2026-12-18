@@ -198,7 +198,7 @@ describe('UploadBoardHeader', () => {
         deferUpload: false,
         maxUploadSize: 10 * 1024 * 1024,
         owners,
-        isEnrolled: () => false,
+        isClaimed: () => false,
         getTargetAtom: () => targetAtom,
         keepNames: vi.fn(),
         syncUploadWatches: vi.fn(),

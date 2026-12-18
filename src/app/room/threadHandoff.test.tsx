@@ -1,113 +1,261 @@
-import { atom, createStore, Provider } from 'jotai';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { EventEmitter } from 'node:events';
+import { Provider, atom, createStore } from 'jotai';
+import {
+  EventStatus,
+  MatrixEvent,
+  RoomEvent,
+  type MatrixClient,
+  type Room,
+  type UploadResponse,
+} from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { claimPendingUpload } from '../composer/pendingUploadSend';
 import {
+  appThreadDraftsAtom,
+  composerOfferAtom,
   composerReplyDraftAtom,
+  composersHoldUnsavedWork,
   composerUploadItemsAtom,
+  forgetComposerStateOfSession,
+  getRoomInputDraftKey,
+  roomIdToUploadItemsAtomFamily,
   roomUploadAtomFamily,
   type TUploadItem,
 } from '../composer/roomInputDrafts';
+import { markClientDeactivated } from '../matrix/client/closeClient';
 import { UploadStatus } from '../matrix/state/upload';
-import { useAppThreadDraft, useRetainKeptThread } from './threadHandoff';
+import { composerStateKey } from '../navigation/conversationView';
+import { saveThreadReadingPlace, useAppThreadDraft, useRetainKeptThread } from './threadHandoff';
 
-const roomId = '!paper:example.org';
-const rootId = '$lantern';
-const reply = { userId: '@author:example.org', eventId: '$note', body: 'A note' };
+const userId = '@guest:example.org';
+const roomId = '!orchard:example.org';
+const otherRoomId = '!workshop:example.org';
+const localId = `~${roomId}:123`;
+const rootId = '$confirmed';
+const exactReply = { userId, eventId: '$non-root', body: 'An exact reply' };
+const makeClient = () => ({ getUserId: () => userId, cancelUpload: vi.fn() });
+const makeRoom = (id: string) => Object.assign(new EventEmitter(), { roomId: id });
+const makeItem = (file: File): TUploadItem => ({
+  file,
+  originalFile: file,
+  encInfo: undefined,
+  metadata: { markedAsSpoiler: false },
+});
 
-const attachment = (name: string): TUploadItem => {
-  const file = new File(['Notes'], name, { type: 'text/plain' });
-  return { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } };
-};
+const harnesses: Array<() => void> = [];
+afterEach(async () => {
+  await act(async () => harnesses.splice(0).forEach((cleanup) => cleanup()));
+});
 
-it('keeps a draft through a slot move and releases only unclaimed uploads at final exit', async () => {
+const setup = () => {
+  const mx = makeClient();
+  const client = mx as unknown as MatrixClient;
+  const source = makeRoom(roomId);
+  const room = source as unknown as Room;
+  const other = makeRoom(otherRoomId) as unknown as Room;
   const store = createStore();
-  const reader = { roomId, rootId };
-  const room = { roomId } as Room;
-  const cancelUpload = vi.fn();
-  const client = { cancelUpload } as unknown as MatrixClient;
-  let view = '';
-  function Reader() {
-    view = useAppThreadDraft(client, room, rootId, true)!.view;
+  const views: Array<ReturnType<typeof useAppThreadDraft>> = [];
+  const View = ({
+    slot,
+    root,
+    inRoom,
+    using,
+  }: {
+    slot: number;
+    root: string;
+    inRoom: Room;
+    using: MatrixClient;
+  }) => {
+    views[slot] = useAppThreadDraft(using, inRoom, root, true);
     return null;
-  }
-  function Kept() {
-    useRetainKeptThread(client, reader);
-    return null;
-  }
-
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      <Provider store={store}>
-        <Reader key="main" />
-      </Provider>
-    );
-  });
-  const firstView = view;
-  const uploads = composerUploadItemsAtom(roomId, firstView);
-  const replyDraft = composerReplyDraftAtom(roomId, firstView);
-  const otherReply = composerReplyDraftAtom(roomId, 'plugin');
-  const inFlight = attachment('notes.txt');
-  const claimed = attachment('sending.txt');
-  const cancelCompression = vi.fn();
-  const compressing: TUploadItem = {
-    ...attachment('photo.png'),
-    compression: { status: 'compressing', cancel: cancelCompression, progressAtom: atom(0) },
   };
-  const promise = new Promise<never>(() => undefined);
-  const claimedUpload = roomUploadAtomFamily(claimed.file);
-  const notesUpload = roomUploadAtomFamily(inFlight.file);
-  const photoUpload = roomUploadAtomFamily(compressing.file);
-  store.set(notesUpload, { promise });
-  store.set(claimedUpload, { promise: new Promise<never>(() => undefined) });
-  store.set(uploads, { type: 'PUT', item: [inFlight, claimed, compressing] });
-  store.set(replyDraft, reply);
-  store.set(otherReply, reply);
-  const pendingSend = claimPendingUpload(
-    store,
-    'send',
-    client,
-    { room, items: [claimed] },
-    vi.fn()
-  );
-
-  try {
-    await act(async () => {
-      renderer.update(
+  const Frame = ({
+    roots,
+    keep,
+    inRoom,
+    using,
+  }: {
+    roots: string[];
+    keep?: string;
+    inRoom: Room;
+    using: MatrixClient;
+  }) => {
+    useRetainKeptThread(using, keep ? { roomId: inRoom.roomId, rootId: keep } : undefined);
+    return roots.map((root, slot) => (
+      <View key={slot} slot={slot} root={root} inRoom={inRoom} using={using} />
+    ));
+  };
+  let renderer: ReactTestRenderer | undefined;
+  const show = (roots: string[], keep?: string, inRoom = room, using = client) =>
+    act(async () => {
+      const tree = (
         <Provider store={store}>
-          <Reader key="side" />
-          <Kept />
+          <Frame roots={roots} keep={keep} inRoom={inRoom} using={using} />
         </Provider>
       );
+      if (renderer) renderer.update(tree);
+      else renderer = create(tree);
     });
-    expect(view).toBe(firstView);
-    expect(store.get(composerReplyDraftAtom(roomId, view))).toEqual(reply);
-    expect(store.get(composerUploadItemsAtom(roomId, view))).toHaveLength(3);
-    await act(async () =>
-      renderer.update(
-        <Provider store={store}>
-          <Kept />
-        </Provider>
-      )
-    );
-    expect(composerUploadItemsAtom(roomId, firstView)).toBe(uploads);
-    expect(cancelUpload).not.toHaveBeenCalled();
-    expect(cancelCompression).not.toHaveBeenCalled();
+  harnesses.push(() => {
+    renderer?.unmount();
+    forgetComposerStateOfSession(store);
+  });
+  return { store, client, mx, room, other, source, views, show };
+};
 
-    await act(async () => renderer.update(<Provider store={store} />));
-    expect(store.get(composerReplyDraftAtom(roomId, firstView))).toBeUndefined();
-    expect(store.get(composerUploadItemsAtom(roomId, firstView))).toEqual([]);
-    expect(store.get(otherReply)).toEqual(reply);
-    expect(cancelUpload).toHaveBeenCalledExactlyOnceWith(promise);
-    expect(cancelCompression).toHaveBeenCalledTimes(1);
-    expect(roomUploadAtomFamily(inFlight.file)).not.toBe(notesUpload);
-    expect(roomUploadAtomFamily(compressing.file)).not.toBe(photoUpload);
-    expect(roomUploadAtomFamily(claimed.file)).toBe(claimedUpload);
-    expect(store.get(claimedUpload).status).toBe(UploadStatus.Loading);
-  } finally {
-    pendingSend?.finish();
-    await act(async () => renderer.unmount());
-  }
+it('hands reading and draft state across a swap and kept side, then expires only reading on exit', async () => {
+  const { store, client, views, show, other } = setup();
+  await show([rootId, '$side']);
+  const draft = views[0]!;
+  const capture = vi.fn();
+  draft.reading.capture = capture;
+  const files = composerUploadItemsAtom(roomId, draft.view);
+  const reply = composerReplyDraftAtom(roomId, draft.view);
+  const item = makeItem(new File(['notes'], 'notes.txt'));
+  store.set(files, { type: 'PUT', item });
+  store.set(reply, exactReply);
+  const plugin = composerReplyDraftAtom(roomId, 'plugin');
+  store.set(plugin, { ...exactReply, eventId: '$plugin-reply' });
+
+  await show(['$side', rootId]);
+  expect(views[1]).toEqual(draft);
+  await show(['$side'], rootId);
+  saveThreadReadingPlace(client, store, { roomId, rootId });
+  expect(capture).toHaveBeenCalledOnce();
+  await show([rootId], rootId);
+  expect(views[0]!.reading).toBe(draft.reading);
+
+  await show([rootId], undefined, other);
+  expect(store.get(composerUploadItemsAtom(otherRoomId, views[0]!.view))).toEqual([]);
+  expect(store.get(composerReplyDraftAtom(otherRoomId, views[0]!.view))).toBeUndefined();
+  expect(store.get(composerOfferAtom([userId, roomId, rootId], [], () => undefined))).toBe('busy');
+  await show([rootId]);
+  expect(views[0]!.reading).not.toBe(draft.reading);
+  expect(views[0]!.view).toBe(draft.view);
+  expect(store.get(files)).toEqual([item]);
+  expect(store.get(reply)).toBe(exactReply);
+  expect(store.get(plugin)?.eventId).toBe('$plugin-reply');
 });
+
+it.each([true, false])('follows a pending root with only a file, mounted: %s', async (mounted) => {
+  const { store, source, views, show } = setup();
+  await show([localId]);
+  const local = views[0]!;
+  const file = makeItem(new File(['notes'], 'notes.txt'));
+  store.set(composerUploadItemsAtom(roomId, local.view), { type: 'PUT', item: file });
+  if (!mounted) await show([]);
+  source.emit(RoomEvent.LocalEchoUpdated, new MatrixEvent({ event_id: rootId }), source, localId);
+  expect(store.get(appThreadDraftsAtom).has(JSON.stringify([roomId, localId]))).toBe(false);
+  expect(store.get(composerOfferAtom([userId, roomId, rootId], [], () => undefined))).toBe('busy');
+  await show([rootId]);
+  expect(views[0]!.view).toBe(local.view);
+  expect(store.get(composerUploadItemsAtom(roomId, views[0]!.view))).toEqual([file]);
+});
+
+it('disposes a cancelled local root even while its draft is offscreen', async () => {
+  const { store, source, client, room, views, show } = setup();
+  await show([localId]);
+  const { view } = views[0]!;
+  const files = composerUploadItemsAtom(roomId, view);
+  const reply = composerReplyDraftAtom(roomId, view);
+  store.set(files, { type: 'PUT', item: makeItem(new File(['notes'], 'notes.txt')) });
+  store.set(reply, exactReply);
+  await show([]);
+  const cancelled = new MatrixEvent({ event_id: localId });
+  cancelled.setStatus(EventStatus.CANCELLED);
+  source.emit(RoomEvent.LocalEchoUpdated, cancelled, room, localId);
+  expect(store.get(appThreadDraftsAtom).size).toBe(0);
+  expect(store.get(files)).toEqual([]);
+  expect(store.get(reply)).toBeUndefined();
+  expect(source.listenerCount(RoomEvent.LocalEchoUpdated)).toBe(0);
+  expect(client.cancelUpload).not.toHaveBeenCalled();
+});
+
+it('keeps only work, not the large file or a series of empty closed views after removal', async () => {
+  const { store, client, room, views, show } = setup();
+  await show([rootId]);
+  const { view } = views[0]!;
+  const files = composerUploadItemsAtom(roomId, view);
+  const item = makeItem(new File([new Uint8Array(8 * 1024 * 1024)], 'map.bin'));
+  store.set(files, { type: 'PUT', item });
+  store.set(roomUploadAtomFamily(item.file), { mxc: 'mxc://example.org/map' });
+  await show(['$empty-a', '$empty-b', '$empty-c']);
+  const emptyKeys = views.map((draft) => composerStateKey(roomId, draft!.view));
+  await show([]);
+  expect(store.get(appThreadDraftsAtom).size).toBe(1);
+  const stagedKeys = [...roomIdToUploadItemsAtomFamily.getParams()];
+  emptyKeys.forEach((key) => expect(stagedKeys).not.toContain(key));
+  expect(composersHoldUnsavedWork(store)).toBe(true);
+  expect(store.get(files)).toEqual([item]);
+
+  // An offscreen send can take the last file off its board before settling the claim.
+  const pending = claimPendingUpload(
+    store,
+    getRoomInputDraftKey(userId, roomId, rootId),
+    client,
+    { room, items: [item] },
+    vi.fn()
+  );
+  store.set(files, { type: 'DELETE', item });
+  await Promise.resolve();
+  expect(store.get(files)).toEqual([]);
+  expect(store.get(appThreadDraftsAtom).size).toBe(1);
+  pending?.finish();
+  await Promise.resolve();
+  expect(store.get(appThreadDraftsAtom).size).toBe(0);
+  expect([...roomIdToUploadItemsAtomFamily.getParams()]).not.toContain(
+    composerStateKey(roomId, view)
+  );
+  expect(composersHoldUnsavedWork(store)).toBe(false);
+});
+
+it.each([true, false])(
+  'disposes files exactly once and isolates clients (forget first: %s)',
+  async (forgetFirst) => {
+    const { store, client, mx, room, views, show } = setup();
+    await show([rootId]);
+    const oldFiles = composerUploadItemsAtom(roomId, views[0]!.view);
+    const item = makeItem(new File(['note'], 'old.txt'));
+    const cancel = vi.fn();
+    const compressing = {
+      ...makeItem(new File(['movie'], 'movie.mp4')),
+      compression: { status: 'compressing', progressAtom: atom(0), cancel },
+    } as const;
+    const promise = new Promise<UploadResponse>(() => {});
+    const upload = roomUploadAtomFamily(item.file);
+    store.set(upload, { promise });
+    store.set(oldFiles, { type: 'PUT', item: [item, compressing] });
+    const finish = vi.fn();
+    claimPendingUpload(
+      store,
+      getRoomInputDraftKey(userId, roomId, rootId),
+      client,
+      { room, items: [item] },
+      finish
+    );
+    await show([]);
+    expect(mx.cancelUpload).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
+
+    if (forgetFirst) forgetComposerStateOfSession(store);
+    else markClientDeactivated(client);
+    expect(finish).toHaveBeenCalledExactlyOnceWith('dispose');
+    expect(mx.cancelUpload).toHaveBeenCalledExactlyOnceWith(promise);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(store.get(oldFiles)).toEqual([]);
+    expect(store.get(upload).status).toBe(UploadStatus.Idle);
+
+    const next = makeClient() as unknown as MatrixClient;
+    if (!forgetFirst) forgetComposerStateOfSession(store);
+    await show([rootId], undefined, room, next);
+    const nextFiles = composerUploadItemsAtom(roomId, views[0]!.view);
+    const nextItem = makeItem(new File(['new'], 'new.txt'));
+    expect(store.get(nextFiles)).toEqual([]);
+    store.set(nextFiles, { type: 'PUT', item: nextItem });
+    markClientDeactivated(client);
+    expect(store.get(nextFiles)).toEqual([nextItem]);
+    expect(mx.cancelUpload).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  }
+);

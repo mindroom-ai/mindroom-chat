@@ -3,6 +3,7 @@ import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
+import { needsUploadEncryption } from '../matrix/send/roomInputUploadPreparation';
 import type { Descendant } from 'slate';
 import { Icon } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
@@ -53,7 +54,7 @@ import { hasFailedPasteMarkerInText, skipsRootModel } from './useRoomInputSendSe
 import type { useRoomInputSendSessionController } from './useRoomInputSendSessionController';
 import {
   hasMissingPasteAttachmentForText,
-  prepareAndUploadDeferredAttachments,
+  type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
 import type { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
@@ -100,8 +101,13 @@ type UseRoomInputVoiceOptions = {
   stagedList: StagedList;
   /** Fixed draft key for fallback text restore when not tied to a single room draft. */
   stagedDraftKey?: string;
-  /** Prepares/encrypts deferred staged companion files for the target room at Send. */
-  prepareAttachmentsForSend?: (room: Room, items?: TUploadItem[]) => Promise<TUploadItem[]>;
+  deferredDraft: boolean;
+  /** Prepares/encrypts staged companion files for the target room at Send. */
+  prepareAttachmentsForSend: (
+    room: Room,
+    items: TUploadItem[],
+    options: DeferredPreparation
+  ) => Promise<TUploadItem[]>;
 };
 
 type VoiceFeature = {
@@ -153,6 +159,7 @@ export const useRoomInputVoice = ({
   recover = true,
   stagedList,
   stagedDraftKey,
+  deferredDraft,
   prepareAttachmentsForSend,
 }: UseRoomInputVoiceOptions): VoiceFeature => {
   const { t } = useTranslation();
@@ -245,12 +252,15 @@ export const useRoomInputVoice = ({
   //      cannot render and the user has no way to retry/discard. Treat
   //      "not joined" the same as "not present".
   // A recovered recording names no room, so only the first case drops it. The disk copy of a
-  // dropped draft stays, unlocked, for its account to recover on a later page load.
+  // dropped draft stays for its account to recover. An in-flight retry owns its lock until it
+  // settles; releasing it here would let recovery offer audio that might still be delivered.
   useEffect(() => {
     if (!pendingVoiceSendDraft) return;
     const sourceRoom = mx.getRoom(pendingVoiceSendDraft.context.roomId);
     if (!draftBelongsToCurrentSession || (!recovered && (!sourceRoom || !isJoined(sourceRoom)))) {
-      if (pendingVoiceSendDraft.recordingId) releaseCapture(pendingVoiceSendDraft.recordingId);
+      if (pendingVoiceSendDraft.recordingId && !pendingVoiceSendDraft.inFlight) {
+        releaseCapture(pendingVoiceSendDraft.recordingId);
+      }
       setPendingVoiceSendDraft(undefined);
     }
   }, [
@@ -428,57 +438,51 @@ export const useRoomInputVoice = ({
             'create'
           );
         }
-        if (
-          composerBundle &&
-          composerBundle.companionItems.length > 0 &&
-          prepareAttachmentsForSend
-        ) {
-          const { prepared, missingPasteMarker } = await prepareAndUploadDeferredAttachments({
-            room: liveContext.room,
-            items: composerBundle.companionItems,
-            batchItems: composerBundle.companionItems,
-            textContent: composerBundle.textContent,
-            prepareForSend: prepareAttachmentsForSend,
-            onPrepared: (preparedCompanions) => {
-              const releasePrepared = attachmentAccess.protectPasteItems(preparedCompanions);
-              const prevRelease = composerBundle.releasePasteProtection;
-              composerBundle.releasePasteProtection = () => {
-                releasePrepared();
-                prevRelease();
-              };
-            },
+        const { room } = liveContext;
+        const capturedCompanions = composerBundle?.companionItems ?? [];
+        let companionItems = capturedCompanions;
+        const toPrepare = deferredDraft
+          ? capturedCompanions
+          : capturedCompanions.filter((item) => needsUploadEncryption(room, item));
+        if (toPrepare.length > 0) {
+          const prepared = await prepareAttachmentsForSend(room, toPrepare, {
+            isAborted: () => !sameAccount(),
           });
           ensureSameAccount();
-          if (missingPasteMarker) {
-            return logAndThrowUploadError(
-              new Error('A pasted attachment could not be prepared for this room.'),
-              'create'
+          if (deferredDraft) {
+            companionItems = prepared;
+          } else {
+            // Preparation replaces the upload File, not its original File (or paste lease).
+            const replacedFiles = new Set(toPrepare.map((item) => item.file));
+            const byOriginal = new Map(prepared.map((item) => [item.originalFile, item]));
+            companionItems = capturedCompanions.flatMap((item) =>
+              replacedFiles.has(item.file) ? (byOriginal.get(item.originalFile) ?? []) : item
             );
           }
-          composerBundle.companionItems = prepared;
         }
-        const liveRoomEncrypted = liveContext.room.hasEncryptionStateEvent();
+        const liveRoomEncrypted = room.hasEncryptionStateEvent();
         // A file removed from the composer before it goes is left out.
         const stillStaged = (item: TUploadItem): boolean =>
           !!composerBundle &&
           store.get(composerBundle.stagedList).some((staged) => staged.file === item.file);
-        const getEligibleCompanionItems = (): TUploadItem[] =>
-          (composerBundle?.companionItems ?? []).filter(
-            (item) =>
-              stillStaged(item) &&
-              isUploadItemReady(item) &&
-              Boolean(item.encInfo) === liveRoomEncrypted &&
-              store.get(roomUploadAtomFamily(item.file)).status !== UploadStatus.Error &&
-              item.file.size < allowUploadSize
-          );
+        const canSendCompanion = (item: TUploadItem) =>
+          isUploadItemReady(item) &&
+          Boolean(item.encInfo) === liveRoomEncrypted &&
+          store.get(roomUploadAtomFamily(item.file)).status !== UploadStatus.Error &&
+          item.file.size < allowUploadSize;
+        const getEligibleCompanionItems = () =>
+          companionItems.filter((item) => stillStaged(item) && canSendCompanion(item));
         let eligibleCompanionItems = getEligibleCompanionItems();
         if (
           composerBundle &&
-          (composerBundle.textContent || eligibleCompanionItems.length > 0) &&
-          hasActiveSendSession()
+          hasActiveSendSession() &&
+          (composerBundle.textContent ||
+            eligibleCompanionItems.length > 0 ||
+            store
+              .get(composerBundle.stagedList)
+              .some((item) => hasActiveSendSession(item.file) && canSendCompanion(item)))
         ) {
-          // Give a previously failed attachment session one chance to finish after its
-          // upload cards were retried or removed before parking this new voice bundle.
+          // Retry this slot's earlier files without claiming them for the new voice bundle.
           await startSendSession();
           ensureSameAccount();
           eligibleCompanionItems = getEligibleCompanionItems();
@@ -497,6 +501,18 @@ export const useRoomInputVoice = ({
           fileItem.file.size < allowUploadSize &&
           (eligibleCompanionItems.length > 0 || Boolean(composerBundle.textContent));
 
+        if (
+          hasMissingPasteAttachmentForText(
+            composerBundle?.textContent,
+            capturedCompanions,
+            shouldCombineWithCompanions ? eligibleCompanionItems : []
+          )
+        ) {
+          return logAndThrowUploadError(
+            new Error('A pasted attachment could not be prepared for this room.'),
+            'create'
+          );
+        }
         if (shouldCombineWithCompanions) {
           const companionUploadResultsPromise = Promise.allSettled(
             eligibleCompanionItems.map((item) =>
@@ -517,7 +533,7 @@ export const useRoomInputVoice = ({
           if (
             hasMissingPasteAttachmentForText(
               composerBundle.textContent,
-              eligibleCompanionItems,
+              capturedCompanions,
               uploadedCompanions
             )
           ) {
@@ -603,6 +619,7 @@ export const useRoomInputVoice = ({
       defaultMidTurnModeRef,
       clearConsumedReply,
       createVoiceUploadItems,
+      deferredDraft,
       hasActiveSendSession,
       mx,
       prepareAttachmentsForSend,
@@ -647,6 +664,7 @@ export const useRoomInputVoice = ({
       const content = pastesMissing ? undefined : takeText(midTurnMode);
       const staged = pastesMissing ? [] : attachmentAccess.snapshot().staged;
       if (!recorder || hasFailedPasteMarkerInText(content, staged)) return Promise.resolve();
+      const companionItems = staged.filter(isUploadItemReady);
 
       pendingVoiceComposerBundleRef.current = {
         roomId: context.roomId,
@@ -654,11 +672,9 @@ export const useRoomInputVoice = ({
         textContent: content,
         midTurnMode,
         composerFallback: content ? snapshotText() : undefined,
-        companionItems: staged.filter(isUploadItemReady),
+        companionItems,
         stagedList,
-        releasePasteProtection: attachmentAccess.protectPasteItems(
-          staged.filter(isUploadItemReady)
-        ),
+        releasePasteProtection: attachmentAccess.protectPasteItems(companionItems),
         composerReset: false,
         handedOff: false,
         pastesMissing,

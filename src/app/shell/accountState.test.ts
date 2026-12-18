@@ -261,6 +261,23 @@ describe('forgetAccountState', () => {
         ],
       ])
     );
+    const disposeAppDraft = vi.fn(() => store.set(drafts.appThreadDraftsAtom, new Map()));
+    store.set(
+      drafts.appThreadDraftsAtom,
+      new Map([
+        [
+          'app-thread',
+          {
+            client: {} as never,
+            view: 'app-thread',
+            mount: () => () => {},
+            prune: () => {},
+            dispose: disposeAppDraft,
+            getDraftKey: () => 'app-thread',
+          },
+        ],
+      ])
+    );
     const disposePendingUpload = vi.fn();
     pendingUpload.claimPendingUpload(
       store,
@@ -288,6 +305,7 @@ describe('forgetAccountState', () => {
     // The recording the account was making is ended at once, which frees the microphone.
     expect(endRecording).toHaveBeenCalledTimes(1);
     expect(abortDetachedDictation).toHaveBeenCalledTimes(1);
+    expect(disposeAppDraft).toHaveBeenCalledOnce();
     expect(disposePendingUpload).toHaveBeenCalledExactlyOnceWith('dispose');
     expect(store.get(pendingUpload.pendingUploadSendsAtom).size).toBe(0);
     expect(instructionMic.signal.aborted).toBe(true);

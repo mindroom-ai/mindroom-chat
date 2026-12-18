@@ -1,4 +1,5 @@
 import type { IContent, MatrixError, Room } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
   isUploadItemReady,
@@ -52,14 +53,19 @@ export const hasSendableStagedFiles = ({
 };
 
 export type RoomInputAttachmentAccess = {
-  /** Without a room, staged items are editable ones; explicit rooms include claimed files. */
-  snapshot: (roomId?: string) => AttachmentSnapshot;
+  /** The current draft defaults to unclaimed files; an explicit room defaults to its full board. */
+  snapshot: (roomId?: string, unclaimedOnly?: boolean) => AttachmentSnapshot;
   append: (roomId: string, items: TUploadItem[]) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
   deliveryError?: (roomId: string, file: TUploadContent, error: unknown) => void;
-  restage?: (roomId: string, files: TUploadContent[], draftKey: string) => void;
+  restage?: (
+    roomId: string,
+    files: TUploadContent[],
+    draftKey: string,
+    offeredCaption?: Descendant[]
+  ) => void;
   enroll: (items: TUploadItem[]) => void;
   /** Releases the files a send session claimed with `enroll`. */
   clearEnrollment: (files: TUploadContent[]) => void;
