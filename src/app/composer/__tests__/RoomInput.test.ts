@@ -3135,7 +3135,7 @@ describe('RoomInput', () => {
           await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
           expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toEqual([
             expect.objectContaining({ body: 'held.txt' }),
-            expect.objectContaining({ body: 'Original typed caption Dictated text' }),
+            expect.objectContaining({ body: typed }),
             expect.objectContaining({ body: followUp }),
           ]);
           expect(store.get(board)).toEqual([later]);
@@ -3289,8 +3289,8 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['accepts', 'rejects'] as const)(
-    'settles the already-issued pending caption after switching accounts (%s)',
+  it.each(['accepts', 'rejects', 'switch during sidecar', 'logout during sidecar'] as const)(
+    'settles a pending caption after account exit (%s)',
     async (outcome) => {
       const store = createStore();
       const alice = { userId: USER_ID, sessionId: 'caption-owner' };
@@ -3313,38 +3313,49 @@ describe('RoomInput', () => {
           });
           store.set(roomUploadAtomFamily(companion), { mxc: 'mxc://mindroom/companion' });
         });
+        const preparing = outcome.endsWith('sidecar');
+        const removed = outcome === 'logout during sidecar';
         const gate = createDeferred<{ event_id: string }>();
+        const sidecar = createDeferred<{ content_uri: string }>();
+        if (preparing) mxState.uploadContent.mockReturnValueOnce(sidecar.promise);
         mxState.sendMessage
           .mockResolvedValueOnce({ event_id: '$companion' })
           .mockReturnValueOnce(gate.promise);
-        stageComposerText('pending caption');
+        const caption = preparing ? 'Long pending caption '.repeat(4_000) : 'pending caption';
+        stageComposerText(caption);
         resetEditorOnNextSend();
         let sending!: Promise<void>;
         await act(async () => {
           sending = getPrimarySendButton(renderer).props.onClick();
         });
-        await vi.waitFor(() =>
-          expect(mxState.sendMessage.mock.calls[1]?.[1]).toMatchObject({ body: 'pending caption' })
-        );
+        if (preparing) await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledOnce());
+        else
+          await vi.waitFor(() =>
+            expect(mxState.sendMessage.mock.calls[1]?.[1]).toMatchObject({ body: caption })
+          );
         const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+        const nextDraft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(bob.userId, ROOM_ID, threadId));
         await act(async () => {
-          storedSessions.active = bob;
-          forgetComposerStateOfSession(store);
           markClientDeactivated(mx);
+          storedSessions.active = bob;
+          if (removed) storedSessions.list = [bob];
+          forgetComposerStateOfSession(store);
           renderer.unmount();
         });
         expect(store.get(pendingUploadSendsAtom).size).toBe(0);
-        expect(store.get(draft)).toEqual([]);
+        if (!preparing) expect(store.get(draft)).toEqual([]);
         await act(async () => {
-          if (outcome === 'accepts') gate.resolve({ event_id: '$caption' });
+          if (preparing) sidecar.resolve({ content_uri: 'mxc://mindroom/late' });
+          else if (outcome === 'accepts') gate.resolve({ event_id: '$caption' });
           else gate.reject(new Error('caption rejected by Matrix'));
           await sending;
         });
-        expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+        expect(mxState.sendMessage).toHaveBeenCalledTimes(preparing ? 1 : 2);
+        expect(store.get(nextDraft)).toEqual([]);
         expect(store.get(draft)).toEqual(
-          outcome === 'accepts'
+          outcome === 'accepts' || removed
             ? []
-            : [{ type: 'paragraph', children: [{ text: 'pending caption' }] }]
+            : [{ type: 'paragraph', children: [{ text: caption }] }]
         );
       } finally {
         act(() => renderer.unmount());

@@ -2779,14 +2779,26 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(mx.uploadContent).toHaveBeenCalledTimes(1);
     expect(sentBodies(mx)).toEqual(['handover.txt']);
+    const draft = [{ type: 'paragraph', children: [{ text: 'Follow-up' }] }] as never;
+    const onTextConsumed = vi.fn();
+    await act(async () => {
+      await api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'Follow-up' },
+        composerFallback: draft,
+        onTextConsumed,
+      });
+    });
+    expect(onTextConsumed).not.toHaveBeenCalled();
     act(() => closeClient(client));
     expect(restore).toHaveBeenCalledExactlyOnceWith('dispose');
+    expect(onTextConsumed).toHaveBeenCalledExactlyOnceWith(draft, 'dispose');
     expect(api.hasActiveSendSession()).toBe(false);
     await act(async () => {
       sidecar.resolve({ content_uri: 'mxc://mindroom/late-caption' });
       await sending;
     });
     expect(sentBodies(mx)).toEqual(['handover.txt']);
+    expect(onTextConsumed).toHaveBeenCalledTimes(1);
   });
 
   it('holds a built file back while another file it waits for uploads again', async () => {
