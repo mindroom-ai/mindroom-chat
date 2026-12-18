@@ -219,7 +219,7 @@ test('tablet formatting reveal and hide do not wake an idle beside-thread editor
     for (const [tap, next] of [
       [reveal, hide],
       [hide, reveal],
-    ]) {
+    ] as const) {
       await idle.focus();
       await expect(idle).toBeFocused();
       await thread.evaluate((node) => node.removeAttribute('data-test-editor-focused'));
@@ -252,11 +252,14 @@ test('the pending Send swap keeps the beside thread unless focus already moved',
   const roomDraft = 'Room draft: keep the lantern.';
   for (const focusMoves of [false, true]) {
     await room.fill(roomDraft);
-    const upload = Promise.withResolvers<void>();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await page.route(
       isUpload,
       async (route) => {
-        await upload.promise;
+        await released;
         await route.continue();
       },
       { times: 1 }
@@ -279,7 +282,7 @@ test('the pending Send swap keeps the beside thread unless focus already moved',
       }
       await expect(send).toBeFocused();
       if (focusMoves) await room.click();
-      upload.resolve();
+      release();
       await expect(record).toBeVisible();
       if (focusMoves) {
         await expect(room).toBeFocused();
@@ -290,7 +293,7 @@ test('the pending Send swap keeps the beside thread unless focus already moved',
         await expect.soft(room).toHaveText(roomDraft, { timeout: 1_000 });
       }
     } finally {
-      upload.resolve();
+      release();
     }
   }
 });
