@@ -514,6 +514,14 @@ export const useRoomInputVoice = ({
             'create'
           );
         }
+        // The room can become encrypted while preparation or an earlier send is pending.
+        if (
+          needsUploadEncryption(room, fileItem) ||
+          (shouldCombineWithCompanions &&
+            eligibleCompanionItems.some((item) => needsUploadEncryption(room, item)))
+        ) {
+          throw new Error(t('mindroomUi.voice.errors.sendFailed'));
+        }
         if (shouldCombineWithCompanions) {
           const companionUploadResultsPromise = Promise.allSettled(
             eligibleCompanionItems.map((item) =>
