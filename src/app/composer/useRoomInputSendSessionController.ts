@@ -1332,19 +1332,17 @@ export const useRoomInputSendSessionController = ({
             const userId = mx.getUserId() ?? '';
             const key = getRoomInputDraftKey(userId, target, root ?? origin.threadId);
             const unsent = session.orderedFiles.filter((file) => !session.sentFiles.has(file));
-            const caption =
-              root && session.textPending
-                ? takeSendDraftSnapshot(session.composerFallback)
-                : undefined;
+            const caption = session.textPending
+              ? takeSendDraftSnapshot(session.composerFallback)
+              : undefined;
             if (caption?.length) {
               // Only the adopter publishes the caption while the failed batch still has files.
               const destination = unsent.length ? getBlockedCaptionDraftKey(key) : key;
               restoreTextToDraft(store, destination, caption);
             }
             if (unsent.length > 0) owner.attachments.restage?.(target, unsent, key);
-          }
-          if (root) consumeSessionText(session);
-          else restoreComposerFallback(session);
+            consumeSessionText(session);
+          } else restoreComposerFallback(session);
           // An unadmitted upload no longer owns the slot. Its preparation may still settle,
           // but only the current worker can release the slot and advance the queue.
           if (pending.cancellable && activeSlot.processing?.phase === 'working') {
