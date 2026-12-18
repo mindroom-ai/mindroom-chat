@@ -243,6 +243,53 @@ it('recovers historical links after live sync resumes without reopening the cach
   expect(unreadNetwork).not.toHaveBeenCalled();
 });
 
+it.each(['known', 'new'])('reads a %s peer room joined during sync recovery', async (kind) => {
+  const { mx, room, show, unreadNetwork: relations } = setup();
+  const peer = new Room('!peer:example.org', mx, ME);
+  mx.reEmitter.reEmit(peer, [RoomEvent.MyMembership]);
+  if (kind === 'known') {
+    peer.updateMyMembership(KnownMembership.Invite);
+    mx.store.storeRoom(peer);
+  }
+  onTestFinished(observeThreadLinks(mx));
+
+  const local = marker('$source', '$target', { peerRoomId: peer.roomId });
+  const remote = marker('$target', '$source', { roomId: peer.roomId });
+  // Recovery returns the same focus marker, so recording it won't publish an update.
+  threadLinkIndex(mx).record(new MatrixEvent(local));
+  relations.mockImplementation(async (roomId, id) => ({
+    chunk:
+      roomId === ROOM && id === '$source'
+        ? [local]
+        : roomId === peer.roomId && id === '$target'
+          ? [remote]
+          : [],
+  }));
+  const sync = vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Reconnecting);
+  show(<LinkedThreadsChip room={room} threadId="$source" />);
+  const label = { name: 'Linked threads (1)' };
+  expect(screen.queryByRole('button', label)).toBeNull();
+  act(() => {
+    peer.updateMyMembership(KnownMembership.Join);
+    if (kind === 'new') {
+      // The SDK publishes membership before storing and publishing a new room.
+      mx.store.storeRoom(peer);
+      mx.emit(ClientEvent.Room, peer);
+    }
+  });
+  expect(relations).not.toHaveBeenCalled();
+
+  sync.mockReturnValue(SyncState.Syncing);
+  await act(async () => {
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+  });
+  expect(screen.getByRole('button', label)).toBeTruthy();
+  expect(relations.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual([
+    [ROOM, '$source'],
+    [peer.roomId, '$target'],
+  ]);
+});
+
 it('omits an existing historical pair when opened from a cold overview card', async () => {
   const { mx, room, root, append, title, show, unreadNetwork } = setup();
   append(root('$target', 1));

@@ -141,7 +141,9 @@ function createIndex(mx: MatrixClient) {
   const forget = (roomId: string) => {
     const data = rooms.get(roomId);
     data?.lifetime.abort();
-    if (rooms.delete(roomId)) refresh();
+    rooms.delete(roomId);
+    // A room can be a candidate even before it has any indexed markers.
+    refresh();
   };
   return {
     record,
@@ -275,6 +277,11 @@ export function observeThreadLinks(mx: MatrixClient) {
   };
   const membership = (room: Room) => {
     if (!isJoinedRoom(room)) forget(room.roomId);
+    else if (mx.getRoom(room.roomId) === room) index.refresh();
+  };
+  const onRoom = (room: Room) => {
+    // A new room can emit MyMembership before becoming visible to getRoom.
+    if (isJoinedRoom(room)) index.refresh();
   };
   const accountData = (event: MatrixEvent) => {
     if (matchesEnum(event.getType(), EventType.IgnoredUserList)) index.refresh();
@@ -284,6 +291,7 @@ export function observeThreadLinks(mx: MatrixClient) {
   mx.on(RoomEvent.TimelineReset, onReset);
   mx.on(RoomEvent.Redaction, onRedaction);
   mx.on(RoomEvent.MyMembership, membership);
+  mx.on(ClientEvent.Room, onRoom);
   mx.on(ClientEvent.DeleteRoom, forget);
   mx.on(ClientEvent.AccountData, accountData);
   mx.on(MatrixEventEvent.Decrypted, recordDecrypted);
@@ -293,6 +301,7 @@ export function observeThreadLinks(mx: MatrixClient) {
     mx.removeListener(RoomEvent.TimelineReset, onReset);
     mx.removeListener(RoomEvent.Redaction, onRedaction);
     mx.removeListener(RoomEvent.MyMembership, membership);
+    mx.removeListener(ClientEvent.Room, onRoom);
     mx.removeListener(ClientEvent.DeleteRoom, forget);
     mx.removeListener(ClientEvent.AccountData, accountData);
     mx.removeListener(MatrixEventEvent.Decrypted, recordDecrypted);
