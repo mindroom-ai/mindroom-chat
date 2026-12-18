@@ -16,6 +16,7 @@ import {
   anySignal,
   EventStatus,
   MatrixEventEvent,
+  SyncState,
   ThreadEvent,
   type MatrixEvent,
   type Room,
@@ -46,6 +47,7 @@ import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
+import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { useRoomThreadForks } from '../threads/fork/useThreadForks';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
@@ -105,6 +107,7 @@ import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
+import { findThreadOpeningUnread } from './threadOpeningUnread';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import {
@@ -310,6 +313,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
 
   const visit = JSON.stringify([route.roomId, route.threadId, route.eventId, forkAt]);
+  const [openingUnreadId, setOpeningUnreadId] = useViewScopedState<string | undefined>(
+    visit,
+    () => undefined
+  );
   // Completing a restored place does not open the same visit at the bottom. Fork previews
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
@@ -1219,6 +1226,60 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
+    openUnread: () => {
+      const { open, history } = session.snapshot;
+      if (
+        !visitOpensAtLatest ||
+        forkAt ||
+        !viewerId ||
+        open.loadError ||
+        history.initialBackwardLoading ||
+        threadState.canPaginateThreadFront ||
+        session.targets.getPending()
+      )
+        return false;
+      const sync = mx.getSyncState?.();
+      const syncData = mx.getSyncStateData?.();
+      if (
+        (sync !== SyncState.Syncing && sync !== SyncState.Prepared) ||
+        syncData?.fromCache ||
+        syncData?.catchingUp
+      )
+        return false;
+      // A connected SDK page can already be available before the opening's cache work settles.
+      const { thread } = threadState;
+      const complete =
+        open.settled &&
+        history.tailLoaded &&
+        history.backwardBoundaryConfirmed &&
+        open.editResetEpoch === session.commands.readEditResetEpoch();
+      const sdkIds =
+        !complete && thread && hasLoadedFirstThreadPage(thread)
+          ? new Set(getThreadTimelineEvents(thread).map((event) => event.getId()))
+          : undefined;
+      if (!complete && !sdkIds?.size) return false;
+      const result = findThreadOpeningUnread({
+        room,
+        thread,
+        threadId,
+        viewerId,
+        events: sdkIds
+          ? ownThreadEvents.filter((event) => sdkIds.has(event.getId()))
+          : ownThreadEvents,
+        historyStartsAtRoot: complete,
+        hasRow: (event, id) =>
+          threadEventIndexMap.has(id) &&
+          !threadHiddenIds.has(id) &&
+          !ignoredUsersSet.has(event.getSender() ?? '') &&
+          !isHiddenBeforeTurnFolds(event) &&
+          !isTurnQuietMarker(event) &&
+          turnFolds.view.breaks.get(id)?.open !== false,
+      });
+      if (result.kind !== 'unread') return false;
+      setOpeningUnreadId(result.eventId);
+      session.targets.queue({ threadId, eventId: result.eventId, highlight: false });
+      return true;
+    },
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1647,6 +1708,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         rowDataRevision,
         isHiddenByPlugin,
         isHiddenByPluginId,
+        threadUnreadEventId: openingUnreadId,
         forkDivider,
         forkingDivider,
         forkDraftPrefixClassName: forkAt ? ForkDraftPrefixRow : undefined,

@@ -11,10 +11,13 @@ import {
 } from '../helpers/disposableAccounts';
 import {
   joinRoom,
+  postReadReceipt,
   registerAgentAccount,
   sendRoomMessage,
+  threadRelation,
   type MatrixSession,
 } from '../helpers/matrix';
+import * as threadHistory from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // An unread thread taller than the screen, opened from a link (a full page load, as from a
@@ -23,7 +26,7 @@ import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 // reply and stay there, and a thread receipt may name the newest reply only while it is in view:
 // the server then clears the mention. Runs in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
 // names Playwright's WebKit, in WebKit on a desktop and a phone screen, against the disposable
-// homeserver.
+// homeserver. These threads have no loaded read position, so all four journeys still open at Latest.
 const PASSWORD = 'unread-thread-open-landing-password';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.THREAD_READ_RELOAD_SHOTS;
@@ -36,6 +39,10 @@ test.use({ viewport: { width: 1440, height: 900 }, launchOptions: CHROMIUM_WITH_
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+});
+
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 const TOPICS = [
@@ -68,28 +75,23 @@ const aiRun = () => ({
   model: { config: 'default', display_name: 'Fast', id: 'fast-model', provider: 'openai' },
 });
 
-const inThread = (rootId: string, lastId: string) => ({
-  rel_type: 'm.thread',
-  event_id: rootId,
-  is_falling_back: true,
-  'm.in_reply_to': { event_id: lastId },
-});
-
 /** A thread of REPLIES replies, agent and people in turn; the newest mentions the reader. */
 const seedThread = async (
   roomId: string,
   topic: string,
   [starter, colleague]: [MatrixSession, MatrixSession],
   agent: MatrixSession,
-  reader: DisposableUser
-): Promise<{ rootId: string; newestId: string }> => {
+  reader: DisposableUser,
+  count = REPLIES
+): Promise<{ rootId: string; replyIds: string[]; newestId: string }> => {
   const rootId = await sendRoomMessage(HOMESERVER, starter.accessToken, roomId, {
     msgtype: 'm.text',
     body: `${topic}. Can you take a look?`,
   });
   let last = rootId;
-  for (let index = 0; index < REPLIES; index += 1) {
-    const newest = index === REPLIES - 1;
+  const replyIds: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const newest = index === count - 1;
     let content: Record<string, unknown>;
     if (newest) {
       content = {
@@ -132,10 +134,11 @@ const seedThread = async (
     // eslint-disable-next-line no-await-in-loop
     last = await sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
       ...content,
-      'm.relates_to': inThread(rootId, last),
+      ...threadRelation(rootId, last),
     });
+    replyIds.push(last);
   }
-  return { rootId, newestId: last };
+  return { rootId, replyIds, newestId: last };
 };
 
 type ThreadView = {
@@ -307,6 +310,10 @@ const unreadThreadOpensAtItsNewestReply = async (page: Page, browserName: string
         path: `${SHOTS}/unread-thread-open-${browserName}-${index + 1}.png`,
       });
     }
+    // eslint-disable-next-line no-await-in-loop
+    await expect(
+      threadHistory.scrollBox(page).getByRole('separator', { name: 'New Messages' })
+    ).toHaveCount(0);
     expect(view, `thread ${index + 1}: newest reply shown`).toMatchObject({ newestShown: true });
     expect(view?.gap, `thread ${index + 1}: distance below the view`).toBeLessThanOrEqual(
       LANDED_PX
@@ -376,4 +383,116 @@ test('an unread thread opened from a link lands at its newest reply (phone, Chro
   } finally {
     await context.close();
   }
+});
+
+const navigateInApp = (page: Page, path: string) =>
+  page.evaluate((href) => {
+    window.history.pushState({}, '', href);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+
+test('a bare open uses a loaded read boundary and leaves normal receipts in charge', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const reader = await registerDisposableUser(`utol_known_reader_${RUN}`, PASSWORD);
+  const writer = await registerDisposableUser(`utol_known_writer_${RUN}`, PASSWORD);
+  const agent = await registerAgentAccount(HOMESERVER, 'writer');
+  const roomName = `Opening boundaries ${RUN}`;
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: roomName,
+    invite: [writer.userId, agent.userId],
+  });
+  await Promise.all(
+    [writer, agent].map(({ accessToken }) => joinRoom(HOMESERVER, accessToken, roomId))
+  );
+  const backlog = await seedThread(roomId, 'Loaded boundary', [writer, writer], agent, reader, 24);
+  const unclear = await seedThread(roomId, 'Unloaded boundary', [writer, writer], agent, reader);
+  const short = await seedThread(roomId, 'Short thread', [writer, writer], agent, reader, 2);
+  const mark = (root: string, id: string) =>
+    postReadReceipt(HOMESERVER, reader.accessToken, roomId, id, root);
+  const readId = backlog.replyIds[4];
+  const firstUnreadId = backlog.replyIds[5];
+  const withheld = unclear.replyIds[0];
+  const shortReadId = short.replyIds[0];
+  if (!readId || !firstUnreadId || !withheld || !shortReadId)
+    throw new Error('Missing seeded replies');
+  await Promise.all([
+    mark(backlog.rootId, readId),
+    mark(unclear.rootId, withheld),
+    mark(short.rootId, shortReadId),
+  ]);
+  const withhold = threadHistory.withholdEvents(new Set([withheld]));
+  await page.route(threadHistory.withheldEventPaths, withhold);
+  await page.route(threadHistory.threadRelations(unclear.rootId), withhold);
+  await page.route(
+    (url) => decodeURIComponent(url.pathname).endsWith(`/event/${withheld}`),
+    (route) => route.fulfill({ status: 404, json: { errcode: 'M_NOT_FOUND', error: 'Not loaded' } })
+  );
+  await page.addInitScript((themeId) => {
+    localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
+  }, THEME);
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await expect(page.getByRole('link', { name: roomName }).first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('[data-sync-status-announcement]')).toHaveText('');
+  const reads = threadHistory.trackReads(page);
+  const box = threadHistory.scrollBox(page);
+  const row = (id: string) => box.locator(`[data-message-id="${id}"]`);
+  const divider = box.getByRole('separator', { name: 'New Messages' });
+  const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
+  const open = (rootId: string) => navigateInApp(page, threadHistory.threadPath(roomId, rootId));
+
+  await test.step('land above the tail without reading it', async () => {
+    await open(backlog.rootId);
+    const first = row(firstUnreadId);
+    await expect(divider).toBeInViewport();
+    await expect(first).toBeInViewport();
+    expect(
+      await divider.evaluate(
+        (line, id) =>
+          line
+            .closest('[data-index]')
+            ?.querySelector('[data-message-id]')
+            ?.getAttribute('data-message-id') === id,
+        firstUnreadId
+      )
+    ).toBe(true);
+    await expect(row(backlog.newestId)).not.toBeInViewport();
+    await expect(jump).toBeVisible();
+    expect(reads(backlog.rootId).dispatched).toEqual([]);
+    await jump.click();
+    await expect(row(backlog.newestId)).toBeInViewport();
+    await expect.poll(() => reads(backlog.rootId).acknowledged).toEqual([backlog.newestId]);
+    await box.evaluate((node) => node.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect(
+      first
+        .locator('xpath=ancestor::*[@data-index][1]')
+        .getByRole('separator', { name: 'New Messages' })
+    ).toBeAttached();
+  });
+
+  await test.step('an unloaded receipt target falls back to Latest', async () => {
+    await open(unclear.rootId);
+    await expect(row(unclear.newestId)).toBeInViewport();
+    await expect(divider).toHaveCount(0);
+    await expect(jump).toHaveCount(0);
+    await expect
+      .poll(() => box.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+      .toBeLessThanOrEqual(LANDED_PX);
+  });
+
+  await test.step('normal receipts still read a second unread reply in a short thread', async () => {
+    await open(short.rootId);
+    await expect(divider).toBeInViewport();
+    await expect(row(short.newestId)).toBeInViewport();
+    await expect.poll(() => reads(short.rootId).acknowledged).toEqual([short.newestId]);
+    const second = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'One more confirmation.',
+      ...threadRelation(short.rootId, short.newestId),
+    });
+    await expect(row(second)).toBeInViewport();
+    await expect(divider).toBeInViewport();
+    await expect.poll(() => reads(short.rootId).acknowledged).toEqual([short.newestId, second]);
+  });
 });

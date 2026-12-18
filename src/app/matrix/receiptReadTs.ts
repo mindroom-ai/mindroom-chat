@@ -337,6 +337,41 @@ export const threadedReceiptEventIds = (
   return ids;
 };
 
+/** Opening needs the event a server receipt names, not when the receipt was posted. */
+export const loadedThreadOpeningReceiptState = (
+  room: Room,
+  userId: string,
+  threadId: string,
+  thread: Thread | null,
+  loaded: ReadonlyMap<string, MatrixEvent>
+): ThreadReceiptState | undefined => {
+  const readPositions = new Map<string | undefined, number>();
+  for (const scope of ['', threadId]) {
+    const ids = new Set<string | undefined>(
+      seenReceipts(room, userId, scope).map(({ eventId }) => eventId)
+    );
+    const context = scope ? thread : room;
+    for (const type of readTypes) {
+      const receipt = context?.getReadReceiptForUserId?.(userId, true, type);
+      if (receipt && (receipt.data.thread_id ?? '') === scope) ids.add(receipt.eventId);
+    }
+    const unthreaded = !scope && room.getLastUnthreadedReceiptFor?.(userId);
+    if (unthreaded && !unthreadedReceiptEvents.has(unthreaded)) ids.add(undefined);
+
+    const find = (id: string) =>
+      confirmedReceiptTarget(loaded.get(id) ?? (scope ? undefined : room.findEventById(id)));
+    for (const id of ids) {
+      const target = id && find(id);
+      if (!target || (scope && receiptTargetThreadId(room.roomId, target, find) !== threadId))
+        return undefined;
+      const ts = target.origin_server_ts;
+      if (typeof ts !== 'number' || !Number.isFinite(ts)) return undefined;
+      readPositions.set(id, ts);
+    }
+  }
+  return { readPositions, readUpToTs: maxOf(...readPositions.values()) };
+};
+
 /** Exact threaded evidence only: an unknown target has no read boundary. */
 export const exactThreadReceiptState = (
   room: Room,

@@ -777,6 +777,7 @@ export const renderTimelineTiles = (p: {
   roomRowEntries?: TimelineEventEntry[];
   windowStart?: number;
   readUptoAbsoluteIndex?: number;
+  threadUnreadEventId?: string;
   ignoredUsersSet: Set<string>;
   showHiddenEvents: boolean;
   timelineSet: EventTimelineSet;
@@ -925,6 +926,7 @@ export const renderTimelineTiles = (p: {
       return p.captureRowEvents?.run(item.key, () => null) ?? null;
     }
     const context = rowContexts.get(eventIndex);
+    const threadUnread = id === p.threadUnreadEventId;
     const turnBreak = turnFolds?.view.breaks.get(id);
     const fold = foldAt(event);
     const silentRunFold = fold && 'runs' in fold.fold ? fold.fold : undefined;
@@ -943,7 +945,7 @@ export const renderTimelineTiles = (p: {
         event,
         index: eventIndex,
         timelineSet,
-        collapse: context.collapse,
+        collapse: context.collapse && !threadUnread,
         multiAttachmentGroup: context.multiAttachmentGroup,
         highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
         previousEventId: replyNeedingNoQuote(
@@ -975,7 +977,7 @@ export const renderTimelineTiles = (p: {
           captureRowEvents={p.captureRowEvents}
           liveExpansionCandidate={row && p.isLiveExpansionCandidate?.(id)}
           unreadMarkerRef={unreadMarkerRef}
-          unreadDivider={context?.unreadDivider}
+          unreadDivider={threadUnread || context?.unreadDivider}
           localDay={localDayKey}
           dayDividerTs={context?.dayDivider ? event.getTs() : undefined}
           turnBreakFold={turnBreak?.fold}
