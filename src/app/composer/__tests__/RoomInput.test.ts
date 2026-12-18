@@ -4564,10 +4564,14 @@ describe('RoomInput', () => {
       const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Waiting caption' }] }];
       const discard = createDeferred<void>();
       const discarding = threadId ? trackCaptureDiscard(store, () => discard.promise) : undefined;
-      if (threadId) store.set(blocked, caption);
+      const room: Room = createRoom();
+      if (threadId) {
+        mxState.getRoom.mockReturnValue(room);
+        store.set(blocked, caption);
+      }
       const { renderer } = await renderRoomInput(
         store,
-        threadId ? { ...appThreadProps, threadId } : undefined,
+        threadId ? { ...appThreadProps, room, threadId } : undefined,
         shownComposer
       );
       const staysBlocked = () => {
