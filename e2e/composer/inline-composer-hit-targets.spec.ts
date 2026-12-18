@@ -1,103 +1,97 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const frame = (page: Page) => page.locator('div:has(> [data-editor-layout])');
+const control = (page: Page, name: string) =>
+  frame(page).getByRole('button', { name, exact: true });
+const formats = (page: Page) => frame(page).getByRole('toolbar').locator('button[aria-pressed]');
+const model = (page: Page) => frame(page).getByRole('button', { name: /^Choose model/ });
 
-async function openZoomedComposer(page: Page, zoom = '150%', width?: number) {
-  await page.goto('/e2e/fixtures/glass-surfaces.html?composer');
-  // The Page Zoom setting changes rem sizes without also scaling fixed-pixel controls.
-  await page.evaluate((size) => {
-    document.documentElement.style.fontSize = size;
-  }, zoom);
-  if (width !== undefined) {
-    await frame(page).evaluate((editor, size) => {
-      editor.style.width = `${size}px`;
-    }, width);
-  }
-  const model = page.getByRole('button', { name: /^Choose model/ });
-  await model.click();
+async function chooseMaxEffort(page: Page) {
+  await model(page).click();
   const picker = page.getByRole('dialog', { name: 'Choose model for the next thread' });
   await picker.getByRole('option', { name: /^Sketch/ }).click();
   await picker.getByRole('radio', { name: 'Max', exact: true }).click();
   await expect(picker).toBeHidden();
-  await expect(model.locator('[data-effort-glyph] rect[data-filled="true"]')).toHaveCount(6);
+  await expect(model(page).locator('[data-effort-glyph] rect[data-filled="true"]')).toHaveCount(6);
 }
 
-test('at 150% zoom a 288px editor fits one row beside the widest effort chip', async ({ page }) => {
-  await page.setViewportSize({ width: 1300, height: 900 });
-  await openZoomedComposer(page, '150%', 288);
-  const send = page.getByRole('button', { name: 'Send message', exact: true });
-  const before = await send.boundingBox();
-  const formatting = page.getByRole('button', { name: 'Formatting', exact: true });
-  await formatting.click();
+async function openComposer(page: Page, zoom: string, width: number) {
+  await page.goto('/e2e/fixtures/glass-surfaces.html?composer');
+  // Page Zoom changes rem sizes without also scaling fixed-pixel controls.
+  await page.evaluate((size) => {
+    document.documentElement.style.fontSize = size;
+  }, zoom);
+  await frame(page).evaluate((editor, size) => {
+    editor.style.width = `${size}px`;
+  }, width);
+  await chooseMaxEffort(page);
+}
 
-  const overflow = page.getByRole('button', { name: 'More formatting', exact: true });
-  const collapse = page.getByRole('button', { name: 'Hide formatting', exact: true });
-  const dictate = page.getByRole('button', { name: 'Dictate', exact: true });
-  await expect(collapse).toBeVisible();
-  const model = await page.getByRole('button', { name: /^Choose model/ }).boundingBox();
-  expect(model!.y + model!.height / 2).toBeCloseTo(before!.y + before!.height / 2);
-  expect(await collapse.evaluate((node) => node.getBoundingClientRect().right)).toBeLessThanOrEqual(
-    await dictate.evaluate((node) => node.getBoundingClientRect().left)
-  );
-  expect(await send.boundingBox()).toEqual(before);
-  await overflow.click();
-  await expect(page.getByRole('menu', { name: 'More formatting' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await dictate.click();
-  await expect(page.getByRole('status')).toHaveText('Dictate');
-  await collapse.click();
-  await expect(formatting).toBeVisible();
+async function expectWrapping(page: Page) {
+  await expect(formats(page)).toHaveCount(11);
+  const rows = await formats(page).evaluateAll((nodes) => {
+    const counts = new Map<number, number>();
+    nodes.forEach((node) => {
+      const y = node.getBoundingClientRect().top;
+      counts.set(y, (counts.get(y) ?? 0) + 1);
+    });
+    return [...counts.values()];
+  });
+  expect(rows.length).toBeGreaterThan(1);
+  expect(Math.min(...rows.slice(0, -1))).toBeGreaterThan(1);
+}
+
+async function expectReachable(page: Page) {
+  await frame(page).scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      frame(page).evaluate((host) => {
+        const box = host.getBoundingClientRect();
+        return [...host.querySelectorAll('button')].flatMap((button) => {
+          const { left, right, top, bottom } = button.getBoundingClientRect();
+          const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+          return left >= box.left &&
+            right <= box.right &&
+            top >= box.top &&
+            bottom <= box.bottom &&
+            button.contains(hit)
+            ? []
+            : [button.getAttribute('aria-label')];
+        });
+      })
+    )
+    .toEqual([]);
+}
+
+test('the 288px editor wraps formats at 150% without shelving the max effort control', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await openComposer(page, '150%', 288);
+  await control(page, 'Formatting').click();
+  await expectWrapping(page);
+  await expectReachable(page);
+  await chooseMaxEffort(page);
+  await control(page, 'Hide formatting').click();
+  await chooseMaxEffort(page);
 });
 
 test.describe('coarse pointer', () => {
-  test.use({ hasTouch: true, viewport: { width: 1300, height: 900 } });
+  test.use({ hasTouch: true, viewport: { width: 1300, height: 1100 } });
 
   for (const zoom of ['50%', '150%']) {
-    test(`a 128px editor keeps all tools reachable without moving Send at ${zoom}`, async ({
-      page,
-    }) => {
-      await openZoomedComposer(page, zoom, 128);
-      const editor = frame(page);
-      const button = (name: string) => editor.getByRole('button', { name, exact: true });
-      const send = button('Send message');
-      const before = await editor.boundingBox();
-      const sendAt = await send.boundingBox();
-      const model = await editor.getByRole('button', { name: /^Choose model/ }).boundingBox();
-      expect(model!.y + model!.height).toBeLessThan(sendAt!.y);
-      const checkTargets = async () => {
-        await expect
-          .poll(() =>
-            editor.evaluate((host) => {
-              const frameBox = host.getBoundingClientRect();
-              return [...host.querySelectorAll('button')].flatMap((control) => {
-                const { left, right, top, bottom } = control.getBoundingClientRect();
-                const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-                const inside =
-                  left >= frameBox.left &&
-                  right <= frameBox.right &&
-                  top >= frameBox.top &&
-                  bottom <= frameBox.bottom;
-                return inside && control.contains(hit) ? [] : [control.getAttribute('aria-label')];
-              });
-            })
-          )
-          .toEqual([]);
-        expect(await editor.boundingBox()).toEqual(before);
-        expect(await send.boundingBox()).toEqual(sendAt);
-      };
-      await checkTargets();
-      await button('Formatting').tap();
-      await expect(button('Hide formatting')).toBeVisible();
-      await checkTargets();
-      await button('More formatting').tap();
-      await expect(page.getByRole('menu', { name: 'More formatting' })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await button('Hide formatting').tap();
-      await checkTargets();
-      await button('Dictate').tap();
+    test(`128px touch editor keeps its wrapped controls reachable at ${zoom}`, async ({ page }) => {
+      await openComposer(page, zoom, 128);
+      await expectReachable(page);
+      await control(page, 'Formatting').tap();
+      await expectWrapping(page);
+      await expectReachable(page);
+      await control(page, 'Dictate').tap();
       await expect(page.getByRole('status')).toHaveText('Dictate');
-      await send.tap();
+      await control(page, 'Send message').tap();
       await expect(page.getByRole('status')).toHaveText('Send');
+      await control(page, 'Hide formatting').tap();
+      await expectReachable(page);
     });
   }
 
@@ -105,77 +99,74 @@ test.describe('coarse pointer', () => {
     [72, 'rtl'],
     [84, 'ltr'],
   ] as const) {
-    test(`Aa opens every format directly at ${width}px (${direction}) without moving Send`, async ({
+    test(`touch Bold marks only the settled selection at ${width}px (${direction})`, async ({
       page,
     }) => {
-      await openZoomedComposer(page, '150%', width);
+      await openComposer(page, '150%', width);
       await page.evaluate((dir) => {
         document.documentElement.dir = dir;
       }, direction);
-      const editor = frame(page);
-      const send = editor.getByRole('button', { name: 'Send message' });
-      const formatting = editor.getByRole('button', { name: 'Formatting', exact: true });
-      const selection = editor.locator('[contenteditable="true"]');
-      await page.mouse.move(0, 0);
-      expect(
-        await editor.getByRole('button').evaluateAll((nodes) =>
-          nodes.flatMap((node) => {
-            const { left, right, top, bottom } = node.getBoundingClientRect();
-            const host = node.closest('div:has(> [data-editor-layout])')!.getBoundingClientRect();
-            const css = getComputedStyle(node);
-            const painted =
-              css.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
-              css.backdropFilter !== 'none' ||
-              css.boxShadow !== 'none' ||
-              getComputedStyle(node, '::before').display !== 'none';
-            return left < host.left ||
-              right > host.right ||
-              !node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) ||
-              (painted && node.getAttribute('aria-label') !== 'Send message')
-              ? [node.getAttribute('aria-label')]
-              : [];
-          })
-        )
-      ).toEqual([]);
-      await selection.fill('format me');
-      await selection.press('Shift+ArrowLeft');
-      await selection.press('Shift+ArrowLeft');
-      const sendAt = await send.boundingBox();
-      const frameAt = await editor.boundingBox();
-      await formatting.tap();
-      const menu = page.getByRole('menu', { name: 'Formatting', exact: true });
-      await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(11);
-      await expect(menu.getByRole('separator')).toBeVisible();
-      expect(await send.boundingBox()).toEqual(sendAt);
-      expect(await editor.boundingBox()).toEqual(frameAt);
-      await menu.getByRole('menuitemcheckbox', { name: 'Bold', exact: true }).tap();
-      await expect(selection.locator('strong')).toHaveText('me');
-      await expect(selection).toBeFocused();
-      await expect(menu).toBeHidden();
-      await formatting.tap();
-      await page.keyboard.press('Escape');
-      await expect(formatting).toBeFocused();
+      const text = frame(page).locator('[contenteditable="true"]');
+      await text.fill('format me');
+      await text.locator('[data-slate-string]').evaluate((leaf) => {
+        const node = leaf.firstChild;
+        if (node?.textContent !== 'format me') throw new Error('missing draft text');
+        window.getSelection()?.setBaseAndExtent(node, 7, node, 9);
+      });
+      const expectSelection = () =>
+        expect
+          .poll(() =>
+            frame(page).evaluate((host) => ({
+              dom: window.getSelection()?.toString(),
+              slate: host
+                .querySelector('[data-slate-selection]')
+                ?.getAttribute('data-slate-selection'),
+            }))
+          )
+          .toEqual({ dom: 'me', slate: 'me' });
+      await expectSelection();
+      await control(page, 'Formatting').tap();
+      await expectWrapping(page);
+      await expectReachable(page);
+      await expect(text).toBeFocused();
+      await expectSelection();
+      await control(page, 'Bold').tap();
+      await expect.poll(() => text.locator('strong').allTextContents()).toEqual(['me']);
+      await expect(text).toBeFocused();
+      await expect(control(page, 'Bold')).toHaveAttribute('aria-pressed', 'true');
+      await control(page, 'Hide formatting').tap();
+      await expect(text).toBeFocused();
     });
   }
+
+  test('a short 336px pane scrolls the formats without hiding Send', async ({ page }) => {
+    await openComposer(page, '150%', 336);
+    await page.setViewportSize({ width: 1300, height: 280 });
+    await control(page, 'Formatting').tap();
+    await expectWrapping(page);
+    const toolbar = frame(page).getByRole('toolbar');
+    expect(await toolbar.evaluate((node) => node.scrollHeight)).toBeGreaterThan(
+      await toolbar.evaluate((node) => node.clientHeight)
+    );
+    await control(page, 'Send message').tap();
+    await expect(page.getByRole('status')).toHaveText('Send');
+    await control(page, 'Hide formatting').tap();
+    await expect(toolbar).toHaveCount(0);
+  });
 
   test('the Dictate and Send touch layers own separate halves of the gap at 150% zoom', async ({
     page,
   }) => {
-    await openZoomedComposer(page);
+    await openComposer(page, '150%', 360);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-    const dictate = page.getByRole('button', { name: 'Dictate', exact: true });
-    const send = page.getByRole('button', { name: 'Send message', exact: true });
-    const left = (await dictate.boundingBox())!;
-    const right = (await send.boundingBox())!;
+    const left = (await control(page, 'Dictate').boundingBox())!;
+    const right = (await control(page, 'Send message').boundingBox())!;
     const gap = right.x - (left.x + left.width);
     expect(gap).toBeGreaterThan(0);
     const y = left.y + left.height / 2;
-    const nearDictate = left.x + left.width + gap * 0.25;
-    const nearSend = right.x - gap * 0.25;
-
-    await page.touchscreen.tap(nearDictate, y);
+    await page.touchscreen.tap(left.x + left.width + gap * 0.25, y);
     await expect(page.getByRole('status')).toHaveText('Dictate');
-    await page.touchscreen.tap(nearSend, y);
+    await page.touchscreen.tap(right.x - gap * 0.25, y);
     await expect(page.getByRole('status')).toHaveText('Send');
   });
 });

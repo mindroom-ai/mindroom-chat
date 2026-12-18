@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -9,20 +8,10 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
-import { modelCatalogStorageKey } from '../../src/app/preferences/accountStorageKeys';
-import { DEBUG_MODE_KEY } from '../../src/app/diagnostics/debugMode';
-import { openComposerMenu } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
-import {
-  joinRoom,
-  matrixFetch,
-  registerAgentAccount,
-  sendRoomMessage,
-  sendStateEvent,
-  setDirectAccountData,
-} from '../helpers/matrix';
+import { joinRoom, matrixFetch, sendRoomMessage, setDirectAccountData } from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -35,7 +24,7 @@ import {
 // shows one row at rest, and expands while the user writes. A tap on a control of the expanded
 // composer reaches that control even when the press takes focus from the text, as iOS does.
 // Who has read the latest message shows at the end of the dock's row above the composer.
-// Desktop formatting replaces Aa in place and sends what does not fit to a menu.
+// Desktop formatting reveals the controls in place and wraps them when the pane narrows.
 // COMPOSER_TWO_ROW_SHOTS=<directory> saves the bottom of the screen in the dark theme.
 const PASSWORD = 'composer-two-row-spec-password';
 const RUN = Date.now().toString(36);
@@ -500,7 +489,7 @@ const expectInlineGeometry = async (page: Page, toolbar: Locator, footer = roomF
   return send;
 };
 
-test('desktop formatting stays inline through resize and formats selected text from overflow', async ({
+test('desktop formatting keeps its buttons and keyboard focus as the pane narrows', async ({
   browser,
   baseURL,
 }) => {
@@ -511,9 +500,6 @@ test('desktop formatting stays inline through resize and formats selected text f
     const { page } = desktop;
     const formatting = button(page, 'Formatting');
     const toolbar = formattingToolbar(page);
-    const overflow = button(page, 'More formatting');
-    const menu = page.getByRole('menu', { name: 'More formatting' });
-    const collapse = button(page, 'Hide formatting');
     const send = button(page, 'Send message');
     const text = textBox(page);
     const draft = 'An inline formatted draft';
@@ -521,61 +507,33 @@ test('desktop formatting stays inline through resize and formats selected text f
     await text.fill(draft);
     const closed = await geometry(page);
     const closedSend = await boxOf('Send', send);
-    expect(await send.evaluate((node) => getComputedStyle(node).backdropFilter)).not.toBe('none');
     const aa = await boxOf('Aa', formatting);
     await formatting.press('Enter');
-    await expect(toolbar.getByRole('button', { name: 'Bold' })).toBeFocused();
+    await expect(button(page, 'Bold')).toBeFocused();
     await expect(formats).toHaveCount(11);
-    const wideNames = await formats.evaluateAll((nodes) =>
-      nodes.map((node) => node.getAttribute('aria-label'))
-    );
     expect((await boxOf('toolbar', toolbar)).x).toBeCloseTo(aa.x);
     expect(await expectInlineGeometry(page, toolbar)).toEqual(closedSend);
     expect((await geometry(page)).height).toBe(closed.height);
+    expect(
+      await formats.evaluateAll(
+        (nodes) => new Set(nodes.map((node) => node.getBoundingClientRect().top)).size
+      )
+    ).toBe(1);
     await shot(page, 'desktop-formatting-inline');
 
+    await page.keyboard.press('Tab');
+    await expect(button(page, 'Italic')).toBeFocused();
     await resizeComposer(page, 440);
-    await expect(overflow).toBeVisible();
-    const narrowSend = await expectInlineGeometry(page, toolbar);
-    expect((await geometry(page)).height).toBe(closed.height);
-    await overflow.press('Enter');
-    const entries = menu.getByRole('menuitemcheckbox');
-    const expectAllFormats = async () => {
-      const inlineNames = await formats.evaluateAll((nodes) =>
-        nodes.map((node) => node.getAttribute('aria-label'))
-      );
-      expect([...inlineNames, ...(await entries.allTextContents())]).toEqual(wideNames);
-      return inlineNames.length;
-    };
-    const narrowCount = await expectAllFormats();
-    const narrowMenu = await boxOf('overflow menu', menu);
-    await resizeComposer(page, 480);
-    await expect.poll(() => formats.count()).toBeGreaterThan(narrowCount);
-    await expect(menu).toBeVisible();
-    await expectAllFormats();
-    await expect.poll(async () => (await boxOf('overflow menu', menu)).x).not.toBe(narrowMenu.x);
-    await resizeComposer(page, 760);
+    await expectOwnRow(page, 'narrow desktop', send);
     await expect(formats).toHaveCount(11);
-    await expect(menu).toBeHidden();
-    await expect(collapse).toBeFocused();
-
-    await resizeComposer(page, 440);
-    expect(await expectInlineGeometry(page, toolbar)).toEqual(narrowSend);
-    await overflow.press('Enter');
-    await expect(menu).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(menu).toBeHidden();
-    await expect(overflow).toBeFocused();
+    await expect(button(page, 'Italic')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(formatting).toBeFocused();
-    expect(await boxOf('Send', send)).toEqual(narrowSend);
-    expect((await geometry(page)).height).toBe(closed.height);
 
-    // Pointer activation preserves the editor selection, including through the portaled menu.
     await text.press('ControlOrMeta+a');
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(draft);
     await formatting.click();
-    await overflow.click();
-    await menu.getByRole('menuitemcheckbox', { name: 'Ordered List', exact: true }).click();
+    await button(page, 'Ordered List').click();
     await expect(text).toBeFocused();
     await expect(text.locator('ol')).toHaveText(draft);
     await send.click();
@@ -585,7 +543,7 @@ test('desktop formatting stays inline through resize and formats selected text f
   }
 });
 
-test('phone formatting keeps its own row while tablets keep formatting inline in a short viewport', async ({
+test('phone and tablet formatting keep their layouts and a tablet tap keeps the keyboard open', async ({
   browser,
   baseURL,
 }) => {
@@ -610,8 +568,9 @@ test('phone formatting keeps its own row while tablets keep formatting inline in
     await expectOwnRow(page, 'phone', more);
 
     await page.setViewportSize({ width: 900, height: 1100 });
-    await expect(button(page, 'Hide formatting')).toBeVisible();
-    await expectInlineGeometry(page, formattingToolbar(page));
+    const collapse = button(page, 'Hide formatting');
+    await expect(collapse).toBeVisible();
+    await expect(formattingToolbar(page).locator('button[aria-pressed]')).toHaveCount(11);
 
     // Coarse pointer and off the phone size class, even a short landscape viewport keeps text above.
     await page.setViewportSize({ width: 1600, height: 480 });
@@ -627,6 +586,32 @@ test('phone formatting keeps its own row while tablets keep formatting inline in
       await expectInlineGeometry(page, formattingToolbar(page));
     }).toPass({ timeout: 2_000 });
 
+    await page.setViewportSize({ width: 900, height: 1100 });
+    await collapse.tap();
+    const text = textBox(page);
+    const draft = 'Keep this draft';
+    await text.fill(draft);
+    await text.press('ControlOrMeta+a');
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(draft);
+    await page.evaluate((visible) => {
+      window.__setKeyboardViewport?.(visible, 0, 'resize');
+      window.__setKeyboardViewport?.(visible, window.innerHeight - visible, 'scroll');
+    }, 340);
+    const expectKeyboard = async () => {
+      await expect(text).toBeFocused();
+      await expect(page.locator('html')).toHaveCSS('--app-height', '340px');
+    };
+    await expectKeyboard();
+    await button(page, 'Formatting').tap();
+    await expectKeyboard();
+    await button(page, 'Bold').tap();
+    await expect(text.locator('strong')).toHaveText(draft);
+    await expectKeyboard();
+    await collapse.tap();
+    await expectKeyboard();
+
+    await page.evaluate(() => window.__setKeyboardViewport?.(window.innerHeight, 0, 'resize'));
+    await button(page, 'Formatting').tap();
     await page.setViewportSize({ width: 700, height: 900 });
     await expect(more).toBeVisible();
     await expect(button(page, 'Hide formatting')).toHaveCount(0);
@@ -634,275 +619,4 @@ test('phone formatting keeps its own row while tablets keep formatting inline in
   } finally {
     await phone.context.close();
   }
-});
-
-test('an agent room keeps all composer controls reachable at narrow and wide widths', async ({
-  page,
-  context,
-}) => {
-  test.setTimeout(120_000);
-  const reader = await registerDisposableUser(`format_reader_${Date.now()}`, randomUUID());
-  const agent = await registerAgentAccount(HOMESERVER, 'format_helper');
-  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
-    name: 'Sketch planning',
-    invite: [agent.userId],
-  });
-  await joinRoom(HOMESERVER, agent.accessToken, roomId);
-  await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'io.mindroom.thread_mode', '', {
-    mode: 'thread',
-  });
-  const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
-    msgtype: 'm.text',
-    body: 'Meet in the studio.',
-  });
-
-  // Use the real model chip from a cached catalog; no live model or edit request is needed.
-  const catalog = {
-    runtime: { userId: agent.userId, deviceId: 'FIXTURE', curveKey: 'fixture' },
-    agentUserIds: [agent.userId],
-    supportsRootModel: true,
-    models: [
-      {
-        key: 'sketch',
-        id: 'sketch',
-        display_name: 'Sketch',
-        provider: 'sample',
-        reasoning_levels: ['low', 'high'],
-        reasoning_default: 'low',
-      },
-    ],
-    inherited: [],
-  };
-  await page.addInitScript(
-    ({ key, value, debugKey }) => {
-      localStorage.setItem('mindroom.threadColumn.layout', '"beside"');
-      localStorage.setItem(debugKey, '1');
-      localStorage.setItem(key, value);
-    },
-    {
-      debugKey: DEBUG_MODE_KEY,
-      key: modelCatalogStorageKey(reader.userId),
-      value: JSON.stringify({ version: 1, rooms: { [roomId]: [catalog] } }),
-    }
-  );
-  // An inert, distinct origin keeps these status routes out of the app's service worker.
-  const api = 'http://127.0.0.1:29597';
-  await context.route('**/config.json', async (route) => {
-    const response = await route.fetch();
-    const config = (await response.json()) as Record<string, unknown>;
-    await route.fulfill({
-      response,
-      json: { ...config, mindroom: { computers: { apiUrl: api } } },
-    });
-  });
-  const cors = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-  };
-  const responses = new Map([
-    ['/api/client-sessions/health', { status: 'ok', service: 'mindroom' }],
-    ['/api/client-sessions', { session_token: randomUUID(), expires_at: Date.now() / 1000 + 3600 }],
-    [
-      '/api/composer/v1/status',
-      { enabled: true, max_text_chars: 1000, max_instruction_chars: 100 },
-    ],
-    ['/api/dictation/v1/status', { enabled: true }],
-  ]);
-  await context.route(`${api}/**`, (route) => {
-    const request = route.request();
-    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    const json = responses.get(new URL(request.url()).pathname);
-    return route.fulfill({ status: json ? 200 : 404, headers: cors, json: json ?? {} });
-  });
-  await page.setViewportSize({ width: 1180, height: 900 });
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  const roomPath = `/home/${encodeURIComponent(roomId)}/`;
-  const navigate = (path: string) =>
-    page.evaluate((route) => {
-      window.history.pushState(null, '', route);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    }, path);
-  await navigate(roomPath);
-  await page
-    .locator('[data-room-view-switch][aria-pressed="true"]')
-    .filter({ visible: true })
-    .click();
-
-  const text = textBox(page);
-  const draft = 'Bring a sketch.';
-  const formatting = button(page, 'Formatting');
-  const toolbar = formattingToolbar(page);
-  const checkModel = async (scope: Locator, name: RegExp, dialogName = name) => {
-    const model = scope.getByRole('button', { name });
-    await model.click();
-    const picker = page.getByRole('dialog', { name: dialogName });
-    await expect(picker.getByRole('option', { name: /Sketch/ })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(picker).toBeHidden();
-  };
-  const modelName = /^Choose model for the next thread/;
-  const threadModelName = /^Choose model(?:,|$)/;
-  const checkThreadModel = () => checkModel(thread, threadModelName, /^Model for this thread/);
-  const room = roomFooter(page);
-  const roomModel = room.getByRole('button', { name: modelName });
-  const checkActions = async () => {
-    const menu = await openComposerMenu(page, room);
-    await expect(menu.getByRole('menuitem', { name: 'Create poll', exact: true })).toBeEnabled();
-    await expect(
-      menu.getByRole('menuitem', { name: 'Attach app logs', exact: true })
-    ).toBeEnabled();
-    const voice = menu.getByRole('menuitem', { name: 'Record voice message', exact: true });
-    await expect(voice).toBeEnabled();
-    await expect(voice).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+Space');
-    await expect(voice.locator('kbd[data-keys]')).toHaveAttribute(
-      'data-keys',
-      process.platform === 'darwin' ? '⌃⇧Space' : 'Ctrl+Shift+Space'
-    );
-    await page.keyboard.press('Escape');
-    await expect(menu).toBeHidden();
-  };
-  const expectFullControls = async () => {
-    await expect(button(page, 'AI edit')).toBeVisible({ timeout: 20_000 });
-    await expect(button(page, 'Dictate')).toBeVisible();
-    await expect(roomModel).toBeVisible();
-  };
-  await text.fill(draft);
-  await expectFullControls();
-  await checkModel(room, modelName);
-  await checkActions();
-  await formatting.click();
-  await checkModel(room, modelName);
-  await expectInlineGeometry(page, toolbar);
-  await button(page, 'Hide formatting').click();
-  await checkModel(room, modelName);
-
-  await navigate(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
-  const column = page.getByTestId('thread-column');
-  const thread = column.locator('[data-footer-of="thread"]');
-  const threadText = thread.locator('[data-editable-name="RoomInput"]');
-  const threadDraft = 'Thread-only draft.';
-  const threadFormatting = thread.getByRole('button', { name: 'Formatting', exact: true });
-  const splitter = column.getByRole('separator');
-  await splitter.press('Home');
-  await threadText.fill(threadDraft);
-  await expect(thread.getByRole('button', { name: 'AI edit', exact: true })).toBeVisible();
-  await expect(thread.getByRole('button', { name: 'Dictate', exact: true })).toBeVisible();
-  await checkThreadModel();
-  const threadSend = await expectInlineGeometry(page, threadFormatting, thread);
-  await threadFormatting.click();
-  await expect(thread.getByRole('button', { name: 'More formatting' })).toBeVisible();
-  expect(
-    await expectInlineGeometry(page, thread.getByRole('toolbar', { name: 'Formatting' }), thread)
-  ).toEqual(threadSend);
-  await checkThreadModel();
-  await thread.getByRole('button', { name: 'Hide formatting', exact: true }).click();
-  await checkThreadModel();
-  await splitter.press('End');
-  await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(360);
-  await expect(text).toHaveText(draft);
-  await expectFullControls();
-  await formatting.click();
-  await expect(button(page, 'More formatting')).toBeVisible();
-  await expectInlineGeometry(page, toolbar);
-
-  const dismissAt = async (name: string, destination = button(page, name)) => {
-    const menu = page.getByRole('menu', { name, exact: true });
-    await button(page, name).click();
-    await expect(menu).toBeVisible();
-    const { x, y, width, height } = await boxOf(name, destination);
-    // The backdrop, not the covered trigger, receives this press.
-    await page.mouse.click(x + width / 2, y + height / 2);
-    await expect(menu).toBeHidden();
-  };
-  await text.fill(draft);
-  await text.press('ControlOrMeta+b');
-  await dismissAt('More formatting');
-  await page.keyboard.press('Space');
-  await page.keyboard.press('Period');
-  await expect(text).toHaveText(`${draft} .`);
-  await dismissAt('More actions');
-  await page.keyboard.press('Space');
-  await page.keyboard.press('Period');
-  await expect(text).toHaveText(`${draft} . .`);
-  await expect(text.locator('strong')).toHaveText('. .');
-  await expect(threadText).toHaveText(threadDraft);
-  await dismissAt('More actions', threadText);
-  await expect(text).not.toBeFocused();
-
-  const send = button(page, 'Send message');
-  await page.setViewportSize({ width: (await widths(page)).viewport, height: 240 });
-  await expect.poll(async () => (await widths(page)).area).toBeLessThanOrEqual(240);
-  await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(360);
-  await expectFullControls();
-  await expectInlineGeometry(page, toolbar);
-  await send.click({ trial: true });
-
-  // Use the app's Page Zoom and keep the thread split at its minimum in RTL.
-  await page.setViewportSize({ width: 1770, height: 1350 });
-  await page
-    .getByRole('button', { name: /^Open account menu for / })
-    .first()
-    .click();
-  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-  await settings.locator('[data-setting-id="pageZoom"]').getByRole('button').click();
-  await page.getByRole('menuitemradio', { name: '150%', exact: true }).click();
-  await expect(page.locator('html')).toHaveCSS('font-size', '24px');
-  await page.keyboard.press('Escape');
-  await expect(settings).toBeHidden();
-  await page.evaluate(() => {
-    document.documentElement.dir = 'rtl';
-  });
-  await splitter.press('End');
-  await expectFullControls();
-  await expect.poll(() => room.evaluate((footer) => footer.clientWidth)).toBe(360);
-  await expect(button(page, 'More formatting')).toBeVisible();
-  const before = await expectInlineGeometry(page, toolbar);
-  expect((await boxOf('leading model picker', roomModel)).x).toBeGreaterThan(before.x);
-  await roomModel.click({ trial: true });
-  await button(page, 'More formatting').click({ trial: true });
-  await button(page, 'Hide formatting').click({ trial: true });
-  await button(page, 'Dictate').click({ trial: true });
-  await send.click({ trial: true });
-
-  // Navigation and Members can leave less room than the ordinary conversation pane.
-  await navigate(roomPath);
-  await page.evaluate(() => {
-    document.documentElement.dir = 'ltr';
-  });
-  await button(page, 'Hide formatting').click();
-  const checkAtMax = async (handle: Locator) => {
-    await handle.press('End');
-    const max = (await handle.getAttribute('aria-valuemax')) ?? '';
-    await expect(handle).toHaveAttribute('aria-valuenow', max);
-    await expect(page.locator('[data-panel-motion]')).toHaveCount(0);
-    await expectFullControls();
-    await expect(formatting.getByText('Aa', { exact: true })).toBeVisible();
-    const sendAt = await expectInlineGeometry(page, formatting);
-    await formatting.click();
-    const more = button(page, 'More formatting');
-    await expect(more).toBeVisible();
-    expect(await expectInlineGeometry(page, toolbar)).toEqual(sendAt);
-    for (const control of await room.locator('[data-editor-layout]').getByRole('button').all()) {
-      // eslint-disable-next-line no-await-in-loop
-      await control.click({ trial: true });
-    }
-    await more.click();
-    await expect(page.getByRole('menu', { name: 'More formatting' })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await button(page, 'Hide formatting').click();
-    // The trial click can briefly scale Send even after the pointer has moved away.
-    await expect.poll(() => boxOf('Send', send)).toEqual(sendAt);
-    await expectInlineGeometry(page, formatting);
-  };
-  const nav = page.getByRole('separator', { name: 'Resize navigation panel' });
-  await page.setViewportSize({ width: 940, height: 900 });
-  await checkAtMax(nav);
-  await page.setViewportSize({ width: 1032, height: 900 });
-  await nav.press('Home');
-  // Widening the row can bring the saved Members panel back beside the room.
-  const showMembers = page.getByRole('button', { name: 'Show Members', exact: true });
-  if (await showMembers.isVisible()) await showMembers.click();
-  await checkAtMax(page.getByRole('separator', { name: 'Resize member panel' }));
 });

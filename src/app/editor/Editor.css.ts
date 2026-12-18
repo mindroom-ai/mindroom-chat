@@ -52,35 +52,37 @@ export const EditorStackedFrame = style({
 
 const narrowWidth = '(width < 32rem)';
 const narrowFrame = `${frame} ${narrowWidth}`;
-// At 150% zoom the six-bar model, three leading icons, More, Hide, Dictate and Send
-// need about 280px including dividers and gaps.
+// Expanded formatting needs its own row when the full toolbar cannot share the controls row.
+export const wrappingFormattingFrame = `${frame} (width < 45rem)`;
+// Split off the leading controls when the model and trailing tools no longer fit beside Aa.
 export const tinyFrame = `${frame} (width < 280px)`;
-// Three 24px tools, a 4px gap and 16px of slot padding at most.
-const separateFormattingRow = `${frame} (width < 92px)`;
+export const separateFormattingRow = `${frame} (width < 92px)`;
+const expandedFormatting = '&:has([data-inline-formatting][role="toolbar"])';
+const tinyAreas = '"text text" "before before" "bottom bottom" ". after"';
 const stackedAreas = '"text text text" "bottom bottom bottom" "before . after"';
 export const compactControlWidth = createVar();
 export const compactControlPadding = createVar();
 export const compactControlGap = createVar();
+export const touchRowClearance = 'calc(44px - 2rem)';
 
 export const EditorOptions = style({
   padding: config.space.S200,
   flexWrap: fallbackVar(controlsWrap, 'nowrap'),
-  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
-  '@container': {
-    [narrowFrame]: {
-      paddingInline: compactControlGap,
-      columnGap: compactControlGap,
-    },
-    [tinyFrame]: {
-      '@media': {
-        // Leave room for the 44px touch layers even when Page Zoom shrinks the buttons.
-        '(pointer: coarse)': {
-          paddingBlock: `max(${config.space.S200}, calc((44px - 2rem) / 2))`,
-          rowGap: `max(${config.space.S300}, calc(44px - 2rem))`,
+  selectors: {
+    [`${EditorFrame} &`]: { columnGap: fallbackVar(compactControlGap, config.space.S100) },
+  },
+  '@media': {
+    '(pointer: coarse)': {
+      rowGap: config.space.S300,
+      selectors: {
+        [`${EditorFrame} &`]: {
+          paddingBlock: `max(${config.space.S200}, calc(${touchRowClearance} / 2))`,
+          rowGap: `max(${config.space.S300}, ${touchRowClearance})`,
         },
       },
     },
   },
+  '@container': { [narrowFrame]: { paddingInline: compactControlGap } },
 });
 
 // One row: the controls beside the text box, the bottom row under all three.
@@ -114,7 +116,7 @@ const stackedText = {
   [textPaddingTop]: config.space.S300,
   [textPaddingBottom]: config.space.S100,
   [textPaddingInline]: config.space.S300,
-  [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${config.space.S300} + ${config.space.S100})`,
+  [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${textPaddingTop} + ${textPaddingBottom})`,
 };
 
 // Phones and Home keep the bottom slot in its own row, and compact into one row in short areas.
@@ -144,9 +146,17 @@ export const EditorGridInline = style({
   },
   gridTemplateAreas: '"text text text" "before bottom after"',
   alignItems: 'center',
-  '@media': { [shortViewport]: shortInlineText },
+  '@media': {
+    [shortViewport]: shortInlineText,
+    '(pointer: fine)': { vars: { [textPaddingBottom]: toRem(2), [compactControlGap]: '2px' } },
+  },
   '@container': {
     [shortRoomArea]: shortInlineText,
+    [wrappingFormattingFrame]: {
+      selectors: {
+        [expandedFormatting]: { gridTemplateAreas: stackedAreas, vars: { [bottomRule]: 'none' } },
+      },
+    },
     [narrowFrame]: {
       vars: {
         [compactControlWidth]: '28px',
@@ -154,12 +164,12 @@ export const EditorGridInline = style({
         [compactControlGap]: '4px',
       },
     },
-    // Leave room for overflow and collapse when zoom enlarges the model's effort glyph.
+    // Leave room for the model and effort chip even at the largest zoom.
     [`${frame} (width < 336px)`]: {
       vars: { [compactControlWidth]: '24px', [compactControlGap]: '2px' },
     },
     [tinyFrame]: {
-      // Give the leading tools their own space before Aa opens so Send never moves.
+      // Give the leading tools their own row, with the trailing tools aligned to the end.
       gridTemplateColumns: 'minmax(0, 1fr) max-content',
       gridTemplateAreas: '"text text" "before before" "bottom after"',
       vars: {
@@ -167,21 +177,16 @@ export const EditorGridInline = style({
         [bottomPadding]: `0 ${compactControlGap}`,
         [bottomRule]: 'none',
       },
+      selectors: { [expandedFormatting]: { gridTemplateAreas: tinyAreas } },
       '@media': { '(pointer: coarse)': { vars: { [compactControlGap]: '4px' } } },
     },
-    [separateFormattingRow]: {
-      gridTemplateColumns: 'minmax(0, 1fr)',
-      gridTemplateAreas: '"text" "before" "bottom" "after"',
-    },
+    [separateFormattingRow]: { gridTemplateAreas: tinyAreas },
   },
 });
 
 export const EditorSlotBefore = style({ gridArea: 'before' });
 export const EditorSlotText = style({ gridArea: 'text', alignSelf: 'stretch' });
-export const EditorSlotAfter = style({
-  gridArea: 'after',
-  '@container': { [separateFormattingRow]: { justifySelf: 'end' } },
-});
+export const EditorSlotAfter = style({ gridArea: 'after' });
 
 export const EditorSlotBottom = style({
   gridArea: 'bottom',
@@ -192,11 +197,7 @@ export const EditorSlotBottom = style({
   padding: bottomPadding,
   flexWrap: bottomWrap,
   '@container': {
-    [separateFormattingRow]: {
-      // Reserve just Aa, even though the row has room for more on its own.
-      inlineSize: `calc(${compactControlWidth} + 2 * ${compactControlGap})`,
-      '@media': { '(pointer: coarse)': { paddingBlock: 'max(0px, calc((44px - 2rem) / 2))' } },
-    },
+    [`${frame} (width >= 32rem)`]: { '@media': { '(pointer: fine)': { gap: toRem(4) } } },
   },
   selectors: {
     // The hairline between the leading controls and formatting.

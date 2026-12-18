@@ -1,12 +1,10 @@
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
   type MouseEvent,
   type MutableRefObject,
   type ReactNode,
-  type RefObject,
 } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
@@ -19,13 +17,12 @@ import { PopOut } from '../ui/directional';
 import { IconButton, Menu } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
-import { useLiveAnchor } from '../ui/useAnchoredCard';
 import { useConversationHidden } from '../navigation/conversationView';
 import * as css from './RoomInput.css';
 
 export type ComposerMenuControls = {
-  /** Runs the action and closes the menu. `afterClose` runs once the focus trap is gone. */
-  choose(action: () => void, afterClose?: () => void): () => void;
+  /** Closes the menu, then runs the action. */
+  choose(action: () => void): () => void;
   /** Closes the menu, then runs the action at the button's place (a board that opens there). */
   chooseAt(action: (anchor: RectCords) => void): () => void;
 };
@@ -33,9 +30,7 @@ export type ComposerMenuControls = {
 type ComposerMenuButtonProps = {
   /** The button's tooltip and aria-label, and the menu's name. */
   label: string;
-  icon?: IconSrc;
-  triggerContent?: ReactNode;
-  buttonClassName?: string;
+  icon: IconSrc;
   /**
    * A picker's button: what is chosen, shown before the icon, and the button's name for it; the
    * label stays its tooltip and the menu's name.
@@ -45,13 +40,6 @@ type ComposerMenuButtonProps = {
   phoneSheetCloseLabel?: string;
   /** Ref to the trigger button, for callers that restore focus across a subtree swap. */
   triggerButtonRef?: MutableRefObject<HTMLButtonElement | null>;
-  /** A trigger that moves as its toolbar reallocates space. */
-  liveAnchor?: boolean;
-  /** Where focus goes if reflow removes the trigger and closes the menu. */
-  unavailableFocus?: RefObject<HTMLButtonElement | null>;
-  available?: boolean;
-  /** Keep focus on pointer down until the caller has saved the editor selection. */
-  beforeOpen?: () => void;
   /** Resume typing when the pointer dismisses the menu at its covered opener. */
   editorOnTriggerDismiss?: Editor;
   /** The menu's entries, `MenuEntry` rows that close the menu through the controls. */
@@ -69,37 +57,21 @@ const arrowKey = (name: 'arrowdown' | 'arrowup') => (event: KeyboardEvent) =>
 export function ComposerMenuButton({
   label,
   icon,
-  triggerContent,
-  buttonClassName,
   face,
   phoneSheetCloseLabel,
   triggerButtonRef,
-  liveAnchor,
-  unavailableFocus,
-  available = true,
-  beforeOpen,
   editorOnTriggerDismiss,
   children,
 }: ComposerMenuButtonProps) {
   const [open, setOpen] = useState<RectCords | { closeLabel: string }>();
-  const fixedAnchor = open && !('closeLabel' in open) ? open : undefined;
+  const anchor = open && !('closeLabel' in open) ? open : undefined;
   const sheet = open && 'closeLabel' in open ? open : undefined;
   const conversationHidden = useConversationHidden();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const getButton = useCallback(() => buttonRef.current, []);
-  const anchor =
-    useLiveAnchor(liveAnchor && fixedAnchor ? getButton : undefined, undefined, menuRef) ??
-    fixedAnchor;
   const afterCloseRef = useRef<() => void>(undefined);
   const focusButton = () => buttonRef.current?.focus();
-  // A changing toolbar may stop needing the menu; a hidden conversation cannot own focus.
-  if (open && (conversationHidden || !available)) {
-    afterCloseRef.current = conversationHidden
-      ? undefined
-      : () => unavailableFocus?.current?.focus();
-    setOpen(undefined);
-  }
+  if (open && conversationHidden) setOpen(undefined);
 
   useEffect(() => {
     if (open) return;
@@ -113,9 +85,9 @@ export function ComposerMenuButton({
     return true;
   };
   const controls: ComposerMenuControls = {
-    choose: (action, afterClose) => () => {
+    choose: (action) => () => {
       // A picker's choice brings focus back to its button, as Escape does.
-      afterCloseRef.current = afterClose ?? (face && !sheet ? focusButton : undefined);
+      afterCloseRef.current = face && !sheet ? focusButton : undefined;
       setOpen(undefined);
       action();
     },
@@ -125,8 +97,6 @@ export function ComposerMenuButton({
       if (at) action(at);
     },
   };
-
-  if (!available) return null;
 
   return (
     <PopOut
@@ -138,9 +108,7 @@ export function ComposerMenuButton({
         anchor ? (
           <FocusTrap
             focusTrapOptions={{
-              initialFocus: beforeOpen ? undefined : false,
-              // A resize can move the focused menu row back onto the toolbar.
-              fallbackFocus: beforeOpen ? () => menuRef.current ?? document.body : undefined,
+              initialFocus: false,
               returnFocusOnDeactivate: false,
               isKeyForward: arrowKey('arrowdown'),
               isKeyBackward: arrowKey('arrowup'),
@@ -176,7 +144,6 @@ export function ComposerMenuButton({
             {/* A long list scrolls inside the menu's rim, which stays put around it. */}
             <Menu
               ref={menuRef}
-              tabIndex={beforeOpen ? -1 : undefined}
               role="menu"
               aria-label={label}
               style={{
@@ -202,17 +169,13 @@ export function ComposerMenuButton({
               if (triggerButtonRef) triggerButtonRef.current = element;
               triggerRef(element);
             }}
-            onMouseDown={beforeOpen ? (event) => event.preventDefault() : undefined}
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               if (open) setOpen(undefined);
               else if (phoneSheetCloseLabel) {
                 // Safari doesn't focus a button on tap. Give the sheet's FocusScope its opener.
                 event.currentTarget.focus();
                 setOpen({ closeLabel: phoneSheetCloseLabel });
-              } else {
-                beforeOpen?.();
-                setOpen(event.currentTarget.getBoundingClientRect());
-              }
+              } else setOpen(event.currentTarget.getBoundingClientRect());
             }}
             aria-label={face?.label ?? label}
             aria-haspopup={sheet || (!open && phoneSheetCloseLabel) ? 'dialog' : 'menu'}
@@ -220,13 +183,12 @@ export function ComposerMenuButton({
             variant="SurfaceVariant"
             radii="300"
             size="300"
-            className={classNames(
-              face ? [css.ComposerPickerButton, face.className] : css.ComposerIconButton,
-              buttonClassName
-            )}
+            className={
+              face ? classNames(css.ComposerPickerButton, face.className) : css.ComposerIconButton
+            }
           >
             {face?.content}
-            {triggerContent ?? (icon && <Icon size={face ? '50' : undefined} src={icon} />)}
+            <Icon size={face ? '50' : undefined} src={icon} />
           </IconButton>
         )}
       </IconTooltip>

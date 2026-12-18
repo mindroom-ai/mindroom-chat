@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Icons } from 'folds';
+import { Editor } from 'slate';
+import { useSlate } from 'slate-react';
 import { ComposerActionsMenu } from '../../src/app/composer/ComposerActionsMenu';
 import { ComposerInlineFormatting } from '../../src/app/composer/ComposerFormattingToolbar';
 import { ComposerIconButton } from '../../src/app/composer/ComposerIconButton';
@@ -17,6 +19,16 @@ const runtime = {
   curveKey: 'fixture',
 };
 
+function DraftSelection() {
+  const editor = useSlate();
+  return (
+    <output
+      hidden
+      data-slate-selection={editor.selection ? Editor.string(editor, editor.selection) : ''}
+    />
+  );
+}
+
 /** The conversation editor at its split-pane minimum, with a selectable model and every tool. */
 export function InlineComposerGlass() {
   const editor = useEditor();
@@ -24,12 +36,13 @@ export function InlineComposerGlass() {
   const [level, setLevel] = useState<ReasoningLevel>();
   const [action, setAction] = useState('');
   return (
-    <main style={{ paddingBlockStart: '50vh', marginInline: 'auto', width: 360 }}>
+    <main style={{ marginBlockStart: 'auto', marginInline: 'auto', width: 360 }}>
       <div className={ComposerInsets} style={{ paddingInline: composerGutter }}>
         <CustomEditor
           editor={editor}
           inlineBottom
           layout="stacked"
+          top={<DraftSelection />}
           before={
             <>
               <ModelPicker
