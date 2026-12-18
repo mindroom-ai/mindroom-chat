@@ -2,6 +2,7 @@
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TimelineDisclosure } from '../timeline/TimelineDisclosure';
 import { STICKY_ACTIVITY_HEADER_ATTRIBUTE } from '../ui/disclosureReveal';
 import { THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import {
@@ -83,6 +84,7 @@ const renderRow = (
     toolbar?: [number, number];
     card?: Rect;
     cardBelow?: boolean;
+    workingToggle?: Rect;
     reactionHeight?: number;
     readingAside?: boolean;
     readingBodyTop?: number;
@@ -97,6 +99,7 @@ const renderRow = (
     toolbar: [offset, height] = [-30, 36],
     card,
     cardBelow,
+    workingToggle,
     reactionHeight,
     readingAside,
     readingBodyTop,
@@ -140,6 +143,12 @@ const renderRow = (
         )}
       </div>
     );
+    const liveReply = workingToggle && (
+      <div data-collapsed-turn="">
+        <TimelineDisclosure kind="live" label="Working" open onToggle={() => {}} />
+        <div>{message}</div>
+      </div>
+    );
     return (
       <div
         data-testid="scroller"
@@ -168,7 +177,7 @@ const renderRow = (
             </div>
           </div>
         ) : (
-          message
+          (liveReply ?? message)
         )}
         {cardBelow && canvas}
       </div>
@@ -191,6 +200,9 @@ const renderRow = (
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(
     this: HTMLElement
   ) {
+    if (workingToggle && this.hasAttribute('data-message-disclosure-toggle')) {
+      return rectOf(workingToggle);
+    }
     if (this.dataset.testid === 'toolbar') {
       const top = rowTop + Number.parseFloat(this.style.insetBlockStart);
       return rectOf({ top, bottom: top + height, left: 850, right: 1000 });
@@ -378,6 +390,19 @@ describe('useToolbarClearance', () => {
   it('refuses to float a short narrow headered row above its sender line onto the canvas', () => {
     expect(nearCanvas(-10, { rowHeight: 60 }, 1000)).toBe(-32);
     expect(nearCanvas(-10, { rowHeight: 60, card }, 1000)).toBe(34);
+  });
+
+  it('keeps Working and the sender clear of the toolbar on a short live reply', () => {
+    const toggle = { top: 359, bottom: 395, left: 760, right: 995 };
+    const place = (workingToggle: Rect) =>
+      renderRow(400, 1000, undefined, undefined, {
+        rowHeight: 70,
+        toolbar: [-32, 32],
+        workingToggle,
+      });
+
+    expect(place(toggle)).toBe(34);
+    expect(place({ ...toggle, right: 800 })).toBeUndefined();
   });
 
   it('keeps a quick reaction in place when its first chip grows a short headered row', () => {

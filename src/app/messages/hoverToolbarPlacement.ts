@@ -60,6 +60,9 @@ export const MessageInlineCanvasContext = createContext<
  * end of the message's bottom edge, the corner the toolbar of the row below floats over.
  */
 const FOLD_BUTTON = '[data-message-fold] > * > [data-message-disclosure] > button';
+// An overhanging pill must leave preceding controls reachable, just as it leaves controls
+// within the reply reachable when it moves down (#1022, #1687, #1762).
+const PRECEDING_CONTROLS = `[${INLINE_CANVAS_ATTRIBUTE}], [data-collapsed-turn] > * > [data-message-disclosure-toggle]`;
 /**
  * Code block and file actions, and expanded activity headers. They can sit under a toolbar that
  * moves down into a row.
@@ -93,13 +96,13 @@ const coveredUntilY = (scroller: HTMLElement, usePaintedEdge: boolean): number =
 /** A control's top and bottom, relative to the top of the toolbar's row. */
 type Span = { top: number; bottom: number };
 
-/** A fold button or preceding inline canvas, relative to the top of the toolbar's row. */
+/** A fold button or preceding control, relative to the top of the toolbar's row. */
 type FoldSpan = Span & { ownRow: boolean };
 
 /**
  * Where the toolbar's top goes, relative to the top of its row, or `undefined` for its usual
  * place. `usual` is that place, `covered` where what floats over the top of the timeline ends,
- * `height` the toolbar's own height, `folds` the fold buttons and preceding inline canvases under
+ * `height` the toolbar's own height, `folds` the fold buttons and preceding controls under
  * its span, `senderLine` the row's sender line where it is under the span, and `contentActions`
  * the row's code block and file actions and sticky activity toggles under the span. `currentOffset`
  * is the clearance already applied to the open toolbar, if any.
@@ -130,7 +133,7 @@ export const toolbarOffset = (
     .sort((a, b) => a.top - b.top)
     .forEach((fold) => {
       if (nearControl(top, fold)) {
-        // A fold button or canvas of a row above pushes the toolbar down; the row's own fold
+        // A control above the row pushes the toolbar down; the row's own fold
         // button, at its bottom, pushes it up.
         top = fold.ownRow ? fold.top - CONTROL_GAP_PX - height : fold.bottom + CONTROL_GAP_PX;
       }
@@ -325,13 +328,13 @@ export const useToolbarClearance = (
         const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
           controlSpan(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
         );
-        const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
+        const precedingControls = Array.from(scroller.querySelectorAll(PRECEDING_CONTROLS))
           .filter(
-            (card) =>
-              !row.contains(card) &&
-              Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+            (control) =>
+              !row.contains(control) &&
+              Boolean(control.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
           )
-          .flatMap((card) => controlSpan(card).map((span) => ({ ...span, ownRow: false })));
+          .flatMap((control) => controlSpan(control).map((span) => ({ ...span, ownRow: false })));
         const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(
           controlSpan
         );
@@ -347,7 +350,7 @@ export const useToolbarClearance = (
             floor,
             rowRect.height,
             bar.height,
-            [...folds, ...canvases],
+            [...folds, ...precedingControls],
             senderLine,
             contentActions,
             currentEdge ? previous?.offset : undefined
@@ -394,7 +397,7 @@ export const useToolbarClearance = (
         });
         const blockers = [
           // Keep toolbarOffset's control gap when using a fallback placement too.
-          ...[...folds, ...canvases].map(({ top, bottom }) => ({
+          ...[...folds, ...precedingControls].map(({ top, bottom }) => ({
             top: top - CONTROL_GAP_PX,
             bottom: bottom + CONTROL_GAP_PX,
           })),
