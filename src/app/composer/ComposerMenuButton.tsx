@@ -3,7 +3,6 @@ import {
   useRef,
   useState,
   type MouseEvent,
-  type MouseEventHandler,
   type MutableRefObject,
   type ReactNode,
 } from 'react';
@@ -19,6 +18,7 @@ import { IconButton, Menu } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { useConversationHidden } from '../navigation/conversationView';
+import { preventRepeatedEnterActivation } from './composerButtonKeys';
 import * as css from './RoomInput.css';
 
 export type ComposerMenuControls = {
@@ -26,7 +26,7 @@ export type ComposerMenuControls = {
   choose(
     action: () => void | boolean,
     options?: { restoreTriggerFocus?: boolean; afterClose?: (clickCount: number) => void }
-  ): MouseEventHandler<HTMLButtonElement>;
+  ): (event?: Pick<MouseEvent<HTMLButtonElement>, 'detail'>) => void;
   /** Closes the menu, then runs the action at the button's place (a board that opens there). */
   chooseAt(action: (anchor: RectCords) => void): () => void;
 };
@@ -75,6 +75,8 @@ export function ComposerMenuButton({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const afterCloseRef = useRef<() => void>(undefined);
   const focusButton = () => buttonRef.current?.focus();
+  // Only the conversation's inline More actions uses the editor dismissal behavior.
+  const inlineKeyDown = editorOnTriggerDismiss ? preventRepeatedEnterActivation : undefined;
   if (open && conversationHidden) setOpen(undefined);
 
   useEffect(() => {
@@ -89,22 +91,23 @@ export function ComposerMenuButton({
     return true;
   };
   const controls: ComposerMenuControls = {
-    choose:
-      (action, options) =>
-      ({ detail }) => {
-        // A picker's choice brings focus back to its button, as Escape does.
-        afterCloseRef.current = face && !sheet ? focusButton : undefined;
-        if (options?.restoreTriggerFocus && !face && !sheet) {
-          afterCloseRef.current = () => {
-            // If closing left focus on the body, keep typing in this composer's pane.
-            if (document.activeElement === document.body) focusButton();
-          };
-        }
-        const afterClose = options?.afterClose;
-        if (afterClose && !sheet) afterCloseRef.current = () => afterClose(detail);
-        setOpen(undefined);
-        if (action() === false && afterClose) afterCloseRef.current = undefined;
-      },
+    choose: (action, options) => (event) => {
+      // A picker's choice brings focus back to its button, as Escape does.
+      afterCloseRef.current = face && !sheet ? focusButton : undefined;
+      if (options?.restoreTriggerFocus && !face && !sheet) {
+        afterCloseRef.current = () => {
+          // If closing left focus on the body, keep typing in this composer's pane.
+          if (document.activeElement === document.body) focusButton();
+        };
+      }
+      const afterClose = options?.afterClose;
+      if (afterClose && !sheet) {
+        const clickCount = event?.detail ?? 1;
+        afterCloseRef.current = () => afterClose(clickCount);
+      }
+      setOpen(undefined);
+      if (action() === false && afterClose) afterCloseRef.current = undefined;
+    },
     chooseAt: (action) => () => {
       const at = buttonRef.current?.getBoundingClientRect() ?? anchor;
       setOpen(undefined);
@@ -158,6 +161,7 @@ export function ComposerMenuButton({
             {/* A long list scrolls inside the menu's rim, which stays put around it. */}
             <Menu
               ref={menuRef}
+              onKeyDownCapture={inlineKeyDown}
               role="menu"
               aria-label={label}
               style={{
@@ -183,6 +187,7 @@ export function ComposerMenuButton({
               if (triggerButtonRef) triggerButtonRef.current = element;
               triggerRef(element);
             }}
+            onKeyDownCapture={inlineKeyDown}
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               if (open) setOpen(undefined);
               else if (phoneSheetCloseLabel) {

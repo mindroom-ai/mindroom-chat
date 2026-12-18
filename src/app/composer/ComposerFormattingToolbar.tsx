@@ -11,6 +11,7 @@ import { isMarkActive, toggleMark } from '../editor/keyboard';
 import { getActiveBlockFormat, toggleBlockFormat } from '../editor/blockFormat';
 import { documentIsRightToLeft } from '../ui/directional';
 import { IconTooltip } from '../ui/IconTooltip';
+import { preventRepeatedEnterActivation } from './composerButtonKeys';
 import * as css from './ComposerFormattingToolbar.css';
 import * as roomCss from './RoomInput.css';
 
@@ -166,6 +167,7 @@ export function ComposerInlineFormatting({
       data-inline-formatting=""
       role={expanded ? 'toolbar' : undefined}
       aria-label={expanded ? t('composer.formatting') : undefined}
+      onKeyDownCapture={preventRepeatedEnterActivation}
       onClickCapture={(event) => {
         // Pointer activation targets this draft while keyboard activation stays in the toolbar.
         if (event.detail <= 0 || !(event.target instanceof Element)) return;

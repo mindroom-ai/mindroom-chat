@@ -543,6 +543,90 @@ test('desktop formatting keeps its buttons and keyboard focus as the pane narrow
   }
 });
 
+test('holding Enter does not activate another inline tool', async ({ browser, baseURL }) => {
+  const world = await seed('direct', 'held_enter');
+  const desktop = await signIn(browser, baseURL, world, { viewport: { width: 1600, height: 900 } });
+  try {
+    const { page } = desktop;
+    const text = textBox(page);
+    const formatting = button(page, 'Formatting');
+    const toolbar = formattingToolbar(page);
+    const bold = toolbar.getByRole('button', { name: 'Bold', exact: true });
+    const more = button(page, 'More actions');
+    const menu = page.getByRole('menu', { name: 'More actions', exact: true });
+    const attach = menu.getByRole('menuitem', { name: 'Attach files', exact: true });
+    const draft = 'Bring the blue notebook.';
+    const keyTo = async (target: Locator, key: 'ArrowDown' | 'Tab') => {
+      for (let i = 0; i < 12; i += 1) {
+        if (await target.evaluate((element) => element === document.activeElement)) break;
+        await page.keyboard.press(key);
+      }
+      await expect(target).toBeFocused();
+    };
+    const holdEnter = async (ready: () => Promise<void>, stable: () => Promise<void>) => {
+      await page.keyboard.down('Enter');
+      try {
+        await ready();
+        await page.waitForTimeout(400);
+        for (let i = 0; i < 3; i += 1) {
+          await page.keyboard.down('Enter');
+          await stable();
+          await page.waitForTimeout(60);
+        }
+      } finally {
+        await page.keyboard.up('Enter');
+      }
+    };
+
+    await text.fill(draft);
+    await text.press('ControlOrMeta+a');
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(draft);
+    await keyTo(formatting, 'Tab');
+    await holdEnter(
+      () => expect(bold).toBeFocused(),
+      async () => {
+        expect.soft(await text.locator('strong').count(), 'no Bold on a repeated Enter').toBe(0);
+      }
+    );
+    await page.keyboard.press('Enter');
+    await expect(text.locator('strong')).toHaveText(draft);
+    await page.keyboard.press('ArrowLeft');
+    await expect(button(page, 'Hide formatting')).toBeFocused();
+    await holdEnter(
+      () => expect(formatting).toBeFocused(),
+      async () => {
+        expect.soft(await toolbar.isVisible(), 'Hide does not reopen on repeat').toBe(false);
+      }
+    );
+    await expect(text.locator('strong')).toHaveText(draft);
+
+    await text.click();
+    await keyTo(more, 'Tab');
+    let choosers = 0;
+    page.on('filechooser', () => {
+      choosers += 1;
+    });
+    await holdEnter(
+      () => expect(menu).toBeVisible(),
+      async () => {
+        expect
+          .soft(await menu.isVisible(), 'More actions remains open until a fresh key')
+          .toBe(true);
+      }
+    );
+    expect(choosers).toBe(0);
+    await expect(
+      menu.getByRole('menuitem', { name: 'Record voice message', exact: true })
+    ).toBeEnabled();
+    await keyTo(attach, 'ArrowDown');
+    await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+    await expect(menu).toBeHidden();
+    await expect(text).toHaveText(draft);
+  } finally {
+    await desktop.context.close();
+  }
+});
+
 test('phone and tablet formatting keep their layouts and a tablet tap keeps the keyboard open', async ({
   browser,
   baseURL,
