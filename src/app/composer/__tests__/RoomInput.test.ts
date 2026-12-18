@@ -3293,7 +3293,7 @@ describe('RoomInput', () => {
     }
   );
 
-  it('sends the captured dictation companion after its card retries encryption', async () => {
+  it.each(['voice', 'text', 'blocked'] as const)('retries a companion (%s)', async (mode) => {
     const actual = await vi.importActual<typeof import('../upload/UploadCardRenderer')>(
       '../upload/UploadCardRenderer'
     );
@@ -3309,6 +3309,8 @@ describe('RoomInput', () => {
     store.set(board, { type: 'PUT', item: createUploadItem(companion) });
     store.set(roomUploadAtomFamily(companion), { mxc: 'mxc://mindroom/plaintext' });
 
+    const transcript = 'Dictated text';
+    const retryFailed = vi.fn(async () => ({ status: 'completed' as const, text: transcript }));
     dictationState.canSend = true;
     dictationState.getLiveStatus.mockReturnValue('sendable');
     dictationState.detachForSend.mockReturnValueOnce({
@@ -3316,6 +3318,7 @@ describe('RoomInput', () => {
         getJournalId: () => undefined,
         getSnapshot: () => ({ elapsedMs: 1000 }),
         finish: async () => ({ status: 'failed', failedSegments: 1, completedSegments: 0 }),
+        retryFailed,
         buildVoiceAudio: async () => ({
           file: new File(['voice'], 'dictation.wav', { type: 'audio/wav' }),
           duration: 1000,
@@ -3343,6 +3346,24 @@ describe('RoomInput', () => {
     expect(store.get(board)[0]?.prepError).toBeDefined();
     expect(mxState.sendMessage).not.toHaveBeenCalled();
 
+    const retryTranscription = async () => {
+      const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+      const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+      try {
+        await act(async () => entry()!.retryAndSend());
+      } finally {
+        serializer.mockRestore();
+      }
+    };
+    if (mode === 'blocked') {
+      await retryTranscription();
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      expect(retryFailed).not.toHaveBeenCalled();
+      expect(entry()?.status).toBe('failed');
+      expect(store.get(board)[0]?.prepError).toBeDefined();
+      return;
+    }
+
     const retry = renderer.root.find(
       (node) => node.type === 'button' && node.children.includes('Retry')
     );
@@ -3362,13 +3383,19 @@ describe('RoomInput', () => {
       store.set(roomUploadAtomFamily(unrelated!.file), { mxc: 'mxc://mindroom/unrelated' });
       store.set(board, { type: 'PUT', item: unrelated! });
     });
-    await act(async () => {
-      entry()!.sendAsVoice();
-      await vi.waitFor(() =>
-        expect(entry()?.status === 'failed' || sentBodies().includes('dictation.wav')).toBe(true)
-      );
-    });
-    expect(sentBodies()).toEqual(['companion.txt', 'dictation.wav']);
+    if (mode === 'voice') {
+      await act(async () => {
+        entry()!.sendAsVoice();
+        await vi.waitFor(() =>
+          expect(entry()?.status === 'failed' || sentBodies().includes('dictation.wav')).toBe(true)
+        );
+      });
+    } else {
+      await retryTranscription();
+      expect(retryFailed).toHaveBeenCalledOnce();
+    }
+    const trailing = mode === 'voice' ? 'dictation.wav' : transcript;
+    expect(sentBodies()).toEqual(['companion.txt', trailing]);
     expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
       file: { url: 'mxc://mindroom/encrypted-companion' },
     });
