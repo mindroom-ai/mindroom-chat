@@ -191,7 +191,6 @@ describe('UploadBoardHeader', () => {
       );
       const current = React.useRef({ room, roomId });
       const owners = React.useRef(new Map());
-      const enrolled = React.useRef<TUploadItem[]>([]);
       api = useMediaCompression({
         mx: { getRoom: () => room, cancelUpload: vi.fn() } as unknown as MatrixClient,
         store,
@@ -199,7 +198,7 @@ describe('UploadBoardHeader', () => {
         deferUpload: false,
         maxUploadSize: 10 * 1024 * 1024,
         owners,
-        enrolled,
+        isEnrolled: () => false,
         getTargetAtom: () => targetAtom,
         keepNames: vi.fn(),
         syncUploadWatches: vi.fn(),

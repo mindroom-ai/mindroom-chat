@@ -138,9 +138,40 @@ type RoomInputAttachments = {
   settlePastes: () => true | Promise<boolean>;
 };
 
-// The files each composer's sends claim, of mounted composers and of ones whose sends still go
-// out: a file removed in any composer leaves every send that holds it.
-const claims = new Set<{ ref: { current: TUploadItem[] }; sync: () => void }>();
+type ReleaseClaim = (files: ReadonlySet<TUploadContent>) => void;
+
+// Removal reaches every claim by file identity, including sends whose composer has unmounted.
+// Keep their callbacks across Fast Refresh so new boards can still release those claims.
+const hotData = import.meta.hot?.data as { claims?: Set<ReleaseClaim> } | undefined;
+const claims = hotData?.claims ?? new Set<ReleaseClaim>();
+if (hotData) hotData.claims = claims;
+
+const createEnrollment = (store: ReturnType<typeof useStore>) => {
+  const items = atom<TUploadItem[]>([]);
+  const files = atom((get) => new Set(get(items).map((item) => item.file)));
+  const get = () => store.get(items);
+  const has = (file: TUploadContent) => store.get(files).has(file);
+  const set = (next: TUploadItem[]) => {
+    if (next.length) claims.add(release);
+    else claims.delete(release);
+    store.set(items, next);
+  };
+  const enroll = (batch: TUploadItem[]) => {
+    const known = store.get(files);
+    const added = batch.filter((item) => !known.has(item.file));
+    if (added.length) set([...get(), ...added]);
+  };
+  const release = (removed: ReadonlySet<TUploadContent>) => {
+    const current = get();
+    const next = current.filter((item) => !removed.has(item.file));
+    if (next.length !== current.length) set(next);
+  };
+  const replace = (matches: (item: TUploadItem) => boolean, replacement: TUploadItem) => {
+    const current = get();
+    if (current.some(matches)) set(current.map((item) => (matches(item) ? replacement : item)));
+  };
+  return { files, get, has, enroll, release, replace };
+};
 
 const isPasteItem = (item: TUploadItem): boolean => !!item.metadata.mindroomPasteAttachment;
 
@@ -208,40 +239,18 @@ export const useRoomInputAttachments = ({
 
   // Which draft owns a staged paste file.
   const owners = useRef(new Map<TUploadContent, string | undefined>());
-  const enrolled = useRef<TUploadItem[]>([]);
-  const [enrolledFiles, setEnrolledFiles] = useState<ReadonlySet<TUploadContent>>(() => new Set());
+  // A send keeps its original enrollment even if the board refreshes or changes stores.
+  const [enrollments] = useState(
+    () => new WeakMap<ReturnType<typeof useStore>, ReturnType<typeof createEnrollment>>()
+  );
+  const existingEnrollment = enrollments.get(store);
+  const enrollment = existingEnrollment ?? createEnrollment(store);
+  if (!existingEnrollment) enrollments.set(store, enrollment);
+  const enrolledFiles = useAtomValue(enrollment.files);
   const leases = useRef(new Map<TUploadContent, number>());
   const listeners = useRef(new Set<() => void>());
   const notifyQueued = useRef(false);
   const mounted = useRef(true);
-
-  const syncEnrolled = useCallback(() => {
-    if (!mounted.current) return;
-    setEnrolledFiles((prev) => {
-      const next = enrolled.current;
-      if (prev.size === next.length && next.every((entry) => prev.has(entry.file))) return prev;
-      return new Set(next.map((entry) => entry.file));
-    });
-  }, []);
-
-  const claimEntry = useRef<{ ref: { current: TUploadItem[] }; sync: () => void }>({
-    ref: enrolled,
-    sync: syncEnrolled,
-  });
-  claimEntry.current.sync = syncEnrolled;
-
-  const releaseClaims = useCallback(() => {
-    if (!mounted.current && enrolled.current.length === 0) claims.delete(claimEntry.current);
-  }, []);
-  useEffect(() => {
-    mounted.current = true;
-    const entry = claimEntry.current;
-    claims.add(entry);
-    return () => {
-      mounted.current = false;
-      releaseClaims();
-    };
-  }, [releaseClaims]);
 
   const notify = useCallback(() => {
     if (notifyQueued.current) return;
@@ -285,7 +294,7 @@ export const useRoomInputAttachments = ({
   watchedRooms.current.add(listKey(roomId));
   const syncUploadWatches = useCallback(() => {
     if (!mounted.current) return;
-    const needed = new Set<TUploadContent>(enrolled.current.map((item) => item.file));
+    const needed = new Set(store.get(enrollment.files));
     watchedRooms.current.forEach((watchedRoomId) =>
       store
         .get(composerUploadItemsAtom(watchedRoomId, view))
@@ -300,12 +309,14 @@ export const useRoomInputAttachments = ({
       if (uploadWatches.current.has(file)) return;
       uploadWatches.current.set(file, store.sub(roomUploadAtomFamily(file), notify));
     });
-  }, [notify, store, view]);
+  }, [enrollment, notify, store, view]);
 
   // An unmounted composer has no listeners left to wake; the next one watches the files again.
   useEffect(() => {
+    mounted.current = true;
     const watches = uploadWatches.current;
     return () => {
+      mounted.current = false;
       watches.forEach((unsubscribe) => unsubscribe());
       watches.clear();
     };
@@ -322,8 +333,9 @@ export const useRoomInputAttachments = ({
           ? all.filter((item) => ownedByCurrent(item) && !claimed.has(item.file))
           : all;
       const files = new Set(staged.map((item) => item.file));
-      const tracked = [...staged, ...enrolled.current.filter((item) => !files.has(item.file))];
-      return { staged, enrolled: [...enrolled.current], uploads: tracked.map(uploadOf) };
+      const held = enrollment.get();
+      const tracked = [...staged, ...held.filter((item) => !files.has(item.file))];
+      return { staged, enrolled: [...held], uploads: tracked.map(uploadOf) };
     };
 
     const append = (targetRoomId: string, items: TUploadItem[]) => {
@@ -367,14 +379,7 @@ export const useRoomInputAttachments = ({
         keepNames(targetRoomId);
       }
       files.forEach((file) => owners.current.delete(file));
-      claims.forEach((claim) => {
-        const next = claim.ref.current.filter((item) => !removed.has(item.file));
-        if (next.length !== claim.ref.current.length) {
-          claim.ref.current = next;
-          claim.sync();
-        }
-      });
-      releaseClaims();
+      claims.forEach((release) => release(removed));
       syncUploadWatches();
       notify();
     };
@@ -391,10 +396,8 @@ export const useRoomInputAttachments = ({
         keepNames(targetRoomId);
       }
       files.forEach((file) => owners.current.delete(file));
-      enrolled.current = enrolled.current.filter((item) => !released.has(item.file));
-      syncEnrolled();
-      releaseClaims();
-      if (mounted.current) syncUploadWatches();
+      enrollment.release(released);
+      syncUploadWatches();
       notify();
     };
 
@@ -407,7 +410,7 @@ export const useRoomInputAttachments = ({
         const item = trackedAttachments(snapshot(target)).get(file);
         if (!item) return;
         const next = { ...item, deliveryError: getMatrixUploadErrorMessage(error, 'send') };
-        enrolled.current = enrolled.current.map((it) => (it.file === file ? next : it));
+        enrollment.replace((entry) => entry.file === file, next);
         const list = composerUploadItemsAtom(listKey(target), view);
         store.set(list, { type: 'REPLACE', item, replacement: next });
       },
@@ -427,16 +430,12 @@ export const useRoomInputAttachments = ({
         }
       },
       enroll: (items) => {
-        const known = new Set(enrolled.current.map((item) => item.file));
-        enrolled.current = [...enrolled.current, ...items.filter((item) => !known.has(item.file))];
-        syncEnrolled();
+        enrollment.enroll(items);
         syncUploadWatches();
         notify();
       },
       clearEnrollment: (files) => {
-        enrolled.current = enrolled.current.filter((item) => !files.includes(item.file));
-        syncEnrolled();
-        releaseClaims();
+        enrollment.release(new Set(files));
         syncUploadWatches();
         notify();
       },
@@ -462,14 +461,13 @@ export const useRoomInputAttachments = ({
       },
     };
   }, [
+    enrollment,
     keepNames,
     listKey,
     mx,
     notify,
     ownedByCurrent,
-    releaseClaims,
     store,
-    syncEnrolled,
     syncUploadWatches,
     userId,
     view,
@@ -490,14 +488,14 @@ export const useRoomInputAttachments = ({
         !item.prepError &&
         !leases.current.has(item.originalFile) &&
         // A file a send session claimed stays until the session sends or drops it.
-        !enrolled.current.some((entry) => entry.file === item.file) &&
+        !enrollment.has(item.file) &&
         !present.has(item.metadata.mindroomPasteAttachment!.fileName)
     );
     access.remove(
       activeRoomId,
       orphans.map((item) => item.file)
     );
-  }, [access]);
+  }, [access, enrollment]);
 
   // Large pastes keep their text with the draft (keptPastes.ts), so a draft that comes back after
   // a reload gets its paste files back. A chip whose text was not kept leaves the draft with a
@@ -617,7 +615,7 @@ export const useRoomInputAttachments = ({
     sendingDeferred: deferUpload && !!pendingUpload,
     maxUploadSize,
     owners,
-    enrolled,
+    isEnrolled: enrollment.has,
     getTargetAtom,
     keepNames,
     syncUploadWatches,
@@ -647,7 +645,7 @@ export const useRoomInputAttachments = ({
       options?: DeferredPreparation
     ): Promise<TUploadItem[]> => {
       const targetAtom = composerUploadItemsAtom(listKey(targetRoom.roomId), view);
-      const enrolledSet = new Set(enrolled.current.map((entry) => entry.file));
+      const enrolledSet = store.get(enrollment.files);
       const readyForPrep = (item: TUploadItem) =>
         isUploadItemReady(options?.retry ? { ...item, prepError: undefined } : item);
       const candidates = (
@@ -721,10 +719,8 @@ export const useRoomInputAttachments = ({
           store.set(roomUploadAtomFamily(replacement.file), { error: preparedTooLarge });
         }
         const isReady = !replacement.prepError && !preparedTooLarge;
-        enrolled.current = isReady
-          ? enrolled.current.map((entry) => (entry.file === liveAfter.file ? replacement : entry))
-          : enrolled.current.filter((entry) => entry.file !== liveAfter.file);
-        syncEnrolled();
+        if (isReady) enrollment.replace((entry) => entry.file === liveAfter.file, replacement);
+        else enrollment.release(new Set([liveAfter.file]));
         syncUploadWatches();
         notify();
         if (isReady) ready.push(replacement);
@@ -735,12 +731,12 @@ export const useRoomInputAttachments = ({
     [
       access,
       deferUpload,
+      enrollment,
       listKey,
       maxUploadSize,
       mx,
       notify,
       store,
-      syncEnrolled,
       syncUploadWatches,
       view,
     ]
@@ -1110,7 +1106,7 @@ export const useRoomInputAttachments = ({
   const replaceItem = (item: TUploadItem, replacement: TUploadItem) => {
     store.set(itemsAtom, { type: 'REPLACE', item, replacement });
     // A send that claimed the file sends it as changed (a spoiler set after Send, say).
-    enrolled.current = enrolled.current.map((entry) => (entry === item ? replacement : entry));
+    enrollment.replace((entry) => entry === item, replacement);
     keepNames(roomId);
   };
 
