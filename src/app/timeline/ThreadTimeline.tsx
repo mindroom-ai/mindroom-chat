@@ -1311,10 +1311,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     });
     return () => {
       stop();
-      room.off(RoomEvent.Receipt, update);
-      room.off(RoomEvent.Timeline, hydrate);
-      room.off(RoomEvent.KnownEventsChanged, hydrate);
-      room.off(RoomEvent.LocalEchoUpdated, hydrate);
+      room.removeListener(RoomEvent.Receipt, update);
+      room.removeListener(RoomEvent.Timeline, hydrate);
+      room.removeListener(RoomEvent.KnownEventsChanged, hydrate);
+      room.removeListener(RoomEvent.LocalEchoUpdated, hydrate);
     };
   }, [mx, room, selectingOpening]);
   const hideOpeningThreadRows = openingPhase !== 'shown';
