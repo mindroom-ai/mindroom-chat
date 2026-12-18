@@ -28,7 +28,7 @@ import {
   type DictationSegment,
 } from './dictationSegmenter';
 import { dictationJournalTargetFields, type DictationTarget } from './dictationTarget';
-import { loadSileroVad, type SileroVadInstance } from './sileroVad';
+import { loadSileroVad, type SileroVadInstance } from '../../lib/sileroVad';
 
 /** Flush delta PCM tail chunks roughly once per second (~10 * 96 ms = 960 ms). */
 const TAIL_CHECKPOINT_FRAMES = 10;

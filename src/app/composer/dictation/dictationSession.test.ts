@@ -16,6 +16,7 @@ import {
 } from '../capture/captureJournal';
 import { ClientSessions } from '../../computer/clientSessions';
 import { MindroomTransport, mindroomTransport } from '../../computer/mindroomTransport';
+import type { SileroVadRequest, SileroVadResponse } from '../../lib/sileroVadWorker';
 import { closeClient } from '../../matrix/client/closeClient';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
@@ -612,6 +613,53 @@ describe('createDictationSession', () => {
       return transcribe.mock.calls[0]![0].arrayBuffer();
     };
     expect(await record(true)).toEqual(await record(false));
+  });
+
+  it('transcribes buffered quiet speech after a slow cold worker load', async () => {
+    vi.useFakeTimers();
+    const worker = {
+      onmessage: undefined as ((evt: MessageEvent<SileroVadResponse>) => void) | undefined,
+      onerror: undefined as ((evt: Pick<ErrorEvent, 'message'>) => void) | undefined,
+      terminate: vi.fn(),
+      postMessage({ id, type }: SileroVadRequest) {
+        const reply = (data: SileroVadResponse) =>
+          this.onmessage?.(new MessageEvent('message', { data }));
+        if (type === 'init') setTimeout(() => reply({ id, ok: true, type }), 9_000);
+        else if (type === 'create') reply({ id, ok: true, type, sessionId: 1 });
+        else if (type === 'score') reply({ id, ok: true, type, prob: 0.9 });
+        else reply({ id, ok: true, type });
+      },
+    };
+    vi.stubGlobal('Worker', function () {
+      return worker;
+    });
+    const rig = createFakeCaptureRig();
+    const transcribe = vi.fn(async (_wav: Blob) => ({ text: 'Quiet speech.', seconds: 0.2 }));
+    const session = createDictationSession({
+      client: { transcribe },
+      captureFactory: rig.captureFactory,
+    });
+    try {
+      expect(await session.start()).toBe(true);
+      rig.pushFrame(quietSpeechFrame);
+      rig.pushFrame(quietSpeechFrame);
+      const finishing = session.finish();
+      await vi.advanceTimersByTimeAsync(8_001);
+      expect(transcribe).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(finishing).resolves.toMatchObject({
+        status: 'completed',
+        text: 'Quiet speech.',
+      });
+      expect(transcribe.mock.calls[0]?.[0].size).toBe(
+        DICTATION_WAV_HEADER_BYTES + 2 * DICTATION_FRAME_SAMPLES * 2
+      );
+      expect(worker.terminate).not.toHaveBeenCalled();
+    } finally {
+      session.reset();
+      worker.onerror?.({ message: 'Test worker closed' });
+      vi.useRealTimers();
+    }
   });
 
   it.each([

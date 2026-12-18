@@ -41,6 +41,7 @@ struct MeetingStretcher {
     private var start: Int64 = 0
     private var speechFrames = 0
     private var quietFrames = 0
+    private var tailFrames = 0
     private var peakEnergy: Int64 = 0
 
     mutating func takeEnergy() -> Int64 {
@@ -100,8 +101,15 @@ struct MeetingStretcher {
             preroll.removeAll(keepingCapacity: true)
         }
         samples.append(contentsOf: pcm)
-        if voiced { speechFrames += 1; quietFrames = 0 }
-        else { quietFrames += 1 }
+        if voiced {
+            speechFrames += 1; quietFrames = 0; tailFrames = 0
+        } else {
+            // Keep one preroll's worth of contiguous quiet PCM, never reaching past silence or bleed.
+            if result.disposition == .pass && energy > 0 && tailFrames == quietFrames && tailFrames < Self.prerollFrames {
+                tailFrames += 1
+            }
+            quietFrames += 1
+        }
         return quietFrames >= 75 || samples.count >= 25 * Self.rate ? cut() : nil
     }
 
@@ -114,9 +122,9 @@ struct MeetingStretcher {
     }
 
     private mutating func cut() -> MeetingStretch? {
-        defer { samples.removeAll(keepingCapacity: true); speechFrames = 0; quietFrames = 0 }
+        defer { samples.removeAll(keepingCapacity: true); speechFrames = 0; quietFrames = 0; tailFrames = 0 }
         guard hasPendingSpeech else { return nil }
-        samples.removeLast(quietFrames * Self.frameSize)
+        samples.removeLast((quietFrames - tailFrames) * Self.frameSize)
         return MeetingStretch(startedAtMs: start, samples: samples)
     }
 }

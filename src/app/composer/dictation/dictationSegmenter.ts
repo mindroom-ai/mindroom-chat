@@ -1,13 +1,19 @@
+import {
+  SILERO_FRAME_SAMPLES,
+  SILERO_MIN_SPEECH_FRAMES,
+  SILERO_NEGATIVE_THRESHOLD,
+  SILERO_POSITIVE_THRESHOLD,
+  SILERO_SAMPLE_RATE,
+  type VadScorer,
+} from '../../lib/sileroVadFormat';
+
 /** Target dictation audio format expected by `/api/dictation/v1/transcribe`. */
-export const DICTATION_SAMPLE_RATE = 16_000;
-/** Silero VAD legacy frame size: 1536 samples = 96 ms at 16 kHz. */
-export const DICTATION_FRAME_SAMPLES = 1_536;
+export const DICTATION_SAMPLE_RATE = SILERO_SAMPLE_RATE;
+export const DICTATION_FRAME_SAMPLES = SILERO_FRAME_SAMPLES;
 export const DICTATION_FRAME_MS = (DICTATION_FRAME_SAMPLES / DICTATION_SAMPLE_RATE) * 1000;
 export const DICTATION_WAV_HEADER_BYTES = 44;
 export const DICTATION_MAX_SEGMENT_BYTES = 1_000_000;
 
-const POSITIVE_SPEECH_THRESHOLD = 0.5;
-const NEGATIVE_SPEECH_THRESHOLD = 0.35;
 const PRE_SPEECH_PAD_FRAMES = 4;
 const REDEMPTION_FRAMES = 8;
 const DEFAULT_LONG_SILENCE_FRAMES = Math.round(8_000 / DICTATION_FRAME_MS) - REDEMPTION_FRAMES;
@@ -16,8 +22,6 @@ const SOFT_CUT_QUIET_FRAMES = 2;
 export const DICTATION_HARD_CUT_FRAMES = Math.round(25_000 / DICTATION_FRAME_MS);
 const HARD_CUT_SEARCH_FRAMES = Math.round(1_000 / DICTATION_FRAME_MS);
 export const DICTATION_HARD_CUT_OVERLAP_FRAMES = 6;
-/** Minimum voiced frames (~192 ms) accepted on both natural pauses and Finish. */
-const MIN_SPEECH_FRAMES = 2;
 export const SILENCE_RMS_FLOOR = 0.004;
 const FALLBACK_RMS_THRESHOLD = 0.015;
 
@@ -36,10 +40,6 @@ export type DictationSegment = {
   pauseBeforeMs: number;
   /** Half-open frame boundary: all pushed frames strictly before this position are fully consumed. */
   consumedThroughFramePos?: number;
-};
-
-export type VadScorer = {
-  score: (frame: Float32Array) => Promise<number>;
 };
 
 export type DictationSegmenterOptions = {
@@ -415,7 +415,7 @@ export class DictationSegmenter {
 
   private consumeScoredFrame(item: ScoredFrame): void {
     if (!this.speaking) {
-      if (item.prob >= POSITIVE_SPEECH_THRESHOLD) {
+      if (item.prob >= SILERO_POSITIVE_THRESHOLD) {
         this.speaking = true;
         this.segmentFrames = [...this.preSpeechPad, item];
         this.preSpeechPad = [];
@@ -439,7 +439,7 @@ export class DictationSegmenter {
     }
 
     this.segmentFrames.push(item);
-    this.quietFrames = item.prob < NEGATIVE_SPEECH_THRESHOLD ? this.quietFrames + 1 : 0;
+    this.quietFrames = item.prob < SILERO_NEGATIVE_THRESHOLD ? this.quietFrames + 1 : 0;
 
     if (this.quietFrames >= REDEMPTION_FRAMES) {
       const frames = this.segmentFrames;
@@ -491,7 +491,7 @@ export class DictationSegmenter {
 
     let quiet = 0;
     for (let i = this.segmentFrames.length - 1; i >= 0; i -= 1) {
-      if ((this.segmentFrames[i]?.prob ?? 1) < NEGATIVE_SPEECH_THRESHOLD) quiet += 1;
+      if ((this.segmentFrames[i]?.prob ?? 1) < SILERO_NEGATIVE_THRESHOLD) quiet += 1;
       else break;
     }
     this.quietFrames = quiet;
@@ -517,7 +517,7 @@ export class DictationSegmenter {
       if (!item) continue;
       if (item.prob > maxProb) maxProb = item.prob;
       if (item.rms > peakRms) peakRms = item.rms;
-      if (item.prob >= NEGATIVE_SPEECH_THRESHOLD && item.rms >= SILENCE_RMS_FLOOR) {
+      if (item.prob >= SILERO_NEGATIVE_THRESHOLD && item.rms >= SILENCE_RMS_FLOOR) {
         voicedFrames += 1;
         if (firstVoicedIndex === -1) firstVoicedIndex = i;
         lastVoicedIndex = i;
@@ -526,8 +526,12 @@ export class DictationSegmenter {
       rawFrames.push(item.frame);
     }
 
-    if (maxProb < POSITIVE_SPEECH_THRESHOLD || peakRms < SILENCE_RMS_FLOOR) return;
-    if (voicedFrames < MIN_SPEECH_FRAMES || firstVoicedIndex === -1 || lastVoicedIndex === -1) {
+    if (maxProb < SILERO_POSITIVE_THRESHOLD || peakRms < SILENCE_RMS_FLOOR) return;
+    if (
+      voicedFrames < SILERO_MIN_SPEECH_FRAMES ||
+      firstVoicedIndex === -1 ||
+      lastVoicedIndex === -1
+    ) {
       return;
     }
 

@@ -1,10 +1,6 @@
 import type { Tensor } from 'onnxruntime-web/wasm';
-import {
-  SILERO_VAD_MODEL_FILE,
-  configureSpeechOrt,
-  loadSpeechRuntime,
-} from '../../lib/speechModelAssets';
-import { DICTATION_SAMPLE_RATE, type VadScorer } from './dictationSegmenter';
+import { SILERO_SAMPLE_RATE, type VadScorer } from './sileroVadFormat';
+import { SILERO_VAD_MODEL_FILE, configureSpeechOrt, loadSpeechRuntime } from './speechModelAssets';
 
 export type SileroVadSession = VadScorer & {
   reset: () => Promise<void>;
@@ -24,7 +20,7 @@ const createRuntime = async (directory: string) => {
   const session = await ort.InferenceSession.create(modelBytes, {
     executionProviders: ['wasm'],
   });
-  const sr = new ort.Tensor('int64', BigInt64Array.from([BigInt(DICTATION_SAMPLE_RATE)]), [1]);
+  const sr = new ort.Tensor('int64', BigInt64Array.from([BigInt(SILERO_SAMPLE_RATE)]), [1]);
   const makeHidden = () => new ort.Tensor('float32', new Float32Array(128), [2, 1, 64]);
 
   // Serialize inference on the shared ONNX session, including changes to its callers' hidden state.
@@ -61,7 +57,7 @@ const createRuntime = async (directory: string) => {
               h = hn;
               c = cn;
               try {
-                return Number(output.data[0] ?? 0);
+                return Number(output.data[0]);
               } finally {
                 output.dispose();
               }
