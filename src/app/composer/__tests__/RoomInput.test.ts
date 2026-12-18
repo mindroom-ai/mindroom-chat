@@ -1486,7 +1486,8 @@ describe('RoomInput', () => {
       expect(
         mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
       ).toEqual(['first.txt', 'second.txt']);
-      if (action === 'promotion') expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file1');
+      if (action === 'promotion')
+        expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file1');
       else expect(onRoomMessageSent).not.toHaveBeenCalled();
       const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$file1');
       const parked = roomIdToUploadItemsAtomFamily(key);
@@ -2201,7 +2202,9 @@ describe('RoomInput', () => {
     const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
     const draft = roomIdToMsgDraftAtomFamily(key);
     const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
-    const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Failed file caption' }] }];
+    const caption: Descendant[] = [
+      { type: 'paragraph', children: [{ text: 'Failed file caption' }] },
+    ];
     const file = createUploadItem(new File(['failed'], 'failed.txt'));
     const parked = roomIdToUploadItemsAtomFamily(key);
     store.set(blocked, caption);
@@ -3025,9 +3028,7 @@ describe('RoomInput', () => {
       const threadId = action === 'Send as Voice' ? '$voice-fallback' : `$finish-${ready}`;
       const props = { ...appThreadProps, threadId, room };
       const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
-      const key = appThreadDictationSendKey(
-        getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId)
-      );
+      const key = appThreadDictationSendKey(getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId));
       const file = new File(['notes'], 'orchard.txt', { type: 'text/plain' });
       const item = createUploadItem(file);
       const { renderer } = await renderRoomInput(store, props);
@@ -3161,9 +3162,7 @@ describe('RoomInput', () => {
     const store = createStore();
     const props = appThreadProps;
     const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
-    const key = appThreadDictationSendKey(
-      getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId)
-    );
+    const key = appThreadDictationSendKey(getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId));
     const { file, raw, item, stageCaption } = createPasteFixture();
     store.set(board, { type: 'PUT', item });
     store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/pasted' });
@@ -4561,7 +4560,9 @@ describe('RoomInput', () => {
       const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
       const draft = roomIdToMsgDraftAtomFamily(key);
       const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
-      const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Waiting caption' }] }];
+      const caption: Descendant[] = [
+        { type: 'paragraph', children: [{ text: 'Waiting caption' }] },
+      ];
       const discard = createDeferred<void>();
       const discarding = threadId ? trackCaptureDiscard(store, () => discard.promise) : undefined;
       const room: Room = createRoom();
