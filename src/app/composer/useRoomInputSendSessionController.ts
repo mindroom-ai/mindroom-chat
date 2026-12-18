@@ -12,7 +12,12 @@ import { useStore } from 'jotai';
 import { IContent, MatrixClient, RelationType, Room } from 'matrix-js-sdk';
 import { Descendant, Editor } from 'slate';
 import { BlockType } from '../editor/types';
-import { isEmptyEditor, resetEditor, resetEditorHistory, restoreEditorContent } from '../editor/utils';
+import {
+  isEmptyEditor,
+  resetEditor,
+  resetEditorHistory,
+  restoreEditorContent,
+} from '../editor/utils';
 import {
   composerOfferAtom,
   getBlockedCaptionDraftKey,
@@ -1166,7 +1171,9 @@ export const useRoomInputSendSessionController = ({
         // The composer takes the message now, as it does any message; the reply draft the earlier
         // message took stays with that one.
         const nextDraft = pending?.captionDraft ?? {
-          fragment: textContent ? (composerFallback ?? structuredClone(editor.children)) : undefined,
+          fragment: textContent
+            ? (composerFallback ?? structuredClone(editor.children))
+            : undefined,
         };
         if (!composerAlreadyReset) {
           resetEditor(editor);

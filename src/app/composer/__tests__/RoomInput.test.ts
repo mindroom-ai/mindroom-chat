@@ -3065,128 +3065,125 @@ describe('RoomInput', () => {
     'switch',
     'client close',
     'logout',
-  ] as const)(
-    'settles a queued Full-thread follow-up (%s)',
-    async (exit) => {
-      const store = createStore();
-      const alice = { userId: USER_ID, sessionId: 'old-account' };
-      const bob = { userId: '@bob:example.org', sessionId: 'next-account' };
-      storedSessions.active = alice;
-      storedSessions.list = [alice, bob];
-      const threadId = '$follow-up';
-      const { renderer, view, mx, useClient } = await renderFullThreadComposer(store, threadId);
-      try {
-        const item = createUploadItem(new File(['file'], 'held.txt'));
-        const upload = createDeferred<{ content_uri: string }>();
+  ] as const)('settles a queued Full-thread follow-up (%s)', async (exit) => {
+    const store = createStore();
+    const alice = { userId: USER_ID, sessionId: 'old-account' };
+    const bob = { userId: '@bob:example.org', sessionId: 'next-account' };
+    storedSessions.active = alice;
+    storedSessions.list = [alice, bob];
+    const threadId = '$follow-up';
+    const { renderer, view, mx, useClient } = await renderFullThreadComposer(store, threadId);
+    try {
+      const item = createUploadItem(new File(['file'], 'held.txt'));
+      const upload = createDeferred<{ content_uri: string }>();
+      act(() => {
+        store.set(roomUploadAtomFamily(item.file), { promise: upload.promise });
+        store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item });
+      });
+      const session = {
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        finish: vi.fn(async () => ({ status: 'completed' as const, text: 'Dictated text' })),
+      };
+      const typed = 'Original typed caption';
+      dictationState.canSend = true;
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      stageComposerText(typed);
+      resetEditorOnNextSend();
+      await submitComposer();
+      expect(session.finish).toHaveBeenCalledOnce();
+      expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      expect(store.get(roomUploadAtomFamily(item.file)).status).toBe(UploadStatus.Loading);
+
+      dictationState.canSend = false;
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      const board = composerUploadItemsAtom(ROOM_ID, view);
+      if (exit === 'keep sending' || exit === 'switch after cancelling') {
+        for (const name of ['first-cancel.txt', 'second-cancel.txt']) {
+          const cancelled = createUploadItem(new File(['file'], name));
+          act(() => {
+            store.set(board, { type: 'PUT', item: cancelled });
+            store.set(roomUploadAtomFamily(cancelled.file), { mxc: `mxc://mindroom/${name}` });
+          });
+          stageComposerText('');
+          await submitComposer();
+          const [pending] = store.get(pendingUploadSendsAtom).values();
+          expect(pending?.items).toEqual([cancelled]);
+          expect(pending?.abortSession).toBeUndefined();
+          act(() => {
+            pending!.cancel();
+            store.set(board, { type: 'DELETE', item: cancelled });
+          });
+          expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+        }
+      }
+      const followUp = 'Independent typed follow-up';
+      const hasAttachment = exit === 'switch with queued attachment';
+      if (hasAttachment) {
+        const later = createUploadItem(new File(['file'], 'later.txt'));
         act(() => {
-          store.set(roomUploadAtomFamily(item.file), { promise: upload.promise });
-          store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item });
+          store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item: later });
+          store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
         });
-        const session = {
-          getJournalId: () => undefined,
-          getSnapshot: () => ({ elapsedMs: 1000 }),
-          finish: vi.fn(async () => ({ status: 'completed' as const, text: 'Dictated text' })),
-        };
-        const typed = 'Original typed caption';
-        dictationState.canSend = true;
-        dictationState.getLiveStatus.mockReturnValue('sendable');
-        dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
-        stageComposerText(typed);
-        resetEditorOnNextSend();
-        await submitComposer();
-        expect(session.finish).toHaveBeenCalledOnce();
-        expect(store.get(detachedDictationSendsAtom).size).toBe(0);
-        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
-        expect(store.get(roomUploadAtomFamily(item.file)).status).toBe(UploadStatus.Loading);
+      }
+      stageComposerText(followUp);
+      resetEditorOnNextSend();
+      await submitComposer();
+      expect(getEditorText()).toBe('');
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      const queued = [...store.get(pendingUploadSendsAtom).values()];
+      expect(queued).toHaveLength(Number(hasAttachment));
+      expect(queued[0]?.abortSession).toBeUndefined();
 
-        dictationState.canSend = false;
-        dictationState.getLiveStatus.mockReturnValue('idle');
-        const board = composerUploadItemsAtom(ROOM_ID, view);
-        if (exit === 'keep sending' || exit === 'switch after cancelling') {
-          for (const name of ['first-cancel.txt', 'second-cancel.txt']) {
-            const cancelled = createUploadItem(new File(['file'], name));
-            act(() => {
-              store.set(board, { type: 'PUT', item: cancelled });
-              store.set(roomUploadAtomFamily(cancelled.file), { mxc: `mxc://mindroom/${name}` });
-            });
-            stageComposerText('');
-            await submitComposer();
-            const [pending] = store.get(pendingUploadSendsAtom).values();
-            expect(pending?.items).toEqual([cancelled]);
-            expect(pending?.abortSession).toBeUndefined();
-            act(() => {
-              pending!.cancel();
-              store.set(board, { type: 'DELETE', item: cancelled });
-            });
-            expect(store.get(pendingUploadSendsAtom).size).toBe(0);
-          }
-        }
-        const followUp = 'Independent typed follow-up';
-        const hasAttachment = exit === 'switch with queued attachment';
-        if (hasAttachment) {
-          const later = createUploadItem(new File(['file'], 'later.txt'));
-          act(() => {
-            store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item: later });
-            store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
-          });
-        }
-        stageComposerText(followUp);
-        resetEditorOnNextSend();
-        await submitComposer();
-        expect(getEditorText()).toBe('');
-        expect(mxState.sendMessage).not.toHaveBeenCalled();
-        const queued = [...store.get(pendingUploadSendsAtom).values()];
-        expect(queued).toHaveLength(Number(hasAttachment));
-        expect(queued[0]?.abortSession).toBeUndefined();
-
-        const newer = 'Newer work';
-        stageComposerText(newer);
-        editorOutputState.emptyEditor = false;
-        if (exit === 'keep sending') {
-          const later = createUploadItem(new File(['file'], 'later.txt'));
-          act(() => {
-            store.set(board, { type: 'PUT', item: later });
-            store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
-          });
-          await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
-          expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toEqual([
-            expect.objectContaining({ body: 'held.txt' }),
-            expect.objectContaining({ body: typed }),
-            expect.objectContaining({ body: followUp }),
-          ]);
-          expect(store.get(board)).toEqual([later]);
-          expect(getEditorText()).toBe(newer);
-          return;
-        }
-        act(() => renderer.unmount()); // Back keeps the session and its queued text alive.
-        expect(mxState.cancelUpload).not.toHaveBeenCalled();
-        if (exit !== 'client close') storedSessions.active = bob;
-        if (exit === 'logout') storedSessions.list = [bob];
+      const newer = 'Newer work';
+      stageComposerText(newer);
+      editorOutputState.emptyEditor = false;
+      if (exit === 'keep sending') {
+        const later = createUploadItem(new File(['file'], 'later.txt'));
         act(() => {
-          if (exit === 'client close') markClientDeactivated(mx);
-          else forgetComposerStateOfSession(store);
+          store.set(board, { type: 'PUT', item: later });
+          store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
         });
         await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
-        expect(mxState.cancelUpload).toHaveBeenCalledExactlyOnceWith(upload.promise);
-        expect(mxState.sendMessage).not.toHaveBeenCalled();
-        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
-        const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
-        // The queued batch restores when its row is disposed, before the upload slot wakes.
-        const captions = hasAttachment ? [followUp, typed] : [typed, followUp];
-        expect(store.get(draft)).toEqual(
-          (exit === 'logout' ? [newer] : [newer, ...captions]).map((text) => ({
-            type: 'paragraph',
-            children: [{ text }],
-          }))
-        );
-      } finally {
-        act(() => renderer?.unmount());
-        useClient.mockRestore();
-        storedSessions.active = undefined;
-        storedSessions.list = [];
+        expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toEqual([
+          expect.objectContaining({ body: 'held.txt' }),
+          expect.objectContaining({ body: typed }),
+          expect.objectContaining({ body: followUp }),
+        ]);
+        expect(store.get(board)).toEqual([later]);
+        expect(getEditorText()).toBe(newer);
+        return;
       }
+      act(() => renderer.unmount()); // Back keeps the session and its queued text alive.
+      expect(mxState.cancelUpload).not.toHaveBeenCalled();
+      if (exit !== 'client close') storedSessions.active = bob;
+      if (exit === 'logout') storedSessions.list = [bob];
+      act(() => {
+        if (exit === 'client close') markClientDeactivated(mx);
+        else forgetComposerStateOfSession(store);
+      });
+      await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
+      expect(mxState.cancelUpload).toHaveBeenCalledExactlyOnceWith(upload.promise);
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+      // The queued batch restores when its row is disposed, before the upload slot wakes.
+      const captions = hasAttachment ? [followUp, typed] : [typed, followUp];
+      expect(store.get(draft)).toEqual(
+        (exit === 'logout' ? [newer] : [newer, ...captions]).map((text) => ({
+          type: 'paragraph',
+          children: [{ text }],
+        }))
+      );
+    } finally {
+      act(() => renderer?.unmount());
+      useClient.mockRestore();
+      storedSessions.active = undefined;
+      storedSessions.list = [];
     }
-  );
+  });
 
   it.each([
     'companion rejects',
