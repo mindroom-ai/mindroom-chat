@@ -1217,17 +1217,28 @@ export const useRoomInputSendSessionController = ({
         }
         // Otherwise it follows the message still going out, in order.
         const capturedItems = batch?.fileItems ?? [];
-        const trackedAtQueue =
+        const originAtQueue =
           !pending && capturedItems.length > 0
-            ? trackedAttachments(attachments.snapshot(nextContext.roomId))
+            ? attachments.snapshot(nextContext.roomId)
             : undefined;
+        const trackedAtQueue = originAtQueue && trackedAttachments(originAtQueue);
         const withdrawable = new Set(
           capturedItems.filter(({ file }) => trackedAtQueue?.has(file)).map(({ file }) => file)
         );
+        const preEnrolled = originAtQueue?.enrolled.filter(({ file }) => withdrawable.has(file));
+        const releasePreEnrollment = () => {
+          if (!preEnrolled?.length) return;
+          const held = new Set(
+            [...sends.slots].flatMap((slot) => slot.session?.orderedFiles ?? [])
+          );
+          const files = preEnrolled.map(({ file }) => file).filter((file) => !held.has(file));
+          if (files.length > 0) attachments.clearEnrollment(files);
+        };
         activeSlot.queued.push((stop) => {
           if (pending?.active() === false) return;
           const start = activeSlot.start;
           if (stop || !accountActive() || !start) {
+            releasePreEnrollment();
             pending?.finish('dispose');
             if (!pending?.captionDraft) {
               disposeCapturedText(
@@ -1248,18 +1259,12 @@ export const useRoomInputSendSessionController = ({
               ({ file }) => !withdrawable.has(file) || tracked.has(file)
             );
           }
+          // The starter may now belong to an adopter, which enrolls the surviving batch itself.
+          releasePreEnrollment();
           if (
             queuedItems.length !== capturedItems.length &&
             hasMissingPasteAttachmentForText(textContent, capturedItems, queuedItems)
           ) {
-            attachments.clearEnrollment(
-              queuedItems
-                .map(({ file }) => file)
-                .filter(
-                  (file) =>
-                    withdrawable.has(file) && !activeSlot.session?.orderedFiles.includes(file)
-                )
-            );
             if (fallback) {
               restoreText(targetComposerContext, fallback);
               onTextConsumed?.(fallback);
