@@ -16,6 +16,7 @@ import {
   Room,
 } from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
+import { CustomEditor } from '../../editor/Editor';
 import * as idb from 'idb';
 import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
@@ -510,6 +511,7 @@ vi.mock('../ComposerActionsMenu', () => ({
       React.createElement('button', { 'aria-label': 'More actions' }),
       voiceAction &&
         React.createElement('button', {
+          role: 'menuitem',
           'aria-label': voiceAction.label,
           disabled: voiceAction.disabled,
           onClick: voiceAction.onSelect,
@@ -1185,7 +1187,7 @@ const updateRoomInput = async (
 const openVoiceRecorder = async (renderer: ReactTestRenderer) => {
   const micButton = renderer.root.find(
     (node) =>
-      node.type === 'button' &&
+      node.props.role === 'menuitem' &&
       typeof node.props['aria-label'] === 'string' &&
       String(node.props['aria-label']).startsWith('Record voice message')
   );
@@ -1428,8 +1430,9 @@ describe('RoomInput', () => {
       .findAll((node) => node.type === 'button')
       .map((button) => button.props['aria-label']);
 
-    expect(labels).toEqual(expect.arrayContaining(['More actions', 'Emoji', 'Send message']));
-    expect(labels.some((label) => String(label).startsWith('Record voice message'))).toBe(true);
+    expect(labels).toEqual(
+      expect.arrayContaining(['More actions', 'Emoji', 'Record voice message'])
+    );
 
     renderer.unmount();
   });
@@ -3244,7 +3247,7 @@ describe('RoomInput', () => {
     });
     const micButton = renderer.root.find(
       (node) =>
-        node.type === 'button' &&
+        node.props.role === 'menuitem' &&
         typeof node.props['aria-label'] === 'string' &&
         node.props['aria-label'].startsWith('Voice recording paused')
     );
@@ -3291,7 +3294,8 @@ describe('RoomInput', () => {
       const { renderer, store } = await renderRoomInput(createStore(), undefined, shownComposer);
       const mic = () =>
         renderer.root.find(
-          (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+          (node) =>
+            node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
         );
       const target = resolveVoiceComposer();
       try {
@@ -3948,7 +3952,8 @@ describe('RoomInput', () => {
     // defense-in-depth: a stale captured handleVoiceSend for a second file
     // throws the busy error rather than silently double-sending.
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(true);
     // OTHER_ROOM_ID has no parked draft and the recorder isn't open; the
@@ -4002,7 +4007,8 @@ describe('RoomInput', () => {
     });
     const micButton = () =>
       renderer.root.find(
-        (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+        (node) =>
+          node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
       );
     act(() => {
       micButton().props.onClick();
@@ -4121,7 +4127,8 @@ describe('RoomInput', () => {
     });
 
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(true);
 
@@ -4254,7 +4261,7 @@ describe('RoomInput', () => {
     // OTHER_ROOM_ID's mic must be locked with the descriptive aria-label.
     const lockedMic = renderer.root.find(
       (node) =>
-        node.type === 'button' &&
+        node.props.role === 'menuitem' &&
         typeof node.props['aria-label'] === 'string' &&
         node.props['aria-label'].startsWith('Voice recording paused')
     );
@@ -4295,7 +4302,8 @@ describe('RoomInput', () => {
 
     expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(false);
 
@@ -4352,7 +4360,8 @@ describe('RoomInput', () => {
 
     expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(false);
 
@@ -4489,7 +4498,8 @@ describe('RoomInput', () => {
 
     // The mic in this room must be enabled (not "Voice recording paused").
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(false);
 
@@ -4509,7 +4519,8 @@ describe('RoomInput', () => {
       keyedRoomSubtree: true,
     });
     const initialMic = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(initialMic.props.disabled).toBe(false);
     expect(voiceRecorderState.byView.size).toBe(0);
@@ -4538,7 +4549,7 @@ describe('RoomInput', () => {
     // Mic in OTHER_ROOM_ID must be disabled with the descriptive aria-label.
     const lockedMic = renderer.root.find(
       (node) =>
-        node.type === 'button' &&
+        node.props.role === 'menuitem' &&
         typeof node.props['aria-label'] === 'string' &&
         node.props['aria-label'].startsWith('Voice recording paused')
     );
@@ -4707,7 +4718,7 @@ describe('RoomInput', () => {
     const micOf = (renderer: ReactTestRenderer, name: 'page' | 'view') =>
       composer(renderer, name).find(
         (node) =>
-          node.type === 'button' &&
+          node.props.role === 'menuitem' &&
           typeof node.props['aria-label'] === 'string' &&
           (node.props['aria-label'].startsWith('Record voice message') ||
             node.props['aria-label'].startsWith('Voice recording paused'))
@@ -4796,11 +4807,14 @@ describe('RoomInput', () => {
       expect(mxState.sendMessage.mock.calls[0]?.[1]).toMatchObject({ msgtype: 'm.audio' });
       expect(mxState.sendMessage.mock.calls[0]?.[1]).not.toHaveProperty('m.relates_to');
 
-      // It is gone from both composers, and the view's Send has none to send.
+      // It is gone from both composers. Pressing Enter in the empty view must not send it again.
       expect(voiceRecorderState.byView.size).toBe(0);
       expect(micOf(renderer, 'view').props.disabled).toBe(false);
       await act(async () => {
-        await sendOf(renderer, 'view').props.onClick();
+        composer(renderer, 'view').findByType(CustomEditor).props.onKeyDown({
+          key: 'Enter',
+          preventDefault: vi.fn(),
+        });
       });
       expect(voiceRecorderState.send).toHaveBeenCalledTimes(1);
       expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
@@ -6627,7 +6641,11 @@ describe("RoomInput as Home's ask field", () => {
     // Start an earlier long-text send so an active session occupies the slot while uploading.
     const earlierUpload = createDeferred<{ content_uri: string }>();
     mxState.uploadContent.mockReturnValueOnce(earlierUpload.promise);
-    stageComposerText('x'.repeat(70_000));
+    await act(async () => {
+      stageComposerText('x'.repeat(70_000));
+      editorOutputState.emptyEditor = false;
+      customEditorState.props!.onChange?.();
+    });
     resetEditorOnNextSend();
     let firstSend!: Promise<void>;
     await act(async () => {
@@ -6673,7 +6691,7 @@ describe('RoomInput media compression send and voice invariants', () => {
     vi.unstubAllGlobals();
   });
 
-  it('disables Send and blocks Enter while video compresses, then re-enables on completion, Use original, or Cancel', async () => {
+  it('disables Send and blocks Enter while video compresses, then restores the trailing action', async () => {
     vi.stubGlobal('VideoEncoder', class {});
     vi.stubGlobal('VideoDecoder', class {});
 
@@ -6759,7 +6777,7 @@ describe('RoomInput media compression send and voice invariants', () => {
       renderer.root.findByType(UploadCardRenderer).props.onRemove(rawVideo2);
     });
 
-    // 3. Cancel/Remove mid-compression aborts transcode and re-enables Send.
+    // 3. Cancel/Remove aborts transcode and leaves the composer empty again.
     const rawVideo3 = makeSizedFile('cancel.mov', 'video/quicktime', 4 * 1024 * 1024);
     let cancelSignal: AbortSignal | undefined;
     mediaCompressionMocks.compressVideo.mockImplementationOnce((_file: unknown, opts: unknown) => {
@@ -6775,7 +6793,11 @@ describe('RoomInput media compression send and voice invariants', () => {
       renderer.root.findByType(UploadCardRenderer).props.onRemove(rawVideo3);
     });
     expect(cancelSignal?.aborted).toBe(true);
-    expect(getPrimarySendButton(renderer).props.disabled).toBe(false);
+    const after = renderer.root.findByProps({ 'data-room-input-slot': 'after' });
+    const record = after.find(
+      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+    );
+    expect(record.props.disabled).toBe(false);
 
     renderer.unmount();
   });

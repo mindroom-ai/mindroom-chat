@@ -58,7 +58,8 @@ test('icon buttons in the composer and the message toolbar show their names', as
     const tooltip = page.getByRole('tooltip');
 
     const footer = page.locator('[data-room-footer]');
-    for (const name of ['More actions', 'Formatting', 'Emoji', 'Send message']) {
+    const voiceLabel = 'Record voice message';
+    for (const name of ['More actions', 'Formatting', 'Emoji', voiceLabel]) {
       const button = footer.getByRole('button', { name, exact: true });
       // eslint-disable-next-line no-await-in-loop
       await pointAt(page, button);
@@ -69,7 +70,12 @@ test('icon buttons in the composer and the message toolbar show their names', as
       // eslint-disable-next-line no-await-in-loop
       await expect(tooltip).toHaveCount(0);
     }
-    const voiceLabel = 'Record voice message';
+    await footer.locator('[data-editable-name="RoomInput"]').fill('A draft with a tooltip.');
+    await pointAt(page, footer.getByRole('button', { name: 'Send message', exact: true }));
+    await expect(tooltip).toHaveText('Send message');
+    await page.mouse.move(0, 0);
+    await expect(tooltip).toHaveCount(0);
+
     const actions = await openComposerMenu(page, footer);
     const microphone = actions.getByRole('menuitem', { name: voiceLabel, exact: true });
     await expect(microphone).toHaveAccessibleName(voiceLabel);

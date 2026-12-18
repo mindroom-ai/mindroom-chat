@@ -27,6 +27,7 @@ type ComposerSendButtonProps = {
   defaultMode: MidTurnMode;
   /** Sends the message, with the mode picked from the menu, or the default one for a tap. */
   onSend: (mode?: MidTurnMode) => void | Promise<unknown>;
+  acceptClick?: (clickCount: number) => boolean;
   disabled?: boolean;
 };
 
@@ -84,6 +85,7 @@ export function ComposerSendButton({
   empty,
   defaultMode,
   onSend,
+  acceptClick,
   disabled,
 }: ComposerSendButtonProps) {
   const { t } = useTranslation();
@@ -268,7 +270,8 @@ export function ComposerSendButton({
         directional={!upArrow}
         className={upArrow ? css.ComposerDesktopSend : undefined}
         variant="Primary"
-        onPress={() => {
+        onPress={(event) => {
+          if (acceptClick?.(event.detail) === false) return undefined;
           closeHover();
           return onSend();
         }}

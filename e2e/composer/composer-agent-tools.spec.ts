@@ -154,7 +154,12 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
     await expect(button(page, 'Dictate')).toBeVisible();
     await expect(roomModel).toBeVisible();
   };
+  await expect(button(page, 'Dictate')).toBeVisible({ timeout: 20_000 });
+  const record = button(page, 'Record voice message');
+  await expect(record).toBeEnabled();
+  await expect(button(page, 'Send message')).toHaveCount(0);
   await text.fill(draft);
+  await expect(record).toHaveCount(0);
   await expectFullControls();
   await checkModel(room, modelName);
   await checkActions();

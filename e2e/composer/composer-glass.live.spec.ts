@@ -124,9 +124,10 @@ for (const [themeId, width] of [
       const editor = page.locator('[data-editable-name="RoomInput"]');
       const composer = editor.locator('xpath=../../..');
       const buttons = composer.getByRole('button');
-      // Phones show More actions, voice and Send; desktop adds direct Emoji and Formatting.
+      // Desktop keeps voice at the end of the empty row and shows direct Emoji and Formatting.
       const buttonCount = width <= 480 ? 3 : 4;
       await expect(buttons).toHaveCount(buttonCount);
+      await expect(composer.getByRole('button', { name: 'Record voice message' })).toBeVisible();
       const typing = page.getByText('Avery is typing...', { exact: true });
       const setTyping = async (active: boolean) => {
         // Await the actual client sync so opposite updates cannot coalesce,
@@ -257,7 +258,11 @@ for (const [themeId, width] of [
       await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
       const body = 'The glass controls keep the conversation moving.';
       await editor.fill(body);
-      await page.getByRole('button', { name: 'Send message', exact: true }).click();
+      const send = composer.getByRole('button', { name: 'Send message', exact: true });
+      await expect(send).toBeVisible();
+      await page.mouse.move(0, 0);
+      await checkToolMaterial();
+      await send.click();
       await expect(editor.locator('[data-slate-string]')).toHaveCount(0);
       await expect(page.getByText(body, { exact: true })).toBeVisible();
     } finally {

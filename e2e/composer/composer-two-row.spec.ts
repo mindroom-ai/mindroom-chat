@@ -121,7 +121,7 @@ const signIn = async (
     `/${world.section}/${encodeURIComponent(world.roomId)}`
   );
   await expect(page.getByText(LAST, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
-  await expect(button(page, 'Send message')).toBeVisible();
+  await expect(textBox(page)).toBeVisible();
   return { context, page };
 };
 
@@ -140,11 +140,11 @@ const shot = async (page: Page, name: string) => {
 };
 
 /** Where the composer's parts are, and what lies under the gap below it. */
-const geometry = (page: Page, footer = roomFooter(page)) =>
-  footer.evaluate((footer) => {
+const geometry = (page: Page, action = 'Send message', footer = roomFooter(page)) =>
+  footer.evaluate((footer, actionLabel) => {
     const grid = footer.querySelector<HTMLElement>('[data-editor-layout]');
     const editable = footer.querySelector('[data-editable-name="RoomInput"]');
-    const send = footer.querySelector('button[aria-label="Send message"]');
+    const send = footer.querySelector(`button[aria-label="${actionLabel}"]`);
     const area = (footer as HTMLElement).offsetParent;
     const frame = grid?.parentElement;
     if (!grid || !editable || !send || !area || !frame) throw new Error('no composer');
@@ -167,7 +167,7 @@ const geometry = (page: Page, footer = roomFooter(page)) =>
       underIsConversation: !!under && !under.closest('[data-room-footer]') && area.contains(under),
       areaRight: area.getBoundingClientRect().right,
     };
-  });
+  }, action);
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
@@ -184,9 +184,11 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
   const desktop = await signIn(browser, baseURL, world, DESKTOP);
   try {
     const { page } = desktop;
-    const at = await geometry(page);
+    const voice = 'Record voice message';
+    await expect(button(page, voice)).toBeEnabled();
+    const at = await geometry(page, voice);
     console.log(`desktop: ${JSON.stringify(at)}`);
-    expect(at.sendAtEnd, 'Send ends the controls row').toBe(true);
+    expect(at.sendAtEnd, 'Record voice ends the empty controls row').toBe(true);
     expect(Math.round(at.gapBelow), '12 px under the composer').toBe(12);
     expect(at.underIsConversation, 'the conversation scrolls on beneath the gap').toBe(true);
 
@@ -195,7 +197,7 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
     await expect(following).toContainText('ctr_follower', { timeout: 30_000 });
     const pill = await following.boundingBox();
     if (!pill) throw new Error('no names');
-    const after = await geometry(page);
+    const after = await geometry(page, voice);
     expect(await following.evaluate((element) => !element.closest('[data-room-footer]'))).toBe(
       true
     );
@@ -250,7 +252,7 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
     await shot(page, 'desktop-empty');
 
     await textBox(page).click();
-    expect((await geometry(page)).height).toBe(at.height);
+    expect((await geometry(page, voice)).height).toBe(at.height);
     await page.keyboard.type('Pack a notebook.');
     await page.keyboard.press('Shift+Enter');
     await page.keyboard.type('Bring a pencil.');
@@ -260,7 +262,7 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
     expect(drafted.textHeight).toBeGreaterThan(at.textHeight);
     expect(
       { empty: at.sendBelowText, multiline: drafted.sendBelowText },
-      'Send sits below the text box, with or without a draft'
+      'The trailing action sits below the text box with or without a draft'
     ).toEqual({ empty: true, multiline: true });
     expect(drafted.sendAtEnd).toBe(true);
     expect(Math.round(drafted.gapBelow)).toBe(12);
@@ -464,7 +466,7 @@ const expectOwnRow = async (page: Page, what: string, control: Locator) => {
 };
 
 const expectInlineGeometry = async (page: Page, toolbar: Locator, footer = roomFooter(page)) => {
-  const at = await geometry(page, footer);
+  const at = await geometry(page, 'Send message', footer);
   expect(at.sendBelowText).toBe(true);
   expect(at.sendInside).toBe(true);
   const send = await boxOf(

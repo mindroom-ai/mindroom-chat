@@ -67,17 +67,23 @@ async function expectReachable(page: Page) {
     .toEqual([]);
 }
 
-for (const [width, size, dir] of [[840, 32, 'ltr'], [336, 28, 'rtl'], [288, 24, 'ltr']] as const) {
+for (const [width, size, dir] of [
+  [840, 32, 'ltr'],
+  [336, 28, 'rtl'],
+  [288, 24, 'ltr'],
+] as const) {
   test(`inline controls are ${size}px squares with a 10px trailing inset at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1300, height: 900 });
     await openComposer(page, '100%', width);
-    await page.locator('html').evaluate((html, direction) => html.setAttribute('dir', direction), dir);
-    const square = (button: ReturnType<typeof control>) =>
-      expect(button).toHaveCSS('width', `${size}px`).then(() =>
-        expect(button).toHaveCSS('height', `${size}px`)
-      );
+    await page
+      .locator('html')
+      .evaluate((html, direction) => html.setAttribute('dir', direction), dir);
+    const square = async (button: ReturnType<typeof control>) => {
+      await expect(button).toHaveCSS('width', `${size}px`);
+      await expect(button).toHaveCSS('height', `${size}px`);
+    };
     const formatting = control(page, 'Formatting');
     await formatting.hover();
     await square(formatting);
@@ -87,7 +93,8 @@ for (const [width, size, dir] of [[840, 32, 'ltr'], [336, 28, 'rtl'], [288, 24, 
     const send = control(page, 'Send message');
     await square(send);
     const [card, button] = await Promise.all([frame(page).boundingBox(), send.boundingBox()]);
-    const end = dir === 'rtl' ? button!.x - card!.x : card!.x + card!.width - button!.x - button!.width;
+    const end =
+      dir === 'rtl' ? button!.x - card!.x : card!.x + card!.width - button!.x - button!.width;
     expect(end).toBeCloseTo(10);
     expect(card!.y + card!.height - button!.y - button!.height).toBeCloseTo(10);
     expect((await model(page).boundingBox())!.width).toBeGreaterThan(size);
@@ -186,7 +193,7 @@ test.describe('coarse pointer', () => {
 
   test('a short 336px pane scrolls the formats without hiding Send', async ({ page }) => {
     await openComposer(page, '150%', 336);
-    await page.setViewportSize({ width: 1300, height: 280 });
+    await page.setViewportSize({ width: 1300, height: 210 });
     await control(page, 'Formatting').tap();
     await expectWrapping(page);
     const toolbar = frame(page).getByRole('toolbar');
@@ -206,6 +213,18 @@ test.describe('coarse pointer', () => {
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     const left = (await control(page, 'Dictate').boundingBox())!;
     const right = (await control(page, 'Send message').boundingBox())!;
+    for (const name of ['Dictate', 'Send message']) {
+      const target = control(page, name);
+      await expect(target).toBeVisible();
+      expect(
+        await target.evaluate((button) => {
+          const { left, width, top, height } = button.getBoundingClientRect();
+          return [-21, 21].every((offset) =>
+            button.contains(document.elementFromPoint(left + width / 2, top + height / 2 + offset))
+          );
+        })
+      ).toBe(true);
+    }
     const gap = right.x - (left.x + left.width);
     expect(gap).toBeGreaterThan(0);
     const y = left.y + left.height / 2;

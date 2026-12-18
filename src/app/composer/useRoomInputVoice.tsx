@@ -97,6 +97,7 @@ type UseRoomInputVoiceOptions = {
   onRoomMessageSent?: (eventId: string) => boolean | void;
   /** False in a composer that takes no recording: it brings none back from disk either. */
   recover?: boolean;
+  acceptMicrophoneClick?: (clickCount: number) => boolean;
   /** The upload list atom holding staged companions (differs from roomId for staged drafts). */
   stagedList: StagedList;
   /** Fixed draft key for fallback text restore when not tied to a single room draft. */
@@ -153,6 +154,7 @@ export const useRoomInputVoice = ({
   takeRootModelDraft,
   onRoomMessageSent,
   recover = true,
+  acceptMicrophoneClick,
   stagedList,
   stagedDraftKey,
   prepareAttachmentsForSend,
@@ -775,7 +777,8 @@ export const useRoomInputVoice = ({
       {(triggerRef) => (
         <IconButton
           ref={triggerRef}
-          onClick={() => {
+          onClick={(event) => {
+            if (acceptMicrophoneClick?.(event.detail) === false) return;
             startRecording();
           }}
           variant="SurfaceVariant"

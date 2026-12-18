@@ -343,6 +343,15 @@ export function RoomInput({
   const roomName = revealDirectionControls(useRoomName(room) || t('composer.roomFallback'));
   const direct = useAtomValue(mDirectAtom).has(roomId);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const desktopTools = !phone && !ask;
+  const lastInlinePress = useRef<'send' | 'record'>(undefined);
+  const acceptInlinePress = (action: 'send' | 'record', clicks: number) => {
+    const previous = lastInlinePress.current;
+    // The next click in a multi-click sequence must not activate the other action in this slot.
+    if (clicks > 1 && previous && previous !== action) return false;
+    lastInlinePress.current = action;
+    return true;
+  };
   let placeholder = t('composer.placeholder');
   if (forkFrom) {
     placeholder =
@@ -755,6 +764,9 @@ export function RoomInput({
     takeRootModelDraft,
     onRoomMessageSent,
     recover: voiceActive,
+    acceptMicrophoneClick: desktopTools
+      ? (clicks) => acceptInlinePress('record', clicks)
+      : undefined,
     stagedList: attachments.itemsAtom,
     stagedDraftKey,
     prepareAttachmentsForSend,
@@ -1448,7 +1460,6 @@ export function RoomInput({
   const sendLabel = dictationCanSend
     ? t('composer.dictation.finishAndSend')
     : t('composer.sendMessage');
-  const desktopTools = !phone && !ask;
   const emojiLabel = t('composer.emoji');
   const boardOpen = emojiAnchor !== undefined;
   const composerEmpty =
@@ -1459,6 +1470,22 @@ export function RoomInput({
     !dictationCanSend;
   const showPhoneEmptyVoice =
     phone && voiceActive && dictation.available && !dictation.active && composerEmpty;
+  // A visible command can have no sendable text. A file can be staged but not sendable yet.
+  const showDesktopEmptyVoice =
+    desktopTools &&
+    voiceActive &&
+    !voice.microphoneDisabled &&
+    composerEmpty &&
+    empty &&
+    attachments.access.snapshot().staged.length === 0 &&
+    !recorder &&
+    !dictation.active &&
+    !dictation.blocksSubmit &&
+    !dictation.capsule &&
+    !waitingForRoot &&
+    !submitPending &&
+    !pendingUpload &&
+    !sessions.joinedSendPending;
 
   const autocomplete =
     autocompleteQuery &&
@@ -1776,7 +1803,7 @@ export function RoomInput({
             )}
             {!desktopTools && <AiEditSparkle ai={aiEdit} />}
             {dictation.button}
-            {showPhoneEmptyVoice ? (
+            {showPhoneEmptyVoice || showDesktopEmptyVoice ? (
               voice.microphone
             ) : (
               <ComposerSendButton
@@ -1796,6 +1823,11 @@ export function RoomInput({
                 defaultMode={midTurnSend}
                 disabled={
                   askBlocked || !!pendingUpload || dictation.blocksSubmit || attachments.isPreparing
+                }
+                acceptClick={
+                  desktopTools && voiceActive
+                    ? (clicks) => acceptInlinePress('send', clicks)
+                    : undefined
                 }
                 onSend={handleSend}
               />

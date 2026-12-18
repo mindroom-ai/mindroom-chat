@@ -3,7 +3,7 @@ import { color, config } from 'folds';
 import {
   compactControlGap,
   compactControlPadding,
-  compactControlWidth,
+  inlineControlSize,
   EditorFrame,
   tinyFrame,
 } from '../editor/Editor.css';
@@ -28,7 +28,9 @@ export const ComposerIconButton = style([
   {
     selectors: {
       [`${EditorFrame} &&`]: {
-        maxWidth: compactControlWidth,
+        inlineSize: inlineControlSize,
+        blockSize: inlineControlSize,
+        borderRadius: '8px',
         paddingInline: fallbackVar(compactControlPadding, config.space.S100),
       },
     },
@@ -90,6 +92,8 @@ globalStyle(`${desktopTool}:focus-visible`, {
 
 const modelTrigger = `${EditorFrame} button${ModelPickerTrigger}`;
 globalStyle(modelTrigger, {
+  // Its contents still set the width; the block size keeps the controls on the same centerline.
+  blockSize: inlineControlSize,
   '@container': {
     [tinyFrame]: {
       maxInlineSize: '100%',

@@ -2,7 +2,6 @@ import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-
 import { config, toRem } from 'folds';
 import {
   compactControlGap,
-  compactControlWidth,
   separateFormattingRow,
   touchRowClearance,
   wrappingFormattingFrame,
@@ -54,8 +53,6 @@ export const Toolbar = style({
 
 export const Button = style({
   flexShrink: 0,
-  width: fallbackVar(compactControlWidth, toRem(32)),
-  height: toRem(32),
   position: 'relative',
 });
 

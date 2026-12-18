@@ -134,16 +134,11 @@ const captureJournalCount = (page: Page) =>
   });
 
 const voiceLabel = 'Record voice message';
-const recordVoice = async (page: Page, layout: Layout) =>
-  layout.name === 'phone'
-    ? page.getByRole('button', { name: voiceLabel, exact: true })
-    : (await openComposerMenu(page)).getByRole('menuitem', { name: voiceLabel, exact: true });
+const recordVoice = (page: Page) => page.getByRole('button', { name: voiceLabel, exact: true });
 
 const press = async (page: Page, layout: Layout, name: string) => {
-  const button =
-    name === voiceLabel
-      ? await recordVoice(page, layout)
-      : page.getByRole('button', { name, exact: true });
+  const button = page.getByRole('button', { name, exact: true });
+  if (name === voiceLabel) await expect(button).toBeEnabled();
   if (layout.name === 'phone') await button.tap();
   else await button.click();
 };
@@ -259,8 +254,14 @@ const recordingSurvivesClosedPage = async (browser: Browser, layout: Layout, lab
     const recovered = next.getByText(/^Recovered recording · 0:0[456]$/);
     await expect(recovered).toBeVisible({ timeout: 60_000 });
     await expect(next.getByRole('button', { name: 'Discard voice recording' })).toBeVisible();
-    await expect(await recordVoice(next, layout)).toBeDisabled();
-    if (layout.name !== 'phone') await next.keyboard.press('Escape');
+    if (layout.name === 'phone') {
+      await expect(recordVoice(next)).toBeDisabled();
+    } else {
+      await expect(recordVoice(next)).toHaveCount(0);
+      const menu = await openComposerMenu(next);
+      await expect(menu.getByRole('menuitem', { name: voiceLabel, exact: true })).toBeDisabled();
+      await next.keyboard.press('Escape');
+    }
     await press(next, layout, 'Send message');
     await expect.poll(() => voiceMessages(world), { timeout: 45_000 }).toBe(1);
     await expect(recovered).toHaveCount(0);
@@ -287,7 +288,7 @@ const recordingSurvivesClosedPage = async (browser: Browser, layout: Layout, lab
     expect(duration).toBeLessThan(7.5);
 
     await next.reload();
-    await expect(await recordVoice(next, layout)).toBeEnabled({ timeout: 60_000 });
+    await expect(recordVoice(next)).toBeEnabled({ timeout: 60_000 });
     await expect(next.getByText(/Recovered recording/)).toHaveCount(0);
     await expect(next.getByText('Voice send failed', { exact: true })).toHaveCount(0);
     expect(await voiceMessages(world)).toBe(1);
@@ -381,10 +382,10 @@ for (const confirm of [false, true]) {
         await press(page, desktop, 'Discard');
       }
       await expect(prompt).toHaveCount(0);
-      await expect(await recordVoice(page, desktop)).toBeEnabled();
+      await expect(recordVoice(page)).toBeEnabled();
       await expect.poll(() => captureJournalCount(page)).toBe(0);
       await page.reload();
-      await expect(await recordVoice(page, desktop)).toBeEnabled({ timeout: 60_000 });
+      await expect(recordVoice(page)).toBeEnabled({ timeout: 60_000 });
       await expect(page.getByText(/Recovered recording/)).toHaveCount(0);
       expect(await voiceMessages(world)).toBe(0);
     } finally {
