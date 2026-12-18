@@ -27,7 +27,7 @@ Paths below are relative to `src/app/` unless prefixed with `e2e/` or `docs/`.
 - A slow send finishes after the same reply target has been selected again.
 - Refresh occurs while a cancelled upload sits between two live sends.
 - An account is removed after preparation starts but before event dispatch or recovery.
-- A second tab prunes a paste while the original account is away and a Compact root has already been accepted.
+- An empty SDK view must leave a blocked caption alone while the destination holds retained app work or a parked or still-restoring recording.
 
 ## 1. Retain work, not views
 
@@ -51,7 +51,11 @@ Paths below are relative to `src/app/` unless prefixed with `e2e/` or `docs/`.
 - [ ] Rerun the controller cases plus `just test dictationSendHandoff savedVoiceDraft` and verify refresh and switch through the real editor before sign-off.
 - [ ] Commit queue and account settlement together.
 
-## 3. Recover a failed Compact caption and its paste
+## 3. Deferred: recover a late failed Compact caption and its paste
+
+Task 3 is not shipping with the thread draft ownership changes.
+The existing active-account retry still keeps the file and its offered caption on the canonical thread key and lets an eligible SDK or app composer adopt them together.
+The steps below describe future work, including the unverified case where a second tab prunes a paste while the original account is away and a Compact root has already been accepted.
 
 - [ ] In `composer/__tests__/RoomInput.test.ts`, accept a root, remove the unsent paste row independently, reject the next event and assert the original bytes after reload behind a newer draft.
 - [ ] In `composer/keptPastes.test.ts`, interrupt recovery with sign-out and require no recreated row.

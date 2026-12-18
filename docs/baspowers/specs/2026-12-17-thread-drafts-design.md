@@ -38,16 +38,25 @@ Preserve the recording and dictation journal only for undelivered work, includin
 ## Recovery
 
 The pending row and send share one consumable caption, distinct from the outgoing message.
-After a Compact file opens a thread, recover remaining work to that confirmed thread rather than the room or an unrelated reply or fork.
-Keep newer work visible and offer the failed caption once when clear, including after reload.
-For an undelivered large paste, reuse its stored text or recover the original bytes from the captured file if another tab pruned the row.
-Revalidate the saved owner after asynchronous reads and before writing, respecting sign-out and the existing storage policy.
+For an active account, the existing failed-batch retry after a confirmed Compact root keeps the file and caption on that thread's canonical draft key, whether an eligible app or SDK composer takes them.
+A blocked caption waits behind newer text, retained replies, files, preparation, pending uploads and a matching parked recording.
+A composer registered to restore voice also waits for that restore to settle before taking the failed batch.
+A caption already offered in the ordinary draft matches by identity, not by equal words.
+The existing draft store can keep a blocked caption across reload, but ordinary file bytes remain in memory only.
 Never reintroduce a delivered paste marker.
+
+### Deferred: late Compact recovery
+
+Task 3 does not ship with these ownership changes.
+It would recover late unsent work in the confirmed Compact thread rather than the room or an unrelated reply or fork.
+Its proposed fallback would recover an undelivered paste's original bytes from the captured file if another tab pruned the stored text.
+That fallback must revalidate the saved originating account after asynchronous reads and before writing, and must respect sign-out and the existing storage policy.
 
 ## Alternatives and verification
 
 Adding a navigation guard to each exit misses new routes and conflates an editor with its draft.
 A dequeue-only fix permits sends after teardown or silently discards queued text.
 A new persistent outbox would change storage and replay semantics without fixing the existing competing owners.
-Instead, exercise the existing owners together with real navigation, cancellation, account transitions, delayed acceptance and rejection, independent pruning and reload.
-Inspect the recipient's events, reply target and downloaded bytes as well as the returning editor.
+Instead, exercise the existing owners together with real navigation, cancellation, account transitions, delayed acceptance and rejection, and reload.
+Inspect the recipient's events and reply target as well as the returning editor.
+Independent pruning and verification of recovered paste bytes belong to the deferred Task 3.
