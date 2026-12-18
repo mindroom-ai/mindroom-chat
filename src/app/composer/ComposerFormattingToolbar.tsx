@@ -2,8 +2,8 @@ import { Fragment, useLayoutEffect, useRef, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import type { Editor } from 'slate';
-import { useSlate } from 'slate-react';
+import { Editor, Transforms } from 'slate';
+import { ReactEditor, useSlate } from 'slate-react';
 import { Box, Icon, Icons, IconSrc } from 'folds';
 import { IconButton, Line } from '../ui/glass/GlassPrimitives';
 import { BlockType, MarkType } from '../editor/types';
@@ -166,6 +166,13 @@ export function ComposerInlineFormatting({
       data-inline-formatting=""
       role={expanded ? 'toolbar' : undefined}
       aria-label={expanded ? t('composer.formatting') : undefined}
+      onClickCapture={(event) => {
+        // Pointer activation targets this draft while keyboard activation stays in the toolbar.
+        if (event.detail <= 0 || !(event.target instanceof Element)) return;
+        if (!event.target.closest('button')) return;
+        if (!ReactEditor.isFocused(editor)) ReactEditor.focus(editor);
+        if (!editor.selection) Transforms.select(editor, Editor.end(editor, []));
+      }}
       onKeyDown={(event) => {
         if (!expanded || event.defaultPrevented) return;
         if (event.key === 'Escape') {
