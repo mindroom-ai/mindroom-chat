@@ -3495,6 +3495,55 @@ describe('dictationSendHandoff', () => {
     expect(mocks.releaseCapture).not.toHaveBeenCalledWith('j-normal-settle');
   });
 
+  it('restores unsent dictation and typed text if its client deactivates during voice upload', async () => {
+    const { store, room, mx, access, sendMessage, getController } = renderRealSendControllerHarness({
+      roomId: '!normal-deactivate:example.org',
+      roomName: 'Normal Deactivate Room',
+    });
+    mx.getUserId = () => '@alice:example.org';
+    const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
+    const typed = makeDoc('Keep the typed caption');
+    const { voiceAudio, createVoiceUploadItems } = makeVoiceFixture();
+    const speech = makeMockSession('recording', 'j-deactivated-voice-upload', voiceAudio);
+    const upload = deferred<string>();
+    const uploadItem = vi.fn(() => upload.promise);
+    const append = vi.spyOn(access, 'append');
+    const controller = getController();
+    const startSendSession = vi.fn(controller.startSendSession);
+    startDetachedDictationSend(
+      makeStartInput({
+        store,
+        mx,
+        room,
+        ownerKey: key,
+        docSnapshot: typed,
+        session: speech.session,
+        attachments: access,
+        sessions: { startSendSession, restoreText: controller.restoreText },
+        createVoiceUploadItems,
+        uploadItem,
+      })
+    );
+    await failFinish(speech);
+    await act(async () => getDetached(store, key)!.sendAsVoice());
+    expect(uploadItem).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      markClientDeactivated(mx);
+      upload.resolve('mxc://example.org/unsent');
+    });
+
+    expect.soft(mocks.deleteCapture).not.toHaveBeenCalled();
+    expect(store.get(liveCaptureAtom)).toEqual({ kind: 'dictation', session: speech.session });
+    expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(typed);
+    expect(getDetached(store, key)).toBeUndefined();
+    expect(append).not.toHaveBeenCalled();
+    expect(startSendSession).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(speech.session.completeVoiceFallback).not.toHaveBeenCalled();
+    expect(speech.session.reset).not.toHaveBeenCalled();
+  });
+
   it.each(['Home', 'encrypted room'] as const)(
     'blocks repeated Send as voice presses with a failed staged PDF (%s)',
     async (surface) => {
