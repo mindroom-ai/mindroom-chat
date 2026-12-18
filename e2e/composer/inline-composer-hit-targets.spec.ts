@@ -3,7 +3,6 @@ import { expect, test, type Page } from '@playwright/test';
 const frame = (page: Page) => page.locator('div:has(> [data-editor-layout])');
 const control = (page: Page, name: string) =>
   frame(page).getByRole('button', { name, exact: true });
-const formats = (page: Page) => frame(page).getByRole('toolbar').locator('button[aria-pressed]');
 const model = (page: Page) => frame(page).getByRole('button', { name: /^Choose model/ });
 
 async function chooseMaxEffort(page: Page) {
@@ -28,8 +27,9 @@ async function openComposer(page: Page, zoom: string, width: number) {
 }
 
 async function expectWrapping(page: Page) {
-  await expect(formats(page)).toHaveCount(11);
-  const rows = await formats(page).evaluateAll((nodes) => {
+  const toolbar = frame(page).getByRole('toolbar');
+  await expect(toolbar.locator('button[aria-pressed]')).toHaveCount(11);
+  const rows = await toolbar.getByRole('button').evaluateAll((nodes) => {
     const counts = new Map<number, number>();
     nodes.forEach((node) => {
       const y = node.getBoundingClientRect().top;
@@ -63,7 +63,7 @@ async function expectReachable(page: Page) {
     .toEqual([]);
 }
 
-test('the 288px editor wraps formats at 150% without shelving the max effort control', async ({
+test('the 288px editor wraps its toolbar at 150% and keeps max effort reachable', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1300, height: 900 });

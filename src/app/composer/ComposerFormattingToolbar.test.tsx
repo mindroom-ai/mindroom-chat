@@ -12,7 +12,7 @@ afterEach(() => {
   document.documentElement.removeAttribute('dir');
 });
 
-const button = (name: string) => screen.getByRole('button', { name, exact: true });
+const button = (name: string) => screen.getByRole('button', { name });
 
 function FormattingHarness() {
   const [expanded, setExpanded] = useState(false);
