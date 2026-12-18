@@ -14,7 +14,7 @@ import { IndexedDBStore } from 'matrix-js-sdk/lib/store/indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { writeCachedSpecVersions } from '../cachedSpecVersions';
-import { MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { startClient } from './clientSyncPolicy';
 import { markClientClosed } from './closeClient';
 import { keepEveryReceiptInSavedSync } from './savedSyncReceipts';
@@ -285,10 +285,18 @@ describe('cached Matrix startup', () => {
       const marker = {
         ...event('$marker', {
           ...(type === MINDROOM_THREAD_LINK
-            ? { v: 1, op: 'link', id: 'a'.repeat(64) }
-            : { ciphertext: 'opaque' }),
-          'io.mindroom.suppress_push': true,
-          'm.relates_to': { rel_type: RelationType.Reference, event_id: '$older' },
+            ? linkRecordContent({
+                op: 'link',
+                id: 'a'.repeat(64),
+                threadId: '$older',
+                peerRoomId: '!peer:example.org',
+                peerThreadId: '$peer',
+              })
+            : {
+                ciphertext: 'opaque',
+                'io.mindroom.suppress_push': true,
+                'm.relates_to': { rel_type: RelationType.Reference, event_id: '$older' },
+              }),
         }),
         type,
       };

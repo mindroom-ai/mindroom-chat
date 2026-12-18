@@ -112,8 +112,14 @@ describe('thread receipt unread state with SDK models', () => {
     append(
       new MatrixEvent({
         ...message('$link', 4000).event,
-        type: 'io.mindroom.thread.link',
-        content: { v: 1, op: 'link', id: 'a'.repeat(64), 'm.relates_to': reference },
+        type: MINDROOM_THREAD_LINK,
+        content: linkRecordContent({
+          op: 'link',
+          id: 'a'.repeat(64),
+          threadId: '$root',
+          peerRoomId: '!peer:example.org',
+          peerThreadId: '$peer',
+        }),
       })
     );
     await markMainTimelineAsRead(mx, ROOM_ID, false);
@@ -128,8 +134,8 @@ describe('thread receipt unread state with SDK models', () => {
     append(
       new MatrixEvent({
         ...message('$unlink', 5000).event,
-        type: 'io.mindroom.thread.link',
-        content: { v: 1, op: 'unlink', id: 'a'.repeat(64), 'm.relates_to': reference },
+        type: MINDROOM_THREAD_LINK,
+        content: linkRecordContent({ op: 'unlink', id: 'a'.repeat(64), threadId: '$root' }),
       })
     );
     append(
@@ -163,7 +169,13 @@ describe('thread receipt unread state with SDK models', () => {
     expect(room.hasUserReadEvent(USER_ID, '$root')).toBe(true);
 
     const reference = { rel_type: RelationType.Reference, event_id: '$root' };
-    const content = { v: 1, op: 'link', id: 'a'.repeat(64), 'm.relates_to': reference };
+    const content = linkRecordContent({
+      op: 'link',
+      id: 'a'.repeat(64),
+      threadId: '$root',
+      peerRoomId: '!peer:example.org',
+      peerThreadId: '$peer',
+    });
     append(
       new MatrixEvent({ ...message('$link', 4000).event, type: MINDROOM_THREAD_LINK, content })
     );
@@ -195,7 +207,13 @@ describe('thread receipt unread state with SDK models', () => {
       room.on(RoomEvent.Receipt, receipt);
       const threadEcho = vi.spyOn(thread.timelineSet, 'handleRemoteEcho');
 
-      const content = linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: thread.id });
+      const content = linkRecordContent({
+        op: 'link',
+        id: 'a'.repeat(64),
+        threadId: thread.id,
+        peerRoomId: '!peer:example.org',
+        peerThreadId: '$peer',
+      });
       const local = new MatrixEvent({
         ...message('~link', 4000).event,
         sender: USER_ID,

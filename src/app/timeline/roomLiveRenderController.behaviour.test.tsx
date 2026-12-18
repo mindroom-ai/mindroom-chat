@@ -272,7 +272,13 @@ describe('useRoomLiveRenderController, room view', () => {
     (type) => {
       vi.stubGlobal('document', { hasFocus: () => true });
       const view = renderController();
-      const content = linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: THREAD_ID });
+      const content = linkRecordContent({
+        op: 'link',
+        id: 'a'.repeat(64),
+        threadId: THREAD_ID,
+        peerRoomId: '!peer:example.org',
+        peerThreadId: '$peer',
+      });
       view.arrive(makeEvent('$link', { type, content }), true);
       const echo = pending(makeEvent('~own-link', { type, content, sender: ME }));
       view.echoAdded(echo);
