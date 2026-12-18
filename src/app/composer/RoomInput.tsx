@@ -203,6 +203,7 @@ export type RoomInputProps = {
 };
 
 // The composer card lines up with the approval and typing bars above it.
+const ROOM_INPUT_NAME = 'RoomInput';
 const COMPOSER_STYLE: React.CSSProperties = { marginInline: composerGutter };
 
 // Shown over the composer while files are dragged in; it never takes the drop itself. Built
@@ -344,14 +345,6 @@ export function RoomInput({
   const direct = useAtomValue(mDirectAtom).has(roomId);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const desktopTools = !phone && !ask;
-  const lastInlinePress = useRef<'send' | 'record'>(undefined);
-  const acceptInlinePress = (action: 'send' | 'record', clicks: number) => {
-    const previous = lastInlinePress.current;
-    // The next click in a multi-click sequence must not activate the other action in this slot.
-    if (clicks > 1 && previous && previous !== action) return false;
-    lastInlinePress.current = action;
-    return true;
-  };
   let placeholder = t('composer.placeholder');
   if (forkFrom) {
     placeholder =
@@ -730,6 +723,19 @@ export function RoomInput({
   // Home's ask field neither shows nor sends a voice recording either. Neither
   // brings one back from disk: it would hold it from a tab that can show it.
   const voiceActive = !forkFrom && !ask;
+  const swappableVoice = desktopTools && voiceActive;
+  const lastInlinePress = useRef<{ action: 'send' | 'record'; clicks: number }>(undefined);
+  const acceptInlinePress = (action: 'send' | 'record', clicks: number) => {
+    const previous = lastInlinePress.current;
+    // The next click in a multi-click sequence must not activate the other action in this slot.
+    if (clicks > 1 && previous && previous.action !== action) return false;
+    lastInlinePress.current = { action, clicks };
+    // Focus this editor before the button unmounts. Do not retry later if the user moves away.
+    rootRef.current
+      ?.querySelector<HTMLElement>(`[data-editable-name="${ROOM_INPUT_NAME}"]`)
+      ?.focus({ preventScroll: true });
+    return true;
+  };
   const dictation = useRoomInputDictation({
     editor,
     roomId,
@@ -764,7 +770,7 @@ export function RoomInput({
     takeRootModelDraft,
     onRoomMessageSent,
     recover: voiceActive,
-    acceptMicrophoneClick: desktopTools
+    acceptMicrophoneClick: swappableVoice
       ? (clicks) => acceptInlinePress('record', clicks)
       : undefined,
     stagedList: attachments.itemsAtom,
@@ -1270,9 +1276,17 @@ export function RoomInput({
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (isComposing(event.nativeEvent)) return;
+      const keyEvent = event.nativeEvent ?? event;
+      // A keyboard click can move held Enter off the button and into this editor.
+      if (keyEvent.key === 'Enter' && lastInlinePress.current?.clicks === 0) {
+        if (keyEvent.repeat) {
+          event.preventDefault();
+          return;
+        }
+        lastInlinePress.current = undefined;
+      }
       onAiEditKeyDown(event);
       if (event.defaultPrevented) return;
-      const keyEvent = event.nativeEvent ?? event;
       if (toggleKeyboardShortcut(editor, event)) return;
       // With a menu open, Enter picks its suggestion; it never sends then.
       if (autocompleteMenuOpen && matchesHotkey('enter', keyEvent)) {
@@ -1304,6 +1318,9 @@ export function RoomInput({
   // Escape closes the suggestions as the key goes down; its release must not reopen them.
   const resyncAfterKey = useCallback(
     (event?: KeyboardEvent<HTMLDivElement>) => {
+      if (event?.key === 'Enter' && lastInlinePress.current?.clicks === 0) {
+        lastInlinePress.current = undefined;
+      }
       if (event?.key !== 'Escape') syncAutocompleteQuery();
     },
     [syncAutocompleteQuery]
@@ -1416,6 +1433,7 @@ export function RoomInput({
   // The voice key records here (useVoiceHoldShortcut): a send takes the same path as Enter,
   // and only from a composer with nothing else in it. In a thread whose root is unconfirmed, the
   // key sends nothing (the recording keeps going), as Enter's send would wait for the root.
+  const hasStagedFiles = () => attachments.access.snapshot().staged.length > 0;
   useVoiceComposer(
     voiceActive
       ? {
@@ -1423,8 +1441,7 @@ export function RoomInput({
           root: () => rootRef.current,
           container: () => fileDropContainerRef?.current ?? null,
           thread: threadId !== undefined,
-          hasContent: () =>
-            !isEmptyEditor(editor) || attachments.access.snapshot().staged.length > 0,
+          hasContent: () => !isEmptyEditor(editor) || hasStagedFiles(),
           send: () => {
             if (!isLocalEchoEventId(threadId)) void handleSend();
           },
@@ -1472,12 +1489,11 @@ export function RoomInput({
     phone && voiceActive && dictation.available && !dictation.active && composerEmpty;
   // A visible command can have no sendable text. A file can be staged but not sendable yet.
   const showDesktopEmptyVoice =
-    desktopTools &&
-    voiceActive &&
+    swappableVoice &&
     !voice.microphoneDisabled &&
     composerEmpty &&
     empty &&
-    attachments.access.snapshot().staged.length === 0 &&
+    !hasStagedFiles() &&
     !recorder &&
     !dictation.active &&
     !dictation.blocksSubmit &&
@@ -1670,7 +1686,7 @@ export function RoomInput({
       <CustomEditor
         editor={editor}
         initialValue={initialValue}
-        editableName="RoomInput"
+        editableName={ROOM_INPUT_NAME}
         layout={expanded ? 'stacked' : 'row'}
         styleMarkdown={isMarkdown}
         linkSchemes={linkSchemes}
@@ -1825,9 +1841,7 @@ export function RoomInput({
                   askBlocked || !!pendingUpload || dictation.blocksSubmit || attachments.isPreparing
                 }
                 acceptClick={
-                  desktopTools && voiceActive
-                    ? (clicks) => acceptInlinePress('send', clicks)
-                    : undefined
+                  swappableVoice ? (clicks) => acceptInlinePress('send', clicks) : undefined
                 }
                 onSend={handleSend}
               />
