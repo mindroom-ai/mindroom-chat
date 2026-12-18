@@ -3496,11 +3496,12 @@ describe('dictationSendHandoff', () => {
   });
 
   it('restores dictation and typed text if the client deactivates during voice upload', async () => {
-    const { store, room, mx, access, sendMessage, getController } =
-      renderRealSendControllerHarness({
+    const { store, room, mx, access, sendMessage, getController } = renderRealSendControllerHarness(
+      {
         roomId: '!normal-deactivate:example.org',
         roomName: 'Normal Deactivate Room',
-      });
+      }
+    );
     mx.getUserId = () => '@alice:example.org';
     const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
     const typed = makeDoc('Keep the typed caption');
