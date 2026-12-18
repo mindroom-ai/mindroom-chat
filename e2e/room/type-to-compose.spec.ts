@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -137,6 +138,24 @@ test('a letter typed on the timeline starts a message in the composer', async ({
   await page.screenshot({ path: testInfo.outputPath('timeline.png') });
   await expect(composer).toBeFocused();
   await expect(composer).toHaveText('hello');
+});
+
+test('typing after attaching a file in a beside thread continues that draft', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('mindroom.threadColumn.layout', '"beside"'));
+  const { composer: thread } = await openRoom(page, 'thread_attach', 'thread');
+  const column = page.getByTestId('thread-column');
+  const threadFooter = column.locator('[data-footer-of="thread"]');
+  const room = page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]');
+  await expect(column.getByRole('separator')).toBeVisible();
+  await expect(room).toBeVisible();
+  await room.fill('Room draft.');
+  await thread.fill('Thread draft.');
+
+  await attachFiles(page, threadFooter, 'notes.txt');
+  await page.keyboard.type('Caption...');
+
+  await expect(thread).toHaveText('Thread draft.Caption...');
+  await expect(room).toHaveText('Room draft.');
 });
 
 test('a paste on the timeline goes into the composer', async ({ page }) => {
