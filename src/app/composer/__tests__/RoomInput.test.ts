@@ -1532,8 +1532,7 @@ describe('RoomInput', () => {
     mxState.sendMessage
       .mockResolvedValueOnce({ event_id: threadId })
       .mockReturnValueOnce(delivery.promise);
-    let source: ReactTestRenderer | undefined;
-    let promoted: ReactTestRenderer | undefined;
+    const renderers: ReactTestRenderer[] = [];
     let sending: Promise<void> | undefined;
     onTestFinished(async () => {
       await act(async () => {
@@ -1541,8 +1540,7 @@ describe('RoomInput', () => {
         read.resolve(undefined);
         await sending;
         await store.get(voiceDraftRestoresAtom).get(USER_ID);
-        promoted?.unmount();
-        source?.unmount();
+        renderers.reverse().forEach((renderer) => renderer.unmount());
       });
       open.mockReset();
       serializer.mockRestore();
@@ -1550,23 +1548,25 @@ describe('RoomInput', () => {
     });
 
     const onRoomMessageSent = vi.fn(() => true);
-    ({ renderer: source } = await renderRoomInput(store, {
+    const { renderer: source } = await renderRoomInput(store, {
       room,
       pendingPane: { context: ROOM_ID },
       onRoomMessageSent,
-    }));
+    });
+    renderers.push(source);
     const { second, caption } = await stageCompactBatch(store);
     await act(async () => {
-      sending = getPrimarySendButton(source!).props.onClick();
+      sending = getPrimarySendButton(source).props.onClick();
     });
     expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(threadId);
     expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
 
-    ({ renderer: promoted } = await renderRoomInput(
+    const { renderer: promoted } = await renderRoomInput(
       store,
       { ...appThreadProps, room, threadId },
       shownComposer
-    ));
+    );
+    renderers.push(promoted);
     const restore = store.get(voiceDraftRestoresAtom).get(USER_ID);
     expect(restore).toBeInstanceOf(Promise);
     // Feed the recovered draft to the same mocked Slate editor used by the real Enter handler.
@@ -1583,7 +1583,7 @@ describe('RoomInput', () => {
     expect.soft(store.get(draft)).toEqual([]);
     expect(store.get(board)).toEqual([]);
     await act(async () => {
-      promoted!.root.findByType(CustomEditor).props.onKeyDown({
+      promoted.root.findByType(CustomEditor).props.onKeyDown({
         key: 'Enter',
         preventDefault: vi.fn(),
       });

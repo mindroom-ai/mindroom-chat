@@ -1,5 +1,4 @@
 import type { IContent, MatrixError, Room } from 'matrix-js-sdk';
-import type { Descendant } from 'slate';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
   isUploadItemReady,
