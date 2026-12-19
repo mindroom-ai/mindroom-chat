@@ -1,14 +1,22 @@
 import { expect, test, type Page } from '@playwright/test';
+import { PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { buildLoginPath } from '../env';
 import { activeAccountButton } from '../helpers/auth';
+import { seedSettings } from '../helpers/designChoices';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
-import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import {
+  boxedTouchPoint,
+  expectNoCompetingHits,
+  expectPageZoom,
+  measureHitAreas,
+} from '../helpers/hitAreas';
 import { createPrivateRoom, joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { deferred } from '../helpers/threadHistory';
 
 // The Activity bell: an agent's mention and its pending tool approval in the person's thread show
 // as rows and on the bell's count; Approve answers from the popover; a row opens its thread beside
@@ -156,27 +164,51 @@ test.describe('phone approval', () => {
     page,
   }) => {
     await signIn(page, fixture.person);
-    await page
-      .locator('[data-phone-top-bar]')
-      .getByRole('button', { name: /^Activity/ })
-      .tap();
-    const row = page
-      .getByRole('dialog', { name: 'Activity' })
-      .locator('[data-activity-row="approval"]');
+    const sheet = page.getByRole('dialog', { name: 'Activity' });
+    const row = sheet.locator('[data-activity-row="approval"]');
     const toggle = row.locator('[data-approval-arguments] button[aria-expanded]');
     const buttons = row.getByRole('button');
     const checkHits = async () => {
       await row.scrollIntoViewIfNeeded();
+      await expect(buttons).toHaveCount(5);
       await expectNoCompetingHits(buttons);
       expect(await measureHitAreas(page, buttons)).toEqual({ checked: 5, misses: [] });
     };
 
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
-    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-    await checkHits();
-    await toggle.tap();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await checkHits();
+    for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
+      await test.step(`collapsed and expanded at ${zoom}% Page Zoom`, async () => {
+        if (zoom === PAGE_ZOOM_MIN) {
+          await seedSettings(page, { pageZoom: zoom });
+          await page.reload();
+          await expectPageZoom(page, zoom);
+          await expect(activeAccountButton(page)).toBeVisible({ timeout: 120_000 });
+        }
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+        await page
+          .locator('[data-phone-top-bar]')
+          .getByRole('button', { name: /^Activity/ })
+          .tap();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
+        await checkHits();
+        if (zoom === PAGE_ZOOM_MIN) {
+          const { x, y } = await boxedTouchPoint(toggle, 'inset-face');
+          await page.touchscreen.tap(x, y);
+        } else {
+          await toggle.tap();
+        }
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await checkHits();
+      });
+    }
+
+    await toggle.press('Space');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+    await row.getByRole('button', { name: /needs approval/ }).tap();
+    await expect(page).toHaveURL(
+      new RegExp(`/activity/[^/?]+\\?threadId=${encodeURIComponent(fixture.askRoot)}`)
+    );
+    await expect(sheet).toBeHidden();
   });
 });
 
@@ -215,7 +247,7 @@ test('preview and expanded approval values use the narrow Activity column', asyn
   }
 });
 
-test('the bell lists what waits and what is new, and answers an approval in place', async ({
+test('the bell lists what waits and what is new, and answers an approval in place @webkit', async ({
   page,
 }) => {
   await signIn(page, fixture.person);
@@ -232,7 +264,20 @@ test('the bell lists what waits and what is new, and answers an approval in plac
   await expect(approvalRow).toContainText('inventory-report preview --group warehouse');
   await expect(popover.locator('[data-activity-row="reply"]')).toContainText('Leave at 7:45 AM.');
 
-  await approvalRow.getByRole('button', { name: 'Approve' }).click();
+  const responseGate = deferred<void>();
+  await page.route('**/send/io.mindroom.tool_approval_response/**', async (route) => {
+    await responseGate.promise;
+    await route.continue();
+  });
+  const approve = approvalRow.getByRole('button', { name: 'Approve', exact: true });
+  try {
+    await approve.click();
+    await expect(approve).toBeDisabled();
+    await expect(approvalRow.getByRole('button', { name: 'Deny', exact: true })).toBeDisabled();
+    await expect(approvalRow.getByRole('button', { name: 'Details', exact: true })).toBeEnabled();
+  } finally {
+    responseGate.resolve(undefined);
+  }
   await expect(approvalRow).toContainText('Approved');
   await expect
     .poll(async () => (await approvalResponses(fixture.person, fixture.roomId)).length, {

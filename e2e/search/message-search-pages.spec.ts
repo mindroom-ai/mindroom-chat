@@ -329,8 +329,6 @@ const checkPaging = async (page: Page, touch: boolean, shot: string) => {
   await expect(page.getByRole('status').filter({ hasText: `${HITS} results` })).toBeVisible();
 };
 
-// Classic scrollbars, as desktop browsers show them.
-test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 test.describe.configure({ timeout: 240_000 });
 
 test.beforeAll(async () => {
@@ -342,7 +340,44 @@ test.beforeAll(async () => {
   );
 });
 
+test('room picker actions do not submit the search form @webkit', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await login(page);
+  await page.goto(searchPath(seeded!.word));
+  const input = page.getByRole('searchbox', { name: 'Search Messages', exact: true });
+  await expect(input).toHaveValue(seeded!.word);
+  await input.evaluate((element) => {
+    if (!(element instanceof HTMLInputElement) || !element.form) {
+      throw new Error('Search input must have a native form owner');
+    }
+    const root = document.documentElement;
+    root.dataset.searchSubmits = '0';
+    element.form.addEventListener('submit', () => {
+      root.dataset.searchSubmits = String(Number(root.dataset.searchSubmits) + 1);
+    });
+  });
+
+  await page.getByRole('button', { name: 'Rooms', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Field Notes', exact: true }).click();
+  const clear = page.getByRole('button', { name: 'Deselect All', exact: true });
+  await expect(clear).toHaveJSProperty('form', null);
+  await expect(clear).toHaveJSProperty('type', 'button');
+  await clear.click();
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toHaveJSProperty('form', null);
+  await expect(save).toHaveJSProperty('type', 'button');
+  await save.click();
+  await expect(save).toBeHidden();
+
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-search-submits', '0');
+  await input.press('Enter');
+  await expect(root).toHaveAttribute('data-search-submits', '1');
+});
+
 test.describe('L1-F019 every page of hits', () => {
+  test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
+
   test('desktop: scrolling to the end loads every page and the total shows', async ({ page }) => {
     await page.setViewportSize(DESKTOP);
     await checkPaging(page, false, 'paging-desktop');
@@ -416,6 +451,8 @@ const checkPlaceholderHits = async (page: Page, shot: string) => {
 };
 
 test.describe('L1-F020 hits by their latest edit', () => {
+  test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
+
   test('desktop: a reply edited away from "Thinking" is not a hit; previews are plain', async ({
     page,
   }) => {

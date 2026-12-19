@@ -1,8 +1,10 @@
 import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { loginWithPassword } from '../helpers/auth';
 import { seedSettings } from '../helpers/designChoices';
 import { fingersOn } from '../helpers/fingers';
+import { boxedTouchPoint, expectNoCompetingHits, expectPageZoom } from '../helpers/hitAreas';
 import {
   createPrivateRoom,
   createThreadFixture,
@@ -660,11 +662,12 @@ test.describe('on a narrow touchscreen', () => {
     await expect(page.getByRole('dialog', { name: filename, exact: true })).toBeVisible();
   });
 
-  test('the overflow opens an unloaded album without taking the View or Retry hitbox', async ({
+  test('the overflow opens an unloaded album without taking the View or Retry hitbox @webkit', async ({
     page,
+    browserName,
   }) => {
     await seedSettings(page, { mediaAutoLoad: false });
-    const world = await setup(page, 'unloaded_album', 'classic');
+    const world = await setup(page, `unloaded_album_${browserName}`, 'classic');
     const files = Array.from({ length: 5 }, (_, i) =>
       imageFile(`Vacation_2026_DSC_${1042 + i}.png`)
     );
@@ -723,14 +726,27 @@ test.describe('on a narrow touchscreen', () => {
       expect(downloadTop).toBeGreaterThanOrEqual(labelBottom);
     }
     await expect(row.getByText(overflowName, { exact: true })).toHaveCount(0);
-    await row.getByRole('button', { name: `View ${retryName}`, exact: true }).tap();
+    // Keep the filename-wrap check at default zoom, then shrink the real album around its targets.
+    await page.locator('html').evaluate((root, zoom) => {
+      root.style.fontSize = `${zoom}%`;
+    }, PAGE_ZOOM_MIN);
+    await expectPageZoom(page, PAGE_ZOOM_MIN);
+    const view = row.getByRole('button', { name: `View ${retryName}`, exact: true });
+    const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });
+    const viewEdge = await boxedTouchPoint(view);
+    await expectNoCompetingHits(view.or(more));
+    await page.touchscreen.tap(viewEdge.x, viewEdge.y);
     const retry = row.getByRole('button', { name: `Retry ${retryName}`, exact: true });
     const fourthName = row.getByText(retryName, { exact: true });
     await expect(retry).toBeVisible();
     await expect(fourthName).toBeVisible();
-    const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });
     await expect(more).toHaveText('+1');
-    await more.tap();
+    await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const moreFace = more.locator(':scope > span');
+    await expect(moreFace).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const moreEdge = await boxedTouchPoint(more, 'inset-face');
+    await expectNoCompetingHits(retry.or(more));
+    await page.touchscreen.tap(moreEdge.x, moreEdge.y);
     const viewer = page.getByRole('dialog', { name: retryName, exact: true });
     await expect(viewer).toBeVisible();
     await viewerMore(viewer).tap();
