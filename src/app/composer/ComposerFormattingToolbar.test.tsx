@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { Icon, Icons } from 'folds';
 import { createEditor, Editor, Transforms } from 'slate';
 import { Editable, ReactEditor, Slate, withReact } from 'slate-react';
 import { afterEach, expect, it } from 'vitest';
 import { createParagraphElement } from '../editor/utils';
-import { ComposerInlineFormatting } from './ComposerFormattingToolbar';
+import { ComposerFormattingToolbar, ComposerInlineFormatting } from './ComposerFormattingToolbar';
+import * as css from './ComposerFormattingToolbar.css';
+import * as roomCss from './RoomInput.css';
 
 afterEach(() => {
   cleanup();
@@ -13,18 +16,29 @@ afterEach(() => {
 });
 
 const button = (name: string) => screen.getByRole('button', { name });
+const tap = (target: HTMLElement) => {
+  expect(fireEvent.mouseDown(target)).toBe(false);
+  fireEvent.click(target, { detail: 1 });
+};
+
+const expectSmallIcon = (target: HTMLElement) => {
+  const { container } = render(<Icon src={Icons.Bold} size="100" />);
+  expect(target.querySelector('svg')?.getAttribute('class')).toBe(
+    container.firstElementChild!.getAttribute('class')
+  );
+};
 
 function FormattingHarness() {
   const [expanded, setExpanded] = useState(false);
   return <ComposerInlineFormatting expanded={expanded} onToggle={() => setExpanded(!expanded)} />;
 }
 
-function renderFormatting() {
+function renderFormatting(toolbar = <FormattingHarness />) {
   const editor = withReact(createEditor());
   render(
     <Slate editor={editor} initialValue={[createParagraphElement('format me')]}>
       <Editable role="textbox" />
-      <FormattingHarness />
+      {toolbar}
     </Slate>
   );
   return { editor, text: screen.getByRole('textbox') };
@@ -70,12 +84,13 @@ it.each([false, true])(
     await act(async () => ReactEditor.focus(editor));
     expect(document.activeElement).toBe(text);
     if (caret) await act(async () => Editor.addMark(editor, 'italic', true));
-    const tap = (target: HTMLElement) => {
-      expect(fireEvent.mouseDown(target)).toBe(false);
-      fireEvent.click(target, { detail: 1 });
-    };
     tap(button('Formatting'));
-    await act(async () => tap(button('Bold')));
+    const bold = button('Bold');
+    expect(bold.classList.contains(css.Button)).toBe(true);
+    expect(bold.classList.contains(roomCss.ComposerIconButton)).toBe(true);
+    expect(bold.classList.contains(roomCss.ComposerLoneButton)).toBe(false);
+    expectSmallIcon(bold);
+    await act(async () => tap(bold));
     expect(screen.getByRole('button', { name: 'Bold', pressed: true })).toBeTruthy();
     tap(button('Hide formatting'));
     expect(document.activeElement).toBe(text);
@@ -88,3 +103,23 @@ it.each([false, true])(
     });
   }
 );
+
+it('toggles a mark in the phone row without taking focus from the draft', async () => {
+  const { editor, text } = renderFormatting(<ComposerFormattingToolbar />);
+  await act(async () => Transforms.select(editor, Editor.range(editor, [])));
+  await act(async () => ReactEditor.focus(editor));
+  expect(document.activeElement).toBe(text);
+  const bold = within(screen.getByRole('toolbar', { name: 'Formatting' })).getByRole('button', {
+    name: 'Bold',
+    pressed: false,
+  });
+  expect(bold.classList.contains(css.Button)).toBe(false);
+  expect(bold.classList.contains(roomCss.ConversationTool)).toBe(true);
+  expect(bold.classList.contains(roomCss.ComposerIconButton)).toBe(false);
+  expect(bold.classList.contains(roomCss.ComposerLoneButton)).toBe(false);
+  expectSmallIcon(bold);
+  await act(async () => tap(bold));
+  expect(bold.getAttribute('aria-pressed')).toBe('true');
+  expect(document.activeElement).toBe(text);
+  expect(Editor.leaf(editor, [0, 0])[0]).toEqual({ text: 'format me', bold: true });
+});

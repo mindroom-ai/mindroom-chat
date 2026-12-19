@@ -7,6 +7,7 @@ public final class MindRoomDiagnosticsPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recordResourceSample", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recordThreadMilestone", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearResourceSamples", returnType: CAPPluginReturnPromise)
     ]
     private let recorder: MindRoomDiagnosticsRecorder
@@ -32,6 +33,17 @@ public final class MindRoomDiagnosticsPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let webView = bridge?.webView,
                   recorder.resourceHistory.recordSample(call.jsObjectRepresentation, from: webView) else {
                 call.reject("Invalid resource sample")
+                return
+            }
+            call.resolve()
+        }
+    }
+
+    @objc func recordThreadMilestone(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [self] in
+            guard let webView = bridge?.webView,
+                  recorder.resourceHistory.recordMilestone(call.jsObjectRepresentation, from: webView) else {
+                call.reject("Invalid thread milestone")
                 return
             }
             call.resolve()
@@ -111,13 +123,29 @@ private extension MindRoomDiagnosticState {
         if let webContentFootprintMb { value["webContentFootprintMb"] = webContentFootprintMb }
         if let webContentJsHeapMb { value["webContentJsHeapMb"] = webContentJsHeapMb }
         if let webContentFootprintAgeMs { value["webContentFootprintAgeMs"] = webContentFootprintAgeMs }
+        if let webContentMemory {
+            value["webContentMemory"] = [
+                "omittedCount": webContentMemory.omittedCount,
+                "readings": webContentMemory.readings.map { ["ageMs": $0.ageMs, "source": $0.source.rawValue, "metrics": $0.metrics] }
+            ]
+        }
+        func samples(_ rows: [MindRoomPreExitResources.Sample]) -> [[String: Any]] {
+            rows.map { ["ageMs": $0.ageMs, "reason": $0.reason.rawValue, "gauges": $0.gauges] }
+        }
         if let preExitResources {
             value["preExitResources"] = [
-                "samples": preExitResources.samples.map { sample -> [String: Any] in
-                    ["ageMs": sample.ageMs, "reason": sample.reason.rawValue, "gauges": sample.gauges]
-                },
-                "hostPressure": preExitResources.hostPressure.map { observation -> [String: Any] in
-                    ["ageMs": observation.ageMs, "level": observation.level.rawValue]
+                "samples": samples(preExitResources.samples),
+                "hostPressure": preExitResources.hostPressure.map { ["ageMs": $0.ageMs, "level": $0.level.rawValue] }
+            ]
+        }
+        if let preExitActivity {
+            value["preExitActivity"] = [
+                "samples": samples(preExitActivity.samples),
+                "checkpoints": samples(preExitActivity.checkpoints),
+                "milestones": preExitActivity.milestones.map { step -> [String: Any] in
+                    var row: [String: Any] = ["ageMs": step.ageMs, "phase": step.phase.rawValue, "open": step.open]
+                    if let count = step.count { row["count"] = count }
+                    return row
                 }
             ]
         }

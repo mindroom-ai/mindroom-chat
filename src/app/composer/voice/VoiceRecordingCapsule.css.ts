@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import {
@@ -7,6 +7,8 @@ import {
   glassOutline,
   glassSurface,
 } from '../../ui/styles/Glass.css';
+import { globalTouchTarget } from '../../ui/styles/touchTarget';
+import { ConversationTool, ConversationTools } from '../RoomInput.css';
 
 // The bar floats above the composer, as tall as the composer's single text line.
 const CAPSULE_MIN_HEIGHT = toRem(40);
@@ -61,6 +63,21 @@ export const ControlsRow = style({
 // which turned them into tall slivers with shrunken icons beside a long label.
 export const Control = style({
   flexShrink: 0,
+});
+
+const capsuleControl = `${ConversationTools} ${Control}${ConversationTool}`;
+globalStyle(capsuleControl, { inlineSize: '32px', blockSize: '32px', borderRadius: '8px' });
+// Target only the glyph, not the spinner nested in its own span.
+globalStyle(`${capsuleControl} > svg`, {
+  inlineSize: config.size.X200,
+  blockSize: config.size.X200,
+  maxBlockSize: '100%',
+});
+globalTouchTarget(capsuleControl, `calc(${config.space.S200} / 2)`);
+
+// Keep the full touch height inside the row, clear of the capsule rim and dictation text.
+globalStyle(`${ConversationTools} ${ControlsRow}`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
 });
 
 // A busy control stays disabled without fading its spinner.

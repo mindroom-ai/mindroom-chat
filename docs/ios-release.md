@@ -131,14 +131,30 @@ Release assets themselves are immutable and `desktop.yml` never uses `--clobber`
 
 `.github/workflows/android.yml` builds and publishes the Android app (`com.mindroom_ai.app`):
 
-- **`build-debug`** runs on pull requests and pushes to `main` that touch Android/Capacitor/build inputs, and on manual `workflow_dispatch` runs with an empty `tag`. Pushes warm the trusted `main` Gradle cache; pull requests use it read-only. It runs `npm run build:android`, `npx cap sync android`, and `./gradlew --no-daemon testDebugUnitTest assembleDebug`, verifies the built APK declares `com.mindroom_ai.app` via `aapt2 dump badging`, and uploads `mindroom-chat-android-debug-apk`.
-- **`release`** runs via `workflow_call` (from `release.yml`) or manual `workflow_dispatch` with a published release tag `vYYYY.M.N` and track (`internal`, `alpha`, `beta`, or `production`). It checks Google Play for the release `versionCode` first. If the bundle is already uploaded, it promotes that bundle to the requested track without rebuilding or re-uploading it, and skips promotion if the release is already published there. Otherwise it builds and signs `app-release.aab`, verifies the signature via `jarsigner -verify`, uploads the AAB artifact, and publishes it to Google Play.
+- **`build-debug`** runs on pull requests and pushes to `main` that touch Android/Capacitor/build inputs, and on manual `workflow_dispatch` runs with an empty `tag`.
+  Pushes warm the trusted `main` Gradle cache; pull requests use it read-only.
+  It runs `npm run build:android`, `npx cap sync android`, and `./gradlew --no-daemon testDebugUnitTest assembleDebug`, verifies the built APK declares `com.mindroom_ai.app` via `aapt2 dump badging`, and uploads `mindroom-chat-android-debug-apk`.
+- **`release`** runs via `workflow_call` (from `release.yml`) or manual `workflow_dispatch` with a published release tag `vYYYY.M.N` and track (`internal`, `alpha`, `beta`, or `production`).
+  It checks Google Play for the release `versionCode` first.
+  If the bundle is already uploaded, it promotes that bundle to the requested track without rebuilding or re-uploading it, or skips promotion if the release is already published there.
+  If the bundle is missing, manual runs on any track and automatic `internal` runs build and sign `app-release.aab`, verify the signature via `jarsigner -verify`, upload the AAB artifact, and publish to Google Play.
+
+Set the repository variable `ANDROID_PLAY_PUBLISH=true` to enable automatic Google Play publishing from `release.yml`.
+For each automatic GitHub release, the `android` job publishes to `internal`, and only after it succeeds does `android-production` promote the same signed bundle to `production` using the same tag.
+If Play does not have that bundle, automatic production fails without building or uploading a replacement.
+Production is submitted as a full rollout (`completed`), subject to Google Play review and any managed publishing settings.
+Set `ANDROID_PLAY_PUBLISH` to `false` or remove it to disable both automatic Play jobs without disabling manual dispatch.
+
+Publishing requires `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` with access to the requested track.
+For production, grant the service account the Play Console permission **Release to production, exclude devices, and use Play App Signing** for this app.
+Building a bundle also requires `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, and `ANDROID_UPLOAD_KEY_PASSWORD`.
+
+If an automatic Play job fails, fix the cause and re-run the failed jobs in the same **Release** workflow run to retry the same tag.
+You can also dispatch **Android** from `main` with a published tag and any track to promote an uploaded bundle or build a fresh one if it is missing.
 
 Building and uploading a tag not yet on Google Play requires a Gradle build that reads `MINDROOM_ANDROID_VERSION_CODE`; use `v2026.11.428` or later.
 
 `scripts/android-ci-version.mjs` maps each calendar release tag `vYYYY.M.N` to `versionName = YYYY.M.N` and `versionCode = (year - 2000) * 1_000_000 + month * 10_000 + n` (for example, `v2026.11.424` -> `26110424`). Starting in `26110xxx` guarantees every calver release sits strictly above the highest legacy Google Play `versionCode` (`4120899`, from `v4.12.6-mindroom.299`) while staying strictly monotonic across `n` (`0..9999`), month, and year rollovers up to Google Play's `2_100_000_000` limit.
-
-Publishing requires `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`. Building a bundle also requires `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, and `ANDROID_UPLOAD_KEY_PASSWORD`. Set the repository variable `ANDROID_PLAY_PUBLISH=true` to enable automatic `internal` publishing from `.github/workflows/release.yml`, then dispatch `android.yml` from `main` with the same tag and track `alpha`, `beta`, or `production` to promote it.
 
 ## Moving the App Store app to this repository
 

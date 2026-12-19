@@ -119,9 +119,15 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
 
   await composer(page).fill('Also check the north pier.');
   await expect(composer(page)).toBeFocused();
+  await page.mouse.move(0, 0);
+  const send = sendButton(page);
+  const restingFill = await send.evaluate((button) => getComputedStyle(button).backgroundColor);
   await holdSend(page);
   const menu = page.getByRole('menu', { name: 'Send while the agent replies' });
   await expect(menu).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(send).toHaveAttribute('aria-expanded', 'true');
+  await expect(send).not.toHaveCSS('background-color', restingFill);
   // The hold sent nothing: the text waits in the composer for a pick.
   await expect(composer(page)).toContainText('Also check the north pier.');
   const queue = menu.getByRole('menuitem', { name: 'Queue' });

@@ -257,6 +257,134 @@ describe('CompactThreadColumns', () => {
     ).toBe('$old');
   });
 
+  it.each([
+    {
+      change: 'a card gains a heading',
+      position: 'mid-column',
+      before: 'first',
+      after: 'survivor',
+    },
+    {
+      change: 'a card loses a heading',
+      position: 'mid-column',
+      before: 'survivor',
+      after: 'first',
+    },
+    {
+      change: 'a card gains a heading',
+      position: 'near the bottom',
+      before: 'first',
+      after: 'survivor',
+    },
+    { change: 'two cards lose headings', position: 'mid-column', before: 'both', after: 'none' },
+  ] as const)(
+    'fits tiles when $change while scrolling $position, before ResizeObserver',
+    ({ position, before, after }) => {
+      restoreLayout();
+      restoreLayout = stubColumnLayout(200);
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+      );
+      stubMatchMedia(true);
+      const headingHeight = 37;
+      // Neither the first mount with a heading nor the survivor fits the estimate.
+      const heights = new Map([
+        ['$pin', 74],
+        ['$first', 100],
+        ['$survivor', 123],
+        ['$following', 95],
+        ['$tail', 225],
+      ]);
+      const bounds = HTMLElement.prototype.getBoundingClientRect;
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ) {
+        const body = this.closest<HTMLElement>('[data-compact-column-body]');
+        if (!body || !this.classList.contains(CardTile)) return bounds.call(this);
+        const key = this.querySelector<HTMLElement>('[data-thread-root-id]')!.dataset.threadRootId!;
+        const height =
+          heights.get(key)! + (this.querySelector('[data-time-band]') ? headingHeight : 0);
+        return new DOMRect(0, Number.parseFloat(this.style.top) - body.scrollTop, 320, height);
+      });
+      const rootIds = [...heights.keys()];
+      const bands = {
+        first: new Map([['$first', 'thisWeek']] as const),
+        survivor: new Map([['$survivor', 'thisWeek']] as const),
+        both: new Map([
+          ['$first', 'today'],
+          ['$survivor', 'thisWeek'],
+        ] as const),
+        none: undefined,
+      };
+      const board = (layout: keyof typeof bands) => (
+        <CompactThreadColumns
+          sections={[
+            {
+              id: 'needsYou',
+              rootIds: layout === 'survivor' ? rootIds.filter((key) => key !== '$first') : rootIds,
+            },
+          ]}
+          folded={[]}
+          bandBeforeId={bands[layout]}
+          onToggleFold={vi.fn()}
+          onReorder={vi.fn()}
+          renderCard={(id) => (
+            <button type="button" data-thread-root-id={id}>
+              {id}
+            </button>
+          )}
+        />
+      );
+      const { container, rerender } = render(board(before));
+      const body = container.querySelector<HTMLElement>('[data-compact-column-body]')!;
+      const maxScrollTop = () => body.scrollHeight - body.clientHeight;
+      const clamp = (top: number) => Math.max(0, Math.min(top, maxScrollTop()));
+      let offset = body.scrollTop;
+      // Native layout can clamp the offset as soon as the extent shrinks, before scrollTo.
+      Object.defineProperty(body, 'scrollTop', {
+        get() {
+          offset = clamp(offset);
+          return offset;
+        },
+        set(top: number) {
+          offset = clamp(top);
+        },
+      });
+      const card = (key: string) =>
+        body.querySelector<HTMLElement>(`[data-thread-root-id="${key}"]`)!;
+      const rect = (key: string) => card(key).closest(`.${CardTile}`)!.getBoundingClientRect();
+      const gap = () => rect('$following').top - rect('$survivor').bottom;
+      expect(gap()).toBe(4);
+      const extent = body.scrollHeight;
+      const survivor = card('$survivor');
+      act(() => survivor.focus());
+      const followingTop = rect('$following').top;
+      const scrollTop = position === 'near the bottom' ? maxScrollTop() - 45 : followingTop + 5;
+      body.scrollTop = scrollTop;
+      fireEvent.scroll(body);
+      const errors = vi.spyOn(console, 'error');
+      rerender(board(after));
+
+      if (after === 'first') expect(rect('$survivor').top - rect('$first').bottom).toBe(4);
+      expect(gap()).toBe(4);
+      const delta =
+        after === 'none'
+          ? -2 * headingHeight
+          : (after === 'survivor' ? -1 : 1) * (heights.get('$first')! + 4);
+      expect(body.scrollHeight).toBe(extent + delta);
+      expect(rect('$following').top).toBe(followingTop - scrollTop);
+      expect(body.scrollTop).toBe(scrollTop + delta);
+      expect(survivor.isConnected).toBe(true);
+      expect(document.activeElement).toBe(survivor);
+      expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('flushSync was called'));
+    }
+  );
+
   it('shares the same upright animated count and glyph between header and collapsed rail', () => {
     function Board({ count, closed }: { count: number; closed: boolean }) {
       const bucketMotion = useWorkflowBucketMotion({

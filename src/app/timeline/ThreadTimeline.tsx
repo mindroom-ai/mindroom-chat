@@ -40,8 +40,8 @@ import {
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
-import { useTimelineDebugTraceIds } from './timelineDebugController';
 import { isDeepTraceRecording } from '../diagnostics/deepTrace';
+import { createTimelineDebugTrace } from '../diagnostics/timelineDebug';
 import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
@@ -121,6 +121,14 @@ import {
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { hasGroupRenderers, useMessageRowHidden } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
+import { canvasesEnabled } from '../config/canvases';
+import { useOptionalClientConfig } from '../config/useClientConfig';
+import {
+  HeldInlineCanvasFramingContext,
+  useHeldInlineCanvasFraming,
+} from '../messages/canvas/useHeldInlineCanvasFraming';
+import { ChatUiActionContext } from '../ui-actions/ChatUiActionProvider';
+import { threadInlineCanvasGroup } from './threadInlineCanvasGroup';
 import { useRelatedAttachmentKeys } from '../plugins/relatedAttachments';
 import { isPluginHiddenRow } from './pluginHiddenRows';
 import {
@@ -212,14 +220,92 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   ) {
     supplementalSilentWakesRef.current = { room, threadId, byId: new Map() };
   }
-  const { threadDebugTraceId } = useTimelineDebugTraceIds({ eventId, room, threadId });
-
   const route = useMemo<ThreadRoute>(
     () => ({ roomId: room.roomId, threadId, eventId }),
     [room.roomId, threadId, eventId]
   );
   const session = useThreadSession(route);
   const { notifyEventsChanged } = session.commands;
+
+  const threadStateRef = useRef<ReturnType<typeof useThreadTimelineState>>(null);
+  const renderPort = useMemo<ThreadRenderPort>(
+    () => ({
+      reset: (id) => {
+        const wakes = supplementalSilentWakesRef.current;
+        if (wakes?.room === room && wakes.byId.size) {
+          wakes.byId.clear();
+          if (groupRenderersEnabledRef.current) refreshSilentWakes();
+        }
+        threadStateRef.current?.resetThreadRenderState(id);
+      },
+      append: (id, events) => {
+        const wakes = supplementalSilentWakesRef.current;
+        if (wakes?.room === room && wakes.threadId === id) {
+          let changed = false;
+          for (const event of events) {
+            const eventId = event.getId();
+            if (!eventId) continue;
+            if (event.status === EventStatus.CANCELLED) {
+              if (wakes.byId.delete(eventId)) changed = true;
+            } else if (
+              (event.threadRootId === undefined || eventBelongsToThread(event, id)) &&
+              isSilentScheduledWakeCandidate(event) &&
+              wakes.byId.get(eventId) !== event
+            ) {
+              wakes.byId.set(eventId, event);
+              changed = true;
+            }
+          }
+          if (changed && groupRenderersEnabledRef.current) refreshSilentWakes();
+        }
+        threadStateRef.current?.setSupplementalThreadEvents(id, events);
+      },
+      getEvents: (id) => threadStateRef.current?.getThreadRenderEvents(id) ?? [],
+    }),
+    [groupRenderersEnabledRef, room]
+  );
+  const beginThreadCacheWrite = useCallback(
+    () => engine.persist.forRoom(room).persistThreadEventCache,
+    [engine, room]
+  );
+  const onThreadLoadErrorRef = useLatestRef(props.onThreadLoadError);
+  const { onThreadHistoryUnavailable } = props;
+  // The runtime and trace change together, before the opening layout effects run.
+  const runtime = useMemo<ThreadOpenRuntime & { debugTraceId: string }>(
+    () => ({
+      room,
+      mx,
+      sessionId,
+      beginCacheWrite: beginThreadCacheWrite,
+      reconcile: (args) =>
+        scheduleReconcile({
+          ...args,
+          mx,
+          sessionId,
+          scheduler: engine.scheduler,
+        }),
+      render: renderPort,
+      debugTraceId: createTimelineDebugTrace('thread-open', route.roomId, route.threadId),
+      isForkDraft: !!forkAt,
+      onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
+      onThreadHistoryUnavailable,
+      readInitialPlace: () => (readerScrolledRef.current.value ? undefined : readingPlace.current),
+    }),
+    [
+      beginThreadCacheWrite,
+      engine.scheduler,
+      forkAt,
+      mx,
+      onThreadHistoryUnavailable,
+      onThreadLoadErrorRef,
+      readerScrolledRef,
+      renderPort,
+      room,
+      route,
+      sessionId,
+    ]
+  );
+  const threadDebugTraceId = runtime.debugTraceId;
 
   const [findSearching, setFindSearching] = useState(false);
   // Keep the last Find result standalone when grouping resumes.
@@ -249,7 +335,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkAt,
     ignoredUsersSet,
   });
-  const threadStateRef = useLatestRef(threadState);
+  threadStateRef.current = threadState;
   const {
     threadEvents,
     silentRuns,
@@ -320,93 +406,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
-  const [openingTrace] = useViewScopedState(visit, () =>
-    opensAtLatest && threadDebugTraceId && isDeepTraceRecording()
+  const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId, () => {
+    const trace = isDeepTraceRecording()
       ? createThreadViewportTrace(threadDebugTraceId)
-      : undefined
-  );
+      : undefined;
+    return { renderTrace: trace, openingTrace: opensAtLatest ? trace : undefined };
+  });
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);
   }, [bottomFollow, visit, visitOpensAtLatest]);
-  const renderPort = useMemo<ThreadRenderPort>(
-    () => ({
-      reset: (id) => {
-        const wakes = supplementalSilentWakesRef.current;
-        if (wakes?.room === room && wakes.byId.size) {
-          wakes.byId.clear();
-          if (groupRenderersEnabledRef.current) refreshSilentWakes();
-        }
-        threadStateRef.current.resetThreadRenderState(id);
-      },
-      append: (id, events) => {
-        const wakes = supplementalSilentWakesRef.current;
-        if (wakes?.room === room && wakes.threadId === id) {
-          let changed = false;
-          for (const event of events) {
-            const eventId = event.getId();
-            if (!eventId) continue;
-            if (event.status === EventStatus.CANCELLED) {
-              if (wakes.byId.delete(eventId)) changed = true;
-            } else if (
-              (event.threadRootId === undefined || eventBelongsToThread(event, id)) &&
-              isSilentScheduledWakeCandidate(event) &&
-              wakes.byId.get(eventId) !== event
-            ) {
-              wakes.byId.set(eventId, event);
-              changed = true;
-            }
-          }
-          if (changed && groupRenderersEnabledRef.current) refreshSilentWakes();
-        }
-        threadStateRef.current.setSupplementalThreadEvents(id, events);
-      },
-      getEvents: (id) => threadStateRef.current.getThreadRenderEvents(id),
-    }),
-    [groupRenderersEnabledRef, room, threadStateRef]
-  );
-  const beginThreadCacheWrite = useCallback(
-    () => engine.persist.forRoom(room).persistThreadEventCache,
-    [engine, room]
-  );
-  const threadDebugTraceIdRef = useLatestRef(threadDebugTraceId);
-  const onThreadLoadErrorRef = useLatestRef(props.onThreadLoadError);
-  const { onThreadHistoryUnavailable } = props;
-  const runtime = useMemo<ThreadOpenRuntime>(
-    () => ({
-      room,
-      mx,
-      sessionId,
-      beginCacheWrite: beginThreadCacheWrite,
-      reconcile: (args) =>
-        scheduleReconcile({
-          ...args,
-          mx,
-          sessionId,
-          scheduler: engine.scheduler,
-          debugTraceId: threadDebugTraceIdRef.current,
-        }),
-      render: renderPort,
-      debugTraceId: threadDebugTraceId,
-      isForkDraft: !!forkAt,
-      onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
-      onThreadHistoryUnavailable,
-      readInitialPlace: () => (readerScrolledRef.current.value ? undefined : readingPlace.current),
-    }),
-    [
-      beginThreadCacheWrite,
-      engine.scheduler,
-      forkAt,
-      mx,
-      onThreadHistoryUnavailable,
-      onThreadLoadErrorRef,
-      readerScrolledRef,
-      renderPort,
-      room,
-      sessionId,
-      threadDebugTraceId,
-      threadDebugTraceIdRef,
-    ]
-  );
   useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
 
   const onStartEdit = useCallback(() => {
@@ -1051,6 +1059,58 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     secretRequestPlan.drawn.reconcile(staleCardIds);
   }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
 
+  const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
+  const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;
+  const { heldFraming, reportHeldFraming } = useHeldInlineCanvasFraming();
+  const continuesAfterMetadata = useMemo(
+    () =>
+      canvasEnabled && viewerId && !forkAt
+        ? threadInlineCanvasGroup({
+            events: threadEvents,
+            room,
+            threadId,
+            viewerId,
+            openCanvasId,
+            heldFraming,
+            loadOlderAt: threadLoadOlderAt,
+            getContent: getRowContent,
+            isSeparate: (event) => {
+              const id = event.getId() ?? '';
+              return (
+                event === displayOnlyEvent ||
+                forkPrefixEventIds.has(id) ||
+                turnFolds.view.breaks.has(id) ||
+                threadHiddenIds.has(id) ||
+                isHiddenBeforeTurnFolds(event) ||
+                isTurnQuietMarker(event) ||
+                !!pluginGroups?.byAnchor.has(id) ||
+                workflowRunShelves.byAnchor.has(id)
+              );
+            },
+          })
+        : undefined,
+    [
+      canvasEnabled,
+      viewerId,
+      forkAt,
+      threadEvents,
+      room,
+      threadId,
+      openCanvasId,
+      heldFraming,
+      threadLoadOlderAt,
+      getRowContent,
+      displayOnlyEvent,
+      forkPrefixEventIds,
+      turnFolds.view,
+      threadHiddenIds,
+      isHiddenBeforeTurnFolds,
+      isTurnQuietMarker,
+      pluginGroups,
+      workflowRunShelves,
+    ]
+  );
+
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const readingLayout = usePhoneReadingLayout(settings.messageLayout);
   const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
@@ -1066,6 +1126,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
+      continuesAfterMetadata,
       turnFolds: turnFolds.view,
       silentRuns,
       hiddenIds: threadHiddenIds,
@@ -1082,6 +1143,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     });
   }, [
     coarsePointer,
+    continuesAfterMetadata,
     env.compactLayout,
     env.foldedBodyPx,
     feature.manualExpansionState,
@@ -1231,6 +1293,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [threadHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
+  const renderedRows = threadEvents.length;
+  useLayoutEffect(() => {
+    if (renderedRows) renderTrace?.('render', null, { eventCount: renderedRows });
+  }, [renderTrace, renderedRows]);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
@@ -1394,6 +1460,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     return timelineFindEntries({
       events: threadEvents,
       isSkipped: isReplyAboveRowHidden,
+      continuesAfterMetadata,
       isFoldBreak: (event) => silentRuns?.breaks.has(event.getId() ?? '') === true,
       isQuietMarker: isTurnQuietMarker,
       roomFor: (event) =>
@@ -1409,6 +1476,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
     });
   }, [
+    continuesAfterMetadata,
     findSearching,
     timelineSetForRow,
     forkPrefix.parent,
@@ -1633,7 +1701,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
 
-  return (
+  const viewport = (
     <TimelineViewport
       find={find}
       env={env}
@@ -1702,6 +1770,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadId,
         threadEvents,
         threadLoadOlderAt,
+        continuesAfterMetadata,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine
             paginatingBack={loadingOlderHistory}
@@ -1722,5 +1791,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         silentRuns,
       }}
     />
+  );
+  return (
+    <HeldInlineCanvasFramingContext value={reportHeldFraming}>
+      {viewport}
+    </HeldInlineCanvasFramingContext>
   );
 }

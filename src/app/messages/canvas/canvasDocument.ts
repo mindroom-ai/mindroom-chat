@@ -545,6 +545,8 @@ const BASE_STYLE =
  */
 export type CanvasDisplay = {
   inline?: boolean;
+  /** Keep the inset for a read-only inline page without turning it into a preview. */
+  readOnly?: boolean;
   raw?: boolean;
   width?: number;
   remote?: boolean;
@@ -556,15 +558,29 @@ export type CanvasDisplay = {
 /** A frame with both schemes uses the browser's preferred one, whatever Chat's theme is. */
 export const RAW_COLOR_SCHEME = 'light dark';
 
-const pageStyle = (theme: CanvasTheme, inline: boolean): string =>
-  `<style>${canvasThemeCss(theme)}${
+const pageStyle = (
+  theme: CanvasTheme,
+  inline: boolean,
+  width: number | undefined,
+  readOnly: boolean
+): string => {
+  const fitted = inline && !readOnly && width === undefined;
+  // Contain margins without overriding native hiding or author display rules. A hidden body
+  // has no box, so leave a positive height on the root for the existing size reporter.
+  const flow = fitted
+    ? '@layer{body:where(:not([hidden])){display:flow-root}html:where(:has(body[hidden])){min-height:1px}}'
+    : '';
+  return `<style>${canvasThemeCss(theme)}${
     inline
       ? BASE_STYLE.replace(
           'padding:16px;background:var(--mr-bg)',
-          'padding:8px;background:transparent;position:relative'
+          fitted
+            ? 'padding:0;background:transparent;position:relative;min-height:1px'
+            : 'padding:8px;background:transparent;position:relative'
         )
       : BASE_STYLE
-  }</style>`;
+  }${flow}</style>`;
+};
 
 const canvasDocumentHead = (policy: string): string =>
   '<!doctype html><html><head><meta charset="utf-8">' +
@@ -578,7 +594,15 @@ export const buildCanvasPage = (
   theme: CanvasTheme = FALLBACK_CANVAS_THEMES[colorScheme],
   libraries = false,
   saved: CanvasSaved = {},
-  { inline = false, raw = false, remote = false, pinned, externalLinks = false }: CanvasDisplay = {}
+  {
+    inline = false,
+    readOnly = false,
+    raw = false,
+    width,
+    remote = false,
+    pinned,
+    externalLinks = false,
+  }: CanvasDisplay = {}
 ): string => {
   const served = canvasLibraries(pinned);
   const head = (lineOffset: number) =>
@@ -586,7 +610,7 @@ export const buildCanvasPage = (
       canvasDocumentHead(canvasPolicy(libraries, remote, served)),
       raw ? '' : `<meta name="color-scheme" content="${colorScheme}">`,
       VIEWPORT_META,
-      raw ? '' : pageStyle(theme, inline),
+      raw ? '' : pageStyle(theme, inline, width, readOnly),
       `<script>${bridgeScript(colorScheme, lineOffset, saved, inline, served.unknown, externalLinks)}</script>`,
       // After the bridge, so a library that fails to load is reported.
       served.tags,

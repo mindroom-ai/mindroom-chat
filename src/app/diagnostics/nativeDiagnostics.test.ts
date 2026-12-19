@@ -39,6 +39,12 @@ const readDiagnostics = async () => {
   return diagnostics.readNativeDiagnostics();
 };
 
+const enableNativeDiagnostics = (): void => {
+  vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
+  vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+  vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+};
+
 describe('native diagnostics reader', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -71,9 +77,7 @@ describe('native diagnostics reader', () => {
   });
 
   it('sanitizes a valid native snapshot at the JavaScript boundary', async () => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    enableNativeDiagnostics();
     nativePlugin.read.mockResolvedValue({
       schemaVersion: 1,
       status: 'available',
@@ -123,9 +127,7 @@ describe('native diagnostics reader', () => {
   });
 
   it('passes valid WebContent termination reasons and memory headroom through', async () => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    enableNativeDiagnostics();
     const event = (sequence: number, terminationReason: string) => ({
       at: sequence,
       monotonicMs: sequence,
@@ -154,27 +156,27 @@ describe('native diagnostics reader', () => {
     });
   });
 
+  const mockTerminationDetails = (
+    data: Record<string, unknown>,
+    name = 'webview.termination_reason'
+  ) => {
+    enableNativeDiagnostics();
+    nativePlugin.read.mockResolvedValue({
+      schemaVersion: 1,
+      status: 'available',
+      currentSessionId: sessionId,
+      events: [{ at: 1, monotonicMs: 1, sequence: 1, sessionId, name, data }],
+      droppedEventCount: 0,
+    });
+  };
+
   it.each(['secret free text', 'unknown(12345678901234567890)'])(
     'rejects invalid WebContent termination reason %s',
     async (terminationReason) => {
-      vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-      vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
-      nativePlugin.read.mockResolvedValue({
-        schemaVersion: 1,
-        status: 'available',
-        currentSessionId: sessionId,
-        events: [
-          {
-            at: 1,
-            monotonicMs: 1,
-            sequence: 1,
-            sessionId,
-            name: 'webview.termination_reason',
-            data: { terminationReason, availableMemoryBytes: 1024, msSinceMemoryWarning: 50 },
-          },
-        ],
-        droppedEventCount: 0,
+      mockTerminationDetails({
+        terminationReason,
+        availableMemoryBytes: 1024,
+        msSinceMemoryWarning: 50,
       });
 
       await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid' });
@@ -187,49 +189,15 @@ describe('native diagnostics reader', () => {
     { msSinceMemoryWarning: -1 },
     { msSinceMemoryWarning: 1.5 },
   ])('rejects invalid memory headroom data %o', async (invalidField) => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
-    nativePlugin.read.mockResolvedValue({
-      schemaVersion: 1,
-      status: 'available',
-      currentSessionId: sessionId,
-      events: [
-        {
-          at: 1,
-          monotonicMs: 1,
-          sequence: 1,
-          sessionId,
-          name: 'webview.termination_reason',
-          data: {
-            terminationReason: 'memory',
-            availableMemoryBytes: 1024,
-            msSinceMemoryWarning: 50,
-            ...invalidField,
-          },
-        },
-      ],
-      droppedEventCount: 0,
+    mockTerminationDetails({
+      terminationReason: 'memory',
+      availableMemoryBytes: 1024,
+      msSinceMemoryWarning: 50,
+      ...invalidField,
     });
 
     await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid' });
   });
-
-  const mockTerminationDetails = (
-    data: Record<string, unknown>,
-    name = 'webview.termination_reason'
-  ) => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
-    nativePlugin.read.mockResolvedValue({
-      schemaVersion: 1,
-      status: 'available',
-      currentSessionId: sessionId,
-      events: [{ at: 1, monotonicMs: 1, sequence: 1, sessionId, name, data }],
-      droppedEventCount: 0,
-    });
-  };
 
   it('accepts a pending OSLog scan on the original termination event', async () => {
     const data = { terminationReason: 'crash', osLogStatus: 'pending' };
@@ -306,16 +274,55 @@ describe('native diagnostics reader', () => {
     await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
   });
 
+  it('exports allowlisted memory trends with the existing exit evidence', async () => {
+    const readings = [
+      { ageMs: 120_000, source: 'performance', metrics: { javascript_gc_heap_capacity_mb: 20 } },
+      { ageMs: 2_000, source: 'warning', metrics: { compressed_mb: 12, dirty_iosurface_mb: 0 } },
+      {
+        ageMs: 1,
+        source: 'relief',
+        metrics: { res_swap_before_bytes: 2, res_swap_after_bytes: 1 },
+      },
+    ];
+    const webContentMemory = { readings, omittedCount: 52 };
+    mockTerminationDetails({
+      webContentMemory: {
+        ...webContentMemory,
+        readings: readings.map((row) => ({ ...row, pid: 123 })),
+      },
+      webContentFootprintMb: 0,
+    });
+    const snapshot = await readDiagnostics();
+    expect(snapshot.status).toBe('available');
+    expect(snapshot.events[0]?.data).toEqual({ webContentMemory, webContentFootprintMb: 0 });
+  });
+
+  it.each([
+    [{ ageMs: 0, source: 'arbitrary', metrics: { compressed_mb: 1 } }],
+    [{ ageMs: 600_001, source: 'performance', metrics: { compressed_mb: 1 } }],
+    [{ ageMs: 0, source: 'performance', metrics: { arbitrary: 1 } }],
+    [{ ageMs: 0, source: 'relief', metrics: { res_swap_after_bytes: 1 } }],
+  ])('rejects untrusted memory readings %o', (reading) => {
+    mockTerminationDetails({ webContentMemory: { readings: [reading], omittedCount: 0 } });
+    return expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
+  });
+
   it('round-trips a frozen pre-exit trail into the Attach app logs JSON', async () => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    enableNativeDiagnostics();
     const preExitResources = {
       samples: [
         { ageMs: 61_054, reason: 'interval', gauges: { sdk_non_live_events: 3 } },
         { ageMs: 54, reason: 'thread_open', gauges: { sdk_non_live_events: 42 } },
       ],
       hostPressure: [{ ageMs: 29, level: 'critical' }],
+    };
+    const preExitActivity = {
+      samples: [{ ageMs: 54, reason: 'thread_open', gauges: { threads: 8 } }],
+      checkpoints: [{ ageMs: 300_000, reason: 'start', gauges: { threads: 8 } }],
+      milestones: [
+        { ageMs: 3_000, open: 2, phase: 'thread.open.start' },
+        { ageMs: 300, open: 2, phase: 'thread.viewport.reveal', count: 21 },
+      ],
     };
     const event = {
       at: 90_000,
@@ -324,13 +331,28 @@ describe('native diagnostics reader', () => {
       sessionId,
       name: 'webview.terminated',
     };
+    const osExit = {
+      ...event,
+      sequence: 1,
+      name: 'webview.termination_reason',
+      data: {
+        webContentMemory: {
+          omittedCount: 0,
+          readings: [{ ageMs: 34, source: 'oom', metrics: { phys_footprint_mb: 424 } }],
+        },
+      },
+    };
     nativePlugin.read.mockResolvedValue({
       schemaVersion: 1,
       status: 'available',
       currentSessionId: sessionId,
       droppedEventCount: 0,
       events: [
-        { ...event, data: { preExitResources: { ...preExitResources, extra: 'synthetic' } } },
+        osExit,
+        {
+          ...event,
+          data: { preExitResources, preExitActivity: { ...preExitActivity, extra: 'synthetic' } },
+        },
       ],
     });
 
@@ -339,7 +361,7 @@ describe('native diagnostics reader', () => {
     expect(JSON.parse(await blob.text())).toMatchObject({
       nativeDiagnostics: {
         status: 'available',
-        events: [{ ...event, data: { preExitResources } }],
+        events: [osExit, { ...event, data: { preExitResources, preExitActivity } }],
       },
     });
     expect(await blob.text()).not.toContain('synthetic');
@@ -358,6 +380,7 @@ describe('native diagnostics reader', () => {
       })),
     },
     { hostPressure: [{ ageMs: 1, level: 'uiKitWarning' }] },
+    { samples: [{ ageMs: 0, reason: 'start', gauges: { threads: 1 } }] },
   ])('rejects untrusted resource history %o', async (invalidHistory) => {
     mockTerminationDetails(
       { preExitResources: { samples: [], hostPressure: [], ...invalidHistory } },
@@ -366,10 +389,35 @@ describe('native diagnostics reader', () => {
     await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
   });
 
+  it('exports a milestone-only exit without an empty legacy resource object', async () => {
+    const preExitActivity = {
+      samples: [],
+      checkpoints: [],
+      milestones: [{ ageMs: 0, open: 1, phase: 'thread.open.start' }],
+    };
+    mockTerminationDetails({ preExitActivity }, 'webview.terminated');
+    await expect(readDiagnostics()).resolves.toMatchObject({
+      status: 'available',
+      events: [{ data: { preExitActivity } }],
+    });
+  });
+
+  it.each([
+    { samples: [{ ageMs: 0, reason: 'start', gauges: { dom_nodes: 1 } }] },
+    { checkpoints: [{ ageMs: 0, reason: 'start', gauges: { threads: -1 } }] },
+    { milestones: [{ ageMs: 0, open: 0, phase: 'thread.open.start' }] },
+    { milestones: [{ ageMs: 0, open: 1, phase: 'thread.open.error', count: 17 }] },
+    { milestones: [{ ageMs: 0, open: 1, phase: 'thread.arbitrary' }] },
+  ])('rejects untrusted activity history %o', async (invalidHistory) => {
+    mockTerminationDetails(
+      { preExitActivity: { samples: [], checkpoints: [], milestones: [], ...invalidHistory } },
+      'webview.terminated'
+    );
+    await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
+  });
+
   it('keeps the Swift and TypeScript v1 event vocabulary rollback-safe', async () => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    enableNativeDiagnostics();
     const swiftEventNames = readSwiftEventNames();
     expect(swiftEventNames).toEqual([
       'app.launch',
@@ -407,9 +455,7 @@ describe('native diagnostics reader', () => {
   });
 
   it('reports invalid for malformed native output', async () => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    enableNativeDiagnostics();
     nativePlugin.read.mockResolvedValue({
       schemaVersion: 1,
       status: 'available',
@@ -426,9 +472,7 @@ describe('native diagnostics reader', () => {
   });
 
   it('reports unavailable when the native call rejects', async () => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    enableNativeDiagnostics();
     nativePlugin.read.mockRejectedValue(new Error('native secret'));
 
     await expect(readDiagnostics()).resolves.toMatchObject({
@@ -439,9 +483,7 @@ describe('native diagnostics reader', () => {
   });
 
   it('keeps the newest 128 safe events and accounts for JavaScript-side drops', async () => {
-    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
-    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    enableNativeDiagnostics();
     nativePlugin.read.mockResolvedValue({
       schemaVersion: 1,
       status: 'corrupt',

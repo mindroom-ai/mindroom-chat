@@ -127,29 +127,40 @@ const composerRow = async (page: Page, below = false) =>
   }, below);
 
 /** Taps 1 px inside the 44 px square around a control's centre, at its four edges. */
-const hitArea = async (target: Locator) =>
-  target.evaluate((element, size) => {
-    const rect = element.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const half = Math.max(size, rect.height) / 2 - 1;
-    const owner = (x: number, y: number) =>
-      document.elementFromPoint(x, y)?.closest('button, [role^="menuitem"]') === element;
-    return {
-      top: owner(cx, cy - half),
-      bottom: owner(cx, cy + half),
-      // Along the row, the reach stops halfway to the next control (4 px gaps).
-      start: owner(rect.left + 1, cy),
-      end: owner(rect.right - 1, cy),
-      height: rect.height,
-    };
-  }, TARGET);
+const hitArea = async (target: Locator, alone = false) =>
+  target.evaluate(
+    (element, { size, alone }) => {
+      const rect = element.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const halfHeight = Math.max(size, rect.height) / 2 - 1;
+      const halfWidth = (alone ? Math.max(size, rect.width) : rect.width) / 2 - 1;
+      const owner = (x: number, y: number) =>
+        document.elementFromPoint(x, y)?.closest('button, [role^="menuitem"]') === element;
+      return {
+        top: owner(cx, cy - halfHeight),
+        bottom: owner(cx, cy + halfHeight),
+        // Along the row, the reach stops halfway to the next control (4 px gaps).
+        start: owner(cx - halfWidth, cy),
+        end: owner(cx + halfWidth, cy),
+        height: rect.height,
+      };
+    },
+    { size: TARGET, alone }
+  );
 
 const expectTall = async (target: Locator, what: string) => {
   const area = await hitArea(target);
   expect
     .soft(area, `${what}: 44 px tall to a finger`)
     .toEqual({ top: true, bottom: true, start: true, end: true, height: area.height });
+};
+
+const TRANSPARENT = 'rgba(0, 0, 0, 0)';
+
+const expectFlat = async (target: Locator) => {
+  await expect.soft(target).toHaveCSS('background-color', TRANSPARENT, { timeout: 2_000 });
+  expect.soft(await target.evaluate((el) => getComputedStyle(el, '::before').display)).toBe('none');
 };
 
 const tap = async (page: Page, target: Locator) => {
@@ -188,9 +199,22 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
 
   // The menu: four entries, each at least 44 px tall; Escape returns focus to More actions.
   const more = button(page, 'More actions');
+  const send = button(page, 'Send message');
+  await expectFlat(more);
+  await expectFlat(button(page, 'Record voice message'));
+  const expectSolidSend = () =>
+    expect.soft(send).toHaveCSS('background-color', /^rgb\(/, { timeout: 2_000 });
+  await expectSolidSend();
+  expect(await hitArea(send, true)).toMatchObject({
+    top: true,
+    bottom: true,
+    start: true,
+    end: true,
+  });
   await expect(more).toHaveAttribute('aria-haspopup', 'menu');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   let menu = await openMenu(page);
+  await expect(more).not.toHaveCSS('background-color', TRANSPARENT);
   await expect(menu.locator('[role^="menuitem"]')).toHaveText(MENU);
   await expect(menu.getByRole('menuitemcheckbox', { name: 'Formatting' })).toHaveAttribute(
     'aria-checked',
@@ -204,10 +228,14 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.waitForTimeout(300);
   await shot(page, `phone-${engine}-light-menu`, menu);
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(more).toBeFocused();
   await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect.soft(more).toHaveCSS('outline-style', 'solid', { timeout: 2_000 });
+  await expectFlat(more);
+  await shot(page, `phone-${engine}-light-focus-visible`);
 
   // A second tap on More actions closes the menu it opened, and it stays closed; so does a tap at
   // the top of the button's 44 px touch area, past the button's own box. The next tap opens it.
@@ -234,12 +262,31 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   expect((await composerRow(page, true)).names, `${engine}: the row stays as it was`).toEqual(
     PHONE_ROW
   );
+  const bold = button(toolbar, 'Bold');
+  await expectFlat(bold);
+  await tap(page, textBox(page));
+  await page.keyboard.insertText('Bring the launch checklist.');
+  await expect(textBox(page)).toBeFocused();
+  await expectSolidSend();
+  await expectTall(send, `${engine} expanded Send`);
   await shot(page, `phone-${engine}-light-formatting`);
+  await tap(page, bold);
+  await expect(bold).toHaveAttribute('aria-pressed', 'true');
+  await expect(bold).not.toHaveCSS('background-color', TRANSPARENT);
+  await expect(textBox(page)).toBeFocused();
   menu = await openMenu(page);
   const formatting = menu.getByRole('menuitemcheckbox', { name: 'Formatting' });
   await expect(formatting).toHaveAttribute('aria-checked', 'true');
   await tap(page, formatting);
   await expect(toolbar).toBeHidden();
+  await tap(page, textBox(page));
+  await expectFlat(more);
+  await shot(page, `phone-${engine}-light-expanded`);
+  await page.emulateMedia({ contrast: 'more' });
+  await expectFlat(more);
+  await expectSolidSend();
+  await shot(page, `phone-${engine}-light-opaque-glass`);
+  await page.emulateMedia({ contrast: null });
 
   // Emoji opens the emoji board; an emoji lands in the text box.
   menu = await openMenu(page);
@@ -273,6 +320,10 @@ const checkDesktop = async (page: Page, world: World, engine: string) => {
   await openRoom(page, world);
   // Desktop keeps the controls under the text box. Wait for voice recovery to settle.
   await expect(button(page, 'Record voice message')).toBeEnabled();
+  await shot(page, `desktop-${engine}-light`);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme-kind', 'dark');
+  await shot(page, `desktop-${engine}-dark`);
   const row = await composerRow(page, true);
   console.log(`${engine} desktop row: ${JSON.stringify(row)}`);
   expect(row.names, `${engine}: desktop buttons in order`).toEqual(DESKTOP_ROW);

@@ -1,7 +1,7 @@
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MatrixError, MatrixEvent, Method, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type PackImages } from '../../custom/types';
+import { ImageUsage, type PackImages } from '../../custom/types';
 import { ShortcodeTakenError } from '../../custom/utils';
 import { AddCustomEmoji } from './AddCustomEmoji';
 
@@ -9,6 +9,7 @@ const mx = vi.hoisted(() => ({
   getAccountData: vi.fn(),
   getSafeUserId: vi.fn(() => '@alice:example.org'),
   getUserId: vi.fn(() => '@alice:example.org'),
+  http: { authedRequest: vi.fn() },
   setAccountData: vi.fn(),
   uploadContent: vi.fn(),
 }));
@@ -47,6 +48,7 @@ beforeEach(() => {
   server.canAddServerEmoji.mockReturnValue(false);
   dom.loadImageElement.mockResolvedValue({ width: 32, height: 24 });
   mx.getAccountData.mockReturnValue(undefined);
+  mx.http.authedRequest.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -107,9 +109,11 @@ const personalDescription = 'It is saved to your Personal Pack, so you can use i
 const nameTaken = 'That name is taken. Pick another.';
 
 describe('AddCustomEmoji', () => {
-  it('uploads the image to the personal pack and selects it', async () => {
-    const existing = { url: 'mxc://example.org/old' };
-    mx.getAccountData.mockReturnValue(personalPack({ old: existing }));
+  it('adds to the fresh personal pack without losing its images or metadata', async () => {
+    const sticker = { url: 'mxc://example.org/sticker' };
+    const pack = { display_name: 'Stickers', usage: [ImageUsage.Sticker] };
+    mx.getAccountData.mockReturnValue(personalPack({ old: { url: 'mxc://example.org/deleted' } }));
+    mx.http.authedRequest.mockResolvedValue({ pack, images: { sticker } });
     mx.uploadContent.mockResolvedValue({ content_uri: 'mxc://example.org/new' });
     mx.setAccountData.mockResolvedValue({});
     const { file, onAdd, submit } = renderForm();
@@ -121,11 +125,17 @@ describe('AddCustomEmoji', () => {
       name: 'party parrot.gif',
       type: 'image/gif',
     });
+    expect(mx.http.authedRequest).toHaveBeenCalledWith(
+      Method.Get,
+      '/user/%40alice%3Aexample.org/account_data/im.ponies.user_emotes'
+    );
     expect(mx.setAccountData).toHaveBeenCalledWith('im.ponies.user_emotes', {
+      pack,
       images: {
-        old: existing,
+        sticker,
         'party-parrot': {
           url: 'mxc://example.org/new',
+          usage: [ImageUsage.Emoticon],
           info: { w: 32, h: 24, mimetype: 'image/gif', size: 3 },
         },
       },
@@ -133,18 +143,22 @@ describe('AddCustomEmoji', () => {
     expect(onAdd).toHaveBeenCalledWith('mxc://example.org/new', 'party-parrot');
   });
 
-  it('keeps the form with an error when the upload fails', async () => {
-    mx.uploadContent.mockRejectedValue(new Error('too large'));
-    const { onAdd, submit } = renderForm();
+  it.each(['upload', 'account data read'])(
+    'keeps the form with an error when the %s fails',
+    async (step) => {
+      mx.uploadContent.mockResolvedValue({ content_uri: 'mxc://example.org/new' });
+      if (step === 'upload') mx.uploadContent.mockRejectedValue(new Error('too large'));
+      else
+        mx.http.authedRequest.mockRejectedValue(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+      const { onAdd, submit } = renderForm();
 
-    await submit();
+      await submit();
 
-    expect(mx.setAccountData).not.toHaveBeenCalled();
-    expect(onAdd).not.toHaveBeenCalled();
-    expect(
-      renderer!.root.findAllByProps({ children: "Couldn't add the emoji. Try again." })
-    ).not.toHaveLength(0);
-  });
+      expect(mx.setAccountData).not.toHaveBeenCalled();
+      expect(onAdd).not.toHaveBeenCalled();
+      expect(textNodes("Couldn't add the emoji. Try again.")).not.toHaveLength(0);
+    }
+  );
 
   it('adds to the server pack when the user may, and says everyone can use it', async () => {
     server.useServerEmojiRoom.mockReturnValue(serverRoom);
@@ -162,6 +176,7 @@ describe('AddCustomEmoji', () => {
       url: 'mxc://example.org/new',
       info: { w: 32, h: 24, mimetype: 'image/gif', size: 3 },
     });
+    expect(mx.http.authedRequest).not.toHaveBeenCalled();
     expect(mx.setAccountData).not.toHaveBeenCalled();
     expect(onAdd).toHaveBeenCalledWith('mxc://example.org/new', 'party-parrot');
   });
@@ -189,7 +204,7 @@ describe('AddCustomEmoji', () => {
     const existing = { url: 'mxc://example.org/old' };
     server.useServerEmojiRoom.mockReturnValue(serverRoom);
     server.canAddServerEmoji.mockReturnValue(false);
-    mx.getAccountData.mockReturnValue(personalPack({ old: existing }));
+    mx.http.authedRequest.mockResolvedValue({ images: { old: existing } });
     mx.uploadContent.mockResolvedValue({ content_uri: 'mxc://example.org/new' });
     mx.setAccountData.mockResolvedValue({});
     const { onAdd, submit } = renderForm();
@@ -243,7 +258,8 @@ describe('AddCustomEmoji', () => {
     expect(textNodes('Animated GIFs must be under 256 KB.')).not.toHaveLength(0);
   });
 
-  it('uploads a large still image drawn at 128 pixels as a PNG', async () => {
+  it('creates a missing personal pack with a still image resized to 128 pixels', async () => {
+    mx.http.authedRequest.mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
     const resized = new Blob(['resized'], { type: 'image/png' });
     dom.loadImageElement.mockResolvedValue({ width: 512, height: 256 });
     dom.getThumbnail.mockResolvedValue(resized);
@@ -310,6 +326,38 @@ describe('AddCustomEmoji', () => {
     expect(onAdd).not.toHaveBeenCalled();
     expect(textNodes(nameTaken)).not.toHaveLength(0);
   });
+
+  it.each(['during upload', 'during the GET', 'not yet synced'])(
+    'refuses a personal name claimed elsewhere (%s)',
+    async (when) => {
+      const images = { 'party-parrot': { url: 'mxc://example.org/claimed' } };
+      const syncClaim = () => mx.getAccountData.mockReturnValue(personalPack(images));
+      mx.uploadContent.mockImplementation(async () => {
+        await Promise.resolve();
+        if (when === 'during upload') syncClaim();
+        if (when === 'not yet synced') mx.http.authedRequest.mockResolvedValue({ images });
+        return { content_uri: 'mxc://example.org/new' };
+      });
+      mx.http.authedRequest.mockImplementation(async () => {
+        await Promise.resolve();
+        if (when === 'during the GET') syncClaim();
+        return {};
+      });
+      const { onAdd, submit } = renderForm();
+
+      await typeName(':party parrot:');
+      await submit();
+
+      expect(mx.setAccountData).not.toHaveBeenCalled();
+      expect(onAdd).not.toHaveBeenCalled();
+      expect(textNodes(nameTaken)).not.toHaveLength(0);
+      expect(addButton().props.disabled).toBe(true);
+
+      await typeName('party-parrot-2');
+      expect(textNodes(nameTaken)).toHaveLength(0);
+      expect(addButton().props.disabled).toBe(false);
+    }
+  );
 
   it('says the name is taken when the server pack got it during the upload', async () => {
     server.useServerEmojiRoom.mockReturnValue(serverRoom);

@@ -39,7 +39,7 @@ import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { composerGutter } from '../ui/styles/RoomOverlay.css';
-import { ComposerForkDraft } from './RoomInput.css';
+import { ComposerForkDraft, ConversationTools } from './RoomInput.css';
 import {
   getAudioMsgContent,
   getFileMsgContent,
@@ -62,6 +62,7 @@ import {
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
+  isDraftSessionRetained,
   type IReplyDraft,
   keepReplyDraft,
   parseSpaceThreadsDraftKey,
@@ -141,7 +142,7 @@ import { useThreadStreamingState } from '../event-store/threads/useThreadStreami
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
-import { getActiveSession, listSessions } from '../matrix/session/sessions';
+import { getActiveSession } from '../matrix/session/sessions';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
 import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
@@ -367,6 +368,7 @@ export function RoomInput({
   const direct = useAtomValue(mDirectAtom).has(roomId);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const desktopTools = !phone && !ask;
+  const conversationTools = !ask;
   let placeholder = t('composer.placeholder');
   if (forkFrom) {
     placeholder =
@@ -1128,8 +1130,7 @@ export function RoomInput({
       const composerContext = { roomId, threadId: draftThreadId };
       const owner = getActiveSession()?.sessionId;
       const restoreForRetainedSession = (fragment: Descendant[]) => {
-        if (owner && listSessions().some((s) => s.sessionId === owner))
-          restoreTextToDraft(store, textKey, fragment);
+        if (owner && isDraftSessionRetained(owner)) restoreTextToDraft(store, textKey, fragment);
       };
       const message = {
         textContent,
@@ -1583,20 +1584,20 @@ export function RoomInput({
   const showMenuVoice = phone
     ? voiceEligible && dictation.available && !showPhoneEmptyVoice
     : voiceActive;
+  const questionShortcutUnavailable = !!ask || !!forkFrom || conversationHidden;
   // A visible command can have no sendable text. A file can be staged but not sendable yet.
+  const hasDraftOrPendingSendForControls =
+    !empty ||
+    !composerEmpty ||
+    dictation.active ||
+    dictation.blocksSubmit ||
+    waitingForRoot ||
+    submitPending ||
+    !!pendingUpload ||
+    sessions.joinedSendPending ||
+    ((swappableVoice || !questionShortcutUnavailable) && attachments.hasVisibleFiles());
   const showDesktopEmptyVoice =
-    swappableVoice &&
-    composerEmpty &&
-    empty &&
-    !attachments.hasVisibleFiles() &&
-    !recorder &&
-    !dictation.active &&
-    !dictation.blocksSubmit &&
-    !dictation.capsule &&
-    !waitingForRoot &&
-    !submitPending &&
-    !pendingUpload &&
-    !sessions.joinedSendPending;
+    swappableVoice && !hasDraftOrPendingSendForControls && !recorder && !dictation.capsule;
 
   const autocomplete =
     autocompleteQuery &&
@@ -1645,19 +1646,9 @@ export function RoomInput({
     ) : null;
   // In the owning pane, a draft or pending send takes precedence even if focus left the editor.
   const questionShortcutBusy =
-    !!ask ||
-    !!forkFrom ||
-    conversationHidden ||
-    !empty ||
-    !composerEmpty ||
-    attachments.hasVisibleFiles() ||
+    questionShortcutUnavailable ||
+    hasDraftOrPendingSendForControls ||
     !!replyDraft ||
-    dictation.active ||
-    dictation.blocksSubmit ||
-    waitingForRoot ||
-    submitPending ||
-    !!pendingUpload ||
-    sessions.joinedSendPending ||
     boardOpen ||
     autocompleteMenuOpen ||
     !!aiEdit.panel ||
@@ -1666,7 +1657,7 @@ export function RoomInput({
   return (
     <div
       ref={setComposerRef}
-      className={AiEditAnchor}
+      className={classNames(AiEditAnchor, conversationTools && ConversationTools)}
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
@@ -1838,7 +1829,6 @@ export function RoomInput({
             <>
               {modelPicker}
               <ComposerActionsMenu
-                icon={desktopTools ? Icons.Plus : undefined}
                 editorOnTriggerDismiss={desktopTools ? editor : undefined}
                 triggerButtonRef={desktopTools ? actionsTriggerRef : undefined}
                 formattingOpen={phone ? formattingOpen : undefined}
@@ -1942,7 +1932,7 @@ export function RoomInput({
               ) : (
                 <ComposerSendButton
                   label={sendLabel}
-                  upArrow={desktopTools}
+                  upArrow={conversationTools}
                   alone={phone && !dictation.available}
                   agentReplying={agentReplying}
                   hasContent={() =>

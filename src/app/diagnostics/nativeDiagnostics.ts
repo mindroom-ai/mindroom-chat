@@ -1,12 +1,17 @@
 import {
+  ACTIVITY_GAUGES,
+  LEGACY_RESOURCE_GAUGES,
   RESOURCE_GAUGES,
   SAMPLE_REASONS,
+  THREAD_MILESTONE_COUNT,
   getMindRoomDiagnosticsPlugin,
   isFiniteNonNegative,
   isNativeIOSDiagnosticsAvailable,
   isNonNegativeInteger,
   isResourceGaugeValue,
+  isThreadMilestonePhase,
   type ResourceSample,
+  type ThreadMilestone,
 } from './nativeDiagnosticsBridge';
 
 export const NATIVE_DIAGNOSTICS_SCHEMA_VERSION = 1;
@@ -78,9 +83,62 @@ const WEB_CONTENT_EXIT_DOMAIN =
 
 const HOST_PRESSURE_LEVELS = ['normal', 'warning', 'critical'] as const;
 
+type StampedResourceSample = ResourceSample & { ageMs: number };
+
 type PreExitResources = {
-  samples: Array<ResourceSample & { ageMs: number }>;
+  samples: StampedResourceSample[];
   hostPressure: Array<{ ageMs: number; level: (typeof HOST_PRESSURE_LEVELS)[number] }>;
+};
+
+type PreExitActivity = {
+  samples: StampedResourceSample[];
+  checkpoints: StampedResourceSample[];
+  milestones: Array<ThreadMilestone & { ageMs: number }>;
+};
+
+const WEBKIT_MEMORY_SOURCES = [
+  'current',
+  'shrink',
+  'postLoad',
+  'relief',
+  'performance',
+  'pressure',
+  'warning',
+  'critical',
+  'oom',
+  'debug',
+] as const;
+const WEBKIT_MEMORY_METRICS = new Set([
+  'phys_footprint_mb',
+  'javascript_gc_heap_capacity_mb',
+  'javascript_gc_heap_size_mb',
+  'javascript_gc_heap_extra_memory_size_mb',
+  'javascript_gc_object_count',
+  'javascript_gc_protected_object_count',
+  'javascript_gc_protected_global_object_count',
+  'document_count',
+  'compressed_mb',
+  'res_swap_before_bytes',
+  'res_swap_after_bytes',
+  'post_load_bytes',
+  'dirty_bmalloc_mb',
+  'dirty_gigacage_mb',
+  'dirty_isoheap_mb',
+  'dirty_jsc_jit_mb',
+  'dirty_iosurface_mb',
+  'dirty_imageio_mb',
+  'dirty_cg_image_mb',
+  'dirty_cg_raster_mb',
+  'dirty_coreanimation_mb',
+  'dirty_malloc_large_mb',
+]);
+type WebContentMemory = {
+  omittedCount: number;
+  readings: Array<{
+    ageMs: number;
+    source: (typeof WEBKIT_MEMORY_SOURCES)[number];
+    metrics: Record<string, number>;
+  }>;
 };
 
 type NativeDiagnosticData = {
@@ -111,7 +169,9 @@ type NativeDiagnosticData = {
   webContentFootprintMb?: number;
   webContentJsHeapMb?: number;
   webContentFootprintAgeMs?: number;
+  webContentMemory?: WebContentMemory;
   preExitResources?: PreExitResources;
+  preExitActivity?: PreExitActivity;
 };
 
 export type NativeDiagnosticEvent = {
@@ -179,22 +239,24 @@ const normalizeTrail = <T>(
   });
 };
 
-const normalizePreExitResources = (value: unknown): PreExitResources => {
-  if (!isRecord(value)) throw new Error('invalid native resource history');
-  const samples = normalizeTrail(value.samples, 24, ({ reason, gauges }, ageMs) => {
+const normalizeResourceSamples = (value: unknown, limit: number, allowed: readonly string[]) =>
+  normalizeTrail(value, limit, ({ reason, gauges }, ageMs): StampedResourceSample => {
     if (!hasValue(SAMPLE_REASONS, reason) || !isRecord(gauges)) {
       throw new Error('invalid native resource sample');
     }
     const entries = Object.entries(gauges);
     if (
       !entries.length ||
-      !entries.every(
-        ([key, count]) => hasValue(RESOURCE_GAUGES, key) && isResourceGaugeValue(count)
-      )
-    )
+      !entries.every(([key, count]) => allowed.includes(key) && isResourceGaugeValue(count))
+    ) {
       throw new Error('invalid native resource gauges');
+    }
     return { ageMs, reason, gauges: Object.fromEntries(entries) };
   });
+
+const normalizePreExitResources = (value: unknown): PreExitResources => {
+  if (!isRecord(value)) throw new Error('invalid native resource history');
+  const samples = normalizeResourceSamples(value.samples, 24, LEGACY_RESOURCE_GAUGES);
   const hostPressure = normalizeTrail(value.hostPressure, 16, ({ level }, ageMs) => {
     if (!hasValue(HOST_PRESSURE_LEVELS, level)) throw new Error('invalid host pressure level');
     return { ageMs, level };
@@ -203,14 +265,70 @@ const normalizePreExitResources = (value: unknown): PreExitResources => {
   return { samples, hostPressure };
 };
 
+const normalizePreExitActivity = (value: unknown): PreExitActivity => {
+  if (!isRecord(value)) throw new Error('invalid native activity history');
+  const samples = normalizeResourceSamples(value.samples, 24, ACTIVITY_GAUGES);
+  const checkpoints = normalizeResourceSamples(value.checkpoints, 7, RESOURCE_GAUGES);
+  const milestones = normalizeTrail(value.milestones, 32, ({ open, phase, count }, ageMs) => {
+    if (
+      !isNonNegativeInteger(open) ||
+      open === 0 ||
+      !isThreadMilestonePhase(phase) ||
+      (count !== undefined && (!THREAD_MILESTONE_COUNT[phase] || !isResourceGaugeValue(count)))
+    ) {
+      throw new Error('invalid native thread milestone');
+    }
+    return { ageMs, open, phase, ...(count === undefined ? {} : { count }) };
+  });
+  if (!samples.length && !checkpoints.length && !milestones.length) {
+    throw new Error('empty native activity history');
+  }
+  return { samples, checkpoints, milestones };
+};
+
+const normalizeWebContentMemory = (value: unknown): WebContentMemory => {
+  if (!isRecord(value) || !isNonNegativeInteger(value.omittedCount)) {
+    throw new Error('invalid WebContent memory history');
+  }
+  const readings = normalizeTrail(value.readings, 13, ({ source, metrics }, ageMs) => {
+    if (ageMs > 600_000 || !hasValue(WEBKIT_MEMORY_SOURCES, source) || !isRecord(metrics)) {
+      throw new Error('invalid WebContent memory reading');
+    }
+    const entries = Object.entries(metrics);
+    if (
+      !entries.length ||
+      !entries.every(
+        (entry): entry is [string, number] =>
+          WEBKIT_MEMORY_METRICS.has(entry[0]) && isNonNegativeInteger(entry[1])
+      ) ||
+      (source === 'relief' &&
+        (entries.length !== 2 ||
+          !Object.hasOwn(metrics, 'res_swap_before_bytes') ||
+          !Object.hasOwn(metrics, 'res_swap_after_bytes')))
+    ) {
+      throw new Error('invalid WebContent memory metrics');
+    }
+    return { ageMs, source, metrics: Object.fromEntries(entries) };
+  });
+  if (!readings.length && value.omittedCount) throw new Error('empty WebContent memory history');
+  return { readings, omittedCount: value.omittedCount };
+};
+
 const normalizeData = (value: unknown, name: string): NativeDiagnosticData | undefined => {
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error('invalid native diagnostic data');
 
-  const safeData: Record<string, number | boolean | string | PreExitResources> = {};
+  const safeData: Record<
+    string,
+    number | boolean | string | PreExitResources | PreExitActivity | WebContentMemory
+  > = {};
   Object.entries(value).forEach(([key, item]) => {
     if (key === 'preExitResources' && name === 'webview.terminated') {
       safeData[key] = normalizePreExitResources(item);
+    } else if (key === 'preExitActivity' && name === 'webview.terminated') {
+      safeData[key] = normalizePreExitActivity(item);
+    } else if (key === 'webContentMemory' && name === 'webview.termination_reason') {
+      safeData[key] = normalizeWebContentMemory(item);
     } else if (BOOLEAN_DATA_KEYS.has(key)) {
       if (typeof item !== 'boolean' || (TRUE_ONLY_DATA_KEYS.has(key) && !item)) {
         throw new Error('invalid native diagnostic boolean');

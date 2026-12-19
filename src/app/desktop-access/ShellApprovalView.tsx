@@ -13,6 +13,7 @@ import {
   tokenizeShellDisplay,
   type ShellDisplayToken,
 } from './desktopAccessHelpers';
+import { MacAccessNotice } from './MacAccessPanel';
 import { ShellTokens } from './ShellTokens';
 import * as css from './desktopAccess.css';
 
@@ -130,9 +131,13 @@ export function ShellApprovalView() {
           />
         ) : (
           <Box grow="Yes" alignItems="Center" justifyContent="Center">
-            <Text size="T300" priority="300">
-              {t('empty')}
-            </Text>
+            {error !== null ? (
+              <MacAccessNotice tone="critical">{t('statusCheckFailed')}</MacAccessNotice>
+            ) : (
+              <Text size="T300" priority="300">
+                {t('empty')}
+              </Text>
+            )}
           </Box>
         )}
       </div>

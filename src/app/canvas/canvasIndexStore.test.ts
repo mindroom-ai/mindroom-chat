@@ -82,6 +82,29 @@ describe('canvasIndexStore', () => {
     expect(await listCanvases('session-a')).toEqual([]);
   });
 
+  it.each(['deleted', 'updated'])(
+    'does not undo a canvas %s during inline recovery',
+    async (change) => {
+      await recordCanvas('session-a', entry());
+      let respond: () => void = () => undefined;
+      const recover = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            respond = () => resolve(true);
+          })
+      );
+      const older = () => ({ title: 'Old', revisionId: '$old' });
+      const pending = recordCanvasUpdate('session-a', '$canvas', 5, older, recover);
+      await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce());
+      const current = entry({ title: 'New', revisionId: '$new', updatedTs: 5, inline: true });
+      if (change === 'deleted') await forgetCanvas('session-a', '$canvas');
+      else await recordCanvas('session-a', current);
+      respond();
+      await pending;
+      expect(await listCanvases('session-a')).toEqual(change === 'deleted' ? [] : [current]);
+    }
+  );
+
   it('tells listeners of every write, since another tab may have made the change first', async () => {
     const listener = vi.fn();
     const unsubscribe = subscribeCanvasList(listener);

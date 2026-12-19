@@ -15,6 +15,7 @@ import {
   listSessions,
   putSession,
   removeSession,
+  setActiveSession,
 } from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
@@ -1376,7 +1377,8 @@ describe('dictationSendHandoff', () => {
       const room = makeRoom(
         `!paste-${mode}-${accepted ? 'accepted' : 'unsent'}-${lastDelivery}-${ownerChange?.replaceAll(' ', '-') ?? 'retained'}:example.org`
       );
-      const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
+      const key = getRoomInputDraftKey(aliceLogin.userId, room.roomId);
+      const bobId = '@bob:example.org';
       const draft = roomIdToMsgDraftAtomFamily(key);
       const paste = { id: 'paste-a3f19c', chars: 100, fileName: 'mindroom-paste-a3f19c.txt' };
       const item = makeFileItem(paste.fileName, 'text/plain', 'x'.repeat(paste.chars));
@@ -1440,6 +1442,7 @@ describe('dictationSendHandoff', () => {
           removeSession(createSessionId(aliceLogin.baseUrl, aliceLogin.userId));
         }
       }
+      putSession({ ...aliceLogin, userId: bobId });
       forgetComposerStateOfSession(store);
       expect(store.get(draft)).toEqual([]);
       await act(async () => put.resolve());
@@ -1450,6 +1453,14 @@ describe('dictationSendHandoff', () => {
       expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
         new Set(accepted ? [] : [paste.fileName])
       );
+      expect(
+        store.get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(bobId, room.roomId)))
+      ).toEqual([]);
+      const baseUrl =
+        ownerChange === 'different homeserver' ? 'https://another.example.org' : aliceLogin.baseUrl;
+      expect(setActiveSession(createSessionId(baseUrl, aliceLogin.userId))).toBeDefined();
+      forgetComposerStateOfSession(store);
+      expect(store.get(draft)).toEqual(restored);
     }
   );
 

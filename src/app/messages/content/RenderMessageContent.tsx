@@ -117,6 +117,8 @@ type RenderMessageContentProps = BodyOptions & {
   wrapTextBody?: (body: ReactNode) => ReactNode;
   /** Draw a hairline around attachments that sit on a surface of their own color. */
   outlineAttachment?: boolean;
+  /** Keep a canvas's notice and action without mounting its inline page. */
+  canvasAsNotice?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
   /** A timeline row can route the recommended-answer shortcut. */
@@ -169,6 +171,7 @@ function CoreMessageContent({
   wrapTextBody,
   urlPreview,
   outlineAttachment,
+  canvasAsNotice,
   highlightRegex,
   htmlReactParserOptions,
   linkifyOpts,
@@ -279,6 +282,7 @@ function CoreMessageContent({
     renderUrlsPreview,
     wrapTextBody,
     hydrateLongText,
+    canvasAsNotice,
     readOnly,
     recommendationShortcut,
     passive,

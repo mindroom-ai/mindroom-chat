@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Editor, Transforms } from 'slate';
 import { ReactEditor, useSlate } from 'slate-react';
-import { Box, Icon, Icons, IconSrc } from 'folds';
+import { Box, Icon, Icons } from 'folds';
 import { IconButton, Line } from '../ui/glass/GlassPrimitives';
 import { BlockType, MarkType } from '../editor/types';
 import { isMarkActive, toggleMark } from '../editor/keyboard';
@@ -12,6 +12,7 @@ import { getActiveBlockFormat, toggleBlockFormat } from '../editor/blockFormat';
 import { documentIsRightToLeft } from '../ui/directional';
 import { IconTooltip } from '../ui/IconTooltip';
 import { mobileOrTablet } from '../lib/user-agent';
+import { ComposerIconButton } from './ComposerIconButton';
 import { preventRepeatedEnterActivation } from './composerButtonKeys';
 import * as css from './ComposerFormattingToolbar.css';
 import * as roomCss from './RoomInput.css';
@@ -65,40 +66,6 @@ const formatActions = (editor: Editor) => {
 // A pointer press would move focus, and with it the caret, out of the text box first.
 const keepEditorFocus = (event: MouseEvent) => event.preventDefault();
 
-function FormatButton({
-  label,
-  icon,
-  pressed,
-  onPress,
-  inline,
-}: {
-  label: string;
-  icon: IconSrc;
-  pressed: boolean;
-  onPress: () => void;
-  inline?: boolean;
-}) {
-  return (
-    <IconTooltip position="Top" label={label}>
-      {(triggerRef) => (
-        <IconButton
-          ref={triggerRef}
-          aria-label={label}
-          aria-pressed={pressed}
-          variant="SurfaceVariant"
-          size="300"
-          radii="300"
-          className={inline ? classNames(css.Button, roomCss.ComposerIconButton) : undefined}
-          onMouseDown={keepEditorFocus}
-          onClick={onPress}
-        >
-          <Icon size="100" src={icon} filled={pressed} />
-        </IconButton>
-      )}
-    </IconTooltip>
-  );
-}
-
 const renderFormatButtons = (
   actions: ReturnType<typeof formatActions>,
   t: TFunction,
@@ -115,12 +82,15 @@ const renderFormatButtons = (
           className={inline ? css.Divider : undefined}
         />
       )}
-      <FormatButton
+      <ComposerIconButton
         label={t(labelKey)}
         icon={icon}
+        iconSize="100"
         pressed={pressed}
         onPress={onPress}
-        inline={inline}
+        layout={inline ? 'row' : 'bare'}
+        className={inline ? css.Button : roomCss.ConversationTool}
+        keepsTextFocus
       />
     </Fragment>
   ));

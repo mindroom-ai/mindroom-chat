@@ -4,6 +4,7 @@ import {
   compactControlGap,
   compactControlPadding,
   inlineControlSize,
+  Editor,
   EditorFrame,
   tinyFrame,
 } from '../editor/Editor.css';
@@ -40,17 +41,32 @@ export const ComposerIconButton = style([
 globalStyle(`${EditorFrame} ${ComposerIconButton} > svg`, { maxWidth: '100%' });
 
 // Keep the glass material, but give Send the solid primary fill and contrast of a primary action.
-export const ComposerDesktopSend = style({
+const primarySendActive = '&&&:is(:active, [aria-expanded="true"]):not(:disabled)';
+export const ComposerPrimarySend = style({
   selectors: {
     '&&&': { background: color.Primary.Main, color: color.Primary.OnMain },
-    '&&&:is(:hover, :focus-visible):not(:disabled)': { background: color.Primary.MainHover },
-    '&&&:active:not(:disabled)': { background: color.Primary.MainActive },
+    '&&&:focus-visible:not(:disabled)': { background: color.Primary.MainHover },
+    [primarySendActive]: { background: color.Primary.MainActive },
+  },
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&&&:hover:not(:disabled)': { background: color.Primary.MainHover },
+        // The hover rules follow the base rules in the emitted CSS.
+        [primarySendActive]: { background: color.Primary.MainActive },
+      },
+    },
   },
 });
 
+// Controls outside the editor card, such as recording, opt in explicitly.
+export const ConversationTools = style({});
+export const ConversationTool = style({});
+const cardTool = `${ConversationTools}${ConversationTools} ${Editor} button:is(${ComposerIconButton}, ${ModelPickerTrigger}, ${ConversationTool})`;
+const optedInTool = `${ConversationTools}${ConversationTools} button${ConversationTool}`;
 // Outrank the opaque glass variant too, without changing the ::after touch target.
-const desktopTool = `${EditorFrame}${EditorFrame} button:is(${ComposerIconButton}, ${ModelPickerTrigger}):not(${ComposerDesktopSend})`;
-globalStyle(desktopTool, {
+const conversationTool = `:is(${cardTool}, ${optedInTool}):not(${ComposerPrimarySend})`;
+globalStyle(conversationTool, {
   background: 'transparent',
   border: 0,
   boxShadow: 'none',
@@ -58,7 +74,7 @@ globalStyle(desktopTool, {
   backdropFilter: 'none',
   WebkitBackdropFilter: 'none',
 });
-globalStyle(`${desktopTool}::before`, { display: 'none' });
+globalStyle(`${conversationTool}::before`, { display: 'none' });
 
 const contrast = '(prefers-contrast: more)';
 const forced = '(forced-colors: active)';
@@ -69,7 +85,7 @@ const systemHighlight = {
   backgroundColor: 'Highlight',
   color: 'HighlightText',
 } as const;
-globalStyle(`${desktopTool}:hover:not(:disabled)`, {
+globalStyle(`${conversationTool}:hover:not(:disabled)`, {
   '@media': {
     [hover]: { backgroundColor: color.SurfaceVariant.ContainerHover },
     [`${hover} and ${contrast}`]: stateLine,
@@ -79,13 +95,13 @@ globalStyle(`${desktopTool}:hover:not(:disabled)`, {
 // The model's expanded glass rule repeats its class six times. Hide formatting is not a popover.
 const open = `[aria-haspopup][aria-expanded="true"]`;
 globalStyle(
-  `${desktopTool}:is(:active, [aria-pressed="true"], ${open}, ${glassExpanded}${glassExpanded}${open}):not(:disabled)`,
+  `${conversationTool}:is(:active, [aria-pressed="true"], ${open}, ${glassExpanded}${glassExpanded}${open}):not(:disabled)`,
   {
     backgroundColor: color.SurfaceVariant.ContainerActive,
     '@media': { [contrast]: stateLine, [forced]: systemHighlight },
   }
 );
-globalStyle(`${desktopTool}:focus-visible`, {
+globalStyle(`${conversationTool}:focus-visible`, {
   outline: `2px solid ${color.Primary.Main}`,
   '@media': { [forced]: { outlineColor: 'Highlight' } },
 });

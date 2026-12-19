@@ -1,9 +1,11 @@
-import type { ButtonHTMLAttributes, MouseEvent } from 'react';
+import type { ButtonHTMLAttributes, ComponentProps, MouseEvent } from 'react';
 import classNames from 'classnames';
 import { Icon, type IconSrc } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
 import * as css from './RoomInput.css';
+
+const layoutClass = { row: css.ComposerIconButton, alone: css.ComposerLoneButton, bare: undefined };
 
 type ComposerIconButtonProps = Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -11,6 +13,7 @@ type ComposerIconButtonProps = Omit<
 > & {
   label: string;
   icon: IconSrc;
+  iconSize?: ComponentProps<typeof Icon>['size'];
   /** Pressed state of a toggle, which also fills its icon. */
   pressed?: boolean;
   variant?: 'Primary' | 'SurfaceVariant';
@@ -18,8 +21,8 @@ type ComposerIconButtonProps = Omit<
   directional?: boolean;
   /** The send button answers its send's promise, which the composer tests await. */
   onPress: (event: MouseEvent<HTMLButtonElement>) => void | Promise<unknown>;
-  /** No other control beside it, so its touch hit area takes the full 44 px width. */
-  alone?: boolean;
+  /** Touch hit area: shared row spacing, a full 44 px alone, or no adjustment. */
+  layout?: keyof typeof layoutClass;
   /** A press leaves the focus in the text box, so a phone keeps its keyboard up. */
   keepsTextFocus?: boolean;
   /** Hides its name's tooltip, under a menu it opened. */
@@ -37,11 +40,12 @@ const keepTextFocus = (event: MouseEvent) => event.preventDefault();
 export function ComposerIconButton({
   label,
   icon,
+  iconSize,
   pressed,
   variant = 'SurfaceVariant',
   directional,
   onPress,
-  alone,
+  layout = 'row',
   keepsTextFocus,
   tooltipHidden,
   className,
@@ -64,9 +68,14 @@ export function ComposerIconButton({
           variant={variant}
           radii="300"
           size="300"
-          className={classNames(alone ? css.ComposerLoneButton : css.ComposerIconButton, className)}
+          className={classNames(layoutClass[layout], className)}
         >
-          <Icon src={icon} filled={pressed} data-directional={directional || undefined} />
+          <Icon
+            size={iconSize}
+            src={icon}
+            filled={pressed}
+            data-directional={directional || undefined}
+          />
         </IconButton>
       )}
     </IconTooltip>

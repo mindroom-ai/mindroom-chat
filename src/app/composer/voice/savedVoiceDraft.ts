@@ -4,9 +4,10 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isJoined } from '../../matrix/state/roomList';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
-import { getActiveSession, listSessions } from '../../matrix/session/sessions';
+import { getActiveSession } from '../../matrix/session/sessions';
 import { isMidTurnMode, type MidTurnMode } from '../../preferences/midTurnModes';
 import {
+  draftRecoveryEligibility,
   pendingVoiceSendDraftAtom,
   replyDraftAtRest,
   voiceAutoSendPendingAtom,
@@ -125,24 +126,15 @@ const voiceSlotTaken = (store: ReturnType<typeof useStore>) =>
   store.get(liveCaptureAtom)?.kind === 'voice' ||
   store.get(voiceAutoSendPendingAtom);
 
-// The journal and marker share an MXID key. Don't rearm it for another session or device.
-const isRetainedVoiceOwner = (userId: string, active: ReturnType<typeof getActiveSession>) => {
-  const owners = listSessions().filter((session) => session.userId === userId);
-  const [owner] = owners;
-  return (
-    owners.length === 1 &&
-    owner?.sessionId === active?.sessionId &&
-    owner?.deviceId === active?.deviceId
-  );
-};
-
 /** A late failed send lets its retained account retry recovery, now or on return. */
 export const releaseVoiceDraftOnExit = (store: ReturnType<typeof useStore>) => {
   const active = getActiveSession();
   return (id: string, userId: string) => {
     const rearm = () => {
       const restores = store.get(voiceDraftRestoresAtom);
-      if (restores.get(userId) !== null || !isRetainedVoiceOwner(userId, active)) return;
+      if (restores.get(userId) !== null) return;
+      if (draftRecoveryEligibility(userId, active?.sessionId, active?.deviceId) !== 'sole-owner')
+        return;
       const retry = new Map(restores);
       retry.delete(userId);
       store.set(voiceDraftRestoresAtom, retry);
@@ -240,7 +232,9 @@ export const useSavedVoiceDraft = (
       })
       .finally(() => {
         const restores = new Map(store.get(voiceDraftRestoresAtom));
-        const retry = ownsRestore() ? deferredByDiscard : isRetainedVoiceOwner(userId, active);
+        const retry = ownsRestore()
+          ? deferredByDiscard
+          : draftRecoveryEligibility(userId, active?.sessionId, active?.deviceId) === 'sole-owner';
         if (retry) restores.delete(userId);
         else restores.set(userId, null);
         store.set(voiceDraftRestoresAtom, restores);

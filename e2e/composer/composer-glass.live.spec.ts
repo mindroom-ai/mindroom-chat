@@ -191,35 +191,33 @@ for (const [themeId, width] of [
         /(?:rgba|color\().*(?:0\.[0-9]+\))$/
       );
       const checkToolMaterial = async () => {
-        // The phone and Send retain glass; the desktop tools under the editor are bare at rest.
+        // Send retains its rim; the secondary controls are bare at every width.
         expect(
-          await buttons.evaluateAll(
-            (nodes, desktop) =>
-              nodes.flatMap((node) => {
-                const label = node.getAttribute('aria-label');
-                const bare = desktop && label !== 'Send message';
-                const css = getComputedStyle(node);
-                const rim = getComputedStyle(node, '::before');
-                const hasRim =
-                  rim.display !== 'none' && rim.backgroundImage.includes('linear-gradient(');
-                const hasBlur = css.backdropFilter !== 'none';
-                const noFill = css.backgroundColor === 'rgba(0, 0, 0, 0)';
-                return (bare
-                  ? hasRim || hasBlur || !noFill || css.boxShadow !== 'none'
-                  : !hasRim || !hasBlur || noFill) || css.backgroundImage !== 'none'
-                  ? [
-                      {
-                        label,
-                        bare,
-                        hasRim,
-                        hasBlur,
-                        background: css.backgroundColor,
-                        shadow: css.boxShadow,
-                      },
-                    ]
-                  : [];
-              }),
-            width > 480
+          await buttons.evaluateAll((nodes) =>
+            nodes.flatMap((node) => {
+              const label = node.getAttribute('aria-label');
+              const bare = label !== 'Send message';
+              const css = getComputedStyle(node);
+              const rim = getComputedStyle(node, '::before');
+              const hasRim =
+                rim.display !== 'none' && rim.backgroundImage.includes('linear-gradient(');
+              const hasBlur = css.backdropFilter !== 'none';
+              const noFill = css.backgroundColor === 'rgba(0, 0, 0, 0)';
+              return (bare
+                ? hasRim || hasBlur || !noFill || css.boxShadow !== 'none'
+                : !hasRim || !hasBlur || noFill) || css.backgroundImage !== 'none'
+                ? [
+                    {
+                      label,
+                      bare,
+                      hasRim,
+                      hasBlur,
+                      background: css.backgroundColor,
+                      shadow: css.boxShadow,
+                    },
+                  ]
+                : [];
+            })
           )
         ).toEqual([]);
       };
