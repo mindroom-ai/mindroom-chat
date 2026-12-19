@@ -121,7 +121,8 @@ export function ThreadTagOptions({
     let next: number;
     if (event.key === 'ArrowDown') next = index === last ? 0 : index + 1;
     else if (event.key === 'ArrowUp') next = index <= 0 ? last : index - 1;
-    else if (index < 0) return; // Keep Home and End for caret movement in the filter.
+    else if (index < 0)
+      return; // Keep Home and End for caret movement in the filter.
     else next = event.key === 'Home' ? 0 : last;
     event.preventDefault();
     rows[next]?.focus();

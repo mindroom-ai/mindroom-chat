@@ -246,9 +246,7 @@ export function PollCard({
         {showIncomplete && (
           <div className={css.Warning} role="status">
             {t('featureUi.polls.incomplete')}{' '}
-            {loadFailed && (
-              <KitButton onClick={retry}>{t('featureUi.polls.retry')}</KitButton>
-            )}
+            {loadFailed && <KitButton onClick={retry}>{t('featureUi.polls.retry')}</KitButton>}
           </div>
         )}
         {voteFailed && (
@@ -274,9 +272,7 @@ export function PollCard({
             </KitButton>
           )}
           {canEdit && (
-            <KitButton onClick={() => setEditing(true)}>
-              {t('featureUi.polls.editTitle')}
-            </KitButton>
+            <KitButton onClick={() => setEditing(true)}>{t('featureUi.polls.editTitle')}</KitButton>
           )}
           {mayClose && (
             <KitButton
