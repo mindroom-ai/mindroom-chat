@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   createClient,
+  MatrixEventEvent,
   ThreadEvent,
   type IEvent,
   type MatrixClient,
@@ -556,6 +557,47 @@ describe('edits of unopened threads', () => {
     await settle();
     expect(f.thread().initialEventsFetched).toBe(true);
     expect(f.card()).toEqual({ preview: 'The build passed.', streaming: false });
+  });
+
+  it('releases the unopened-thread watcher subscriptions as edits are superseded and the thread opens', async () => {
+    setReplacementRetentionPolicy(getReleasableEdits);
+    let stop: (() => void) | undefined;
+    try {
+      const f = await streamingThread(false);
+      await f.deliver([edit('The build', 150)]);
+      const thread = f.thread();
+      const target = defined(thread.findEventById('$reply'), 'the streaming reply');
+      const first = defined(
+        thread.replayEvents?.find((event) => event.getId() === '$edit-150'),
+        'the first edit'
+      );
+      const redacted = MatrixEventEvent.BeforeRedaction;
+      // Starting the watcher synchronously lets us distinguish its subscription from the SDK's.
+      const sdkListeners = first.listeners(redacted);
+      stop = keepUnopenedThreadEditsShown(f.mx);
+      const watcherListeners = first.listeners(redacted).filter((fn) => !sdkListeners.includes(fn));
+      expect(target.replacingEvent()).toBe(first);
+
+      await f.deliver([edit('The build passed.', 151)]);
+      const latest = defined(target.replacingEvent(), 'the latest edit');
+      expect(latest.getId()).toBe('$edit-151');
+      expect(thread.initialEventsFetched).toBe(false);
+      const unopened = first.listeners(redacted).filter((fn) => watcherListeners.includes(fn))
+        .length;
+
+      await thread.initialize();
+      await settle();
+      expect(thread.initialEventsFetched).toBe(true);
+      // Only count the subscriptions that stopping the watcher removes, not the SDK's own.
+      const listenerCount = () => first.listenerCount(redacted) + latest.listenerCount(redacted);
+      const beforeStop = listenerCount();
+      stop();
+      stop = undefined;
+      expect({ unopened, opened: beforeStop - listenerCount() }).toEqual({ unopened: 0, opened: 0 });
+    } finally {
+      stop?.();
+      setReplacementRetentionPolicy(undefined);
+    }
   });
 
   it('leaves the room one edit of the reply, with the edits the app releases', async () => {
