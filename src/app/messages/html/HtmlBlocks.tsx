@@ -127,7 +127,7 @@ function CollapsibleBlock({
 
   return (
     <Text ref={glassRef} as="div" size="T300" className={css.Block}>
-      {/* eslint-disable-next-line mindroom/no-raw-button -- The full-bleed HTML fold needs an inset focus ring inside its clipped body. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The full-width header shows its focus background inside the clipped fold. */}
       <button
         ref={toggleRef}
         type="button"

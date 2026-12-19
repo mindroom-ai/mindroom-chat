@@ -478,8 +478,7 @@ function BackgroundJobsBarActive({
               {several
                 ? canCancel &&
                   stoppable.length > 0 && (
-                    // Its own button, so a focused Stop never turns into Stop all when a job arrives.
-                    // eslint-disable-next-line mindroom/no-raw-button -- Stop all fits the fixed warning slot without expanding into neighboring jobs controls.
+                    // eslint-disable-next-line mindroom/no-raw-button -- Stop all shares the bar's touch reach but has a separate key so a focused Stop never turns into Stop all when a job arrives.
                     <button
                       key="all"
                       type="button"

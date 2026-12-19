@@ -172,7 +172,7 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
         ) : null
       }
     >
-      {/* eslint-disable-next-line mindroom/no-raw-button -- The space selector anchors its dropdown from a clipped account profile row. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The clipped space title and avatar row anchors the dropdown and receives focus back on Escape. */}
       <button
         ref={buttonRef}
         type="button"

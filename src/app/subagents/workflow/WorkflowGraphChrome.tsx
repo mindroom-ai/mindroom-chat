@@ -177,7 +177,7 @@ export function PlumbingGroupPill({
   const more = tokens.length - MAX_SUMMARY_KINDS;
   return (
     <div className={css.CenterWrap}>
-      {/* eslint-disable-next-line mindroom/no-raw-button -- The plumbing disclosure controls the layout of neighboring graph lanes. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The dashed pill expands its chips into the same wrapping graph slot. */}
       <button
         type="button"
         className={css.PlumbingPill}

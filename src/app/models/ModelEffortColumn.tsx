@@ -69,7 +69,7 @@ export function ModelEffortColumn({
     <div ref={columnRef} className={css.EffortColumn} data-effort-column="" data-mode={mode}>
       <div className={css.EffortHeader}>
         {mode === 'view' && (
-          // eslint-disable-next-line mindroom/no-raw-button -- The effort Back arrow returns focus between picker columns.
+          // eslint-disable-next-line mindroom/no-raw-button -- The phone effort Back button fits the view header and returns focus to the opener.
           <button
             type="button"
             className={css.EffortBack}
@@ -157,7 +157,7 @@ export function ModelEffortEntry({
   const level = active && t(`mindroomUi.models.modelPicker.levels.${active}`);
   return (
     <div className={css.EffortEntryBar}>
-      {/* eslint-disable-next-line mindroom/no-raw-button -- The effort entry anchors a picker subcolumn and aligns the model identity. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The phone effort row opens the replacement view with ArrowRight and keeps the focus-return ref. */}
       <button
         ref={entryRef}
         type="button"

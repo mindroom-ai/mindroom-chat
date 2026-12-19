@@ -290,7 +290,7 @@ function JsonTreeNode({
       )}
       {isLong && typeof value === 'string' ? (
         <span className={css.StringPillWrap}>
-          {/* eslint-disable-next-line mindroom/no-raw-button -- The length pill expands the string without replacing matched search text. */}
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The string toggle stays with the trailing comma and cannot collapse an expanded search match. */}
           <button
             type="button"
             className={css.StringLenPill}

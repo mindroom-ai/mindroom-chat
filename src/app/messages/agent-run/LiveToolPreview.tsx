@@ -157,7 +157,7 @@ function SubagentPreviewCard({
           </span>
         )}
         {!passive && (
-          // eslint-disable-next-line mindroom/no-raw-button -- The subagent opener fits beside the live preview fold without enlarging its target.
+          // eslint-disable-next-line mindroom/no-raw-button -- The subagent opener fits the trailing header slot beside the title and call count.
           <button
             type="button"
             className={css.OpenButton}

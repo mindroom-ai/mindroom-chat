@@ -31,7 +31,7 @@ export function SkinToneButton({ tone, onPress }: SkinToneButtonProps) {
   const { t } = useTranslation();
   const label = t('sharedUi.emojiBoard.skinTone');
   return (
-    // eslint-disable-next-line mindroom/no-raw-button -- The skin tone opener occupies one fixed emoji-grid cell.
+    // eslint-disable-next-line mindroom/no-raw-button -- The skin tone opener keeps an emoji-sized target in the preview footer.
     <button
       type="button"
       className={css.EmojiItem}

@@ -80,7 +80,7 @@ function JoinedThreadForkDivider({
   return (
     <div className={css.Divider} data-fork-divider-variant="forked">
       <span className={css.Rule} aria-hidden />
-      {/* eslint-disable-next-line mindroom/no-raw-button -- The fork row aligns its directional jump glyph and highlights the whole wrapped label. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The directional jump glyph and truncated label share a highlight between the separator lines. */}
       <button
         type="button"
         className={css.Link}

@@ -141,7 +141,7 @@ export function ThreadSearchBar({
         }
       >
         {(triggerRef) => (
-          // eslint-disable-next-line mindroom/no-raw-button -- Search animates into the field while retaining the toolbar's measured touch gap.
+          // eslint-disable-next-line mindroom/no-raw-button -- Search keeps its toolbar touch reach and press face while revealing the adjacent field.
           <button
             {...bind(() => {
               if (shownByFilter) {

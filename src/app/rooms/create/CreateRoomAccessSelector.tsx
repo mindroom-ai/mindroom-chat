@@ -59,7 +59,7 @@ export function CreateRoomAccessSelector(props: CreateRoomAccessSelectorProps) {
         const selected = option.access === value;
         const Marker = selected ? IconCircleDot : IconCircle;
         return (
-          // eslint-disable-next-line mindroom/no-raw-button -- Access radios lay out their wrapping hint and selection mark on a bare segment.
+          // eslint-disable-next-line mindroom/no-raw-button -- The Soft recipe paints the wrapping icon-and-hint row directly on its roving radio stop.
           <button
             key={option.access}
             type="button"

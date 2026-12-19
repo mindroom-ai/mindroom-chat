@@ -44,7 +44,7 @@ export function ActivityInvitesRow({
         </Avatar>
       </div>
       <div className={css.Body}>
-        {/* eslint-disable-next-line mindroom/no-raw-button -- The invite preview is the row target and leaves its sibling actions independent. */}
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The full-width row target stacks the invite count and clipped inviter names. */}
         <button type="button" className={css.OpenButton} onClick={onOpen}>
           <span className={css.Line}>
             <Text as="span" size="T300" className={css.Sentence}>

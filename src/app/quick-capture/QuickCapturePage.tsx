@@ -179,7 +179,7 @@ function CaptureWidget({
   return (
     <>
       <div className={css.Header}>
-        {/* eslint-disable-next-line mindroom/no-raw-button -- The room picker owns the widget field silhouette and truncating room name. */}
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The room title truncates in the draggable title bar and its button owns the no-drag hit area. */}
         <button
           type="button"
           className={css.RoomButton}

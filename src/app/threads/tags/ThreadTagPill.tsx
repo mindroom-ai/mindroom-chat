@@ -58,7 +58,7 @@ export function ThreadTagPill({
         {label ?? name}
       </span>
       {onRemove && (
-        // eslint-disable-next-line mindroom/no-raw-button -- Remove stays within its tag pill without activating the nearby picker.
+        // eslint-disable-next-line mindroom/no-raw-button -- Remove shares the touch gap with the picker and can retain focus while a save is pending.
         <button
           type="button"
           style={removeButtonStyle}

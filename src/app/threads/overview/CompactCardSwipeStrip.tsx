@@ -68,7 +68,7 @@ export function CompactCardSwipeStrip({
         {actions.map(({ id, label: text, active }) => {
           const { style, icon, activeIcon } = buttons[id];
           return (
-            // eslint-disable-next-line mindroom/no-raw-button -- The swipe action takes focus only when parked in its fixed tray slot.
+            // eslint-disable-next-line mindroom/no-raw-button -- The swipe action enters the Tab order only when parked in its fixed tray slot.
             <button
               key={id}
               type="button"

@@ -74,7 +74,7 @@ export function AutoApproveChip({ room, threadId }: { room: Room; threadId: stri
   }
   return (
     <>
-      {/* eslint-disable-next-line mindroom/no-raw-button -- The auto-approval badge truncates its warning label and anchors the dialog. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The thread-header warning badge truncates its label and receives focus back from the dialog. */}
       <button
         ref={trigger}
         className={css.Chip}

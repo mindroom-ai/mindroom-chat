@@ -277,7 +277,6 @@ export function CaptureList({
         const replyDraft = draft.threadId === item.threadId ? draft.text : '';
         return (
           <div key={item.threadId} role="listitem" className={css.Item}>
-            {/* As x does; the row keeps the keyboard, so the mark takes neither focus nor Tab. */}
             {item.pinned ? (
               <span
                 className={classNames(css.Mark, css.MarkPinned)}
@@ -287,7 +286,7 @@ export function CaptureList({
                 <Icon size="Inherit" src={Icons.Pin} />
               </span>
             ) : (
-              // eslint-disable-next-line mindroom/no-raw-button -- The resolve mark owns checked paint without taking pointer focus from the capture row.
+              // eslint-disable-next-line mindroom/no-raw-button -- The resolve mark mirrors the X shortcut and owns checked paint while leaving focus and the Tab stop with the row.
               <button
                 type="button"
                 className={classNames(css.Mark, item.resolved && css.MarkResolved)}

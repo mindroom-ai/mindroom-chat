@@ -154,7 +154,7 @@ export function OpenButton({ name, onOpen }: { name: string; onOpen: () => void 
   const { t } = useTranslation();
   const label = t('mindroomUi.backgroundJobs.openFor', { name });
   return (
-    // eslint-disable-next-line mindroom/no-raw-button -- The details opener anchors the Jobs hover card within its own half-gap target.
+    // eslint-disable-next-line mindroom/no-raw-button -- The title-line Open icon has its own half-gap target for showing the run panel.
     <button
       type="button"
       className={css.IconButton}
@@ -250,8 +250,7 @@ export function BackgroundJobRow({
   );
   if (folded) {
     title = (
-      // The title line's way to the list: its title, whose reach is the row's text.
-      // eslint-disable-next-line mindroom/no-raw-button -- The folded headline is the animated disclosure's measured trigger.
+      // eslint-disable-next-line mindroom/no-raw-button -- The headline opens the job list from its text lane and tracks focus across folding.
       <button
         ref={folded.ref}
         type="button"
@@ -265,8 +264,7 @@ export function BackgroundJobRow({
     );
   } else if (onOpen) {
     title = (
-      // The row's way to its run: its title, whose reach is the whole row.
-      // eslint-disable-next-line mindroom/no-raw-button -- The job title fills the row-open lane beside the independent status actions.
+      // eslint-disable-next-line mindroom/no-raw-button -- The job title opens the run from the whole row without covering the separate status actions.
       <button
         type="button"
         className={classNames(css.Task, css.RowOpen)}
@@ -281,8 +279,7 @@ export function BackgroundJobRow({
     );
   } else if (actionableRow) {
     title = (
-      // The row's wait action reaches the whole row.
-      // eslint-disable-next-line mindroom/no-raw-button -- The waiting headline anchors the same request as its overlapping badge.
+      // eslint-disable-next-line mindroom/no-raw-button -- The headline opens the waiting request across the whole row when the badge is passive.
       <button
         type="button"
         className={classNames(css.Task, css.RowOpen)}
@@ -328,7 +325,7 @@ export function BackgroundJobRow({
           )}
           {waitingLabel &&
             (pillIsButton ? (
-              // eslint-disable-next-line mindroom/no-raw-button -- The waiting badge owns the warning affordance above the row-open target.
+              // eslint-disable-next-line mindroom/no-raw-button -- The warning badge opens the waiting request from its own status slot when the headline does not.
               <button
                 type="button"
                 className={classNames(css.Pill.waiting, css.PillButton)}

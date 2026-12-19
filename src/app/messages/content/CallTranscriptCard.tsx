@@ -145,7 +145,7 @@ function TurnText({ text, highlightRegex, linkifyOpts }: TurnTextProps) {
         {renderTextWithLatex(shown, { linkify: true, linkifyOpts, highlightRegex })}
       </Text>
       {preview.clipped && (
-        // eslint-disable-next-line mindroom/no-raw-button -- Transcript More keeps its independent touch target beside the playable lines.
+        // eslint-disable-next-line mindroom/no-raw-button -- Transcript More keeps its independent touch target below clipped turn text.
         <button
           type="button"
           className={`${css.More} ${LoneTouchTarget}`}
@@ -349,7 +349,7 @@ export function CallTranscriptCard({
           </Text>
         </div>
         {/* Named "Transcript, N turns"; only the count shows, beside the call it belongs to. */}
-        {/* eslint-disable-next-line mindroom/no-raw-button -- The transcript header owns the measured fold and its enlarged hit area. */}
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The count and chevron form the measured fold trigger with an enlarged hit area. */}
         <button
           ref={toggleRef}
           type="button"

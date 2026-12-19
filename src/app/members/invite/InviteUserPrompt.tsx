@@ -212,7 +212,7 @@ function InviteDirectoryRow({
           </Text>
         )}
       </Box>
-      {/* eslint-disable-next-line mindroom/no-raw-button -- Invite status content stays on the bare row action so pending retains focus. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The bare row recipe preserves touch paint, while aria-disabled lets the pending action retain focus. */}
       <button
         type="button"
         className={classNames(

@@ -373,7 +373,7 @@ export function CollapsibleMessage({
           data-find-ignore="true"
           className={expanded ? css.CollapsibleStickyFooter : css.CollapsibleFooter}
         >
-          {/* eslint-disable-next-line mindroom/no-raw-button -- The timeline pill owns collapsed message reveal, scroll and focus. */}
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The fold pill is the keyboard disclosure and receives forwarded clicks from the faded text without moving focus. */}
           <button
             ref={toggleRef}
             type="button"
