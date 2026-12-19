@@ -4,6 +4,7 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import { inSameDay } from '../lib/time';
 import { readCanvasNoticeTitle } from '../matrix/protocol/chatUiProtocol';
 import { reactionOrEditEvent } from '../matrix/room';
+import { shouldShowSteeredSeam } from '../messages/agent-run/steeredSeamVisibility';
 import {
   isFramedInlineCanvas,
   readInlineCanvasAction,
@@ -53,17 +54,20 @@ export const threadInlineCanvasGroup =
         return false;
       if (reactionOrEditEvent(previous)) continue;
       const relation = previous.getRelation();
+      if (
+        previous.getType() !== 'm.room.message' ||
+        isRowlessTimelineEvent(previous) ||
+        previous.isRedacted() ||
+        previous.getRoomId() !== o.room.roomId ||
+        relation?.rel_type !== RelationType.Thread ||
+        relation.event_id !== o.threadId ||
+        genuineReplyEventId(previous) !== answered ||
+        !continuesGroup(previous, notice)
+      )
+        return false;
+      const content = o.getContent(previous);
       return (
-        previous.getType() === 'm.room.message' &&
-        !isRowlessTimelineEvent(previous) &&
-        !previous.isRedacted() &&
-        previous.getRoomId() === o.room.roomId &&
-        relation?.rel_type === RelationType.Thread &&
-        relation.event_id === o.threadId &&
-        genuineReplyEventId(previous) === answered &&
-        continuesGroup(previous, notice) &&
-        o.getContent(previous).msgtype === 'm.text' &&
-        !o.isSeparate(previous)
+        content.msgtype === 'm.text' && !shouldShowSteeredSeam(content) && !o.isSeparate(previous)
       );
     }
     return false;

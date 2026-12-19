@@ -4,8 +4,10 @@ import { act, create } from 'react-test-renderer';
 import { expect, it } from 'vitest';
 import { applyCachedReplaceRelations } from '../event-store/cache/eventCacheEditUtils';
 import { mergeThreadRenderEvents } from '../event-store/threads/threadRenderUtils';
-import { STREAM_STATUS_KEY } from '../matrix/protocol/aiRun';
+import { AI_RUN_METADATA_KEY, STREAM_STATUS_KEY } from '../matrix/protocol/aiRun';
 import { CHAT_UI_ACTION_KEY, readChatUiAction } from '../matrix/protocol/chatUiProtocol';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { shouldShowSteeredSeam } from '../messages/agent-run/steeredSeamVisibility';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { agentId, makeUiRoom, roomId, viewerId } from '../ui-actions/testUtils';
@@ -201,6 +203,36 @@ it('keeps one author line when an inline canvas arrives during an edited reply a
     expect(project(threadEvents, [noticeIndex]).shown[0]?.collapse).toBe(true);
     expect(all.estimateSize(noticeIndex)).toBe(project([prose, notice]).estimateSize(1));
   }
+});
+
+it('restores the canvas author line when a later steered replacement adds a divider', () => {
+  const wire = streamedThread();
+  const arrival = mergeThreadRenderEvents([], wire.slice(0, -1), undefined, ROOT);
+  applyCachedReplaceRelations(arrival);
+  const noticeIndex = arrival.findIndex((row) => row.getId() === '$canvas');
+  const getContent = (row: MatrixEvent) =>
+    getLatestMessageContent(row, getEditedEvent(row.getId() ?? '', row, undefined));
+  const projectCanvas = (rows: MatrixEvent[]) => project(rows, [noticeIndex], { getContent });
+  expect(projectCanvas(arrival).shown[0]).toMatchObject({ eventId: '$canvas', collapse: true });
+
+  // This edit arrives after the canvas but changes the prose at its original position.
+  const finalEdit = wire.at(-1)!;
+  const steered = new MatrixEvent({
+    ...finalEdit.event,
+    content: {
+      ...finalEdit.getOriginalContent(),
+      [AI_RUN_METADATA_KEY]: { version: 1, status: 'completed', ended_for: 'steer' },
+    },
+  });
+  const updated = mergeThreadRenderEvents(arrival, [steered], undefined, ROOT);
+  applyCachedReplaceRelations(updated);
+  const updatedProse = updated.find((row) => row.getId() === '$prose')!;
+  expect(updatedProse.replacingEventId()).toBe('$finished');
+  expect(shouldShowSteeredSeam(getContent(updatedProse))).toBe(true);
+  const after = projectCanvas(updated);
+  expect(after.shown[0]).toMatchObject({ eventId: '$canvas', collapse: false });
+  const baseline = threadTimelineRowSizing({ threadEvents: updated, compactLayout: false });
+  expect(after.estimateSize(noticeIndex)).toBe(baseline.estimateSize(noticeIndex));
 });
 
 const prose = (relation = answers, second = 0, sender = agentId) =>
