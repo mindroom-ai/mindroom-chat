@@ -110,9 +110,12 @@ test("a click on an example item link shows the plugin's card, which a modified 
     await expect(panel).toHaveCount(0);
     await link.press('Enter');
     await expect(card).toBeVisible();
-    await showInPanel.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect(showInPanel).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(card).toHaveCount(0);
     await expect(panel).toBeVisible();
+    await expect(link).toBeFocused();
 
     const opened = context.waitForEvent('page');
     await link.click({ modifiers: ['Control'] });

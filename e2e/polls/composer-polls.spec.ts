@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
+import { setInlinePageZoom } from '../helpers/hitAreas';
 import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import {
   fillPollEditor,
@@ -39,6 +40,27 @@ test('desktop composer creates a poll, records a vote, shows voters, and retract
   await expect(cafe).toHaveAccessibleDescription('0 votes · 0%');
   await expect(riverside).toHaveAttribute('aria-checked', 'false');
   await expect(composer).toBeVisible();
+
+  await cafe.click();
+  await expect(cafe).toHaveAccessibleDescription('1 vote · 100%');
+  await page.evaluate(() => localStorage.setItem('i18nextLng', 'ru'));
+  await page.reload();
+  const viewVoters = card.getByRole('button', { name: 'Показать участников голосования' });
+  await expect(viewVoters).toBeVisible({ timeout: 30_000 });
+  await setInlinePageZoom(page, 150);
+  // Constrain the real poll to the width it has in a narrow desktop conversation.
+  await card.evaluate((element) => {
+    element.style.maxInlineSize = '200px';
+  });
+  const overflow = await viewVoters.evaluate((button) => {
+    const footer = button.closest('footer')?.getBoundingClientRect();
+    if (!footer) throw new Error('View voters is not in the poll footer');
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    const labelRight = label.getBoundingClientRect().right;
+    return Math.max(button.getBoundingClientRect().right, labelRight) - footer.right;
+  });
+  expect(overflow, 'View voters and its label must fit the poll footer').toBeLessThanOrEqual(1);
 });
 
 test('the phone actions menu opens the poll composer', async ({ page }) => {
