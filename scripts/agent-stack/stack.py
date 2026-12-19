@@ -1212,8 +1212,15 @@ VOICE_USAGE_KINDS = ("realtime_voice", "live_voice")
 def voice_usage(slot_dir: Path) -> list[dict]:
     """Each voice call's speech-model tokens (realtime) or billed seconds (GPT-Live), which the backend keeps in the
     agents' session databases, not its log."""
+    storage = slot_dir / "storage"
+    databases: dict[Path, Path] = {}
+    # The current layout replaces only matching database paths from the legacy layout.
+    for agents_dir in (storage / "agents", storage / "agent_state" / "agents"):
+        for database in agents_dir.glob("*/sessions/*.db"):
+            databases[database.relative_to(agents_dir)] = database
+
     calls = []
-    for database in sorted((slot_dir / "storage" / "agents").glob("*/sessions/*.db")):
+    for _, database in sorted(databases.items()):
         try:
             with contextlib.closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as connection:
                 tables = [
