@@ -89,8 +89,7 @@ export function ApprovalArguments({
         </Text>
         {!open && total > 0 && !approval.argumentsTruncated && (
           <>
-            {/* Separate the accessible label and count without adding a flex item. */}
-            {' '}
+            {/* Separate the accessible label and count without adding a flex item. */}{' '}
             <Text as="span" size="B300" className={css.Count}>
               {total}
             </Text>
