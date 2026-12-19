@@ -263,7 +263,7 @@ export class CopilotShare {
       if (this.check()) {
         this.consentSent = true;
         this.options.publishing();
-        if (!mode || this.readiness === 'verified') this.pull();
+        this.pull();
       }
     } catch {
       this.lost();
@@ -318,8 +318,7 @@ export class CopilotShare {
       this.readiness = 'checking';
     } else {
       // A live acknowledgement is for a sample, never permission to start capture.
-      if (this.ack !== 'waiting' || (mode && (!this.consentSent || this.readiness !== 'verified')))
-        return;
+      if (this.ack !== 'waiting' || (mode && !this.canPull())) return;
       this.ack = 'checking';
       window.clearTimeout(this.retry);
     }
@@ -329,7 +328,7 @@ export class CopilotShare {
         if (!this.check()) return;
         if (ready) {
           this.readiness = 'verified';
-          if (this.consentSent) this.pull();
+          this.pull();
         } else {
           this.ack = 'verified';
           if (this.lastImage) this.activate(consent);
@@ -349,8 +348,12 @@ export class CopilotShare {
     });
   }
 
+  private canPull() {
+    return this.consentSent && (!this.consent?.mode || this.readiness === 'verified');
+  }
+
   private pull = () => {
-    if (!this.check()) return;
+    if (!this.canPull() || !this.check()) return;
     const start = performance.now();
     this.draw(start)
       .then(() => {

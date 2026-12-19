@@ -644,8 +644,12 @@ private final class Share: NSObject {
         view.addSubview(recipient)
         label(title, frame: NSRect(x: 20, y: recipient.frame.maxY + 4, width: 380, height: 26), in: view,
               font: .systemFont(ofSize: 19, weight: .semibold))
-        label("No system audio", frame: NSRect(x: 417, y: recipient.frame.maxY + 8, width: 103, height: 18), in: view,
-              color: .secondaryLabelColor)
+        let audio = NSTextField(labelWithString: "No system audio")
+        audio.frame = NSRect(x: 404, y: recipient.frame.maxY + 8, width: 116, height: 18)
+        audio.font = .systemFont(ofSize: 13)
+        audio.textColor = .secondaryLabelColor
+        audio.alignment = .right
+        view.addSubview(audio)
         body.setFrameOrigin(NSPoint(x: 20, y: 66))
         view.addSubview(body)
         hintIcon.frame = NSRect(x: 22, y: 23, width: 20, height: 20)
