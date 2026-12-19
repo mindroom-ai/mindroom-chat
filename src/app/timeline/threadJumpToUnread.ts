@@ -69,7 +69,7 @@ export const useThreadJumpToUnread = (options: {
   const latest = useLatestRef({ ...options, marker });
   const dismiss = () => {
     if (marker) marker.dismissed = true;
-    setShown(undefined);
+    if (shown) setShown(undefined);
   };
   const first = ({ rows, thread: loaded, isHidden }: typeof options) => {
     if (!marker?.landing || !loaded || !viewerId) return undefined;
@@ -92,14 +92,14 @@ export const useThreadJumpToUnread = (options: {
       getUnreadThreadReply(thread, viewerId, undefined, undefined, marker.boundary)?.getId() ?? '';
     if (!marker.landing) return dismiss();
     const id = first(options);
-    if (!id) return setShown(undefined);
+    if (!id) return shown && setShown(undefined);
     const row = getEventElementById(scrollElement, id);
     const index = options.indexOf(id);
     const above = row
       ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1
       : range && index < range.startIndex;
-    if (above) setShown(marker);
-    else if (row || (range && index > range.endIndex)) dismiss();
+    if (!above && (row || (range && index > range.endIndex))) return dismiss();
+    if (above && shown !== marker) setShown(marker);
   });
   useLayoutEffect(() => {
     if (!marker || !scrollElement) return undefined;
