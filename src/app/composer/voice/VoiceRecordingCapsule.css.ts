@@ -73,8 +73,11 @@ globalStyle(`${capsuleControl} > svg`, {
   blockSize: config.size.X200,
   maxBlockSize: '100%',
 });
-globalTouchTarget(capsuleControl, `calc(${config.space.S200} / 2)`, {
-  blockReach: config.space.S100,
+globalTouchTarget(capsuleControl, `calc(${config.space.S200} / 2)`);
+
+// Keep the full touch height inside the row, clear of the capsule rim and dictation text.
+globalStyle(`${ConversationTools} ${ControlsRow}`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
 });
 
 // A busy control stays disabled without fading its spinner.
