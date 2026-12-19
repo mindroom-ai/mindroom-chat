@@ -10,6 +10,7 @@ import {
 import { getDefaultStore } from 'jotai';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, EventStatus, MatrixEvent, Room, type RoomMember } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
 import { Editable, ReactEditor, Slate } from 'slate-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
@@ -410,7 +411,7 @@ it.each(['visible', 'hidden'] as const)(
     const key = getRoomInputDraftKey(mx.getSafeUserId(), room.roomId, THREAD);
     const board = composerUploadItemsAtom(room.roomId, first);
     const binding = adoptedCaptionBoardAtomFamily(key);
-    const caption = [{ type: 'paragraph', children: [{ text: 'With notes' }] }];
+    const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'With notes' }] }];
     act(() => {
       store.set(composerReplyDraftAtom(room.roomId, first), reply);
       store.set(board, { type: 'PUT', item });

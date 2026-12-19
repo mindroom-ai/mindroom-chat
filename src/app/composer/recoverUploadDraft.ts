@@ -127,14 +127,13 @@ export const settleUploadDraft = (
       });
       const files = new Set(remaining.map(({ file }) => file));
       const donation =
-        adopted && fragment && files.size && reply
+        adopted && fragment && reply
           ? () => {
               if (!sameAccount() || !mayRecover()) return undefined;
-              const selected = store.get(reply.atom);
-              if (recovery.replyTaken) return selected === undefined ? reply.value : undefined;
+              if (recovery.replyTaken) return reply.value;
               // A reply left on a live source still belongs to that composer.
               if (
-                selected === reply.value &&
+                store.get(reply.atom) === reply.value &&
                 !Array.from(
                   roomIdToReplyDraftAtomFamily.getParams(),
                   roomIdToReplyDraftAtomFamily
@@ -159,7 +158,7 @@ export const settleUploadDraft = (
         (!fragment || !readStoredMsgDraft(key).length)
       ) {
         if (fragment) {
-          if (donation?.()) parkedUploadReplies.set(fragment, donation);
+          if (donation) parkedUploadReplies.set(fragment, donation);
           publishAdoptedCaption(store, key, board, remaining, fragment);
         }
         return;
@@ -167,8 +166,10 @@ export const settleUploadDraft = (
       if (files.size) {
         source.origin.release(roomId, [...files]);
         store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: remaining });
+      }
+      if (fragment && donation?.()) {
         const parked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
-        if (fragment && donation?.() && !store.get(parked).length) {
+        if (!store.get(parked).length) {
           parkedUploadReplies.set(fragment, donation);
           store.set(parked, fragment);
           return;

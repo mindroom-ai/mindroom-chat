@@ -645,14 +645,14 @@ export const publishAdoptedCaption = (
     const token = { draftKey };
     items.forEach((item) => adoptedCaptionOf.set(item, token));
     store.set(adoptedCaptionBoardAtomFamily(draftKey), { board, token });
-    if (reply) {
-      const [, roomId, threadId] = parseDraftKey(draftKey);
-      if (typeof roomId === 'string' && typeof threadId === 'string') {
-        const owner = voiceComposerKey({ roomId, threadId, threadView: true });
-        const target = view ?? registeredBoardView(store.get, owner, board);
-        if (target !== undefined)
-          store.set(composerReplyDraftAtom(roomId, target), (current) => current ?? reply);
-      }
+  }
+  if (reply) {
+    const [, roomId, threadId] = parseDraftKey(draftKey);
+    if (typeof roomId === 'string' && typeof threadId === 'string') {
+      const owner = voiceComposerKey({ roomId, threadId, threadView: true });
+      const target = view ?? registeredBoardView(store.get, owner, board);
+      if (target !== undefined)
+        store.set(composerReplyDraftAtom(roomId, target), (current) => current ?? reply);
     }
   }
   store.set(roomIdToMsgDraftAtomFamily(draftKey), caption);

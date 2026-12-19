@@ -1967,7 +1967,7 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['replace', 'retarget'])(
+  it.each(['replace', 'retarget', 'remove last file', 'close Y with newer reply'])(
     'returns a discarded dictation batch to its SDK thread (%s)',
     async (action) => {
       const {
@@ -1988,7 +1988,8 @@ describe('RoomInput', () => {
         rel_type: RelationType.Thread,
         event_id: sdk.threadId,
       });
-      await act(async () => store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), selected));
+      const sourceReply = composerReplyDraftAtom(ROOM_ID, sdk.view);
+      await act(async () => store.set(sourceReply, selected));
       const session = createDictationSession({});
       vi.spyOn(session, 'finish').mockResolvedValue({
         status: 'failed',
@@ -2005,11 +2006,17 @@ describe('RoomInput', () => {
       });
       const [failed] = store.get(detachedDictationSendsAtom).values();
       expect(failed?.status).toBe('failed');
-      const view = action === 'replace' ? 'replacement-sdk' : sdk.view;
+      const replace = action === 'replace' || action === 'close Y with newer reply';
+      const removeFile = action === 'remove last file';
+      const view = replace ? 'replacement-sdk' : sdk.view;
+      const otherThread = '$other-thread';
+      const yReply = createReplyDraft('$y-reply', {
+        rel_type: RelationType.Thread,
+        event_id: otherThread,
+      });
       let retry = owner;
       dictationState.getLiveStatus.mockReturnValue('idle');
       if (action === 'retarget') {
-        const otherThread = '$other-thread';
         await retarget(otherThread);
         await act(async () => {
           stageComposerText('Independent Y');
@@ -2022,7 +2029,17 @@ describe('RoomInput', () => {
           .soft(mxState.sendMessage.mock.calls.at(-1)?.[1])
           .toHaveProperty(['m.relates_to', 'event_id'], otherThread);
         editorOutputState.emptyEditor = true;
-      } else {
+      } else if (removeFile) {
+        const card = owner.root.findByType(UploadCardRenderer);
+        await act(async () => card.props.onRemove(second.file));
+        expect(owner.root.findAllByType(UploadCardRenderer)).toEqual([]);
+      } else if (replace) {
+        if (action === 'close Y with newer reply') {
+          await retarget(otherThread);
+          expect(store.get(sourceReply)).toBeUndefined();
+          await act(async () => store.set(sourceReply, yReply));
+          expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+        }
         close(owner);
         close(source);
         const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
@@ -2040,19 +2057,28 @@ describe('RoomInput', () => {
         await retarget(sdk.threadId);
       }
       const board = composerUploadItemsAtom(ROOM_ID, view);
-      expect.soft(store.get(board).map(({ file }) => file)).toEqual([second.file]);
+      expect
+        .soft(store.get(board).map(({ file }) => file))
+        .toEqual(removeFile ? [] : [second.file]);
       expect.soft(store.get(draft)).toEqual(doc);
-      expect(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBe(selected);
-      if (action === 'retarget') {
+      expect.soft(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBe(selected);
+      if (action === 'close Y with newer reply') expect(store.get(sourceReply)).toBe(yReply);
+      await act(async () => {
         stageComposerText(caption);
         editorOutputState.emptyEditor = false;
-        await act(async () => send(retry));
-        expect(sentBodies().slice(-2)).toEqual(['second.txt', caption]);
-        expect(mxState.sendMessage.mock.calls.at(-2)?.[1]).toHaveProperty(
-          ['m.relates_to', 'm.in_reply_to', 'event_id'],
-          selected.eventId
-        );
-      }
+        retry.root.findByType(CustomEditor).props.onChange();
+      });
+      const beforeRetry = sentBodies().length;
+      await act(async () => send(retry));
+      expect(sentBodies().slice(beforeRetry)).toEqual(
+        removeFile ? [caption] : ['second.txt', caption]
+      );
+      const content = mxState.sendMessage.mock.calls[beforeRetry]?.[1];
+      expect(content).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
+      expect(content).toHaveProperty(
+        ['m.relates_to', 'm.in_reply_to', 'event_id'],
+        selected.eventId
+      );
     }
   );
 
@@ -2069,6 +2095,7 @@ describe('RoomInput', () => {
     const dictated = scenario.startsWith('dictated');
     const selected = createReplyDraft('$reply-target');
     const originalReply = composerReplyDraftAtom(ROOM_ID, sdk.view);
+    const newer = scenario === 'dictated replacement' ? { ...selected } : undefined;
     if (dictated) {
       await act(async () => store.set(originalReply, selected));
       const session = createDictationSession({});
@@ -2083,8 +2110,7 @@ describe('RoomInput', () => {
         owner.root.findByType(CustomEditor).props.onChange();
       });
       dictationState.getLiveStatus.mockReturnValue('idle');
-      if (scenario === 'dictated replacement')
-        await act(async () => store.set(originalReply, { ...selected }));
+      if (newer) await act(async () => store.set(originalReply, newer));
     }
     const attempts = ['first.txt', 'second.txt', 'second.txt'];
     expect(sentBodies()).toEqual(attempts);
@@ -2123,8 +2149,9 @@ describe('RoomInput', () => {
     await finishRetry('Retry rejected after takeover');
     const retryCaption = dictated ? `${caption} More words` : caption;
     expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: retryCaption }] }]);
-    const donated = scenario === 'dictated reject' ? selected : undefined;
+    const donated = dictated ? selected : undefined;
     expect.soft(store.get(appReply)).toBe(donated);
+    if (newer) expect(store.get(originalReply)).toBe(newer);
     expect(store.get(board)).toMatchObject([
       { file: second.file, deliveryError: 'Retry rejected after takeover' },
     ]);
