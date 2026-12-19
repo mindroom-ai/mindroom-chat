@@ -949,6 +949,7 @@ describe('deep diagnostic trace storage failure', () => {
 
     it.each(['add', 'put'] as const)('recovers on foreground after %s failure', async (op) => {
       const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      const tracked = await trackLiveDatabase();
       const failedWrite = await exhaustWrites(op);
       const before = await trace.readDeepTraceSnapshot();
       const failureKey = trace.DEEP_TRACE_FAILURE_KEY;
@@ -986,9 +987,15 @@ describe('deep diagnostic trace storage failure', () => {
       failedWrite.mockRestore();
       visibility.mockReturnValue('hidden');
       visibilityChange();
+      forceCloseDatabase(unwrap(tracked.database) as never);
+      tracked.openLive.mockClear();
+      const add = vi.spyOn(IDBObjectStore.prototype, 'add');
       visibility.mockReturnValue('visible');
       visibilityChange();
-      await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('recording'));
+      await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+      expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
+      expect(tracked.openLive).toHaveBeenCalledOnce();
+      expect(add).toHaveBeenCalledOnce();
       expect(await trace.readDeepTraceSnapshot()).toEqual({ ...before, status: 'recording' });
       expect(window.localStorage.getItem(failureKey)).toBe(failure);
       trace.recordDeepTraceEvent('test.after_recovery', undefined, { flush: true });
@@ -1068,9 +1075,9 @@ describe('deep diagnostic trace storage failure', () => {
       const before = await trace.readDeepTraceSnapshot();
       const deleteEvent = IDBObjectStore.prototype.delete;
       const deleteSpy = vi.spyOn(IDBObjectStore.prototype, 'delete');
-      deleteSpy.mockImplementation(function (this: IDBObjectStore, key) {
+      deleteSpy.mockImplementationOnce(function (this: IDBObjectStore, key) {
         if (this.transaction.objectStoreNames.contains('meta')) {
-          throw new DOMException('Synthetic delete failure', 'UnknownError');
+          throw new DOMException('Synthetic delete failure', 'InvalidStateError');
         }
         return deleteEvent.call(this, key);
       });

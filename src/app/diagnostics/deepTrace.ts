@@ -1465,8 +1465,17 @@ const recoverPersistence = (target: Runtime, event: StoredDeepTraceEvent): void 
         return true;
       };
       try {
+        const reusedOpening = databaseOpening !== undefined;
         opening = getDatabase();
-        const committed = await withIdbTimeout(probe(opening), 'flush', () => {
+        const work = probe(opening).catch((error: unknown) => {
+          // Retry a stale cached handle once, before any transaction has started.
+          if (!reusedOpening || tx || !isErrorName(error, 'InvalidStateError')) throw error;
+          if (timedOut || !canProbe()) return false;
+          releaseDatabase(opening);
+          opening = getDatabase();
+          return probe(opening);
+        });
+        const committed = await withIdbTimeout(work, 'flush', () => {
           timedOut = true;
         });
         if (!committed || !canProbe()) return;
