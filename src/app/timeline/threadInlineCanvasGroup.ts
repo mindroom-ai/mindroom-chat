@@ -1,0 +1,69 @@
+import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
+import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
+import { inSameDay } from '../lib/time';
+import { readCanvasNoticeTitle } from '../matrix/protocol/chatUiProtocol';
+import { reactionOrEditEvent } from '../matrix/room';
+import {
+  isFramedInlineCanvas,
+  readInlineCanvasAction,
+} from '../messages/canvas/inlineCanvasPresentation';
+import { continuesGroup, genuineReplyEventId } from './timelineRowFold';
+
+export type ThreadAuthorContinuation = (index: number, event: MatrixEvent) => boolean;
+
+/** The inline page extends its answer's author group, without taking over either row. */
+export const threadInlineCanvasGroup =
+  (o: {
+    events: readonly MatrixEvent[];
+    room: Room;
+    threadId: string;
+    viewerId: string;
+    openCanvasId?: string;
+    loadOlderAt?: number;
+    getContent: (event: MatrixEvent) => Record<string, unknown>;
+    isSeparate: (event: MatrixEvent) => boolean;
+  }): ThreadAuthorContinuation =>
+  (index, notice) => {
+    const before = o.events[index - 1];
+    if (
+      !before ||
+      !reactionOrEditEvent(before) ||
+      notice.getOriginalContent().msgtype !== 'm.notice'
+    )
+      return false;
+    const answered = genuineReplyEventId(notice);
+    if (!isConfirmedMatrixEventId(answered) || answered.length === 1) return false;
+    const action = readInlineCanvasAction(notice, o.viewerId, o.room);
+    if (
+      !action ||
+      action.threadId !== o.threadId ||
+      action.eventId === o.openCanvasId ||
+      isFramedInlineCanvas(action.canvas) ||
+      !readCanvasNoticeTitle(o.getContent(notice)) ||
+      o.isSeparate(notice)
+    )
+      return false;
+
+    // Inspect only the intervening metadata and its immediate predecessor, even if unmounted.
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const previous = o.events[i];
+      if (!previous?.getId() || i === o.loadOlderAt || !inSameDay(previous.getTs(), notice.getTs()))
+        return false;
+      if (reactionOrEditEvent(previous)) continue;
+      const relation = previous.getRelation();
+      return (
+        previous.getType() === 'm.room.message' &&
+        !isRowlessTimelineEvent(previous) &&
+        !previous.isRedacted() &&
+        previous.getRoomId() === o.room.roomId &&
+        relation?.rel_type === RelationType.Thread &&
+        relation.event_id === o.threadId &&
+        genuineReplyEventId(previous) === answered &&
+        continuesGroup(previous, notice) &&
+        o.getContent(previous).msgtype === 'm.text' &&
+        !o.isSeparate(previous)
+      );
+    }
+    return false;
+  };

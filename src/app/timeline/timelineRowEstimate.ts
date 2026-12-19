@@ -344,6 +344,7 @@ export type MessageRowEstimateOptions = {
   compactRhythm?: boolean;
   chronologicalRoom?: boolean;
   forceAuthorHeader?: boolean;
+  authorGroupContinues?: boolean;
   readingLayout?: boolean;
   wrapChars?: number;
   coarsePointer?: boolean;
@@ -759,7 +760,11 @@ export const estimateThreadRowHeight = (
   const compactRhythm = opts.compactRhythm || opts.chronologicalRoom;
   const paddingSaved = compactRhythm ? 4 : 0;
   const rowPx = bodyPx - paddingSaved;
-  if (!opts.forceAuthorHeader && !startsAuthorGroup(above, event) && !entry.ownRun)
+  if (
+    !opts.forceAuthorHeader &&
+    (opts.authorGroupContinues || !startsAuthorGroup(above, event)) &&
+    !entry.ownRun
+  )
     return rowPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
   const gapSaved = compactRhythm ? 8 : 0;

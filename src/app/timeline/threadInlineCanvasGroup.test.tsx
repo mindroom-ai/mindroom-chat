@@ -1,0 +1,274 @@
+// @vitest-environment jsdom
+import { MatrixEvent } from 'matrix-js-sdk';
+import { act, create } from 'react-test-renderer';
+import { expect, it } from 'vitest';
+import { applyCachedReplaceRelations } from '../event-store/cache/eventCacheEditUtils';
+import { mergeThreadRenderEvents } from '../event-store/threads/threadRenderUtils';
+import { STREAM_STATUS_KEY } from '../matrix/protocol/aiRun';
+import { CHAT_UI_ACTION_KEY, readChatUiAction } from '../matrix/protocol/chatUiProtocol';
+import { NO_MODEL_CHANGES } from '../messages/modelChanges';
+import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
+import { agentId, makeUiRoom, roomId, viewerId } from '../ui-actions/testUtils';
+import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
+import { renderTimelineTiles, threadTimelineRowSizing } from './roomTimelineRows';
+import { genuineReplyEventId } from './timelineRowFold';
+import { threadInlineCanvasGroup } from './threadInlineCanvasGroup';
+
+const ROOT = '$thread';
+const START = new Date(2026, 10, 3, 12).getTime();
+const inThread = { rel_type: 'm.thread', event_id: ROOT };
+type ReplyRelation = typeof inThread & {
+  'm.in_reply_to': { event_id: string };
+  is_falling_back?: boolean;
+};
+const answers: ReplyRelation = { ...inThread, 'm.in_reply_to': { event_id: '$prompt' } };
+const text = (body: string) => ({ msgtype: 'm.text', body });
+const event = (
+  id: string,
+  second: number,
+  content: Record<string, unknown>,
+  sender = agentId,
+  type = 'm.room.message'
+) =>
+  new MatrixEvent({
+    event_id: id,
+    type,
+    room_id: roomId,
+    sender,
+    origin_server_ts: START + second * 1000,
+    content,
+  });
+const edit = (id: string, second: number, target: string, body: string, status?: string) =>
+  event(id, second, {
+    ...text(`* ${body}`),
+    'm.relates_to': { rel_type: 'm.replace', event_id: target },
+    'm.new_content': { ...text(body), ...(status && { [STREAM_STATUS_KEY]: status }) },
+  });
+const canvas = (
+  request: Record<string, unknown> = {},
+  relation = answers,
+  second = 23,
+  sender = agentId
+) =>
+  event(
+    '$canvas',
+    second,
+    {
+      msgtype: 'm.notice',
+      body: 'Open the forecast.',
+      'm.relates_to': relation,
+      [CHAT_UI_ACTION_KEY]: {
+        version: 1,
+        action: 'show_canvas',
+        inline: true,
+        requester_id: viewerId,
+        agent_user_id: agentId,
+        room_id: roomId,
+        thread_id: ROOT,
+        canvas: { title: 'Forecast', html: '<p>Mostly sunny</p>' },
+        ...request,
+      },
+    },
+    sender
+  );
+
+const streamedThread = () => [
+  event(ROOT, -10, text('Weather'), viewerId),
+  event('$older', -6, { ...text('Earlier answer'), 'm.relates_to': inThread }),
+  event('$prompt', -1, { ...text('How is tomorrow?'), 'm.relates_to': inThread }, viewerId),
+  event('$prose', 0, {
+    ...text('Checking…'),
+    'm.relates_to': answers,
+    [STREAM_STATUS_KEY]: 'streaming',
+  }),
+  event(
+    '$reaction',
+    1,
+    { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$prose', key: '👍' } },
+    viewerId,
+    'm.reaction'
+  ),
+  edit('$working', 4, '$prose', 'Looking up the forecast.', 'streaming'),
+  edit('$correction', 7, '$older', 'Earlier answer, corrected.'),
+  edit('$partial', 13, '$prose', 'Mostly sunny tomorrow.', 'streaming'),
+  canvas(),
+  edit('$finished', 27, '$prose', 'Mostly sunny with a light breeze.', 'done'),
+];
+
+const messageData = {
+  approvalTimeline: { hiddenEventIds: new Set() },
+  threadSummaryTimeline: { hiddenEventIds: new Set() },
+  secretRequestTimeline: { hiddenEventIds: new Set() },
+  voiceTranscripts: NO_VOICE_TRANSCRIPTS,
+  modelChanges: NO_MODEL_CHANGES,
+} as unknown as TimelineMessageData;
+
+const project = (
+  threadEvents: MatrixEvent[],
+  indexes = threadEvents.map((_, i) => i),
+  options: Partial<Parameters<typeof threadInlineCanvasGroup>[0]> = {}
+) => {
+  const { room } = makeUiRoom();
+  const continuesAfterMetadata = threadInlineCanvasGroup({
+    events: threadEvents,
+    room,
+    threadId: ROOT,
+    viewerId,
+    getContent: (row) => row.getContent(),
+    isSeparate: () => false,
+    ...options,
+  });
+  const sizing = threadTimelineRowSizing({
+    threadEvents,
+    compactLayout: false,
+    continuesAfterMetadata,
+  });
+  const shown: TimelineMessageRow[] = [];
+  const tiles = renderTimelineTiles({
+    threadId: ROOT,
+    threadEvents,
+    continuesAfterMetadata,
+    virtualItems: indexes.map((index) => ({
+      index,
+      key: sizing.getItemKey(index),
+      start: 0,
+      size: sizing.estimateSize(index),
+      end: 0,
+      lane: 0,
+    })),
+    ignoredUsersSet: new Set(),
+    showHiddenEvents: false,
+    timelineSet: room.getUnfilteredTimelineSet(),
+    focusItem: undefined,
+    messageData,
+    renderEvent: (row) => {
+      shown.push(row);
+      return <p>{row.eventId}</p>;
+    },
+    isQuietMarkerRow: () => false,
+    measureElement: () => undefined,
+  });
+  let renderer: ReturnType<typeof create> | undefined;
+  act(() => {
+    renderer = create(<>{tiles}</>);
+  });
+  act(() => renderer?.unmount());
+  return { shown, ...sizing };
+};
+
+it('keeps one author line when an inline canvas arrives during an edited reply and on reopen', () => {
+  const wire = streamedThread();
+  const live = mergeThreadRenderEvents([], wire.slice(0, -2), undefined, ROOT);
+  const prose = live.find((row) => row.getId() === '$prose')!;
+  applyCachedReplaceRelations(live);
+  expect(prose.replacingEventId()).toBe('$partial');
+  const before = project(live);
+  expect(before.shown.map(({ eventId }) => eventId)).toEqual([ROOT, '$older', '$prompt', '$prose']);
+
+  const arrival = mergeThreadRenderEvents(live, wire.slice(-2, -1), undefined, ROOT);
+  // On reopen the final edit is present, but replaces the prose at its original position.
+  const reopened = mergeThreadRenderEvents(
+    [],
+    wire.map(({ event: raw }) => new MatrixEvent(raw)),
+    undefined,
+    ROOT
+  );
+  applyCachedReplaceRelations(reopened);
+  expect(reopened.find((row) => row.getId() === '$prose')?.replacingEventId()).toBe('$finished');
+
+  for (const threadEvents of [arrival, reopened]) {
+    const noticeIndex = threadEvents.findIndex((row) => row.getId() === '$canvas');
+    const notice = threadEvents[noticeIndex]!;
+    expect(genuineReplyEventId(notice)).toBe(genuineReplyEventId(prose));
+    expect(genuineReplyEventId(notice)).toBe('$prompt');
+    expect(readChatUiAction(notice, viewerId, makeUiRoom().room)).toMatchObject({
+      action: 'show_canvas',
+      inline: true,
+      requesterId: viewerId,
+    });
+    expect(threadEvents[noticeIndex - 1]?.getId()).toBe('$partial');
+    const all = project(threadEvents);
+    expect(all.shown.map(({ eventId }) => eventId)).toEqual([
+      ROOT,
+      '$older',
+      '$prompt',
+      '$prose',
+      '$canvas',
+    ]);
+    expect(all.shown.slice(-2).map(({ collapse }) => collapse)).toEqual([false, true]);
+    expect(project(threadEvents, [noticeIndex]).shown[0]?.collapse).toBe(true);
+    expect(all.estimateSize(noticeIndex)).toBe(project([prose, notice]).estimateSize(1));
+  }
+});
+
+const prose = (relation = answers, second = 0, sender = agentId) =>
+  event('$prose', second, { ...text('Forecast'), 'm.relates_to': relation }, sender);
+const metadata = () => edit('$update', 5, '$prose', 'Updated forecast');
+const framedPage = { title: 'Forecast', html: '<p>Mostly sunny</p>' };
+
+const expectSeparate = (rows: MatrixEvent[]) => {
+  const last = rows.length - 1;
+  const { shown } = project(rows, [last]);
+  expect(shown[0]?.collapse).toBe(false);
+};
+
+it.each([
+  ['another member’s request', { requester_id: '@other:example.org' }],
+  ['a malformed canvas', { canvas: { title: 'Forecast' } }],
+  ['a card for the panel', { inline: false }],
+  ['a raw canvas', { canvas: { ...framedPage, raw: true } }],
+  ['a fixed-width canvas', { canvas: { ...framedPage, width: 390 } }],
+])('does not bridge to %s', (_label, options) => {
+  expectSeparate([prose(), metadata(), canvas(options)]);
+});
+
+it.each([
+  ['a different answer', { ...answers, 'm.in_reply_to': { event_id: '$else' } }],
+  ['an empty answer', { ...answers, 'm.in_reply_to': { event_id: '' } }],
+  ['an MSC fallback', { ...answers, is_falling_back: true }],
+  ['another thread', { ...answers, event_id: '$other' }],
+] as const)('does not bridge from prose with %s', (_label, relation) => {
+  expectSeparate([prose(relation), metadata(), canvas()]);
+});
+
+it('requires the same trusted sender', () => {
+  const guest = '@guest:example.org';
+  expectSeparate([prose(answers, 0, viewerId), metadata(), canvas()]);
+  expectSeparate([
+    prose(answers, 0, guest),
+    metadata(),
+    canvas({ agent_user_id: guest }, answers, 23, guest),
+  ]);
+});
+
+it('keeps the usual author group time and date limits', () => {
+  expectSeparate([prose(), metadata(), canvas({}, answers, 120)]);
+  const midnight = (new Date(2026, 10, 4).getTime() - START) / 1000;
+  expectSeparate([
+    prose(answers, midnight - 20),
+    edit('$update', midnight - 10, '$prose', 'Forecast'),
+    canvas({}, answers, midnight),
+  ]);
+});
+
+it('does not look past another message or assume an unloaded predecessor', () => {
+  const marker = event('$marker', 3, { msgtype: 'm.notice', body: 'Note' });
+  expectSeparate([prose(), marker, metadata(), canvas()]);
+  expectSeparate([metadata(), canvas()]);
+  const hiddenState = new MatrixEvent({ ...prose().event, state_key: '' });
+  expectSeparate([hiddenState, metadata(), canvas()]);
+  expectSeparate([canvas(), edit('$later', 24, '$older', 'Updated'), prose(answers, 25)]);
+});
+
+it.each([
+  { openCanvasId: '$canvas' },
+  { loadOlderAt: 0 },
+  { isSeparate: (row: MatrixEvent) => row.getId() === '$prose' },
+  { isSeparate: (row: MatrixEvent) => row.getId() === '$canvas' },
+])('keeps a separate author at a presentation boundary %#', (options) => {
+  const rows = [prose(), metadata(), canvas()];
+  const baseline = threadTimelineRowSizing({ threadEvents: rows, compactLayout: false });
+  const { shown, estimateSize } = project(rows, [2], options);
+  expect(shown[0]?.collapse).toBe(false);
+  expect(estimateSize(2)).toBe(baseline.estimateSize(2));
+});

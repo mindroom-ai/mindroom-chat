@@ -18,7 +18,7 @@ import { useClientConfig } from '../../config/useClientConfig';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
-import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
+import type { ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import { ExternalLinkDialog } from '../../rich-text/ExternalLinkDialog';
 import { IsolatedText, isolateInSentence, ownDirectionLine } from '../../ui/directional';
 import { TipButton } from '../../ui/TipButton';
@@ -37,6 +37,7 @@ import * as css from './canvasHost.css';
 import { buildCanvasDocument, canvasDocumentKey } from './canvasDocument';
 import { SizedInlineCanvasFrame } from './SizedInlineCanvasFrame';
 import { inlineCanvasHeightKey } from './inlineCanvasHeightCache';
+import { isFramedInlineCanvas, readInlineCanvasAction } from './inlineCanvasPresentation';
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
 
@@ -305,7 +306,7 @@ function InlineCanvasPresentation({
     setInlineCanvasCount((count) => count + 1);
     return () => setInlineCanvasCount((count) => count - 1);
   }, [setInlineCanvasCount]);
-  const framed = readOnly || canvas.raw === true || canvas.width !== undefined;
+  const framed = readOnly || isFramedInlineCanvas(canvas);
   const { event, agentUserId } = action;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const openAction = actions && !actions.textRequest ? actions.read(event) : undefined;
@@ -404,9 +405,8 @@ export function InlineCanvasFrame({
   if (!canvasesEnabled(config)) return fallback;
   const room = mx.getRoom(event.getRoomId());
   if (!room) return fallback;
-  const action = readChatUiAction(event, mx.getSafeUserId(), room);
-  if (action?.action !== 'show_canvas' || !action.inline) return fallback;
-  if (action.requesterId !== mx.getSafeUserId()) return fallback;
+  const action = readInlineCanvasAction(event, mx.getSafeUserId(), room);
+  if (!action) return fallback;
   const props = {
     mx,
     room,
