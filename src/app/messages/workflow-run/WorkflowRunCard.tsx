@@ -107,7 +107,6 @@ export function WorkflowRunCard({
     `${DISCLOSURE_KEY_PREFIX}workflow-receipt:${eventId ?? card.run}`
   );
   const panelId = useId();
-  const toggleId = `${panelId}-toggle`;
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const armReveal = useRevealOnOpen(open, toggleRef, panelRef);
@@ -179,7 +178,6 @@ export function WorkflowRunCard({
         <>
           <div className={css.ReceiptHeader}>
             <button
-              id={toggleId}
               ref={toggleRef}
               className={css.Toggle}
               type="button"
@@ -213,11 +211,6 @@ export function WorkflowRunCard({
               <Icon size="50" src={open ? Icons.ChevronTop : Icons.ChevronBottom} aria-hidden />
             </button>
             {graphButton}
-            {graphButton && (
-              // The end gutter activates the same toggle without overlaying Graph or adding a stop.
-              // eslint-disable-next-line jsx-a11y/label-has-associated-control -- The button names itself.
-              <label className={css.ReceiptGutter} htmlFor={toggleId} aria-hidden="true" />
-            )}
           </div>
           <div ref={panelRef} id={panelId} hidden={!open}>
             <div className={css.Body}>

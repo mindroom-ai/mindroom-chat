@@ -238,14 +238,23 @@ export const ReceiptHeader = style({
   position: 'relative',
   isolation: 'isolate',
 });
-export const ReceiptGutter = style({ flex: `0 0 ${space.S200}`, cursor: 'pointer' });
+const receiptEndGutter = space.S200;
+const graphAction = style({
+  flexShrink: 0,
+  maxInlineSize: '100%',
+  selectors: {
+    [`${ReceiptHeader} > &`]: { maxInlineSize: '50%', marginInlineEnd: receiptEndGutter },
+  },
+  '@media': { 'not (pointer: coarse)': { minBlockSize: 0 } },
+});
+export const GraphAction = style([InsetButtonFace, graphAction]);
 export const Toggle = style([
   disclosure.Header,
   {
     flex: 1,
     minInlineSize: 0,
     selectors: {
-      // Only paint spans the header; the two controls and end gutter own separate flow cells.
+      // Keep full-header paint out of hit testing.
       '&::before': {
         content: '""',
         position: 'absolute',
@@ -254,11 +263,17 @@ export const Toggle = style([
         borderRadius: 'inherit',
         pointerEvents: 'none',
       },
+      // Give the toggle only the space reserved by Graph's end margin.
+      [`${ReceiptHeader}:has(> ${graphAction}) > &::after`]: {
+        content: '""',
+        position: 'absolute',
+        insetInlineEnd: 0,
+        inlineSize: receiptEndGutter,
+        insetBlock: 0,
+      },
       // Outrank the shared header in any CSS order so only ::before paints hover and focus.
       [`${ReceiptHeader} > &:hover`]: { background: 'transparent' },
-      [`&:hover::before, ${ReceiptHeader}:has(> ${ReceiptGutter}:hover) > &::before`]: {
-        background: disclosure.HeaderHoverBackground,
-      },
+      '&:hover::before': { background: disclosure.HeaderHoverBackground },
       [`${ReceiptHeader} > &:focus-visible`]: { outline: 'none' },
       '&:focus-visible::before': {
         outline: `2px solid ${color.Primary.Main}`,
@@ -289,13 +304,6 @@ export const ShelfToggle = style([
     },
   },
 ]);
-const graphAction = style({
-  flexShrink: 0,
-  maxInlineSize: '100%',
-  selectors: { [`${ReceiptHeader} > &`]: { maxInlineSize: '50%' } },
-  '@media': { 'not (pointer: coarse)': { minBlockSize: 0 } },
-});
-export const GraphAction = style([InsetButtonFace, graphAction]);
 export const HeaderText = style({ flex: 1, minInlineSize: 0 });
 export const ReceiptTitle = style({
   ...ellipsis,
