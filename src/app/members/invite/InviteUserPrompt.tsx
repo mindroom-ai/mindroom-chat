@@ -212,6 +212,7 @@ function InviteDirectoryRow({
           </Text>
         )}
       </Box>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The bare row recipe preserves touch paint, while aria-disabled lets the pending action retain focus. */}
       <button
         type="button"
         className={classNames(
@@ -687,6 +688,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
               className={css.FilterSegments}
             >
               {FILTERS.map((entry) => (
+                // eslint-disable-next-line mindroom/no-raw-button -- The filter segments share their pressed border and neighboring hit areas.
                 <button
                   key={entry}
                   type="button"
@@ -830,6 +832,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
                     >
                       {moderatorLabel}
                     </Text>
+                    {/* eslint-disable-next-line mindroom/no-raw-button -- The moderation help opener anchors the disclosure beside an independent switch. */}
                     <button
                       type="button"
                       className={css.InfoButton}
@@ -855,6 +858,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
                 )}
               </>
             )}
+            {/* eslint-disable-next-line mindroom/no-raw-button -- The note toggle fits the compact disclosure above its associated field. */}
             <button
               type="button"
               className={css.NoteToggle}

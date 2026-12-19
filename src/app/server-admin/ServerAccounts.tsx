@@ -42,6 +42,7 @@ function AccountRow({ account, onOpen }: AccountRowProps) {
     t('serverAccounts.lastSeen', { date: timeDayMonthYear(lastSeenTs, language) });
 
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The server account tile makes its full description and label the profile target.
     <button type="button" className={css.AccountRow} data-account={userId} onClick={onOpen}>
       <SettingTile
         title={displayName ?? userId}

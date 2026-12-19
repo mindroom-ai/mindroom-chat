@@ -130,6 +130,7 @@ export function RoomTriggerRow(props: Props) {
       data-expanded={open ? 'true' : undefined}
     >
       <div role="heading" aria-level={grouped ? 4 : 3} className={s.RowHeading}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The trigger's name and status form one accordion header with a tracked focus ref. */}
         <button
           ref={toggleRef}
           type="button"

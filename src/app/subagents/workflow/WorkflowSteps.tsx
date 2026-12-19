@@ -173,6 +173,7 @@ const WorkflowStepRow = memo(function WorkflowStepRow({
     reusedLabel ?? (node.status !== 'completed' && !errorBadge ? statusLabel : undefined);
   const hasBadges = Boolean(sessionLabel || errorBadge || visibleStatus || elapsed);
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- A workflow step opens from its entire node status and selection row.
     <button
       type="button"
       className={css.StepRow}

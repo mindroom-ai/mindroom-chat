@@ -35,6 +35,7 @@ export function MultiSelect({
           <span key={item} className={css.Token}>
             <span className={css.Label}>{label}</span>
             {!disabled && !option?.disabled && (
+              // eslint-disable-next-line mindroom/no-raw-button -- Removing a token restores focus to Add without growing the token hit area.
               <button
                 type="button"
                 className={css.TokenRemove}
@@ -54,6 +55,7 @@ export function MultiSelect({
         {...popoverProps}
         label={ariaLabel}
         trigger={
+          // eslint-disable-next-line mindroom/no-raw-button -- Add is the picker opener within the multi-select field's token lane.
           <button {...triggerProps} className={css.AddToken} onClick={toggle}>
             {addLabel ?? t('sharedUi.kit.add')}
           </button>

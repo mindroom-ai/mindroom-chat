@@ -100,6 +100,7 @@ export function SavedViewsPanel({
       : key === matchedSavedView?.id;
     const Glyph = active ? IconCheck : preset ? undefined : IconStar;
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- Saved and preset rows share pressed paint, and the first preset can take focus after deletion.
       <button
         key={key}
         type="button"

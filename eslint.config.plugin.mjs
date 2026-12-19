@@ -121,6 +121,16 @@ export default [
     },
   },
   {
+    files: LINTED_FILES,
+    ignores: TESTS,
+    rules: {
+      'mindroom/no-raw-button': [
+        'error',
+        'Use Button or another shared control from @mindroom/client-sdk/ui for standard actions.',
+      ],
+    },
+  },
+  {
     files: ['**/*.cjs'],
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },

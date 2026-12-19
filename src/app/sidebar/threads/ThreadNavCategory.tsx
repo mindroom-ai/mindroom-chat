@@ -53,6 +53,7 @@ function HeaderToggle({
       <span id={hintId} hidden>
         {hint}
       </span>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The paired thread toggles own their marks and half-gap targets. */}
       <button
         type="button"
         className={css.HeaderToggle}

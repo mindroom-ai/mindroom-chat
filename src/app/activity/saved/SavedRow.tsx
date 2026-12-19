@@ -32,6 +32,7 @@ function SavedPreview({
     </>
   );
   return accessible ? (
+    // eslint-disable-next-line mindroom/no-raw-button -- The saved preview fills the Activity row without absorbing the sibling actions.
     <button type="button" className={css.OpenButton} onClick={onOpen}>
       {content}
     </button>

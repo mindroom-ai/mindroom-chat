@@ -122,6 +122,7 @@ function PastePreview({
         request ? (
           <InlineTextAttachmentLoading />
         ) : media.canOpen ? (
+          // eslint-disable-next-line mindroom/no-raw-button -- The wrapping footer reveals or retries the paste inside the code preview.
           <button
             ref={opener}
             type="button"

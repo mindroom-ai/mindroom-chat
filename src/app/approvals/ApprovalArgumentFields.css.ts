@@ -119,3 +119,5 @@ export const Expanded = style({
   flexDirection: 'column',
   gap: config.space.S200,
 });
+
+export const Retry = style({ textDecoration: 'underline' });

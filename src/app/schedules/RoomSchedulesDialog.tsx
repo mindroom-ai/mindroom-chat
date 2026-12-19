@@ -235,6 +235,7 @@ function ScheduleAccordionItem({
       data-schedule-task-id={task.taskId}
     >
       <div role="heading" aria-level={grouped ? 4 : 3} className={css.RowHeading}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The schedule row header ties its icon, title and status to a tracked disclosure. */}
         <button
           ref={toggleButtonRef}
           type="button"

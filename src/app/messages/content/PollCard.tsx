@@ -165,6 +165,7 @@ export function PollCard({
             const atLimit = multi && selected.length >= parsed.maxSelections && !isSelected;
             const labelId = `${votersId}-answer-${index}`;
             return (
+              // eslint-disable-next-line mindroom/no-raw-button -- The poll option owns the tally bar and radio or checkbox focus model.
               <button
                 key={answer.id}
                 type="button"
@@ -244,11 +245,11 @@ export function PollCard({
           )}
         {showIncomplete && (
           <div className={css.Warning} role="status">
-            {t('featureUi.polls.incomplete')}
+            {t('featureUi.polls.incomplete')}{' '}
             {loadFailed && (
-              <button className={css.Button} type="button" onClick={retry}>
+              <KitButton className={css.ActionButton} onClick={retry}>
                 {t('featureUi.polls.retry')}
-              </button>
+              </KitButton>
             )}
           </div>
         )}
@@ -260,36 +261,33 @@ export function PollCard({
 
         <footer className={css.Actions}>
           {canVote && selected.length > 0 && (
-            <button
-              className={css.Button}
-              type="button"
+            <KitButton
+              className={css.ActionButton}
               disabled={votePending}
               onClick={() => void submitVote([])}
             >
               {t('featureUi.polls.removeVote')}
-            </button>
+            </KitButton>
           )}
           {results.showResults && results.totalVoters > 0 && (
-            <button
-              className={css.Button}
-              type="button"
+            <KitButton
+              className={css.ActionButton}
               data-message-disclosure-toggle=""
               aria-expanded={votersOpen}
               aria-controls={votersId}
               onClick={() => setVotersOpen((value) => !value)}
             >
               {votersOpen ? t('featureUi.polls.hideVoters') : t('featureUi.polls.viewVoters')}
-            </button>
+            </KitButton>
           )}
           {canEdit && (
-            <button className={css.Button} type="button" onClick={() => setEditing(true)}>
+            <KitButton className={css.ActionButton} onClick={() => setEditing(true)}>
               {t('featureUi.polls.editTitle')}
-            </button>
+            </KitButton>
           )}
           {mayClose && (
-            <button
-              className={css.Button}
-              type="button"
+            <KitButton
+              className={css.ActionButton}
               disabled={!canClose}
               onClick={() => {
                 setEndFailed(false);
@@ -297,7 +295,7 @@ export function PollCard({
               }}
             >
               {t('featureUi.polls.closePoll')}
-            </button>
+            </KitButton>
           )}
           {votePending && (
             <span className={css.Status} role="status">

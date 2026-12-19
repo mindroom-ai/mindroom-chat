@@ -23,6 +23,7 @@ vi.mock('./ApprovalArgumentFields.css', () => ({
   Code: 'Code',
   Toggle: 'Toggle',
   Count: 'Count',
+  Retry: 'Retry',
 }));
 const approval = parseToolApprovalContent('io.mindroom.tool_approval', {
   approval_id: 'one',

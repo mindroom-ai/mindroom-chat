@@ -79,6 +79,7 @@ export function Select({
           event.preventDefault();
       }}
       trigger={
+        // eslint-disable-next-line mindroom/no-raw-button -- The select trigger owns field chrome, value truncation and opening-key behavior.
         <button
           {...triggerProps}
           aria-label={ariaLabel}

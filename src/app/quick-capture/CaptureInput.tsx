@@ -237,6 +237,7 @@ export function CaptureInput({
               <span key={`${index}:${image.name}`} className={css.Attachment}>
                 <Icon size="50" src={Icons.Photo} className={css.Muted} />
                 <span className={css.AttachmentName}>{image.name}</span>
+                {/* eslint-disable-next-line mindroom/no-raw-button -- The compact remove target sits beside the filename and leaves composer focus in place on pointer press. */}
                 <button
                   type="button"
                   className={css.AttachmentRemove}

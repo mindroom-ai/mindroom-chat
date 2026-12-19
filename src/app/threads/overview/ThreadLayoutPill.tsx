@@ -39,6 +39,7 @@ function LayoutOption({
       }
     >
       {(ref) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- Layout modes share one animated segmented pill with allocated hit slots.
         <button
           {...bind(() => onSelect(id), ref)}
           type="button"

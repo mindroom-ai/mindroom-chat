@@ -68,6 +68,7 @@ function MermaidDiagramViewer({
         {passive ? (
           diagram
         ) : (
+          // eslint-disable-next-line mindroom/no-raw-button -- The diagram box supplies the measured viewport and initial zoom target.
           <button
             type="button"
             className={mermaidCss.MermaidButton}
@@ -198,6 +199,7 @@ export function MermaidBlock({
             </span>
           )}
           {showToggle && (
+            // eslint-disable-next-line mindroom/no-raw-button -- The diagram/source switch shares the code toolbar and search view state.
             <button
               type="button"
               className={classNames(css.CodeBlockAction, mermaidCss.MermaidToggle)}

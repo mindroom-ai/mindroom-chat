@@ -133,6 +133,7 @@ export default function ResolveOldThreadsDialog({
         <div className={css.Content}>
           <div role="group" aria-label={t('staleThreads.cutoffLabel')} className={css.Cutoff}>
             {STALE_THREAD_CUTOFF_OPTIONS.map((count) => (
+              // eslint-disable-next-line mindroom/no-raw-button -- The equal-width cutoff segments keep pressed paint and are disabled during submission.
               <button
                 key={count}
                 type="button"

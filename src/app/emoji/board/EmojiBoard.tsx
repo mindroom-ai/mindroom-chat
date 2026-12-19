@@ -165,6 +165,7 @@ function ItemButton({ item, client, authMedia }: ItemButtonProps) {
   };
   if (item.type === EmojiType.Emoji) {
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- The fixed Unicode cell exposes its emoji data on the button for delegated click and hover lookup.
       <button className={css.EmojiItem} {...common}>
         {item.data}
       </button>
@@ -172,6 +173,7 @@ function ItemButton({ item, client, authMedia }: ItemButtonProps) {
   }
   const sticker = item.type === EmojiType.Sticker;
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The image and sticker cells keep their media dimensions and expose button data for delegated click and hover lookup.
     <button className={sticker ? css.StickerItem : css.EmojiItem} {...common}>
       <AuthenticatedImage
         client={client}

@@ -164,6 +164,7 @@ export function ThreadApprovalQueue() {
             </KitButton>
           )}
           {context.error && (
+            // eslint-disable-next-line mindroom/no-raw-button -- Retry fits the no-wrap queue status lane beside Review.
             <button type="button" className={css.Chip} onClick={context.refresh}>
               {t('mindroomUi.messages.threadApprovalControls.retryHistory')}
             </button>
@@ -195,6 +196,7 @@ export function ThreadApprovalPermissions() {
   if (!open && grants.length === 0) return null;
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The tag-sized header chip truncates the permission count label and receives focus back from the dialog. */}
       <button
         ref={trigger}
         className={css.HeaderChip}

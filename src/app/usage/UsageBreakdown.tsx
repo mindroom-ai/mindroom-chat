@@ -239,6 +239,7 @@ export function UsageBreakdown({
             const label = tabLabel(tab);
             const isSelected = activeTab === tab;
             return (
+              // eslint-disable-next-line mindroom/no-raw-button -- Usage tabs share one segment and its keyboard focus refs.
               <button
                 key={tab}
                 ref={(el) => {
@@ -280,6 +281,7 @@ export function UsageBreakdown({
 
           return (
             <div key={item.id} className={css.RankCard} data-testid={item.testId}>
+              {/* eslint-disable-next-line mindroom/no-raw-button -- The clipped rank row needs its inset focus ring and full-width disclosure target. */}
               <button
                 type="button"
                 className={css.RankButton}
@@ -366,6 +368,7 @@ export function UsageBreakdown({
 
         {activeTab === 'accounts' && idleAccounts.length > 0 && (
           <>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- Idle accounts uses the dashed count row as its disclosure target. */}
             <button
               type="button"
               className={css.IdleToggle}

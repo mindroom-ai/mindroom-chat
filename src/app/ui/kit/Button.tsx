@@ -20,6 +20,7 @@ export function KitButton({
   ...props
 }: KitButtonProps) {
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The shared Button root provides native form and ref semantics behind the painted face.
     <button
       {...props}
       type={type}

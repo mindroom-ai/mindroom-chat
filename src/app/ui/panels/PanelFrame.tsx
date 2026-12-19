@@ -73,6 +73,7 @@ export function PanelFrameStrip({
   const { t } = useTranslation();
   if (frame.layout === 'folded') {
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- The collapsed panel edge owns the directional tab and opens the panel layout.
       <button
         type="button"
         className={css.Tab}

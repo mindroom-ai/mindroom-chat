@@ -429,8 +429,8 @@ export const ImageViewer = as<'div', ImageViewerProps>(
             style={{ cursor }}
           >
             <div className={css.Picture}>
-              {/* Keep focus here as paging swaps the picture for its loading spinner. */}
               {!onRetry && (
+                // eslint-disable-next-line mindroom/no-raw-button -- The picture button keeps focus during image-to-spinner swaps and separates image hits from backdrop hits.
                 <button
                   ref={pictureRef}
                   type="button"
@@ -487,6 +487,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
         )}
         {paging &&
           STEPS.map((delta) => (
+            // eslint-disable-next-line mindroom/no-raw-button -- The viewer step owns the positioned edge strip and guarded unavailable state.
             <button
               key={delta}
               type="button"

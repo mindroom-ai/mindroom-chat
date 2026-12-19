@@ -30,6 +30,7 @@ export function TriggerHealthNotice({ health, roomId }: Props) {
               : t('mindroomUi.messages.triggerHealthNotice.recoveredTitle')}
           </span>
           {roomId && currentRoom?.roomId === roomId ? (
+            // eslint-disable-next-line mindroom/no-raw-button -- The bidi identifier is a code label and the exact modal focus-return anchor.
             <button
               type="button"
               className={css.TriggerButton}

@@ -86,25 +86,18 @@ export const Separator = style({
   userSelect: 'none',
 });
 
-export const InlineLink = style([
-  DefaultReset,
-  {
-    color: color.Primary.Main,
-    fontSize: config.fontSize.T300,
-    fontWeight: 500,
-    lineHeight: config.lineHeight.T300,
-    cursor: 'pointer',
-    borderRadius: config.radii.R300,
-    transition: transition(['color', 'opacity']),
-    ':focus-visible': focusRing,
-    selectors: {
-      '&:hover': {
-        textDecoration: 'underline',
-        textUnderlineOffset: toRem(2),
-      },
+export const InlineLink = style({
+  borderRadius: config.radii.R300,
+  textUnderlineOffset: toRem(2),
+  selectors: {
+    '&&': {
+      color: color.Primary.Main,
+      fontSize: config.fontSize.T300,
+      fontWeight: 500,
+      lineHeight: config.lineHeight.T300,
     },
   },
-]);
+});
 
 export const Subtitle = style({
   marginBlockStart: config.space.S100,

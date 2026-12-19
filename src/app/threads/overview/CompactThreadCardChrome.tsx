@@ -124,6 +124,7 @@ function CompactBlockSpacer(props: {
   const { row, scrollRef } = props;
   const { t } = useTranslation();
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The spacer bridges virtual rows according to keyboard travel direction.
     <button
       type="button"
       aria-label={t('threadNav.moreThreads', { count: row.ids.length })}

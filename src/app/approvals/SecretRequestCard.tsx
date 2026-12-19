@@ -291,6 +291,7 @@ function SecretRequestAnswer({
             const selected = keep === name;
             const Marker = selected ? IconCircleDot : IconCircle;
             return (
+              // eslint-disable-next-line mindroom/no-raw-button -- Keep-for radios lay out their marker and wrapping label directly on the segment.
               <button
                 key={name}
                 type="button"

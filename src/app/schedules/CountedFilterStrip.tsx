@@ -22,6 +22,7 @@ export function CountedFilterStrip<T extends string>({
   return (
     <div role="group" aria-label={label} className={css.FilterBar}>
       {options.map(([id, name, count]) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- Counted filters form one row of adjacent pressed chips.
         <button
           key={id}
           type="button"

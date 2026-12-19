@@ -21,6 +21,7 @@ import { useCallViewFloats, useExpandCallWindow } from '../window/callWindowStat
 import { openTranscriptPanel, useCallTranscript } from './transcriptPanel';
 import { useExternalCallTitle } from './useExternalCallTitle';
 import { useLiveTranscript } from './useLiveTranscript';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './CallRow.css';
 
 type RowProps = { room: Room; rowEvent: MatrixEvent; row: CallRowContent };
@@ -51,15 +52,14 @@ function EndedCallRow({ room, rowEvent, row }: RowProps) {
         )}
       </div>
       {transcriptEventId && (
-        <button
-          type="button"
+        <InlineAction
           className={css.Link}
           onClick={() => navigateRoomThread(room.roomId, rowEvent.getId() ?? '', transcriptEventId)}
         >
           <Text as="span" size="T300">
             {t('featureUi.calls.row.notes')}
           </Text>
-        </button>
+        </InlineAction>
       )}
     </div>
   );

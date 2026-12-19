@@ -116,6 +116,7 @@ const WorkflowNodeCard = memo(function WorkflowNodeCard({
   ].filter(Boolean);
 
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The node owns the selected graph face and its connection geometry.
     <button
       type="button"
       className={css.Chip}

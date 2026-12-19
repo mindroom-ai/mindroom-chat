@@ -339,6 +339,7 @@ export function ThreadActionsMenu({
           );
         })}
         {tagsEditable && !showOptions && (
+          // eslint-disable-next-line mindroom/no-raw-button -- Add Tag opens the inline editor without closing the menu or stealing a pill target.
           <button
             ref={addTagRef}
             className={AddTag}

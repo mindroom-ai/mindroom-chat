@@ -106,6 +106,7 @@ function ActionRow({
   return (
     <li className={css.TimelineItem}>
       <div className={css.ActionRow}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The marker-aligned row expands grouped calls or receives focus back from the detail dialog. */}
         <button
           type="button"
           className={css.ActionButton}
