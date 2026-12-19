@@ -564,8 +564,6 @@ const appendStoredEvents = (
   const work = async () => {
     try {
       const db = await opening.promise;
-      // Reads that joined the same pending open get to queue before the write.
-      if (opening.pendingReads > 0) await Promise.resolve();
       if (!isActive()) return;
       assertCurrentOpening(opening, databaseOpening);
       liveWriteSequence += 1;
@@ -575,7 +573,6 @@ const appendStoredEvents = (
       const eventStore = tx.objectStore(EVENT_STORE);
       const metaStore = tx.objectStore(META_STORE);
       const stats = { ...((await metaStore.get(STATS_KEY)) ?? EMPTY_STATS) };
-      if (!isActive()) return;
       stats.droppedEventCount = (stats.droppedEventCount ?? 0) + droppedEventCount;
 
       await Promise.all(events.map((stored) => eventStore.add(stored)));
@@ -589,7 +586,6 @@ const appendStoredEvents = (
       let cursor = await eventStore.openCursor();
       while (
         cursor &&
-        isActive() &&
         (stats.eventCount > DEEP_TRACE_MAX_EVENTS || stats.byteCount > DEEP_TRACE_MAX_BYTES)
       ) {
         stats.eventCount -= 1;
@@ -600,7 +596,6 @@ const appendStoredEvents = (
       stats.oldestAt = cursor?.value.at ?? (stats.eventCount > 0 ? stats.newestAt : null);
       if (stats.eventCount === 0) stats.newestAt = null;
 
-      if (!isActive()) return;
       await metaStore.put(stats, STATS_KEY);
       await tx.done;
     } finally {
@@ -610,7 +605,7 @@ const appendStoredEvents = (
   return withIdbTimeout(work(), 'flush', () => {
     timedOut = true;
     if (!abortTransaction(tx)) onUncertainCommit();
-    if (isCurrent()) releaseDatabase(opening);
+    releaseDatabase(opening);
   });
 };
 
@@ -1442,23 +1437,43 @@ const recoverPersistence = (target: Runtime, event: StoredDeepTraceEvent): void 
   if (!target.unavailable || target.flushFailures <= MAX_FLUSH_RETRIES || target.flushPromise)
     return;
   // Stop and Clear both abandon the flush slot, even if the transaction has not settled.
-  const ownsRecovery = (): boolean =>
-    target.flushPromise === recovery && getDeepTraceEnabled(target.storage);
+  const isCurrent = (): boolean => target.flushPromise === recovery;
+  const canProbe = (): boolean => isCurrent() && getDeepTraceEnabled(target.storage);
   const recovery = Promise.resolve()
     .then(async () => {
-      if (!ownsRecovery()) return;
+      if (!canProbe()) return;
       let opening: DatabaseOpening | undefined;
+      let tx: IDBPTransaction<DeepTraceDB, typeof TRACE_STORES, 'readwrite'> | undefined;
+      let timedOut = false;
+      const probe = async (opening: DatabaseOpening): Promise<boolean> => {
+        const db = await opening.promise;
+        // Let reads that joined the same pending open queue first.
+        if (opening.pendingReads > 0) await Promise.resolve();
+        if (timedOut || !canProbe()) return false;
+        assertCurrentOpening(opening, databaseOpening);
+        // Exercise the live write scope without leaving an event or touching stats.
+        tx = db.transaction(TRACE_STORES, 'readwrite');
+        void tx.done.catch(() => undefined);
+        const events = tx.objectStore(EVENT_STORE);
+        const key = await events.add(event);
+        await events.delete(key);
+        await tx.done;
+        return true;
+      };
       try {
-        // Write only the new lifecycle event, not the memory tail or an uncertain batch.
         opening = getDatabase();
-        await appendStoredEvents(opening, [event], 0, ownsRecovery, () => undefined);
+        const committed = await withIdbTimeout(probe(opening), 'flush', () => {
+          timedOut = true;
+        });
+        if (!committed || !canProbe()) return;
       } catch (error: unknown) {
-        if (!ownsRecovery()) return;
+        // A synchronous request failure does not auto-abort the preceding add.
+        abortTransaction(tx);
+        if (!isCurrent()) return;
         if (opening) releaseDatabase(opening);
-        retainFailure(target, 'flush', error);
+        if (getDeepTraceEnabled(target.storage)) retainFailure(target, 'flush', error);
         return;
       }
-      if (!ownsRecovery()) return;
       target.unavailable = false;
       target.flushFailures = 0;
       target.flushPromise = undefined;

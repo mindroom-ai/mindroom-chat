@@ -581,6 +581,10 @@ describe('deep diagnostic trace storage failure', () => {
       new Promise<void>((resolve) => {
         setImmediate(resolve);
       });
+    const foreground = () => {
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pageshow'));
+    };
     // Keep the real transaction and its abort behavior; hide only the completion signal.
     const withholdNextCommit = (db: IDBPDatabase) => {
       const committed = deferred<void>();
@@ -910,8 +914,7 @@ describe('deep diagnostic trace storage failure', () => {
         if (phase === 'write') expect(abort).toHaveBeenCalledOnce();
         await resumeOpen?.();
         vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-        window.dispatchEvent(new Event('pagehide'));
-        window.dispatchEvent(new Event('pageshow'));
+        foreground();
         await nextTurn();
         expect(mocks.openDB).toHaveBeenCalledOnce();
         expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
@@ -996,6 +999,78 @@ describe('deep diagnostic trace storage failure', () => {
       expect(window.localStorage.getItem(failureKey)).toBe(failure);
     });
 
+    it('stays memory-only when the persisted opt-in cannot be read as the probe opens', async () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      (await exhaustEventWrites()).mockRestore();
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      const db = await openDB(trace.DEEP_TRACE_DB_NAME);
+      const opening = deferred<IDBPDatabase>();
+      mocks.openDB.mockReturnValueOnce(opening.promise);
+      foreground();
+      await nextTurn();
+      expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(true);
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+        throw new DOMException('Synthetic storage read failure', 'SecurityError');
+      });
+      opening.resolve(db);
+      await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+      expect(trace.getDeepTraceEnabled()).toBe(true);
+      expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
+      trace.recordDeepTraceEvent('test.after_skipped_probe', undefined, { flush: true });
+      expect((await trace.readDeepTraceSnapshot()).events.map(({ name }) => name)).not.toContain(
+        'test.after_skipped_probe'
+      );
+    });
+
+    it('does not repopulate the live ring after an independent wipe while recovery is opening', async () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      (await exhaustEventWrites()).mockRestore();
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      const db = await openDB(trace.DEEP_TRACE_DB_NAME);
+      const otherTab = await openDB(trace.DEEP_TRACE_DB_NAME);
+      const opening = deferred<IDBPDatabase>();
+      mocks.openDB.mockReturnValueOnce(opening.promise);
+      foreground();
+      try {
+        await nextTurn();
+        expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
+        trace.recordDeepTraceEvent('test.during_probe', undefined, { flush: true });
+        const wipe = otherTab.transaction(['events', 'meta'], 'readwrite');
+        await Promise.all([
+          wipe.objectStore('events').clear(),
+          wipe.objectStore('meta').clear(),
+          wipe.done,
+        ]);
+        opening.resolve(db);
+        await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('recording'));
+        expect(await otherTab.getAll('events')).toEqual([]);
+        expect(await otherTab.get('meta', 'stats')).toBeUndefined();
+        expect(trace.readDeepTraceMemorySnapshot().events.map(({ name }) => name)).toContain(
+          'lifecycle.pageshow'
+        );
+      } finally {
+        opening.resolve(db);
+        otherTab.close();
+      }
+    });
+
+    it('rolls back the probe when delete throws in the live write scope', async () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      (await exhaustEventWrites()).mockRestore();
+      const before = await trace.readDeepTraceSnapshot();
+      const deleteEvent = IDBObjectStore.prototype.delete;
+      const deleteSpy = vi.spyOn(IDBObjectStore.prototype, 'delete');
+      deleteSpy.mockImplementation(function (this: IDBObjectStore, key) {
+        if (this.transaction.objectStoreNames.contains('meta')) {
+          throw new DOMException('Synthetic delete failure', 'UnknownError');
+        }
+        return deleteEvent.call(this, key);
+      });
+      foreground();
+      await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+      expect(await trace.readDeepTraceSnapshot()).toEqual(before);
+    });
+
     it.each(['clear', 'opt-out', 'storage opt-out'])(
       'ignores the completion of a foreground write after %s',
       async (boundary) => {
@@ -1006,10 +1081,6 @@ describe('deep diagnostic trace storage failure', () => {
         const db = await openDB(trace.DEEP_TRACE_DB_NAME);
         const write = withholdNextCommit(db);
         tracked.openLive.mockResolvedValueOnce(db);
-        const foreground = () => {
-          window.dispatchEvent(new Event('pagehide'));
-          window.dispatchEvent(new Event('pageshow'));
-        };
         foreground();
         await write.committed;
         expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
@@ -1028,9 +1099,9 @@ describe('deep diagnostic trace storage failure', () => {
           expect((await trace.readDeepTraceSnapshot()).events).toEqual([]);
           foreground();
           await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('recording'));
-          expect((await trace.readDeepTraceSnapshot()).events.map(({ name }) => name)).toEqual([
-            'lifecycle.pageshow',
-          ]);
+          expect((await trace.readDeepTraceSnapshot()).events).toEqual([]);
+          const memory = trace.readDeepTraceMemorySnapshot();
+          expect(memory.events.at(-1)?.name).toBe('lifecycle.pageshow');
         } else {
           if (boundary === 'opt-out') await trace.setDeepTraceEnabled(false);
           else {
