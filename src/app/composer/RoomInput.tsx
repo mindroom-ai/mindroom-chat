@@ -412,7 +412,8 @@ export function RoomInput({
   } | null>(null);
   const actionsTriggerRef = useRef<HTMLButtonElement>(null);
   const pollFocusAfterClose = useRef<typeof pollRequest>(null);
-  const pollDestination = `${roomId}:${threadId ?? 'room'}:${threadingEnabled}:${replyDraft?.eventId ?? ''}`;
+  const pollDestinationWithoutReply = `${roomId}:${threadId ?? 'room'}:${threadingEnabled}:`;
+  const pollDestination = `${pollDestinationWithoutReply}${replyDraft?.eventId ?? ''}`;
   const openPollEditor = useCallback(
     (initialQuestion = '', opener?: HTMLButtonElement) =>
       setPollRequest({ destination: pollDestination, initialQuestion, opener }),
@@ -601,15 +602,15 @@ export function RoomInput({
       roomId: string;
       replyDraft?: IReplyDraft;
     }) => {
-      if (!ownsReplyDraft()) return;
+      if (!ownsReplyDraft()) return false;
       const target = replyRoomId === roomId ? replyAtom : composerReplyDraftAtom(replyRoomId, view);
       // A reply chosen after this send started stays for the next message.
       const matchesReply = appDraftView === undefined ? hasMatchingReplyDraft : Object.is;
-      if (consumed && matchesReply(consumed, store.get(target))) {
-        store.set(target, undefined);
-        // The composer may show another room by now; its kept reply goes too.
-        if (userId && view === undefined) keepReplyDraft(userId, replyRoomId, undefined);
-      }
+      if (!consumed || !matchesReply(consumed, store.get(target))) return false;
+      store.set(target, undefined);
+      // The composer may show another room by now; its kept reply goes too.
+      if (userId && view === undefined) keepReplyDraft(userId, replyRoomId, undefined);
+      return true;
     },
     [appDraftView, ownsReplyDraft, replyAtom, roomId, store, userId, view]
   );
@@ -1686,7 +1687,17 @@ export function RoomInput({
             threadingEnabled={threadingEnabled}
             replyDraft={replyDraft}
             initialQuestion={pollRequest.initialQuestion}
-            onReplyConsumed={clearReplyDraft}
+            onReplyConsumed={(context) => {
+              if (!clearReplyDraft(context)) return;
+              const closed = pollFocusAfterClose.current;
+              // This successful submission consumed the reply without changing panes.
+              if (closed && closed === pollRequest && context.roomId === roomId) {
+                pollFocusAfterClose.current = {
+                  ...closed,
+                  destination: pollDestinationWithoutReply,
+                };
+              }
+            }}
             onRoomMessageSent={onRoomMessageSent}
             onClose={closePollEditor}
           />

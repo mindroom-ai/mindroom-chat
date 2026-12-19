@@ -9,6 +9,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { sendRoomMessage } from '../helpers/matrix';
+import { fillPollEditor, openComposerPoll, pollEventId } from '../helpers/polls';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // A letter typed while the focus is outside the composer moves the focus to the composer and
@@ -55,19 +56,19 @@ const openRoom = async (page: Page, name: string, where: 'room' | 'thread' = 'ro
   await expect(composer).toBeVisible({ timeout: 30_000 });
   const message = page.getByText(MESSAGE, { exact: true }).last();
   await expect(message).toBeVisible();
-  return { composer, message };
+  return { composer, message, roomId, rootId, user };
 };
 
 const openBesideThread = async (page: Page, name: string) => {
   await page.addInitScript(() => localStorage.setItem('mindroom.threadColumn.layout', '"beside"'));
-  const { composer: thread } = await openRoom(page, name, 'thread');
+  const { composer: thread, roomId, rootId, user } = await openRoom(page, name, 'thread');
   const column = page.getByTestId('thread-column');
   const threadFooter = column.locator('[data-footer-of="thread"]');
   const roomFooter = page.locator('[data-footer-of="room"]');
   const room = roomFooter.locator('[data-editable-name="RoomInput"]');
   await expect(column.getByRole('separator')).toBeVisible();
   await expect(room).toBeVisible();
-  return { room, roomFooter, thread, threadFooter };
+  return { room, roomFooter, thread, threadFooter, column, roomId, rootId, user };
 };
 
 /**
@@ -193,6 +194,56 @@ test('typing immediately after canceling a poll stays in the beside thread', asy
   await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.keyboard.press('Tab');
   await expect(threadFooter.getByRole('button', { name: 'Emoji', exact: true })).toBeFocused();
+});
+
+test('typing immediately after a reply poll stays in the beside thread', async ({ page }) => {
+  const { room, thread, threadFooter, column, roomId, rootId, user } = await openBesideThread(
+    page,
+    'thread_reply_poll'
+  );
+  const replyId = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Bring a notebook to the workshop.',
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: rootId,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: rootId },
+    },
+  });
+  await room.fill('Room draft: moss.');
+  await thread.fill('Thread draft: chalk.');
+  const reply = column.locator(`[data-message-id="${replyId}"]`);
+  await reply.hover();
+  await reply.getByRole('button', { name: 'Reply', exact: true }).click();
+  const cancelReply = threadFooter.getByRole('button', { name: 'Cancel reply', exact: true });
+  await expect(cancelReply).toBeVisible();
+
+  await openComposerPoll(page, threadFooter);
+  const question = 'Which notebook should we bring?';
+  await fillPollEditor(page, question, ['Blue', 'Green']);
+  const dialog = page.getByRole('dialog', { name: 'Create poll', exact: true });
+  // Wait on the removal itself, before a deferred dialog fallback can repair focus.
+  const closed = await dialog.evaluateHandle((modal) => ({
+    focusLabel: new Promise<string | null>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (modal.isConnected) return;
+        observer.disconnect();
+        resolve(document.activeElement?.getAttribute('aria-label') ?? null);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }),
+  }));
+  await dialog.getByRole('button', { name: 'Create poll', exact: true }).click();
+  const focusLabel = await closed.evaluate((result) => result.focusLabel);
+  await page.keyboard.type('Followup');
+
+  await expect(cancelReply).toHaveCount(0);
+  const poll = column.locator('[data-poll-card]').filter({ hasText: question });
+  await pollEventId(poll);
+  expect.soft(focusLabel).toBe('More actions');
+  await expect.soft(room).toHaveText('Room draft: moss.');
+  await expect.soft(thread).toHaveText('Thread draft: chalk.Followup');
 });
 
 test('tablet formatting reveal and hide do not wake an idle beside-thread editor', async ({
