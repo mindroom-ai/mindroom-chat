@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ButtonFace, touchBlockReach } from './Button.css';
+import { ButtonFace } from './Button.css';
 
 export const List = style({
   display: 'grid',
@@ -47,7 +47,6 @@ export const ActionsStacked = style({
   flexDirection: 'column',
   alignItems: 'stretch',
   gap: toRem(8),
-  vars: { [touchBlockReach]: toRem(4) },
 });
 globalStyle(`${ActionsStacked} > button:only-child`, {
   '@media': { '(pointer: fine)': { alignSelf: 'flex-end', minInlineSize: 'min(100%, 7rem)' } },

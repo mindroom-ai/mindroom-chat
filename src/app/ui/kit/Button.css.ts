@@ -6,9 +6,7 @@ import { BUILTIN_DARK_THEMES, inDarkTheme } from '../../preferences/themeNames';
 import { MIN_TARGET, touchTarget } from '../styles/touchTarget';
 import { ControlFocus } from './Fields.css';
 
-// Reach caps for direct recipe consumers that do not have a separate native hit box.
-export const touchInlineReach = createVar();
-export const touchBlockReach = createVar();
+// Size-specific reach for direct recipe consumers without a separate native hit box.
 const defaultTouchBlockReach = createVar();
 
 const coarse = '(pointer: coarse)';
@@ -131,8 +129,8 @@ export const Button = recipe({
   base: [
     ControlFocus,
     // Direct recipe links keep their old reach; native buttons have an in-flow hit box.
-    touchTarget(`calc(${fallbackVar(touchInlineReach, toRem(4))} + 1px)`, ':not(button)', {
-      blockReach: `calc(${fallbackVar(touchBlockReach, defaultTouchBlockReach, toRem(4))} + 1px)`,
+    touchTarget(`calc(${toRem(4)} + 1px)`, ':not(button)', {
+      blockReach: `calc(${fallbackVar(defaultTouchBlockReach, toRem(4))} + 1px)`,
     }),
     {
       vars: { [faceFill]: 'transparent', [faceLine]: 'transparent', [faceShadow]: 'none' },

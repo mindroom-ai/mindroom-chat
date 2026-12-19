@@ -6,7 +6,6 @@ import {
   type GlobalStyleRule,
 } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { touchInlineReach } from '../ui/kit/Button.css';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
@@ -260,7 +259,6 @@ export const EntryTools = style({
   ...strip,
   minBlockSize: toRem(34),
   columnGap: toRem(4),
-  vars: { [touchInlineReach]: toRem(2) },
 });
 
 const EntryButton = style({
@@ -523,7 +521,6 @@ export const PeekActions = style({
   columnGap: toRem(6),
   rowGap: toRem(6),
   flexWrap: 'wrap',
-  vars: { [touchInlineReach]: toRem(3) },
   '@media': { '(pointer: coarse)': { rowGap: toRem(12) } },
 });
 

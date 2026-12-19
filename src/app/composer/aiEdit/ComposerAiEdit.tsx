@@ -37,7 +37,7 @@ function SelectionActions({ ai }: { ai: AiEdit }) {
       <KitButton
         tone="primary"
         size="sm"
-        className={css.FloatingPillButton}
+        className={css.ActionButton}
         before={<IconSparkles size={13} stroke={1.8} aria-hidden />}
         {...selectionPress}
         onClick={() => ai.submit('fix')}
@@ -49,7 +49,7 @@ function SelectionActions({ ai }: { ai: AiEdit }) {
         <KitButton
           fill="None"
           size="sm"
-          className={css.FloatingPillButton}
+          className={css.ActionButton}
           before={<Icon size="100" src={Icons.Mic} aria-hidden />}
           {...selectionPress}
           onClick={ai.speak}
@@ -60,7 +60,7 @@ function SelectionActions({ ai }: { ai: AiEdit }) {
       <KitButton
         fill="None"
         size="sm"
-        className={css.FloatingPillButton}
+        className={css.ActionButton}
         {...selectionPress}
         onClick={() => ai.open(true)}
       >
