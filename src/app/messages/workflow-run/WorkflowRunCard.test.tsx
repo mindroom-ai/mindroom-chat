@@ -17,6 +17,7 @@ import {
   type WorkflowRunCard as WorkflowRunCardData,
 } from '../../matrix/protocol/workflowRunContent';
 import { parseWorkflowFrame, parseWorkflowRunGraph } from '../../matrix/protocol/workflowFrame';
+import { KitButton } from '../../ui/kit/Button';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
 import frames from '../live/__fixtures__/workflow-frames-v1.json';
 import { RenderMessageContent } from '../content/RenderMessageContent';
@@ -740,6 +741,7 @@ describe('WorkflowRunCard', () => {
     const outerKeyDown = vi.fn();
     const wrap = (card: ReturnType<typeof makeCard>) => (
       <div onKeyDown={outerKeyDown}>
+        <KitButton data-testid="ref-kit-primary" type="button" size="sm" tone="primary" fill="Soft" />
         <Button data-testid="ref-primary" type="button" size="300" variant="Primary" fill="Soft" />
         <Button
           data-testid="ref-secondary"
@@ -764,7 +766,7 @@ describe('WorkflowRunCard', () => {
     expect(primaryClass).not.toBe(secondaryClass);
     const graphButton = screen.getByRole('button', { name: 'Graph' });
     const toggle = receiptToggle();
-    expect(graphButton.className).toContain(primaryClass);
+    expect(graphButton.className).toContain(screen.getByTestId('ref-kit-primary').className);
     expect(graphButton.parentElement).toBe(toggle.parentElement);
     expect(toggle.querySelector('button')).toBeNull();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');

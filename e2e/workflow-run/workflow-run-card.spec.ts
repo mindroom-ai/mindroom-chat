@@ -96,7 +96,20 @@ test.describe('workflow run cards fixture', () => {
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await panel.getByRole('button', { name: 'Close', exact: true }).click();
 
-      const headerBox = (await toggle.locator('..').boundingBox())!;
+      const header = toggle.locator('..');
+      const beforeHeader = (await header.boundingBox())!;
+      const beforeGraph = (await graph.boundingBox())!;
+      expect(beforeGraph.y).toBeGreaterThan(beforeHeader.y);
+      await page.mouse.click(
+        beforeGraph.x + beforeGraph.width / 2,
+        (beforeHeader.y + beforeGraph.y) / 2
+      );
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(panel).toHaveCount(0);
+      await toggle.press('Enter');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      const headerBox = (await header.boundingBox())!;
       const graphBox = (await graph.boundingBox())!;
       await page.mouse.click(
         (graphBox.x + graphBox.width + headerBox.x + headerBox.width) / 2,
@@ -215,6 +228,78 @@ test.describe('finished workflow receipt touch ownership', () => {
       await expect(panel).toHaveCount(opensGraph ? 1 : 0);
       if (opensGraph) await expect(panel).toBeVisible();
     });
+  }
+
+  for (const dir of ['ltr', 'rtl'] as const) {
+    for (const point of ['graph-inline-end', 'gutter-mid', 'gutter-inline-end'] as const) {
+      const title = `dispatches a receipt trailing-edge ${point} tap in ${dir} @webkit`;
+      test(title, async ({ page }) => {
+        await page.goto(`/e2e/fixtures/workflow-run.html?lang=en&dir=${dir}`);
+        await page.evaluate(
+          ({ dir, zoom }) => {
+            document.documentElement.dir = dir;
+            document.documentElement.style.fontSize = `${zoom}%`;
+          },
+          { dir, zoom: PAGE_ZOOM_MIN }
+        );
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+        const receipt = page
+          .getByRole('region', { name: 'Run cards' })
+          .getByRole('region', { name: 'Review API contract changes' });
+        const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
+        const graph = receipt.getByRole('button', { name: 'Graph', exact: true });
+        const panel = page.getByTestId('workflow-panel');
+        const details = receipt.getByText(/Compare the sample API contract/);
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(panel).toHaveCount(0);
+        await graph.scrollIntoViewIfNeeded();
+
+        const { x, y, direction } = await graph.evaluate((button, aim) => {
+          const header = button.parentElement!;
+          const direction = getComputedStyle(header).direction;
+          const rtl = direction === 'rtl';
+          const row = header.getBoundingClientRect();
+          const box = button.getBoundingClientRect();
+          const graphEnd = rtl ? box.left : box.right;
+          const rowEnd = rtl ? row.left : row.right;
+          const x = {
+            'graph-inline-end': rtl ? Math.ceil(graphEnd + 1) : Math.floor(graphEnd - 1),
+            'gutter-mid': Math.round((graphEnd + rowEnd) / 2),
+            'gutter-inline-end': rtl ? Math.ceil(rowEnd + 1) : Math.floor(rowEnd - 1),
+          }[aim];
+          return { x, y: Math.round(box.top + box.height / 2), direction };
+        }, point);
+        expect(direction).toBe(dir);
+        const opensGraph = point === 'graph-inline-end';
+        const action = opensGraph ? graph : toggle;
+        const cssHit = await action.evaluate(
+          (button, { x, y }) => document.elementFromPoint(x, y)?.closest('button') === button,
+          { x, y }
+        );
+        expect(cssHit).toBe(true);
+        const inputs = await action.evaluateHandle((button) => {
+          const seen: string[] = [];
+          const record = (event: Event) => {
+            const hit = event.target instanceof Element && event.target.closest('button') === button;
+            seen.push(`${event.type}:${String(event.isTrusted && hit)}`);
+          };
+          document.addEventListener('touchstart', record, true);
+          document.addEventListener('click', record, true);
+          return seen;
+        });
+        await page.touchscreen.tap(x, y);
+        await expect.poll(() => inputs.evaluate((seen) => seen)).toEqual([
+          'touchstart:true',
+          'click:true',
+        ]);
+        await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
+        await expect(details).toBeVisible({ visible: !opensGraph });
+        await expect(panel).toHaveCount(opensGraph ? 1 : 0);
+        if (opensGraph) await expect(panel).toBeVisible();
+      });
+    }
   }
 });
 
