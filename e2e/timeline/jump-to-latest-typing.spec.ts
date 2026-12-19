@@ -307,6 +307,11 @@ const verifyJumpToLatestStableWithTyping = async (
   await waitForTypingStrip(typingStrip);
   const typingJumpBox = await boundsOf(jumpToLatest, 'Jump to Latest (typing visible)');
   const stripBox = await boundsOf(typingStrip, 'Typing strip');
+  const composer = await boundsOf(
+    threadFooter.locator('[data-composer-expanded]'),
+    'Thread composer'
+  );
+  expect(composer.top - stripBox.bottom, 'gap from typing strip to composer').toBeCloseTo(8, 0);
   await expect
     .poll(async () => {
       const insets = await readThreadInsets(page);
@@ -331,6 +336,19 @@ const verifyJumpToLatestStableWithTyping = async (
     expect(Math.abs(stripBox.top - typingJumpBox.top)).toBeLessThanOrEqual(2);
   }
   await expectMinimapStill('typing-visible');
+
+  if (label === 'phone') {
+    // The close target fills the gap without taking presses inside the composer.
+    const closeHits = await typingStrip
+      .getByRole('button', { name: 'Drop Typing Status' })
+      .evaluate((button, composerTop) => {
+        const { x, width } = button.getBoundingClientRect();
+        return [composerTop - 43, composerTop - 1, composerTop + 1].map((y) =>
+          button.contains(document.elementFromPoint(x + width / 2, y))
+        );
+      }, composer.top);
+    expect(closeHits).toEqual([true, true, false]);
+  }
 
   await stopTyping();
   await expect(typingStrip).toHaveCount(0, { timeout: 30_000 });
@@ -366,6 +384,7 @@ const verifyJumpToLatestStableWithTyping = async (
   const jobsJumpBox = await boundsOf(jumpToLatest, 'Jump to Latest (jobs visible)');
   const jobsBox = await boundsOf(jobsBar, 'Background jobs bar');
   expect(jobsBox.top - jobsJumpBox.bottom).toBeGreaterThanOrEqual(15);
+  expect(composer.top - jobsBox.bottom, 'gap from jobs bar to composer').toBeCloseTo(8, 0);
   await expectMinimapStill('jobs-visible');
 
   await publishBackgroundJobs([]);

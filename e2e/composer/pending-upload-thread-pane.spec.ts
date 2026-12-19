@@ -370,10 +370,15 @@ for (const phone of [false, true]) {
     if (!rowBox || !boardBox || !stackBox || !jobsBox) {
       throw new Error('Expected both panels and the jobs dock');
     }
-    expect(rowBox.y + rowBox.height).toBeLessThan(boardBox.y);
-    // The stack clips the staged board if the two panels do not fit at once.
-    expect(stackBox.y + stackBox.height).toBeLessThanOrEqual(jobsBox.y);
-    if (phone) await shot(page, 'queued-row-with-staged-followups');
+    if (phone) {
+      expect(rowBox.y + rowBox.height).toBeLessThan(boardBox.y);
+      // The stack clips the staged board if the two panels do not fit at once.
+      expect(stackBox.y + stackBox.height).toBeLessThanOrEqual(jobsBox.y);
+      await shot(page, 'queued-row-with-staged-followups');
+    } else {
+      expect(boardBox.y - (rowBox.y + rowBox.height)).toBeCloseTo(8, 0);
+      expect(jobsBox.y - (boardBox.y + boardBox.height)).toBeCloseTo(8, 0);
+    }
 
     await cancel.click();
     await expect(row).toHaveCount(0);

@@ -7,6 +7,7 @@ import {
   glassOutline,
   glassSurface,
 } from '../../ui/styles/Glass.css';
+import { composerStackGap } from '../../ui/styles/RoomOverlay.css';
 import { globalTouchTarget } from '../../ui/styles/touchTarget';
 import { ConversationTool, ConversationTools } from '../RoomInput.css';
 
@@ -18,7 +19,7 @@ export const Container = style({
   display: 'flex',
   flexDirection: 'column',
   gap: config.space.S100,
-  marginBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
 });
 
 // Floating recording bar above the composer card; keeps a line around it when glass is off.

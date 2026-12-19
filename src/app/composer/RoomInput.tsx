@@ -38,7 +38,7 @@ import { type EmojiBoardTab } from '../emoji/board/EmojiBoard';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
-import { composerGutter } from '../ui/styles/RoomOverlay.css';
+import { composerGutter, composerStackGap } from '../ui/styles/RoomOverlay.css';
 import { ComposerForkDraft, ConversationTools } from './RoomInput.css';
 import {
   getAudioMsgContent,
@@ -181,6 +181,8 @@ export type RoomInputProps = {
   stagedDraftKey?: string;
   /** A swipe preview shows the composer without taking over its draft work. */
   passive?: boolean;
+  /** A notice above the editor, kept below the attachment anchor. */
+  stackNotice?: ReactNode;
   /** Optional header inside the editor surface. Its controls don't expand the editor. */
   top?: ReactNode;
   /** Restores the picker owner's destination room when a failed send falls back off-room. */
@@ -234,13 +236,13 @@ const dropZoneStyle = (): React.CSSProperties => ({
   border: `${config.borderWidth.B400} dashed ${color.Primary.Main}`,
   borderRadius: corner.composer,
   padding: config.space.S400,
-  marginBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
 });
 // The reason a slash command did not run, and any follow-up action, above the composer.
 const commandProblemStyle = (): React.CSSProperties => ({
   flexWrap: 'wrap',
   paddingInline: config.space.S200,
-  paddingBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
 });
 const commandProblemTextStyle = (): React.CSSProperties => ({
   color: color.Critical.Main,
@@ -251,7 +253,7 @@ const commandProblemTextStyle = (): React.CSSProperties => ({
 const lostFilesStyle = (): React.CSSProperties => ({
   color: color.Warning.Main,
   paddingInlineStart: config.space.S200,
-  paddingBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
 });
 
 /** A warning above the composer about what a reload could not keep, until dismissed. */
@@ -321,6 +323,7 @@ export function RoomInput({
   stagedDraftKey,
   passive = false,
   onRestoreDestination,
+  stackNotice,
   top,
   ask,
   ref,
@@ -1707,7 +1710,12 @@ export function RoomInput({
           </Box>
         </Box>
       )}
-      {/* After the panels' anchor, so they float above the drop hint, not over it. */}
+      {/* After the panels' anchor, so they float above the notices, not over them. */}
+      {stackNotice && (
+        <div data-composer-stack-notice style={{ display: 'contents' }}>
+          {stackNotice}
+        </div>
+      )}
       {attachments.dropZoneVisible && (
         <Box direction="Column" alignItems="Center" gap="100" role="status" style={dropZoneStyle()}>
           <Icon size="400" src={Icons.File} />
