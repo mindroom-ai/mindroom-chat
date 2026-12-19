@@ -961,6 +961,7 @@
         "shareSelecting": "Cuando se te pida, elige qué compartir con el ratón o el trackpad de este Mac.",
         "shareCancel": "Cancelar solicitud para compartir",
         "shareAgentError": "Se dejó de compartir la pantalla. No se pudo verificar la conexión para compartir la pantalla con el agente. Espera a que se una y vuelve a intentarlo.",
+        "shareLiveUnconfirmed": "El agente no confirmó la vista en directo. Usa un perfil de GPT-Live 1.2 con vídeo nativo activado o elige «Share stills» para compartir imágenes fijas.",
         "shareWithAgent": "Compartir con {{agent}}",
         "shareWaitingForMedia": "Esperando el audio del agente en la llamada y las comprobaciones de seguridad de los medios.",
         "shareUnavailable": "Se necesitan la app de Mac en macOS 15.2 o posterior, una llamada privada con el agente y una ventana compatible.",

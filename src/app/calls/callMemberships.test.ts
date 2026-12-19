@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { CallMembership, MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
+import { MatrixEvent } from 'matrix-js-sdk';
+import { CallMembership, type MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
 import { activeMemberships, callUserIds, membershipIdentity } from './callMemberships';
 
 const membership = (userId: string, deviceId: string, createdTs: number, expired = false) =>
@@ -64,3 +65,40 @@ describe('call memberships', () => {
     ]);
   });
 });
+
+// Match the backend's MSC3401 room membership rather than mocking the SDK's applicationData.
+it.each([true, false, 'true', 1, null, { enabled: true }, undefined])(
+  'reads only a top-level boolean true from a raw MSC3401 membership: %j',
+  async (advertised) => {
+    const userId = '@agent:example.org';
+    const deviceId = 'BOT';
+    const createdTs = Date.now();
+    const membership = await CallMembership.parseFromEvent(
+      new MatrixEvent({
+        type: 'org.matrix.msc3401.call.member',
+        event_id: '$agent',
+        sender: userId,
+        state_key: `_${userId}_${deviceId}_m.call`,
+        origin_server_ts: createdTs,
+        content: {
+          application: 'm.call',
+          call_id: '',
+          scope: 'm.room',
+          created_ts: createdTs,
+          device_id: deviceId,
+          membershipID: `${userId}:${deviceId}`,
+          expires: 60_000,
+          'm.call.intent': 'audio',
+          focus_active: { type: 'livekit', focus_selection: 'oldest_membership' },
+          foci_preferred: [{ type: 'livekit', livekit_service_url: 'https://rtc.example.org' }],
+          ...(advertised !== undefined
+            ? { 'io.mindroom.native_video': advertised }
+            : { application_data: { 'io.mindroom.native_video': true } }),
+        },
+      })
+    );
+    expect(activeMemberships({ memberships: [membership] })).toEqual([
+      { userId, deviceId, createdTs, ...(advertised === true && { nativeVideo: true }) },
+    ]);
+  }
+);

@@ -71,26 +71,27 @@ export type ScreenConsent = {
   shareId: string;
   trackSid: string;
   mediaE2EE: boolean;
+  mode?: 'openai_live_video';
   active: boolean;
 };
 
 export const sendScreenConsent = (
   mx: MatrixClient,
-  { to, roomId, deviceId, shareId, trackSid, mediaE2EE, active }: ScreenConsent,
+  { to, roomId, deviceId, shareId, trackSid, mediaE2EE, mode, active }: ScreenConsent,
   current?: () => boolean
 ) =>
   sendCallDeviceEvent(
     mx,
     to,
-    'io.mindroom.screen_share.v1',
+    mode ? 'io.mindroom.screen_share.v2' : 'io.mindroom.screen_share.v1',
     {
-      v: 1,
+      ...(mode ? { v: 2, mode } : { v: 1 }),
       room_id: roomId,
       device_id: deviceId,
       share_id: shareId,
       track_sid: trackSid,
       active,
-      // The original six-field consent always means encrypted media.
+      // Omitting media_e2ee always means encrypted media.
       ...(mediaE2EE === false ? { media_e2ee: false } : {}),
     },
     current

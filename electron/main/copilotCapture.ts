@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, systemPreferences } from 'electron';
-import type { CopilotStop } from '../../src/app/lib/desktopBridge';
+import type { CopilotCaptureMode, CopilotStop } from '../../src/app/lib/desktopBridge';
 import { isRecord } from './desktopBridgeStatus';
 import { handle, isAuthorized, onMainFrameNavigation, type Result } from './ipc';
 
@@ -59,6 +59,7 @@ function openPicker(
   binary: string,
   agent: string,
   mediaE2EE: boolean,
+  nativeVideo: boolean,
   hud: HudWindows
 ) {
   const win = BrowserWindow.fromWebContents(sender);
@@ -66,6 +67,7 @@ function openPicker(
   const shareId = randomUUID();
   const args = ['--parent-pid', String(process.pid), '--agent', agent];
   if (!mediaE2EE) args.push('--no-media-e2ee');
+  if (nativeVideo) args.push('--native-video');
   const child = spawn(binary, args, {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -79,8 +81,8 @@ function openPicker(
   let initial = true;
   let lastRequest = -Infinity;
   let healthyUntil = -Infinity;
-  let resolveReady!: (result: Result<boolean>) => void;
-  const ready = new Promise<Result<boolean>>((resolve) => {
+  let resolveReady!: (result: Result<CopilotCaptureMode | false>) => void;
+  const ready = new Promise<Result<CopilotCaptureMode | false>>((resolve) => {
     resolveReady = resolve;
   });
   let pending: ((result: Result<string>) => void) | undefined;
@@ -107,9 +109,9 @@ function openPicker(
     hud(child, []);
     if (valid()) senderFrame.send('desktop:copilot-stopped', shareId, reason);
   };
-  const expire = (ms: number) => {
+  const expire = (ms: number, onExpiry = stop) => {
     clearTimeout(timeout);
-    timeout = setTimeout(stop, ms);
+    timeout = setTimeout(onExpiry, ms);
   };
   const frame = (): Promise<Result<string>> => {
     const now = performance.now();
@@ -134,14 +136,22 @@ function openPicker(
     initial = false;
     if (exited) return;
     if (message.type === 'selected' && !selected) {
-      const ids = message.windowIds;
-      selected = sourceOf(message.source);
-      if (!selected || !Array.isArray(ids) || ids.length !== 1 || !positiveId(ids[0]))
+      const { windowIds: ids, mode } = message;
+      const source = sourceOf(message.source);
+      if (
+        !source ||
+        (mode !== 'stills' &&
+          (mode !== 'openai_live_video' || !nativeVideo || source.kind !== 'window')) ||
+        !Array.isArray(ids) ||
+        ids.length !== 1 ||
+        !positiveId(ids[0])
+      )
         return stop();
+      selected = source;
       hud(child, [ids[0]]);
       // Wait for a publication matching the call's media mode and encrypted device consent.
-      expire(15_000);
-      return resolveReady({ ok: true, value: true });
+      expire(15_000, mode === 'openai_live_video' ? () => finish('live-timeout') : stop);
+      return resolveReady({ ok: true, value: mode });
     }
     // A pipe callback can run before an overdue timer after a main-loop stall.
     // A new pull must never restore a lease that expired while awaiting its reply.
@@ -218,18 +228,21 @@ export function registerCopilotCapture(owners: Owners, binary: string, hud: HudW
     args.length === 1 && typeof args[0] === 'string' ? args[0] : undefined;
   const session = (id: string, sender: Electron.WebContents) =>
     current?.shareId === id && current.sender === sender ? current : undefined;
-  // A single object, not an optional argument: older shells reject it rather than
-  // silently omitting the disclosure. Never accept the old mode-less request here.
+  // Both forms require an explicit media mode; only the third key can offer native video.
   const parseStart = (args: unknown[]) => {
     const [request] = args;
-    if (args.length !== 1 || !isRecord(request) || Object.keys(request).length !== 2)
+    if (args.length !== 1 || !isRecord(request)) return undefined;
+    const keys = Object.keys(request);
+    const { agentId, mediaE2EE, nativeVideo } = request;
+    const offered = keys.length === 3 && keys.includes('nativeVideo') && nativeVideo === true;
+    if ((keys.length !== 2 && !offered) || !keys.includes('agentId') || !keys.includes('mediaE2EE'))
       return undefined;
-    const { agentId, mediaE2EE } = request;
     return typeof agentId === 'string' && typeof mediaE2EE === 'boolean'
-      ? { agentId, mediaE2EE }
+      ? { agentId, mediaE2EE, offered }
       : undefined;
   };
-  handle('desktop:copilot-start', owners, parseStart, async ({ agentId, mediaE2EE }, sender) => {
+  handle('desktop:copilot-start', owners, parseStart, async (request, sender) => {
+    const { agentId, mediaE2EE, offered } = request;
     if (
       current ||
       agentId.length > 255 ||
@@ -238,7 +251,7 @@ export function registerCopilotCapture(owners: Owners, binary: string, hud: HudW
       return closed;
     if (systemPreferences.getMediaAccessStatus('screen') !== 'granted')
       return { ok: false, code: 'SCREEN_PERMISSION' };
-    current = openPicker(sender, owners, binary, agentId, mediaE2EE, hud);
+    current = openPicker(sender, owners, binary, agentId, mediaE2EE, offered, hud);
     return { ok: true, value: current.shareId };
   });
   handle('desktop:copilot-ready', owners, parseId, async (id, sender) => {

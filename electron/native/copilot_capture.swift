@@ -62,13 +62,19 @@ func preflight(_ scene: ShareScene?) -> Result<ShareScene, PreflightFailure> {
     return .success(scene)
 }
 
+enum ShareMode: String {
+    case stills
+    case openAILiveVideo = "openai_live_video"
+}
+
 enum Reply {
-    case selected(ShareSource, Int), frame(Data), paused, unavailable, preflight(PreflightFailure), stop
+    case selected(ShareSource, Int, ShareMode), frame(Data), paused, unavailable, preflight(PreflightFailure), stop
 
     var line: Data {
         let object: [String: Any]
         switch self {
-        case .selected(let source, let hud): object = ["type": "selected", "source": source.wire, "windowIds": [hud]]
+        case .selected(let source, let hud, let mode):
+            object = ["type": "selected", "source": source.wire, "windowIds": [hud], "mode": mode.rawValue]
         case .frame(let bytes) where (1...1_400_000).contains(bytes.count):
             object = ["type": "frame", "jpeg": bytes.base64EncodedString()]
         case .frame, .paused: object = ["type": "paused"]
@@ -505,6 +511,7 @@ struct ClickGate {
 private final class Share: NSObject {
     private let agent: String
     private let mediaE2EE: Bool
+    private let nativeVideo: Bool
     private let parent: pid_t
     private let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
     private let hint = NSTextField(wrappingLabelWithString: "")
@@ -520,8 +527,9 @@ private final class Share: NSObject {
     private var nextFrame: TimeInterval = 0
     private let output = DispatchQueue(label: "chat.mindroom.capture-output")
 
-    init(agent: String, parent: pid_t, mediaE2EE: Bool) {
+    init(agent: String, parent: pid_t, mediaE2EE: Bool, nativeVideo: Bool = false) {
         self.mediaE2EE = mediaE2EE
+        self.nativeVideo = nativeVideo
         self.agent = agent
         self.parent = parent
     }
@@ -638,8 +646,12 @@ private final class Share: NSObject {
         view.addSubview(recipient)
         label(title, frame: NSRect(x: 20, y: recipient.frame.maxY + 4, width: 380, height: 26), in: view,
               font: .systemFont(ofSize: 19, weight: .semibold))
-        label("Video only", frame: NSRect(x: 450, y: recipient.frame.maxY + 8, width: 70, height: 18), in: view,
-              color: .secondaryLabelColor)
+        let audio = NSTextField(labelWithString: "No system audio")
+        audio.frame = NSRect(x: 404, y: recipient.frame.maxY + 8, width: 116, height: 18)
+        audio.font = .systemFont(ofSize: 13)
+        audio.textColor = .secondaryLabelColor
+        audio.alignment = .right
+        view.addSubview(audio)
         body.setFrameOrigin(NSPoint(x: 20, y: 66))
         view.addSubview(body)
         hintIcon.frame = NSRect(x: 22, y: 23, width: 20, height: 20)
@@ -729,42 +741,65 @@ private final class Share: NSObject {
 
     private func confirm(_ choice: ShareChoice) {
         let title, detail: String
+        let liveOption: CGFloat
         switch choice.source {
         case .window:
             title = "Share this window?"
             detail = "This whole window, including future changes and content behind other windows."
+            liveOption = nativeVideo ? 118 : 0
         case .display:
             title = "Share this display?"
             detail = "All supported app windows on this display, including new and covered windows. Other apps and menus are omitted."
+            liveOption = 0
         }
         let warning: CGFloat = mediaE2EE ? 0 : 40
-        let body = NSView(frame: NSRect(x: 0, y: 0, width: 496, height: 136 + warning))
-        row(choice, frame: NSRect(x: 0, y: 82 + warning, width: 496, height: 54), in: body, selectable: false)
-        label(detail, frame: NSRect(x: 0, y: 32 + warning, width: 496, height: 40), in: body)
-        label("The agent can see sensitive text. No control is granted.",
-              frame: NSRect(x: 0, y: 4 + warning, width: 496, height: 20), in: body, font: .systemFont(ofSize: 13, weight: .medium))
+        let disclosure = liveOption + warning
+        let body = NSView(frame: NSRect(x: 0, y: 0, width: 496, height: 136 + disclosure))
+        row(choice, frame: NSRect(x: 0, y: 82 + disclosure, width: 496, height: 54), in: body, selectable: false)
+        label(detail, frame: NSRect(x: 0, y: 32 + disclosure, width: 496, height: 40), in: body)
+        label("Viewing may expose sensitive text. No control is granted.",
+              frame: NSRect(x: 0, y: 4 + disclosure, width: 496, height: 20), in: body, font: .systemFont(ofSize: 13, weight: .medium))
         if !mediaE2EE {
             label("This call isn’t end-to-end encrypted. The call server can see what you share and hear call audio.",
-                  frame: NSRect(x: 0, y: 0, width: 496, height: warning), in: body, font: .systemFont(ofSize: 13, weight: .medium))
+                  frame: NSRect(x: 0, y: liveOption, width: 496, height: warning), in: body, font: .systemFont(ofSize: 13, weight: .medium))
         }
-        let share = PhysicalButton(frame: NSRect(x: 416, y: 15, width: 102, height: 36))
-        share.title = "Share"
-        share.controlSize = .large
-        share.bezelStyle = .rounded
-        share.bezelColor = .controlAccentColor
-        share.accept = { [weak self] in
-            guard let self else { return }
-            self.picker.orderOut(nil)
-            Task {
-                guard !self.stopped, let current = try? await inspect(), !self.stopped,
-                      current.canStart(choice) else { return self.unavailable() }
-                await self.begin(choice.source)
+
+        func approval(_ title: String, mode: ShareMode, frame: NSRect) -> PhysicalButton {
+            let button = PhysicalButton(frame: frame)
+            button.title = title
+            button.controlSize = .large
+            button.bezelStyle = .rounded
+            button.accept = { [weak self] in
+                guard let self else { return }
+                self.picker.orderOut(nil)
+                Task {
+                    guard !self.stopped, let current = try? await inspect(), !self.stopped,
+                          current.canStart(choice) else { return self.unavailable() }
+                    await self.begin(choice.source, mode: mode)
+                }
             }
+            return button
         }
-        present(title, body: body, buttons: [share], share: share)
+
+        let stills = approval("Share stills", mode: .stills, frame: NSRect(x: 416, y: 15, width: 102, height: 36))
+        stills.bezelColor = .controlAccentColor
+        var buttons = [stills]
+        if liveOption > 0 {
+            let divider = NSBox(frame: NSRect(x: 0, y: 112, width: 496, height: 1))
+            divider.boxType = .separator
+            body.addSubview(divider)
+            label("OpenAI live view", frame: NSRect(x: 0, y: 80, width: 330, height: 22), in: body,
+                  font: .systemFont(ofSize: 15, weight: .semibold))
+            label("OpenAI can watch this window as it changes, even during silence. Stop ends the live view, not the call. OpenAI can still use what it already saw in this conversation.",
+                  frame: NSRect(x: 0, y: 0, width: 330, height: 74), in: body, color: .secondaryLabelColor)
+            let live = approval("Start live view", mode: .openAILiveVideo, frame: NSRect(x: 350, y: 52, width: 146, height: 36))
+            body.addSubview(live)
+            buttons.append(live)
+        }
+        present(title, body: body, buttons: buttons, share: stills)
     }
 
-    private func begin(_ source: ShareSource) async {
+    private func begin(_ source: ShareSource, mode: ShareMode) async {
         guard let area = NSScreen.screens.first?.visibleFrame else { return unavailable() }
         let height: CGFloat = agent.count <= 51 ? 54 : 130
         // Keep the independent Stop below the control HUD, whose default is top center.
@@ -776,7 +811,9 @@ private final class Share: NSObject {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let view = panel.contentView!
-        label("Sharing screen with\n\(agent)", frame: NSRect(x: 14, y: 0, width: 434, height: height - 8), in: view,
+        // The call panel, not this local Stop control, knows whether the agent admitted a sample.
+        let status = mode == .openAILiveVideo ? "OpenAI live view controls" : "Sharing screen with"
+        label("\(status)\n\(agent)", frame: NSRect(x: 14, y: 0, width: 434, height: height - 8), in: view,
               font: .monospacedSystemFont(ofSize: 13, weight: .medium), wrap: .byCharWrapping)
         let stop = StopButton(title: "Stop", target: self, action: #selector(stop))
         stop.bezelColor = .systemRed
@@ -787,20 +824,31 @@ private final class Share: NSObject {
         if !active { try? await Task.sleep(for: .seconds(frameInterval)) }
         guard active, sessionReady(), panel.windowNumber > 0 else { return unavailable() }
         selected = source
-        send(.selected(source, panel.windowNumber))
+        send(.selected(source, panel.windowNumber, mode))
+    }
+}
+
+func shareLaunchFlags(_ args: [String]) -> (mediaE2EE: Bool, nativeVideo: Bool)? {
+    switch args {
+    case []: return (true, false)
+    case ["--no-media-e2ee"]: return (false, false)
+    case ["--native-video"]: return (true, true)
+    case ["--no-media-e2ee", "--native-video"]: return (false, true)
+    default: return nil
     }
 }
 
 #if !COPILOT_CAPTURE_TEST
 private let launch: Void = MainActor.assumeIsolated {
     let args = CommandLine.arguments
-    guard #available(macOS 15.2, *), args.count == 5 || (args.count == 6 && args[5] == "--no-media-e2ee"),
+    guard #available(macOS 15.2, *), args.count >= 5,
           args[1] == "--parent-pid",
-          let parent = pid_t(args[2]), parent > 1, parent == getppid(), args[3] == "--agent", validAgent(args[4])
+          let parent = pid_t(args[2]), parent > 1, parent == getppid(), args[3] == "--agent", validAgent(args[4]),
+          let flags = shareLaunchFlags(Array(args.dropFirst(5)))
         else { exit(2) }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    let share = Share(agent: args[4], parent: parent, mediaE2EE: args.count == 5)
+    let share = Share(agent: args[4], parent: parent, mediaE2EE: flags.mediaE2EE, nativeVideo: flags.nativeVideo)
     share.start()
     withExtendedLifetime(share) { app.run() }
 }

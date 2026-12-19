@@ -961,6 +961,7 @@
         "shareSelecting": "À l’invite, choisissez ce que vous souhaitez partager avec la souris ou le trackpad de ce Mac.",
         "shareCancel": "Annuler la demande de partage",
         "shareAgentError": "Partage d’écran arrêté. Impossible de vérifier la connexion de partage d’écran avec l’agent. Attendez qu’il rejoigne l’appel et réessayez.",
+        "shareLiveUnconfirmed": "L’agent n’a pas confirmé la vue en direct. Utilisez un profil GPT-Live 1.2 avec la vidéo native activée ou choisissez « Share stills » pour partager des images fixes.",
         "shareWithAgent": "Partager avec {{agent}}",
         "shareWaitingForMedia": "En attente de l’audio de l’agent et des vérifications de sécurité des médias de l’appel.",
         "shareUnavailable": "Le partage d’écran nécessite l’app Mac sur macOS 15.2 ou ultérieur, un appel privé avec l’agent et une fenêtre compatible.",
