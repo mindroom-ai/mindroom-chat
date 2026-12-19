@@ -976,7 +976,10 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
-        {!threadId && (row || fold?.open === false) && p.renderAfterRoomRow?.(id)}
+        {/* Canvas placement hides the message, not annotations already attached to its tile. */}
+        {!threadId &&
+          (row || fold?.open === false || p.hiddenCanvasIds?.has(id)) &&
+          p.renderAfterRoomRow?.(id)}
         {eventIndex === p.threadLoadOlderAt && p.threadLoadOlderNode && (
           <div style={{ userSelect: 'none', WebkitUserSelect: 'none' }}>
             {p.threadLoadOlderNode}

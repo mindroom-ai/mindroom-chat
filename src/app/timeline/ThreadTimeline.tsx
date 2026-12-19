@@ -1059,6 +1059,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const canvasRowBlocked = useCallback(
     (event: MatrixEvent) => {
+      // Draft rows are read-only and cannot draw a Canvas inside the answer.
+      if (forkAt) return true;
       const id = event.getId() ?? '';
       return (
         threadHiddenIds.has(id) ||
@@ -1067,7 +1069,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         feature.editingEventId === id
       );
     },
-    [feature.editingEventId, isHiddenBeforeTurnFolds, threadHiddenIds, turnFolds.view.breaks]
+    [
+      feature.editingEventId,
+      forkAt,
+      isHiddenBeforeTurnFolds,
+      threadHiddenIds,
+      turnFolds.view.breaks,
+    ]
   );
   const { placement: canvasPlacement, hiddenCanvasIds } = useInlineCanvasPlacement({
     events: ownThreadRows,
@@ -1151,7 +1159,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ? (attachmentSends.anchorByTail.get(attachmentEditId) ?? attachmentEditId)
       : feature.editingEventId,
     suspendThreadHistoryAnchor: !!focusItem?.scrollTo || !!session.targets.getPending(),
-    foldedRowKeys: threadHiddenIds,
+    foldedRowKeys: rowHiddenIds,
     closedBreakKeys,
     explicitFoldIntent: turnFolds.foldIntent,
     inlineBoundaryKey:

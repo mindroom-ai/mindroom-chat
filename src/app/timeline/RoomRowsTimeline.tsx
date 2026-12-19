@@ -754,7 +754,7 @@ export function RoomRowsTimeline({
         const event = index === undefined ? undefined : roomWindowRows[index - roomLeadingOffset];
         return (
           sizing.estimateSize(index) +
-          (event && !rowHiddenIds?.has(event.getId() ?? '') ? extraHeight(event) : 0)
+          (event && !groupedTailIds?.has(event.getId() ?? '') ? extraHeight(event) : 0)
         );
       },
     };
@@ -769,6 +769,7 @@ export function RoomRowsTimeline({
     feature.manualExpansionState,
     feature.matchMessageLink,
     feature.showUrlPreview,
+    groupedTailIds,
     hasRoomLeadingTile,
     isHiddenBeforeFolding,
     membershipFolds.view,
