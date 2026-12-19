@@ -20,6 +20,7 @@ import {
   readCanvasEdit,
   readCanvasVersion,
   readChatUiAction,
+  readReplyId,
 } from '../matrix/protocol/chatUiProtocol';
 import {
   type CanvasListEntry,
@@ -75,8 +76,9 @@ export const recordCanvasEvent = (
   const relation = event.getRelation();
   if (relation?.rel_type === RelationType.Replace) {
     const newContent = content['m.new_content'];
+    const data = isRecord(newContent) ? newContent[CHAT_UI_ACTION_KEY] : undefined;
     // Only canvas updates reach the store; agents stream many other edits.
-    if (!relation.event_id || !isRecord(newContent) || !isRecord(newContent[CHAT_UI_ACTION_KEY])) {
+    if (!relation.event_id || !isRecord(data)) {
       return undefined;
     }
     // The panel's rule for an update, held against the authority the listed request carries.
@@ -101,7 +103,8 @@ export const recordCanvasEvent = (
       relation.event_id,
       event.getTs(),
       versionFor,
-      (known) => recoverInline(mx, known, event)
+      (known) => recoverInline(mx, known, event),
+      data.action === 'show_canvas' && data.inline === true && !!readReplyId(data.reply_id)
     );
   }
   const data = content[CHAT_UI_ACTION_KEY];

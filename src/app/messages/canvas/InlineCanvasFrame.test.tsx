@@ -15,6 +15,7 @@ import {
 } from 'vitest';
 import { KnownMembership, MatrixEvent } from 'matrix-js-sdk';
 import { RoomCanvasPanel } from '../../canvas/RoomCanvasPanel';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
@@ -749,18 +750,32 @@ describe('InlineCanvasFrame as a host', () => {
     const slots = createCanvasPlacementSlots();
     const placement = { byReply: new Map(), notices: new Map([[eventId, request]]), slots };
     const rowScope = { mounted: true };
-    const renderRow = (visible: boolean, enabled = true) => {
+    const work = createUnsavedAnswers();
+    const step = vi.fn(() => true);
+    const renderRow = (
+      visible: boolean,
+      enabled = true,
+      { panel = false, timeline = true, removed = false, notice = false } = {}
+    ) => {
       rowScope.mounted = visible;
       render(request, enabled, false, {
+        read: (e) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room),
+        openCanvasId: panel ? eventId : undefined,
         wrap: () => (
-          <InlineCanvasPlacementContext value={placement}>
-            {visible && (
-              <SecretRequestRowScopeContext value={rowScope}>
-                <InlineCanvasAnswerSlot eventId={eventId} label="Draft" fallback={null} />
-              </SecretRequestRowScopeContext>
+          <UnsavedAnswersContext value={work}>
+            <ThreadBannerStepShortcuts editingTitle={false} step={step} />
+            {timeline && (
+              <InlineCanvasPlacementContext value={placement}>
+                {visible && !removed && (
+                  <SecretRequestRowScopeContext value={rowScope}>
+                    <InlineCanvasAnswerSlot eventId={eventId} label="Draft" fallback={null} />
+                  </SecretRequestRowScopeContext>
+                )}
+                {notice && <InlineCanvasFrame event={request} />}
+                <InlineCanvasOwners />
+              </InlineCanvasPlacementContext>
             )}
-            <InlineCanvasOwners placement={placement} />
-          </InlineCanvasPlacementContext>
+          </UnsavedAnswersContext>
         ),
       });
       const slot = slots.locationOf(eventId);
@@ -1194,18 +1209,47 @@ describe('InlineCanvasFrame as a host', () => {
     });
   });
 
-  it('finishes a confirmed bound canvas upload after its answer row is evicted', async () => {
-    const { evict } = boundCanvas();
-    const finishUpload = await startLongAnswer();
-    evict();
-    await finishUpload();
-    expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage.mock.calls[0]![1]).toMatchObject({
-      msgtype: 'm.file',
-      url: 'mxc://example.org/answer',
-      [CANVAS_RESPONSE_KEY]: { canvas_event_id: '$request', label: 'Draft' },
-    });
-    expect(status()).toBe('');
+  it.each(['row eviction', 'panel handoff', 'leaving the timeline'])(
+    'finishes a confirmed bound canvas upload after %s',
+    async (change) => {
+      const { evict, renderRow } = boundCanvas();
+      const finishUpload = await startLongAnswer();
+      if (change === 'row eviction') evict();
+      else
+        renderRow(true, true, {
+          panel: change === 'panel handoff',
+          timeline: change === 'panel handoff',
+        });
+      expect(frame()).toBeNull();
+      expect(container.querySelector('[data-auto-send]')).toBeNull();
+      if (change === 'panel handoff')
+        expect(container.querySelector('[data-canvas-in-panel]')).not.toBeNull();
+      await finishUpload();
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendMessage.mock.calls[0]![1]).toMatchObject({
+        msgtype: 'm.file',
+        url: 'mxc://example.org/answer',
+        [CANVAS_RESPONSE_KEY]: { canvas_event_id: '$request', label: 'Draft' },
+      });
+      expect(status()).toBe('');
+    }
+  );
+
+  it('lets thread shortcuts step while a removed placement waits for its offscreen notice', async () => {
+    const { renderRow } = boundCanvas();
+    const next = () => runShortcut('nextThread', new KeyboardEvent('keydown'));
+    frame().focus();
+    post(submit(true, 'Draft', { plan: 'pro' }, true), frame().contentWindow!);
+    expect(next()).toBe(false);
+    renderRow(true, true, { removed: true });
+    expect(frame()).toBeNull();
+    expect(next()).toBe(true);
+    await later(CANVAS_UNDO_DELAY_MS);
+    expect(sendMessage).not.toHaveBeenCalled();
+    renderRow(true, true, { removed: true, notice: true });
+    expect(sendButton()?.textContent).toBe('Send now');
+    expect(container.querySelector('[data-auto-send]')).toBeNull();
+    expect(next()).toBe(false);
   });
 
   it('does not start a countdown or send from a hidden bound canvas slot', async () => {
@@ -1221,12 +1265,13 @@ describe('InlineCanvasFrame as a host', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it.each(['disabled', 'redacted', 'ignored', 'left'])(
+  it.each(['disabled', 'redacted', 'ignored', 'left', 'signed out'])(
     'does not finish an evicted bound canvas upload when %s',
     async (change) => {
       const { request, evict, renderRow } = boundCanvas();
       const finishUpload = await startLongAnswer();
-      evict();
+      if (change === 'left' || change === 'signed out') renderRow(true, true, { timeline: false });
+      else evict();
       if (change === 'disabled') {
         renderRow(false, false);
       } else if (change === 'redacted') {
@@ -1234,6 +1279,8 @@ describe('InlineCanvasFrame as a host', () => {
         await act(async () => request.makeRedacted(redaction, fixture.room));
       } else if (change === 'ignored') {
         vi.spyOn(fixture.mx, 'isUserIgnored').mockImplementation((id) => id === agentId);
+      } else if (change === 'signed out') {
+        markClientDeactivated(fixture.mx);
       } else {
         fixture.room.updateMyMembership(KnownMembership.Leave);
       }

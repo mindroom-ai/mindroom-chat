@@ -1,10 +1,19 @@
-import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
+import { ClientEvent, MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
+import { createElement, type ReactNode } from 'react';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { ClientConfigProvider } from '../../config/useClientConfig';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { agentId, makeUiEvent, makeUiRoom, roomId, viewerId } from '../../ui-actions/testUtils';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
-import { indexCanvasPlacements, projectCanvasPlacements } from './inlineCanvasPlacement';
+import {
+  indexCanvasPlacements,
+  projectCanvasPlacements,
+  useInlineCanvasPlacement,
+} from './inlineCanvasPlacement';
 
 const replyId = '0123456789abcdef0123456789abcdef';
 const bindingKey = 'io.mindroom.reply_id';
@@ -180,6 +189,85 @@ describe('inline Canvas projection', () => {
     } finally {
       unbind();
     }
+  });
+
+  it('releases an offscreen claim when the replacement removing its link decrypts', async () => {
+    const { mx, room } = makeUiRoom();
+    onTestFinished(keepSyncedEdits(mx));
+    const owner = reply({
+      body: '[Canvas: Choice](https://matrix.to/#/%21room%3Aexample.org/%24request)',
+    });
+    const notice = canvas();
+    const { result, rerender } = renderHook(
+      (events: MatrixEvent[]) =>
+        useInlineCanvasPlacement({
+          events,
+          room,
+          ignored: new Set(),
+          membershipRevision: 0,
+          trustVersion: 0,
+          blocked: () => false,
+          timelineSetFor: () => room.getUnfilteredTimelineSet(),
+          revision: undefined,
+        }),
+      {
+        initialProps: [owner, notice],
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(
+            MatrixClientProvider,
+            { value: mx },
+            createElement(ClientConfigProvider, { value: {} }, children)
+          ),
+      }
+    );
+    const { slots } = result.current.placement;
+    let evict!: () => void;
+    act(() => {
+      evict = slots.register(
+        '$request',
+        { kind: 'answer', node: document.createElement('div') },
+        () => true
+      );
+    });
+
+    const relation = { rel_type: 'm.replace', event_id: '$reply' };
+    const encrypted = new MatrixEvent({
+      type: 'm.room.encrypted',
+      event_id: '$sealed-edit',
+      room_id: roomId,
+      sender: agentId,
+      origin_server_ts: 200_000,
+      content: { 'm.relates_to': relation },
+    });
+    act(() => {
+      mx.emit(ClientEvent.Event, encrypted);
+    });
+    act(() => evict());
+    expect(result.current.hiddenCanvasIds.has('$request')).toBe(true);
+
+    await act(async () => {
+      await encrypted.attemptDecryption({
+        decryptEvent: async () => ({
+          clearEvent: {
+            type: 'm.room.message',
+            content: {
+              'm.relates_to': relation,
+              'm.new_content': { msgtype: 'm.text', body: 'No link now.' },
+            },
+          },
+        }),
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, encrypted);
+    });
+    expect(result.current.hiddenCanvasIds.has('$request')).toBe(false);
+    expect(slots.locationOf('$request')).toBeUndefined();
+
+    const before = result.current.placement;
+    rerender([owner, notice]);
+    expect(result.current.placement).toBe(before);
+    const reloadedNotice = canvas();
+    rerender([owner, reloadedNotice]);
+    expect(result.current.placement.notices.get('$request')).toBe(reloadedNotice);
   });
 
   it('uses only the first sole-link paragraph per event, never surrounding prose, quotes or code', () => {

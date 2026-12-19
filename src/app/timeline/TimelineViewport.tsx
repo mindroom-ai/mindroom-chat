@@ -818,7 +818,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
                           <ChronologicalRoom value={!!p.chronologicalRoom}>
                             <InlineCanvasPlacementContext value={p.canvasPlacement}>
                               {tiles}
-                              <InlineCanvasOwners placement={p.canvasPlacement} />
+                              <InlineCanvasOwners />
                             </InlineCanvasPlacementContext>
                           </ChronologicalRoom>
                         </MediaEditScope>

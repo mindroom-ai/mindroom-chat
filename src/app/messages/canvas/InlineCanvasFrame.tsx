@@ -1,5 +1,4 @@
 import {
-  type ContextType,
   type ReactNode,
   type Ref,
   use,
@@ -18,6 +17,7 @@ import { Box, Button, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { canvasesEnabled } from '../../config/canvases';
 import { getClientConfig, useClientConfig } from '../../config/useClientConfig';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
@@ -50,6 +50,7 @@ type CanvasSlots = ReturnType<typeof createCanvasPlacementSlots>;
 type CanvasPortal = {
   slots: CanvasSlots;
   slot?: CanvasSlot;
+  uploading: boolean;
   onUploadPendingChange: (pending: boolean) => void;
 };
 
@@ -193,6 +194,7 @@ function InteractiveInlineCanvas({
     return (
       !!config &&
       canvasesEnabled(config) &&
+      !isClientDeactivated(mx) &&
       mx.getRoom(room.roomId) === room &&
       room.getMyMembership() === 'join' &&
       !mx.isUserIgnored(action.agentUserId) &&
@@ -237,10 +239,9 @@ function InteractiveInlineCanvas({
         }
       ),
     buildKey: `${libraries}:${remote}:${restarts}`,
-    destination: portal?.slot?.node,
-    canSend:
-      portal &&
-      (() => {
+    placement: portal && {
+      destination: portal.slot?.node,
+      canSend: () => {
         const { slot, slots } = portal;
         return (
           !!slot?.node.isConnected &&
@@ -250,9 +251,10 @@ function InteractiveInlineCanvas({
           getComputedStyle(slot.node).visibility === 'visible' &&
           authorized()
         );
-      }),
-    canFinishUpload: portal && authorized,
-    onUploadPendingChange: portal?.onUploadPendingChange,
+      },
+      canFinishUpload: authorized,
+      onUploadPendingChange: portal.onUploadPendingChange,
+    },
     onSaveState: (change, byUser) => {
       saved.save(change);
       // What the page saves before the user works in it is not theirs to share.
@@ -452,14 +454,13 @@ function InlineCanvasPresentation({
 function CanvasDestination({
   eventId,
   slots,
-  kind,
   answer,
 }: {
   eventId: string;
   slots: CanvasSlots;
-  kind: CanvasSlot['kind'];
   answer?: { label: string; fallback: ReactNode };
 }) {
+  const kind = answer ? 'answer' : 'notice';
   const rowScope = use(SecretRequestRowScopeContext);
   const registerCount = use(MessageInlineCanvasContext);
   const ref = useRef<HTMLDivElement>(null);
@@ -496,12 +497,7 @@ export function InlineCanvasAnswerSlot({
 }) {
   const placement = use(InlineCanvasPlacementContext);
   return placement ? (
-    <CanvasDestination
-      eventId={eventId}
-      slots={placement.slots}
-      kind="answer"
-      answer={{ label, fallback }}
-    />
+    <CanvasDestination eventId={eventId} slots={placement.slots} answer={{ label, fallback }} />
   ) : (
     fallback
   );
@@ -519,6 +515,7 @@ function InlineCanvas({
   const { t } = useTranslation();
   const { room, action } = props;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
+  const inPanel = actions?.openCanvasId === action.eventId;
   const agentName =
     getMemberDisplayName(room, action.agentUserId) ??
     getMxIdLocalPart(action.agentUserId) ??
@@ -536,30 +533,32 @@ function InlineCanvas({
     );
   return (
     <InlineCanvasControlsFocus>
-      {(controlsRef) =>
-        actions?.openCanvasId === action.eventId ? (
-          inSlot(
-            portal,
-            <InlineCanvasPresentation
-              action={action}
-              canvas={action.canvas}
+      {(controlsRef) => (
+        <>
+          {(!inPanel || portal?.uploading) && (
+            <InteractiveInlineCanvas
+              {...props}
               agentName={agentName}
               controlsRef={controlsRef}
-            >
-              <Text size="T300" priority="300" role="status" data-canvas-in-panel>
-                {t('mindroomUi.canvas.shownInPanel')}
-              </Text>
-            </InlineCanvasPresentation>
-          )
-        ) : (
-          <InteractiveInlineCanvas
-            {...props}
-            agentName={agentName}
-            controlsRef={controlsRef}
-            portal={portal}
-          />
-        )
-      }
+              portal={inPanel && portal ? { ...portal, slot: undefined } : portal}
+            />
+          )}
+          {inPanel &&
+            inSlot(
+              portal,
+              <InlineCanvasPresentation
+                action={action}
+                canvas={action.canvas}
+                agentName={agentName}
+                controlsRef={controlsRef}
+              >
+                <Text size="T300" priority="300" role="status" data-canvas-in-panel>
+                  {t('mindroomUi.canvas.shownInPanel')}
+                </Text>
+              </InlineCanvasPresentation>
+            )}
+        </>
+      )}
     </InlineCanvasControlsFocus>
   );
 }
@@ -607,33 +606,45 @@ function OwnedInlineCanvas({
   const onUploadPendingChange = useCallback((pending: boolean) => {
     // Record this synchronously in case the row leaves before the host can render again.
     uploading.current = pending;
-    if (!pending) refresh();
+    refresh();
   }, []);
   // Eviction drops the portal and iframe, but keeps the host until a confirmed upload settles.
   if ((!location || location === 'offscreen') && !uploading.current) return null;
   return (
-    <RunningInlineCanvas
+    <InlineCanvasForEvent
       event={event}
       portal={{
         slots,
         slot: typeof location === 'object' ? location : undefined,
+        uploading: uploading.current,
         onUploadPendingChange,
       }}
     />
   );
 }
 
-function RunningInlineCanvas({ event, portal }: { event: MatrixEvent; portal: CanvasPortal }) {
+function InlineCanvasForEvent({
+  event,
+  readOnly,
+  portal,
+  fallback = null,
+}: {
+  event: MatrixEvent;
+  readOnly?: boolean;
+  portal?: CanvasPortal;
+  fallback?: ReactNode;
+}) {
   const props = useInlineCanvasProps(event);
-  return props ? <InlineCanvas props={props} portal={portal} /> : null;
+  return props ? (
+    <InlineCanvas key={props.action.eventId} props={props} readOnly={readOnly} portal={portal} />
+  ) : (
+    fallback
+  );
 }
 
 /** One host keyed by the original event, outside both destinations and outside the portal. */
-export function InlineCanvasOwners({
-  placement,
-}: {
-  placement?: ContextType<typeof InlineCanvasPlacementContext>;
-}) {
+export function InlineCanvasOwners() {
+  const placement = use(InlineCanvasPlacementContext);
   return (
     placement &&
     [...placement.notices].map(([eventId, event]) => (
@@ -655,24 +666,7 @@ export function InlineCanvasFrame({
   const placement = use(InlineCanvasPlacementContext);
   const eventId = event.getId();
   if (placement && !readOnly && eventId && placement.notices.has(eventId)) {
-    return <CanvasDestination eventId={eventId} slots={placement.slots} kind="notice" />;
+    return <CanvasDestination eventId={eventId} slots={placement.slots} />;
   }
-  return <StandaloneInlineCanvas event={event} readOnly={readOnly} fallback={fallback} />;
-}
-
-function StandaloneInlineCanvas({
-  event,
-  readOnly,
-  fallback,
-}: {
-  event: MatrixEvent;
-  readOnly: boolean;
-  fallback: ReactNode;
-}) {
-  const props = useInlineCanvasProps(event);
-  return props ? (
-    <InlineCanvas key={props.action.eventId} props={props} readOnly={readOnly} />
-  ) : (
-    fallback
-  );
+  return <InlineCanvasForEvent event={event} readOnly={readOnly} fallback={fallback} />;
 }

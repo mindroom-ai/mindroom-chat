@@ -120,7 +120,7 @@ export const projectCanvasPlacements = ({
   const notices = new Map<string, MatrixEvent>();
   const parked = new Set<string>();
   const revisions = new Map<string, string>();
-  const owners = new Map<MatrixEvent, { live: boolean; revision: string } | undefined>();
+  const owners = new Map<MatrixEvent, { renderable: boolean; live: boolean; revision: string }>();
   for (const [id, notice] of index.notices) {
     if (blocked(notice)) continue;
     const action = readChatUiAction(notice, viewerId, room);
@@ -139,17 +139,18 @@ export const projectCanvasPlacements = ({
     const matching = index.primaries.get(
       binding(action.agentUserId, action.threadId, action.replyId)
     );
-    const unique = matching && [...matching].filter(([, event]) => !event.isRedacted());
-    if (unique?.length !== 1 || !unique[0]) continue;
-    const [replyId, reply] = unique[0];
+    if (!matching) continue;
+    const [only, second] = [...matching].filter(([, event]) => !event.isRedacted());
+    if (!only || second) continue;
+    const [replyEventId, reply] = only;
     if (blocked(reply)) continue;
-    if (!owners.has(reply)) {
-      const edit = getEditedEvent(replyId, reply, timelineSetFor(reply));
+    let owner = owners.get(reply);
+    if (!owner) {
+      const edit = getEditedEvent(replyEventId, reply, timelineSetFor(reply));
       const latest = getLatestMessageContent(reply, edit);
-      const renderable = isReplyBody(latest);
       const revision = getLatestSyncedReplyRevision(
         room.roomId,
-        replyId,
+        replyEventId,
         reply.getSender(),
         reply,
         edit
@@ -163,35 +164,30 @@ export const projectCanvasPlacements = ({
         activeRuns.some(
           (run) => run.agentId === action.agentUserId && run.threadId === (action.threadId ?? null)
         );
-      owners.set(
-        reply,
-        renderable
-          ? {
-              live,
-              revision: revision?.getId() ?? replyId,
-            }
-          : undefined
-      );
+      owner = {
+        renderable: isReplyBody(latest),
+        live,
+        // Reconcile actual placements when the readable body changes, even if sync knew
+        // this replacement's event ID before the key arrived.
+        revision: edit?.getId() ?? replyEventId,
+      };
+      owners.set(reply, owner);
     }
-    const owner = owners.get(reply);
-    if (!owner) continue;
-    const canvases = byReply.get(replyId) ?? new Map<string, MatrixEvent>();
+    if (!owner.renderable) continue;
+    const canvases = byReply.get(replyEventId) ?? new Map<string, MatrixEvent>();
     canvases.set(id, notice);
-    byReply.set(replyId, canvases);
+    byReply.set(replyEventId, canvases);
     revisions.set(id, owner.revision);
     if (owner.live) parked.add(id);
   }
   return { byReply, notices, parked, revisions };
 };
 
+const sameEvents = (a: ReadonlyMap<string, MatrixEvent>, b?: ReadonlyMap<string, MatrixEvent>) =>
+  a.size === b?.size && [...a].every(([id, event]) => b.get(id) === event);
+
 const sameBindings = (a: ByReply, b: ByReply) =>
-  a.size === b.size &&
-  [...a].every(([id, canvases]) => {
-    const other = b.get(id);
-    return (
-      other?.size === canvases.size && [...canvases].every(([id, event]) => other.get(id) === event)
-    );
-  });
+  a.size === b.size && [...a].every(([id, canvases]) => sameEvents(canvases, b.get(id)));
 
 export const useInlineCanvasPlacement = ({
   events,
@@ -295,8 +291,7 @@ export const useInlineCanvasPlacement = ({
   if (
     slots !== latest.current.slots ||
     !sameBindings(projection.byReply, latest.current.byReply) ||
-    latest.current.notices.size !== notices.size ||
-    [...notices].some(([id, notice]) => latest.current.notices.get(id) !== notice)
+    !sameEvents(notices, latest.current.notices)
   ) {
     latest.current = { byReply: projection.byReply, notices, slots };
   }

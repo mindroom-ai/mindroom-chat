@@ -97,7 +97,8 @@ export const recordCanvasUpdate = async (
   canvasId: string,
   ts: number,
   versionFor: (known: CanvasListEntry) => { title: string; revisionId: string } | undefined,
-  recoverInline?: (known: CanvasListEntry) => Promise<CanvasInlineAuthority | undefined>
+  recoverInline?: (known: CanvasListEntry) => Promise<CanvasInlineAuthority | undefined>,
+  boundEdit = false
 ): Promise<void> => {
   let legacy: CanvasListEntry | undefined;
   const update = (authority?: CanvasInlineAuthority) =>
@@ -106,11 +107,14 @@ export const recordCanvasUpdate = async (
       if (!known || !(ts >= known.updatedTs)) return;
       // Keep a revision that landed during the lookup, even if the timestamps tie.
       if (legacy && ts === known.updatedTs && known.revisionId !== legacy.revisionId) return;
-      if (known.inline === undefined && !authority && recoverInline) {
+      // Previous builds could record a bound notice as inline without recording its reply ID.
+      const missingAuthority =
+        known.inline === undefined || (boundEdit && known.inline && !known.replyId);
+      if (missingAuthority && !authority && recoverInline) {
         legacy = known;
         return;
       }
-      const entry = known.inline === undefined && authority ? { ...known, ...authority } : known;
+      const entry = missingAuthority && authority ? { ...known, ...authority } : known;
       const version = versionFor(entry);
       if (version) await store.put({ ...entry, ...version, updatedTs: ts });
       else if (entry !== known) await store.put(entry);

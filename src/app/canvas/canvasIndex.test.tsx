@@ -438,10 +438,12 @@ describe('recordCanvasEvent', () => {
       await recordCanvasEvent(mx, edit(latest.title, { ts: 5, extra: original }));
       expect(await listCanvases(SESSION)).toMatchObject([latest]);
 
-      await recordCanvasEvent(
-        mx,
-        edit('Rebound', { id: '$rebound', ts: 6, extra: { ...inline, reply_id: 'other' } })
-      );
+      if (replyId) {
+        await recordCanvasEvent(
+          mx,
+          edit('Rebound', { id: '$rebound', ts: 6, extra: { ...inline, reply_id: 'other' } })
+        );
+      }
       await recordCanvasEvent(
         mx,
         edit('Moved', { id: '$moved', ts: 7, extra: replyId ? inline : panel })
@@ -450,6 +452,24 @@ describe('recordCanvasEvent', () => {
       expect(fetchRoomEvent).not.toHaveBeenCalled();
     }
   );
+
+  it('recovers a missing reply binding from the detached original before applying a rename', async () => {
+    const { mx, fetchRoomEvent } = fixture();
+    const inline = { inline: true, reply_id: 'reply-a' };
+    await recordCanvasEvent(mx, request({ extra: { inline: true } }));
+    fetchRoomEvent.mockResolvedValueOnce(request({ extra: inline }).event);
+
+    await recordCanvasEvent(
+      mx,
+      edit('Rebound', { id: '$rebound', ts: 6, extra: { ...inline, reply_id: 'other' } })
+    );
+    expect(await listCanvases(SESSION)).toMatchObject([{ title: 'Plans', revisionId: '$canvas' }]);
+    await recordCanvasEvent(mx, edit('Plans v2', { ts: 5, extra: inline }));
+    expect(await listCanvases(SESSION)).toMatchObject([
+      { title: 'Plans v2', revisionId: '$edit', updatedTs: 5, replyId: 'reply-a' },
+    ]);
+    expect(fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$canvas');
+  });
 });
 
 describe('recordCanvasEvent for the computer', () => {

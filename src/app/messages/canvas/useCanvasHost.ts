@@ -120,13 +120,14 @@ export type CanvasHostOptions = {
   /** Builds a fresh document for a new page, restart or portal destination. */
   build: (shown: CanvasShown) => string;
   buildKey: string;
-  /** Changing the portal target remounts the iframe, not the answer transaction. */
-  destination?: HTMLElement;
-  /** A movable inline host can start sending only at its current authorized destination. */
-  canSend?: () => boolean;
-  /** A confirmed upload does not need a destination, but still needs authority to send. */
-  canFinishUpload?: () => boolean;
-  onUploadPendingChange?: (pending: boolean) => void;
+  placement?: {
+    /** Changing the portal target remounts the iframe, not the answer transaction. */
+    destination?: HTMLElement;
+    canSend: () => boolean;
+    /** A confirmed upload does not need a destination, but still needs authority to send. */
+    canFinishUpload: () => boolean;
+    onUploadPendingChange: (pending: boolean) => void;
+  };
   /** `byUser` is false for what the page saves before the user has worked in it. */
   onSaveState?: (change: CanvasSaved, byUser: boolean) => void;
 };
@@ -146,13 +147,12 @@ export function useCanvasHost({
   theme,
   build,
   buildKey,
-  destination,
-  canSend,
-  canFinishUpload,
-  onUploadPendingChange,
+  placement,
   onSaveState,
 }: CanvasHostOptions) {
   const { t } = useTranslation();
+  const placementNow = useLatestRef(placement);
+  const destination = placement?.destination;
   const frameRef = useRef<HTMLIFrameElement>(null);
   // The theme is fixed when a revision is shown, so switching themes cannot discard unsent work.
   const [displayed, setDisplayed] = useState<CanvasShown>(() => ({
@@ -187,33 +187,32 @@ export function useCanvasHost({
   // The answer being uploaded; Discard clears it, which cancels sending it.
   const uploadingSubmission = useRef<CanvasSubmission>(undefined);
   const stagedNow = useRef<Staged>(undefined);
-  const movable = canSend !== undefined;
-  useLayoutEffect(() => {
-    if (!movable) return undefined;
-    return () => {
-      if (!uploadingSubmission.current) return;
-      uploadingSubmission.current = undefined;
-      onUploadPendingChange?.(false);
-    };
-  }, [movable, onUploadPendingChange]);
   const setUploadPending = useCallback(
     (pending: boolean) => {
       setUploading(pending);
-      onUploadPendingChange?.(pending);
+      placementNow.current?.onUploadPendingChange(pending);
     },
-    [onUploadPendingChange]
+    [placementNow]
   );
   const reportUnsavedAnswer = useReportUnsavedAnswer(stagedNow);
+  const answerVisible = !placement || !!destination;
+  useLayoutEffect(() => {
+    // The standalone notice may be offscreen when an edit removes the answer slot.
+    reportUnsavedAnswer(answerVisible && !!stagedNow.current);
+  }, [answerVisible, reportUnsavedAnswer]);
   const updateStaged = useCallback(
     (next: Staged | undefined | ((current: Staged | undefined) => Staged | undefined)) => {
       const current = stagedNow.current;
       const resolved = typeof next === 'function' ? next(current) : next;
       if (resolved === current) return;
       stagedNow.current = resolved;
-      if (!!resolved !== !!current) reportUnsavedAnswer(!!resolved);
+      if (!!resolved !== !!current) {
+        const where = placementNow.current;
+        reportUnsavedAnswer(!!resolved && (!where || !!where.destination));
+      }
       setStaged(resolved);
     },
-    [reportUnsavedAnswer]
+    [placementNow, reportUnsavedAnswer]
   );
   const pauseCountdown = useCallback(
     (only?: CanvasSubmission, resubmitted?: true) => {
@@ -230,12 +229,10 @@ export function useCanvasHost({
   const answerOpen = isOpen(answer);
   const busy = answerOpen || uploading;
   const busyNow = useLatestRef(busy);
-  const canSendNow = useLatestRef(canSend);
-  const canFinishUploadNow = useLatestRef(canFinishUpload);
   const countingDown = staged?.phase === 'countdown' && !busy;
   // A layout can hide a destination without removing it, such as while switching row views.
   useLayoutEffect(() => {
-    if (countingDown && canSendNow.current?.() === false) pauseCountdown();
+    if (countingDown && placementNow.current?.canSend() === false) pauseCountdown();
   });
   // A refused send or an upload happen only while no answer is open, so they take priority.
   let footer: CanvasFooter = answer ?? 'idle';
@@ -362,7 +359,10 @@ export function useCanvasHost({
           if (canAutoSend) {
             return {
               submission,
-              phase: busyNow.current || canSendNow.current?.() === false ? 'paused' : 'countdown',
+              phase:
+                busyNow.current || placementNow.current?.canSend() === false
+                  ? 'paused'
+                  : 'countdown',
             };
           }
           return { submission, phase: 'arming' };
@@ -433,7 +433,7 @@ export function useCanvasHost({
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('message', handleMessage);
     };
-  }, [busyNow, canSendNow, currentFrameKey, latest, mx, pauseCountdown, updateStaged]);
+  }, [busyNow, currentFrameKey, latest, mx, pauseCountdown, placementNow, updateStaged]);
 
   const target = useMemo(
     () => ({
@@ -489,7 +489,7 @@ export function useCanvasHost({
     const currentStaged = stagedNow.current;
     if (!currentStaged || currentStaged.phase === 'arming' || busyNow.current) return false;
     const { submission } = currentStaged;
-    if (canSendNow.current?.() === false) {
+    if (placementNow.current?.canSend() === false) {
       pauseCountdown(submission);
       return false;
     }
@@ -515,7 +515,7 @@ export function useCanvasHost({
     }
     // Too large for one event: upload the whole answer and send a preview that points at it,
     // as MindRoom sends long replies. The snapshot stays until the preview is handed to the SDK,
-    // and Discard until then cancels the answer.
+    // and Discard until then cancels the answer. Leaving the timeline does not cancel it.
     uploadingSubmission.current = submission;
     setUploadPending(true);
     pauseCountdown(submission);
@@ -523,8 +523,12 @@ export function useCanvasHost({
     uploadLongTextSidecar(mx, room, content, buildCanvasResponsePreview(content))
       .then((preview) => {
         if (!current()) return;
-        const canFinish = canFinishUploadNow.current ?? canSendNow.current;
-        if (canFinish?.() === false || !deliver(preview, label, submission)) refused();
+        if (
+          placementNow.current?.canFinishUpload() === false ||
+          !deliver(preview, label, submission)
+        ) {
+          refused();
+        }
       })
       .catch(() => {
         if (current()) refused();
@@ -535,18 +539,7 @@ export function useCanvasHost({
         setUploadPending(false);
       });
     return true;
-  }, [
-    busyNow,
-    canFinishUploadNow,
-    canSendNow,
-    deliver,
-    mx,
-    pauseCountdown,
-    room,
-    setUploadPending,
-    t,
-    target,
-  ]);
+  }, [busyNow, deliver, mx, pauseCountdown, placementNow, room, setUploadPending, t, target]);
 
   const sendNow = useLatestRef(handleSend);
   const stagedSubmission = staged?.submission;

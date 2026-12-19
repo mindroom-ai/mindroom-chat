@@ -327,9 +327,9 @@ export const readChatUiAction = (
     const latest = readLatestCanvas(eventId, sender, data, event.replacingEvent());
     if (!latest) return undefined;
     const shared = data.share_state === true ? { shareState: true as const } : {};
-    const inline = data.inline === true ? { inline: true as const } : {};
+    const inline = data.inline === true;
     const requesterId = data.requester_id;
-    const replyId = inline.inline && readReplyId(data.reply_id);
+    const replyId = inline ? readReplyId(data.reply_id) : undefined;
     return {
       ...target,
       action: 'show_canvas',
@@ -337,7 +337,7 @@ export const readChatUiAction = (
       event,
       requesterId,
       ...shared,
-      ...inline,
+      ...(inline ? { inline: true as const } : {}),
       ...(replyId ? { replyId } : {}),
     };
   }
