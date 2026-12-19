@@ -318,6 +318,7 @@ function InlineCanvasPresentation({
       <TipButton
         data-inline-canvas-control="info"
         align={framed ? 'End' : 'Start'}
+        dismissOnFrameFocusWithin={framed ? undefined : `[${INLINE_CANVAS_ATTRIBUTE}]`}
         className={framed ? css.InlineCardInfo : css.InlineFooterInfo}
         tip={<IsolatedText text={t('mindroomUi.canvas.inlineDisclosure', { agent })} />}
         aria-label={attribution}

@@ -247,7 +247,7 @@ test.describe('on touch', () => {
     await expect(panelLocator(page, 'canvas')).toBeVisible();
   });
 
-  test('disclosure and Open canvas are touch targets, and closing the panel restores the page', async ({
+  test('the canvas disclosure dismisses on input tap and panel close restores the page @webkit', async ({
     context,
     page,
   }) => {
@@ -256,22 +256,28 @@ test.describe('on touch', () => {
     await sendInlineCanvas(
       room,
       title,
-      `<p style="height:60px;margin:12px 0 20px"><input id="note" aria-label="Note"></p>`
+      `<p style="height:60px;margin:12px 0 20px;display:flex;align-items:end"><input id="note" aria-label="Note"></p>`
     );
     const canvas = page.getByRole('group', { name: title, exact: true });
     const frame = canvas.locator('iframe');
     const input = noteInput(canvas);
     // The first and last child margins still fit inside the body without padding to contain them.
     await expect.poll(frameHeight(page, title), { timeout: 30_000 }).toBe(92);
-    await input.fill('Remember this');
     const info = canvas.getByRole('button', { name: /^Interactive panel from / });
     const open = canvas.getByRole('button', { name: 'Open canvas', exact: true });
+    const tip = page.getByRole('tooltip');
     for (const button of [info, open])
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await info.tap();
-    await expect(page.getByRole('tooltip')).toContainText(
-      'what you enter here may leave this page'
-    );
+    await expect(tip).toContainText('what you enter here may leave this page');
+    await expect(info).toHaveAttribute('aria-describedby');
+    await input.tap();
+    await expect(input).toBeFocused();
+    await page.keyboard.type('Remember this');
+    await expect(input).toHaveValue('Remember this');
+    await expect(input).toBeFocused();
+    await expect(tip).toBeHidden();
+    await expect(info).not.toHaveAttribute('aria-describedby');
     await open.tap();
     const panel = panelLocator(page, 'canvas');
     await expect(panel).toBeVisible({ timeout: 30_000 });
@@ -321,7 +327,7 @@ test('an inline canvas follows absolutely positioned content as it grows, shrink
   const body = inner.locator('body');
   await body.evaluate((body) => {
     body.classList.add('revealed');
-    body.hidden = false;
+    body.removeAttribute('hidden');
   });
   await expect(body).toHaveCSS('display', 'block');
   await expect(toggle).toBeVisible();
