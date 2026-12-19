@@ -48,15 +48,16 @@ installOverlayFocus();
 export function SettingsActions({ page }: { page: string | null }) {
   const size = useScreenSize();
   usePageZoom();
-  const actions = page === 'account' ? (
-    <ServerConfigsLoader mx={client}>{() => <AccountDeactivation />}</ServerConfigsLoader>
-  ) : (
-    <AdvancedFold>
-      <SettingsSection>
-        <ConnectionsShortcutTile onOpen={() => record('connections')} />
-      </SettingsSection>
-    </AdvancedFold>
-  );
+  const actions =
+    page === 'account' ? (
+      <ServerConfigsLoader mx={client}>{() => <AccountDeactivation />}</ServerConfigsLoader>
+    ) : (
+      <AdvancedFold>
+        <SettingsSection>
+          <ConnectionsShortcutTile onOpen={() => record('connections')} />
+        </SettingsSection>
+      </AdvancedFold>
+    );
   return (
     <MatrixClientProvider value={client}>
       <BrowserRouter>

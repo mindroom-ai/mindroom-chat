@@ -64,6 +64,10 @@ const makeCard = (overrides: Partial<WorkflowRunCardData> = {}): WorkflowRunCard
 
 const receiptToggle = () => screen.getByRole('button', { name: /Audit the sample module/ });
 
+const expectClasses = (button: HTMLElement, classes: string) => {
+  expect(Array.from(button.classList)).toEqual(expect.arrayContaining(classes.split(/\s+/)));
+};
+
 const makeClient = ({
   userId = VIEWER,
   canCancel = true,
@@ -288,7 +292,7 @@ describe('WorkflowRunCard', () => {
     expect(stopping.disabled).toBe(true);
     stopping.click();
     expect(sendEvent).toHaveBeenCalledTimes(1);
-    expect(stopping.className).toContain(kitButton({ size: 'sm', tone: 'critical', fill: 'Soft' }));
+    expectClasses(stopping, kitButton({ size: 'sm', tone: 'critical', fill: 'Soft' }));
   });
 
   it('offers Resume to the requester of an interrupted run only, and Run again on a finished one', async () => {
@@ -761,20 +765,20 @@ describe('WorkflowRunCard', () => {
     const neutralClass = kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' });
     const graphButton = screen.getByRole('button', { name: 'Graph' });
     const toggle = receiptToggle();
-    expect(graphButton.className).toContain(primaryClass);
+    expectClasses(graphButton, primaryClass);
     expect(graphButton.parentElement).toBe(toggle.parentElement);
     expect(toggle.querySelector('button')).toBeNull();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
-    expect(screen.getByRole('button', { name: 'Run again' }).className).toContain(neutralClass);
+    expectClasses(screen.getByRole('button', { name: 'Run again' }), neutralClass);
 
     // 1st click enters confirmation and moves focus to Cancel; Cancel restores focus to Run again.
     fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
     expect(sendEvent).not.toHaveBeenCalled();
     const confirm = screen.getByRole('button', { name: 'Confirm run again' });
-    expect(confirm.className).toContain(primaryClass);
+    expectClasses(confirm, primaryClass);
     const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
-    expect(cancelBtn.className).toContain(neutralClass);
+    expectClasses(cancelBtn, neutralClass);
     expect(document.activeElement).toBe(cancelBtn);
 
     // Collapsing the receipt hides the actions without losing the pending confirmation.
@@ -816,7 +820,7 @@ describe('WorkflowRunCard', () => {
     sendEvent.mockClear();
     rerender(wrap(makeCard({ status: 'failed', attempt: 2, endedAt: 1795389850, graph })));
     const resumeBtn = screen.getByRole('button', { name: 'Resume' });
-    expect(resumeBtn.className).toContain(neutralClass);
+    expectClasses(resumeBtn, neutralClass);
     await act(async () => {
       fireEvent.click(resumeBtn);
     });

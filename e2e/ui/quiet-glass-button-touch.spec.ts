@@ -4,7 +4,12 @@ import {
   PAGE_ZOOM_MAX,
   PAGE_ZOOM_MIN,
 } from '../../src/app/preferences/settings';
-import { boxedTouchPoint, expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import {
+  boxedTouchPoint,
+  expectNoCompetingHits,
+  expectPageZoom,
+  measureHitAreas,
+} from '../helpers/hitAreas';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
 const inspector = (page: Page) => page.getByRole('dialog', { name: 'Trail inspector' });
@@ -245,9 +250,7 @@ for (const phone of [false, true]) {
             expect
               .soft(root.left, 'arrow starts inside the popup')
               .toBeGreaterThanOrEqual(panel.left);
-            expect
-              .soft(root.right, 'arrow ends inside the popup')
-              .toBeLessThanOrEqual(panel.right);
+            expect.soft(root.right, 'arrow ends inside the popup').toBeLessThanOrEqual(panel.right);
             expect
               .soft(glyph.width, 'the glyph keeps its square proportions')
               .toBeCloseTo(glyph.height, 0);
@@ -506,7 +509,7 @@ test.describe('real Settings action targets', () => {
       localStorage.setItem('settings', JSON.stringify({ pageZoom }));
     }, zoom);
     await page.goto(`${path}?settingsActions=${section}${rtl ? '&dir=rtl' : ''}`);
-    await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+    await expectPageZoom(page, zoom);
     if (rtl) await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -535,7 +538,9 @@ test.describe('real Settings action targets', () => {
     await expect(page).toHaveURL(/\/manage-connections\/$/);
   });
 
-  test('Restore owns its native slot without activating the room title @webkit', async ({ page }) => {
+  test('Restore owns its native slot without activating the room title @webkit', async ({
+    page,
+  }) => {
     await openSettings(page, 'archive', PAGE_ZOOM_MAX, true);
     const title = page.getByRole('button', { name: /^AlderNotebook/ });
     const restore = page.getByRole('button', { name: /^Restore AlderNotebook/ });

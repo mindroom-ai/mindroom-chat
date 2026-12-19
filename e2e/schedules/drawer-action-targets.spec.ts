@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { boxedTouchPoint, expectNoCompetingHits } from '../helpers/hitAreas';
+import { boxedTouchPoint, expectNoCompetingHits, expectPageZoom } from '../helpers/hitAreas';
 
 test.use({
   viewport: { width: 320, height: 844 },
@@ -14,12 +14,16 @@ for (const triggers of [false, true]) {
     page,
   }) => {
     await page.goto(`/e2e/fixtures/room-schedules.html?${triggers ? 'triggers' : 'longAction'}`);
-    await page.locator('html').evaluate((html, triggers) => {
-      html.style.fontSize = triggers ? '50%' : '150%';
-      if (!triggers) html.setAttribute('dir', 'rtl');
-    }, triggers);
+    const zoom = triggers ? 50 : 150;
+    await page.locator('html').evaluate(
+      (html, { zoom, triggers }) => {
+        html.style.fontSize = `${zoom}%`;
+        if (!triggers) html.setAttribute('dir', 'rtl');
+      },
+      { zoom, triggers }
+    );
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-    await expect(page.locator('html')).toHaveCSS('font-size', triggers ? '8px' : '24px');
+    await expectPageZoom(page, zoom);
     if (!triggers) await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
 

@@ -28,6 +28,31 @@ const CONTROLS = [
 /** The smallest hit area a finger gets, as the platform guidelines put it. */
 const TARGET = 44;
 
+export const PAGE_ZOOM_WITNESS_ID = 'page-zoom-witness';
+
+export const expectPageZoom = async (page: Page, zoom: number) => {
+  await page.evaluate((id) => {
+    const witness = document.createElement('div');
+    witness.id = id;
+    // Compare a laid-out rem against an em at the browser's initial font size.
+    witness.style.cssText =
+      'position:fixed;width:1rem;height:1em;font-size:initial;visibility:hidden;pointer-events:none';
+    document.body.append(witness);
+  }, PAGE_ZOOM_WITNESS_ID);
+  const witness = page.locator(`#${PAGE_ZOOM_WITNESS_ID}`);
+  await expect
+    .poll(() =>
+      witness.evaluate((node) => {
+        const { width, height } = node.getBoundingClientRect();
+        return {
+          inline: document.documentElement.style.fontSize,
+          percent: height > 0 ? (width / height) * 100 : 0,
+        };
+      })
+    )
+    .toEqual({ inline: `${zoom}%`, percent: expect.closeTo(zoom, 0) });
+};
+
 /** A control whose hit area is too short along one axis. */
 export type HitAreaMiss = {
   control: string;

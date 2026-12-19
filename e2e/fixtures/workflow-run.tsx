@@ -7,6 +7,7 @@ import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
 import i18n from '../../src/app/i18n/i18n';
+import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { LightTheme, DarkTheme } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
@@ -646,5 +647,9 @@ function Fixture() {
 }
 
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(() => {
+  if (params.get('receiptZoom') === 'min') {
+    document.documentElement.dir = params.get('dir') === 'rtl' ? 'rtl' : 'ltr';
+    document.documentElement.style.fontSize = `${PAGE_ZOOM_MIN}%`;
+  }
   createRoot(document.getElementById('root')!).render(<Fixture />);
 });

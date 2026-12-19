@@ -207,8 +207,6 @@ function TriggersFixture() {
 
 createRoot(document.getElementById('root')!).render(
   <MatrixClientProvider value={client}>
-    <MemoryRouter>
-      {params.has('triggers') ? <TriggersFixture /> : <Fixture />}
-    </MemoryRouter>
+    <MemoryRouter>{params.has('triggers') ? <TriggersFixture /> : <Fixture />}</MemoryRouter>
   </MatrixClientProvider>
 );

@@ -3,7 +3,12 @@ import { workflowContent } from '../../src/app/messages/workflow-run/workflowRun
 import { WORKFLOW_RUN_CONTENT_KEY } from '../../src/app/matrix/protocol/workflowRunContent';
 import { PAGE_ZOOM_MAX, PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { disposableHomeserverIsUp, DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
-import { boxedTouchPoint, expectNoCompetingHits } from '../helpers/hitAreas';
+import {
+  boxedTouchPoint,
+  expectNoCompetingHits,
+  expectPageZoom,
+  PAGE_ZOOM_WITNESS_ID,
+} from '../helpers/hitAreas';
 import { sendRoomMessage } from '../helpers/matrix';
 import { openPanelRoom } from '../helpers/sidePanels';
 
@@ -169,6 +174,120 @@ test.describe('workflow run cards fixture', () => {
   }
 });
 
+const trailingPoints = ['graph-inline-end', 'gutter-mid', 'gutter-inline-end'] as const;
+type ReceiptPoint = 'toggle-inline-end' | 'graph-inline-start' | (typeof trailingPoints)[number];
+
+async function tapReceipt(page: Page, dir: 'ltr' | 'rtl', point: ReceiptPoint) {
+  await page.goto(`/e2e/fixtures/workflow-run.html?lang=en&dir=${dir}&receiptZoom=min`);
+  await expectPageZoom(page, PAGE_ZOOM_MIN);
+  const receipt = page
+    .getByRole('region', { name: 'Run cards' })
+    .getByRole('region', { name: 'Review API contract changes' });
+  const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
+  const graph = receipt.getByRole('button', { name: 'Graph', exact: true });
+  const panel = page.getByTestId('workflow-panel');
+  const details = receipt.getByText(/Compare the sample API contract/);
+  const opensGraph = point.startsWith('graph-');
+  const action = opensGraph ? graph : toggle;
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel).toHaveCount(0);
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await (point === 'toggle-inline-end' ? toggle : graph).scrollIntoViewIfNeeded();
+
+  const measure = () =>
+    graph.evaluate((button, witnessId) => {
+      const row = button.parentElement!;
+      const main = row.closest('main')!;
+      const toggle = row.querySelector(':scope > [data-message-disclosure-toggle]')!;
+      const witness = document.getElementById(witnessId)!;
+      const { width: rem, height: medium } = witness.getBoundingClientRect();
+      const box = (el: Element) => {
+        const { left, right, top, height } = el.getBoundingClientRect();
+        return { left, right, top, height };
+      };
+      const root = document.documentElement;
+      return {
+        row: box(row),
+        toggle: box(toggle),
+        graph: box(button),
+        scroll: [main.scrollLeft, main.scrollTop, scrollX, scrollY],
+        rem,
+        medium,
+        zoom: root.style.fontSize,
+        rootDir: root.dir,
+        direction: getComputedStyle(row).direction,
+        fonts: document.fonts.status,
+      };
+    }, PAGE_ZOOM_WITNESS_ID);
+  let layout!: Awaited<ReturnType<typeof measure>>;
+  await expect
+    .poll(async () => {
+      const next = await measure();
+      const stable = JSON.stringify(next) === JSON.stringify(layout);
+      layout = next;
+      // Two consecutive polls must agree, so the first measurement cannot qualify on its own.
+      const rem = (next.medium * PAGE_ZOOM_MIN) / 100;
+      return {
+        stable,
+        zoomed: next.zoom === `${PAGE_ZOOM_MIN}%` && rem > 0 && Math.abs(next.rem - rem) < 0.05,
+        directions: [next.rootDir, next.direction],
+        fonts: next.fonts,
+      };
+    })
+    .toEqual({ stable: true, zoomed: true, directions: [dir, dir], fonts: 'loaded' })
+    .catch((cause: unknown) => {
+      throw new Error(`Receipt preflight: ${JSON.stringify(layout)}`, { cause });
+    });
+
+  const { row, graph: g, toggle: t } = layout;
+  const rtl = dir === 'rtl';
+  const end = (box: typeof row) => (rtl ? Math.ceil(box.left + 1) : Math.floor(box.right - 1));
+  const x = {
+    'toggle-inline-end': end(t),
+    'graph-inline-start': rtl ? Math.floor(g.right - 1) : Math.ceil(g.left + 1),
+    'graph-inline-end': end(g),
+    'gutter-mid': Math.round((rtl ? g.left + row.left : g.right + row.right) / 2),
+    'gutter-inline-end': end(row),
+  }[point];
+  const target = point === 'toggle-inline-end' ? t : g;
+  const y = Math.round(target.top + target.height / 2);
+  const diagnostic = `${point} at (${x}, ${y}): ${JSON.stringify(layout)}`;
+  const cssHit = await action.evaluate(
+    (button, { x, y }) => ({
+      owned: document.elementFromPoint(x, y)?.closest('button') === button,
+      rootDir: document.documentElement.dir,
+      direction: getComputedStyle(button.parentElement!).direction,
+    }),
+    { x, y }
+  );
+  expect(cssHit, diagnostic).toEqual({ owned: true, rootDir: dir, direction: dir });
+  const inputs = await action.evaluateHandle((button) => {
+    const seen: Array<{ type: string; trusted: boolean; owned: boolean; tag?: string }> = [];
+    const record = (event: Event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      seen.push({
+        type: event.type,
+        trusted: event.isTrusted,
+        owned: target?.closest('button') === button,
+        tag: target?.localName,
+      });
+    };
+    document.addEventListener('touchstart', record, true);
+    document.addEventListener('click', record, true);
+    return seen;
+  });
+  await page.touchscreen.tap(x, y);
+  await expect.poll(() => inputs.jsonValue(), { message: diagnostic }).toMatchObject([
+    { type: 'touchstart', trusted: true, owned: true },
+    { type: 'click', trusted: true, owned: true },
+  ]);
+  await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
+  await expect(details).toBeVisible({ visible: !opensGraph });
+  await expect(panel).toHaveCount(opensGraph ? 1 : 0);
+  if (opensGraph) await expect(panel).toBeVisible();
+}
+
 test.describe('finished workflow receipt touch ownership', () => {
   test.use({
     viewport: { width: 390, height: 844 },
@@ -178,147 +297,18 @@ test.describe('finished workflow receipt touch ownership', () => {
     reducedMotion: 'reduce',
   });
 
-  for (const opensGraph of [false, true]) {
-    const owner = opensGraph ? 'Graph' : 'receipt';
+  for (const [owner, point] of [
+    ['receipt', 'toggle-inline-end'],
+    ['Graph', 'graph-inline-start'],
+  ] as const) {
     const title = `dispatches a ${owner} seam tap independently at minimum Page Zoom @webkit`;
-    test(title, async ({ page }) => {
-      await page.goto('/e2e/fixtures/workflow-run.html?lang=en');
-      await page.locator('html').evaluate((html, zoom) => {
-        html.style.fontSize = `${zoom}%`;
-      }, PAGE_ZOOM_MIN);
-      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-
-      const receipt = page
-        .getByRole('region', { name: 'Run cards' })
-        .getByRole('region', { name: 'Review API contract changes' });
-      const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
-      const graph = receipt.getByRole('button', { name: 'Graph', exact: true });
-      const action = opensGraph ? graph : toggle;
-      const panel = page.getByTestId('workflow-panel');
-      const details = receipt.getByText(/Compare the sample API contract/);
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      await expect(panel).toHaveCount(0);
-      await action.scrollIntoViewIfNeeded();
-
-      // Aim just inside each facing edge at the button's midline, in whole CSS pixels.
-      const { x, y } = await action.evaluate((button, atStart) => {
-        const box = button.getBoundingClientRect();
-        return {
-          x: atStart ? Math.ceil(box.left + 1) : Math.floor(box.right - 1),
-          y: Math.round(box.top + box.height / 2),
-        };
-      }, opensGraph);
-      const inputs = await action.evaluateHandle((button) => {
-        const seen: string[] = [];
-        const record = (event: Event) => {
-          const hit = event.target instanceof Element && event.target.closest('button') === button;
-          seen.push(`${event.type}:${String(event.isTrusted && hit)}`);
-        };
-        document.addEventListener('touchstart', record, true);
-        document.addEventListener('click', record, true);
-        return seen;
-      });
-      await page.touchscreen.tap(x, y);
-      await expect
-        .poll(() => inputs.evaluate((seen) => seen))
-        .toEqual(['touchstart:true', 'click:true']);
-      await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
-      await expect(details).toBeVisible({ visible: !opensGraph });
-      await expect(panel).toHaveCount(opensGraph ? 1 : 0);
-      if (opensGraph) await expect(panel).toBeVisible();
-    });
+    test(title, ({ page }) => tapReceipt(page, 'ltr', point));
   }
 
   for (const dir of ['ltr', 'rtl'] as const) {
-    for (const point of ['graph-inline-end', 'gutter-mid', 'gutter-inline-end'] as const) {
+    for (const point of trailingPoints) {
       const title = `dispatches a receipt trailing-edge ${point} tap in ${dir} @webkit`;
-      test(title, async ({ page }) => {
-        await page.goto(`/e2e/fixtures/workflow-run.html?lang=en&dir=${dir}`);
-        const receipt = page
-          .getByRole('region', { name: 'Run cards' })
-          .getByRole('region', { name: 'Review API contract changes' });
-        const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
-        const graph = receipt.getByRole('button', { name: 'Graph', exact: true });
-        const panel = page.getByTestId('workflow-panel');
-        const details = receipt.getByText(/Compare the sample API contract/);
-        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-        await expect(panel).toHaveCount(0);
-
-        // The fixture renders after i18n sets the document direction for the selected language.
-        await page.evaluate(
-          ({ dir, zoom }) => {
-            document.documentElement.dir = dir;
-            document.documentElement.style.fontSize = `${zoom}%`;
-          },
-          { dir, zoom: PAGE_ZOOM_MIN }
-        );
-        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-        await page.evaluate(() => document.fonts.ready.then(() => undefined));
-        await graph.scrollIntoViewIfNeeded();
-
-        const { x, y, direction, rootDir, stable } = await graph.evaluate(async (button, aim) => {
-          const header = button.parentElement!;
-          const measure = () => ({
-            row: header.getBoundingClientRect(),
-            box: button.getBoundingClientRect(),
-            direction: getComputedStyle(header).direction,
-            rootDir: document.documentElement.dir,
-          });
-          const first = measure();
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          const second = measure();
-          const { row, box, direction, rootDir } = second;
-          const rtl = direction === 'rtl';
-          const graphEnd = rtl ? box.left : box.right;
-          const rowEnd = rtl ? row.left : row.right;
-          const x = {
-            'graph-inline-end': rtl ? Math.ceil(graphEnd + 1) : Math.floor(graphEnd - 1),
-            'gutter-mid': Math.round((graphEnd + rowEnd) / 2),
-            'gutter-inline-end': rtl ? Math.ceil(rowEnd + 1) : Math.floor(rowEnd - 1),
-          }[aim];
-          return {
-            x,
-            y: Math.round(box.top + box.height / 2),
-            direction,
-            rootDir,
-            stable: JSON.stringify(first) === JSON.stringify(second),
-          };
-        }, point);
-        expect(rootDir).toBe(dir);
-        expect(direction).toBe(dir);
-        expect(stable, 'Receipt and Graph bounds stay stable across frames').toBe(true);
-        const opensGraph = point === 'graph-inline-end';
-        const action = opensGraph ? graph : toggle;
-        const cssHit = await action.evaluate(
-          (button, { x, y }) => ({
-            ownedByAction: document.elementFromPoint(x, y)?.closest('button') === button,
-            rootDir: document.documentElement.dir,
-            direction: getComputedStyle(button.parentElement!).direction,
-          }),
-          { x, y }
-        );
-        expect(cssHit).toEqual({ ownedByAction: true, rootDir: dir, direction: dir });
-        const inputs = await action.evaluateHandle((button) => {
-          const seen: string[] = [];
-          const record = (event: Event) => {
-            const hit =
-              event.target instanceof Element && event.target.closest('button') === button;
-            seen.push(`${event.type}:${String(event.isTrusted && hit)}`);
-          };
-          document.addEventListener('touchstart', record, true);
-          document.addEventListener('click', record, true);
-          return seen;
-        });
-        await page.touchscreen.tap(x, y);
-        await expect
-          .poll(() => inputs.evaluate((seen) => seen))
-          .toEqual(['touchstart:true', 'click:true']);
-        await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
-        await expect(details).toBeVisible({ visible: !opensGraph });
-        await expect(panel).toHaveCount(opensGraph ? 1 : 0);
-        if (opensGraph) await expect(panel).toBeVisible();
-      });
+      test(title, ({ page }) => tapReceipt(page, dir, point));
     }
   }
 });
@@ -369,19 +359,20 @@ test.describe('live workflow action touch ownership', () => {
     reducedMotion: 'reduce',
   });
 
-  const openAtZoom = async (page: Page, zoom: number) => {
-    await page.goto('/e2e/fixtures/workflow-run.html?lang=en&dir=ltr');
+  const openAtZoom = async (page: Page, zoom: number, layout?: 'stress') => {
+    const fixture = '/e2e/fixtures/workflow-run.html?lang=en&dir=ltr';
+    await page.goto(layout ? `${fixture}&layout=${layout}` : fixture);
     await expect(page.getByRole('region', { name: 'Run cards' })).toBeVisible();
     await page.locator('html').evaluate((root, value) => {
       root.style.fontSize = `${value}%`;
     }, zoom);
-    await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+    await expectPageZoom(page, zoom);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
   };
 
   test('submits from the Send root outside the face @webkit', async ({ page }) => {
-    await openAtZoom(page, PAGE_ZOOM_MIN);
+    await openAtZoom(page, PAGE_ZOOM_MIN, 'stress');
     const question = page.getByRole('region', {
       name: 'Which release note line should be included?',
     });
@@ -453,7 +444,9 @@ test.describe('live workflow action touch ownership', () => {
         const options = { capture: true, signal: abort.signal };
         const owner = (event: Event) =>
           event.target instanceof Element
-            ? event.target.closest('button, a[href], input, textarea, select, summary, [role="button"]')
+            ? event.target.closest(
+                'button, a[href], input, textarea, select, summary, [role="button"]'
+              )
             : null;
         const record = (event: Event) => {
           const control = owner(event);
