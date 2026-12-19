@@ -1583,20 +1583,20 @@ export function RoomInput({
   const showMenuVoice = phone
     ? voiceEligible && dictation.available && !showPhoneEmptyVoice
     : voiceActive;
+  const questionShortcutUnavailable = !!ask || !!forkFrom || conversationHidden;
   // A visible command can have no sendable text. A file can be staged but not sendable yet.
+  const hasDraftOrPendingSendForControls =
+    !empty ||
+    !composerEmpty ||
+    dictation.active ||
+    dictation.blocksSubmit ||
+    waitingForRoot ||
+    submitPending ||
+    !!pendingUpload ||
+    sessions.joinedSendPending ||
+    ((swappableVoice || !questionShortcutUnavailable) && attachments.hasVisibleFiles());
   const showDesktopEmptyVoice =
-    swappableVoice &&
-    composerEmpty &&
-    empty &&
-    !attachments.hasVisibleFiles() &&
-    !recorder &&
-    !dictation.active &&
-    !dictation.blocksSubmit &&
-    !dictation.capsule &&
-    !waitingForRoot &&
-    !submitPending &&
-    !pendingUpload &&
-    !sessions.joinedSendPending;
+    swappableVoice && !hasDraftOrPendingSendForControls && !recorder && !dictation.capsule;
 
   const autocomplete =
     autocompleteQuery &&
@@ -1645,19 +1645,9 @@ export function RoomInput({
     ) : null;
   // In the owning pane, a draft or pending send takes precedence even if focus left the editor.
   const questionShortcutBusy =
-    !!ask ||
-    !!forkFrom ||
-    conversationHidden ||
-    !empty ||
-    !composerEmpty ||
-    attachments.hasVisibleFiles() ||
+    questionShortcutUnavailable ||
+    hasDraftOrPendingSendForControls ||
     !!replyDraft ||
-    dictation.active ||
-    dictation.blocksSubmit ||
-    waitingForRoot ||
-    submitPending ||
-    !!pendingUpload ||
-    sessions.joinedSendPending ||
     boardOpen ||
     autocompleteMenuOpen ||
     !!aiEdit.panel ||
