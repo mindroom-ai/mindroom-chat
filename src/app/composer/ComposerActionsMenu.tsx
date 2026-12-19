@@ -1,7 +1,11 @@
 import { useTranslation } from 'react-i18next';
 import { Icons, type IconSrc, type RectCords } from 'folds';
+import type { RefObject } from 'react';
+import type { Editor } from 'slate';
+import type { ShortcutId } from '../shortcuts/shortcuts';
 import { MenuEntry } from '../ui/MenuEntry';
 import { useDebugMode } from '../diagnostics/useDebugMode';
+import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerMenuButton } from './ComposerMenuButton';
 import * as css from './RoomInput.css';
 
@@ -9,41 +13,66 @@ export type ComposerExtraVoiceAction = {
   label: string;
   icon: IconSrc;
   disabled?: boolean;
-  onSelect: () => void;
+  shortcut?: ShortcutId;
+  onSelect: () => void | boolean;
+  afterClose?: (clickCount: number) => void;
 };
 
-type ComposerActionsMenuProps = {
-  formattingOpen: boolean;
-  onAttach(): void;
-  /** Stages this device's diagnostics as a file; offered while debug mode is on. */
-  onAttachAppLogs(): void;
-  onToggleFormatting(): void;
+type ConversationActions = {
+  attachOnly?: false;
+  icon?: IconSrc;
+  editorOnTriggerDismiss?: Editor;
+  triggerButtonRef?: RefObject<HTMLButtonElement | null>;
+  formattingOpen?: boolean;
+  onToggleFormatting?: () => void;
   /** Opens the emoji board at the given place, the "More actions" button. */
-  onEmoji(anchor: RectCords): void;
+  onEmoji?: (anchor: RectCords) => void;
   /** Opens the poll editor in this composer's destination. */
   onCreatePoll?: () => void;
-  /** Alternate voice action on phones when dictation is available. */
+  /** Voice action when voice recording is not a standalone button. */
   voiceAction?: ComposerExtraVoiceAction;
 };
 
+type ComposerActionsMenuProps = {
+  onAttach(): void;
+  /** Stages this device's diagnostics as a file; offered while debug mode is on. */
+  onAttachAppLogs(): void;
+} & ({ attachOnly: true } | ConversationActions);
+
 /**
- * The phone composer's "More actions" button and its menu: Attach files, Formatting and Emoji,
- * the controls a phone row has no room for, and Attach app logs while debug mode is on.
+ * Home opens the file picker directly unless debug mode adds the logs choice.
+ * Conversations keep More actions, with Formatting and Emoji shelved there on phones.
  */
-export function ComposerActionsMenu({
-  formattingOpen,
-  onAttach,
-  onAttachAppLogs,
-  onToggleFormatting,
-  onEmoji,
-  onCreatePoll,
-  voiceAction,
-}: ComposerActionsMenuProps) {
+export function ComposerActionsMenu(props: ComposerActionsMenuProps) {
   const { t } = useTranslation();
   const debugMode = useDebugMode();
+  const { attachOnly, onAttach, onAttachAppLogs } = props;
+
+  if (attachOnly && !debugMode) {
+    return (
+      <ComposerIconButton label={t('composer.attach')} icon={Icons.PlusCircle} onPress={onAttach} />
+    );
+  }
+
+  const {
+    icon = Icons.PlusCircle,
+    editorOnTriggerDismiss,
+    triggerButtonRef,
+    formattingOpen,
+    onToggleFormatting,
+    onEmoji,
+    onCreatePoll,
+    voiceAction,
+  } = attachOnly ? {} : props;
+  const attachmentOptions = editorOnTriggerDismiss ? { restoreTriggerFocus: true } : undefined;
 
   return (
-    <ComposerMenuButton label={t('composer.moreActions')} icon={Icons.PlusCircle}>
+    <ComposerMenuButton
+      label={t(attachOnly ? 'composer.attachMenu' : 'composer.moreActions')}
+      icon={icon}
+      editorOnTriggerDismiss={editorOnTriggerDismiss}
+      triggerButtonRef={triggerButtonRef}
+    >
       {({ choose, chooseAt }) => (
         <>
           <MenuEntry
@@ -51,7 +80,7 @@ export function ComposerActionsMenu({
             className={css.ComposerMenuItem}
             label={t('composer.attach')}
             icon={Icons.Attachment}
-            onSelect={choose(onAttach)}
+            onSelect={choose(onAttach, attachmentOptions)}
           />
           {debugMode && (
             <MenuEntry
@@ -59,7 +88,7 @@ export function ComposerActionsMenu({
               className={css.ComposerMenuItem}
               label={t('composer.attachAppLogs')}
               icon={Icons.File}
-              onSelect={choose(onAttachAppLogs)}
+              onSelect={choose(onAttachAppLogs, attachmentOptions)}
             />
           )}
           {onCreatePoll && (
@@ -71,14 +100,16 @@ export function ComposerActionsMenu({
               onSelect={choose(onCreatePoll)}
             />
           )}
-          <MenuEntry
-            role="menuitemcheckbox"
-            aria-checked={formattingOpen}
-            className={css.ComposerMenuItem}
-            label={t('composer.formatting')}
-            icon={Icons.Text}
-            onSelect={choose(onToggleFormatting)}
-          />
+          {onToggleFormatting && (
+            <MenuEntry
+              role="menuitemcheckbox"
+              aria-checked={formattingOpen ?? false}
+              className={css.ComposerMenuItem}
+              label={t('composer.formatting')}
+              icon={Icons.Text}
+              onSelect={choose(onToggleFormatting)}
+            />
+          )}
           {voiceAction && (
             <MenuEntry
               role="menuitem"
@@ -86,16 +117,21 @@ export function ComposerActionsMenu({
               label={voiceAction.label}
               icon={voiceAction.icon}
               disabled={voiceAction.disabled}
-              onSelect={choose(voiceAction.onSelect)}
+              shortcut={voiceAction.shortcut}
+              onSelect={choose(voiceAction.onSelect, {
+                afterClose: voiceAction.afterClose,
+              })}
             />
           )}
-          <MenuEntry
-            role="menuitem"
-            className={css.ComposerMenuItem}
-            label={t('composer.emoji')}
-            icon={Icons.Smile}
-            onSelect={chooseAt(onEmoji)}
-          />
+          {onEmoji && (
+            <MenuEntry
+              role="menuitem"
+              className={css.ComposerMenuItem}
+              label={t('composer.emoji')}
+              icon={Icons.Smile}
+              onSelect={chooseAt(onEmoji)}
+            />
+          )}
         </>
       )}
     </ComposerMenuButton>

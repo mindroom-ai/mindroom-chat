@@ -1,3 +1,4 @@
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -102,30 +103,45 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   test.setTimeout(420_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   const { reader, roomId, rootId } = await seed();
+  await page.addInitScript(() => localStorage.setItem('mindroom.threadColumn.layout', '"beside"'));
   await loginWithPassword(page, {
     homeserver: HOMESERVER,
     username: reader.username,
     password: PASSWORD,
   });
   await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
-  await expect(page.getByText(STREAMING).last()).toBeVisible({ timeout: 60_000 });
+  const thread = page.getByTestId('thread-column');
+  await expect(thread.getByRole('separator')).toBeVisible();
+  await expect(thread.getByText(STREAMING, { exact: true })).toBeVisible({ timeout: 60_000 });
+  const room = page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]');
+  const roomDraft = 'Room draft: check the lanterns.';
+  await room.fill(roomDraft);
 
-  await composer(page).click();
-  await page.keyboard.type('Also check the north pier.');
+  await composer(page).fill('Also check the north pier.');
+  await expect(composer(page)).toBeFocused();
   await holdSend(page);
   const menu = page.getByRole('menu', { name: 'Send while the agent replies' });
   await expect(menu).toBeVisible();
   // The hold sent nothing: the text waits in the composer for a pick.
   await expect(composer(page)).toContainText('Also check the north pier.');
-  await menu.getByRole('menuitem', { name: 'Queue' }).click();
+  const queue = menu.getByRole('menuitem', { name: 'Queue' });
+  for (let i = 0; i < 6; i += 1) {
+    if (await queue.evaluate((item) => item === document.activeElement)) break;
+    await page.keyboard.press('ArrowDown');
+  }
+  await expect(queue).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(menu).toBeHidden();
   const queued = await sentContent(reader.accessToken, roomId, 'Also check the north pier.');
   expect(queued['io.mindroom.mid_turn']).toBe('queue');
   expect(queued['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: rootId });
 
-  // A tap sends with the default.
-  await composer(page).click();
-  await page.keyboard.type('And the south breakwater.');
+  await page.keyboard.type('Queue followup');
+  await expect.soft(room).toHaveText(roomDraft, { timeout: 2_000 });
+  await expect(composer(page)).toHaveText('Queue followup', { timeout: 2_000 });
+
+  // Replace the follow-up draft so a tap still tests the default mode with a new message.
+  await composer(page).fill('And the south breakwater.');
   await sendButton(page).click();
   const tapped = await sentContent(reader.accessToken, roomId, 'And the south breakwater.');
   expect(tapped['io.mindroom.mid_turn']).toBe('auto');
@@ -167,15 +183,15 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   expect(clicked['io.mindroom.mid_turn']).toBe('auto');
 
   // A staged file alone also opens the Send menu while an agent replies and carries the picked mode.
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files' }).last().click();
-  await (
-    await chooser
-  ).setFiles({
-    name: 'harbour-checklist.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Check north pier lantern\n'),
-  });
+  await setComposerFiles(
+    page,
+    {
+      name: 'harbour-checklist.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Check north pier lantern\n'),
+    },
+    page.locator('[data-room-footer]').last()
+  );
   await expect(page.getByText('harbour-checklist.txt').last()).toBeVisible({ timeout: 20_000 });
   await holdSend(page);
   await expect(menu).toBeVisible();

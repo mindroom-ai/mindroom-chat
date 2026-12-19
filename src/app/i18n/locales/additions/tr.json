@@ -2872,6 +2872,7 @@
     "emoji": "Emoji",
     "cancelReply": "Yanıtı iptal et",
     "moreActions": "Diğer işlemler",
+    "hideFormatting": "Biçimlendirmeyi gizle",
     "attachMenu": "Ekle",
     "attachAppLogs": "Uygulama günlüklerini ekle",
     "lostFiles": "Bu taslakla saklanmadı: {{files}}. Göndermeden önce yeniden ekleyin.",

@@ -3,7 +3,7 @@ import type { MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadViewportTrace } from './threadViewportTrace';
 import { reactionOrEditEvent } from '../matrix/room';
-import { useViewScopedState } from './roomTimelineViewScope';
+import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 
 /** The longest a thread's rows stay hidden while it opens, whatever holds them back. */
 export const THREAD_REVEAL_AFTER_MS = 1_500;
@@ -21,6 +21,8 @@ type ThreadOpeningRevealOptions = {
   scrollRef: RefObject<HTMLElement | null>;
   /** Whether the reader took the position over: a gesture, a jump, a request for older history. */
   readerTookOver: () => boolean;
+  /** Synchronously place the view before an untouched opening reveals at the end. */
+  beforeReveal?: () => void;
   scrollOffset?: number | null;
   contentSize?: number;
   viewportSize?: number;
@@ -47,6 +49,7 @@ export const useThreadOpeningReveal = ({
   indexOffset = 0,
   scrollRef,
   readerTookOver,
+  beforeReveal,
   scrollOffset,
   contentSize,
   viewportSize,
@@ -66,21 +69,26 @@ export const useThreadOpeningReveal = ({
     }
   );
 
+  const beforeRevealRef = useLatestRef(beforeReveal);
+  const didReveal = useViewScopedFlag(viewKey);
   const [revealed, setRevealed] = useViewScopedState(viewKey, () => !opensAtLatest);
   const lastTileIndex = useMemo(
     () => (revealed ? -1 : rows.findLastIndex((row) => !reactionOrEditEvent(row))),
     [revealed, rows]
   );
   useLayoutEffect(() => {
-    if (revealed || rows.length === 0) return;
+    if (revealed || didReveal.current.value || rows.length === 0) return;
     const scrollArea = scrollRef.current;
     const atEnd =
       !!scrollArea &&
       lastTileIndex >= 0 &&
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&
       !!scrollArea.querySelector(`[data-index="${lastTileIndex + indexOffset}"]`);
-    if (atEnd || readerTookOver()) {
+    const tookOver = readerTookOver();
+    if (atEnd || tookOver) {
+      didReveal.current.value = true;
       reportReveal.current(viewKey, false, atEnd);
+      if (atEnd && !tookOver) beforeRevealRef.current?.();
       setRevealed(true);
     }
   }, [
@@ -96,6 +104,8 @@ export const useThreadOpeningReveal = ({
     rangeEnd,
     readerScrolled,
     readerTookOver,
+    beforeRevealRef,
+    didReveal,
     reportReveal,
     setRevealed,
   ]);

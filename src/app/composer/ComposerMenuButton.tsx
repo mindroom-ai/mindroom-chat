@@ -8,6 +8,9 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
+import type { Editor } from 'slate';
+import { ReactEditor } from 'slate-react';
+import { mobileOrTablet } from '../lib/user-agent';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { Box, Icon, Icons, toRem, type IconSrc, type RectCords } from 'folds';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -16,11 +19,15 @@ import { IconButton, Menu } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { useConversationHidden } from '../navigation/conversationView';
+import { preventRepeatedEnterActivation } from './composerButtonKeys';
 import * as css from './RoomInput.css';
 
 export type ComposerMenuControls = {
-  /** Closes the menu, then runs the action. */
-  choose(action: () => void): () => void;
+  /** Schedules the close and runs the action synchronously. */
+  choose(
+    action: () => void | boolean,
+    options?: { restoreTriggerFocus?: boolean; afterClose?: (clickCount: number) => void }
+  ): (event?: Pick<MouseEvent<HTMLButtonElement>, 'detail'>) => void;
   /** Closes the menu, then runs the action at the button's place (a board that opens there). */
   chooseAt(action: (anchor: RectCords) => void): () => void;
 };
@@ -38,6 +45,8 @@ type ComposerMenuButtonProps = {
   phoneSheetCloseLabel?: string;
   /** Ref to the trigger button, for callers that restore focus across a subtree swap. */
   triggerButtonRef?: MutableRefObject<HTMLButtonElement | null>;
+  /** Resume typing when the pointer dismisses the menu at its covered opener. */
+  editorOnTriggerDismiss?: Editor;
   /** The menu's entries, `MenuEntry` rows that close the menu through the controls. */
   children(controls: ComposerMenuControls): ReactNode;
 };
@@ -56,34 +65,49 @@ export function ComposerMenuButton({
   face,
   phoneSheetCloseLabel,
   triggerButtonRef,
+  editorOnTriggerDismiss,
   children,
 }: ComposerMenuButtonProps) {
   const [open, setOpen] = useState<RectCords | { closeLabel: string }>();
   const anchor = open && !('closeLabel' in open) ? open : undefined;
   const sheet = open && 'closeLabel' in open ? open : undefined;
-  // The menu closes as the conversation hides, under a plugin's cover or behind a side panel.
   const conversationHidden = useConversationHidden();
-  if (conversationHidden && open) setOpen(undefined);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const refocusRef = useRef(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const afterCloseRef = useRef<() => void>(undefined);
+  const focusButton = () => buttonRef.current?.focus();
+  // Only the conversation's inline More actions uses the editor dismissal behavior.
+  const inlineKeyDown = editorOnTriggerDismiss ? preventRepeatedEnterActivation : undefined;
+  if (open && conversationHidden) setOpen(undefined);
 
-  // Focus goes back once the menu and its focus trap are gone, which a still active trap would undo.
   useEffect(() => {
-    if (open || !refocusRef.current) return;
-    refocusRef.current = false;
-    buttonRef.current?.focus();
-  }, [open]);
+    if (open) return;
+    const afterClose = afterCloseRef.current;
+    afterCloseRef.current = undefined;
+    if (!conversationHidden) afterClose?.();
+  }, [open, conversationHidden]);
 
   const close = () => {
     setOpen(undefined);
     return true;
   };
   const controls: ComposerMenuControls = {
-    choose: (action) => () => {
+    choose: (action, options) => (event) => {
       // A picker's choice brings focus back to its button, as Escape does.
-      refocusRef.current = !!face && !sheet;
+      afterCloseRef.current = face && !sheet ? focusButton : undefined;
+      if (options?.restoreTriggerFocus && !face && !sheet) {
+        afterCloseRef.current = () => {
+          // If closing left focus on the body, keep typing in this composer's pane.
+          if (document.activeElement === document.body) focusButton();
+        };
+      }
+      const afterClose = options?.afterClose;
+      if (afterClose && !sheet) {
+        const clickCount = event?.detail ?? 1;
+        afterCloseRef.current = () => afterClose(clickCount);
+      }
       setOpen(undefined);
-      action();
+      if (action() === false && afterClose) afterCloseRef.current = undefined;
     },
     chooseAt: (action) => () => {
       const at = buttonRef.current?.getBoundingClientRect() ?? anchor;
@@ -106,17 +130,43 @@ export function ComposerMenuButton({
               returnFocusOnDeactivate: false,
               isKeyForward: arrowKey('arrowdown'),
               isKeyBackward: arrowKey('arrowup'),
-              // A press on the button closes the menu here too; the shared Menu drops the click
-              // that ends it (ui/glass/menuBehaviour.ts).
-              clickOutsideDeactivates: close,
+              // The shared Menu drops the click that ends this press on the opener.
+              clickOutsideDeactivates: (event) => {
+                const trigger = buttonRef.current;
+                const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+                if (
+                  editorOnTriggerDismiss &&
+                  point &&
+                  event.target === menuRef.current?.closest('[data-popout]') &&
+                  trigger?.contains(
+                    document.elementsFromPoint(point.clientX, point.clientY)[1] ?? null
+                  )
+                ) {
+                  event.preventDefault();
+                  afterCloseRef.current = () => {
+                    const active = document.activeElement;
+                    if (active !== document.body && active !== trigger) return;
+                    if (mobileOrTablet()) {
+                      trigger.focus({ preventScroll: true });
+                      return;
+                    }
+                    const marks = editorOnTriggerDismiss.marks;
+                    ReactEditor.focus(editorOnTriggerDismiss);
+                    editorOnTriggerDismiss.marks = marks;
+                  };
+                }
+                return close();
+              },
               escapeDeactivates: () => {
-                refocusRef.current = true;
+                afterCloseRef.current = focusButton;
                 return close();
               },
             }}
           >
             {/* A long list scrolls inside the menu's rim, which stays put around it. */}
             <Menu
+              ref={menuRef}
+              onKeyDownCapture={inlineKeyDown}
               role="menu"
               aria-label={label}
               style={{
@@ -142,6 +192,7 @@ export function ComposerMenuButton({
               if (triggerButtonRef) triggerButtonRef.current = element;
               triggerRef(element);
             }}
+            onKeyDownCapture={inlineKeyDown}
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               if (open) setOpen(undefined);
               else if (phoneSheetCloseLabel) {

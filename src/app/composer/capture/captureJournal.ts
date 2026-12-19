@@ -231,8 +231,12 @@ const unlock = (id: string): void => {
 };
 
 /** Gives the capture's lock up, once the writes queued for it are on disk. */
-export const releaseCapture = (id: string): void => {
-  void Promise.resolve(tails.get(id)?.()).then(() => unlock(id));
+export const releaseCapture = (id: string, onReleased?: () => void): void => {
+  void Promise.resolve(tails.get(id)?.()).then(() => {
+    const recoverable = onReleased && held.has(id) && !isTombstoned(id);
+    unlock(id);
+    if (recoverable) onReleased();
+  });
 };
 
 const chunksOf = (id: string) => IDBKeyRange.bound([id, 0], [id, Infinity]);

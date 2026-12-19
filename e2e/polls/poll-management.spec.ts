@@ -4,6 +4,7 @@ import { DISPOSABLE_HOMESERVER, registerDisposableUser } from '../helpers/dispos
 import { joinRoom, matrixFetch } from '../helpers/matrix';
 import {
   fillPollEditor,
+  openComposerPoll,
   openPollRoom,
   POLL_PASSWORD,
   skipIfNoDisposableHomeserver,
@@ -34,7 +35,7 @@ test('an author can edit before voting, and only authorized members can close', 
   await skipIfNoDisposableHomeserver();
   const { user, roomId } = await openPollRoom(page, 'author');
   const question = `Which time works ${RUN}?`;
-  await page.getByRole('button', { name: 'Create poll', exact: true }).click();
+  await openComposerPoll(page);
   await fillPollEditor(page, question, ['Morning', 'Afternoon']);
   const poll = await submitPollEditor(page, question);
 

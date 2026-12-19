@@ -3,6 +3,7 @@ import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
 import { matrixFetch } from '../helpers/matrix';
 import {
   fillPollEditor,
+  openComposerPoll,
   openPollRoom,
   pollEventId,
   pollReferences,
@@ -17,7 +18,7 @@ test('encrypted-room poll decrypts after send and reload', async ({ page }) => {
   const { roomId, user } = await openPollRoom(page, 'encrypted', { encrypted: true });
   const { accessToken } = user;
   const question = `Encrypted poll ${RUN}`;
-  await page.getByRole('button', { name: 'Create poll', exact: true }).click();
+  await openComposerPoll(page);
   await fillPollEditor(page, question, ['Stored answer', 'Another answer']);
   const poll = await submitPollEditor(page, question, 30_000);
   await poll.getByRole('radio', { name: 'Stored answer' }).click();

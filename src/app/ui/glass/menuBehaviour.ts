@@ -116,12 +116,15 @@ if (typeof window !== 'undefined') {
  * the button, which would open it again. That one click is dropped, so each press decides once.
  * The click tells, not where the press began: on a touch screen the press lands on a layer over
  * the button, even past the button's box, where a finger still reaches the button (its 44 px
- * touch area). A press opens one surface, the first that shows after it: a surface that shows
- * later for another reason, as a message's hover toolbar does, was not opened by that button, and
- * its closing during the button's next press must not drop that press's click.
+ * touch area). Only trigger-opened surfaces can claim a press, regardless of ARIA role.
+ * A press opens at most one such surface, the first that shows after it.
  */
-const useButtonPressCloses = (element: { current: HTMLElement | null }) => {
+const useButtonPressCloses = (
+  element: { current: HTMLElement | null },
+  ownsTriggerPress: boolean
+) => {
   useEffect(() => {
+    if (!ownsTriggerPress) return undefined;
     const opened = performance.now();
     const press = lastPress;
     const fromPress =
@@ -153,18 +156,19 @@ const useButtonPressCloses = (element: { current: HTMLElement | null }) => {
       window.addEventListener('pointerdown', stop, true);
       const timer = window.setTimeout(stop, PRESS_MS);
     };
-  }, [element]);
+  }, [element, ownsTriggerPress]);
 };
 
 /**
- * The menu behaviour for an element with `role`; only a `menu` gets the roles and keys, every
- * menu surface the closing press on its button. Returns a ref that also fills `forwardedRef`,
- * and the caller's key handler wrapped with the menu's own.
+ * Only a `menu` gets the roles and keys, and a trigger-owned surface handles the closing press
+ * on its button. Returns a ref that also fills `forwardedRef`, and the caller's key handler
+ * wrapped with the menu's own.
  */
 export const useMenuBehaviour = <T extends HTMLElement>(
   role: string | undefined,
   forwardedRef: Ref<T> | undefined,
-  onKeyDown: KeyboardEventHandler<T> | undefined
+  onKeyDown: KeyboardEventHandler<T> | undefined,
+  ownsTriggerPress = true
 ) => {
   const isMenu = role === 'menu';
   const element = useRef<T | null>(null);
@@ -178,7 +182,7 @@ export const useMenuBehaviour = <T extends HTMLElement>(
     [forwardedRef]
   );
 
-  useButtonPressCloses(element);
+  useButtonPressCloses(element, ownsTriggerPress);
 
   // A menu opened with a pointer leaves focus where it was (its button, or the page); the arrow
   // keys there go into the menu. They are heard before the page's own handlers, since a sidebar

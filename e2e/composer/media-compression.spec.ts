@@ -1,3 +1,4 @@
+import { setComposerFiles } from '../helpers/attachFiles';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
@@ -247,15 +248,10 @@ const waitForUploadSuccessIcon = async (uploadBoard: Locator): Promise<void> => 
   await expect(uploadBoard.locator('svg[style*="color"]')).toBeVisible({ timeout: 30_000 });
 };
 
-const attachSingleFile = async (
+const attachSingleFile = (
   page: Page,
   file: { name: string; mimeType: string; buffer: Buffer }
-): Promise<void> => {
-  const chooserPromise = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-  const chooser = await chooserPromise;
-  await chooser.setFiles([file]);
-};
+): Promise<void> => setComposerFiles(page, [file]);
 
 const sendWithCaption = async (page: Page, caption: string): Promise<void> => {
   const composer = page.locator('[data-editable-name="RoomInput"]');

@@ -125,6 +125,44 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
+test.describe('short landscape touch viewport', () => {
+  test.use({ viewport: { width: 780, height: 460 }, hasTouch: true, isMobile: true });
+
+  test('a narrow Home Ask field keeps the text above its pickers and Send', async ({ page }) => {
+    const username = `ask_layout_${RUN}`;
+    const reader = await registerDisposableUser(username, PASSWORD);
+    const agent = await registerAgent('layout', 'Layout');
+    const roomId = await agentRoom(reader, 'Studio', [agent]);
+    await answeredThread(reader, agent, roomId, 'Layout notes');
+    await signIn(page, username);
+
+    const grid = page.locator('[data-editor-layout="stacked"]');
+    const text = grid.locator('[data-editable-name="RoomInput"]');
+    await expect(text).toBeVisible({ timeout: 30_000 });
+    expect(
+      await page.evaluate(
+        () =>
+          matchMedia('(orientation: landscape) and (max-height: 500px) and (pointer: coarse)')
+            .matches
+      )
+    ).toBe(true);
+    expect(
+      await grid.evaluate(
+        (node) => node.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize)
+      )
+    ).toBeLessThan(32);
+
+    const textBottom = await text.evaluate((node) => node.getBoundingClientRect().bottom);
+    for (const name of ['Layout answers', `In Studio ${RUN}`, 'Send message']) {
+      const control = grid.getByRole('button', { name, exact: true });
+      expect(
+        await control.evaluate((node) => node.getBoundingClientRect().top),
+        name
+      ).toBeGreaterThanOrEqual(textBottom - 1);
+    }
+  });
+});
+
 test("a question from Welcome is a new thread of its own, which leaves rooms' drafts alone", async ({
   page,
 }) => {

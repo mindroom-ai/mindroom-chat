@@ -44,6 +44,16 @@ export const findListFold = (
   )
     return undefined;
 
+  const parentRect = clipped ? list.parentElement?.getBoundingClientRect() : undefined;
+  const viewport =
+    parentRect && parentRect.width > 0 && parentRect.height > 0 ? parentRect : undefined;
+  // A clipped column only folds a single departure without introducing anything visible.
+  if (
+    clipped &&
+    (leaving.length !== 1 || entering.some(({ rect }) => overlapsOnScreen(rect, viewport ?? rect)))
+  )
+    return undefined;
+
   // Entering rows and marked static dividers don't wait for the fold.
   const obstructs = (rect: DOMRect) =>
     overlapsOnScreen(rect, place.rect) || moving.some(({ from }) => overlapsOnScreen(rect, from));
@@ -53,7 +63,6 @@ export const findListFold = (
   }
 
   // A virtual column clips at its new extent, which must still contain each visible mover.
-  const viewport = clipped && list.parentElement?.getBoundingClientRect();
   if (
     viewport &&
     moving.some(({ from }) => {

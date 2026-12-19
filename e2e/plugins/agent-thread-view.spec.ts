@@ -1,3 +1,4 @@
+import { openComposerMenu, setComposerFiles } from '../helpers/attachFiles';
 import type { Locator, Page } from '@playwright/test';
 import {
   bodyOf,
@@ -116,7 +117,11 @@ test("a plugin's panel shows a thread with its approvals and composer, as the ro
   const reply = `${word} from the panel`;
   const box = panel.getByRole('textbox');
   // The panel's composer records voice messages too.
-  await expect(panel.getByRole('button', { name: 'Record voice message' })).toBeEnabled();
+  const actions = await openComposerMenu(page, panel);
+  await expect(
+    actions.getByRole('menuitem', { name: 'Record voice message', exact: true })
+  ).toBeEnabled();
+  await page.keyboard.press('Escape');
   await box.click();
   await page.keyboard.type(reply);
   await page.keyboard.press('Enter');
@@ -157,11 +162,11 @@ test("a plugin's panel shows a thread with its approvals and composer, as the ro
 
   // A file staged in the panel stays out of the page's send, and goes with the panel's.
   const fileName = `${word}-panel.txt`;
-  const chooser = page.waitForEvent('filechooser');
-  await panel.getByRole('button', { name: 'Attach files' }).click();
-  await (
-    await chooser
-  ).setFiles([{ name: fileName, mimeType: 'text/plain', buffer: Buffer.from('From the panel.') }]);
+  await setComposerFiles(
+    page,
+    [{ name: fileName, mimeType: 'text/plain', buffer: Buffer.from('From the panel.') }],
+    panel
+  );
   await expect(panel.getByText(fileName, { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(fileName, { exact: true })).toHaveCount(1);
   const pageText = `${word} on the page`;

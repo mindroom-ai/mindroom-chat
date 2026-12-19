@@ -2965,6 +2965,7 @@
     "emoji": "Emoji",
     "cancelReply": "Annulla risposta",
     "moreActions": "Altre azioni",
+    "hideFormatting": "Nascondi formattazione",
     "attachMenu": "Allega",
     "attachAppLogs": "Allega log dell’app",
     "lostFiles": "Non conservati con questa bozza: {{files}}. Allegali di nuovo prima di inviare.",

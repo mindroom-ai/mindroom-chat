@@ -230,8 +230,8 @@ export const useSecondThread = ({
   const move = (target: ThreadDragData) => {
     if (!canMove(target)) return false;
     persist(target);
-    saveThreadReadingPlace(mx, target);
-    if (selected) saveThreadReadingPlace(mx, selected);
+    saveThreadReadingPlace(mx, store, target);
+    if (selected) saveThreadReadingPlace(mx, store, selected);
     update({ thread: target, movingFrom: locationKey, previous: selected });
     return true;
   };

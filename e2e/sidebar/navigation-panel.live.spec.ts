@@ -80,6 +80,7 @@ for (const mobile of [false, true]) {
       const initial = await panel.boundingBox();
       expect(initial).not.toBeNull();
       let resizedWidth = 0;
+      const composer = page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]');
       if (mobile) {
         await expectFullWidth();
         // A width saved by an earlier app version must not narrow the phone list.
@@ -120,7 +121,7 @@ for (const mobile of [false, true]) {
           .toBe(resizedWidth);
         const roomPath = `/home/${encodeURIComponent(roomId)}/`;
         await page.goto(roomPath);
-        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+        await expect(composer).toBeVisible();
         const resizeEdge = await handle.boundingBox();
         if (!resizeEdge) throw new Error('Missing collapse drag target');
         const dragX = resizeEdge.x + resizeEdge.width / 2;
@@ -139,7 +140,7 @@ for (const mobile of [false, true]) {
         );
         await expect(panel).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'Expand navigation panel' })).toHaveCount(0);
-        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+        await expect(composer).toBeVisible();
         await page.screenshot({ path: test.info().outputPath('collapse-preview.png') });
         // Dragging back reverses the preview without losing the current room.
         await page.mouse.move(dragX, dragY, { steps: 8 });
@@ -153,7 +154,7 @@ for (const mobile of [false, true]) {
         await expect(panel).toHaveCount(0);
         await expect(page).toHaveURL(new RegExp(encodeURIComponent(roomId)));
         await page.reload();
-        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+        await expect(composer).toBeVisible();
         await expect(panel).toHaveCount(0);
         await page.getByRole('button', { name: 'Expand navigation panel' }).click();
         await expect
@@ -181,7 +182,7 @@ for (const mobile of [false, true]) {
       ]) {
         const roomPath = `${section.root}${encodeURIComponent(section.room)}/`;
         await page.goto(roomPath);
-        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+        await expect(composer).toBeVisible();
         // Wait for the real room route to record its active path before opening the list.
         await expect
           .poll(() =>

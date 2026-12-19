@@ -136,6 +136,7 @@ export const useThreadReplyAbove = ({
   isHidden,
   folds,
   displayOnlyEvent,
+  canReadFinish,
   onVisibleFinish,
 }: CandidateOptions & {
   viewKey: string;
@@ -145,6 +146,8 @@ export const useThreadReplyAbove = ({
   list: TimelineListLedger;
   /** A displayed row that is not part of the thread's readable history. */
   displayOnlyEvent?: MatrixEvent;
+  /** Whether this position permits receipts based on partial visibility. */
+  canReadFinish?: () => boolean;
   onVisibleFinish: (finish: MatrixEvent) => void;
 }) => {
   const room = thread?.room;
@@ -203,6 +206,7 @@ export const useThreadReplyAbove = ({
     return anchors;
   }, [folds]);
   const refresh = () => {
+    const allowFinishRead = canReadFinish?.() ?? true;
     const inner = list.ledger.virtualInnerRef.current;
     let next: Candidate | undefined;
     if (scrollElement?.clientHeight && inner && candidates.length) {
@@ -265,6 +269,7 @@ export const useThreadReplyAbove = ({
           if (reading && visible) viewed.add(finishId);
           if (
             reading &&
+            allowFinishRead &&
             !finishToRead &&
             (visible || viewedBefore) &&
             !sent.has(finishId) &&
@@ -295,13 +300,14 @@ export const useThreadReplyAbove = ({
     }
   };
   const refreshRef = useLatestRef(refresh);
+  const watchScroll = candidates.length > 0 || !!canReadFinish;
   // The virtual window may not re-render for small scrolls, but the readable edge still moves.
   useLayoutEffect(() => {
-    if (!scrollElement || !candidates.length) return undefined;
+    if (!scrollElement || !watchScroll) return undefined;
     const onScroll = () => refreshRef.current();
     scrollElement.addEventListener('scroll', onScroll, { passive: true });
     return () => scrollElement.removeEventListener('scroll', onScroll);
-  }, [scrollElement, candidates.length, refreshRef]);
+  }, [scrollElement, watchScroll, refreshRef]);
   useLayoutEffect(() => {
     if (!room || !viewerId) return undefined;
     const onReceipt = (receipt: MatrixEvent) => {

@@ -2,22 +2,40 @@
 import React, { createRef, useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
-import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MatrixError, MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { createEditor, Node, Transforms, type Descendant, type Editor } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMentionElement, withInlineElements } from '../../editor/utils';
+import { createMentionElement, resetEditor, withInlineElements } from '../../editor/utils';
 import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { createSessionId } from '../../matrix/session/sessions';
+import {
+  createSessionId,
+  listSessions,
+  putSession,
+  removeSession,
+} from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
 import * as uploadPreparation from '../../matrix/send/roomInputUploadPreparation';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
+import {
+  createRoomInputPasteMarkerElement,
+  getRoomInputPasteMarkerFileNames,
+} from '../RoomInputExtensions';
+import {
+  ConversationDraftViewContext,
+  ConversationViewContext,
+  createComposerWorkSignal,
+} from '../../navigation/conversationView';
+import { useAppThreadDraft } from '../../room/threadHandoff';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from '../../threads/all/roomCatalog';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
+import { pendingUploadSendsAtom } from '../pendingUploadSend';
 import {
   LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR,
   useRoomInputSendSessionController,
@@ -25,9 +43,12 @@ import {
 } from '../useRoomInputSendSessionController';
 import type { DictationJournalHandle } from '../capture/captureJournal';
 import { captureDiscardsInFlightAtom, liveCaptureAtom } from '../capture/liveCapture';
+import { useRoomInputDraft } from '../useRoomInputDraft';
 import { useRoomInputAttachments } from '../useRoomInputAttachments';
 import {
   ALL_THREADS_SCOPE_KEY,
+  appThreadDictationSendKey,
+  clearRoomInputDrafts,
   composersHoldUnsavedWork,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
@@ -64,7 +85,6 @@ import {
 import { useRoomInputDictation, type RoomInputDictationFeature } from './useRoomInputDictation';
 
 const mocks = vi.hoisted(() => ({
-  sessionsList: [{ userId: '@alice:example.org' }] as Array<{ userId: string }>,
   dictationServer: {
     mode: 'server',
     available: true,
@@ -94,10 +114,6 @@ vi.mock('react-i18next', async (importOriginal) => ({
       params ? `${key}:${Object.values(params).join(':')}` : key,
   }),
 }));
-vi.mock('../../matrix/session/sessions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../matrix/session/sessions')>()),
-  listSessions: () => mocks.sessionsList,
-}));
 vi.mock('./useDictationServer', () => ({ useDictationServer: () => mocks.dictationServer }));
 vi.mock('../../messages/content/voice/VoiceWaveform', () => ({
   VoiceWaveform: () => <div data-testid="waveform" />,
@@ -109,14 +125,6 @@ vi.mock('../../ui/IconTooltip', () => ({
   IconTooltip: ({ children }: { children: (ref: () => void) => React.ReactNode }) =>
     children(() => undefined),
 }));
-
-const deferred = <T,>() => {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-};
 
 const makeDoc = (text = ''): Descendant[] => [
   { type: 'paragraph', children: [{ text }] } as unknown as Descendant,
@@ -306,8 +314,10 @@ const expectFailed = async (
 const makeAttachmentAccess = (staged: TUploadItem[] = []) => {
   let enrolled: TUploadItem[] = [];
   const access: RoomInputAttachmentAccess = {
-    snapshot: () => ({
-      staged: [...staged],
+    snapshot: (roomId, unclaimedOnly = roomId === undefined) => ({
+      staged: staged.filter(
+        (item) => !unclaimedOnly || !enrolled.some((held) => held.file === item.file)
+      ),
       enrolled: [...enrolled],
       uploads: staged.map((i) => ({ file: i.file, status: UploadStatus.Idle })),
     }),
@@ -370,13 +380,15 @@ const renderRealSendControllerHarness = (opts: {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
   const access: RoomInputAttachmentAccess = {
-    snapshot: () => {
+    snapshot: (roomId, unclaimedOnly = roomId === undefined) => {
       const tracked = [
         ...staged,
         ...enrolled.filter((item) => !staged.some((sItem) => sItem.file === item.file)),
       ];
       return {
-        staged: [...staged],
+        staged: staged.filter(
+          (item) => !unclaimedOnly || !enrolled.some((held) => held.file === item.file)
+        ),
         enrolled: [...enrolled],
         uploads: (opts.getUploads
           ? opts.getUploads()
@@ -506,8 +518,15 @@ const makeStartInput = (
   };
 };
 
+const aliceLogin = {
+  userId: '@alice:example.org',
+  baseUrl: 'https://example.org',
+  deviceId: 'ALICE',
+  accessToken: 'test',
+};
+
 beforeEach(() => {
-  mocks.sessionsList = [{ userId: '@alice:example.org' }];
+  putSession(aliceLogin);
   mocks.deleteCapture.mockClear();
   mocks.releaseCapture.mockClear();
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function rects(
@@ -517,7 +536,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  listSessions().forEach(({ sessionId }) => removeSession(sessionId));
+});
 
 describe('dictationAudioCapture immediate mic release', () => {
   const outcomes = ['flush', 'track ended', 'processor error', 'stalled startup'];
@@ -1131,6 +1153,7 @@ describe('dictationSendHandoff', () => {
       room: makeRoom('!discard-companion:example.org'),
       docSnapshot: makeDoc('Sample draft'),
       stagedSnapshot: [item],
+      deferredDraft: true,
       prepareAttachmentsForSend,
       uploadItem,
     });
@@ -1216,6 +1239,7 @@ describe('dictationSendHandoff', () => {
       attachments: access,
       stagedSnapshot: [first, second],
       tracksEnrollment: true,
+      deferredDraft: true,
       prepareAttachmentsForSend: prepareForSend,
       uploadItem,
     });
@@ -1235,7 +1259,7 @@ describe('dictationSendHandoff', () => {
     // The next Send can claim the first file while the cancelled preparation is still pending.
     act(() => access.enroll([encryptedFirst]));
     await act(async () => preparingSecond.resolve([encrypt(second)]));
-    const { staged, enrolled } = access.snapshot();
+    const { staged, enrolled } = access.snapshot(room.roomId);
     expect(staged).toHaveLength(2);
     expect(staged[0]?.file).toBe(encryptedFirst.file);
     expect(staged[1]?.file).toBe(second.file);
@@ -1257,6 +1281,7 @@ describe('dictationSendHandoff', () => {
       session: send.session,
       attachments: makeAttachmentAccess([item]).access,
       stagedSnapshot: [item],
+      deferredDraft: true,
       prepareAttachmentsForSend: async (_room, items) => items,
       uploadItem,
     });
@@ -1332,6 +1357,101 @@ describe('dictationSendHandoff', () => {
     expect(mocks.releaseCapture).toHaveBeenCalledWith('journal-switch');
     expect(mocks.deleteCapture).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['text', 'paste', undefined],
+    ['text', 'none', undefined],
+    ['voice', 'paste', undefined],
+    ['voice', 'none', undefined],
+    ['voice', 'voice', undefined],
+    ['voice', 'caption', undefined],
+    ['voice', 'voice', 'ambiguous owner'],
+    ['voice', 'voice', 'different homeserver'],
+    ['voice', 'voice', 'replacement device'],
+  ] as const)(
+    'only restores unsent draft content after a dictation %s send exits (last delivery: %s, owner change: %s)',
+    async (mode, lastDelivery, ownerChange) => {
+      const accepted = lastDelivery !== 'none';
+      const store = createStore();
+      const room = makeRoom(
+        `!paste-${mode}-${accepted ? 'accepted' : 'unsent'}-${lastDelivery}-${ownerChange?.replaceAll(' ', '-') ?? 'retained'}:example.org`
+      );
+      const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
+      const draft = roomIdToMsgDraftAtomFamily(key);
+      const paste = { id: 'paste-a3f19c', chars: 100, fileName: 'mindroom-paste-a3f19c.txt' };
+      const item = makeFileItem(paste.fileName, 'text/plain', 'x'.repeat(paste.chars));
+      item.metadata.mindroomPasteAttachment = paste;
+      const transcript = 'dictated words';
+      const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
+        missingAudioPartialText: transcript,
+      });
+      const send = makeMockSession('recording', 'paste-switch', voiceAudio);
+      const put = deferred<void>();
+      const handoff = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
+        await put.promise;
+        if (accepted) options?.onUploadSent?.(item.file);
+        if (lastDelivery === 'voice' || lastDelivery === 'caption') {
+          options?.onUploadSent?.(voiceItem.file);
+        }
+        if (lastDelivery === 'caption') {
+          options?.onTextConsumed?.();
+          return;
+        }
+        options?.onTextConsumed?.(options.composerFallback, 'dispose');
+        if (mode === 'voice') throw new Error('Account left before the send was complete');
+      });
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          session: send.session,
+          ownerKey: key,
+          docSnapshot: [
+            {
+              type: 'paragraph',
+              children: [
+                { text: 'Typed note ' },
+                createRoomInputPasteMarkerElement({ ...paste, raw: createPasteMarker(paste) }),
+                { text: '' },
+              ],
+            },
+          ],
+          stagedSnapshot: [item],
+          attachments: makeAttachmentAccess([item]).access,
+          ask: HOME_ASK,
+          sessions: { startSendSession: handoff, restoreText: vi.fn() },
+          createVoiceUploadItems,
+          uploadItem: async () => 'mxc://example.org/voice',
+        })
+      );
+      if (mode === 'voice') {
+        await failFinish(send);
+        getDetached(store, key)!.sendAsVoice();
+      } else {
+        await act(async () => send.resolveFinish({ status: 'completed', text: transcript }));
+      }
+      await vi.waitFor(() => expect(handoff).toHaveBeenCalledOnce());
+      expect(handoff.mock.calls[0]![0]?.batch?.fileItems).toContain(item);
+      if (ownerChange === 'replacement device') {
+        putSession({ ...aliceLogin, deviceId: 'REPLACEMENT' });
+      } else if (ownerChange) {
+        putSession({ ...aliceLogin, baseUrl: 'https://another.example.org' });
+        if (ownerChange === 'different homeserver') {
+          removeSession(createSessionId(aliceLogin.baseUrl, aliceLogin.userId));
+        }
+      }
+      forgetComposerStateOfSession(store);
+      expect(store.get(draft)).toEqual([]);
+      await act(async () => put.resolve());
+      const restored = store.get(draft);
+      const typed = lastDelivery === 'caption' ? '' : 'Typed note ';
+      const missingAudio = lastDelivery === 'voice' && !ownerChange ? transcript : '';
+      expect(restored.map(Node.string).join('')).toBe(typed + missingAudio);
+      expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
+        new Set(accepted ? [] : [paste.fileName])
+      );
+    }
+  );
 
   it('handles no-speech, existing text, acting/unknown commands, Home ask, and non-collapsed selection', async () => {
     const store = createStore();
@@ -1937,7 +2057,7 @@ describe('dictationSendHandoff', () => {
     );
   });
 
-  it('surfaces off-thread empty transcription in detachedDictationErrorAtom without sending', async () => {
+  it('keeps the no-speech notice and blocked Finish & Send recovery out of a forward preview', async () => {
     const store = createStore();
     const root = new MatrixEvent({
       event_id: '$threadA',
@@ -1958,26 +2078,25 @@ describe('dictationSendHandoff', () => {
     const restoreRootModelDraft = vi.fn();
     const sEmpty = makeMockSession();
 
-    startDetachedDictationSend(
-      makeStartInput({
-        store,
+    const input = makeStartInput({
+      store,
+      room,
+      session: sEmpty.session,
+      ownerKey: keyA,
+      sendContext: {
+        roomId: room.roomId,
         room,
-        session: sEmpty.session,
-        ownerKey: keyA,
-        sendContext: {
-          roomId: room.roomId,
-          room,
-          threadId: '$threadA',
-          replyDraft,
-          threadingEnabled: true,
-          signalBridgedRoom: false,
-        },
-        rootModel,
-        restoreReplyDraft,
-        restoreRootModelDraft,
-        sessions: { startSendSession, restoreText: vi.fn() },
-      })
-    );
+        threadId: '$threadA',
+        replyDraft,
+        threadingEnabled: true,
+        signalBridgedRoom: false,
+      },
+      rootModel,
+      restoreReplyDraft,
+      restoreRootModelDraft,
+      sessions: { startSendSession, restoreText: vi.fn() },
+    });
+    startDetachedDictationSend(input);
 
     await act(async () => {
       sEmpty.resolveFinish({ status: 'completed', text: '   ' });
@@ -1999,6 +2118,54 @@ describe('dictationSendHandoff', () => {
     });
     expect(restoreReplyDraft).toHaveBeenCalledWith(replyDraft);
     expect(restoreRootModelDraft).toHaveBeenCalledWith(room, rootModel);
+
+    const notice = store.get(detachedDictationErrorAtom);
+    const speech = makeMockSession();
+    const item = makeFileItem('notes.txt');
+    const { access } = makeAttachmentAccess([item]);
+    access.enroll([item]);
+    restoreReplyDraft.mockClear();
+    startDetachedDictationSend({
+      ...input,
+      session: speech.session,
+      rootModel: undefined,
+      docSnapshot: makeDoc('/bogus'),
+      stagedSnapshot: [item],
+      tracksEnrollment: true,
+      attachments: access,
+    });
+    expect(store.get(detachedDictationErrorAtom)).toBe(notice);
+    const previewEditor = withInlineElements(createEditor());
+    previewEditor.children = makeDoc();
+    const restorePreview = vi.fn();
+    function Preview() {
+      useRoomInputDictation({
+        editor: previewEditor,
+        roomId: room.roomId,
+        threadId: '$threadA',
+        rootRef: useRef<HTMLDivElement>(null),
+        ownerKey: `${keyA}:preview`,
+        sendKey: keyA,
+        passive: true,
+        voiceRestoreEnabled: false,
+        restoreReplyDraft: restorePreview,
+        restoreAttachments: restorePreview,
+      });
+      return null;
+    }
+    const preview = render(
+      <Provider store={store}>
+        <Preview />
+      </Provider>
+    );
+    expect.soft(store.get(detachedDictationErrorAtom)).toBe(notice);
+    await act(async () => speech.resolveFinish({ status: 'completed', text: 'details' }));
+    preview.unmount();
+    expect.soft(restorePreview).not.toHaveBeenCalled();
+    expect(readEditorText(previewEditor)).toBe('');
+    expect(restoreReplyDraft).toHaveBeenCalledExactlyOnceWith(replyDraft);
+    expect(access.snapshot().staged).toEqual([item]);
+    expect(startSendSession).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -2362,6 +2529,199 @@ describe('dictationSendHandoff', () => {
     expect(editor.children.map((n) => Node.string(n)).join('\n')).toBe('Must survive failed send');
     view.unmount();
   });
+
+  it.each([
+    'deactivate',
+    'forget',
+    'logout',
+    'caption already sent',
+    'caption in flight',
+    'encrypted',
+  ] as const)(
+    'settles a Full thread dictation and preserves only unsent typed work on exit (%s)',
+    async (exit) => {
+      const store = createStore();
+      const captionSending = exit === 'caption in flight';
+      const captionSent = captionSending || exit === 'caption already sent';
+      const room = Object.assign(makeRoom('!full:example.org', 'Full', exit === 'encrypted'), {
+        getEventForTxnId: () => undefined,
+      });
+      const { roomId } = room;
+      const threadId = '$full-thread';
+      const userId = '@alice:example.org';
+      const draftKey = getRoomInputDraftKey(userId, roomId, threadId);
+      const ownerKey = appThreadDictationSendKey(draftKey);
+      const oldDraft = roomIdToMsgDraftAtomFamily(draftKey);
+      const typed = makeDoc('Typed context');
+      store.set(oldDraft, typed);
+      const sendMessage = vi.fn(async () => ({ event_id: '$sent' }));
+      const captionDelivery = deferred<{ event_id: string }>();
+      if (captionSending) sendMessage.mockReturnValueOnce(captionDelivery.promise);
+      const cancelUpload = vi.fn();
+      const mx = {
+        getUserId: () => userId,
+        getRoom: () => room,
+        makeTxnId: () => 'txn',
+        cancelUpload,
+        sendMessage,
+      } as unknown as MatrixClient;
+      const editor = withInlineElements(createEditor());
+      editor.children = structuredClone(typed);
+      const item = makeFileItem('slow.txt');
+      if (exit === 'encrypted') {
+        item.file = new File(['ciphertext'], item.file.name);
+        item.encInfo = { v: 'v2' } as TUploadItem['encInfo'];
+      }
+      const delivery = deferred<{ content_uri: string }>();
+      const upload = roomUploadAtomFamily(item.file);
+      const unwatch = vi.fn();
+      upload.onMount = () => unwatch;
+      const fileDropContainerRef = createRef<HTMLElement>();
+      const composerWork = createComposerWorkSignal();
+      let attachments!: ReturnType<typeof useRoomInputAttachments>;
+      let sessions!: ReturnType<typeof useRoomInputSendSessionController>;
+      let resetComposer!: () => void;
+      function Composer() {
+        const { saveDraft } = useRoomInputDraft(editor, draftKey);
+        resetComposer = () => {
+          resetEditor(editor);
+          saveDraft();
+        };
+        attachments = useRoomInputAttachments({
+          mx,
+          userId,
+          room,
+          roomId,
+          draftKey,
+          editor,
+          fileDropContainerRef,
+          isMarkdown: false,
+          createUploadItems: async () => [],
+        });
+        sessions = useRoomInputSendSessionController({
+          mx,
+          room,
+          roomId,
+          threadId,
+          editor,
+          attachments: attachments.access,
+          clearReplyDraft: () => undefined,
+          sendTypingStatus: () => undefined,
+          buildUploadMessageContent: async (_item, mxc) => ({ body: 'slow.txt', url: mxc }),
+        });
+        return null;
+      }
+      function FullThread() {
+        const draft = useAppThreadDraft(mx, room, threadId, true)!;
+        return (
+          <ConversationViewContext.Provider value="full">
+            <ConversationDraftViewContext.Provider value={{ ...draft, composerWork }}>
+              <Composer />
+            </ConversationDraftViewContext.Provider>
+          </ConversationViewContext.Provider>
+        );
+      }
+      const view = render(
+        <Provider store={store}>
+          <FullThread />
+        </Provider>
+      );
+      const { access } = attachments;
+      const journalId = 'full-thread-waiting-upload';
+      const speech = makeMockSession('recording', journalId);
+      await act(async () => {
+        access.append(roomId, [item]);
+        store.set(upload, { promise: delivery.promise });
+        handoffComposerDictationSend({
+          ...makeStartInput({
+            store,
+            mx,
+            room,
+            ownerKey,
+            draftKey,
+            attachments: access,
+            sessions,
+            session: speech.session,
+          }),
+          composerContext: { roomId, threadId },
+          editor,
+          room,
+          roomId,
+          threadId,
+          threadingEnabled: true,
+          commands: {},
+          takeRootModelDraft: () => undefined,
+          createVoiceUploadItems: defaultCreateVoiceUploadItems(),
+          uploadItem: async () => (await delivery.promise).content_uri,
+          clearReplyDraft: () => undefined,
+          resetComposer,
+          stopTyping: () => undefined,
+          prepareAttachmentsForSend: attachments.prepareForSend,
+        });
+        speech.resolveFinish({ status: 'completed', text: 'Wait for my file', journalId });
+      });
+      expect(store.get(oldDraft)).toEqual([]);
+      expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      expect(store.get(upload).status).toBe(UploadStatus.Loading);
+      expect(sessions.hasActiveSendSession(item.file)).toBe(true);
+      if (captionSent) {
+        await act(async () => store.set(upload, { error: new Error('Upload needs a retry') }));
+        expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+          roomId,
+          expect.objectContaining({ body: expect.stringContaining('Wait for my file') }),
+          'txn'
+        );
+      } else {
+        await act(async () => {
+          await sessions.startSendSession({
+            textContent: { msgtype: 'm.text', body: 'Follow-up' },
+          });
+        });
+        expect(sendMessage).not.toHaveBeenCalled();
+      }
+      const newer = makeDoc('Newer work');
+      await act(async () => store.set(oldDraft, newer));
+      view.unmount(); // Back leaves the upload and its send alive.
+      expect(sessions.hasActiveSendSession(item.file)).toBe(true);
+      expect(cancelUpload).not.toHaveBeenCalled();
+      expect(unwatch).not.toHaveBeenCalled();
+
+      const forget = () => forgetComposerStateOfSession(store);
+      const deactivate = () => markClientDeactivated(mx);
+      await act(async () => (exit === 'forget' ? forget() : deactivate()));
+      if (!captionSent) expect(cancelUpload).toHaveBeenCalledExactlyOnceWith(delivery.promise);
+      if (captionSending) {
+        expect(sessions.hasActiveSendSession()).toBe(true);
+        expect(mocks.releaseCapture).not.toHaveBeenCalled();
+        expect(mocks.deleteCapture).not.toHaveBeenCalled();
+        await act(async () => captionDelivery.resolve({ event_id: '$sent' }));
+      }
+      expect(sessions.hasActiveSendSession()).toBe(false);
+      expect(access.snapshot(roomId).enrolled).toEqual([]);
+      expect(unwatch).toHaveBeenCalledOnce();
+      const journalEnd = captionSent ? mocks.deleteCapture : mocks.releaseCapture;
+      expect(journalEnd).toHaveBeenCalledExactlyOnceWith(journalId);
+
+      await act(async () => {
+        if (exit === 'logout') {
+          // The real logout deactivates first, then removes the session and clears its UI data.
+          removeSession(createSessionId(aliceLogin.baseUrl, userId));
+          clearRoomInputDrafts(userId);
+        }
+        if (exit === 'forget') deactivate();
+        else forget();
+        delivery.resolve({ content_uri: 'mxc://example.org/late' });
+      });
+      expect(cancelUpload).toHaveBeenCalledTimes(captionSent ? 0 : 1);
+      expect(unwatch).toHaveBeenCalledOnce();
+      expect(journalEnd).toHaveBeenCalledOnce();
+      expect(captionSent ? mocks.releaseCapture : mocks.deleteCapture).not.toHaveBeenCalled();
+      expect(sendMessage).toHaveBeenCalledTimes(captionSent ? 1 : 0);
+      const expectedDraft = exit === 'logout' ? [] : captionSent ? newer : [...newer, ...typed];
+      expect(createStore().get(roomIdToMsgDraftAtomFamily(draftKey))).toEqual(expectedDraft);
+    }
+  );
 
   it('never enrolls or uploads compressing placeholders as defense-in-depth', async () => {
     const store = createStore();
@@ -2801,6 +3161,7 @@ describe('dictationSendHandoff', () => {
           ownerKey,
           session: send.session,
           docSnapshot: caption,
+          deferredDraft: true,
           prepareAttachmentsForSend: async (_room, items) => items,
           sessions: { startSendSession, restoreText: vi.fn() },
           createVoiceUploadItems,
@@ -3134,64 +3495,129 @@ describe('dictationSendHandoff', () => {
     expect(mocks.releaseCapture).not.toHaveBeenCalledWith('j-normal-settle');
   });
 
-  it('keeps failing across repeated Home Send as voice presses while an oversized PDF remains staged and excluded from prepared', async () => {
-    const store = createStore();
-    const room = makeRoom('!home-oversized:example.org', 'Home Oversized');
+  it('restores dictation and typed text if the client deactivates during voice upload', async () => {
+    const { store, room, mx, access, sendMessage, getController } = renderRealSendControllerHarness(
+      {
+        roomId: '!normal-deactivate:example.org',
+        roomName: 'Normal Deactivate Room',
+      }
+    );
+    mx.getUserId = () => '@alice:example.org';
     const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
-    const pdfItem = makeFileItem('huge.pdf', 'application/pdf', 'big-pdf');
-    const { access } = makeAttachmentAccess([pdfItem]);
-    access.enroll([pdfItem]);
-
-    const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
-      name: 'voice.wav',
-    });
-    const s = makeMockSession('recording', 'j-home-oversized', voiceAudio);
-    // Home's prepareForSend omits the oversized PDF from prepared while leaving it staged on the board.
-    const prepareAttachmentsForSend = vi.fn(async () => []);
-    const uploadItem = vi.fn(async () => 'mxc://example.org/voice');
-    const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
-      opts?.onUploadSent?.(voiceItem.file);
-    });
-
+    const typed = makeDoc('Keep the typed caption');
+    const { voiceAudio, createVoiceUploadItems } = makeVoiceFixture();
+    const speech = makeMockSession('recording', 'j-deactivated-voice-upload', voiceAudio);
+    const upload = deferred<string>();
+    const uploadItem = vi.fn(() => upload.promise);
+    const append = vi.spyOn(access, 'append');
+    const controller = getController();
+    const startSendSession = vi.fn(controller.startSendSession);
     startDetachedDictationSend(
       makeStartInput({
         store,
+        mx,
         room,
-        session: s.session,
         ownerKey: key,
-        stagedSnapshot: [pdfItem],
-        tracksEnrollment: true,
+        docSnapshot: typed,
+        session: speech.session,
         attachments: access,
-        ask: HOME_ASK,
-        prepareAttachmentsForSend,
-        sessions: { startSendSession, restoreText: vi.fn() },
+        sessions: { startSendSession, restoreText: controller.restoreText },
         createVoiceUploadItems,
         uploadItem,
       })
     );
-    await failFinish(s);
+    await failFinish(speech);
+    await act(async () => getDetached(store, key)!.sendAsVoice());
+    expect(uploadItem).toHaveBeenCalledOnce();
 
-    // Presses 1 & 2 (without removing huge.pdf): fail immediately without preparing or uploading the voice WAV.
-    for (const attempt of [1, 2]) {
-      getDetached(store, key)!.sendAsVoice();
-      await vi.waitFor(() => expect(prepareAttachmentsForSend).toHaveBeenCalledTimes(attempt));
-      await expectFailed(store, key, 'Could not upload attachment.');
-      expect(createVoiceUploadItems).not.toHaveBeenCalled();
-      expect(uploadItem).not.toHaveBeenCalled();
-      expect(startSendSession).not.toHaveBeenCalled();
-      expect(mocks.deleteCapture).not.toHaveBeenCalled();
-    }
+    await act(async () => {
+      markClientDeactivated(mx);
+      upload.resolve('mxc://example.org/unsent');
+    });
 
-    // Once user removes huge.pdf, Press 3 uploads voice once, sends cleanly, and deletes journal.
-    access.remove(room.roomId, [pdfItem.file]);
-    getDetached(store, key)!.sendAsVoice();
-    await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
-    expect(createVoiceUploadItems).toHaveBeenCalledTimes(1);
-    expect(uploadItem).toHaveBeenCalledTimes(1);
-    expect(uploadItem).toHaveBeenCalledWith(voiceItem);
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
-    expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-oversized');
+    expect.soft(mocks.deleteCapture).not.toHaveBeenCalled();
+    expect(store.get(liveCaptureAtom)).toEqual({ kind: 'dictation', session: speech.session });
+    expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(typed);
+    expect(getDetached(store, key)).toBeUndefined();
+    expect(append).not.toHaveBeenCalled();
+    expect(startSendSession).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(speech.session.completeVoiceFallback).not.toHaveBeenCalled();
+    expect(speech.session.reset).not.toHaveBeenCalled();
   });
+
+  it.each(['Home', 'encrypted room'] as const)(
+    'blocks repeated Send as voice presses with a failed staged PDF (%s)',
+    async (surface) => {
+      const store = createStore();
+      const home = surface === 'Home';
+      const room = makeRoom('!failed-pdf:example.org', 'Failed PDF', !home);
+      const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
+      const pdfItem = makeFileItem('huge.pdf', 'application/pdf', 'big-pdf');
+      const { access } = makeAttachmentAccess([pdfItem]);
+      access.enroll([pdfItem]);
+
+      const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
+        name: 'voice.wav',
+      });
+      const s = makeMockSession('recording', 'j-home-oversized', voiceAudio);
+      const prepareAttachmentsForSend = vi.fn<
+        NonNullable<StartDetachedDictationSendInput['prepareAttachmentsForSend']>
+      >(async (_room, _items, options) => {
+        if (!home) {
+          const failed = { ...pdfItem, prepError: new MatrixError({ error: 'Encryption failed' }) };
+          // Failed encryption replaces the staged item and drops its enrollment.
+          access.remove(room.roomId, [pdfItem.file]);
+          access.append(room.roomId, [failed]);
+          options?.onReplace?.(pdfItem, failed);
+        }
+        return [];
+      });
+      const uploadItem = vi.fn(async () => 'mxc://example.org/voice');
+      const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
+        opts?.onUploadSent?.(voiceItem.file);
+      });
+
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          session: s.session,
+          ownerKey: key,
+          stagedSnapshot: [pdfItem],
+          tracksEnrollment: true,
+          attachments: access,
+          ask: home ? HOME_ASK : undefined,
+          prepareAttachmentsForSend,
+          sessions: { startSendSession, restoreText: vi.fn() },
+          createVoiceUploadItems,
+          uploadItem,
+        })
+      );
+      await failFinish(s);
+
+      // Neither press should prepare the WAV while the failed PDF is still staged.
+      for (const attempt of [1, 2]) {
+        getDetached(store, key)!.sendAsVoice();
+        await expectFailed(store, key, 'Could not upload attachment.');
+        expect(prepareAttachmentsForSend).toHaveBeenCalledTimes(home ? attempt : 1);
+        expect(createVoiceUploadItems).not.toHaveBeenCalled();
+        expect(uploadItem).not.toHaveBeenCalled();
+        expect(startSendSession).not.toHaveBeenCalled();
+        expect(mocks.deleteCapture).not.toHaveBeenCalled();
+      }
+
+      // Once user removes huge.pdf, voice sends once and deletes the journal.
+      access.remove(room.roomId, [pdfItem.file]);
+      getDetached(store, key)!.sendAsVoice();
+      await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
+      expect(createVoiceUploadItems).toHaveBeenCalledTimes(1);
+      expect(uploadItem).toHaveBeenCalledTimes(1);
+      expect(uploadItem).toHaveBeenCalledWith(voiceItem);
+      expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
+      expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-oversized');
+    }
+  );
 
   it.each(['home', 'room'] as const)(
     'reuses a companion-created thread on voice retry but links back to the %s composer',
@@ -3238,6 +3664,7 @@ describe('dictationSendHandoff', () => {
           rootModel,
           attachments: access,
           ask: kind === 'home' ? { ...HOME_ASK, onLocalEcho, onSendingChange } : undefined,
+          deferredDraft: true,
           prepareAttachmentsForSend: vi.fn(async (_r, items) => items),
           sessions: { startSendSession, restoreText: vi.fn() },
           createVoiceUploadItems,

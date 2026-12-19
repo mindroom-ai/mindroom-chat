@@ -247,7 +247,7 @@ type CustomEditorProps = EditorSlots & {
    * the controls sit beside the text in a plain row.
    */
   layout?: EditorLayout;
-  /** A `stacked` frame wide enough holds the `bottom` row between its leading and trailing controls. */
+  /** A `stacked` frame holds `bottom` between its leading and trailing controls. */
   inlineBottom?: boolean;
   className?: string;
   style?: CSSProperties;
@@ -400,7 +400,10 @@ export function CustomEditor({ ref, ...props }: CustomEditorProps) {
         {top}
         {layout ? (
           <div
-            className={classNames(css.EditorGrid, layout === 'stacked' && css.EditorGridStacked)}
+            className={classNames(
+              css.EditorGrid,
+              layout === 'stacked' && (inlineBottom ? css.EditorGridInline : css.EditorGridStacked)
+            )}
             data-editor-layout={layout}
           >
             {/* The text box first, so no layout moves it; the bottom row after the leading

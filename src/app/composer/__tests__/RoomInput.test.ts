@@ -6,7 +6,7 @@ import {
 } from '../../matrix/protocol/threadModel';
 import { atom, type Atom, Provider, createStore } from 'jotai';
 import { act, create, ReactTestRenderer, type TestRendererOptions } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import {
   createClient,
   EventStatus,
@@ -17,8 +17,19 @@ import {
 } from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
 import * as idb from 'idb';
+import { CustomEditor } from '../../editor/Editor';
+import * as editorOutput from '../../editor/output';
+import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
+import type { ComposerActionsMenu } from '../ComposerActionsMenu';
 import { RoomInput } from '../RoomInput';
+import {
+  createRoomInputPasteMarkerElement,
+  getRoomInputPasteMarkerFileNames,
+} from '../RoomInputExtensions';
+import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import { createDictationSession } from '../dictation/dictationSession';
+import * as dictationHooks from '../dictation/useRoomInputDictation';
 import { PendingSubmissionPane, usePendingThread } from '../PendingSubmissionPane';
 import { claimPendingUpload, pendingUploadSendsAtom } from '../pendingUploadSend';
 import { ComposerAiEdit } from '../aiEdit/ComposerAiEdit';
@@ -33,6 +44,8 @@ import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MATRIX_AUDIO_DETAILS_PROPERTY_NAME } from '../../matrix/types/common';
 import {
   forgetComposerStateOfSession,
+  forgetConversationComposerDraft,
+  getBlockedCaptionDraftKey,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
   getSpaceThreadsDraftKey,
@@ -41,7 +54,12 @@ import {
   IReplyDraft,
   type PendingVoiceSendContext,
   pendingVoiceSendDraftAtom,
+  composerReplyDraftAtom,
   composerUploadItemsAtom,
+  composerOfferAtom,
+  appThreadDictationSendKey,
+  appThreadDraftsAtom,
+  detachedDictationSendsAtom,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
   spaceThreadsDestinationAtomFamily,
@@ -49,7 +67,9 @@ import {
   roomUploadAtomFamily,
   voiceAutoSendPendingAtom,
 } from '../roomInputDrafts';
-import { liveCaptureAtom } from '../capture/liveCapture';
+import * as captureJournal from '../capture/captureJournal';
+import { captureAccountGuard, liveCaptureAtom, trackCaptureDiscard } from '../capture/liveCapture';
+import { createVoiceSendDraftController } from '../voice/voiceSendDraftController';
 import { voiceDraftRestoresAtom } from '../voice/savedVoiceDraft';
 import type { VoiceCaptureSession } from '../voice/voiceCaptureSession';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
@@ -57,10 +77,15 @@ import type { RoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { TUploadItem, Upload, UploadStatus } from '../../matrix/state/upload';
 import {
+  ConversationDraftViewContext,
   ConversationViewContext,
+  createComposerWorkSignal,
   HOME_ASK_VIEW,
   composerStateKey,
 } from '../../navigation/conversationView';
+import { useAppThreadDraft } from '../../room/threadHandoff';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
+import * as matrixClientHooks from '../../matrix/hooks/useMatrixClient';
 import { VOICE_WAVEFORM_BAR_COUNT } from '../../lib/audioWaveform';
 import {
   getMatrixUploadErrorMessage,
@@ -362,7 +387,7 @@ vi.mock('../../editor/Editor', () => ({
       { style },
       React.createElement('div', { 'data-room-input-slot': 'top' }, top),
       React.createElement('div', { 'data-room-input-slot': 'before' }, before),
-      after
+      React.createElement('div', { 'data-room-input-slot': 'after' }, after)
     );
   },
 }));
@@ -383,42 +408,42 @@ vi.mock('../../editor/autocomplete/EmoticonAutocomplete', () => ({
   EmoticonAutocomplete: () => null,
 }));
 
-vi.mock('../../editor/utils', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  createEmoticonElement: vi.fn(),
-  getMentions: () => ({ users: new Set<string>(), room: false }),
-  getPrevWorldRange: () => (customEditorState.autocompleteQuery ? {} : undefined),
-  moveCursor: editorMocks.moveCursor,
-  isEmptyEditor: () => editorOutputState.emptyEditor,
-  resetEditor: editorMocks.resetEditor,
-  resetEditorHistory: editorMocks.resetEditorHistory,
-  restoreEditorContent: editorMocks.restoreEditorContent,
-}));
+vi.mock('../../editor/utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../editor/utils')>();
+  return {
+    ...actual,
+    createEmoticonElement: vi.fn(),
+    getMentions: () => ({ users: new Set<string>(), room: false }),
+    getPrevWorldRange: () => (customEditorState.autocompleteQuery ? {} : undefined),
+    moveCursor: editorMocks.moveCursor,
+    isEmptyEditor: (editor: Parameters<typeof actual.isEmptyEditor>[0]) =>
+      'selection' in editor ? editorOutputState.emptyEditor : actual.isEmptyEditor(editor),
+    resetEditor: editorMocks.resetEditor,
+    resetEditorHistory: editorMocks.resetEditorHistory,
+    restoreEditorContent: editorMocks.restoreEditorContent,
+  };
+});
 
 vi.mock('../../emoji/board/LazyEmojiBoard', () => ({
   EmojiBoard: () => null,
 }));
 
-vi.mock('../upload/UploadCard', () => ({
-  UploadCard: 'pending-card',
+vi.mock('../upload/UploadCard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../upload/UploadCard')>()),
+  UploadCard: ({ children, bottom }: React.PropsWithChildren<{ bottom?: React.ReactNode }>) =>
+    React.createElement('pending-card', null, children, bottom),
   UploadCardProgress: 'pending-progress',
 }));
 
+type UploadCardRendererProps = React.ComponentProps<typeof UploadCardRenderer>;
 vi.mock('../upload/UploadCardRenderer', () => ({
-  UploadCardRenderer: ({
-    fileItem,
-    autoUpload = true,
-    onRemove,
-  }: {
-    fileItem: TUploadItem;
-    autoUpload?: boolean;
-    onRemove: (file: File) => void;
-  }) =>
+  UploadCardRenderer: vi.fn(({ fileItem, autoUpload = true, onRemove }: UploadCardRendererProps) =>
     React.createElement('button', {
       'aria-label': `Remove upload ${fileItem.file.name}`,
       'data-auto-upload': String(autoUpload),
       onClick: () => onRemove(fileItem.file),
-    }),
+    })
+  ),
 }));
 
 vi.mock('../upload/UploadBoard', async () => {
@@ -475,7 +500,8 @@ vi.mock('../../matrix/session/sessions', async (importOriginal) => ({
   getActiveSession: () => storedSessions.active,
 }));
 
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
+vi.mock('../../matrix/hooks/useMatrixClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof matrixClientHooks>()),
   useMatrixClient: () => mxState,
 }));
 
@@ -499,7 +525,30 @@ vi.mock('../useTypingStatusUpdater', () => ({
 }));
 
 vi.mock('../ComposerActionsMenu', () => ({
-  ComposerActionsMenu: () => React.createElement('button', { 'aria-label': 'More actions' }),
+  ComposerActionsMenu: (props: React.ComponentProps<typeof ComposerActionsMenu>) => {
+    if (props.attachOnly) {
+      return React.createElement('button', {
+        'aria-label': 'Attach files',
+        onClick: props.onAttach,
+      });
+    }
+    const { voiceAction } = props;
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement('button', { 'aria-label': 'More actions' }),
+      voiceAction &&
+        React.createElement('button', {
+          role: 'menuitem',
+          'aria-label': voiceAction.label,
+          disabled: voiceAction.disabled,
+          onClick: voiceAction.onSelect,
+        })
+    );
+  },
+}));
+vi.mock('../dictation/useDictationServer', () => ({
+  useDictationServer: () => ({ available: false, confirmed: false, temporarilyUnavailable: false }),
 }));
 vi.mock('../dictation/useRoomInputDictation', () => ({
   useRoomInputDictation: () => ({
@@ -918,6 +967,7 @@ const createRoom = (roomId = ROOM_ID, encrypted = false) =>
     roomId,
     name: roomId,
     findEventById: (eventId: string) => pendingRoot(eventId),
+    getThread: () => undefined,
     getEventForTxnId: (txnId: string) => ({
       getId: () => `~${roomId}:${txnId}`,
     }),
@@ -976,6 +1026,23 @@ const createDeferred = <T>() => {
   return { promise, resolve, reject };
 };
 
+const deferVoiceDraftRead = async () => {
+  const read = createDeferred<unknown>();
+  const db = {
+    get: () => read.promise,
+    close: () => undefined,
+    delete: async () => undefined,
+    put: async () => undefined,
+  } as unknown as idb.IDBPDatabase;
+  const { openDB } = await vi.importActual<typeof idb>('idb');
+  const open = vi
+    .mocked(idb.openDB)
+    .mockImplementation((name, version, callbacks) =>
+      name === 'mindroom-voice-drafts' ? Promise.resolve(db) : openDB(name, version, callbacks)
+    );
+  return { read, open };
+};
+
 const createUploadItem = (
   file: File,
   options: Partial<Pick<TUploadItem, 'metadata' | 'prepError' | 'compression'>> = {}
@@ -1022,6 +1089,34 @@ const resetEditorOnNextSend = () => {
   editorMocks.resetEditor.mockImplementationOnce(() => setEditorText(''));
 };
 
+const stageCompactBatch = async (store: ReturnType<typeof createStore>) => {
+  const first = createUploadItem(new File(['first'], 'first.txt'));
+  const second = createUploadItem(new File(['second'], 'second.txt'));
+  await act(async () => stageUploadItems(store, [first, second], [first.file, second.file]));
+  const caption = 'Please review both files';
+  stageComposerText(caption);
+  resetEditorOnNextSend();
+  return { second, caption };
+};
+
+const createPasteFixture = () => {
+  const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
+  const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
+  const raw = createPasteMarker(marker);
+  const item = createUploadItem(file, {
+    metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
+  });
+  const stageCaption = () => {
+    stageComposerText(`Paste: ${raw}`);
+    setEditorText('Paste: ');
+    customEditorState.editor!.children[0]!.children.push(
+      createRoomInputPasteMarkerElement({ ...marker, raw })
+    );
+    resetEditorOnNextSend();
+  };
+  return { file, raw, item, stageCaption };
+};
+
 const submitComposer = async () => {
   await act(async () => {
     customEditorState.props!.onKeyDown?.({ key: 'Enter', preventDefault: vi.fn() });
@@ -1029,10 +1124,29 @@ const submitComposer = async () => {
   });
 };
 
+const finishComposerDictation = async (store: ReturnType<typeof createStore>, text: string) => {
+  dictationState.canSend = true;
+  dictationState.getLiveStatus.mockReturnValue('sendable');
+  dictationState.detachForSend.mockReturnValueOnce({
+    session: {
+      getJournalId: () => undefined,
+      getSnapshot: () => ({ elapsedMs: 1000 }),
+      finish: async () => ({ status: 'completed', text }),
+    },
+    savedSelection: null,
+  });
+  setEditorText('');
+  await submitComposer();
+  expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+};
+
 const getPrimarySendButton = (renderer: ReactTestRenderer) =>
   renderer.root.find(
     (node) => node.type === 'button' && node.props['aria-label'] === 'Send message'
   );
+
+const sentBodies = () =>
+  mxState.sendMessage.mock.calls.map(([, content]) => (content as { body?: string }).body);
 
 const floatingAiEdit = (renderer: ReactTestRenderer) =>
   renderer.root.findAllByType(ComposerAiEdit).find((edit) => edit.props.floating);
@@ -1098,6 +1212,8 @@ const createRoomInputTree = (
     onRestoreDestination?: (roomId: string) => void;
     ask?: React.ComponentProps<typeof RoomInput>['ask'];
     view?: string;
+    appDraftView?: string;
+    passive?: boolean;
     fileDropContainerRef?: React.RefObject<HTMLElement | null>;
   }
 ) => {
@@ -1109,6 +1225,7 @@ const createRoomInputTree = (
     room: props?.room ?? createRoom(props?.roomId ?? ROOM_ID, props?.encryptedRoom),
     threadId: props?.threadId,
     threadingEnabled: props?.threadingEnabled,
+    passive: props?.passive,
     onRoomMessageSent: props?.onRoomMessageSent,
     forkFrom: props?.forkFrom,
     stagedDraftKey:
@@ -1120,7 +1237,15 @@ const createRoomInputTree = (
   });
   const composer = props?.pendingPane
     ? React.createElement(PendingRoomInput, { context: props.pendingPane.context, input })
-    : input;
+    : props?.appDraftView || props?.passive
+      ? React.createElement(
+          ConversationDraftViewContext,
+          {
+            value: { view: props.appDraftView, composerWork: createComposerWorkSignal() },
+          },
+          input
+        )
+      : input;
   return React.createElement(
     Provider,
     { store },
@@ -1170,7 +1295,7 @@ const updateRoomInput = async (
 const openVoiceRecorder = async (renderer: ReactTestRenderer) => {
   const micButton = renderer.root.find(
     (node) =>
-      node.type === 'button' &&
+      node.props.role === 'menuitem' &&
       typeof node.props['aria-label'] === 'string' &&
       String(node.props['aria-label']).startsWith('Record voice message')
   );
@@ -1256,6 +1381,60 @@ afterEach(() => {
   typingState.sendTypingStatus.mockReset();
 });
 
+const appThreadProps = { view: 'column', appDraftView: 'app-orchard', threadId: '$thread' };
+
+const renderFullThreadComposer = async (
+  store: ReturnType<typeof createStore>,
+  threadId: string,
+  [ownerSessionId, nextSessionId]: [owner: string, next: string]
+) => {
+  const alice = { userId: USER_ID, sessionId: ownerSessionId };
+  const bob = { userId: '@bob:example.org', sessionId: nextSessionId };
+  storedSessions.active = alice;
+  storedSessions.list = [alice, bob];
+  const room: Room = createRoom();
+  room.findEventById = () => undefined;
+  mxState.getRoom.mockReturnValue(room);
+  const mx = { ...mxState } as unknown as Parameters<typeof useAppThreadDraft>[0];
+  const useClient = vi.spyOn(matrixClientHooks, 'useMatrixClient').mockReturnValue(mx);
+  const fileDropContainerRef = createRef<HTMLElement>();
+  const composerWork = createComposerWorkSignal();
+  let view!: string;
+  function FullThread() {
+    const [editor] = React.useState(createEditor);
+    const draft = useAppThreadDraft(mx, room, threadId, true)!;
+    view = draft.view;
+    return React.createElement(
+      ConversationViewContext,
+      { value: 'full' },
+      React.createElement(
+        ConversationDraftViewContext,
+        { value: { ...draft, composerWork } },
+        React.createElement(RoomInput, {
+          editor,
+          room,
+          roomId: ROOM_ID,
+          threadId,
+          fileDropContainerRef,
+        })
+      )
+    );
+  }
+  const mount = async () => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(FullThread)));
+    });
+    return { renderer, view };
+  };
+  const restoreAccount = () => {
+    useClient.mockRestore();
+    storedSessions.active = undefined;
+    storedSessions.list = [];
+  };
+  return { ...(await mount()), mount, mx, room, bob, restoreAccount };
+};
+
 describe('RoomInput', () => {
   it.each([false, true])(
     'keeps the staged board mounted beside a pending row (inline: %s)',
@@ -1320,20 +1499,15 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['Back', 'promotion'])(
-    'keeps the undelivered file and caption together in the confirmed Compact thread after %s',
-    async (action) => {
+  it.each(['app opens later', 'SDK already open'])(
+    'keeps the undelivered file and caption together after Back (%s)',
+    async (adopter) => {
       const onRoomMessageSent = vi.fn(() => true);
       const { store, renderer } = await renderRoomInput(createStore(), {
         pendingPane: { context: ROOM_ID },
         onRoomMessageSent,
       });
-      const first = createUploadItem(new File(['first'], 'first.txt'));
-      const second = createUploadItem(new File(['second'], 'second.txt'));
-      act(() => stageUploadItems(store, [first, second], [first.file, second.file]));
-      const caption = 'Please review both files';
-      stageComposerText(caption);
-      resetEditorOnNextSend();
+      const { second, caption } = await stageCompactBatch(store);
       const delivery = createDeferred<{ event_id: string }>();
       mxState.sendMessage
         .mockReturnValueOnce(delivery.promise)
@@ -1347,31 +1521,266 @@ describe('RoomInput', () => {
       const pane = renderer.root.findByType(PendingSubmissionPane);
       expect(pane.props.back).toBeTypeOf('function');
       expect(floatingAiEdit(renderer)?.props.hasFloatingUploadBoard).toBe(false);
-      if (action === 'Back') {
-        await act(async () => pane.findByType('button').props.onClick());
-        expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
-      }
+      await act(async () => pane.findByType('button').props.onClick());
+      expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
+      const threadId = '$file1';
+      const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+      const openAdopter = async (view: string, appDraftView?: string) => {
+        const next = await renderRoomInput(store, { threadId, view, appDraftView });
+        onTestFinished(() => {
+          act(() => next.renderer.unmount());
+        });
+        await act(async () => {
+          await store.get(voiceDraftRestoresAtom).get(USER_ID);
+        });
+      };
+      const sdk = adopter === 'SDK already open';
+      const view = sdk ? 'sdk-after-back' : appThreadProps.appDraftView;
+      if (sdk) await openAdopter(view);
       await act(async () => {
-        delivery.resolve({ event_id: '$file1' });
+        delivery.resolve({ event_id: threadId });
         await sending;
       });
-
-      expect(
-        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
-      ).toEqual(['first.txt', 'second.txt']);
-      if (action === 'Back') expect(onRoomMessageSent).not.toHaveBeenCalled();
-      else expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file1');
-      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$file1');
-      expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual([
+      expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+      expect(onRoomMessageSent).not.toHaveBeenCalled();
+      if (!sdk) {
+        expect(store.get(draft)).toEqual([]);
+        await openAdopter('column', view);
+      }
+      expect(store.get(composerUploadItemsAtom(ROOM_ID, view))).toEqual([
         { ...second, deliveryError: 'Delivery failed' },
       ]);
-      expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([
-        { type: 'paragraph', children: [{ text: caption }] },
-      ]);
+      expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
       expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toEqual([]);
       expect(store.get(pendingUploadSendsAtom).size).toBe(0);
       expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
       act(() => renderer.unmount());
+    }
+  );
+
+  it('sends voice in a blank Compact reply while its adopted attachment is still claimed', async () => {
+    const onRoomMessageSent = vi.fn(() => true);
+    const { store, renderer: source } = await renderRoomInput(createStore(), {
+      pendingPane: { context: ROOM_ID },
+      onRoomMessageSent,
+    });
+    const { second } = await stageCompactBatch(store);
+    const delivery = createDeferred<{ event_id: string }>();
+    const threadId = '$promoted';
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: threadId })
+      .mockReturnValueOnce(delivery.promise);
+    let sending!: Promise<void>;
+    onTestFinished(async () => {
+      await act(async () => {
+        delivery.resolve({ event_id: '$delivered' });
+        await sending;
+        source.unmount();
+      });
+    });
+    await act(async () => {
+      sending = getPrimarySendButton(source).props.onClick();
+      await vi.waitFor(() => expect(onRoomMessageSent).toHaveBeenCalledWith(threadId));
+    });
+    const { renderer: reply } = await renderRoomInput(store, { ...appThreadProps, threadId });
+    onTestFinished(() => {
+      act(() => reply.unmount());
+    });
+    // Promotion replaces the room composer after the reply has mounted and can adopt its send.
+    act(() => source.update(React.createElement(React.Fragment)));
+    const adoptedItems = store.get(composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView));
+    expect(adoptedItems.map(({ file }) => file)).toContain(second.file);
+    expect(reply.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
+    stageComposerText('');
+    await openVoiceRecorder(reply);
+    const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
+    queuePrimaryVoiceSend(voice, 900);
+    await act(async () => getPrimarySendButton(reply).props.onClick());
+
+    expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+    expect(mxState.uploadContent.mock.calls[0]![0]).toBe(voice);
+    expect(sentBodies()).toEqual(['first.txt', 'second.txt', 'voice.m4a']);
+  });
+
+  it('keeps the failed Compact file and caption together during cold voice restore', async () => {
+    const { read, open } = await deferVoiceDraftRead();
+    const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+    const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+    const store = createStore();
+    const room: Room = createRoom();
+    const threadId = '$accepted';
+    const delivery = createDeferred<{ event_id: string }>();
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: threadId })
+      .mockReturnValueOnce(delivery.promise);
+    const renderers: ReactTestRenderer[] = [];
+    let sending: Promise<void> | undefined;
+    onTestFinished(async () => {
+      await act(async () => {
+        delivery.resolve({ event_id: '$unused' });
+        read.resolve(undefined);
+        await sending;
+        await store.get(voiceDraftRestoresAtom).get(USER_ID);
+        renderers.reverse().forEach((renderer) => renderer.unmount());
+      });
+      open.mockReset();
+      serializer.mockRestore();
+      vi.mocked(Transforms.insertFragment).mockReset();
+    });
+
+    const onRoomMessageSent = vi.fn(() => true);
+    const { renderer: source } = await renderRoomInput(store, {
+      room,
+      pendingPane: { context: ROOM_ID },
+      onRoomMessageSent,
+    });
+    renderers.push(source);
+    const { second, caption } = await stageCompactBatch(store);
+    await act(async () => {
+      sending = getPrimarySendButton(source).props.onClick();
+    });
+    expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(threadId);
+    expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+
+    const { renderer: promoted } = await renderRoomInput(
+      store,
+      { ...appThreadProps, room, threadId },
+      shownComposer
+    );
+    renderers.push(promoted);
+    const restore = store.get(voiceDraftRestoresAtom).get(USER_ID);
+    expect(restore).toBeInstanceOf(Promise);
+    // Feed the recovered draft to the same mocked Slate editor used by the real Enter handler.
+    vi.mocked(Transforms.insertFragment).mockImplementationOnce((editor, nodes) => {
+      if (Array.isArray(nodes)) editor.children = nodes as Descendant[];
+    });
+    await act(async () => {
+      delivery.reject(new Error('Delivery failed'));
+      await sending;
+    });
+
+    const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+    const board = composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView);
+    expect.soft(store.get(draft)).toEqual([]);
+    expect(store.get(board)).toEqual([]);
+    await act(async () => {
+      promoted.root.findByType(CustomEditor).props.onKeyDown({
+        key: 'Enter',
+        preventDefault: vi.fn(),
+      });
+    });
+    expect.soft(sentBodies()).toEqual(['first.txt', 'second.txt']);
+
+    await act(async () => {
+      read.resolve(undefined);
+      await restore;
+    });
+    expect(store.get(board)).toEqual([{ ...second, deliveryError: 'Delivery failed' }]);
+    expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+  });
+
+  it.each(['same page', 'account switch', 'reload'] as const)(
+    'keeps a failed batch separate from a newer draft in its promoted thread (%s)',
+    async (returning) => {
+      const saved = new Map<string, string>();
+      const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: (key: string) => saved.get(key) ?? null,
+          setItem: (key: string, value: string) => saved.set(key, value),
+          removeItem: (key: string) => saved.delete(key),
+        },
+      });
+      onTestFinished(() => {
+        if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+      });
+      const onRoomMessageSent = vi.fn(() => true);
+      const { store, renderer } = await renderRoomInput(createStore(), {
+        pendingPane: { context: ROOM_ID },
+        onRoomMessageSent,
+      });
+      const root = '$file-root';
+      const first = createUploadItem(new File(['first'], 'first.txt'));
+      const second = createUploadItem(new File(['second'], 'second.txt'));
+      act(() => stageUploadItems(store, [first, second], [first.file, second.file]));
+      const caption = 'Caption for the original batch';
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      const delivery = createDeferred<{ event_id: string }>();
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: root })
+        .mockReturnValueOnce(delivery.promise);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(root);
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+      act(() => renderer.unmount());
+
+      const threadProps = { threadId: root, view: 'full', appDraftView: 'owned-thread' };
+      const firstVisit = await renderRoomInput(store, threadProps);
+      const board = composerUploadItemsAtom(ROOM_ID, threadProps.appDraftView);
+      const own = createUploadItem(new File(['own'], 'unrelated.txt'));
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, root);
+      const text = roomIdToMsgDraftAtomFamily(key);
+      const ownDraft: Descendant[] = [
+        { type: 'paragraph', children: [{ text: 'New thread draft' }] },
+      ];
+      act(() => {
+        store.set(board, { type: 'PUT', item: own });
+        firstVisit.renderer.unmount();
+      });
+      store.set(text, ownDraft);
+      await act(async () => {
+        delivery.reject(new Error('Delivery failed'));
+        await sending;
+      });
+
+      const parked = roomIdToUploadItemsAtomFamily(key);
+      expect(store.get(board)).toEqual([own]);
+      expect(store.get(text)).toEqual(ownDraft);
+      expect(store.get(parked)).toMatchObject([
+        { file: second.file, deliveryError: 'Delivery failed' },
+      ]);
+      if (returning !== 'same page') {
+        // The original account is retained, but its in-memory upload board is gone.
+        act(() => forgetComposerStateOfSession(store));
+        const returnedStore = returning === 'reload' ? createStore() : store;
+        const returned = await renderRoomInput(returnedStore, threadProps);
+        expect(returnedStore.get(text)).toEqual(ownDraft);
+        expect(returnedStore.get(roomIdToUploadItemsAtomFamily(key))).toEqual([]);
+        await act(async () => returnedStore.set(text, []));
+        const recovered = [{ type: 'paragraph', children: [{ text: caption }] }];
+        expect(returnedStore.get(text)).toEqual(recovered);
+        expect(createStore().get(text)).toEqual(recovered);
+        await act(async () => returnedStore.set(text, []));
+        expect(returnedStore.get(text)).toEqual([]);
+        expect([...saved.values()].some((value) => value.includes(caption))).toBe(false);
+        act(() => returned.renderer.unmount());
+        return;
+      }
+      const reopened = await renderRoomInput(store, threadProps);
+      expect(
+        reopened.renderer.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem)
+      ).toEqual([own]);
+      act(() => store.set(text, []));
+      // The offer sees the parked files even without a mounted view or text to protect.
+      expect(
+        store.get(composerOfferAtom([USER_ID, ROOM_ID, root], [], (_room, threadId) => threadId))
+      ).toBe('busy');
+      act(() => store.set(roomUploadAtomFamily(own.file), { mxc: 'mxc://mindroom/unrelated' }));
+      stageComposerText('');
+      await act(async () => getPrimarySendButton(reopened.renderer).props.onClick());
+      expect(
+        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+      ).toEqual(['first.txt', 'second.txt', 'unrelated.txt']);
+      expect(store.get(board).map((item) => item.file)).toEqual([second.file]);
+      expect(store.get(text)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+      expect(store.get(parked)).toEqual([]);
+      act(() => reopened.renderer.unmount());
     }
   );
 
@@ -1413,10 +1822,32 @@ describe('RoomInput', () => {
       .findAll((node) => node.type === 'button')
       .map((button) => button.props['aria-label']);
 
-    expect(labels).toEqual(expect.arrayContaining(['Attach files', 'Emoji', 'Send message']));
-    expect(labels.some((label) => String(label).startsWith('Record voice message'))).toBe(true);
+    expect(labels).toEqual(
+      expect.arrayContaining(['More actions', 'Emoji', 'Record voice message'])
+    );
 
     renderer.unmount();
+  });
+
+  it('offers voice instead of Send only when the desktop draft is empty', async () => {
+    const { renderer } = await renderRoomInput();
+    try {
+      const trailing = () => renderer.root.findByProps({ 'data-room-input-slot': 'after' });
+      const voice = () => trailing().findAllByProps({ 'aria-label': 'Record voice message' });
+      expect(voice()).not.toHaveLength(0);
+      expect(trailing().findAllByProps({ 'aria-label': 'Send message' })).toHaveLength(0);
+
+      // A lone message command has no sendable body, but is visible in the editor.
+      await act(async () => {
+        stageComposerText('/me');
+        editorOutputState.emptyEditor = false;
+        customEditorState.props!.onChange?.();
+      });
+      expect(voice()).toHaveLength(0);
+      expect(getPrimarySendButton(renderer)).toBeDefined();
+    } finally {
+      act(() => renderer.unmount());
+    }
   });
 
   it('mounts the thread model picker before More actions on a phone', async () => {
@@ -1523,7 +1954,13 @@ describe('RoomInput', () => {
   });
 
   it('keeps failed paste preparation from inserting a dangling marker', async () => {
-    const { store, renderer } = await renderRoomInput(createStore(), { encryptedRoom: true });
+    const appDraftView = 'retained-paste';
+    const { store, renderer } = await renderRoomInput(createStore(), {
+      encryptedRoom: true,
+      appDraftView,
+      threadId: '$thread',
+    });
+    const staged = composerUploadItemsAtom(ROOM_ID, appDraftView);
     const pastedText = 'large paste\n'.repeat(6000);
     const pasteEvent = createTextPasteEvent(pastedText);
 
@@ -1536,11 +1973,12 @@ describe('RoomInput', () => {
       await customEditorState.props!.onPaste?.(pasteEvent);
     });
 
-    const [fileItem] = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID));
+    const [fileItem] = store.get(staged);
 
     expect(pasteEvent.preventDefault).toHaveBeenCalledTimes(1);
     expect(fileItem?.file.name).toMatch(/^mindroom-paste-[a-f0-9]{6}\.txt$/);
     expect(getMatrixUploadErrorStage(fileItem?.prepError)).toBe('create');
+    expect(fileItem?.metadata.mindroomPasteAttachment).toBeDefined();
     expect(editorMocks.insertNode).not.toHaveBeenCalled();
     expect(editorMocks.insertText).toHaveBeenCalledWith(pastedText);
     expect(
@@ -1550,14 +1988,16 @@ describe('RoomInput', () => {
     ).toBe(false);
 
     await act(async () => {
+      setEditorText('Edited inline paste');
       customEditorState.props!.onChange?.();
     });
 
-    const [retainedFileItem] = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID));
+    const [retainedFileItem] = store.get(staged);
     expect(retainedFileItem).toBe(fileItem);
     expect(getMatrixUploadErrorMessage(retainedFileItem?.prepError)).toBe(
       "Couldn't prepare file for upload."
     );
+    expect(renderer.root.findByType(UploadCardRenderer).props.onPrepareRetry).toBeUndefined();
 
     renderer.unmount();
   });
@@ -1723,6 +2163,459 @@ describe('RoomInput', () => {
     expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toEqual([]);
 
     renderer.unmount();
+  });
+
+  it.each([false, true])('clears only its own reply after Back (%s)', async (reselected) => {
+    const store = createStore();
+    const props = appThreadProps;
+    const item = createUploadItem(new File(['notes'], 'slow.txt'));
+    const files = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const media = createDeferred<{ content_uri: string }>();
+    const reply = composerReplyDraftAtom(ROOM_ID, props.appDraftView);
+    const originalReply = createReplyDraft('$reply-target');
+    store.set(reply, originalReply);
+    store.set(files, { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(item.file), { promise: media.promise });
+    const { renderer } = await renderRoomInput(store, props);
+    await submitComposer();
+    expect(store.get(pendingUploadSendsAtom).size).toBe(1);
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    await act(async () => renderer.unmount());
+
+    const reopened = await renderRoomInput(store, props);
+    expect(store.get(files)).toEqual([item]);
+    expect(mxState.cancelUpload).not.toHaveBeenCalled();
+    // Replying to the same timeline message creates a new selection object.
+    const nextReply = reselected ? { ...originalReply } : undefined;
+    if (nextReply) await act(async () => store.set(reply, nextReply));
+    await act(async () => media.resolve({ content_uri: 'mxc://mindroom/slow' }));
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
+      url: 'mxc://mindroom/slow',
+      'm.relates_to': {
+        event_id: '$thread',
+        rel_type: 'm.thread',
+        'm.in_reply_to': { event_id: '$reply-target' },
+      },
+    });
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    expect(store.get(files)).toEqual([]);
+    expect(store.get(reply)).toBe(nextReply);
+    act(() => reopened.renderer.unmount());
+  });
+
+  it('keeps a claimed send on its thread through Back, forward preview, commit, Cancel, and reopen', async () => {
+    const store = createStore();
+    const props = appThreadProps;
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const item = createUploadItem(new File(['notes'], 'slow.txt'));
+    const upload = createDeferred<{ content_uri: string }>();
+    store.set(board, { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(item.file), { promise: upload.promise });
+    const { renderer } = await renderRoomInput(store, props);
+    const caption = 'Caption for the slow upload';
+    const draft = [{ type: 'paragraph', children: [{ text: caption }] }];
+    stageComposerText(caption);
+    resetEditorOnNextSend();
+    await submitComposer();
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
+    const pending = store.get(pendingUploadSendsAtom).get(key);
+    expect(pending?.items).toEqual([item]);
+    await act(async () => renderer.unmount());
+
+    const forward = { ...props, editor: createEditor() };
+    const preview = await renderRoomInput(store, {
+      ...forward,
+      appDraftView: undefined,
+      passive: true,
+    });
+    expect(store.get(board)).toEqual([item]);
+    expect(store.get(composerUploadItemsAtom(ROOM_ID, props.view))).toEqual([]);
+    await updateRoomInput(preview.renderer, store, forward);
+    expect(preview.renderer.root.findByType(PendingSubmissionPane).props.pending).toBe(pending);
+    editorMocks.restoreEditorContent.mockImplementationOnce(() => {
+      setEditorText(caption);
+      editorOutputState.emptyEditor = false;
+    });
+    await act(async () => pending!.cancel());
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+      customEditorState.editor,
+      draft
+    );
+    expect(getEditorText()).toBe(caption);
+    expect(store.get(board)).toEqual([item]);
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    await act(async () => preview.renderer.unmount());
+    await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/slow' }));
+
+    const reopened = await renderRoomInput(store, props);
+    expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(draft);
+    expect(reopened.renderer.root.findByType(UploadCardRenderer).props.fileItem).toBe(item);
+    expect(mxState.cancelUpload).not.toHaveBeenCalled();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    act(() => reopened.renderer.unmount());
+  });
+
+  it('orders text sends across a pruned app thread draft without handing them to the SDK', async () => {
+    const store = createStore();
+    const threadId = '$text-order';
+    const { renderer, view, room, mount, restoreAccount } = await renderFullThreadComposer(
+      store,
+      threadId,
+      ['text-owner', 'other-account']
+    );
+    onTestFinished(restoreAccount);
+    const sidecar = createDeferred<{ content_uri: string }>();
+    mxState.uploadContent.mockReturnValueOnce(sidecar.promise);
+    await act(async () => {
+      stageComposerText('First message. '.repeat(5_000));
+      editorOutputState.emptyEditor = false;
+      customEditorState.props!.onChange?.();
+    });
+    resetEditorOnNextSend();
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    expect(mxState.uploadContent).toHaveBeenCalledOnce();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    await act(async () => renderer.unmount());
+    expect(store.get(appThreadDraftsAtom).size).toBe(0);
+
+    const sdk = await renderRoomInput(store, { room, threadId, view: 'sdk-thread' });
+    expect.soft(sdk.renderer.root.findAllByProps({ title: 'Waiting for server' })).toHaveLength(0);
+    await act(async () => sdk.renderer.unmount());
+
+    const reopened = await mount();
+    expect(reopened.view).not.toBe(view);
+    await act(async () => {
+      stageComposerText('Second message');
+      editorOutputState.emptyEditor = false;
+      customEditorState.props!.onChange?.();
+    });
+    resetEditorOnNextSend();
+    await act(async () => {
+      void getPrimarySendButton(reopened.renderer).props.onClick();
+    });
+    expect.soft(mxState.sendMessage).not.toHaveBeenCalled();
+    await act(async () => reopened.renderer.unmount());
+    const url = 'mxc://mindroom/long-text';
+    await act(async () => {
+      sidecar.resolve({ content_uri: url });
+      await sending;
+    });
+
+    const relation = expect.objectContaining({ rel_type: 'm.thread', event_id: threadId });
+    expect(mxState.sendMessage.mock.calls.map(([roomId, content]) => [roomId, content])).toEqual([
+      [ROOM_ID, expect.objectContaining({ msgtype: 'm.file', url, 'm.relates_to': relation })],
+      [
+        ROOM_ID,
+        expect.objectContaining({
+          msgtype: 'm.text',
+          body: 'Second message',
+          'm.relates_to': relation,
+        }),
+      ],
+    ]);
+  });
+
+  it('restores a failed app dictation reply and file only to the app draft after Back', async () => {
+    const store = createStore();
+    const threadId = '$dictation-discard';
+    const session = createDictationSession({});
+    const finish = vi.spyOn(session, 'finish').mockResolvedValue({
+      status: 'failed',
+      failedSegments: 1,
+      completedSegments: 0,
+      errorMessage: 'Transcription failed',
+    });
+    const discard = vi.spyOn(session, 'discard');
+    dictationState.canSend = true;
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+
+    const { renderer, view, room, restoreAccount } = await renderFullThreadComposer(
+      store,
+      threadId,
+      ['dictation-owner', 'other-account']
+    );
+    onTestFinished(restoreAccount);
+    const item = createUploadItem(new File(['notes'], 'notes.txt'));
+    const selected = createReplyDraft('$reply-target');
+    const appBoard = composerUploadItemsAtom(ROOM_ID, view);
+    const appReply = composerReplyDraftAtom(ROOM_ID, view);
+    await act(async () => {
+      store.set(appBoard, { type: 'PUT', item });
+      store.set(appReply, selected);
+      store.set(roomUploadAtomFamily(item.file), { mxc: 'mxc://mindroom/notes' });
+    });
+
+    const finishAndSend = renderer.root.findByProps({ 'aria-label': 'Finish and send' });
+    await act(async () => finishAndSend.props.onClick());
+    expect(finish).toHaveBeenCalledOnce();
+    const [failed] = store.get(detachedDictationSendsAtom).values();
+    expect(failed?.status).toBe('failed');
+    expect(store.get(appBoard)).toEqual([item]);
+    expect(store.get(appReply)).toBeUndefined();
+    await act(async () => renderer.unmount());
+
+    // Register the SDK view through the real hook, not the microphone stub used for the press.
+    const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
+      '../dictation/useRoomInputDictation'
+    );
+    const hook = vi
+      .spyOn(dictationHooks, 'useRoomInputDictation')
+      .mockImplementation(useRoomInputDictation);
+    onTestFinished(() => hook.mockRestore());
+    const sdkView = 'sdk-dictation-thread';
+    const sdk = await renderRoomInput(store, { room, threadId, view: sdkView });
+    expect(hook).toHaveBeenCalled();
+    const sdkBoard = composerUploadItemsAtom(ROOM_ID, sdkView);
+    const sdkReply = composerReplyDraftAtom(ROOM_ID, sdkView);
+    expect(store.get(sdkBoard)).toEqual([]);
+    expect(store.get(sdkReply)).toBeUndefined();
+    await act(async () => failed!.discard());
+    expect(discard).toHaveBeenCalledOnce();
+    expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect.soft(store.get(appBoard)).toEqual([item]);
+    expect.soft(store.get(appReply)).toBe(selected);
+    expect.soft(store.get(sdkBoard)).toEqual([]);
+    expect.soft(store.get(sdkReply)).toBeUndefined();
+    await act(async () => sdk.renderer.unmount());
+  });
+
+  it('keeps a blocked caption behind the app reply left after Back', async () => {
+    const store = createStore();
+    const threadId = '$retained-reply';
+    const { renderer, room, view, restoreAccount } = await renderFullThreadComposer(
+      store,
+      threadId,
+      ['caption-owner', 'other-account']
+    );
+    onTestFinished(restoreAccount);
+    const reply = composerReplyDraftAtom(ROOM_ID, view);
+    const ownReply = createReplyDraft('$earlier-reply');
+    await act(async () => {
+      store.set(reply, ownReply);
+      renderer.unmount();
+      await store.get(voiceDraftRestoresAtom).get(USER_ID);
+    });
+    expect(store.get(appThreadDraftsAtom).size).toBe(1);
+
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
+    const caption: Descendant[] = [
+      { type: 'paragraph', children: [{ text: 'Failed file caption' }] },
+    ];
+    const file = createUploadItem(new File(['failed'], 'failed.txt'));
+    const parked = roomIdToUploadItemsAtomFamily(key);
+    store.set(blocked, caption);
+    store.set(parked, { type: 'PUT', item: file });
+    const sdkView = 'sdk-thread';
+    const sdk = await renderRoomInput(store, { room, threadId, view: sdkView });
+    onTestFinished(() => {
+      act(() => sdk.renderer.unmount());
+    });
+    const sdkBoard = composerUploadItemsAtom(ROOM_ID, sdkView);
+    expect.soft(store.get(reply)).toBe(ownReply);
+    expect.soft(store.get(draft)).toEqual([]);
+    expect.soft(store.get(blocked)).toEqual(caption);
+    expect.soft(store.get(sdkBoard)).toEqual([]);
+
+    await act(async () => store.set(reply, undefined));
+    expect(store.get(draft)).toEqual(caption);
+    expect(store.get(blocked)).toEqual([]);
+    expect(store.get(sdkBoard)).toEqual([file]);
+  });
+
+  it('keeps a rejected app thread attachment after a same-root SDK view closes', async () => {
+    const store = createStore();
+    const props = appThreadProps;
+    const item = createUploadItem(new File(['notes'], 'orchard.txt'));
+    store.set(composerUploadItemsAtom(ROOM_ID, props.appDraftView), { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(item.file), { mxc: 'mxc://mindroom/orchard' });
+    const delivery = createDeferred<{ event_id: string }>();
+    mxState.sendMessage.mockReturnValueOnce(delivery.promise);
+    const { renderer } = await renderRoomInput(store, props);
+    await submitComposer();
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+    await act(async () => renderer.unmount());
+
+    const view = 'sdk-thread';
+    const sdk = await renderRoomInput(store, { view, threadId: props.threadId });
+    const sdkFiles = store.get(composerUploadItemsAtom(ROOM_ID, view));
+    await act(async () => delivery.reject(new Error('Delivery refused')));
+    await act(async () => sdk.renderer.unmount());
+    forgetConversationComposerDraft(ROOM_ID, view);
+
+    const reopened = await renderRoomInput(store, props);
+    const cards = reopened.renderer.root.findAllByType(UploadCardRenderer);
+    const files = cards.map((card) => card.props.fileItem.file);
+    act(() => reopened.renderer.unmount());
+    expect.soft(sdkFiles).toEqual([]);
+    expect(files).toEqual([item.file]);
+  });
+
+  it('adopts a failed SDK file with its caption when the app opens the same thread', async () => {
+    const store = createStore();
+    const { threadId, appDraftView } = appThreadProps;
+    const view = 'sdk-thread';
+    const item = createUploadItem(new File(['notes'], 'notes.txt'));
+    store.set(composerUploadItemsAtom(ROOM_ID, view), { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(item.file), { mxc: 'mxc://mindroom/notes' });
+    const delivery = createDeferred<{ event_id: string }>();
+    mxState.sendMessage.mockReturnValueOnce(delivery.promise);
+    const { renderer: sdk } = await renderRoomInput(store, { threadId, view });
+    const caption = 'Please review these notes';
+    stageComposerText(caption);
+    resetEditorOnNextSend();
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(sdk).props.onClick();
+    });
+    expect(sentBodies()).toEqual(['notes.txt']);
+    await act(async () => sdk.unmount());
+    forgetConversationComposerDraft(ROOM_ID, view);
+    await act(async () => {
+      delivery.reject(new Error('Delivery refused'));
+      await sending;
+    });
+
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+    const failed = [{ ...item, deliveryError: 'Delivery refused' }];
+    expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual(failed);
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    expect.soft(store.get(draft)).toEqual([]);
+    const { renderer: app } = await renderRoomInput(store, appThreadProps);
+    await act(async () => {
+      await store.get(voiceDraftRestoresAtom).get(USER_ID);
+    });
+    const board = composerUploadItemsAtom(ROOM_ID, appDraftView);
+    expect.soft(store.get(board)).toEqual(failed);
+    expect.soft(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+    expect.soft(sentBodies()).toEqual(['notes.txt']);
+    act(() => app.unmount());
+  });
+
+  it('re-encrypts an uploaded draft file if encryption is enabled while the thread is closed', async () => {
+    const store = createStore();
+    const room: Room = createRoom();
+    let encrypted = false;
+    room.hasEncryptionStateEvent = () => encrypted;
+    const props = { ...appThreadProps, room };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const [item] = await createRoomUploadItems([new File(['notes'], 'orchard.txt')], room);
+    const { renderer } = await renderRoomInput(store, props);
+    await act(async () => {
+      store.set(roomUploadAtomFamily(item!.file), { mxc: 'mxc://mindroom/plaintext' });
+      store.set(board, { type: 'PUT', item: item! });
+    });
+    await act(async () => renderer.unmount());
+    encrypted = true;
+
+    const reopened = await renderRoomInput(store, props);
+    expect(store.get(board)).toEqual([item]);
+    mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/encrypted' });
+    await act(async () => getPrimarySendButton(reopened.renderer).props.onClick());
+    expect(encryptionState.encryptAttachment).toHaveBeenCalledTimes(1);
+    expect(mxState.uploadContent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'application/octet-stream' }),
+      expect.objectContaining({ includeFilename: false })
+    );
+    expect(mxState.uploadContent.mock.calls[0]![0]).not.toBe(item!.file);
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+    const content = mxState.sendMessage.mock.calls[0]![1];
+    expect(content).toMatchObject({ file: { url: 'mxc://mindroom/encrypted', v: 'v2' } });
+    expect(content).not.toHaveProperty('url');
+    expect(store.get(board)).toEqual([]);
+    act(() => reopened.renderer.unmount());
+  });
+
+  it('can retry a failed plaintext upload and transient encryption error after Back', async () => {
+    const actual = await vi.importActual<typeof import('../upload/UploadCardRenderer')>(
+      '../upload/UploadCardRenderer'
+    );
+    vi.mocked(UploadCardRenderer).mockImplementation(actual.UploadCardRenderer);
+    onTestFinished(() => {
+      vi.mocked(UploadCardRenderer).mockReset();
+    });
+    const store = createStore();
+    const room: Room = createRoom();
+    const props = { ...appThreadProps, room };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const item = createUploadItem(new File(['notes'], 'orchard.txt'));
+    mxState.uploadContent.mockRejectedValueOnce(new Error('Upload offline'));
+    store.set(board, { type: 'PUT', item });
+    const first = await renderRoomInput(store, props);
+    expect(store.get(roomUploadAtomFamily(item.file)).status).toBe(UploadStatus.Error);
+    await act(async () => first.renderer.unmount());
+    room.hasEncryptionStateEvent = () => true;
+
+    const { renderer } = await renderRoomInput(store, props);
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+    });
+    const retry = () =>
+      renderer.root.find((node) => node.type === 'button' && node.children.includes('Retry'));
+    encryptionState.encryptAttachment.mockRejectedValueOnce(new Error('Encryption unavailable'));
+    await act(async () => retry().props.onClick());
+    expect(store.get(board)[0]?.prepError).toBeDefined();
+    expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+    const caption = 'Please review';
+    stageComposerText(caption);
+    resetEditorOnNextSend();
+    editorMocks.restoreEditorContent.mockImplementationOnce(() => stageComposerText(caption));
+    await submitComposer();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(getEditorText()).toBe(caption);
+
+    mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/encrypted' });
+    await act(async () => retry().props.onClick());
+    expect(mxState.uploadContent).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'application/octet-stream' }),
+      expect.objectContaining({ includeFilename: false })
+    );
+    await submitComposer();
+    expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toEqual([
+      expect.objectContaining({
+        file: expect.objectContaining({ url: 'mxc://mindroom/encrypted' }),
+      }),
+      expect.objectContaining({ body: caption }),
+    ]);
+    expect(mxState.sendMessage.mock.calls[0]![1]).not.toHaveProperty('url');
+  });
+
+  it('does not build media content if encryption is enabled while a claimed upload waits', async () => {
+    const store = createStore();
+    const room: Room = createRoom();
+    let encrypted = false;
+    room.hasEncryptionStateEvent = () => encrypted;
+    const view = 'app-orchard';
+    const board = composerUploadItemsAtom(ROOM_ID, view);
+    const image = createUploadItem(new File(['image'], 'orchard.jpg', { type: 'image/jpeg' }));
+    const upload = createDeferred<{ content_uri: string }>();
+    store.set(board, { type: 'PUT', item: image });
+    store.set(roomUploadAtomFamily(image.file), { promise: upload.promise });
+    const { renderer } = await renderRoomInput(store, {
+      room,
+      view: 'column',
+      appDraftView: view,
+      threadId: '$thread',
+    });
+    vi.mocked(loadImageElement).mockClear();
+    await submitComposer();
+    expect(store.get(pendingUploadSendsAtom).size).toBe(1);
+
+    encrypted = true;
+    await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/plaintext' }));
+    expect(loadImageElement).not.toHaveBeenCalled();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    expect(store.get(board)).toEqual([image]);
+    act(() => renderer.unmount());
   });
 
   it('keeps a paste upload claimed by send after the session-start editor reset', async () => {
@@ -2310,6 +3203,967 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
+  it.each(['sent', 'failed'] as const)(
+    'keeps the voice caption tied to its retained paste (re-encryption outcome: %s)',
+    async (outcome) => {
+      const store = createStore();
+      const room: Room = createRoom();
+      mxState.getRoom.mockReturnValue(room);
+      const props = { ...appThreadProps, room };
+      const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+      const { file, raw, item, stageCaption } = createPasteFixture();
+      const { renderer } = await renderRoomInput(store, props);
+      await act(async () => {
+        store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/plaintext' });
+        store.set(board, { type: 'PUT', item });
+      });
+      act(() => renderer.unmount());
+      room.hasEncryptionStateEvent = () => true;
+
+      const reopened = await renderRoomInput(store, props);
+      expect(store.get(board)).toEqual([item]);
+      stageCaption();
+      if (outcome === 'failed') {
+        const encrypt = encryptionState.encryptAttachment.getMockImplementation()!;
+        encryptionState.encryptAttachment.mockImplementation((data) =>
+          data.byteLength === file.size
+            ? Promise.reject(new Error('paste encryption failed'))
+            : encrypt(data)
+        );
+      }
+      await openVoiceRecorder(reopened.renderer);
+      queuePrimaryVoiceSend(new File(['recording'], 'voice.m4a', { type: 'audio/mp4' }), 1000);
+      await act(async () => {
+        const sending = getPrimarySendButton(reopened.renderer).props.onClick();
+        if (outcome === 'failed') await Promise.resolve(sending).catch(() => undefined);
+        else await sending;
+      });
+
+      const messages = mxState.sendMessage.mock.calls.map(([, content]) => content);
+      if (outcome === 'sent') {
+        expect(messages).toEqual([
+          expect.objectContaining({ body: file.name, file: expect.objectContaining({ v: 'v2' }) }),
+          expect.objectContaining({
+            body: 'voice.m4a',
+            file: expect.objectContaining({ v: 'v2' }),
+          }),
+          expect.objectContaining({ body: `Paste: ${raw}` }),
+        ]);
+        expect(messages[0]).not.toHaveProperty('url');
+        expect(store.get(board)).toEqual([]);
+      } else {
+        expect(messages).toEqual([]);
+        expect(store.get(board)).toEqual([expect.objectContaining({ originalFile: file })]);
+      }
+      expect(store.get(voiceAutoSendPendingAtom)).toBe(false);
+      act(() => reopened.renderer.unmount());
+    }
+  );
+
+  it.each([
+    ['Finish & Send', false],
+    ['Finish & Send', true],
+    ['Send as Voice', true],
+  ] as const)(
+    're-encrypts a retained dictation companion on %s (already uploaded: %s)',
+    async (action, ready) => {
+      const store = createStore();
+      const room: Room = createRoom();
+      room.findEventById = () => undefined;
+      mxState.getRoom.mockReturnValue(room);
+      const threadId = action === 'Send as Voice' ? '$voice-fallback' : `$finish-${ready}`;
+      const props = { ...appThreadProps, threadId, room };
+      const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+      const key = appThreadDictationSendKey(getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId));
+      const file = new File(['notes'], 'orchard.txt', { type: 'text/plain' });
+      const item = createUploadItem(file);
+      const { renderer } = await renderRoomInput(store, props);
+      // The retained board may hold either an unsent local File or an earlier plaintext upload.
+      act(() => {
+        if (ready) store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/plaintext' });
+        store.set(board, { type: 'PUT', item });
+        renderer.unmount();
+      });
+      room.hasEncryptionStateEvent = () => true;
+
+      const asVoice = action === 'Send as Voice';
+      const session = {
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        finish: vi.fn(async () =>
+          asVoice
+            ? { status: 'failed' as const, failedSegments: 1, completedSegments: 0 }
+            : { status: 'completed' as const, text: 'Dictated text' }
+        ),
+        buildVoiceAudio: vi.fn(async () => ({
+          file: new File(['voice'], 'dictation.wav', { type: 'audio/wav' }),
+          duration: 1000,
+        })),
+        completeVoiceFallback: vi.fn(() => ({})),
+      };
+      dictationState.canSend = true;
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      const reopened = await renderRoomInput(store, props);
+      expect(store.get(board)).toEqual([item]);
+      setEditorText('');
+      const upload = createDeferred<{ content_uri: string }>();
+      if (!ready) mxState.uploadContent.mockReturnValueOnce(upload.promise);
+      const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+      const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+      try {
+        await submitComposer();
+        expect(session.finish).toHaveBeenCalledOnce();
+        if (asVoice) {
+          const failed = store.get(detachedDictationSendsAtom).get(key);
+          expect(failed?.status).toBe('failed');
+          await act(async () => failed!.sendAsVoice());
+        }
+        if (!ready) {
+          await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledOnce());
+          const [replacement] = store.get(board);
+          expect(replacement).toMatchObject({ originalFile: file, encInfo: { v: 'v2' } });
+          expect(replacement!.file).not.toBe(file);
+          expect(store.get(roomUploadAtomFamily(replacement!.file)).status).toBe(
+            UploadStatus.Loading
+          );
+          expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false);
+          expect(mxState.sendMessage).not.toHaveBeenCalled();
+          await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/re-encrypted' }));
+        }
+        await act(async () => {
+          await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(2), {
+            timeout: 1000,
+          });
+        });
+        const [target, companion] = mxState.sendMessage.mock.calls[0]!;
+        const [, trailing] = mxState.sendMessage.mock.calls[1]!;
+        expect(target).toBe(ROOM_ID);
+        expect(companion).toMatchObject({
+          body: file.name,
+          file: { v: 'v2' },
+          'm.relates_to': expect.objectContaining({ event_id: props.threadId }),
+        });
+        expect(companion).not.toHaveProperty('url');
+        expect(trailing).toMatchObject(
+          asVoice ? { body: 'dictation.wav', file: { v: 'v2' } } : { body: 'Dictated text' }
+        );
+        expect(mxState.uploadContent.mock.calls.every(([uploaded]) => uploaded !== file)).toBe(
+          true
+        );
+        expect(store.get(board)).toEqual([]);
+        expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false);
+      } finally {
+        serializer.mockRestore();
+        act(() => reopened.renderer.unmount());
+      }
+    }
+  );
+
+  it.each(['voice', 'text', 'blocked'] as const)('retries a companion (%s)', async (mode) => {
+    const actual = await vi.importActual<typeof import('../upload/UploadCardRenderer')>(
+      '../upload/UploadCardRenderer'
+    );
+    vi.mocked(UploadCardRenderer).mockImplementation(actual.UploadCardRenderer);
+    const store = createStore();
+    const room: Room = createRoom();
+    room.findEventById = () => undefined;
+    mxState.getRoom.mockReturnValue(room);
+    const props = { ...appThreadProps, room };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const key = appThreadDictationSendKey(getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId));
+    const companion = new File(['notes'], 'companion.txt');
+    store.set(board, { type: 'PUT', item: createUploadItem(companion) });
+    store.set(roomUploadAtomFamily(companion), { mxc: 'mxc://mindroom/plaintext' });
+
+    const transcript = 'Dictated text';
+    const retryFailed = vi.fn(async () => ({ status: 'completed' as const, text: transcript }));
+    dictationState.canSend = true;
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({
+      session: {
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        finish: async () => ({ status: 'failed', failedSegments: 1, completedSegments: 0 }),
+        retryFailed,
+        buildVoiceAudio: async () => ({
+          file: new File(['voice'], 'dictation.wav', { type: 'audio/wav' }),
+          duration: 1000,
+        }),
+        completeVoiceFallback: () => ({}),
+      },
+      savedSelection: null,
+    });
+    const { renderer } = await renderRoomInput(store, props);
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+      vi.mocked(UploadCardRenderer).mockReset();
+    });
+    setEditorText('');
+    await submitComposer();
+    const entry = () => store.get(detachedDictationSendsAtom).get(key);
+    expect(entry()?.status).toBe('failed');
+    room.hasEncryptionStateEvent = () => true;
+    await updateRoomInput(renderer, store, props);
+
+    encryptionState.encryptAttachment.mockRejectedValueOnce(new Error('Encryption unavailable'));
+    await act(async () => {
+      entry()!.sendAsVoice();
+      await vi.waitFor(() => expect(entry()).toMatchObject({ status: 'failed' }));
+    });
+    expect(store.get(board)[0]?.prepError).toBeDefined();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+
+    const retryTranscription = async () => {
+      const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+      const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+      try {
+        await act(async () => entry()!.retryAndSend());
+      } finally {
+        serializer.mockRestore();
+      }
+    };
+    if (mode === 'blocked') {
+      await retryTranscription();
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      expect(retryFailed).not.toHaveBeenCalled();
+      expect(entry()?.status).toBe('failed');
+      expect(store.get(board)[0]?.prepError).toBeDefined();
+      return;
+    }
+
+    const retry = renderer.root.find(
+      (node) => node.type === 'button' && node.children.includes('Retry')
+    );
+    mxState.uploadContent.mockResolvedValueOnce({
+      content_uri: 'mxc://mindroom/encrypted-companion',
+    });
+    await act(async () => retry.props.onClick());
+    await vi.waitFor(() => {
+      const [replacement] = store.get(board);
+      expect(replacement?.originalFile).toBe(companion);
+      expect(replacement!.file).not.toBe(companion);
+      expect(store.get(roomUploadAtomFamily(replacement!.file)).status).toBe(UploadStatus.Success);
+    });
+
+    const [unrelated] = await createRoomUploadItems([new File(['other'], 'unrelated.txt')], room);
+    await act(async () => {
+      store.set(roomUploadAtomFamily(unrelated!.file), { mxc: 'mxc://mindroom/unrelated' });
+      store.set(board, { type: 'PUT', item: unrelated! });
+    });
+    if (mode === 'voice') {
+      await act(async () => {
+        entry()!.sendAsVoice();
+        await vi.waitFor(() =>
+          expect(entry()?.status === 'failed' || sentBodies().includes('dictation.wav')).toBe(true)
+        );
+      });
+    } else {
+      await retryTranscription();
+      expect(retryFailed).toHaveBeenCalledOnce();
+    }
+    const trailing = mode === 'voice' ? 'dictation.wav' : transcript;
+    expect(sentBodies()).toEqual(['companion.txt', trailing]);
+    expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
+      file: { url: 'mxc://mindroom/encrypted-companion' },
+    });
+    expect(store.get(board)).toEqual([unrelated]);
+  });
+
+  it('leaves a retained failed paste and live dictation untouched on Finish & Send', async () => {
+    const store = createStore();
+    const props = { encryptedRoom: true, appDraftView: 'app-orchard', threadId: '$thread' };
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId);
+    const { file, item, stageCaption } = createPasteFixture();
+    const failed = {
+      ...item,
+      prepError: toMatrixUploadError(new Error('Encryption failed'), 'create'),
+    };
+    store.set(board, { type: 'PUT', item: failed });
+    dictationState.canSend = true;
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({
+      session: {
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        finish: async () => ({ status: 'failed', failedSegments: 1, completedSegments: 0 }),
+      },
+      savedSelection: null,
+    });
+    const { renderer } = await renderRoomInput(store, props);
+    stageCaption();
+    const editorChanged = () =>
+      act(async () => {
+        editorOutputState.emptyEditor = getEditorText() === '';
+        customEditorState.props!.onChange?.();
+      });
+    await editorChanged();
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    const before = store.get(draft);
+    expect(getRoomInputPasteMarkerFileNames(before)).toEqual(new Set([file.name]));
+
+    await submitComposer();
+    // Slate reports the reset as an edit, but Finish & Send isn't a request to delete the chip.
+    await editorChanged();
+    expect(store.get(board)).toEqual([failed]);
+    expect(store.get(draft)).toEqual(before);
+    expect(dictationState.detachForSend).not.toHaveBeenCalled();
+    const failedCard = renderer.root.findByType(UploadCardRenderer);
+    expect(failedCard.props.onPrepareRetry).toBeTypeOf('function');
+    act(() => renderer.unmount());
+  });
+
+  it('keeps a failed Finish & Send attachment for its retry after Back, reopen and a new Send', async () => {
+    const store = createStore();
+    const props = appThreadProps;
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const key = appThreadDictationSendKey(getRoomInputDraftKey(USER_ID, ROOM_ID, props.threadId));
+    const { file, raw, item, stageCaption } = createPasteFixture();
+    store.set(board, { type: 'PUT', item });
+    store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/pasted' });
+    const session = {
+      getJournalId: () => undefined,
+      getSnapshot: () => ({ elapsedMs: 1000 }),
+      finish: vi.fn(async () => ({
+        status: 'failed' as const,
+        failedSegments: 1,
+        completedSegments: 0,
+        errorMessage: 'Transcription unavailable',
+      })),
+      retryFailed: vi.fn(async () => ({
+        status: 'completed' as const,
+        text: 'Original dictation',
+      })),
+    };
+    dictationState.canSend = true;
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+    const { renderer } = await renderRoomInput(store, props);
+    stageCaption();
+    await submitComposer();
+    expect(session.finish).toHaveBeenCalledOnce();
+    const failed = store.get(detachedDictationSendsAtom).get(key);
+    expect(failed?.status).toBe('failed');
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(store.get(board)).toEqual([item]);
+    await act(async () => renderer.unmount());
+
+    dictationState.canSend = false;
+    dictationState.getLiveStatus.mockReturnValue('idle');
+    const reopened = await renderRoomInput(store, props);
+    stageComposerText('Unrelated text');
+    editorOutputState.emptyEditor = false;
+    await submitComposer();
+    const sentBeforeRetry = sentBodies();
+    const filesBeforeRetry = store.get(board);
+    const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+    const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+    try {
+      await act(async () => failed!.retryAndSend());
+    } finally {
+      serializer.mockRestore();
+    }
+    expect(session.retryFailed).toHaveBeenCalledOnce();
+    expect(sentBeforeRetry).toEqual(['Unrelated text']);
+    expect(filesBeforeRetry).toEqual([item]);
+    expect(sentBodies()).toEqual([
+      'Unrelated text',
+      file.name,
+      expect.stringContaining(`Paste: ${raw}`),
+    ]);
+    expect(store.get(board)).toEqual([]);
+    expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false);
+    act(() => reopened.renderer.unmount());
+  });
+
+  it('delivers a claimed voice paste once when the thread is reopened and edited mid-send', async () => {
+    const store = createStore();
+    const props = appThreadProps;
+    const board = composerUploadItemsAtom(ROOM_ID, props.appDraftView);
+    const { file, raw, item, stageCaption } = createPasteFixture();
+    const pasteUpload = createDeferred<{ content_uri: string }>();
+    const voiceUpload = createDeferred<{ content_uri: string }>();
+    store.set(roomUploadAtomFamily(file), { promise: pasteUpload.promise });
+    store.set(board, { type: 'PUT', item });
+    mxState.uploadContent.mockReturnValueOnce(voiceUpload.promise);
+    const { renderer } = await renderRoomInput(store, props);
+    stageCaption();
+    await openVoiceRecorder(renderer);
+    queuePrimaryVoiceSend(new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }), 1000);
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    expect(store.get(voiceAutoSendPendingAtom)).toBe(true);
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    await act(async () => renderer.unmount());
+
+    const reopened = await renderRoomInput(store, props);
+    await act(async () => {
+      stageComposerText('Next message');
+      editorOutputState.emptyEditor = false;
+      customEditorState.props!.onChange?.();
+    });
+    const filesAfterEdit = store.get(board);
+    await act(async () => {
+      pasteUpload.resolve({ content_uri: 'mxc://mindroom/pasted' });
+      voiceUpload.resolve({ content_uri: 'mxc://mindroom/voice' });
+      await sending;
+    });
+    expect(filesAfterEdit).toEqual([item]);
+    expect(mxState.cancelUpload).not.toHaveBeenCalled();
+    expect(sentBodies()).toEqual([file.name, 'voice.m4a', `Paste: ${raw}`]);
+    expect(store.get(board)).toEqual([]);
+    expect(getEditorText()).toBe('Next message');
+    act(() => reopened.renderer.unmount());
+  });
+
+  it.each(['sent', 'withdrawn', 'retry'] as const)(
+    'settles queued Compact dictation files on the room draft after thread adoption (%s)',
+    async (outcome) => {
+      const store = createStore();
+      const room: Room = createRoom();
+      mxState.getRoom.mockReturnValue(room);
+      const threadId = '$first-root';
+      const onRoomMessageSent = vi.fn(() => true);
+      const props = { room, pendingPane: { context: ROOM_ID }, onRoomMessageSent };
+      const board = roomIdToUploadItemsAtomFamily(ROOM_ID);
+      const item = (name: string) => createUploadItem(new File([name], name));
+      const [first, tail, queued, refused, later] = [
+        item('first.txt'),
+        item('tail.txt'),
+        item('queued.txt'),
+        item('refused.txt'),
+        item('later.txt'),
+      ];
+      const upload = createDeferred<{ content_uri: string }>();
+      const delivery = createDeferred<{ event_id: string }>();
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: threadId })
+        .mockReturnValueOnce(delivery.promise)
+        .mockResolvedValueOnce({ event_id: '$first-caption' })
+        .mockResolvedValueOnce({ event_id: '$queued-root' });
+      if (outcome === 'retry') mxState.sendMessage.mockRejectedValueOnce(new Error('Refused'));
+      stageUploadItems(store, [first, tail], [tail.file]);
+      store.set(roomUploadAtomFamily(first.file), { promise: upload.promise });
+      const { renderer: source } = await renderRoomInput(store, props);
+      const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+      const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+      onTestFinished(async () => {
+        await act(async () => {
+          upload.resolve({ content_uri: 'mxc://mindroom/first' });
+          delivery.resolve({ event_id: '$first-tail' });
+          source.unmount();
+        });
+        serializer.mockRestore();
+      });
+
+      await finishComposerDictation(store, 'First dictation');
+      const batch = outcome === 'retry' ? [queued, refused] : [queued];
+      const files = batch.map(({ file }) => file);
+      act(() => stageUploadItems(store, batch, files));
+      await finishComposerDictation(store, 'Queued dictation');
+      expect(dictationState.detachForSend).toHaveBeenCalledTimes(2);
+      if (outcome === 'withdrawn') {
+        const card = source.root
+          .findAllByType(UploadCardRenderer)
+          .find(({ props: cardProps }) => cardProps.fileItem.file === queued.file)!;
+        act(() => {
+          card.props.onRemove(queued.file);
+        });
+      }
+      dictationState.canSend = false;
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      act(() => stageUploadItems(store, [later], [later.file]));
+      expect(sentBodies()).toEqual([]);
+
+      await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/first' }));
+      expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(threadId);
+      expect(sentBodies()).toEqual(['first.txt', 'tail.txt']);
+      const { renderer: reply } = await renderRoomInput(store, {
+        ...appThreadProps,
+        room,
+        threadId,
+      });
+      onTestFinished(() => {
+        act(() => reply.unmount());
+      });
+      act(() => source.update(React.createElement(React.Fragment)));
+      const replyBoard = composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView);
+      expect(store.get(replyBoard)).toEqual([tail]);
+
+      await act(async () => delivery.resolve({ event_id: '$first-tail' }));
+      const attempted = [
+        'first.txt',
+        'tail.txt',
+        'First dictation',
+        ...(outcome === 'withdrawn' ? [] : files.map(({ name }) => name)),
+        'Queued dictation',
+      ];
+      expect(sentBodies()).toEqual(attempted);
+      expect(mxState.sendMessage.mock.calls.map(([target]) => target)).toEqual(
+        attempted.map(() => ROOM_ID)
+      );
+      const content = (index: number) => mxState.sendMessage.mock.calls[index]![1];
+      expect(content(1)).toHaveProperty(['m.relates_to', 'event_id'], threadId);
+      expect(content(2)).toHaveProperty(['m.relates_to', 'event_id'], threadId);
+      expect(content(3)).not.toHaveProperty(['m.relates_to']);
+      if (outcome !== 'withdrawn') {
+        expect(content(attempted.length - 1)).toHaveProperty(
+          ['m.relates_to', 'event_id'],
+          '$queued-root'
+        );
+      }
+      expect(store.get(replyBoard)).toEqual([]);
+
+      act(() => reply.update(React.createElement(React.Fragment)));
+      const { renderer: back } = await renderRoomInput(store, props);
+      onTestFinished(() => {
+        act(() => back.unmount());
+      });
+      const cards = back.root.findAllByType(UploadCardRenderer);
+      expect(cards.map((card) => card.props.fileItem.file.name)).toEqual(
+        outcome === 'retry' ? ['refused.txt', 'later.txt'] : ['later.txt']
+      );
+      if (outcome === 'retry') {
+        await act(async () => getPrimarySendButton(back).props.onClick());
+        expect(sentBodies()).toEqual([...attempted, 'refused.txt', 'later.txt']);
+        expect(store.get(board)).toEqual([]);
+      }
+    }
+  );
+
+  it('retries a queued dictation attachment after adopting and leaving its send', async () => {
+    const store = createStore();
+    const room: Room = createRoom();
+    mxState.getRoom.mockReturnValue(room);
+    const props = { room, threadingEnabled: false };
+    const board = roomIdToUploadItemsAtomFamily(ROOM_ID);
+    const first = new File(['first'], 'held.txt');
+    const second = new File(['second'], 'queued.txt');
+    const upload = createDeferred<{ content_uri: string }>();
+    stageUploadItems(store, [createUploadItem(first)]);
+    store.set(roomUploadAtomFamily(first), { promise: upload.promise });
+
+    const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+    let { renderer } = await renderRoomInput(store, props);
+    const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+    try {
+      await finishComposerDictation(store, 'First dictation');
+      act(() => stageUploadItems(store, [createUploadItem(second)], [second]));
+      await finishComposerDictation(store, 'Second dictation');
+      expect(sentBodies()).toEqual([]);
+
+      dictationState.canSend = false;
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      await act(async () => renderer.unmount());
+      ({ renderer } = await renderRoomInput(store, props));
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: '$held' })
+        .mockResolvedValueOnce({ event_id: '$first-dictation' })
+        .mockRejectedValueOnce(new Error('Delivery refused'));
+      await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/held' }));
+      const attempted = ['held.txt', 'First dictation', 'queued.txt', 'Second dictation'];
+      expect(sentBodies()).toEqual(attempted);
+      expect(store.get(board).map(({ file }) => file)).toEqual([second]);
+
+      await act(async () => renderer.unmount());
+      ({ renderer } = await renderRoomInput(store, props));
+      stageComposerText('Recovery text');
+      editorOutputState.emptyEditor = false;
+      await submitComposer();
+
+      expect(sentBodies()).toEqual([...attempted, 'queued.txt', 'Recovery text']);
+      expect(store.get(board)).toEqual([]);
+      expect(mxState.uploadContent).not.toHaveBeenCalled();
+    } finally {
+      serializer.mockRestore();
+      act(() => renderer.unmount());
+    }
+  });
+
+  it.each([
+    'keep sending',
+    'withdraw queued dictation attachment',
+    'switch after cancelling',
+    'switch with queued attachment',
+    'switch',
+    'client close',
+    'logout',
+  ] as const)('settles a queued Full-thread follow-up (%s)', async (exit) => {
+    const store = createStore();
+    const threadId = '$follow-up';
+    const { renderer, view, mx, bob, restoreAccount } = await renderFullThreadComposer(
+      store,
+      threadId,
+      ['old-account', 'next-account']
+    );
+    try {
+      const board = composerUploadItemsAtom(ROOM_ID, view);
+      const item = createUploadItem(new File(['file'], 'held.txt'));
+      const upload = createDeferred<{ content_uri: string }>();
+      act(() => {
+        store.set(roomUploadAtomFamily(item.file), { promise: upload.promise });
+        store.set(board, { type: 'PUT', item });
+      });
+      const session = {
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        finish: vi.fn(async () => ({ status: 'completed' as const, text: 'Dictated text' })),
+      };
+      const typed = 'Original typed caption';
+      dictationState.canSend = true;
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      stageComposerText(typed);
+      resetEditorOnNextSend();
+      await submitComposer();
+      expect(session.finish).toHaveBeenCalledOnce();
+      expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      expect(store.get(roomUploadAtomFamily(item.file)).status).toBe(UploadStatus.Loading);
+
+      const queuedDictation = 'Second dictation transcript';
+      if (exit === 'withdraw queued dictation attachment') {
+        const file = new File(['file'], 'withdrawn.txt');
+        act(() => {
+          store.set(board, { type: 'PUT', item: createUploadItem(file) });
+          store.set(roomUploadAtomFamily(file), { mxc: 'mxc://mindroom/withdrawn' });
+        });
+        dictationState.detachForSend.mockReturnValueOnce({
+          session: {
+            ...session,
+            finish: async () => ({ status: 'completed', text: queuedDictation }),
+          },
+          savedSelection: null,
+        });
+        stageComposerText('');
+        const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+        const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+        try {
+          await submitComposer();
+        } finally {
+          serializer.mockRestore();
+        }
+        expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+        const card = renderer.root
+          .findAllByType(UploadCardRenderer)
+          .find((entry) => entry.props.fileItem.file === file)!;
+        act(() => {
+          card.props.onRemove(file);
+        });
+        expect(store.get(roomUploadAtomFamily(file)).status).toBe(UploadStatus.Idle);
+      }
+
+      dictationState.canSend = false;
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      if (exit === 'keep sending' || exit === 'switch after cancelling') {
+        for (const name of ['first-cancel.txt', 'second-cancel.txt']) {
+          const cancelled = createUploadItem(new File(['file'], name));
+          act(() => {
+            store.set(board, { type: 'PUT', item: cancelled });
+            store.set(roomUploadAtomFamily(cancelled.file), { mxc: `mxc://mindroom/${name}` });
+          });
+          stageComposerText('');
+          await submitComposer();
+          const [pending] = store.get(pendingUploadSendsAtom).values();
+          expect(pending?.items).toEqual([cancelled]);
+          expect(pending?.abortSession).toBeUndefined();
+          act(() => {
+            pending!.cancel();
+            store.set(board, { type: 'DELETE', item: cancelled });
+          });
+          expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+        }
+      }
+      const followUp = 'Independent typed follow-up';
+      const hasAttachment = exit === 'switch with queued attachment';
+      const stageLater = () => {
+        const later = createUploadItem(new File(['file'], 'later.txt'));
+        act(() => {
+          store.set(board, { type: 'PUT', item: later });
+          store.set(roomUploadAtomFamily(later.file), { mxc: 'mxc://mindroom/later' });
+        });
+        return later;
+      };
+      if (hasAttachment) stageLater();
+      stageComposerText(followUp);
+      resetEditorOnNextSend();
+      await submitComposer();
+      expect(getEditorText()).toBe('');
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      const queued = [...store.get(pendingUploadSendsAtom).values()];
+      expect(queued).toHaveLength(Number(hasAttachment));
+      expect(queued[0]?.abortSession).toBeUndefined();
+
+      const newer = 'Newer work';
+      stageComposerText(newer);
+      editorOutputState.emptyEditor = false;
+      if (exit === 'keep sending' || exit === 'withdraw queued dictation attachment') {
+        const later = stageLater();
+        await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
+        expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toEqual([
+          expect.objectContaining({ body: 'held.txt' }),
+          expect.objectContaining({ body: typed }),
+          ...(exit === 'withdraw queued dictation attachment'
+            ? [expect.objectContaining({ body: queuedDictation })]
+            : []),
+          expect.objectContaining({ body: followUp }),
+        ]);
+        expect(store.get(board)).toEqual([later]);
+        expect(getEditorText()).toBe(newer);
+        return;
+      }
+      act(() => renderer.unmount()); // Back keeps the session and its queued text alive.
+      expect(mxState.cancelUpload).not.toHaveBeenCalled();
+      if (exit !== 'client close') storedSessions.active = bob;
+      if (exit === 'logout') storedSessions.list = [bob];
+      act(() => {
+        if (exit === 'client close') markClientDeactivated(mx);
+        else forgetComposerStateOfSession(store);
+      });
+      await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/late' }));
+      expect(mxState.cancelUpload).toHaveBeenCalledExactlyOnceWith(upload.promise);
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+      // The queued batch restores when its row is disposed, before the upload slot wakes.
+      const captions = hasAttachment ? [followUp, typed] : [typed, followUp];
+      expect(store.get(draft)).toEqual(
+        (exit === 'logout' ? [newer] : [newer, ...captions]).map((text) => ({
+          type: 'paragraph',
+          children: [{ text }],
+        }))
+      );
+    } finally {
+      act(() => renderer.unmount());
+      restoreAccount();
+    }
+  });
+
+  it.each([
+    'companion rejects',
+    'companion accepts',
+    'voice accepts',
+    'logout',
+    'paste companion accepts',
+    'paste companion rejects',
+  ] as const)(
+    'settles a voice bundle by Matrix delivery after leaving its account (%s)',
+    async (outcome) => {
+      const store = createStore();
+      const threadId = '$voice-bundle';
+      const { renderer, view, mx, bob, restoreAccount } = await renderFullThreadComposer(
+        store,
+        threadId,
+        ['voice-owner', 'other-account']
+      );
+      const release = vi
+        .spyOn(captureJournal, 'releaseCapture')
+        .mockImplementation(() => undefined);
+      const remove = vi.spyOn(captureJournal, 'deleteCapture').mockResolvedValue(undefined);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const paste = outcome.startsWith('paste ') ? createPasteFixture() : undefined;
+        const companion = paste?.file ?? new File(['attachment'], 'companion.txt');
+        act(() => {
+          store.set(composerUploadItemsAtom(ROOM_ID, view), {
+            type: 'PUT',
+            item: paste?.item ?? createUploadItem(companion),
+          });
+          store.set(roomUploadAtomFamily(companion), { mxc: 'mxc://mindroom/companion' });
+        });
+        const voiceAccepted = outcome === 'voice accepts';
+        const gate = createDeferred<{ event_id: string }>();
+        if (voiceAccepted) mxState.sendMessage.mockResolvedValueOnce({ event_id: '$companion' });
+        mxState.sendMessage.mockReturnValueOnce(gate.promise);
+        if (paste) paste.stageCaption();
+        else {
+          stageComposerText('caption for Alice');
+          resetEditorOnNextSend();
+        }
+        await openVoiceRecorder(renderer);
+        const capture = createVoiceSendDraftController({
+          read: () => store.get(pendingVoiceSendDraftAtom),
+          write: (draft) => store.set(pendingVoiceSendDraftAtom, draft),
+        });
+        voiceRecorderState.send.mockImplementationOnce(async () => {
+          const recorder = voiceRecorderState.props!;
+          if (recorder.onSendStopRequest?.() === false) return false;
+          return capture.sendInitial(
+            {
+              file: new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }),
+              duration: 900,
+              waveform: undefined,
+              recordingId: 'recording',
+            },
+            recorder.getSendContext(),
+            {
+              sendRecording: recorder.onSendRecording,
+              onFailure: () => recorder.onSendStopFailure?.(),
+              sameAccount: captureAccountGuard(store),
+            }
+          );
+        });
+        let sending!: Promise<void>;
+        await act(async () => {
+          sending = getPrimarySendButton(renderer).props.onClick();
+        });
+        const issued = voiceAccepted ? [companion.name, 'voice.m4a'] : [companion.name];
+        await vi.waitFor(() => expect(sentBodies()).toEqual(issued));
+        expect(mxState.uploadContent).toHaveBeenCalledOnce();
+        await act(async () => {
+          storedSessions.active = bob;
+          if (outcome === 'logout') storedSessions.list = [bob];
+          forgetComposerStateOfSession(store);
+          markClientDeactivated(mx);
+          renderer.unmount();
+        });
+        expect(release).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        await act(async () => {
+          if (outcome.endsWith('rejects')) gate.reject(new Error('companion rejected by Matrix'));
+          else gate.resolve({ event_id: '$accepted' });
+          await sending;
+        });
+        expect(sentBodies()).toEqual(issued);
+        await expect(voiceRecorderState.send.mock.results[0]?.value).resolves.toBe(voiceAccepted);
+        expect(voiceAccepted ? remove : release).toHaveBeenCalledExactlyOnceWith('recording');
+        expect(voiceAccepted ? release : remove).not.toHaveBeenCalled();
+        expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+        const draft = (userId: string) =>
+          store.get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(userId, ROOM_ID, threadId)));
+        expect(draft(bob.userId)).toEqual([]);
+        if (paste) {
+          const restored = draft(USER_ID);
+          expect(JSON.stringify(restored)).toContain('"text":"Paste: "');
+          expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
+            new Set(outcome === 'paste companion rejects' ? [paste.file.name] : [])
+          );
+          return;
+        }
+        expect(draft(USER_ID)).toEqual(
+          outcome === 'logout'
+            ? []
+            : [{ type: 'paragraph', children: [{ text: 'caption for Alice' }] }]
+        );
+      } finally {
+        act(() => renderer.unmount());
+        release.mockRestore();
+        remove.mockRestore();
+        log.mockRestore();
+        restoreAccount();
+      }
+    }
+  );
+
+  it.each([
+    'accepts',
+    'rejects',
+    'partial batch accepts',
+    'partial batch rejects',
+    'switch during sidecar',
+    'logout during sidecar',
+  ] as const)('settles a pending caption after account exit (%s)', async (outcome) => {
+    const store = createStore();
+    const threadId = '$pending-caption';
+    const { renderer, view, mx, room, bob, restoreAccount } = await renderFullThreadComposer(
+      store,
+      threadId,
+      ['caption-owner', 'other-account']
+    );
+    // Without a local echo, the request must succeed before the timeline owns the caption.
+    room.getEventForTxnId = () => undefined;
+    try {
+      const partial = outcome.startsWith('partial batch');
+      const preparing = outcome.endsWith('sidecar');
+      const removed = outcome === 'logout during sidecar';
+      const accepts = outcome.endsWith('accepts');
+      const uploads = (partial ? ['companion.txt', 'failed.txt'] : ['companion.txt']).map(
+        (name) => new File(['attachment'], name)
+      );
+      const board = composerUploadItemsAtom(ROOM_ID, view);
+      act(() => {
+        for (const file of uploads) {
+          store.set(board, { type: 'PUT', item: createUploadItem(file) });
+          store.set(roomUploadAtomFamily(file), { mxc: `mxc://mindroom/${file.name}` });
+        }
+      });
+      const delivery = createDeferred<{ event_id: string }>();
+      const sidecar = createDeferred<{ content_uri: string }>();
+      if (preparing) mxState.uploadContent.mockReturnValueOnce(sidecar.promise);
+      mxState.sendMessage.mockResolvedValueOnce({ event_id: '$companion' });
+      if (partial) {
+        mxState.sendMessage.mockRejectedValueOnce(new Error('second file rejected by Matrix'));
+      }
+      mxState.sendMessage.mockReturnValueOnce(delivery.promise);
+      const caption = preparing ? 'Long pending caption '.repeat(4_000) : 'pending caption';
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      if (preparing) await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledOnce());
+      else
+        await vi.waitFor(() =>
+          expect(mxState.sendMessage.mock.calls[uploads.length]?.[1]).toMatchObject({
+            body: caption,
+          })
+        );
+      const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
+      const nextDraft = roomIdToMsgDraftAtomFamily(
+        getRoomInputDraftKey(bob.userId, ROOM_ID, threadId)
+      );
+      if (partial) {
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+        expect(store.get(board)).toMatchObject([
+          { file: uploads[1], deliveryError: expect.any(String) },
+        ]);
+        act(() => {
+          stageComposerText('Newer thread draft');
+          editorOutputState.emptyEditor = false;
+          customEditorState.props!.onChange?.();
+        });
+      }
+      const beforeExit = partial
+        ? [{ type: 'paragraph', children: [{ text: 'Newer thread draft' }] }]
+        : [];
+      expect(store.get(draft)).toEqual(beforeExit);
+      if (removed) {
+        act(() => markClientDeactivated(mx));
+        expect(store.get(draft)).toEqual(beforeExit);
+      }
+      await act(async () => {
+        storedSessions.active = bob;
+        if (removed) storedSessions.list = [bob];
+        forgetComposerStateOfSession(store);
+      });
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      if (!preparing) expect(store.get(draft)).toEqual(beforeExit);
+      await act(async () => {
+        if (preparing) sidecar.resolve({ content_uri: 'mxc://mindroom/late' });
+        else if (accepts) delivery.resolve({ event_id: '$caption' });
+        else delivery.reject(new Error('caption rejected by Matrix'));
+        await sending;
+      });
+      expect(sentBodies()).toEqual([
+        ...uploads.map(({ name }) => name),
+        ...(preparing ? [] : [caption]),
+      ]);
+      expect(store.get(nextDraft)).toEqual([]);
+      expect(store.get(draft)).toEqual(
+        accepts || removed
+          ? beforeExit
+          : [...beforeExit, { type: 'paragraph', children: [{ text: caption }] }]
+      );
+    } finally {
+      act(() => renderer.unmount());
+      restoreAccount();
+    }
+  });
+
   it('keeps the combined send pending and completes it after the composer unmounts', async () => {
     const store = createStore();
     const companion = new File(['attachment'], 'attachment.txt', { type: 'text/plain' });
@@ -2619,7 +4473,7 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
-  it('leaves a plaintext-prepared companion staged after the room becomes encrypted', async () => {
+  it('leaves a plaintext-prepared companion staged if late encryption fails', async () => {
     const store = createStore();
     const companion = new File(['attachment'], 'plaintext-companion.txt', {
       type: 'text/plain',
@@ -2631,6 +4485,10 @@ describe('RoomInput', () => {
 
     mxState.getRoom.mockImplementation((roomId: string) => createRoom(roomId, true));
     await updateRoomInput(renderer, store, { encryptedRoom: true });
+    const encrypt = encryptionState.encryptAttachment.getMockImplementation()!;
+    encryptionState.encryptAttachment
+      .mockImplementationOnce(encrypt)
+      .mockRejectedValueOnce(new Error('companion encryption failed'));
     queuePrimaryVoiceSend(
       new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }),
       725,
@@ -2639,6 +4497,7 @@ describe('RoomInput', () => {
     );
     await submitComposer();
 
+    expect(encryptionState.encryptAttachment).toHaveBeenCalledTimes(2);
     expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
     expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
       body: 'voice.m4a',
@@ -3208,12 +5067,20 @@ describe('RoomInput', () => {
     });
     const micButton = renderer.root.find(
       (node) =>
-        node.type === 'button' &&
+        node.props.role === 'menuitem' &&
         typeof node.props['aria-label'] === 'string' &&
         node.props['aria-label'].startsWith('Voice recording paused')
     );
     expect(micButton.props.disabled).toBe(true);
     expect(micButton.props['aria-label']).toContain(ROOM_ID);
+
+    const trailingMic = renderer.root
+      .findByProps({ 'data-room-input-slot': 'after' })
+      .find(
+        (node) =>
+          node.type === 'button' && node.props['aria-label'] === micButton.props['aria-label']
+      );
+    expect(trailingMic.props.disabled).toBe(true);
 
     consoleError.mockRestore();
     renderer.unmount();
@@ -3236,26 +5103,38 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
-  it.each(['empty', 'failed', 'parked'] as const)(
-    'blocks the mic and voice key until draft restore settles (%s)',
+  it.each(['empty', 'failed', 'parked', 'blocked caption'] as const)(
+    'blocks the microphone and protects a waiting caption during voice restore (%s)',
     async (outcome) => {
-      const read = createDeferred<unknown>();
-      const db = {
-        get: () => read.promise,
-        close: () => undefined,
-        delete: async () => undefined,
-        put: async () => undefined,
-      } as unknown as idb.IDBPDatabase;
-      const { openDB } = await vi.importActual<typeof idb>('idb');
-      const open = vi
-        .mocked(idb.openDB)
-        .mockImplementation((name, version, callbacks) =>
-          name === 'mindroom-voice-drafts' ? Promise.resolve(db) : openDB(name, version, callbacks)
-        );
-      const { renderer, store } = await renderRoomInput(createStore(), undefined, shownComposer);
+      const { read, open } = await deferVoiceDraftRead();
+      const store = createStore();
+      const threadId = outcome === 'blocked caption' ? '$cold-caption' : undefined;
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+      const draft = roomIdToMsgDraftAtomFamily(key);
+      const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
+      const caption: Descendant[] = [
+        { type: 'paragraph', children: [{ text: 'Waiting caption' }] },
+      ];
+      const discard = createDeferred<void>();
+      const discarding = threadId ? trackCaptureDiscard(store, () => discard.promise) : undefined;
+      const room: Room = createRoom();
+      if (threadId) {
+        mxState.getRoom.mockReturnValue(room);
+        store.set(blocked, caption);
+      }
+      const { renderer } = await renderRoomInput(
+        store,
+        threadId ? { ...appThreadProps, room, threadId } : undefined,
+        shownComposer
+      );
+      const staysBlocked = () => {
+        expect.soft(store.get(draft)).toEqual([]);
+        expect.soft(store.get(blocked)).toEqual(caption);
+      };
       const mic = () =>
         renderer.root.find(
-          (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+          (node) =>
+            node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
         );
       const target = resolveVoiceComposer();
       try {
@@ -3263,22 +5142,35 @@ describe('RoomInput', () => {
         expect(target?.start()).toBe(false);
         await act(async () => mic().props.onClick());
         expect(store.get(liveCaptureAtom)).toBeUndefined();
+        if (threadId) {
+          expect(store.get(voiceDraftRestoresAtom).has(USER_ID)).toBe(false);
+          staysBlocked();
+          await act(async () => {
+            discard.resolve();
+            await discarding;
+          });
+          expect(store.get(voiceDraftRestoresAtom).get(USER_ID)).toBeInstanceOf(Promise);
+          staysBlocked();
+        }
 
+        const parked = outcome === 'parked' || threadId !== undefined;
         await act(async () => {
           if (outcome === 'failed') read.reject(new Error('IndexedDB read failed'));
-          else if (outcome === 'parked') {
+          else if (parked) {
             read.resolve({
               roomId: ROOM_ID,
               audio: new Uint8Array([1, 2, 3]).buffer,
               fileName: 'example.ogg',
               fileType: 'audio/ogg',
+              threadId,
+              threadView: threadId !== undefined,
               duration: 1500,
               threadingEnabled: true,
               signalBridgedRoom: false,
             });
           } else read.resolve(undefined);
+          await store.get(voiceDraftRestoresAtom).get(USER_ID);
         });
-        const parked = outcome === 'parked';
         expect(mic().props.disabled).toBe(parked);
         expect(store.get(pendingVoiceSendDraftAtom)?.file.name).toBe(
           parked ? 'example.ogg' : undefined
@@ -3286,9 +5178,22 @@ describe('RoomInput', () => {
         await act(async () => {
           expect(target?.start()).toBe(!parked);
         });
+        if (threadId) {
+          expect(store.get(voiceDraftRestoresAtom).get(USER_ID)).toBeNull();
+          expect(store.get(pendingVoiceSendDraftAtom)?.context.threadId).toBe(threadId);
+          staysBlocked();
+          await act(async () => store.set(pendingVoiceSendDraftAtom, undefined));
+          expect(store.get(draft)).toEqual(caption);
+          expect(store.get(blocked)).toEqual([]);
+        }
       } finally {
-        read.resolve(undefined);
-        await act(async () => renderer.unmount());
+        await act(async () => {
+          renderer.unmount();
+          discard.resolve();
+          read.resolve(undefined);
+          await discarding;
+          await store.get(voiceDraftRestoresAtom).get(USER_ID);
+        });
         open.mockReset();
       }
     }
@@ -3644,50 +5549,74 @@ describe('RoomInput', () => {
     }
   );
 
-  it('does not stage a voice recording after leaving the account during an attachment retry', async () => {
-    const store = createStore();
-    const companion = new File(['attachment'], 'example.txt', { type: 'text/plain' });
-    const item = createUploadItem(companion);
-    const root = new File(['root'], 'root.txt', { type: 'text/plain' });
-    stageUploadItems(store, [createUploadItem(root), item], [root, companion]);
-    mxState.sendMessage
-      .mockResolvedValueOnce({ event_id: '$root' })
-      .mockRejectedValueOnce(new Error('Tail send failed'));
-    // Without a thread root, the failed tail stays in the inline session for the voice send to retry.
-    const { renderer } = await renderRoomInput(store, { threadingEnabled: false });
-    await submitComposer();
-    await openVoiceRecorder(renderer);
+  it.each(['account exit', 'encryption upgrade', 'retry failure'] as const)(
+    'keeps a voice recording unsent during an attachment retry (%s)',
+    async (change) => {
+      const store = createStore();
+      const room: Room = createRoom();
+      mxState.getRoom.mockReturnValue(room);
+      const companion = new File(['attachment'], 'example.txt', { type: 'text/plain' });
+      const item = createUploadItem(companion);
+      const root = new File(['root'], 'root.txt', { type: 'text/plain' });
+      stageUploadItems(store, [createUploadItem(root), item], [root, companion]);
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: '$root' })
+        .mockRejectedValueOnce(new Error('Tail send failed'));
+      // Without a thread root, the failed tail stays in the inline session for the voice send to retry.
+      const { renderer } = await renderRoomInput(
+        store,
+        { room, threadingEnabled: false },
+        shownComposer
+      );
+      await submitComposer();
+      await openVoiceRecorder(renderer);
+      if (change === 'retry failure') {
+        expect.soft(resolveVoiceComposer()?.hasContent()).toBe(true);
+      }
 
-    const retry = createDeferred<{ event_id: string }>();
-    mxState.sendMessage.mockReturnValueOnce(retry.promise);
-    const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
-    queuePrimaryVoiceSend(voice, 900);
-    let sending!: Promise<void>;
-    await act(async () => {
-      sending = getPrimarySendButton(renderer).props.onClick();
-      await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(3));
-    });
+      const retry = createDeferred<{ event_id: string }>();
+      mxState.sendMessage.mockReturnValueOnce(retry.promise);
+      const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
+      queuePrimaryVoiceSend(voice, 900);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+        await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(3));
+      });
 
-    await act(async () => {
-      // The file is removed while its retry is in flight, so only the recording remains.
-      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'DELETE', item });
-      forgetComposerStateOfSession(store);
-    });
-    const nextBoard = roomIdToUploadItemsAtomFamily(ROOM_ID);
-    const stagedAfterExit: File[] = [];
-    const unsubscribe = store.sub(nextBoard, () => {
-      stagedAfterExit.push(...store.get(nextBoard).map(({ file }) => file));
-    });
-    await act(async () => {
-      retry.resolve({ event_id: '$sent' });
-      await sending.catch(() => undefined);
-    });
-    unsubscribe();
-    renderer.unmount();
+      if (change === 'account exit') {
+        await act(async () => {
+          // The file is removed while its retry is in flight, so only the recording remains.
+          store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'DELETE', item });
+          forgetComposerStateOfSession(store);
+        });
+      }
+      const nextBoard = roomIdToUploadItemsAtomFamily(ROOM_ID);
+      const stagedAfterExit: File[] = [];
+      const unsubscribe = store.sub(nextBoard, () => {
+        stagedAfterExit.push(...store.get(nextBoard).map(({ file }) => file));
+      });
+      await act(async () => {
+        if (change === 'encryption upgrade') room.hasEncryptionStateEvent = () => true;
+        if (change === 'retry failure') retry.reject(new Error('Tail retry failed'));
+        else retry.resolve({ event_id: '$sent' });
+        await sending.catch(() => undefined);
+      });
+      unsubscribe();
 
-    expect(stagedAfterExit).toEqual([]);
-    expect(mxState.uploadContent).not.toHaveBeenCalled();
-  });
+      try {
+        if (change === 'account exit') expect(stagedAfterExit).toEqual([]);
+        expect(mxState.uploadContent).not.toHaveBeenCalled();
+        expect(mxState.sendMessage).toHaveBeenCalledTimes(3);
+        if (change === 'encryption upgrade') expect(store.get(nextBoard)).toEqual([]);
+      } finally {
+        await act(async () => {
+          if (change !== 'account exit') forgetComposerStateOfSession(store);
+          renderer.unmount();
+        });
+      }
+    }
+  );
 
   it.each([
     ['keeps a voice caption in its own stored draft after a switch away', true],
@@ -3912,7 +5841,8 @@ describe('RoomInput', () => {
     // defense-in-depth: a stale captured handleVoiceSend for a second file
     // throws the busy error rather than silently double-sending.
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(true);
     // OTHER_ROOM_ID has no parked draft and the recorder isn't open; the
@@ -3966,7 +5896,8 @@ describe('RoomInput', () => {
     });
     const micButton = () =>
       renderer.root.find(
-        (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+        (node) =>
+          node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
       );
     act(() => {
       micButton().props.onClick();
@@ -4085,7 +6016,8 @@ describe('RoomInput', () => {
     });
 
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(true);
 
@@ -4218,7 +6150,7 @@ describe('RoomInput', () => {
     // OTHER_ROOM_ID's mic must be locked with the descriptive aria-label.
     const lockedMic = renderer.root.find(
       (node) =>
-        node.type === 'button' &&
+        node.props.role === 'menuitem' &&
         typeof node.props['aria-label'] === 'string' &&
         node.props['aria-label'].startsWith('Voice recording paused')
     );
@@ -4259,7 +6191,8 @@ describe('RoomInput', () => {
 
     expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(false);
 
@@ -4316,7 +6249,8 @@ describe('RoomInput', () => {
 
     expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(false);
 
@@ -4453,7 +6387,8 @@ describe('RoomInput', () => {
 
     // The mic in this room must be enabled (not "Voice recording paused").
     const micButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(micButton.props.disabled).toBe(false);
 
@@ -4473,7 +6408,8 @@ describe('RoomInput', () => {
       keyedRoomSubtree: true,
     });
     const initialMic = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+      (node) =>
+        node.props.role === 'menuitem' && node.props['aria-label'] === 'Record voice message'
     );
     expect(initialMic.props.disabled).toBe(false);
     expect(voiceRecorderState.byView.size).toBe(0);
@@ -4502,7 +6438,7 @@ describe('RoomInput', () => {
     // Mic in OTHER_ROOM_ID must be disabled with the descriptive aria-label.
     const lockedMic = renderer.root.find(
       (node) =>
-        node.type === 'button' &&
+        node.props.role === 'menuitem' &&
         typeof node.props['aria-label'] === 'string' &&
         node.props['aria-label'].startsWith('Voice recording paused')
     );
@@ -4625,7 +6561,7 @@ describe('RoomInput', () => {
     // The room page's composer and, unless closed, a thread view's composer of the same room.
     const composersTree = (
       store: ReturnType<typeof createStore>,
-      view: { key?: string; threadId?: string } | null = {},
+      view: { key?: string; threadId?: string; passive?: boolean } | null = {},
       pageThreadId?: string
     ) =>
       React.createElement(
@@ -4655,6 +6591,7 @@ describe('RoomInput', () => {
                 roomId: ROOM_ID,
                 room: createRoom(ROOM_ID),
                 threadId: view.threadId ?? VIEW_THREAD,
+                passive: view.passive,
               })
             )
           )
@@ -4671,7 +6608,7 @@ describe('RoomInput', () => {
     const micOf = (renderer: ReactTestRenderer, name: 'page' | 'view') =>
       composer(renderer, name).find(
         (node) =>
-          node.type === 'button' &&
+          node.props.role === 'menuitem' &&
           typeof node.props['aria-label'] === 'string' &&
           (node.props['aria-label'].startsWith('Record voice message') ||
             node.props['aria-label'].startsWith('Voice recording paused'))
@@ -4680,6 +6617,14 @@ describe('RoomInput', () => {
       composer(renderer, name).find(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Send message'
       );
+    const pressViewSendKey = async (renderer: ReactTestRenderer) => {
+      await act(async () => {
+        composer(renderer, 'view').findByType(CustomEditor).props.onKeyDown({
+          key: 'Enter',
+          preventDefault: vi.fn(),
+        });
+      });
+    };
     const openRecorder = async (renderer: ReactTestRenderer, name: 'page' | 'view') => {
       await act(async () => {
         micOf(renderer, name).props.onClick();
@@ -4760,11 +6705,14 @@ describe('RoomInput', () => {
       expect(mxState.sendMessage.mock.calls[0]?.[1]).toMatchObject({ msgtype: 'm.audio' });
       expect(mxState.sendMessage.mock.calls[0]?.[1]).not.toHaveProperty('m.relates_to');
 
-      // It is gone from both composers, and the view's Send has none to send.
+      // It is gone from both composers. Pressing Enter in the empty view must not send it again.
       expect(voiceRecorderState.byView.size).toBe(0);
       expect(micOf(renderer, 'view').props.disabled).toBe(false);
       await act(async () => {
-        await sendOf(renderer, 'view').props.onClick();
+        composer(renderer, 'view').findByType(CustomEditor).props.onKeyDown({
+          key: 'Enter',
+          preventDefault: vi.fn(),
+        });
       });
       expect(voiceRecorderState.send).toHaveBeenCalledTimes(1);
       expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
@@ -4846,6 +6794,11 @@ describe('RoomInput', () => {
       });
       expect([...voiceRecorderState.byView.keys()]).toEqual([undefined]);
 
+      await act(async () => {
+        renderer.update(composersTree(store, { passive: true }, VIEW_THREAD));
+      });
+      expect([...voiceRecorderState.byView.keys()]).toEqual([undefined]);
+
       // Back on the room's messages, it waits for its thread again.
       await act(async () => {
         renderer.update(composersTree(store, null));
@@ -4884,9 +6837,7 @@ describe('RoomInput', () => {
       });
       expect(voiceRecorderState.byView.has(VIEW)).toBe(false);
       expect(micOf(renderer, 'view').props.disabled).toBe(true);
-      await act(async () => {
-        await sendOf(renderer, 'view').props.onClick();
-      });
+      await pressViewSendKey(renderer);
       expect(voiceRecorderState.send).not.toHaveBeenCalled();
       expect(mxState.sendMessage).not.toHaveBeenCalled();
       act(() => renderer.unmount());
@@ -4905,9 +6856,7 @@ describe('RoomInput', () => {
 
       await parkFailedSend(store, context);
       expect(voiceRecorderState.byView.has(VIEW)).toBe(false);
-      await act(async () => {
-        await sendOf(renderer, 'view').props.onClick();
-      });
+      await pressViewSendKey(renderer);
       expect(voiceRecorderState.send).not.toHaveBeenCalled();
       act(() => renderer.unmount());
     });
@@ -6129,8 +8078,8 @@ describe("RoomInput as Home's ask field", () => {
     const failedCard = renderer.root
       .findAllByType(UploadCardRenderer)
       .find((card) => card.props.fileItem === second);
-    expect(failedCard?.props.onDeferredRetry).toBeTypeOf('function');
-    await act(async () => failedCard?.props.onDeferredRetry());
+    expect(failedCard?.props.onPrepareRetry).toBeTypeOf('function');
+    await act(async () => failedCard?.props.onPrepareRetry());
     await vi.waitFor(() =>
       expect(store.get(roomUploadAtomFamily(store.get(staged)[1]!.file)).status).toBe(
         UploadStatus.Success
@@ -6186,9 +8135,11 @@ describe("RoomInput as Home's ask field", () => {
       const tail = [{ ...second, deliveryError: 'Delivery failed' }];
       if (threadingEnabled) {
         const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$root');
+        const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
         expect(store.get(staged)).toEqual([]);
         expect(store.get(homeDraft())).toEqual([]);
-        expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(restored);
+        expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([]);
+        expect(store.get(blocked)).toEqual(restored);
         expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual(tail);
       } else {
         expect(onRoomMessageSent).not.toHaveBeenCalled();
@@ -6591,7 +8542,11 @@ describe("RoomInput as Home's ask field", () => {
     // Start an earlier long-text send so an active session occupies the slot while uploading.
     const earlierUpload = createDeferred<{ content_uri: string }>();
     mxState.uploadContent.mockReturnValueOnce(earlierUpload.promise);
-    stageComposerText('x'.repeat(70_000));
+    await act(async () => {
+      stageComposerText('x'.repeat(70_000));
+      editorOutputState.emptyEditor = false;
+      customEditorState.props!.onChange?.();
+    });
     resetEditorOnNextSend();
     let firstSend!: Promise<void>;
     await act(async () => {
@@ -6637,7 +8592,7 @@ describe('RoomInput media compression send and voice invariants', () => {
     vi.unstubAllGlobals();
   });
 
-  it('disables Send and blocks Enter while video compresses, then re-enables on completion, Use original, or Cancel', async () => {
+  it('disables Send and blocks Enter while video compresses, then restores the trailing action', async () => {
     vi.stubGlobal('VideoEncoder', class {});
     vi.stubGlobal('VideoDecoder', class {});
 
@@ -6723,7 +8678,7 @@ describe('RoomInput media compression send and voice invariants', () => {
       renderer.root.findByType(UploadCardRenderer).props.onRemove(rawVideo2);
     });
 
-    // 3. Cancel/Remove mid-compression aborts transcode and re-enables Send.
+    // 3. Cancel/Remove aborts transcode and leaves the composer empty again.
     const rawVideo3 = makeSizedFile('cancel.mov', 'video/quicktime', 4 * 1024 * 1024);
     let cancelSignal: AbortSignal | undefined;
     mediaCompressionMocks.compressVideo.mockImplementationOnce((_file: unknown, opts: unknown) => {
@@ -6735,11 +8690,17 @@ describe('RoomInput media compression send and voice invariants', () => {
       await Promise.resolve();
     });
     expect(getPrimarySendButton(renderer).props.disabled).toBe(true);
+    expect(renderer.root.findAllByProps({ 'data-question-composer': 'busy' })).toHaveLength(1);
     act(() => {
       renderer.root.findByType(UploadCardRenderer).props.onRemove(rawVideo3);
     });
     expect(cancelSignal?.aborted).toBe(true);
-    expect(getPrimarySendButton(renderer).props.disabled).toBe(false);
+    expect(renderer.root.findAllByProps({ 'data-question-composer': 'idle' })).toHaveLength(1);
+    const after = renderer.root.findByProps({ 'data-room-input-slot': 'after' });
+    const record = after.find(
+      (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
+    );
+    expect(record.props.disabled).toBe(false);
 
     renderer.unmount();
   });

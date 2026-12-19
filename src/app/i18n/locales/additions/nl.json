@@ -2872,6 +2872,7 @@
     "emoji": "Emoji",
     "cancelReply": "Antwoord annuleren",
     "moreActions": "Meer acties",
+    "hideFormatting": "Opmaak verbergen",
     "attachMenu": "Bijvoegen",
     "attachAppLogs": "App-logboeken bijvoegen",
     "lostFiles": "Niet bewaard bij dit concept: {{files}}. Voeg ze opnieuw toe voordat je verstuurt.",

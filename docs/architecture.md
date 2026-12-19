@@ -183,7 +183,21 @@ Outside `src/` and `e2e/`:
 
 Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-environment jsdom`.
 
-The URL names the main conversation. `useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload. Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row. A narrow row renders only a named recovery control. A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts. App-owned thread slots share transient draft and event-relative reading state while either a live view or the active selection holds it. Plugin views still own their individual replies and attachments.
+The URL names the main conversation.
+`useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload.
+Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row.
+A narrow row renders only a named recovery control.
+A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.
+App-owned thread slots share event-relative reading state while a live view or the active side selection holds it.
+Unsent replies and files instead belong to the session, room and canonical thread, so they survive closing the view or stepping to another thread.
+These replies and file bytes are not saved to disk; staged files stay in memory until removed, sent or the session ends.
+Preparation still blocks Full steps.
+Editing a reopened draft does not remove paste attachments claimed by an in-flight send.
+A paste whose preparation finishes offscreen does not create a saved copy of its plaintext.
+A failed batch from a newly sent root waits separately until the thread has no unrelated draft work.
+Plugin, fork and peek views keep their separate composer state.
+Passive previews do not take over pending sends or recover paste files.
+A retained file is prepared again before Send if the room now requires encryption.
 
 ## Placement and naming
 

@@ -3,6 +3,7 @@ import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
 import { matrixFetch } from '../helpers/matrix';
 import {
   fillPollEditor,
+  openComposerPoll,
   openPollRoom,
   skipIfNoDisposableHomeserver,
   submitPollEditor,
@@ -21,7 +22,7 @@ test('renders a stable m.poll.start event alongside unstable polls', async ({ pa
   const { user, roomId } = await openPollRoom(page, 'wire');
 
   const question = `Unstable poll ${RUN}`;
-  await page.getByRole('button', { name: 'Create poll', exact: true }).click();
+  await openComposerPoll(page);
   await fillPollEditor(page, question, ['First response', 'Second response']);
   await submitPollEditor(page, question);
 

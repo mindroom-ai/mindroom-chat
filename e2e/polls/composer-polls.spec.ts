@@ -3,6 +3,7 @@ import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
 import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import {
   fillPollEditor,
+  openComposerPoll,
   openPollRoom,
   pollEventId,
   pollReferences,
@@ -18,7 +19,7 @@ test('desktop composer creates a poll, records a vote, shows voters, and retract
   page,
 }) => {
   const { composer } = await openPollRoom(page, 'desktop');
-  await page.getByRole('button', { name: 'Create poll', exact: true }).click();
+  await openComposerPoll(page);
   const question = `Choose a meetup spot ${RUN}`;
   await fillPollEditor(page, question, ['Riverside park', 'Corner cafe']);
   const card = await submitPollEditor(page, question);
@@ -93,7 +94,7 @@ test('undisclosed results stay out of the DOM until the author closes the poll',
   page,
 }) => {
   await openPollRoom(page, 'undisclosed');
-  await page.getByRole('button', { name: 'Create poll', exact: true }).click();
+  await openComposerPoll(page);
   const question = `Select a workshop ${RUN}`;
   await fillPollEditor(page, question, ['Printmaking', 'Pottery']);
   await page.getByRole('radio', { name: 'Multiple choice' }).click();
