@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Linter } from 'eslint';
+import { parse } from '@typescript-eslint/parser';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { syntaxOnlyEslint } from '../../../test/syntaxOnlyEslint';
 
@@ -263,7 +263,7 @@ describe('native Quiet Glass controls and overlay boundary', () => {
   });
 
   it('ties every production native button exception to one opening and a reason', async () => {
-    const linter = new Linter({ cwd: root });
+    const audit = syntaxOnlyEslint(root, { ruleFilter: ({ ruleId }) => ruleId === rawButtonRule });
     const src = join(root, 'src');
     const blanket = /\beslint-disable(?:-next-line|-line)?(?=\s*(?:--|\*\/|$))/m;
     let count = 0;
@@ -272,31 +272,18 @@ describe('native Quiet Glass controls and overlay boundary', () => {
       const file = join(entry.parentPath, entry.name);
       const source = readFileSync(file, 'utf8');
       if (!source.includes(rawButtonRule) && !blanket.test(source)) continue;
-      const config = await eslint.calculateConfigForFile(file);
-      const rule = config?.rules?.[rawButtonRule];
-      if (!config || !rule) continue;
+      const config = await audit.calculateConfigForFile(file);
+      if (!config?.rules?.[rawButtonRule]) continue;
 
-      // Keep the actual parser and rule, without resolving imports or running unrelated rules.
-      const messages = linter.verify(
-        source,
-        [
-          {
-            files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-            languageOptions: config.languageOptions ?? {},
-            linterOptions: config.linterOptions ?? {},
-            plugins: config.plugins ?? {},
-            rules: { [rawButtonRule]: rule },
-          },
-        ],
-        { filename: file }
-      );
+      const [result] = await audit.lintText(source, { filePath: file });
+      if (!result) throw new Error(`No lint result for ${file}`);
       expect(
-        messages.filter(({ fatal, ruleId }) => fatal || ruleId === rawButtonRule),
+        result.messages.filter(({ fatal, ruleId }) => fatal || ruleId === rawButtonRule),
         file
       ).toEqual([]);
-      const parsed = linter.getSourceCode();
-      if (!parsed) throw new Error(`No parsed source for ${file}`);
-      const expected = parsed.getAllComments().flatMap((comment) => {
+      // Read real comments because ESLint only reports directives that suppressed a diagnostic.
+      const { comments } = parse(source, { filePath: file, ecmaFeatures: { jsx: true } });
+      const expected = (comments ?? []).flatMap((comment) => {
         const match = /^(eslint(?:-disable(?:-next-line|-line)?|-enable)?)(?:\s+|$)([\s\S]*)$/.exec(
           comment.value.trim()
         );
@@ -308,7 +295,7 @@ describe('native Quiet Glass controls and overlay boundary', () => {
         if (!targets.includes(rawButtonRule) && (targets || !kind.startsWith('eslint-disable'))) {
           return [];
         }
-        const { start, end } = comment.loc!;
+        const { start, end } = comment.loc;
         expect(
           { kind, targets, lines: end.line - start.line, reason },
           `${file}:${start.line}`
@@ -322,8 +309,7 @@ describe('native Quiet Glass controls and overlay boundary', () => {
           { line: end.line + 1, suppressions: [{ kind: 'directive', justification: reason }] },
         ];
       });
-      const actual = linter
-        .getSuppressedMessages()
+      const actual = result.suppressedMessages
         .filter(({ ruleId }) => ruleId === rawButtonRule)
         .map(({ line, suppressions }) => ({ line, suppressions }));
       expect(actual, file).toEqual(expected);
