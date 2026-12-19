@@ -217,10 +217,13 @@ An existing `<Line variant="Surface" size="300" />` needs only an import change.
 
 When advancing an external plugin's `.mindroom-chat` pin, migrate raw `folds` controls, surfaces and overlays to their SDK equivalents before running lint with the updated config.
 `eslint.config.plugin.mjs` rejects those imports, including `Button`, in plugin code and tests.
-It also rejects literal and inline `as` targets that render Folds layout as controls, and direct JSX `<input>`, `<select>`, `<textarea>` and `<dialog>` elements other than literal `<input type="file">`.
+It also rejects literal and inline `as` targets that render Folds layout as controls.
 The polymorphic check does not follow data flow through variables or prop spreads.
 Folds layout, icons and theme tokens remain available.
-Native `<button>` elements remain legal, with classification and any additional guard deferred to a separate change.
+Replace ordinary native `<button>` actions with the SDK `Button` or the appropriate shared control, keeping labels, explicit submit types and pending behavior.
+Production lint rejects literal JSX `<button>`, `<input>`, `<select>`, `<textarea>` and `<dialog>` openings, except literal `<input type="file">`.
+These intrinsic checks do not apply to existing unit and end-to-end test paths.
+When a native button owns a specialized interaction, put `eslint-disable-next-line mindroom/no-raw-button -- <reason>` immediately above the opening and explain why the native geometry or behavior is necessary.
 See the [component cookbook](design/components.md) for recipes.
 
 #### Text as the app shows it
