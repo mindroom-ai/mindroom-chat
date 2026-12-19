@@ -122,8 +122,11 @@ export type CanvasHostOptions = {
   buildKey: string;
   /** Changing the portal target remounts the iframe, not the answer transaction. */
   destination?: HTMLElement;
-  /** A movable inline host can send only at its current authorized destination. */
+  /** A movable inline host can start sending only at its current authorized destination. */
   canSend?: () => boolean;
+  /** A confirmed upload does not need a destination, but still needs authority to send. */
+  canFinishUpload?: () => boolean;
+  onUploadPendingChange?: (pending: boolean) => void;
   /** `byUser` is false for what the page saves before the user has worked in it. */
   onSaveState?: (change: CanvasSaved, byUser: boolean) => void;
 };
@@ -145,6 +148,8 @@ export function useCanvasHost({
   buildKey,
   destination,
   canSend,
+  canFinishUpload,
+  onUploadPendingChange,
   onSaveState,
 }: CanvasHostOptions) {
   const { t } = useTranslation();
@@ -186,9 +191,18 @@ export function useCanvasHost({
   useLayoutEffect(() => {
     if (!movable) return undefined;
     return () => {
+      if (!uploadingSubmission.current) return;
       uploadingSubmission.current = undefined;
+      onUploadPendingChange?.(false);
     };
-  }, [movable]);
+  }, [movable, onUploadPendingChange]);
+  const setUploadPending = useCallback(
+    (pending: boolean) => {
+      setUploading(pending);
+      onUploadPendingChange?.(pending);
+    },
+    [onUploadPendingChange]
+  );
   const reportUnsavedAnswer = useReportUnsavedAnswer(stagedNow);
   const updateStaged = useCallback(
     (next: Staged | undefined | ((current: Staged | undefined) => Staged | undefined)) => {
@@ -217,7 +231,12 @@ export function useCanvasHost({
   const busy = answerOpen || uploading;
   const busyNow = useLatestRef(busy);
   const canSendNow = useLatestRef(canSend);
+  const canFinishUploadNow = useLatestRef(canFinishUpload);
   const countingDown = staged?.phase === 'countdown' && !busy;
+  // A layout can hide a destination without removing it, such as while switching row views.
+  useLayoutEffect(() => {
+    if (countingDown && canSendNow.current?.() === false) pauseCountdown();
+  });
   // A refused send or an upload happen only while no answer is open, so they take priority.
   let footer: CanvasFooter = answer ?? 'idle';
   if (uploading) footer = 'sending';
@@ -341,7 +360,10 @@ export function useCanvasHost({
             document.activeElement === frameRef.current &&
             now >= gestureCooldownUntil.current;
           if (canAutoSend) {
-            return { submission, phase: busyNow.current ? 'paused' : 'countdown' };
+            return {
+              submission,
+              phase: busyNow.current || canSendNow.current?.() === false ? 'paused' : 'countdown',
+            };
           }
           return { submission, phase: 'arming' };
         }
@@ -411,7 +433,7 @@ export function useCanvasHost({
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('message', handleMessage);
     };
-  }, [busyNow, currentFrameKey, latest, mx, pauseCountdown, updateStaged]);
+  }, [busyNow, canSendNow, currentFrameKey, latest, mx, pauseCountdown, updateStaged]);
 
   const target = useMemo(
     () => ({
@@ -437,7 +459,6 @@ export function useCanvasHost({
       label: string,
       submission: CanvasSubmission
     ): boolean => {
-      if (canSendNow.current?.() === false) return false;
       const txnId = mx.makeTxnId();
       let sending: Promise<unknown>;
       try {
@@ -461,7 +482,7 @@ export function useCanvasHost({
       setLastAnswer(echo ? { echo, label } : undefined);
       return true;
     },
-    [canSendNow, mx, room, updateStaged]
+    [mx, room, updateStaged]
   );
 
   const handleSend = useCallback((): boolean => {
@@ -496,12 +517,14 @@ export function useCanvasHost({
     // as MindRoom sends long replies. The snapshot stays until the preview is handed to the SDK,
     // and Discard until then cancels the answer.
     uploadingSubmission.current = submission;
-    setUploading(true);
+    setUploadPending(true);
     pauseCountdown(submission);
     const current = () => uploadingSubmission.current === submission;
     uploadLongTextSidecar(mx, room, content, buildCanvasResponsePreview(content))
       .then((preview) => {
-        if (current() && !deliver(preview, label, submission)) refused();
+        if (!current()) return;
+        const canFinish = canFinishUploadNow.current ?? canSendNow.current;
+        if (canFinish?.() === false || !deliver(preview, label, submission)) refused();
       })
       .catch(() => {
         if (current()) refused();
@@ -509,10 +532,21 @@ export function useCanvasHost({
       .finally(() => {
         if (!current()) return;
         uploadingSubmission.current = undefined;
-        setUploading(false);
+        setUploadPending(false);
       });
     return true;
-  }, [busyNow, canSendNow, deliver, mx, pauseCountdown, room, t, target]);
+  }, [
+    busyNow,
+    canFinishUploadNow,
+    canSendNow,
+    deliver,
+    mx,
+    pauseCountdown,
+    room,
+    setUploadPending,
+    t,
+    target,
+  ]);
 
   const sendNow = useLatestRef(handleSend);
   const stagedSubmission = staged?.submission;
@@ -574,9 +608,9 @@ export function useCanvasHost({
   const handleDiscard = useCallback(() => {
     const current = stagedNow.current;
     // Discarding the answer being uploaded cancels it; a newer snapshot leaves that upload alone.
-    if (uploadingSubmission.current === current?.submission) {
+    if (current && uploadingSubmission.current === current.submission) {
       uploadingSubmission.current = undefined;
-      setUploading(false);
+      setUploadPending(false);
     }
     if (inUndoFlow(current)) {
       gestureCooldownUntil.current = Date.now() + CANVAS_GESTURE_COOLDOWN_MS;
@@ -586,7 +620,7 @@ export function useCanvasHost({
     }
     updateStaged(undefined);
     setSendError(false);
-  }, [updateStaged]);
+  }, [setUploadPending, updateStaged]);
 
   const handleLoad = useCallback(() => {
     if (loads.current.frameKey !== frameKey) loads.current = { frameKey, count: 0 };

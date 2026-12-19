@@ -13,7 +13,7 @@ import {
   vi,
   type MockInstance,
 } from 'vitest';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { KnownMembership, MatrixEvent } from 'matrix-js-sdk';
 import { RoomCanvasPanel } from '../../canvas/RoomCanvasPanel';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
@@ -26,7 +26,10 @@ import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameC
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { agentId, makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToolbarPlacement';
-import { InlineCanvasFrame } from './InlineCanvasFrame';
+import { SecretRequestRowScopeContext } from '../inlineSecretRequests';
+import { InlineCanvasAnswerSlot, InlineCanvasFrame, InlineCanvasOwners } from './InlineCanvasFrame';
+import { createCanvasPlacementSlots } from './canvasPlacementSlots';
+import { InlineCanvasPlacementContext } from './inlineCanvasPlacement';
 import { clearInlineCanvasHeightCache } from './inlineCanvasHeightCache';
 import { inlineCanvasScale } from './SizedInlineCanvasFrame';
 import {
@@ -739,6 +742,59 @@ describe('InlineCanvasFrame as a host', () => {
   const sendButton = () => container.querySelector<HTMLButtonElement>('[data-canvas-send]');
   const discardButton = () => container.querySelector<HTMLButtonElement>('[data-canvas-discard]');
   const status = () => container.querySelector('[data-canvas-status]')?.textContent ?? '';
+  const boundCanvas = () => {
+    fixture.room.updateMyMembership(KnownMembership.Join);
+    const request = makeUiEvent({ action: 'show_canvas', inline: true, canvas, reply_id: 'reply' });
+    const eventId = request.getId()!;
+    const slots = createCanvasPlacementSlots();
+    const placement = { byReply: new Map(), notices: new Map([[eventId, request]]), slots };
+    const rowScope = { mounted: true };
+    const renderRow = (visible: boolean, enabled = true) => {
+      rowScope.mounted = visible;
+      render(request, enabled, false, {
+        wrap: () => (
+          <InlineCanvasPlacementContext value={placement}>
+            {visible && (
+              <SecretRequestRowScopeContext value={rowScope}>
+                <InlineCanvasAnswerSlot eventId={eventId} label="Draft" fallback={null} />
+              </SecretRequestRowScopeContext>
+            )}
+            <InlineCanvasOwners placement={placement} />
+          </InlineCanvasPlacementContext>
+        ),
+      });
+      const slot = slots.locationOf(eventId);
+      if (typeof slot === 'object') {
+        vi.spyOn(slot.node, 'getClientRects').mockReturnValue([new DOMRect()] as never);
+      }
+    };
+    const evict = () => {
+      const previousFrame = frame();
+      renderRow(false);
+      expect(slots.locationOf(eventId)).toBe('offscreen');
+      expect(previousFrame.isConnected).toBe(false);
+      expect(frame()).toBeNull();
+    };
+    renderRow(true);
+    return { request, evict, renderRow, location: () => slots.locationOf(eventId) };
+  };
+  const startLongAnswer = async () => {
+    let finishUpload: (() => void) | undefined;
+    const upload = vi.spyOn(fixture.mx, 'uploadContent').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = () => resolve({ content_uri: 'mxc://example.org/answer' });
+        }) as never
+    );
+    post(submit(true, 'Draft', { text: 'A long paragraph. '.repeat(4000) }));
+    await later(CANVAS_SEND_ARM_DELAY_MS + CANVAS_UNDO_DELAY_MS);
+    expect(upload).not.toHaveBeenCalled();
+    await act(async () => sendButton()!.click());
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(status()).not.toMatch(/^Sent to /);
+    return () => act(async () => finishUpload!());
+  };
   const edit = (request: MatrixEvent, html: string, width?: number) =>
     new MatrixEvent({
       event_id: '$edit',
@@ -1136,6 +1192,66 @@ describe('InlineCanvasFrame as a host', () => {
       url: 'mxc://example.org/answer',
       [CANVAS_RESPONSE_KEY]: { canvas_event_id: '$request', label: 'Draft' },
     });
+  });
+
+  it('finishes a confirmed bound canvas upload after its answer row is evicted', async () => {
+    const { evict } = boundCanvas();
+    const finishUpload = await startLongAnswer();
+    evict();
+    await finishUpload();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage.mock.calls[0]![1]).toMatchObject({
+      msgtype: 'm.file',
+      url: 'mxc://example.org/answer',
+      [CANVAS_RESPONSE_KEY]: { canvas_event_id: '$request', label: 'Draft' },
+    });
+    expect(status()).toBe('');
+  });
+
+  it('does not start a countdown or send from a hidden bound canvas slot', async () => {
+    const { location } = boundCanvas();
+    const slot = location();
+    if (typeof slot !== 'object') throw new Error('Missing canvas slot');
+    frame().focus();
+    slot.node.style.visibility = 'hidden';
+    post(submit(true, 'Draft', { plan: 'pro' }, true), frame().contentWindow!);
+    expect(container.querySelector('[data-auto-send]')).toBeNull();
+    act(() => sendButton()!.click());
+    await later(CANVAS_UNDO_DELAY_MS);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['disabled', 'redacted', 'ignored', 'left'])(
+    'does not finish an evicted bound canvas upload when %s',
+    async (change) => {
+      const { request, evict, renderRow } = boundCanvas();
+      const finishUpload = await startLongAnswer();
+      evict();
+      if (change === 'disabled') {
+        renderRow(false, false);
+      } else if (change === 'redacted') {
+        const redaction = makeUiEvent({}, { type: 'm.room.redaction', event_id: '$redact' });
+        await act(async () => request.makeRedacted(redaction, fixture.room));
+      } else if (change === 'ignored') {
+        vi.spyOn(fixture.mx, 'isUserIgnored').mockImplementation((id) => id === agentId);
+      } else {
+        fixture.room.updateMyMembership(KnownMembership.Leave);
+      }
+      await finishUpload();
+      expect(sendMessage).not.toHaveBeenCalled();
+    }
+  );
+
+  it('can discard a pending bound canvas upload after its answer row returns', async () => {
+    const { evict, renderRow } = boundCanvas();
+    const finishUpload = await startLongAnswer();
+    evict();
+    renderRow(true);
+    expect(discardButton()?.textContent).toBe('Discard');
+    act(() => discardButton()!.click());
+    await finishUpload();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(status()).toBe('');
   });
 
   it('keeps an answer still uploading, and its Discard, when the page starts again', async () => {

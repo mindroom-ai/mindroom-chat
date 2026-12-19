@@ -17,7 +17,8 @@ import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from
 import { Box, Button, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { canvasesEnabled } from '../../config/canvases';
-import { useClientConfig } from '../../config/useClientConfig';
+import { getClientConfig, useClientConfig } from '../../config/useClientConfig';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
@@ -46,7 +47,11 @@ import type { CanvasSlot, createCanvasPlacementSlots } from './canvasPlacementSl
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
 type CanvasSlots = ReturnType<typeof createCanvasPlacementSlots>;
-type CanvasPortal = { slots: CanvasSlots; slot?: CanvasSlot };
+type CanvasPortal = {
+  slots: CanvasSlots;
+  slot?: CanvasSlot;
+  onUploadPendingChange: (pending: boolean) => void;
+};
 
 const readInlineAction = (mx: MatrixClient, event: MatrixEvent, room: Room) => {
   const viewerId = mx.getSafeUserId();
@@ -183,6 +188,18 @@ function InteractiveInlineCanvas({
   const share = useCanvasStateShare(mx, room, action.eventId, shared);
   // The page waits until its saved state is read, so it starts from it.
   const loaded = page.status === 'ready' && saved.ready ? page : undefined;
+  const authorized = () => {
+    const config = getClientConfig();
+    return (
+      !!config &&
+      canvasesEnabled(config) &&
+      mx.getRoom(room.roomId) === room &&
+      room.getMyMembership() === 'join' &&
+      !mx.isUserIgnored(action.agentUserId) &&
+      !isKnownRedactedEventId(room, action.eventId) &&
+      !!readInlineAction(mx, action.event, room)
+    );
+  };
   const host = useCanvasHost({
     mx,
     room,
@@ -231,9 +248,11 @@ function InteractiveInlineCanvas({
           !slot.node.closest('[inert]') &&
           slot.node.getClientRects().length > 0 &&
           getComputedStyle(slot.node).visibility === 'visible' &&
-          !!readInlineAction(mx, action.event, room)
+          authorized()
         );
       }),
+    canFinishUpload: portal && authorized,
+    onUploadPendingChange: portal?.onUploadPendingChange,
     onSaveState: (change, byUser) => {
       saved.save(change);
       // What the page saves before the user works in it is not theirs to share.
@@ -583,27 +602,30 @@ function OwnedInlineCanvas({
   slots: CanvasSlots;
 }) {
   const location = useSyncExternalStore(slots.subscribe, () => slots.locationOf(eventId));
-  if (!location || location === 'offscreen') return null;
+  const uploading = useRef(false);
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  const onUploadPendingChange = useCallback((pending: boolean) => {
+    // Record this synchronously in case the row leaves before the host can render again.
+    uploading.current = pending;
+    if (!pending) refresh();
+  }, []);
+  // Eviction drops the portal and iframe, but keeps the host until a confirmed upload settles.
+  if ((!location || location === 'offscreen') && !uploading.current) return null;
   return (
     <RunningInlineCanvas
       event={event}
-      slots={slots}
-      slot={location === 'returning' ? undefined : location}
+      portal={{
+        slots,
+        slot: typeof location === 'object' ? location : undefined,
+        onUploadPendingChange,
+      }}
     />
   );
 }
 
-function RunningInlineCanvas({
-  event,
-  slots,
-  slot,
-}: {
-  event: MatrixEvent;
-  slots: CanvasSlots;
-  slot?: CanvasSlot;
-}) {
+function RunningInlineCanvas({ event, portal }: { event: MatrixEvent; portal: CanvasPortal }) {
   const props = useInlineCanvasProps(event);
-  return props ? <InlineCanvas props={props} portal={{ slots, slot }} /> : null;
+  return props ? <InlineCanvas props={props} portal={portal} /> : null;
 }
 
 /** One host keyed by the original event, outside both destinations and outside the portal. */
