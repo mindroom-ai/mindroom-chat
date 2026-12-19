@@ -12,14 +12,22 @@ import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { useViewScopedState } from './roomTimelineViewScope';
 
-type IsHidden = (event: MatrixEvent) => boolean;
+export const snapshotUnreadBoundary = (
+  { room, threadId, thread }: { room: Room; threadId: string; thread: Thread | null | undefined },
+  viewerId: string
+) => {
+  const boundary = exactThreadReceiptState(room, viewerId, threadId, { thread });
+  // An unproven threaded target is not evidence of either read or unread history.
+  const targets = [...threadedReceiptEventIds(room, viewerId, threadId, thread)];
+  return targets.some((id) => !boundary.readPositions.has(id)) ? undefined : boundary;
+};
 
 export const findFirstThreadUnread = (
   rows: readonly MatrixEvent[],
   thread: Thread,
   viewerId: string,
   boundary: ThreadReceiptState,
-  isHidden: IsHidden
+  isHidden: (event: MatrixEvent) => boolean
 ) =>
   rows.find(
     (row) =>
@@ -38,9 +46,9 @@ export const useThreadJumpToUnread = (options: {
   bare: boolean;
   ready: boolean;
   findOpen: boolean;
-  rows: readonly MatrixEvent[];
+  replies: readonly MatrixEvent[];
   revision: number;
-  isHidden: IsHidden;
+  isHidden: (event: MatrixEvent) => boolean;
   scrollElement: HTMLElement | null;
   range: { startIndex: number; endIndex: number } | null;
   indexOf: (id: string) => number;
@@ -49,17 +57,11 @@ export const useThreadJumpToUnread = (options: {
   openFold: (id: string) => void;
   targets: ThreadTargetCommands;
 }) => {
-  const { visit, room, threadId, thread, viewerId, bare, scrollElement, range } = options;
-  const { rows, isHidden, hasOlder, ready, findOpen, revision } = options;
+  const { visit, threadId, thread, viewerId, bare, scrollElement, range } = options;
+  const { replies, isHidden, hasOlder, ready, findOpen, revision } = options;
   const [marker] = useViewScopedState(visit, () => {
-    if (!bare || !viewerId) return undefined;
-    const boundary = exactThreadReceiptState(room, viewerId, threadId, { thread });
-    // An unproven threaded target is not evidence of either read or unread history.
-    const targets = threadedReceiptEventIds(room, viewerId, threadId, thread);
-    if ([...targets].some((id) => !boundary.readPositions.has(id))) return undefined;
-    const receipt = [...boundary.readPositions].find(([, ts]) => ts === boundary.readUpToTs)?.[0];
-    const receiptId = receipt === threadId ? undefined : receipt;
-    return { boundary, receiptId, candidate: '', covered: false, dismissed: false, jumping: false };
+    const boundary = bare && viewerId ? snapshotUnreadBoundary(options, viewerId) : undefined;
+    return boundary && { boundary, unreadId: '', covered: false, dismissed: false, jumping: false };
   });
   const [shown, setShown] = useState<typeof marker>();
   const latest = useLatestRef({ ...options, marker });
@@ -68,10 +70,10 @@ export const useThreadJumpToUnread = (options: {
     if (shown) setShown(undefined);
   }, [marker, shown]);
   const refresh = useLatestRef(() => {
-    if (!marker?.candidate || marker.dismissed || marker.jumping || !scrollElement?.clientHeight)
+    if (!marker?.unreadId || marker.dismissed || marker.jumping || !scrollElement?.clientHeight)
       return;
-    const row = getEventElementById(scrollElement, marker.candidate);
-    const index = options.indexOf(marker.candidate);
+    const row = getEventElementById(scrollElement, marker.unreadId);
+    const index = options.indexOf(marker.unreadId);
     const above = row
       ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1
       : range && index < range.startIndex;
@@ -86,15 +88,13 @@ export const useThreadJumpToUnread = (options: {
     return () => scrollElement.removeEventListener('scroll', onScroll);
   }, [marker, scrollElement, refresh]);
   useLayoutEffect(() => {
-    if (!marker || marker.dismissed) return;
-    if (findOpen) return dismiss();
-    if (!ready || !thread || !viewerId) return;
-    const { receiptId, boundary } = marker;
-    marker.covered = !hasOlder || (!!receiptId && rows.some((row) => row.getId() === receiptId));
-    const reply = findFirstThreadUnread(rows, thread, viewerId, boundary, isHidden);
-    marker.candidate = reply?.getId() ?? '';
-    if (!marker.candidate && !marker.jumping) return dismiss();
-  }, [marker, findOpen, ready, thread, viewerId, rows, isHidden, hasOlder, dismiss, revision]);
+    if (!marker || marker.dismissed || !ready || !thread || !viewerId) return;
+    const ts = marker.boundary.readUpToTs;
+    marker.covered = !hasOlder || (ts !== undefined && replies.some((row) => row.getTs() <= ts));
+    const reply = findFirstThreadUnread(replies, thread, viewerId, marker.boundary, isHidden);
+    marker.unreadId = reply?.getId() ?? '';
+    if (!marker.unreadId && !marker.jumping) return dismiss();
+  }, [marker, ready, thread, viewerId, replies, isHidden, hasOlder, dismiss, revision]);
   useLayoutEffect(() => refresh.current());
 
   const jump = async () => {
@@ -109,7 +109,7 @@ export const useThreadJumpToUnread = (options: {
         // eslint-disable-next-line no-await-in-loop
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       }
-      const id = currentVisit() && marker.candidate;
+      const id = currentVisit() && marker.unreadId;
       if (!id) return;
       latest.current.openFold(id);
       latest.current.targets.queue({

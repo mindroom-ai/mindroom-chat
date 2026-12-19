@@ -1,7 +1,8 @@
-import { createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import { createClient, MatrixEvent, RelationType, Room, RoomEvent } from 'matrix-js-sdk';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getUnreadThreadReply } from '../event-store/threads/roomThreadList';
-import { findFirstThreadUnread } from './threadJumpToUnread';
+import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import { findFirstThreadUnread, snapshotUnreadBoundary } from './threadJumpToUnread';
 
 const roomId = '!garden:example.org';
 const viewer = '@reader:example.org';
@@ -35,6 +36,35 @@ const finish = (id: string, ts: number) =>
     },
   });
 
+it('admits main and unthreaded receipts but not an unresolved threaded target', async () => {
+  const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const room = new Room(roomId, client, viewer);
+  client.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+  onTestFinished(keepUnthreadedReceiptEvents(client));
+  const root = message(rootId, 1, { 'm.relates_to': undefined });
+  const thread = room.createThread(rootId, root, [], false);
+  const foreign = message('$garden-shed', 21, { 'm.relates_to': undefined });
+  await room.addLiveEvents([foreign], { addToState: false });
+  const snapshot = () => snapshotUnreadBoundary({ room, threadId: rootId, thread }, viewer);
+  const read = (id: string, ts: number, threadId?: string) =>
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: roomId,
+        content: { [id]: { 'm.read': { [viewer]: { ts, thread_id: threadId } } } },
+      })
+    );
+
+  read(foreign.getId()!, 40, 'main');
+  expect(snapshot()).toMatchObject({ readUpToTs: undefined });
+  read(foreign.getId()!, 50);
+  expect(snapshot()).toMatchObject({ readUpToTs: 21 });
+  read('$not-loaded', 60);
+  expect(snapshot()).toMatchObject({ readUpToTs: 60 });
+  read('$unproven-thread-position', 70, rootId);
+  expect(snapshot()).toBeUndefined();
+});
+
 it('finds the first eligible reply after the receipt snapshot', () => {
   const room = new Room(
     roomId,
@@ -56,7 +86,8 @@ it('finds the first eligible reply after the receipt snapshot', () => {
   vi.spyOn(thread, 'findEventById').mockImplementation((id) =>
     rows.find((event) => event.getId() === id)
   );
-  const find = (boundary = getThreadReadState(thread, viewer)!, loaded = rows) =>
+  const boundaryAtOpen = () => snapshotUnreadBoundary({ room, threadId: rootId, thread }, viewer)!;
+  const find = (boundary = boundaryAtOpen(), loaded = rows) =>
     findFirstThreadUnread(loaded, thread, viewer, boundary, (event) => event.getId() === '$hidden');
   const read = (id: string, ts: number) =>
     room.addReceipt(
@@ -78,7 +109,7 @@ it('finds the first eligible reply after the receipt snapshot', () => {
   rows.at(-2)!.makeReplaced(finish('$first', 11));
   rows.at(-1)!.makeReplaced(finish('$latest', 10));
   expect(find()?.getId()).toBe('$first');
-  const snapshot = getThreadReadState(thread, viewer)!;
+  const snapshot = boundaryAtOpen();
   read('$latest', 12);
   // Read through both finishes, still comparing the opening snapshot in row order.
   const lastFinish = finish('$first', 11);

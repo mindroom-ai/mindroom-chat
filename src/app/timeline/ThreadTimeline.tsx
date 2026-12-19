@@ -1469,7 +1469,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     bare: visitOpensAtLatest && !forkAt,
     ready: !hideOpeningThreadRows && threadTailLoaded,
     findOpen: find.open,
-    rows: ownThreadEvents,
+    replies: ownReplies,
     revision: dataRevision + session.snapshot.timelineRevision,
     isHidden: isOpeningRowHidden,
     scrollElement,
