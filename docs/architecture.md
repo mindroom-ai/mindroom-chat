@@ -23,15 +23,31 @@ and the meaning of individual marks.
 
 ### Pre-exit resource history on iOS
 
-With Deep trace on, iOS also keeps the most recent 24 resource samples from the current page in native app memory.
+With Deep trace on, iOS keeps the most recent 24 resource samples from the current page in native app memory.
 They reuse the existing sampling points: tracing starts, once a minute while visible, the page hides, a thread opens, or a plugin panel opens or closes.
+Up to seven coarse checkpoints keep the baseline and some earlier samples after the recent trail rolls over.
+The checkpoint spacing starts at one minute and doubles when full, keeping every other checkpoint and always the first.
 There are no additional DOM or heap scans and no per-sample native disk writes.
-Navigation, turning tracing off, and clearing the trace discard the active samples.
+
+A separate native RAM trail keeps the last 32 allowlisted thread milestones, independent of IndexedDB.
+It uses a new page-local ordinal for each open attempt, including a retarget to another permalink in the same thread, and at most one count per milestone.
+It never includes room or thread identifiers or error text.
+Compare opens using start, cache applied, SDK ready, first nonempty row commit, viewport reveal, reconciliation settled, and the open's completion, settle, close or error.
+The render count is the number of model rows at the first nonempty commit observed for that open, not the number of DOM nodes or proof of a visible paint.
+A reveal is emitted by the existing latest-reply viewport path; its count is the number of rows at that point.
+Each stage is mirrored at most once per tracked open, and delayed stages for opens outside the four most recent starts are not mirrored.
+A trail can start midway through an open or end before its terminal milestone.
+Hiding or resuming the page does not reset it; use the native scene events to line up the observations around foreground resume.
+
+A committed navigation or turning tracing off discards the current JavaScript trail without changing the saved trail.
+A provisional navigation that fails before replacing the document leaves its live trail in place.
 When Capacitor reports a WebContent exit, the native journal freezes the trail on that `webview.terminated` event before reload.
-Attach app logs exports it as `data.preExitResources`.
-Navigation and stopping the sampler do not change the saved trail.
-**Clear trace** also removes the saved JavaScript samples across native journal sessions, even when Deep trace is off.
-It waits for the journal write and leaves exit metadata, host pressure, and OSLog observations intact.
+Attach app logs exports legacy gauges and host pressure in `data.preExitResources`, even if Deep trace is off at export time.
+The optional `data.preExitActivity` holds the additional recent gauges, coarse checkpoints with all available gauges, and milestones.
+Recent samples in both fields use the same native timestamp and reason, but a row is omitted from either field if it has no gauges for that field.
+This keeps the original journal readable by older shells, which ignore the new activity field.
+**Clear trace** removes the live and archived JavaScript samples, checkpoints and milestones across journal sessions, waits for the journal write, and leaves exit metadata, host pressure and OSLog observations intact.
+With tracing still enabled, the next sample becomes the new checkpoint baseline.
 Previous exits remain subject to the same 128-event and 64 KiB journal limits.
 Nothing is uploaded by the recorder, and browser-only sessions keep their existing export behavior.
 
@@ -40,15 +56,42 @@ Dispatch can coalesce signals.
 `normal` marks an observed return from pressure, not an initial state; an empty trail does not rule out pressure.
 These are signals received by the native host, not WebContent measurements.
 UIKit warnings remain separate `memory.warning` journal events, and `availableMemoryBytes` on `webview.termination_reason` is host headroom.
-Any WebContent footprint or heap value from the existing OSLog enrichment is a separate observation; check `webContentFootprintAgeMs` before interpreting it.
 
-Both arrays run oldest to newest.
+All arrays run oldest to newest.
 `ageMs` is measured at native receipt, relative to the exit callback: subtract it from the exit's `monotonicMs` to line up the observations.
 The last sample may be stale, especially when hidden or if a bridge call never arrived.
-Compare the first and last available value for each gauge for growth, and use the maximum and its `ageMs` for the sampled peak.
+Compare the first and last available value for each gauge for sampled growth; the highest sampled value is not necessarily the peak.
 Counts are proxies, not unique events, heap usage, or OS footprint.
-Non-live SDK slots include held room and thread timelines, pagination counts pending SDK directions, and seed counts cover in-memory thread-open snapshots for the active client's rooms, not disk.
+`threads` counts loaded SDK thread models, non-live SDK slots include held room and thread timelines, and pagination counts pending SDK directions.
+`thread_seed_body_utf16` counts the UTF-16 code units of available `body` strings at save time for retained in-memory thread-open seeds measured while tracing on iOS, in the active client's rooms.
+Only measurements from the current capture count, so after Clear or stop the gauge does not reuse an earlier seed measurement.
+The reported sum can be a lower bound or absent when no retained seed was measured.
+This is not an estimate of encoded bytes or disk contents.
+Thread opens and plugin panel opens and closes count observed operations since enable or Clear.
+`distinct_threads_capped` counts distinct opened roots in that interval up to 512; at the cap it is a lower bound.
+`images_loading` counts incomplete image elements, which can include lazy loads, not active network requests.
 Media and Wasm estimates in the native trail are rounded to whole MiB; absent gauges are not zero.
+
+### WebContent memory observations on iOS
+
+`data.webContentMemory` on `webview.termination_reason` is from the existing post-exit OSLogStore scan, not continuous polling.
+It contains only entries matched to the best-effort PID of the terminated WebContent, within the preceding ten minutes and no later than the earliest matched exit or callback, whichever comes first.
+It is absent if no PID could be associated; an empty `readings` array means the PID was associated but no usable memory lines were visible.
+Markers at or before the prior callback in the correlation window can veto stale PIDs even if the prior scan failed, without shortening the lookback for a newly identified process.
+OSLogStore is scoped to the app process, and WebKit version, forwarding, retention and redaction affect which lines are visible.
+A gap, absent metric, or absence of pressure logs is not evidence of zero usage or no pressure.
+
+The eight newest readings are kept plus up to one older reading per two-minute age band, preferring richer evidence over periodic and post-shrink footprint lines.
+`omittedCount` counts parsed readings dropped by this bound, not lines WebKit or OSLogStore did not provide.
+Each reading has a source and `ageMs` based on the log timestamp relative to the callback.
+Current and post-shrink footprints use whole MiB, post-load measurements have bytes, and Total relief reports both before and after resident-plus-swap bytes.
+Subtract `res_swap_before_bytes` from `res_swap_after_bytes` for a signed relief delta; these are separate observations from the host pressure trail.
+Performance and memory pressure dumps may have physical footprint, compressed memory, document or object counts, and JS GC capacity, size and extra memory, which are distinct measurements.
+Dirty memory is reported in whole MiB for selected VM tags only; those values are not a complete attribution of the footprint.
+Metrics are grouped only within one log entry or a short dump started by a header or Websam marker, not carried forward to later readings.
+`webContentFootprintMb`, `webContentJsHeapMb` (GC capacity), and `webContentFootprintAgeMs` remain the legacy summary of the latest applicable reading, preferring a recent footprint over a nearby headerless heap-only fragment.
+Without PID correlation, the legacy summary can use readings after the prior callback that do not belong to a vetoed PID.
+The fallback does not supply a process exit status or memory trend.
 
 ### Reopening thread lists
 

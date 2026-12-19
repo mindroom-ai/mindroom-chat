@@ -8,6 +8,7 @@ import {
 import { installMemoryHooks, readMediaMemory, readWasmMemoryMb } from './mediaMemory';
 import {
   clearNativeResourceSamples,
+  isNativeIOSDiagnosticsAvailable,
   recordNativeResourceSample,
   type MemorySampleReason,
 } from './nativeDiagnosticsBridge';
@@ -129,7 +130,7 @@ export const sampleMemory = (reason: MemorySampleReason): void => {
   // writes it too.
   let media: ReturnType<typeof readMediaMemory> | undefined;
   try {
-    media = readMediaMemory();
+    media = readMediaMemory(isNativeIOSDiagnosticsAvailable());
     recordDeepTraceEvent(
       'memory.media',
       { [`reason_${reason}`]: true, ...media },

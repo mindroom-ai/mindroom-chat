@@ -13,7 +13,7 @@ import {
 import { ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
-import { logTimelineDebug } from '../../diagnostics/timelineDebug';
+import { createTimelineDebugTrace, logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
@@ -396,16 +396,24 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         if (routeRef.current.threadId !== threadId) return;
         publish((current) => ({ ...current, tailLoaded: true }));
       },
-      startOpen: (runtime, deferWork) => {
+      startOpen: (ports, deferWork) => {
         const openRoute = routeRef.current;
         const { threadId, eventId } = openRoute;
         const { generation } = lifetime.current;
+        const debugTraceId =
+          ports.debugTraceId ?? createTimelineDebugTrace('thread-open', openRoute.roomId, threadId);
+        const runtime = { ...ports, debugTraceId };
         runtimeRef.current = runtime;
-        const { room, mx, render, debugTraceId } = runtime;
+        const { room, mx, render } = runtime;
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
         const shouldScrollToLatestOnOpen = !eventId && !initialPlace;
-        logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
+        logTimelineDebug(
+          debugTraceId,
+          'thread-open-start',
+          { shouldScrollToLatestOnOpen },
+          { threadKey: threadId }
+        );
         const reset = (firstPaintHeld = false, openInFlight = false) => {
           const epoch = ++editResetEpoch;
           pending = undefined;
@@ -652,6 +660,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                         firstPageLoaded: !!thread && hasLoadedFirstThreadPage(thread),
                         retryableCursor: observation.retryableCursor,
                       };
+                  if (failedBackward && isCurrentTarget()) {
+                    logTimelineDebug(debugTraceId, 'thread-open-error');
+                  }
                   publish((current) => ({ ...current, failedBackward }));
                 } else if (observation.kind === 'root-ready') {
                   const start = observation.empty ? readOpenBackwardStart() : undefined;
