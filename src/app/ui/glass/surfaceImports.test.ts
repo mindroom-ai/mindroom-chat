@@ -202,19 +202,62 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     ]);
   });
 
-  it('allows native buttons and kit controls', async () => {
+  it('allows kit controls and native links', async () => {
     const source = `import { Box, Icons, color } from 'folds';
       import { KitButton } from '../ui/kit/Button';
       import { Switch } from '../ui/kit/Switch';
       export { Icons, color, Switch };
       export const Probe = () => <Box as="section">
         <form>
-          <button type="button">Existing</button>
           <KitButton type="submit">Save</KitButton>
         </form>
         <a href="/notes">Notes</a>
       </Box>;`;
     expect((await lint(source, appConsumer)).messages).toEqual([]);
+  });
+
+  it.each([
+    [appConsumer, '<button type="submit">Save</button>'],
+    ['src/app/example/control.js', '<button type="button">Save</button>'],
+    ['src/app/ui/UnrelatedControl.jsx', '<button />'],
+    ['src/app/plugins/__fixtures__/example-plugin/index.tsx', '<button>Save</button>'],
+  ])('rejects a literal native button in %s', async (file, button) => {
+    const result = await lint(`export const Probe = () => ${button};`, file);
+    expect(result.messages).toEqual([
+      expect.objectContaining({ ruleId: 'mindroom/no-raw-button', severity: 2 }),
+    ]);
+  });
+
+  it('allows one specialist opening without hiding its other violations or the next button', async () => {
+    const reason = 'The kit root preserves native form and ref semantics.';
+    const source = [
+      'export const Probe = () => <>',
+      `  {/* eslint-disable-next-line mindroom/no-raw-button -- ${reason} */}`,
+      '  <button type="button" style={{ paddingLeft: window.mindroomDesktop ? 2 : 0 }}>Kit host</button>',
+      '  <button type="button">Ordinary action</button>',
+      '</>;',
+    ].join('\n');
+    const { messages, suppressedMessages } = await lint(source, 'src/app/ui/kit/Button.tsx');
+    expect(suppressedMessages).toEqual([
+      expect.objectContaining({
+        ruleId: 'mindroom/no-raw-button',
+        line: 3,
+        suppressions: [{ kind: 'directive', justification: reason }],
+      }),
+    ]);
+    expect(messages).toEqual([
+      expect.objectContaining({
+        line: 3,
+        ruleId: 'no-restricted-syntax',
+        message: expect.stringContaining('right-to-left languages'),
+      }),
+      expect.objectContaining({
+        line: 3,
+        ruleId: 'no-restricted-properties',
+        message: expect.stringContaining('desktopBridge'),
+      }),
+      expect.objectContaining({ line: 4, ruleId: 'mindroom/no-raw-button' }),
+    ]);
   });
 
   it.each(['Overlay', 'OverlayBackdrop', 'OverlayCenter'])(
@@ -244,6 +287,8 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     ['<input type="file" />', appConsumer],
     ['<textarea />', 'src/app/ui/kit/Control.test.tsx'],
     ['<input />', 'src/app/example/FormConsumer.test.tsx'],
+    ['<button>Fixture action</button>', 'src/app/ui/kit/Control.test.tsx'],
+    ['<button>Fixture action</button>', 'src/app/ui/kit/__tests__/Control.jsx'],
   ])('allows %s in %s', async (control, filePath) => {
     expect((await lint(`export const Control = () => ${control};`, filePath)).messages).toEqual([]);
   });

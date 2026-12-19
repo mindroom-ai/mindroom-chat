@@ -100,7 +100,7 @@ test("a click on an example item link shows the plugin's card, which a modified 
     await page.keyboard.press('Enter');
     await expect(card).toBeVisible();
 
-    await page.getByRole('button', { name: 'Show item in panel' }).click();
+    await page.getByRole('button', { name: 'Show item in panel' }).press('Enter');
     await expect(card).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Example panel', exact: true })).toBeVisible();
 
