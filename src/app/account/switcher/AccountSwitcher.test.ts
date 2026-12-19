@@ -10,42 +10,6 @@ vi.mock('react-i18next', async () => {
   };
 });
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-
-  return {
-    Avatar: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Box: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Button: ({
-      children,
-      onClick,
-      disabled,
-    }: {
-      children: React.ReactNode;
-      onClick?: () => void;
-      disabled?: boolean;
-    }) => reactModule.createElement('button', { onClick, disabled }, children),
-    Icon: () => reactModule.createElement('i'),
-    Icons: {
-      Check: 'Check',
-    },
-    Spinner: () => reactModule.createElement('div', null, 'spinner'),
-    Text: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('span', null, children),
-    config: {
-      space: {
-        S300: '12px',
-        S400: '16px',
-      },
-      radii: {
-        R400: '12px',
-      },
-    },
-  };
-});
-
 vi.mock('../../avatars/UserAvatar', () => ({
   UserAvatar: ({ userId }: { userId: string }) => React.createElement('div', null, userId),
 }));
