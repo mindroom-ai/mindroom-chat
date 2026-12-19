@@ -88,9 +88,13 @@ export function ApprovalArguments({
             : t('mindroomUi.messages.approvalArguments.showAllArguments')}
         </Text>
         {!open && total > 0 && !approval.argumentsTruncated && (
-          <Text as="span" size="B300" className={css.Count}>
-            {total}
-          </Text>
+          <>
+            {/* Separate the accessible label and count without adding a flex item. */}
+            {' '}
+            <Text as="span" size="B300" className={css.Count}>
+              {total}
+            </Text>
+          </>
         )}
       </KitButton>
       {open && (
