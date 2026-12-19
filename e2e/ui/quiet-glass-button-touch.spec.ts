@@ -299,18 +299,46 @@ for (const phone of [false, true]) {
         const list = dialog.getByRole('listbox');
         const rows = list.getByRole('option');
         const search = dialog.getByRole('combobox');
-        await expect(rows).toHaveCount(3);
-        await expect(list).toHaveCSS('overflow-y', 'auto');
-        await search.fill('Orchard');
-        await expect(rows).toHaveCount(1);
-        await expectFullBlockHits(rows);
+        const orchard = rows.filter({ hasText: 'Orchard' });
+        const title = orchard.getByText('Orchard', { exact: true });
+        const warning = orchard.locator('[data-fork-room-agent-warning]');
+        for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
+          if (zoom !== PAGE_ZOOM_DEFAULT) await setPageZoom(page, zoom);
+          await expect(rows).toHaveCount(3);
+          await expect(list).toHaveCSS('overflow-y', 'auto');
+          for (const row of await rows.all()) {
+            await expect(row).toHaveJSProperty('tagName', 'BUTTON');
+            await expectBoxedHits(row);
+          }
+          for (const name of ['Garden', 'Nursery']) {
+            await expect(rows.filter({ hasText: name })).toHaveCSS('height', '44px');
+          }
+          await expectNoCompetingHits(rows);
 
-        await setPageZoom(page);
-        await search.fill('');
-        await expect(rows).toHaveCount(3);
-        for (const row of await rows.all()) await expect(row).toHaveCSS('height', '44px');
-        await expectFullBlockHits(rows);
-        await expectNoCompetingHits(rows);
+          await search.press('End');
+          await expect(search).toBeFocused();
+          await expect(orchard).toHaveAttribute('aria-selected', 'true');
+          await expect(search).toHaveAttribute(
+            'aria-activedescendant',
+            (await orchard.getAttribute('id'))!
+          );
+          await expect(warning).toContainText('Workshop');
+          const [heading, badge, active, scrollport] = await Promise.all([
+            bounds(title),
+            bounds(warning),
+            bounds(orchard),
+            bounds(list),
+          ]);
+          expect(badge.top).toBeGreaterThanOrEqual(heading.bottom);
+          expect(badge.bottom).toBeLessThanOrEqual(active.bottom);
+          expect(active.top).toBeGreaterThanOrEqual(scrollport.top);
+          expect(active.bottom).toBeLessThanOrEqual(scrollport.bottom);
+
+          await search.fill('Orchard');
+          await expect(rows).toHaveCount(1);
+          await expectBoxedHits(orchard);
+          await search.fill('');
+        }
       });
 
       test('bounds KitButton reach next to actions and fields at minimum Page Zoom @webkit', async ({

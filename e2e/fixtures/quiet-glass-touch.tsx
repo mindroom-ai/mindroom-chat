@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Box, toRem } from 'folds';
 import { Provider, createStore } from 'jotai';
-import { createClient, KnownMembership, MemoryStore, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventType,
+  KnownMembership,
+  MatrixEvent,
+  MemoryStore,
+  Room,
+} from 'matrix-js-sdk';
 import { SecretRequestCard } from '../../src/app/approvals/SecretRequestCard';
 import { ComposerAiEdit } from '../../src/app/composer/aiEdit/ComposerAiEdit';
 import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
@@ -83,10 +90,22 @@ export function ForkRoomTouch() {
       return room;
     };
     const sourceRoom = addRoom('Workshop');
-    const destinations = ['Garden', 'Nursery', 'Orchard'].map(addRoom);
+    const destinations = ['Garden', 'Nursery'].map(addRoom);
+    const orchard = addRoom('Orchard');
+    const responder = '@mindroom_writer:example.invalid';
+    orchard.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomMember,
+        room_id: orchard.roomId,
+        event_id: '$orchard-responder',
+        sender: responder,
+        state_key: responder,
+        content: { membership: KnownMembership.Join },
+      }),
+    ]);
     store.set(allRoomsAtom, {
       type: 'INITIALIZE',
-      rooms: [sourceRoom, ...destinations].map(({ roomId }) => roomId),
+      rooms: [sourceRoom, ...destinations, orchard].map(({ roomId }) => roomId),
     });
     return { client, store, sourceRoom };
   });

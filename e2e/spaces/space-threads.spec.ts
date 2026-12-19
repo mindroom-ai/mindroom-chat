@@ -674,7 +674,7 @@ test.describe.serial('Space Threads overview', () => {
           (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize)
         );
       const placeholder = composer.locator('[data-slate-placeholder]');
-      const expectOneRow = async (avatarSize = 28) => {
+      const expectOneRow = async (enlargedAvatarMinimum?: number) => {
         await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
         await expect(buttons).toHaveCount(3);
         const pickerBox = (await picker.boundingBox())!;
@@ -690,21 +690,45 @@ test.describe.serial('Space Threads overview', () => {
           previousRight = box.x + box.width;
           expect(previousRight).toBeLessThanOrEqual(bar.x + bar.width);
           expect([box.width, box.height]).toEqual([44, 44]);
-          const tile = button.locator(':scope > [aria-hidden="true"] > :first-child');
+          const tile = button.locator(':scope > [aria-hidden="true"]');
           await expect(tile).toBeVisible();
           const tileBox = (await tile.boundingBox())!;
-          expect(Math.min(tileBox.width, tileBox.height)).toBeGreaterThanOrEqual(avatarSize);
+          if (enlargedAvatarMinimum === undefined) {
+            expect([tileBox.width, tileBox.height]).toEqual([28, 28]);
+          } else {
+            expect(Math.min(tileBox.width, tileBox.height)).toBeGreaterThanOrEqual(
+              enlargedAvatarMinimum
+            );
+          }
           expect(tileBox.x).toBeGreaterThanOrEqual(box.x);
           expect(tileBox.y).toBeGreaterThanOrEqual(box.y);
           expect(tileBox.x + tileBox.width).toBeLessThanOrEqual(box.x + box.width);
           expect(tileBox.y + tileBox.height).toBeLessThanOrEqual(box.y + box.height);
+          expect(
+            await button.evaluate((node) => {
+              const { x, y, width, height } = node.getBoundingClientRect();
+              const cx = x + width / 2;
+              const cy = y + height / 2;
+              const owns = (hit: Element | null) => hit?.closest('button') === node;
+              const axes = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+              return axes.every(([dx, dy]) => {
+                const hits = (offset: number) =>
+                  document.elementsFromPoint(
+                    cx + dx * (width / 2 + offset),
+                    cy + dy * (height / 2 + offset)
+                  );
+                return owns(hits(-1)[0] ?? null) && !hits(1).some(owns);
+              });
+            }),
+            'the native shortcut owns each inside edge and has no reach outside its box'
+          ).toBe(true);
         }
       };
       const expectBalancedInsets = async (width: number) => {
         const card = (await header.locator('..').boundingBox())!;
         const tile = (await buttons
           .first()
-          .locator(':scope > [aria-hidden="true"] > :first-child')
+          .locator(':scope > [aria-hidden="true"]')
           .boundingBox())!;
         const actions = (await composer
           .getByRole('button', { name: 'More actions' })
@@ -760,7 +784,7 @@ test.describe.serial('Space Threads overview', () => {
         'the selected room has space for text, not just an ellipsis, at 150% Page Zoom'
       ).toBeGreaterThanOrEqual(2);
       await expect(clock).toBeHidden();
-      // The button's inner bounds can cap the enlarged tile before it reaches its rem size.
+      // The shortcut caps the enlarged avatar at its native box.
       await expectOneRow(36);
 
       // Leave room below the enlarged headers and filters so only width hides shortcuts.
