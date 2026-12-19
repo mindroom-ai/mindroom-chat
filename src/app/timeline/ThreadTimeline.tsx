@@ -42,6 +42,8 @@ import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
 import { useTimelineDebugTraceIds } from './timelineDebugController';
 import { isDeepTraceRecording } from '../diagnostics/deepTrace';
+import { isNativeIOSDiagnosticsAvailable } from '../diagnostics/nativeDiagnosticsBridge';
+import { logTimelineDebug } from '../diagnostics/timelineDebug';
 import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
@@ -1231,6 +1233,25 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [threadHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
+  const didReportRender = useViewScopedFlag(visit);
+  const renderedRows = threadEvents.length;
+  useLayoutEffect(() => {
+    if (
+      didReportRender.current.value ||
+      !threadDebugTraceId ||
+      !renderedRows ||
+      !isDeepTraceRecording() ||
+      !isNativeIOSDiagnosticsAvailable()
+    )
+      return;
+    didReportRender.current.value = true;
+    logTimelineDebug(
+      threadDebugTraceId,
+      'thread-render-snapshot',
+      { eventCount: renderedRows },
+      { deepTraceOnly: true }
+    );
+  }, [didReportRender, renderedRows, threadDebugTraceId]);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,

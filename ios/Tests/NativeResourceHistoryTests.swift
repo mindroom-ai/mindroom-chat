@@ -33,6 +33,22 @@ final class NativeResourceHistoryTests: XCTestCase {
         let initialCount = try await readExits(webView).count
         let accepted = try await webView.callAsyncJavaScript("""
             const send = options => Capacitor.nativePromise('MindRoomDiagnostics', 'recordResourceSample', options);
+            await send({ reason: 'start', gauges: { sdk_non_live_events: 0 } });
+            const mark = options => Capacitor.nativePromise('MindRoomDiagnostics', 'recordThreadMilestone', options);
+            const db = await new Promise((resolve, reject) => {
+              const opening = indexedDB.open('invented-trace');
+              opening.onsuccess = () => resolve(opening.result);
+              opening.onerror = () => reject(opening.error);
+            });
+            db.close();
+            try { db.transaction('events', 'readwrite'); throw new Error('Expected a failed write'); }
+            catch (error) { if (error.name !== 'InvalidStateError') throw error; }
+            for (let open = 1; open <= 20; ++open) {
+              await mark({ open, phase: 'thread.open.start' });
+              await mark(open === 20
+                ? { open, phase: 'thread.open.error' }
+                : { open, phase: 'thread.viewport.reveal', count: open * 2 });
+            }
             for (let i = 0; i < 28; ++i) {
               await send({ reason: 'interval', gauges: { sdk_non_live_events: i } });
             }
@@ -40,7 +56,13 @@ final class NativeResourceHistoryTests: XCTestCase {
               ({ reason: 'hidden', gauges: { sdk_non_live_events: value } }));
             bad.push({ reason: 'hidden', gauges: { other: 1 } }, { reason: 'other', gauges: { dom_nodes: 2 } });
             const accepted = await Promise.all(bad.map(sample => send(sample).then(() => true, () => false)));
-            return accepted.filter(Boolean).length;
+            const invalidMilestones = await Promise.all([
+              { open: 1, phase: 'invented' },
+              { open: 1, phase: 'thread.render', count: true },
+              { open: 1, phase: 'thread.render', id: 'invented' },
+              { open: 0, phase: 'thread.open.start' }
+            ].map(options => mark(options).then(() => true, () => false)));
+            return [...accepted, ...invalidMilestones].filter(Boolean).length;
             """, arguments: [:], in: nil, contentWorld: .page) as? Int
         XCTAssertEqual(accepted, 0)
         let activeExits = try await readExits(webView)
@@ -50,9 +72,11 @@ final class NativeResourceHistoryTests: XCTestCase {
         MindRoomDiagnosticsRecorder.shared.resourceHistory.recordPressure(.critical)
         try await terminateAndWaitForReload(webView)
         _ = try await webView.callAsyncJavaScript("""
-            return await Capacitor.nativePromise('MindRoomDiagnostics', 'recordResourceSample', {
-              reason: 'start', gauges: { sdk_non_live_events: 99 }
-            });
+            const send = (method, options) => Capacitor.nativePromise('MindRoomDiagnostics', method, options);
+            const stale = await send('recordThreadMilestone', { open: 20, phase: 'thread.open.error' })
+              .then(() => true, () => false);
+            if (stale) throw new Error('Late old-page phase was accepted after reload');
+            return await send('recordResourceSample', { reason: 'start', gauges: { sdk_non_live_events: 99 } });
             """, arguments: [:], in: nil, contentWorld: .page)
         let afterReload = try await readExits(webView)
         let exit = try XCTUnwrap(afterReload.last)
@@ -61,6 +85,13 @@ final class NativeResourceHistoryTests: XCTestCase {
         let resources = try XCTUnwrap(data["preExitResources"] as? [String: Any])
         let samples = try XCTUnwrap(resources["samples"] as? [[String: Any]])
         XCTAssertEqual(samples.compactMap { ($0["gauges"] as? [String: Int])?["sdk_non_live_events"] }, Array(4..<28))
+        let checkpoints = try XCTUnwrap(resources["checkpoints"] as? [[String: Any]])
+        XCTAssertEqual(checkpoints.first?["reason"] as? String, "start")
+        let milestones = try XCTUnwrap(resources["milestones"] as? [[String: Any]])
+        XCTAssertEqual(milestones.count, 32)
+        XCTAssertEqual(milestones.first?["open"] as? Int, 5)
+        XCTAssertEqual(milestones.dropLast(2).last?["count"] as? Int, 38)
+        XCTAssertEqual(milestones.last?["phase"] as? String, "thread.open.error")
         let ages = samples.compactMap { $0["ageMs"] as? Int }
         XCTAssertEqual(ages.count, samples.count)
         XCTAssertEqual(ages, ages.sorted(by: >))
@@ -73,12 +104,12 @@ final class NativeResourceHistoryTests: XCTestCase {
         XCTAssertEqual(afterReset as NSArray, afterReload as NSArray, "A live reset must not scrub the journal")
         let cleared = try await webView.callAsyncJavaScript("""
             const send = (method, options) => Capacitor.nativePromise('MindRoomDiagnostics', method, options);
-            await send('recordResourceSample', { reason: 'interval', gauges: { sdk_non_live_events: 100 } });
+            await send('recordResourceSample', { reason: 'start', gauges: { sdk_non_live_events: 100 } });
             return (await send('clearResourceSamples', { includeArchived: true }))?.archivedCleared ?? false;
             """, arguments: [:], in: nil, contentWorld: .page)
         XCTAssertEqual(cleared as? Bool, true)
         let live = MindRoomDiagnosticsRecorder.shared.resourceHistory.freeze(for: webView)
-        XCTAssertTrue((live?.samples ?? []).isEmpty, "Explicit Clear must discard the live trail too")
+        XCTAssertFalse(live?.hasJSEvidence ?? false, "Explicit Clear must discard the live trail too")
 
         let hostPressure = try XCTUnwrap(resources["hostPressure"] as? [[String: Any]])
         XCTAssertFalse(hostPressure.isEmpty)
@@ -93,13 +124,34 @@ final class NativeResourceHistoryTests: XCTestCase {
         let saved = try XCTUnwrap(reopened.events.last {
             $0.sequence == exit["sequence"] as? Int && $0.sessionId.uuidString == exit["sessionId"] as? String
         })
-        XCTAssertEqual(saved.data?.preExitResources?.samples, [])
+        XCTAssertFalse(saved.data?.preExitResources?.hasJSEvidence ?? true)
         XCTAssertEqual(saved.data?.preExitResources?.hostPressure.map(\.level.rawValue),
                        hostPressure.compactMap { $0["level"] as? String })
         let afterClear = try await readExits(webView)
         XCTAssertEqual(afterClear.count, initialCount + 1, "Clear must work before another exit")
         XCTAssertEqual(try XCTUnwrap(afterClear.last) as NSDictionary, expectedExit as NSDictionary)
     }
+    func testCheckpointCoverageSurvivesBusyDaysWithoutExtraSampling() throws {
+        var uptime: TimeInterval = 2
+        let webView = WKWebView()
+        let history = MindRoomDiagnosticsResourceHistory(uptime: { uptime })
+        XCTAssertTrue(history.recordSample(["reason": "start", "gauges": ["thread_opens": 0]], from: webView))
+        for open in 1...1_440 {
+            uptime += 60
+            XCTAssertTrue(history.recordSample(["reason": "thread_open", "gauges": ["thread_opens": open]], from: webView))
+        }
+        let trail = try XCTUnwrap(history.freeze(for: webView))
+        XCTAssertTrue(trail.isValid)
+        let checkpoints = try XCTUnwrap(trail.checkpoints)
+        XCTAssertLessThanOrEqual(checkpoints.count, 7)
+        XCTAssertEqual(checkpoints.first?.ageMs, 86_400_000)
+        XCTAssertEqual(checkpoints.first?.gauges["thread_opens"], 0)
+        XCTAssertTrue(checkpoints.contains { (20_000_000...65_000_000).contains($0.ageMs) })
+        XCTAssertEqual(trail.samples.count, 24)
+        XCTAssertEqual(trail.samples.last?.gauges["thread_opens"], 1_440)
+        XCTAssertNil(history.freeze(for: webView))
+    }
+
 }
 
 final class NativeMemoryPressureTests: XCTestCase {

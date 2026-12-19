@@ -135,7 +135,7 @@ final class MindRoomDiagnosticsRecorder {
     }
 
     func clearDeepTraceResourceSamples(completion: @escaping (Bool) -> Void) {
-        resourceHistory.clearSamples()
+        resourceHistory.clearSamples(keepRecording: true)
         store.clearArchivedResourceSamples(completion: completion)
     }
 

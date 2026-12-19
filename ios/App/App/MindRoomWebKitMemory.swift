@@ -29,7 +29,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         "CoreAnimation": "dirty_coreanimation_mb", "malloc (large)": "dirty_malloc_large_mb"
     ]
     private static let otherMetrics: Set<String> = ["res_swap_before_bytes", "res_swap_after_bytes", "post_load_bytes"]
-    private static let metricNames = stats.union(vmTags.values).union(otherMetrics)
+    static let metricNames = stats.union(vmTags.values).union(otherMetrics)
     static let windowSeconds: TimeInterval = 600
     private static let recentLimit = 8
     private static let bucketCount = 5
@@ -65,9 +65,11 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         var total = 0
         var summary: Reading?
 
-        func keep(_ reading: Reading) {
+        func keep(_ reading: Reading, headered: Bool = false) {
             guard !reading.metrics.isEmpty else { return }
-            if reading.footprint != nil || reading.heap != nil { summary = reading }
+            // A nearby loose heap line could belong to a dump interrupted by a footprint reading.
+            let nearFootprint = summary.map { $0.footprint != nil && $0.ageMs - reading.ageMs <= 2_000 } ?? false
+            if reading.footprint != nil || (reading.heap != nil && (headered || !nearFootprint)) { summary = reading }
             guard pid != nil else { return } // Uncorrelated logs may only fill the legacy summary.
             total += 1
             recent.append(reading)
@@ -81,7 +83,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         }
 
         func finish() {
-            if let active { keep(active.reading) }
+            if let active { keep(active.reading, headered: active.anchored) }
             active = nil
         }
 

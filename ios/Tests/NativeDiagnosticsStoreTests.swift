@@ -148,6 +148,36 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(try JSONEncoder().encode(snapshot).count, 64 * 1_024)
     }
 
+    func testCombinedMaximumExitEvidenceFitsAndSurvivesJournalEviction() throws {
+        let directory = try temporaryDirectory()
+        let store = makeStore(directory: directory, sessionId: firstSession)
+        let maxGauge = MindRoomPreExitResources.gaugeRange.upperBound
+        let maxInteger = MindRoomDiagnosticsStore.maximumSafeInteger
+        let sample = MindRoomPreExitResources.Sample(ageMs: maxInteger, reason: .pluginPanelClose,
+            gauges: Dictionary(uniqueKeysWithValues: MindRoomPreExitResources.gaugeNames.map { ($0, maxGauge) }))
+        let resources = MindRoomPreExitResources(
+            samples: Array(repeating: sample, count: 24),
+            hostPressure: Array(repeating: .init(ageMs: maxInteger, level: .critical), count: 16),
+            checkpoints: Array(repeating: sample, count: 7),
+            milestones: Array(repeating: .init(ageMs: maxInteger, phase: .reconciled, open: maxInteger, count: maxGauge), count: 32)
+        )
+        let trend = MindRoomWebKitMemory(readings: Array(repeating: .init(ageMs: 600_000, source: .performance,
+            metrics: Dictionary(uniqueKeysWithValues: MindRoomWebKitMemory.metricNames.map { ($0, maxInteger) })), count: 13),
+            omittedCount: maxInteger)
+        for _ in 0..<5 {
+            store.record(name: .webViewTerminationReason, data: .init(osLogStatus: .available, webContentMemory: trend))
+            store.record(name: .webViewTerminated, data: .init(preExitResources: resources))
+        }
+        _ = store.read() // Wait for the queued writes before inspecting disk.
+        let journal = try Data(contentsOf: directory.appendingPathComponent("history-v1.json"))
+        XCTAssertLessThanOrEqual(journal.count, MindRoomDiagnosticsStore.maximumHistoryBytes)
+        let restored = makeStore(directory: directory, sessionId: secondSession).read()
+        XCTAssertEqual(restored.status, .available)
+        XCTAssertGreaterThan(restored.droppedEventCount, 0)
+        XCTAssertEqual(restored.events.last?.data?.preExitResources, resources)
+        XCTAssertEqual(restored.events.dropLast().last?.data?.webContentMemory, trend)
+    }
+
     func testReinstantiationLoadsPersistedEventsAndStartsANewSessionSequence() throws {
         let directory = try temporaryDirectory()
         let firstStore = makeStore(directory: directory, sessionId: firstSession)
@@ -355,7 +385,8 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         let directory = try temporaryDirectory()
         let sample = MindRoomPreExitResources.Sample(ageMs: 10, reason: .hidden, gauges: ["dom_nodes": 12])
         let first = makeStore(directory: directory, sessionId: firstSession)
-        first.record(name: .webViewTerminated, data: .init(preExitResources: .init(samples: [sample], hostPressure: [])))
+        first.record(name: .webViewTerminated, data: .init(preExitResources: .init(samples: [], hostPressure: [],
+            milestones: [.init(ageMs: 10, phase: .start, open: 1, count: nil)])))
         _ = first.read()
 
         var writes = 0
@@ -366,7 +397,7 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         })
         let pressure = MindRoomPreExitResources.Pressure(ageMs: 11, level: .critical)
         store.record(name: .webViewTerminated, data: .init(
-            loading: true, preExitResources: .init(samples: [sample], hostPressure: [pressure])
+            loading: true, preExitResources: .init(samples: [sample], hostPressure: [pressure], checkpoints: [sample])
         ))
         store.record(name: .webViewTerminationReason, data: .init(osLogStatus: .available, webContentFootprintMb: 128))
         let original = store.read()

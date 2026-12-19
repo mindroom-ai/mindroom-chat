@@ -349,6 +349,11 @@ describe('native diagnostics reader', () => {
         { ageMs: 54, reason: 'thread_open', gauges: { sdk_non_live_events: 42 } },
       ],
       hostPressure: [{ ageMs: 29, level: 'critical' }],
+      checkpoints: [{ ageMs: 300_000, reason: 'start', gauges: { threads: 8 } }],
+      milestones: [
+        { ageMs: 3_000, open: 2, phase: 'thread.open.start' },
+        { ageMs: 300, open: 2, phase: 'thread.viewport.reveal', count: 21 },
+      ],
     };
     const event = {
       at: 90_000,
@@ -357,12 +362,24 @@ describe('native diagnostics reader', () => {
       sessionId,
       name: 'webview.terminated',
     };
+    const osExit = {
+      ...event,
+      sequence: 1,
+      name: 'webview.termination_reason',
+      data: {
+        webContentMemory: {
+          omittedCount: 0,
+          readings: [{ ageMs: 34, source: 'oom', metrics: { phys_footprint_mb: 424 } }],
+        },
+      },
+    };
     nativePlugin.read.mockResolvedValue({
       schemaVersion: 1,
       status: 'available',
       currentSessionId: sessionId,
       droppedEventCount: 0,
       events: [
+        osExit,
         { ...event, data: { preExitResources: { ...preExitResources, extra: 'synthetic' } } },
       ],
     });
@@ -372,7 +389,7 @@ describe('native diagnostics reader', () => {
     expect(JSON.parse(await blob.text())).toMatchObject({
       nativeDiagnostics: {
         status: 'available',
-        events: [{ ...event, data: { preExitResources } }],
+        events: [osExit, { ...event, data: { preExitResources } }],
       },
     });
     expect(await blob.text()).not.toContain('synthetic');
@@ -391,6 +408,10 @@ describe('native diagnostics reader', () => {
       })),
     },
     { hostPressure: [{ ageMs: 1, level: 'uiKitWarning' }] },
+    { checkpoints: [{ ageMs: 0, reason: 'start', gauges: { threads: -1 } }] },
+    { milestones: [{ ageMs: 0, open: 0, phase: 'thread.open.start' }] },
+    { milestones: [{ ageMs: 0, open: 1, phase: 'thread.open.error', count: 17 }] },
+    { milestones: [{ ageMs: 0, open: 1, phase: 'thread.arbitrary' }] },
   ])('rejects untrusted resource history %o', async (invalidHistory) => {
     mockTerminationDetails(
       { preExitResources: { samples: [], hostPressure: [], ...invalidHistory } },

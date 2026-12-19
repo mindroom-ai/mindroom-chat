@@ -1,43 +1,50 @@
 import { MatrixEvent, Room } from 'matrix-js-sdk';
-import { registerMemoryGauge } from '../../diagnostics/memorySampler';
+import { registerMemoryGauges } from '../../diagnostics/memorySampler';
+import { isNativeIOSDiagnosticsAvailable } from '../../diagnostics/nativeDiagnosticsBridge';
 import { collectKnownRedactedEventIds, createIsKnownRedacted } from '../../matrix/eventRevision';
 import { getReleasableEdits } from '../../matrix/room';
 import { isStandaloneSameSenderReplace } from './eventCacheEditUtils';
 
-let threadOpenSeedSnapshots = new WeakMap<Room, Map<string, MatrixEvent[]>>();
+type Seed = { events: MatrixEvent[]; bodyUnits: number };
+let threadOpenSeedSnapshots = new WeakMap<Room, Map<string, Seed>>();
 export const clearRoomThreadOpenSeedSnapshots = (room: Room): void => {
   threadOpenSeedSnapshots.delete(room);
 };
 
 /** Count the cached event slots for these rooms, without creating or copying any seeds. */
 export const registerThreadSeedMemoryGauge = (getRooms: () => readonly Room[]): (() => void) =>
-  registerMemoryGauge('thread_seed_events', () => {
+  registerMemoryGauges('thread_seed', () => {
     let count = 0;
+    let bodyUnits = 0;
     for (const room of getRooms())
-      threadOpenSeedSnapshots.get(room)?.forEach((events) => {
-        count += events.length;
+      threadOpenSeedSnapshots.get(room)?.forEach((seed) => {
+        count += seed.events.length;
+        bodyUnits += seed.bodyUnits;
       });
-    return count;
+    return {
+      thread_seed_events: count,
+      thread_seed_body_utf16: isNativeIOSDiagnosticsAvailable() ? bodyUnits : undefined,
+    };
   });
 
-const getRoomThreadOpenSeedStore = (room: Room): Map<string, MatrixEvent[]> => {
+const getRoomThreadOpenSeedStore = (room: Room): Map<string, Seed> => {
   let roomStore = threadOpenSeedSnapshots.get(room);
   if (!roomStore) {
-    roomStore = new Map<string, MatrixEvent[]>();
+    roomStore = new Map<string, Seed>();
     threadOpenSeedSnapshots.set(room, roomStore);
   }
   return roomStore;
 };
 
 export const getThreadOpenSeedSnapshot = (room: Room, threadId: string): MatrixEvent[] =>
-  getRoomThreadOpenSeedStore(room).get(threadId)?.slice() ?? [];
+  getRoomThreadOpenSeedStore(room).get(threadId)?.events.slice() ?? [];
 
 /**
  * The events without the same-sender edits the app can no longer show or borrow from
  * (`getReleasableEdits`): a streamed reply leaves one edit per chunk, which the event cache folds
  * into its target (`isStandaloneSameSenderReplace`).
  */
-const dropSupersededEdits = (room: Room, events: MatrixEvent[]): MatrixEvent[] => {
+const findSupersededEdits = (room: Room, events: MatrixEvent[]): Set<MatrixEvent> | undefined => {
   const eventsById = new Map<string, MatrixEvent>();
   events.forEach((event) => {
     const eventId = event.getId();
@@ -51,7 +58,7 @@ const dropSupersededEdits = (room: Room, events: MatrixEvent[]): MatrixEvent[] =
     edits.push(event);
     editsByTarget.set(target, edits);
   });
-  if (editsByTarget.size === 0) return events.slice();
+  if (editsByTarget.size === 0) return undefined;
 
   const isKnownRedacted = createIsKnownRedacted(
     room,
@@ -60,10 +67,9 @@ const dropSupersededEdits = (room: Room, events: MatrixEvent[]): MatrixEvent[] =
       events.map((event) => event.event)
     )
   );
-  const dropped = new Set(
+  return new Set(
     [...editsByTarget.values()].flatMap((edits) => getReleasableEdits(edits, isKnownRedacted))
   );
-  return events.filter((event) => !dropped.has(event));
 };
 
 export const saveThreadOpenSeedSnapshot = (
@@ -72,9 +78,23 @@ export const saveThreadOpenSeedSnapshot = (
   events: MatrixEvent[]
 ): void => {
   if (events.length === 0) return;
-  getRoomThreadOpenSeedStore(room).set(threadId, dropSupersededEdits(room, events));
+  const dropped = findSupersededEdits(room, events);
+  const countBody = isNativeIOSDiagnosticsAvailable();
+  let bodyUnits = 0;
+  const kept =
+    !dropped && !countBody
+      ? events.slice()
+      : events.filter((event) => {
+          if (dropped?.has(event)) return false;
+          if (countBody) {
+            const body: unknown = event.getContent().body;
+            if (typeof body === 'string') bodyUnits += body.length;
+          }
+          return true;
+        });
+  getRoomThreadOpenSeedStore(room).set(threadId, { events: kept, bodyUnits });
 };
 
 export const clearThreadOpenSeedSnapshotsForTests = (): void => {
-  threadOpenSeedSnapshots = new WeakMap<Room, Map<string, MatrixEvent[]>>();
+  threadOpenSeedSnapshots = new WeakMap<Room, Map<string, Seed>>();
 };

@@ -3,6 +3,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as memorySampler from '../../diagnostics/memorySampler';
+import * as nativeBridge from '../../diagnostics/nativeDiagnosticsBridge';
 import { getEditedEvent } from '../../matrix/room';
 import { aggregateCachedRelationEvents, hydrateCachedEvents } from './eventCacheEditUtils';
 import { mergeThreadBackfillEvents } from './threadCacheSnapshot';
@@ -81,26 +82,29 @@ describe('saveThreadOpenSeedSnapshot', () => {
     clearThreadOpenSeedSnapshotsForTests();
   });
 
-  it('reports event slots in the active rooms, including replacement and removal', () => {
+  it('reports event slots and body size in active room seeds, including replacement and removal', () => {
     const register = vi
-      .spyOn(memorySampler, 'registerMemoryGauge')
+      .spyOn(memorySampler, 'registerMemoryGauges')
       .mockReturnValue(() => undefined);
+    const ios = vi.spyOn(nativeBridge, 'isNativeIOSDiagnosticsAvailable').mockReturnValue(true);
     const inactive = new Room('!inactive:example.org', client, ALICE);
     const unregister = registerThreadSeedMemoryGauge(() => [room]);
     try {
       const [name, read] = register.mock.calls[0]!;
-      expect(name).toBe('thread_seed_events');
-      expect(read()).toBe(0);
+      expect(name).toBe('thread_seed');
+      expect(read()).toEqual({ thread_seed_events: 0, thread_seed_body_utf16: 0 });
       saveThreadOpenSeedSnapshot(inactive, '$root', [makeRoot()]);
-      saveThreadOpenSeedSnapshot(room, '$root', [makeRoot(), makeReply(), ...makeStreamedEdits(4)]);
-      expect(read()).toBe(3);
+      const edited = [...makeStreamedEdits(3), makeEdit('$last', 4000)];
+      saveThreadOpenSeedSnapshot(room, '$root', [makeRoot(), makeReply(), ...edited]);
+      expect(read()).toEqual({ thread_seed_events: 3, thread_seed_body_utf16: 23 });
       saveThreadOpenSeedSnapshot(room, '$root', [makeRoot()]);
-      expect(read()).toBe(1);
+      expect(read()).toEqual({ thread_seed_events: 1, thread_seed_body_utf16: 8 });
       clearRoomThreadOpenSeedSnapshots(room);
-      expect(read()).toBe(0);
+      expect(read()).toEqual({ thread_seed_events: 0, thread_seed_body_utf16: 0 });
     } finally {
       unregister();
       register.mockRestore();
+      ios.mockRestore();
     }
   });
 

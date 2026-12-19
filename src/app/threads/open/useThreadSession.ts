@@ -405,7 +405,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
         const shouldScrollToLatestOnOpen = !eventId && !initialPlace;
-        logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
+        logTimelineDebug(
+          debugTraceId,
+          'thread-open-start',
+          { shouldScrollToLatestOnOpen },
+          { threadKey: threadId }
+        );
         const reset = (firstPaintHeld = false, openInFlight = false) => {
           const epoch = ++editResetEpoch;
           pending = undefined;

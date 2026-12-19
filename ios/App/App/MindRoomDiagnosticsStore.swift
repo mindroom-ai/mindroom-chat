@@ -291,7 +291,7 @@ final class MindRoomDiagnosticsStore {
             // Do not overwrite an unreadable journal from an empty in-memory snapshot.
             guard hasKnownHistory else { completion(false); return }
             let scrubbed = events.map { event in
-                guard var data = event.data, let resources = data.preExitResources, !resources.samples.isEmpty
+                guard var data = event.data, let resources = data.preExitResources, resources.hasJSEvidence
                 else { return event }
                 data.preExitResources = resources.hostPressure.isEmpty ? nil :
                     MindRoomPreExitResources(samples: [], hostPressure: resources.hostPressure)

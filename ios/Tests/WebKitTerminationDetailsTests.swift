@@ -134,7 +134,8 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ])
         XCTAssertEqual(state, MindRoomDiagnosticState(
             osLogStatus: .available, webkitTerminationReason: .crash,
-            webContentExitDomain: "signal", webContentExitCode: 11
+            webContentExitDomain: "signal", webContentExitCode: 11,
+            webContentMemory: .init(readings: [], omittedCount: 0)
         ))
     }
 
@@ -266,7 +267,8 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         for (domain, code, safeDomain, safeCode) in cases {
             let state = details([extensionExit(654321, "domain:\(domain) code:\(code)")])
             XCTAssertEqual(state, MindRoomDiagnosticState(
-                osLogStatus: .available, webContentExitDomain: safeDomain, webContentExitCode: safeCode
+                osLogStatus: .available, webContentExitDomain: safeDomain, webContentExitCode: safeCode,
+                webContentMemory: .init(readings: [], omittedCount: 0)
             ))
             XCTAssertTrue(state.isValid)
             let json = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
@@ -548,6 +550,9 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 withExtendedLifetime(recorder) {}
             }
             clock = termination
+            store.record(name: .webViewTerminated, data: .init(preExitResources: .init(samples: [],
+                hostPressure: [.init(ageMs: 1, level: .critical)],
+                milestones: [.init(ageMs: 2, phase: .start, open: 1, count: nil)])))
             recorder.recordMemoryWarning(application: .shared)
             recorder.recordTerminationReason(0, webView: webView)
             let pending = try XCTUnwrap(store.read().events.last)
@@ -564,17 +569,26 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 expectedData.webContentExitCode = 7
                 expectedData.gpuProcessExitReason = .idleExit
                 expectedData.gpuProcessExitDeltaMs = 1_200
+                expectedData.webContentMemory = .init(readings: [], omittedCount: 0)
             }
             let expected = MindRoomDiagnosticEvent(
                 at: pending.at, monotonicMs: pending.monotonicMs, sequence: pending.sequence,
                 sessionId: pending.sessionId, name: pending.name, data: expectedData
             )
             XCTAssertEqual(readerEntered.wait(timeout: .now() + 2), .success)
+            let clear = expectation(description: "Clear archived JavaScript evidence while OSLog is still pending")
+            recorder.clearDeepTraceResourceSamples { success in
+                XCTAssertTrue(success)
+                clear.fulfill()
+            }
+            await fulfillment(of: [clear], timeout: 2)
             let callbackStarted = XCTestExpectation(description: "Read callback starts")
             let read = expectation(description: "Read the \(status) enrichment before the recorder timeout")
             recorder.read { snapshot in
                 callbackStarted.fulfill()
-                XCTAssertEqual(snapshot.events.map(\.name), [.memoryWarning, .webViewTerminationReason])
+                XCTAssertEqual(snapshot.events.map(\.name), [.webViewTerminated, .memoryWarning, .webViewTerminationReason])
+                XCTAssertFalse(snapshot.events.first?.data?.preExitResources?.hasJSEvidence ?? true)
+                XCTAssertEqual(snapshot.events.first?.data?.preExitResources?.hostPressure.map(\.level), [.critical])
                 XCTAssertEqual(snapshot.events.last, expected)
                 read.fulfill()
             }
