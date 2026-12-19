@@ -12,6 +12,7 @@ import {
   waitForThreadEvent,
   type MatrixEvent,
 } from '../helpers/agentStack';
+import { alignUiActionSync } from '../helpers/uiActionSync';
 import { blockWebKitServiceWorkers } from '../helpers/webkit';
 
 // A live canvas request opens the Canvas panel by itself when the deployment lets the agent's
@@ -19,18 +20,23 @@ import { blockWebKitServiceWorkers } from '../helpers/webkit';
 // context restored from the signed-in storage state, so its first page load is a browser session's
 // first: no service worker yet, which takes the page with one reload.
 test.describe.configure({ timeout: 300_000 });
+test.afterEach(async ({ context }) => {
+  await context.unrouteAll({ behavior: 'ignoreErrors' });
+});
 
 const isCanvasRequest = (event: MatrixEvent): boolean =>
   (event.content['io.mindroom.ui_action'] as { action?: unknown } | undefined)?.action ===
   'show_canvas';
 
 test('a live canvas request opens by itself on the first load of a browser session @webkit', async ({
+  context,
   page,
   stack,
 }) => {
   const agentServer = stack.agents.helper.slice(stack.agents.helper.indexOf(':') + 1);
   await routeClientConfig(page, stack, { uiActions: { autoOpenFromHomeservers: [agentServer] } });
   await page.setViewportSize({ width: 1440, height: 900 });
+  await alignUiActionSync(context, page, stack.homeserver);
 
   await openLobby(page, stack);
   const rootId = await startThread(stack, `${uniqueWord('autoopen')} hello`);
