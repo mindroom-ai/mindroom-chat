@@ -220,6 +220,7 @@ function InteractiveInlineCanvas({
         }
       ),
     buildKey: `${libraries}:${remote}:${restarts}`,
+    destination: portal?.slot?.node,
     canSend:
       portal &&
       (() => {

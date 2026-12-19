@@ -117,9 +117,11 @@ export type CanvasHostOptions = {
   agentName: string;
   colorScheme: CanvasColorScheme;
   theme: CanvasTheme;
-  /** Builds the document of the page shown, again only when it or `buildKey` changes. */
+  /** Builds a fresh document for a new page, restart or portal destination. */
   build: (shown: CanvasShown) => string;
   buildKey: string;
+  /** Changing the portal target remounts the iframe, not the answer transaction. */
+  destination?: HTMLElement;
   /** A movable inline host can send only at its current authorized destination. */
   canSend?: () => boolean;
   /** `byUser` is false for what the page saves before the user has worked in it. */
@@ -141,6 +143,7 @@ export function useCanvasHost({
   theme,
   build,
   buildKey,
+  destination,
   canSend,
   onSaveState,
 }: CanvasHostOptions) {
@@ -155,8 +158,11 @@ export function useCanvasHost({
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const buildNow = useLatestRef(build);
   // Saving never rebuilds the page; every page shown, and every reload, starts from the latest saved state.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const doc = useMemo(() => buildNow.current(displayed), [buildNow, displayed, buildKey]);
+  const doc = useMemo(
+    () => buildNow.current(displayed),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [buildNow, displayed, buildKey, destination]
+  );
   const docKey = useMemo(() => canvasDocumentKey(doc), [doc]);
   const frameKey = `${displayed.revisionEventId}:${docKey}:${buildKey}`;
   const [escapedFrame, setEscapedFrame] = useState<string>();
@@ -233,9 +239,10 @@ export function useCanvasHost({
   // The update held behind Load update; its page finishing its download is not a new update.
   const heldRevisionId = useRef<string>(undefined);
 
-  const shownRevisionId = displayed.revisionEventId;
-  const frameRevisionId = useRef(shownRevisionId);
+  const frameRevisionId = useRef(displayed.revisionEventId);
+  // A portal move starts a fresh document, but is not a new page or restart of the answer flow.
   useEffect(() => {
+    const shownRevisionId = displayed.revisionEventId;
     // The same revision starting again (a restart after an escape) keeps an answer the user already
     // sent from it and that is still uploading, with its Discard and, if the upload fails, Send.
     const sameRevision = frameRevisionId.current === shownRevisionId;
@@ -246,7 +253,6 @@ export function useCanvasHost({
         ? current
         : undefined;
     touched.current = !!sending;
-    used.current = false;
     lastStageAt.current = 0;
     gestureCooldownUntil.current = 0;
     updateStaged(sending);
@@ -254,16 +260,17 @@ export function useCanvasHost({
     // An answer still sending or failed stays, with its Retry and Delete, across a new page.
     setLastAnswer((current) => (isUnresolved(current) ? current : undefined));
     // An update held behind Load update stays held when the same page starts again.
-  }, [frameKey, shownRevisionId, updateStaged]);
+  }, [buildKey, displayed, updateStaged]);
 
   // Reset error state in layout phase so the previous alert unmounts before paint and before the
   // new iframe can post errors that would race with a passive effect.
   useLayoutEffect(() => {
+    used.current = false;
     pageErrorsNow.current = NO_PAGE_ERRORS;
     seenErrors.current = new Set();
     setPageErrors(NO_PAGE_ERRORS);
     setLinkRequest(undefined);
-  }, [frameKey]);
+  }, [frameKey, destination]);
 
   // An update loads at once unless it would discard work the user has not sent.
   const incomingRevision = revisionKey(canvas, incomingHtmlKey);

@@ -294,6 +294,9 @@ for (const surface of ['thread', 'room'] as const) {
     await replace('without the first link', true, true);
     await expect(first).toHaveCount(0);
     await expect(row(firstId).locator('iframe')).toBeVisible();
+    const restored = row(firstId).locator('iframe').contentFrame().frameLocator('iframe');
+    await expect(restored.getByRole('textbox', { name: 'Choice' })).toHaveValue('North region');
+    await expect(row(firstId).locator('[data-canvas-send]')).toHaveCount(0);
     await expect(second.locator('iframe')).toHaveCount(1);
     await expect(row(secondId)).toHaveCount(0);
     if (surface === 'room') {
@@ -416,7 +419,17 @@ test('removing a placement returns the same pending answer to the original notic
   await allowActiveRunsState(HOMESERVER, room.viewer.accessToken, room.roomId);
   await publishActiveRuns(HOMESERVER, room.agent, room.roomId, [room.rootId]);
   const replyId = await beginReply('m.notice');
-  const canvasId = await canvas(FIRST, { canvas: { title: FIRST, html: FORM } });
+  const canvasId = await canvas(FIRST, {
+    canvas: {
+      title: FIRST,
+      html: `${FORM}<output></output><script>
+        document.querySelector('output').value = mindroom.state?.choice ?? '';
+        document.querySelector('input').addEventListener('input', (event) => {
+          if (event.isTrusted) mindroom.saveState({ choice: event.target.value });
+        });
+      </script>`,
+    },
+  });
   await replaceReply(replyId, {
     msgtype: 'm.notice',
     body: `Where?\n\n[Canvas: ${FIRST}](${href(canvasId)})`,
@@ -427,10 +440,12 @@ test('removing a placement returns the same pending answer to the original notic
   const form = row(replyId).locator('iframe').contentFrame().frameLocator('iframe');
   await form.getByRole('textbox').fill('North region');
   await form.getByRole('button', { name: 'Choose' }).click();
+  await expect(row(replyId).locator('[data-auto-send]')).toBeVisible();
   await expect(row(replyId).locator('[data-canvas-send]')).toHaveText('Send now');
-  await row(replyId).locator('[data-canvas-inspect]').click();
-  await expect(row(replyId).locator('pre')).toContainText('North region');
   await expect(row(canvasId)).toHaveCount(0);
+  // The living draft may change while the snapshot waits, but the edit must preserve both.
+  await form.getByRole('textbox').fill('South region');
+  await expect(row(replyId).locator('[data-auto-send]')).toBeVisible();
 
   await replaceReply(replyId, {
     msgtype: 'm.text',
@@ -444,8 +459,16 @@ test('removing a placement returns the same pending answer to the original notic
   await expect(row(canvasId).locator('[data-canvas-summary]')).toContainText('North region');
   await expect(row(canvasId).locator('[data-canvas-send]')).toHaveText('Send now');
   await expect(row(canvasId).locator('[data-canvas-send]')).toBeEnabled();
+  await expect(row(canvasId).locator('[data-auto-send]')).toHaveCount(0);
   await page.waitForTimeout(2_800);
   expect(await responses(room)).toEqual([]);
+  const restored = row(canvasId).locator('iframe').contentFrame().frameLocator('iframe');
+  await expect(restored.getByRole('textbox')).toHaveValue('South region');
+  await expect(restored.locator('output')).toHaveText('South region');
+  await row(canvasId).locator('[data-canvas-inspect]').click();
+  expect(JSON.parse((await row(canvasId).locator('pre').textContent()) ?? '')).toEqual({
+    choice: 'North region',
+  });
   await row(canvasId).locator('[data-canvas-send]').click();
   await expectOneAnswer(room, canvasId);
 });
