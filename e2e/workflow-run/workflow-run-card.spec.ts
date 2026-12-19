@@ -235,16 +235,6 @@ test.describe('finished workflow receipt touch ownership', () => {
       const title = `dispatches a receipt trailing-edge ${point} tap in ${dir} @webkit`;
       test(title, async ({ page }) => {
         await page.goto(`/e2e/fixtures/workflow-run.html?lang=en&dir=${dir}`);
-        await page.evaluate(
-          ({ dir, zoom }) => {
-            document.documentElement.dir = dir;
-            document.documentElement.style.fontSize = `${zoom}%`;
-          },
-          { dir, zoom: PAGE_ZOOM_MIN }
-        );
-        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-        await page.evaluate(() => document.fonts.ready.then(() => undefined));
-
         const receipt = page
           .getByRole('region', { name: 'Run cards' })
           .getByRole('region', { name: 'Review API contract changes' });
@@ -254,9 +244,22 @@ test.describe('finished workflow receipt touch ownership', () => {
         const details = receipt.getByText(/Compare the sample API contract/);
         await expect(toggle).toHaveAttribute('aria-expanded', 'false');
         await expect(panel).toHaveCount(0);
+
+        const documentDir = dir === 'rtl' ? 'ltr' : 'rtl';
+        await receipt.evaluate(
+          (card, { documentDir, zoom }) => {
+            document.documentElement.dir = documentDir;
+            document.documentElement.style.fontSize = `${zoom}%`;
+            // Let the fixture's local direction override the timeline's document direction rule.
+            card.style.direction = 'inherit';
+          },
+          { documentDir, zoom: PAGE_ZOOM_MIN }
+        );
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
         await graph.scrollIntoViewIfNeeded();
 
-        const { x, y, direction } = await graph.evaluate((button, aim) => {
+        const { x, y, direction, rootDir } = await graph.evaluate((button, aim) => {
           const header = button.parentElement!;
           const direction = getComputedStyle(header).direction;
           const rtl = direction === 'rtl';
@@ -269,8 +272,14 @@ test.describe('finished workflow receipt touch ownership', () => {
             'gutter-mid': Math.round((graphEnd + rowEnd) / 2),
             'gutter-inline-end': rtl ? Math.ceil(rowEnd + 1) : Math.floor(rowEnd - 1),
           }[aim];
-          return { x, y: Math.round(box.top + box.height / 2), direction };
+          return {
+            x,
+            y: Math.round(box.top + box.height / 2),
+            direction,
+            rootDir: document.documentElement.dir,
+          };
         }, point);
+        expect(rootDir).toBe(documentDir);
         expect(direction).toBe(dir);
         const opensGraph = point === 'graph-inline-end';
         const action = opensGraph ? graph : toggle;
