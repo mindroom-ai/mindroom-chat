@@ -12,6 +12,7 @@ export const THREAD_HEADER_ATTRIBUTE = 'data-thread-header';
 export const THREAD_HEADER_BANNER_ATTRIBUTE = 'data-thread-header-banner';
 export const ROOM_AREA_ATTRIBUTE = 'data-room-area';
 export const ROOM_OVERVIEW_HEIGHT = '--room-overview-height';
+export const ROOM_OVERVIEW_HEIGHT_FALLBACK = '--room-overview-height-fallback';
 export const THREAD_HEADER_HEIGHT = '--room-thread-header-height';
 
 /** The sticky header's inset is shared with its conversation's floating uploads. */

@@ -27,26 +27,30 @@ it.each([true, false])('reports the filter slot height (in a room: %s)', (inRoom
   let height = 56;
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
   const container = document.createElement('div');
-  if (inRoom) container.setAttribute(ROOM_AREA_ATTRIBUTE, '');
+  const owner = inRoom ? document.createElement('div') : container;
+  if (inRoom) {
+    owner.setAttribute(ROOM_AREA_ATTRIBUTE, '');
+    owner.append(container);
+  }
   const onHeight = vi.fn();
   const { unmount } = render(<FilterBarSlot onHeight={onHeight}>Filters</FilterBarSlot>, {
     container,
   });
-  const sharedHeight = () => container.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT);
+  const liveHeight = () => owner.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT);
 
   expect(onHeight.mock.calls).toEqual([[56]]);
-  expect(sharedHeight()).toBe(inRoom ? '56px' : '');
+  expect(liveHeight()).toBe('56px');
   height = 72;
   notifyResize?.();
   expect(onHeight.mock.calls).toEqual([[56], [72]]);
-  expect(sharedHeight()).toBe(inRoom ? '72px' : '');
+  expect(liveHeight()).toBe('72px');
   height = 0;
   notifyResize?.();
   expect(onHeight).toHaveBeenCalledTimes(2);
-  expect(sharedHeight()).toBe(inRoom ? '0px' : '');
+  expect(liveHeight()).toBe('0px');
   height = 48;
   notifyResize?.();
   unmount();
   expect(disconnect).toHaveBeenCalledOnce();
-  expect(sharedHeight()).toBe('');
+  expect(liveHeight()).toBe('');
 });
