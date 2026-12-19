@@ -26,7 +26,7 @@ test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 test('an agent room keeps all composer controls reachable at narrow and wide widths', async ({
   page,
   context,
-}) => {
+}, testInfo) => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
   test.setTimeout(120_000);
   const reader = await registerDisposableUser(`format_reader_${Date.now()}`, randomUUID());
@@ -286,4 +286,17 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   const showMembers = page.getByRole('button', { name: 'Show Members', exact: true });
   if (await showMembers.isVisible()) await showMembers.click();
   await checkAtMax(page.getByRole('separator', { name: 'Resize member panel' }));
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.mouse.move(0, 0);
+  const clear = 'rgba(0, 0, 0, 0)';
+  await expect.soft(roomModel).toHaveCSS('background-color', clear);
+  await roomModel.click();
+  const picker = page.getByRole('dialog', { name: modelName });
+  await expect(picker.getByRole('option', { name: /Sketch/ })).toBeVisible();
+  const openTrigger = room.getByRole('button', { name: modelName, includeHidden: true });
+  await expect(openTrigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(openTrigger).not.toHaveCSS('background-color', clear);
+  await expect(openTrigger).toHaveCSS('backdrop-filter', 'none');
+  await page.screenshot({ path: testInfo.outputPath('phone-model-open.png') });
 });

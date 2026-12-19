@@ -39,7 +39,7 @@ import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { composerGutter } from '../ui/styles/RoomOverlay.css';
-import { ComposerForkDraft, DesktopTools } from './RoomInput.css';
+import { ComposerForkDraft, ConversationTools } from './RoomInput.css';
 import {
   getAudioMsgContent,
   getFileMsgContent,
@@ -368,6 +368,7 @@ export function RoomInput({
   const direct = useAtomValue(mDirectAtom).has(roomId);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const desktopTools = !phone && !ask;
+  const conversationTools = !ask;
   let placeholder = t('composer.placeholder');
   if (forkFrom) {
     placeholder =
@@ -1656,7 +1657,7 @@ export function RoomInput({
   return (
     <div
       ref={setComposerRef}
-      className={classNames(AiEditAnchor, desktopTools && DesktopTools)}
+      className={classNames(AiEditAnchor, conversationTools && ConversationTools)}
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
@@ -1828,7 +1829,6 @@ export function RoomInput({
             <>
               {modelPicker}
               <ComposerActionsMenu
-                icon={desktopTools ? Icons.Plus : undefined}
                 editorOnTriggerDismiss={desktopTools ? editor : undefined}
                 triggerButtonRef={desktopTools ? actionsTriggerRef : undefined}
                 formattingOpen={phone ? formattingOpen : undefined}
@@ -1932,7 +1932,7 @@ export function RoomInput({
               ) : (
                 <ComposerSendButton
                   label={sendLabel}
-                  upArrow={desktopTools}
+                  upArrow={conversationTools}
                   alone={phone && !dictation.available}
                   agentReplying={agentReplying}
                   hasContent={() =>

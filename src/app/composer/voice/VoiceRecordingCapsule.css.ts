@@ -8,7 +8,7 @@ import {
   glassSurface,
 } from '../../ui/styles/Glass.css';
 import { globalTouchTarget } from '../../ui/styles/touchTarget';
-import { DesktopTool, DesktopTools } from '../RoomInput.css';
+import { ConversationTool, ConversationTools } from '../RoomInput.css';
 
 // The bar floats above the composer, as tall as the composer's single text line.
 const CAPSULE_MIN_HEIGHT = toRem(40);
@@ -65,15 +65,15 @@ export const Control = style({
   flexShrink: 0,
 });
 
-const desktopControl = `${DesktopTools} ${Control}${DesktopTool}`;
-globalStyle(desktopControl, { inlineSize: '32px', blockSize: '32px', borderRadius: '8px' });
+const capsuleControl = `${ConversationTools} ${Control}${ConversationTool}`;
+globalStyle(capsuleControl, { inlineSize: '32px', blockSize: '32px', borderRadius: '8px' });
 // Target only the glyph, not the spinner nested in its own span.
-globalStyle(`${desktopControl} > svg`, {
+globalStyle(`${capsuleControl} > svg`, {
   inlineSize: config.size.X200,
   blockSize: config.size.X200,
   maxBlockSize: '100%',
 });
-globalTouchTarget(desktopControl, `calc(${config.space.S200} / 2)`, {
+globalTouchTarget(capsuleControl, `calc(${config.space.S200} / 2)`, {
   blockReach: config.space.S100,
 });
 

@@ -279,7 +279,7 @@ export function ComposerSendButton({
         label={label}
         icon={upArrow ? Icons.ArrowTop : Icons.Send}
         directional={!upArrow}
-        className={upArrow ? css.ComposerDesktopSend : undefined}
+        className={upArrow ? css.ComposerPrimarySend : undefined}
         variant="Primary"
         onPress={(event) => {
           if (acceptClick?.(event.detail) === false) return undefined;

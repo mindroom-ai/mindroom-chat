@@ -89,7 +89,7 @@ const renderFormatButtons = (
         pressed={pressed}
         onPress={onPress}
         layout={inline ? 'row' : 'bare'}
-        className={inline ? css.Button : undefined}
+        className={inline ? css.Button : roomCss.ConversationTool}
         keepsTextFocus
       />
     </Fragment>
