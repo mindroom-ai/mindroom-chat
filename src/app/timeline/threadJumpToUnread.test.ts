@@ -1,5 +1,5 @@
 import { createClient, MatrixEvent, RelationType, Room, RoomEvent } from 'matrix-js-sdk';
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { assert, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { findFirstThreadUnread, snapshotUnreadBoundary } from './threadJumpToUnread';
@@ -86,8 +86,13 @@ it('finds the first eligible reply after the receipt snapshot', () => {
   vi.spyOn(thread, 'findEventById').mockImplementation((id) =>
     rows.find((event) => event.getId() === id)
   );
-  const boundaryAtOpen = () => snapshotUnreadBoundary({ room, threadId: rootId, thread }, viewer)!;
-  const find = (boundary = boundaryAtOpen(), loaded = rows) =>
+  const boundaryAtOpen = () => snapshotUnreadBoundary({ room, threadId: rootId, thread }, viewer);
+  const admittedBoundary = () => {
+    const boundary = boundaryAtOpen();
+    assert(boundary, 'expected an admitted receipt snapshot');
+    return boundary;
+  };
+  const find = (boundary = admittedBoundary(), loaded = rows) =>
     findFirstThreadUnread(loaded, thread, viewer, boundary, (event) => event.getId() === '$hidden');
   const read = (id: string, ts: number) =>
     room.addReceipt(
@@ -99,8 +104,9 @@ it('finds the first eligible reply after the receipt snapshot', () => {
     );
 
   expect(find()?.getId()).toBe('$first');
+  // Root receipts from this client are main-scoped, not threaded.
   read(rootId, 8);
-  expect(find()?.getId()).toBe('$first');
+  expect(boundaryAtOpen()).toBeUndefined();
   read('$first', 9);
   expect(find()?.getId()).toBe('$latest');
   expect(
@@ -109,7 +115,7 @@ it('finds the first eligible reply after the receipt snapshot', () => {
   rows.at(-2)!.makeReplaced(finish('$first', 11));
   rows.at(-1)!.makeReplaced(finish('$latest', 10));
   expect(find()?.getId()).toBe('$first');
-  const snapshot = boundaryAtOpen();
+  const snapshot = admittedBoundary();
   read('$latest', 12);
   // Read through both finishes, still comparing the opening snapshot in row order.
   const lastFinish = finish('$first', 11);

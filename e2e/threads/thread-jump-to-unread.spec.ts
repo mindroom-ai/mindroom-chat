@@ -72,7 +72,8 @@ const openThread = async (
     await wait(5);
     // Keep the first unread above the Latest viewport, with the reply page spanning the receipt.
     const notes =
-      roomReceiptAfter !== undefined && (i > receiptAfter || pageSize > stagedPageSize)
+      findMatches ||
+      (roomReceiptAfter !== undefined && (i > receiptAfter || pageSize > stagedPageSize))
         ? '\nLeave space between pots.\nWater again tomorrow.'
         : '';
     const match = findMatches && (i === 1 || i === count) ? ` ${findQuery}.` : '';
@@ -288,13 +289,15 @@ for (const action of ['scroll', 'click'] as const) {
 }
 
 test('hides the jump while Find is open and restores it when Find closes', async ({ page }) => {
-  const { first, newest } = await openThread(page, { count: 32, findMatches: true });
+  const { first, newest } = await openThread(page, { count: 18, findMatches: true });
   await expect(pill(page)).toBeVisible();
   await page.keyboard.press('ControlOrMeta+f');
   const find = page.getByRole('searchbox', { name: 'Find in conversation' });
   await expect(find).toBeFocused();
   await expect(pill(page)).toHaveCount(0);
   await find.fill(findQuery);
+  await expect(page.getByText('2 of 2', { exact: true })).toBeVisible();
+  await find.press('Shift+Enter');
   await expect(page.getByText('1 of 2', { exact: true })).toBeVisible();
   await expect(row(page, first)).toBeInViewport({ ratio: 1 });
   await find.press('Enter');

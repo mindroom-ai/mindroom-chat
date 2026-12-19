@@ -434,7 +434,7 @@ const openFixtureThreadCard = async (
 const checkBareOpen = async (
   page: Page,
   label: string,
-  { count = 3, tall = true, read = false, edit = false } = {}
+  { count = 3, tall = true, read = false, edit = false, readFirst = false } = {}
 ) => {
   const reader = await registerDisposableUser(`utol_${label}_${RUN}`, PASSWORD);
   // Agent replies render in full rather than folding to the human message preview.
@@ -455,6 +455,10 @@ const checkBareOpen = async (
   for (let reply = 1; reply < count; reply += 1) {
     // eslint-disable-next-line no-await-in-loop
     lastId = await send({ body: `Update ${reply}.`, ...threadRelation(rootId, lastId) });
+    if (readFirst && reply === 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await postReadReceipt(HOMESERVER, reader.accessToken, roomId, lastId, rootId);
+    }
   }
   const finalContent = tall ? tallReport() : { body: 'The checklist is ready.' };
   const replyId = await send({
@@ -509,6 +513,15 @@ const checkBareOpen = async (
     await expect(box.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
     const jumpToLatest = page.getByRole('button', { name: 'Jump to Latest', exact: true });
     await expect(jumpToLatest).toBeVisible();
+    const jumpToUnread = page.getByRole('button', { name: 'Jump to Unread', exact: true });
+    if (readFirst) {
+      await expect(jumpToUnread).toBeVisible();
+      const unread = (await jumpToUnread.boundingBox())!;
+      const latest = (await jumpToLatest.boundingBox())!;
+      expect(unread.y + unread.height, 'the two jump buttons do not overlap').toBeLessThanOrEqual(
+        latest.y
+      );
+    }
     await settlePaint(page);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
@@ -520,6 +533,13 @@ const checkBareOpen = async (
     await expect
       .poll(() => receipts.acknowledged.some((id) => id === readId || id === noticeId))
       .toBe(true);
+    if (readFirst) {
+      await expect(jumpToUnread).toHaveCount(0);
+      await expect.poll(() => gapToLatest(box)).toBeLessThanOrEqual(LANDED_PX);
+      await settlePaint(page);
+      await expect(jumpToUnread).toHaveCount(0);
+      expect(await gapToLatest(box), 'no late start-aligned jump').toBeLessThanOrEqual(LANDED_PX);
+    }
     await page.goBack();
     await expect(card).toBeVisible();
     await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
@@ -539,6 +559,10 @@ test.describe('bare thread opens', () => {
     page,
   }) => {
     await checkBareOpen(page, 'short');
+  });
+
+  test('Jump to Latest dismisses the coexisting unread jump on a tall reply', async ({ page }) => {
+    await checkBareOpen(page, 'both-jumps', { readFirst: true });
   });
 
   test('lands at a tall finished reply with the root outside initial sync', async ({ page }) => {

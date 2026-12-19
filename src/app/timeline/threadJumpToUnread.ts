@@ -78,7 +78,8 @@ export const useThreadJumpToUnread = (options: {
       ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1
       : range && index < range.startIndex;
     // An uncovered candidate is only the earliest unread in the loaded window.
-    if (marker.covered && !above && (row || (range && index > range.endIndex))) return dismiss();
+    if (!findOpen && marker.covered && !above && (row || (range && index > range.endIndex)))
+      return dismiss();
     if (above && shown !== marker) setShown(marker);
   });
   useLayoutEffect(() => {
