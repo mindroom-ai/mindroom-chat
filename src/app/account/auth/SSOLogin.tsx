@@ -25,8 +25,7 @@ import {
   type KnownIdentityProvider,
 } from './ssoProviders';
 import { KitButton } from '../../ui/kit/Button';
-import { Button as kitButton } from '../../ui/kit/Button.css';
-import { flowActionLink } from '../../ui/styles/actionLink.css';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import * as css from './SSOLogin.css';
 import {
   createSsoNonce,
@@ -206,8 +205,7 @@ export function SSOLogin({ action, providers, redirectUrl, saveScreenSpace }: SS
         key={key}
         href={url}
         className={classNames(
-          kitButton({ tone: 'neutral', size: 'md', fill: 'Soft' }),
-          flowActionLink,
+          actionLinkClass({ tone: 'neutral', size: 'md', fill: 'Soft' }),
           className
         )}
         style={style}

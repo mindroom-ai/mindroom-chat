@@ -37,7 +37,6 @@ export function ThreadIgnoreUndoNotice() {
         {t('threadActions.ignoreUndoNotice')}
       </Text>
       <KitButton
-        type="button"
         fill="Soft"
         tone="primary"
         className={css.Control}

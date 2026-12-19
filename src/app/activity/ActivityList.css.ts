@@ -4,7 +4,7 @@ import { corner } from '../ui/styles/corners';
 import { ButtonFace } from '../ui/kit/Button.css';
 import { approvalArgumentsArea } from '../approvals/ApprovalArgumentFields.css';
 import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
-import { globalTouchTarget } from '../ui/styles/touchTarget';
+import { MIN_TARGET, globalTouchTarget } from '../ui/styles/touchTarget';
 
 const { space, borderWidth } = config;
 /** A flex column, and a flex row centred across, the two layouts the list is built of. */
@@ -114,7 +114,7 @@ export const OpenButton = style({
     outline: `${borderWidth.B400} solid ${color.Primary.Main}`,
     outlineOffset: borderWidth.B400,
   },
-  '@media': { '(pointer: coarse)': { minBlockSize: '44px', minInlineSize: '44px' } },
+  '@media': { '(pointer: coarse)': { minBlockSize: MIN_TARGET, minInlineSize: MIN_TARGET } },
 });
 
 export const Muted = style({ fontWeight: 400 });

@@ -1728,7 +1728,6 @@ export function RoomInput({
           </Text>
           {commandProblem.allowSendAnyway && (
             <KitButton
-              type="button"
               disabled={dictation.active}
               onClick={() => {
                 if (commandProblem.document !== editor.children) return;

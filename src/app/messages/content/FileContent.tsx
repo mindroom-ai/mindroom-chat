@@ -51,7 +51,7 @@ type AttachmentProps = AttachmentSource & { body: string };
 type ButtonOptions = {
   buttonText?: string;
   errorButtonText?: string;
-  buttonSize?: '300' | '400';
+  buttonSize?: 'md' | 'lg';
 };
 
 type TrapOptions = NonNullable<FocusTrapProps['focusTrapOptions']>;
@@ -170,7 +170,7 @@ function OpenButton({
   onOpen,
   buttonText,
   errorButtonText,
-  buttonSize = '400',
+  buttonSize = 'lg',
 }: OpenButtonProps) {
   const { t } = useTranslation();
   const busy = status === 'loading';
@@ -204,7 +204,7 @@ function OpenButton({
   return (
     <KitButton
       ref={buttonRef}
-      size={buttonSize === '300' ? 'md' : 'lg'}
+      size={buttonSize}
       tone={failed ? 'critical' : 'neutral'}
       before={icon}
       data-message-disclosure-toggle=""
@@ -415,7 +415,7 @@ export function DownloadFile({
   info,
   buttonText,
   errorButtonText,
-  buttonSize = '400',
+  buttonSize = 'lg',
 }: DownloadFileProps) {
   const { t } = useTranslation();
   const [status, save] = useAttachmentSave({ owner, url, mimeType, encInfo }, body);
@@ -425,7 +425,7 @@ export function DownloadFile({
 
   return (
     <KitButton
-      size={buttonSize === '300' ? 'md' : 'lg'}
+      size={buttonSize}
       tone={failed ? 'critical' : 'neutral'}
       before={
         busy ? (

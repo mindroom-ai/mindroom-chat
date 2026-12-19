@@ -20,7 +20,6 @@ export function CompactStaleCleanupButton({
   const { count, onOpen } = action;
   return (
     <KitButton
-      type="button"
       pill
       fill="Soft"
       tone="primary"
@@ -53,7 +52,6 @@ export function CompactStaleThreadsDivider({ count, days, onOpen }: StaleCleanup
       </span>
       <span className={css.StaleBandRule} aria-hidden="true" />
       <KitButton
-        type="button"
         pill
         fill="Soft"
         tone="primary"

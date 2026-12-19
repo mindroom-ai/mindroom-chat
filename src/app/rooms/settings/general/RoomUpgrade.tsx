@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Box, Spinner, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { KitButton } from '../../../ui/kit/Button';
-import { CriticalSpinner } from '../../../ui/kit/Button.css';
+import { CriticalButtonSpinner } from '../../../ui/kit/CriticalButtonSpinner';
 import { SettingTile } from '../../../ui/SettingTile';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../../lib/hooks/useAlive';
@@ -176,11 +176,7 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
               fill="Solid"
               tone="critical"
               disabled={busy}
-              before={
-                busy ? (
-                  <Spinner size="50" variant="Critical" fill="Solid" className={CriticalSpinner} />
-                ) : undefined
-              }
+              before={busy ? <CriticalButtonSpinner size="50" /> : undefined}
               onClick={upgrade}
             >
               <Text as="span" size="B300">

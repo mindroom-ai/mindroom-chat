@@ -1,8 +1,7 @@
 import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Switch } from '../../ui/kit/Switch';
-import { Button as kitButton } from '../../ui/kit/Button.css';
-import { flowActionLink } from '../../ui/styles/actionLink.css';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, ReactNode } from 'react';
 import { Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import { useSetAtom } from 'jotai';
@@ -436,7 +435,7 @@ function MacAppSetting() {
       href={downloadUrl}
       target="_blank"
       rel="noreferrer noopener"
-      className={`${kitButton({ size: 'sm', tone: 'primary', fill: 'Solid' })} ${flowActionLink}`}
+      className={actionLinkClass({ size: 'sm', tone: 'primary', fill: 'Solid' })}
       data-mac-app-download="about"
     >
       <Icon size="100" src={Icons.Download} aria-hidden />
@@ -665,7 +664,7 @@ function AppIdentity() {
             href={sourceUrl}
             target="_blank"
             rel="noreferrer noopener"
-            className={`${kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' })} ${flowActionLink}`}
+            className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'Soft' })}
           >
             <Icon size="100" src={Icons.Code} filled aria-hidden />
             <Text as="span" size="B300">

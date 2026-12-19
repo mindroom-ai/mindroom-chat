@@ -30,9 +30,6 @@ import * as css from './ComputerPanel.css';
 
 const LazyComputerScreen = lazyPart(() => import('./ComputerScreen'), ComputerScreenUnavailable);
 
-// Soft, outlined actions read as controls without a bright solid fill in dark themes.
-const actionButtonProps = { fill: 'Soft' } as const;
-
 type PanelPhase =
   'selecting' | 'connecting' | 'reconnecting' | 'ready' | 'disconnected' | 'stopped' | 'error';
 type PanelOperation = 'take' | 'resume' | 'stop' | 'reconnect';
@@ -733,12 +730,12 @@ export function ComputerPanel({
             <div className={css.Actions}>
               {phase === 'selecting' && (
                 <KitButton
-                  {...actionButtonProps}
                   disabled={!chosenAgent}
                   onClick={() => {
                     if (chosenAgent) setActiveAgentId(chosenAgent.userId);
                   }}
                   tone="primary"
+                  fill="Soft"
                 >
                   <Text as="span" size="B300">
                     Watch computer
@@ -747,10 +744,10 @@ export function ComputerPanel({
               )}
               {canControl && status?.mode === 'view' && (
                 <KitButton
-                  {...actionButtonProps}
                   disabled={!!operation}
                   onClick={() => void handleTakeControl()}
                   tone="primary"
+                  fill="Soft"
                 >
                   <Text as="span" size="B300">
                     {operation === 'take' ? 'Taking control…' : 'Take control'}
@@ -759,10 +756,10 @@ export function ComputerPanel({
               )}
               {inControl && (
                 <KitButton
-                  {...actionButtonProps}
                   disabled={!!operation || !continuationReady}
                   onClick={() => void handleResumeAgent()}
                   tone="primary"
+                  fill="Soft"
                 >
                   <Text as="span" size="B300">
                     {operation === 'resume' ? 'Releasing…' : 'Resume agent'}
@@ -771,7 +768,6 @@ export function ComputerPanel({
               )}
               {inControl && connected && hasCoarsePointer() && (
                 <KitButton
-                  {...actionButtonProps}
                   aria-pressed={keyboardOpen}
                   // Focus stays in the keyboard's textarea, so a second tap closes the keyboard.
                   onMouseDown={(event: React.MouseEvent) => event.preventDefault()}
@@ -789,7 +785,6 @@ export function ComputerPanel({
               )}
               {(phase === 'disconnected' || phase === 'error') && (
                 <KitButton
-                  {...actionButtonProps}
                   disabled={!!operation}
                   onClick={() => void handleReconnect()}
                 >
@@ -800,9 +795,9 @@ export function ComputerPanel({
               )}
               {phase === 'stopped' && (
                 <KitButton
-                  {...actionButtonProps}
                   onClick={() => void handleReconnect()}
                   tone="primary"
+                  fill="Soft"
                 >
                   <Text as="span" size="B300">
                     Start computer
@@ -811,7 +806,6 @@ export function ComputerPanel({
               )}
               {sessionRef.current && phase !== 'stopped' && (
                 <KitButton
-                  {...actionButtonProps}
                   disabled={!!operation}
                   onClick={() => void handleStop()}
                   tone="critical"

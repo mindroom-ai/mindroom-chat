@@ -463,7 +463,6 @@ export function CompactRoomEmptyState({
         {filterState.forMe && onToggleForMe ? (
           <>
             <KitButton
-              type="button"
               tone="primary"
               fill="Soft"
               onClick={(event) => activateWithFocusRestore(event, onToggleForMe)}
@@ -473,7 +472,6 @@ export function CompactRoomEmptyState({
               </Text>
             </KitButton>
             <KitButton
-              type="button"
               fill="None"
               className={css.SecondaryActionButton}
               onClick={(event) => activateWithFocusRestore(event, onReset)}
@@ -485,7 +483,6 @@ export function CompactRoomEmptyState({
           </>
         ) : (
           <KitButton
-            type="button"
             tone="primary"
             fill="Soft"
             onClick={(event) => activateWithFocusRestore(event, onReset)}

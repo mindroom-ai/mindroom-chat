@@ -1,10 +1,10 @@
 import React, { type MouseEvent, useState } from 'react';
-import { Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
+import { Box, Icon, Icons, Text, color, config, toRem } from 'folds';
 import type { RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { KitButton } from '../../ui/kit/Button';
-import { CriticalSpinner } from '../../ui/kit/Button.css';
+import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
 import { MenuItem, Chip } from '../../ui/glass/GlassPrimitives';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -103,11 +103,7 @@ export function PowerChip({ room, userId, tag, mine, editable, onManagePowers }:
           fullWidth
           tone="critical"
           disabled={busy}
-          before={
-            busy ? (
-              <Spinner size="50" variant="Critical" fill="Solid" className={CriticalSpinner} />
-            ) : undefined
-          }
+          before={busy ? <CriticalButtonSpinner size="50" /> : undefined}
           onClick={() => apply(pending.level)}
         >
           <Text as="span" size="B300">

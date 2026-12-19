@@ -1,5 +1,5 @@
 import { KitButton } from '../../ui/kit/Button';
-import { CriticalSpinner } from '../../ui/kit/Button.css';
+import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
 import { TextField } from '../../ui/kit/TextField';
 import { type FormEvent, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
@@ -187,11 +187,7 @@ export function UserModeration({ room, userId, abilities }: UserModerationProps)
               type="submit"
               tone="critical"
               disabled={busy !== undefined}
-              before={
-                busy ? (
-                  <Spinner size="50" variant="Critical" fill="Solid" className={CriticalSpinner} />
-                ) : undefined
-              }
+              before={busy ? <CriticalButtonSpinner size="50" /> : undefined}
             >
               <Text as="span" size="B300">
                 {t(`${KEY}.${asking}`)}

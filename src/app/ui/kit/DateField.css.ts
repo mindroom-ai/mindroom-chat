@@ -128,11 +128,11 @@ globalStyle(`${CalendarHeader} > [aria-live]`, {
     '(pointer: coarse)': { minInlineSize: 0, overflowWrap: 'anywhere', textAlign: 'center' },
   },
 });
-const monthButtonWidth = toRem(28);
-export const MonthButton = style({ inlineSize: monthButtonWidth, flexShrink: 0, paddingInline: 0 });
+const monthButtonGeometry = { inlineSize: toRem(28), paddingInline: 0 };
+export const MonthButton = style({ ...monthButtonGeometry, flexShrink: 0 });
 globalStyle(`${MonthButton} > ${ButtonFace}`, {
   // Reserve the compact hover face without using text-button padding around the icon.
-  '@media': { '(pointer: coarse)': { inlineSize: monthButtonWidth, paddingInline: 0 } },
+  '@media': { '(pointer: coarse)': monthButtonGeometry },
 });
 export const Weekdays = style({
   display: 'grid',

@@ -127,6 +127,7 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
       <KitButton
         className={PasswordSubmit}
         type="submit"
+        fullWidth
         tone={ssoProviderNames ? 'neutral' : 'primary'}
         disabled={busy}
         before={busy ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}

@@ -50,7 +50,6 @@ export function CompactSectionHeader({
       {onToggle ? (
         <KitButton
           size="sm"
-          tone="neutral"
           fill="None"
           className={css.SectionToggle}
           aria-expanded={!closed}

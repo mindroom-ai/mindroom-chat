@@ -3,7 +3,7 @@ import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { BUILTIN_DARK_THEMES, inDarkTheme } from '../../preferences/themeNames';
-import { touchTarget } from '../styles/touchTarget';
+import { MIN_TARGET, touchTarget } from '../styles/touchTarget';
 import { ControlFocus } from './Fields.css';
 
 // Reach caps for direct recipe consumers that do not have a separate native hit box.
@@ -12,7 +12,6 @@ export const touchBlockReach = createVar();
 const defaultTouchBlockReach = createVar();
 
 const coarse = '(pointer: coarse)';
-const nativeTouchMinimum = '44px';
 const reducedMotion = '(prefers-reduced-motion: reduce)';
 const forcedColors = '(forced-colors: active)';
 const faceMinBlock = createVar();
@@ -23,11 +22,11 @@ const faceLine = createVar();
 const faceShadow = createVar();
 const transition = 'background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease';
 
-// Keep one palette and state recipe for a bare styled link, a fine button and the inset face.
+// Keep root declarations at their existing specificity while sharing paint values with the face.
 const paint = (backgroundColor: string, borderColor?: string, boxShadow?: string) => ({
-  backgroundColor,
-  ...(borderColor ? { borderColor } : {}),
-  ...(boxShadow ? { boxShadow } : {}),
+  backgroundColor: faceFill,
+  ...(borderColor ? { borderColor: faceLine } : {}),
+  ...(boxShadow ? { boxShadow: faceShadow } : {}),
   vars: {
     [faceFill]: backgroundColor,
     ...(borderColor ? { [faceLine]: borderColor } : {}),
@@ -52,7 +51,7 @@ const insetFace: StyleRule = {
   justifyContent: 'center',
   boxSizing: 'border-box',
   // Keep compact paint at the touch floor and fill a wider native allocation.
-  minInlineSize: [0, `round(up, 100% - ${nativeTouchMinimum}, 100%)`],
+  minInlineSize: [0, `round(up, 100% - ${MIN_TARGET}, 100%)`],
   maxInlineSize: '100%',
   minBlockSize: faceMinBlock,
   gap: 'inherit',
@@ -88,16 +87,32 @@ const proportions = (block: number, padding: number, vars?: Record<string, strin
   selectors: { ':where(&)': { minBlockSize: toRem(block), paddingInline: toRem(padding) } },
 });
 
-const neutralShadow = createVar();
+const sizedFace = (block: number, padding: number, radius: string, blockReach?: number) => ({
+  ...proportions(block, padding, {
+    [faceRadius]: radius,
+    ...(blockReach === undefined ? {} : { [defaultTouchBlockReach]: toRem(blockReach) }),
+  }),
+  borderRadius: radius,
+});
+const pillRadius = config.radii.Pill;
+
 const hover = '&:not(:disabled):hover';
 const active = '&:not(:disabled):active';
 const mix = (token: string, opacity: number) =>
   `color-mix(in srgb, ${token} ${opacity}%, transparent)`;
-const neutralSoft = paint(
-  mix(color.SurfaceVariant.Container, 78),
-  mix(color.Surface.ContainerLine, 85),
-  neutralShadow
-);
+
+type SoftPalette = Record<
+  'Container' | 'ContainerLine' | 'ContainerHover' | 'ContainerActive',
+  string
+>;
+const softContainer = (palette: SoftPalette, foreground?: string) => ({
+  ...paint(palette.Container, palette.ContainerLine),
+  ...(foreground === undefined ? {} : { color: foreground }),
+  selectors: {
+    [hover]: paint(palette.ContainerHover),
+    [active]: paint(palette.ContainerActive),
+  },
+});
 
 const statusTones = [
   ['warning', color.Warning],
@@ -140,8 +155,8 @@ export const Button = recipe({
           selectors: {
             // Keep the stronger minimum on KitButton without overriding composite sizing.
             [`button&, ${rootWithFace}`]: {
-              minBlockSize: nativeTouchMinimum,
-              minInlineSize: nativeTouchMinimum,
+              minBlockSize: MIN_TARGET,
+              minInlineSize: MIN_TARGET,
             },
             [rootWithFace]: unpaintedRoot,
             [`${rootWithFace}:not(:focus-visible)`]: { boxShadow: 'none' },
@@ -154,40 +169,30 @@ export const Button = recipe({
   variants: {
     size: {
       sm: {
-        ...proportions(28, 10, {
-          [faceRadius]: corner.control,
-          [defaultTouchBlockReach]: toRem(6),
-        }),
+        ...sizedFace(28, 10, corner.control, 6),
         '@media': { [coarse]: proportions(32, 12) },
-        borderRadius: corner.control,
         fontSize: toRem(12),
       },
       md: {
-        ...proportions(32, 13, {
-          [faceRadius]: toRem(9),
-          [defaultTouchBlockReach]: toRem(4),
-        }),
+        ...sizedFace(32, 13, toRem(9), 4),
         '@media': { [coarse]: proportions(36, 16) },
-        borderRadius: toRem(9),
         fontSize: toRem(13),
       },
       lg: {
-        ...proportions(40, 16, { [faceRadius]: toRem(10) }),
-        borderRadius: toRem(10),
+        ...sizedFace(40, 16, toRem(10)),
         fontSize: toRem(14),
         gap: toRem(8),
       },
       xl: {
-        ...proportions(48, 20, { [faceRadius]: toRem(12) }),
-        borderRadius: toRem(12),
+        ...sizedFace(48, 20, toRem(12)),
         fontSize: toRem(16),
         gap: toRem(12),
       },
     },
     pill: {
       true: {
-        vars: { [faceRadius]: config.radii.Pill },
-        selectors: { '&&': { borderRadius: config.radii.Pill } },
+        vars: { [faceRadius]: pillRadius },
+        selectors: { '&&': { borderRadius: pillRadius } },
       },
     },
     fullWidth: { true: { inlineSize: '100%' } },
@@ -214,13 +219,7 @@ export const Button = recipe({
       return [
         {
           variants: { tone, fill: 'Soft' as const },
-          style: {
-            ...paint(palette.Container, palette.ContainerLine),
-            selectors: {
-              [hover]: paint(palette.ContainerHover),
-              [active]: paint(palette.ContainerActive),
-            },
-          },
+          style: softContainer(palette),
         },
         {
           variants: { tone, fill: 'Solid' as const },
@@ -238,15 +237,15 @@ export const Button = recipe({
     {
       variants: { tone: 'neutral', fill: 'Soft' },
       style: {
-        ...neutralSoft,
-        vars: {
-          ...neutralSoft.vars,
-          [neutralShadow]: 'inset 0 1px 0 rgb(255 255 255 / 45%), 0 1px 2px rgb(0 0 0 / 4%)',
-        },
+        ...paint(
+          mix(color.SurfaceVariant.Container, 78),
+          mix(color.Surface.ContainerLine, 85),
+          'inset 0 1px 0 rgb(255 255 255 / 45%), 0 1px 2px rgb(0 0 0 / 4%)'
+        ),
         selectors: {
           [inDarkTheme('&')]: {
             vars: {
-              [neutralShadow]: 'inset 0 1px 0 rgb(255 255 255 / 8%), 0 1px 2px rgb(0 0 0 / 22%)',
+              [faceShadow]: 'inset 0 1px 0 rgb(255 255 255 / 8%), 0 1px 2px rgb(0 0 0 / 22%)',
             },
           },
           [hover]: paint(color.SurfaceVariant.ContainerHover),
@@ -280,14 +279,7 @@ export const Button = recipe({
     },
     {
       variants: { tone: 'primary', fill: 'Soft' },
-      style: {
-        ...paint(color.Primary.Container, color.Primary.ContainerLine),
-        color: color.Primary.OnContainer,
-        selectors: {
-          [hover]: paint(color.Primary.ContainerHover),
-          [active]: paint(color.Primary.ContainerActive),
-        },
-      },
+      style: softContainer(color.Primary, color.Primary.OnContainer),
     },
     {
       variants: { tone: 'critical', fill: 'Soft' },

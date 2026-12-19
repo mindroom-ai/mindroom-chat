@@ -23,7 +23,7 @@ type ConfigConfigErrorProps = {
   authenticate: () => void;
 };
 
-type ConfigActionProps = Omit<ComponentProps<typeof KitButton>, 'onClick' | 'children'> & {
+type ConfigActionProps = Pick<ComponentProps<typeof KitButton>, 'tone' | 'fill'> & {
   label: string;
   /** Called without the click event, so callbacks never receive it as an argument. */
   onPress: () => void;

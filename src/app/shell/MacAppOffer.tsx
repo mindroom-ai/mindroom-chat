@@ -19,8 +19,7 @@ import {
 } from '../preferences/accountSettings';
 import { Surface, IconButton } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
-import { Button as kitButton } from '../ui/kit/Button.css';
-import { flowActionLink } from '../ui/styles/actionLink.css';
+import { actionLinkClass } from '../ui/styles/actionLink';
 import { listNoticeSlotAtom, pageNoticeSlotAtom, useNoticePresence } from '../ui/noticeSlots';
 import * as css from './MacAppOffer.css';
 
@@ -96,7 +95,7 @@ export function MacAppOffer() {
       href={downloadUrl}
       target="_blank"
       rel="noreferrer noopener"
-      className={`${kitButton({ size: 'sm', tone: 'primary', fill: 'Solid' })} ${flowActionLink}`}
+      className={actionLinkClass({ size: 'sm', tone: 'primary', fill: 'Solid' })}
       data-mac-app-offer-action={action}
       onClick={answer}
     >

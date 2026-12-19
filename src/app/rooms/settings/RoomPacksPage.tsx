@@ -1,8 +1,8 @@
 import { KitButton } from '../../ui/kit/Button';
-import { CriticalSpinner } from '../../ui/kit/Button.css';
+import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
 import { TextField } from '../../ui/kit/TextField';
 import React, { type FormEvent, useMemo, useState } from 'react';
-import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Box, Icon, Icons, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
@@ -203,11 +203,7 @@ function DeletePacksBar({
             fill="Solid"
             tone="critical"
             disabled={deleting}
-            before={
-              deleting ? (
-                <Spinner size="100" variant="Critical" fill="Solid" className={CriticalSpinner} />
-              ) : undefined
-            }
+            before={deleting ? <CriticalButtonSpinner size="100" /> : undefined}
             onClick={onDelete}
           >
             <Text as="span" size="B300">

@@ -1,12 +1,9 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
-import { ButtonFace } from '../../ui/kit/Button.css';
 import { corner } from '../../ui/styles/corners';
 
-/** Keep the standalone submit as wide as the fields, including its visible face. */
 export const PasswordSubmit = style({ minBlockSize: toRem(40) });
-globalStyle(`${PasswordSubmit} > ${ButtonFace}`, { inlineSize: '100%' });
 
 const mist = (strength: number) =>
   `color-mix(in srgb, ${color.Background.Container} ${strength}%, transparent)`;

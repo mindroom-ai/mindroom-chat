@@ -23,8 +23,7 @@ import {
   useRegisterComplete,
 } from './registerUtil';
 import { AuthField } from '../AuthField';
-import { Button as kitButton } from '../../../ui/kit/Button.css';
-import { flowActionLink } from '../../../ui/styles/actionLink.css';
+import { actionLinkClass } from '../../../ui/styles/actionLink';
 
 const REGISTER_ERROR_KEYS = {
   [RegisterError.UserTaken]: 'sharedUi.passwordRegisterForm.thisUsernameIsAlreadyTaken',
@@ -105,7 +104,7 @@ function WaitingPanel({
             href={step.url}
             target="_blank"
             rel="noreferrer"
-            className={`${kitButton({ size: 'md', tone: 'neutral', fill: 'Soft' })} ${flowActionLink}`}
+            className={actionLinkClass({ size: 'md', tone: 'neutral', fill: 'Soft' })}
           >
             {/* A brand name, the same in every language. */}
             <Text as="span" size="B400">

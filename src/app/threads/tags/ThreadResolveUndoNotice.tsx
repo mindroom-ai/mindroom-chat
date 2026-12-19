@@ -121,7 +121,6 @@ export function ThreadResolveUndoNotice() {
         </Text>
       )}
       <KitButton
-        type="button"
         pill
         fill="Soft"
         tone="primary"

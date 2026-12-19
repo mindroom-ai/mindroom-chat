@@ -4,8 +4,7 @@ import { useSetAtom } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { Page } from '../ui/page/Page';
 import { KitButton } from '../ui/kit/Button';
-import { Button as kitButton } from '../ui/kit/Button.css';
-import { flowActionLink } from '../ui/styles/actionLink.css';
+import { actionLinkClass } from '../ui/styles/actionLink';
 import { useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../matrix/matrix';
@@ -49,7 +48,7 @@ function FooterLink({ children, ...target }: FooterLinkProps) {
       href={target.href}
       target="_blank"
       rel="noreferrer noopener"
-      className={`${kitButton({ size: 'sm', tone: 'neutral', fill: 'None' })} ${flowActionLink}`}
+      className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'None' })}
     >
       {label}
     </a>

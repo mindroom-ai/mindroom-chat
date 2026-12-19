@@ -1,7 +1,6 @@
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
-import { Button as kitButton } from '../../ui/kit/Button.css';
-import { flowActionLink } from '../../ui/styles/actionLink.css';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Badge, Box, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -439,7 +438,7 @@ export function DeviceSettings({ trust }: { trust: OwnDeviceTrust | undefined })
                   href={dashboardUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className={`${kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' })} ${flowActionLink}`}
+                  className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'Soft' })}
                 >
                   <Text as="span" size="B300">
                     {t(`${OTHERS}.open`)}

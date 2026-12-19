@@ -111,7 +111,6 @@ function ReturnToCallButton({ active }: { active: ActiveCall }) {
   return (
     <div className={css.ReturnToCallRow}>
       <KitButton
-        type="button"
         tone="success"
         pill
         size="lg"

@@ -1,11 +1,11 @@
 import { Switch } from '../../ui/kit/Switch';
 import { useState } from 'react';
-import { Box, Spinner, Text, color, config } from 'folds';
+import { Box, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
-import { Button as kitButton, CriticalSpinner } from '../../ui/kit/Button.css';
-import { flowActionLink } from '../../ui/styles/actionLink.css';
+import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import { SheetActions } from '../../ui/kit/PropertyList';
 import { SettingTile } from '../../ui/SettingTile';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -82,11 +82,7 @@ function ConfirmDeactivation({ busy, error, onCancel, onConfirm }: ConfirmProps)
               tone="critical"
               fill="Solid"
               disabled={busy}
-              before={
-                busy ? (
-                  <Spinner size="100" variant="Critical" fill="Solid" className={CriticalSpinner} />
-                ) : undefined
-              }
+              before={busy ? <CriticalButtonSpinner size="100" /> : undefined}
               onClick={() => onConfirm(erase)}
             >
               {t(`${KEY}.deleteDeactivate`)}
@@ -154,7 +150,7 @@ export function AccountDeactivation() {
                   href={providerUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className={`${kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' })} ${flowActionLink}`}
+                  className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'Soft' })}
                 >
                   <Text as="span" size="B300">
                     {t(`${KEY}.openProviderPortal`)}

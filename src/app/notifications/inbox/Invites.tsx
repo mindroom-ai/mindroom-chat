@@ -1,6 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Avatar, Badge, Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
-import classNames from 'classnames';
 import { useAtomValue } from 'jotai';
 import { Link, useNavigate } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
@@ -13,8 +12,7 @@ import {
 } from 'matrix-js-sdk';
 import { KitButton } from '../../ui/kit/Button';
 import { SequenceCard } from '../../ui/SequenceCard';
-import { Button as kitButton } from '../../ui/kit/Button.css';
-import { flowActionLink } from '../../ui/styles/actionLink.css';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
 import { Page, PageContent, PageContentCenter, PageHeader } from '../../ui/page/Page';
@@ -45,7 +43,7 @@ import {
   type InviteCategory,
 } from './inviteFilter';
 import { ACTIVITY_PATH } from '../../routes/paths';
-import { getActivityPath, getDirectRoomPath } from '../../routes/pathUtils';
+import { getDirectRoomPath } from '../../routes/pathUtils';
 
 const FSI = '\u2068';
 const LRI = '\u2066';
@@ -391,8 +389,7 @@ export function InviteCard({
 // button comes and goes.
 const SECTION_HEADER_STYLE = { minHeight: toRem(32) } as const;
 
-// With no invite waiting the empty page leads on to Activity: a button as wide as its label,
-// under the hint. It is a link, drawn without the underline links get.
+// Keep the Activity link aligned to the start and only as wide as its label.
 const EMPTY_LINK_STYLE = {
   alignSelf: 'flex-start',
   marginBlockStart: config.space.S200,
@@ -547,11 +544,8 @@ export function Invites() {
                     </Text>
                     {invites.length === 0 && (
                       <Link
-                        to={getActivityPath()}
-                        className={classNames(
-                          kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' }),
-                          flowActionLink
-                        )}
+                        to={ACTIVITY_PATH}
+                        className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'Soft' })}
                         style={EMPTY_LINK_STYLE}
                       >
                         <Icon size="100" src={Icons.Bell} aria-hidden />

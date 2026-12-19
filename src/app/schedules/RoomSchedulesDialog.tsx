@@ -1,7 +1,6 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import {
   Fragment,
-  type MouseEvent,
   type ReactNode,
   type Ref,
   useEffect,
@@ -37,13 +36,6 @@ type ScheduleFilter = 'all' | 'once' | 'recurring';
 const COPY_FEEDBACK_MS = 2_000;
 const IMMINENT_COUNTDOWN_WINDOW_MS = 120_000;
 const COMPACT_BTN = { size: 'sm', className: css.CompactAction } as const;
-const ICON_BTN = {
-  type: 'button',
-  size: '300',
-  radii: '300',
-  fill: 'None',
-  className: css.IconAction,
-} as const;
 
 const filterByType = (tasks: readonly ParsedScheduledTask[], filter: ScheduleFilter) =>
   filter === 'all'
@@ -202,7 +194,7 @@ function ScheduleAccordionItem({
     historyChip,
   ].filter(Boolean);
 
-  const handleCopyId = async (trigger?: Element | null) => {
+  const handleCopyId = async (trigger: HTMLButtonElement) => {
     const ok = await copyToClipboard(task.taskId, trigger);
     if (!mountedRef.current) return;
     if (ok) {
@@ -323,7 +315,7 @@ function ScheduleAccordionItem({
                 {...COMPACT_BTN}
                 fill="None"
                 before={copied ? <Icon size="100" src={Icons.Check} aria-hidden /> : <CopyIcon />}
-                onClick={(e: MouseEvent<HTMLButtonElement>) => void handleCopyId(e.currentTarget)}
+                onClick={(event) => void handleCopyId(event.currentTarget)}
               >
                 {t('roomSchedules.copyId')}
               </KitButton>
@@ -338,7 +330,10 @@ function ScheduleAccordionItem({
               {canCancel && (
                 <IconButton
                   ref={cancelButtonRef}
-                  {...ICON_BTN}
+                  size="300"
+                  radii="300"
+                  fill="None"
+                  className={css.IconAction}
                   variant="Critical"
                   aria-label={t('roomSchedules.cancel')}
                   title={t('roomSchedules.cancel')}
