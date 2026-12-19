@@ -52,9 +52,9 @@ const fixture = (page: Page, { agent, viewer, roomId }: PanelRoom, threadId: str
     sendRoomMessage(HOMESERVER, agent.accessToken, roomId, content);
   return {
     row: (eventId: string) => page.locator(`[data-message-id="${eventId}"]`),
-    beginReply: () =>
+    beginReply: (msgtype = 'm.text') =>
       send({
-        msgtype: 'm.text',
+        msgtype,
         body: 'Starting a draft',
         'io.mindroom.reply_id': REPLY_ID,
         'io.mindroom.stream_status': 'streaming',
@@ -102,32 +102,56 @@ for (const surface of ['thread', 'room'] as const) {
       await seedRoomOverviewState({ page, roomId, userId: viewer.userId, viewMode: 'classic' });
       await page.goto(`/home/${encodeURIComponent(roomId)}/`);
     }
+    await allowActiveRunsState(HOMESERVER, viewer.accessToken, roomId);
+    await publishActiveRuns(HOMESERVER, room.agent, roomId, [threadId]);
     const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, threadId);
-    const replyId = await beginReply();
+    const replyId = await beginReply(threadId ? 'm.notice' : 'm.text');
     const reply = row(replyId);
     await expect(reply.getByText('Starting a draft')).toBeVisible();
 
     const firstId = await canvas(FIRST);
     const secondId = await canvas(SECOND);
+    await replaceReply(replyId, {
+      msgtype: 'm.notice',
+      body: 'Preparing the controls',
+      'io.mindroom.stream_status': 'streaming',
+    });
+    await expect(reply.getByText('Preparing the controls')).toBeVisible();
+    await expect(row(firstId)).toHaveCount(0);
+    await expect(row(secondId)).toHaveCount(0);
+    await expect(page.locator('[data-inline-canvas]')).toHaveCount(0);
+
+    const compactions = [
+      {
+        id: 'after-dates',
+        phase: 'mid_turn',
+        after_tool: 2,
+        status: 'success',
+        started_at: Date.now(),
+        duration_ms: 200,
+      },
+    ];
     // The second paragraph before the first slot used to reuse a prose key after it on fold.
     const replace = async (tail: string, complete = false, removed = false) => {
       const body = `${WORK}\n\n🔧 \`read_file\` [1]\n\n**Paragraph A**\n\nParagraph A continued\n\n${
         removed ? '' : `[Canvas: ${FIRST}](${href(firstId)})\n\n`
-      }Paragraph B\n\n[Canvas: ${SECOND}](${href(secondId)})\n\nParagraph C ${tail}`;
+      }Paragraph B\n\n🔧 \`read_dates\` [2]\n\n[Canvas: ${SECOND}](${href(secondId)})\n\nParagraph C ${tail}`;
       const next = {
-        msgtype: 'm.text',
+        msgtype: complete ? 'm.text' : 'm.notice',
         body,
         format: LINK_FORMAT,
         formatted_body:
           `<p>${WORK}</p>\n<p>🔧 <code>read_file</code> [1]</p>\n<p><strong>Paragraph A</strong></p>\n<p>Paragraph A continued</p>\n` +
           (removed ? '' : `<p><a href="${href(firstId)}">Canvas: ${FIRST}</a></p>\n`) +
-          `<p>Paragraph B</p>\n<p><a href="${href(secondId)}">Canvas: ${SECOND}</a></p>\n<p>Paragraph C ${tail}</p>`,
+          `<p>Paragraph B</p>\n<p>🔧 <code>read_dates</code> [2]</p>\n<p><a href="${href(secondId)}">Canvas: ${SECOND}</a></p>\n<p>Paragraph C ${tail}</p>`,
         'io.mindroom.stream_status': complete ? 'completed' : 'streaming',
         'io.mindroom.ai_run': { version: 1, status: complete ? 'completed' : 'running' },
+        [complete ? 'io.mindroom.compactions' : 'io.mindroom.live_compactions']: compactions,
         'io.mindroom.tool_trace': {
           version: 2,
           events: [
             { type: 'tool_call_completed', tool_name: 'read_file', result_preview: 'Options' },
+            { type: 'tool_call_completed', tool_name: 'read_dates', result_preview: 'Dates' },
           ],
         },
       };
@@ -189,6 +213,16 @@ for (const surface of ['thread', 'room'] as const) {
       'Paragraph C begins',
     ]);
 
+    const expectCompactionBetweenCanvases = async () => {
+      await expect(reply.locator('[data-compaction-seam]')).toBeVisible();
+      expect(
+        await reply
+          .locator('[data-inline-canvas], [data-compaction-seam]')
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label') ?? 'seam'))
+      ).toEqual([FIRST, 'seam', SECOND]);
+    };
+    await expectCompactionBetweenCanvases();
+
     const outer = first.locator('iframe');
     const original = await outer.elementHandle();
     const input = outer
@@ -232,6 +266,7 @@ for (const surface of ['thread', 'room'] as const) {
     const fold = reply.locator('[data-work-fold]');
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
     await expect(reply.getByText(WORK)).toHaveCount(0);
+    await expectCompactionBetweenCanvases();
     await unchanged();
     await fold.click();
     await expect(reply.getByText(WORK)).toBeVisible();
@@ -283,7 +318,7 @@ for (const enabled of [true, false]) {
     }
     const replace = (status: string, lead: string, targets = shownLinks) =>
       replaceReply(replyId, {
-        msgtype: 'm.text',
+        msgtype: status === 'streaming' ? 'm.notice' : 'm.text',
         format: LINK_FORMAT,
         body: `${lead}\n\n${targets.map(([id, label]) => `[${label}](${href(id)})`).join('\n\n')}`,
         formatted_body: `<p>${lead}</p>${targets.map(([id, label]) => `<p><a href="${href(id)}">${label}</a></p>`).join('')}`,

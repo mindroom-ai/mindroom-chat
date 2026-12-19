@@ -41,8 +41,12 @@ import { createDrawnSecretRequests, type DrawnSecretRequests } from '../inlineSe
 const binding = (sender: string, threadId: string | undefined, replyId: string) =>
   JSON.stringify([sender, threadId, replyId]);
 
+// The backend uses ordinary notices for placeholders and progress, but UI actions aren't replies.
 const isReplyBody = (content: Record<string, unknown>) =>
-  content.msgtype === 'm.text' || (content.msgtype === 'm.file' && !!getLongTextSource(content));
+  content[CHAT_UI_ACTION_KEY] === undefined &&
+  (content.msgtype === 'm.text' ||
+    content.msgtype === 'm.notice' ||
+    (content.msgtype === 'm.file' && !!getLongTextSource(content)));
 
 const primaryKey = (event: MatrixEvent): string | undefined => {
   const original = event.getOriginalContent();

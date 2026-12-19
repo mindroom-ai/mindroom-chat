@@ -1255,12 +1255,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const isOpeningRowHidden = useCallback(
     (event: MatrixEvent, id = event.getId() ?? '') =>
-      threadHiddenIds.has(id) ||
+      rowHiddenIds.has(id) ||
       closedBreakKeys.has(id) ||
       ignoredUsersSet.has(event.getSender() ?? '') ||
       isHiddenBeforeTurnFolds(event) ||
       isTurnQuietMarker(event),
-    [threadHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
+    [rowHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
   const renderedRows = threadEvents.length;
   useLayoutEffect(() => {
@@ -1300,10 +1300,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     trace: openingTrace,
   });
   const isReplyAboveRowHidden = useCallback(
-    (event: MatrixEvent) =>
-      isHiddenBeforeTurnFolds(event) ||
-      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
-    [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      return (
+        isHiddenBeforeTurnFolds(event) ||
+        secretRequestTimeline.hiddenEventIds.has(id) ||
+        hiddenCanvasIds.has(id)
+      );
+    },
+    [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds, hiddenCanvasIds]
   );
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),

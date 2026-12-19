@@ -51,7 +51,7 @@ import { getRenderableLongTextSource } from './renderableLongText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
-import { ReplyReasoning } from '../agent-run/Reasoning';
+import { ReplyReasoning, type ReplyReasoningProps } from '../agent-run/Reasoning';
 import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
 import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
@@ -447,7 +447,7 @@ function AgentReplyBody({
     return splitFinishedWorkDom(
       displayDom,
       htmlReactParserOptions,
-      compactions.length > 0 && compactions.every(({ status }) => status === 'success')
+      compactions.every(({ status }) => status === 'success') ? compactions : []
     );
   }, [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]);
   const canvasStart = plan?.canvasPlaced
@@ -484,7 +484,7 @@ function AgentReplyBody({
     );
   };
 
-  const wrapReasoning = (body: ReactNode) => (
+  const wrapReasoning = (body: ReplyReasoningProps['children']) => (
     <ReplyReasoning
       content={reasoningContent}
       html={bodyEmpty ? undefined : html}
@@ -496,29 +496,41 @@ function AgentReplyBody({
     </ReplyReasoning>
   );
 
-  const main =
-    foldsWork && foldEventId !== undefined ? (
-      <FinishedWorkFold
-        foldKey={`finished-work:${foldEventId}`}
-        durationMs={workDurationMs}
-        whole={wrapReasoning(
-          renderDom(canvasStart < 0 ? displayDom : displayDom?.slice(0, canvasStart))
-        )}
-        stableAnswer={
-          canvasStart < 0
-            ? undefined
-            : renderDom(fold?.split?.answer ?? displayDom?.slice(canvasStart))
+  const split = fold?.split;
+  const renderFold = (renderWork: typeof renderDom) => (
+    <FinishedWorkFold
+      foldKey={`finished-work:${foldEventId}`}
+      durationMs={workDurationMs}
+      whole={renderWork(canvasStart < 0 ? displayDom : displayDom?.slice(0, canvasStart))}
+      stableAnswer={
+        canvasStart < 0 ? undefined : renderDom(split?.answer ?? displayDom?.slice(canvasStart))
+      }
+      folded={
+        split && {
+          work: renderWork(split.work),
+          answer: canvasStart < 0 ? renderDom(split.answer) : null,
         }
-        folded={
-          fold?.split && {
-            work: wrapReasoning(renderDom(fold.split.work)),
-            answer: canvasStart < 0 ? renderDom(fold.split.answer) : null,
-          }
-        }
-      />
-    ) : (
-      wrapReasoning(renderDom(displayDom))
+      }
+    />
+  );
+
+  let main: ReactNode;
+  if (!foldsWork || foldEventId === undefined) {
+    main = wrapReasoning(renderDom(displayDom));
+  } else if (canvasStart < 0) {
+    main = renderFold((nodes) => wrapReasoning(renderDom(nodes)));
+  } else {
+    // Both slots need the same reasoning anchors, including tools that follow a Canvas.
+    main = wrapReasoning((top, activity) =>
+      renderFold((nodes) => (
+        <>
+          {top}
+          {renderDom(nodes)}
+          {activity}
+        </>
+      ))
     );
+  }
 
   return (
     <FootnoteScopeProvider>

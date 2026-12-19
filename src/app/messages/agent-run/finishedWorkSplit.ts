@@ -5,6 +5,7 @@ import { isFootnoteHref, isFootnoteId } from '../../rich-text/sanitize';
 import { isDomElementNode, splitLeadingToolRefs } from './toolRefDom';
 import { cloneDomNodes, domContainsText, getReplySlot, isBlankOrBreak } from './replyDomNodes';
 import { inspectRenderedToolCalls } from '../html/HtmlBlocks';
+import { placeReasoningSegments } from './reasoningSegments';
 
 export type FinishedWorkDomSplit = { work: ChildNode[]; answer: ChildNode[] };
 export type FinishedWorkDomResult = { toolCallIndexes: number[]; split?: FinishedWorkDomSplit };
@@ -112,15 +113,25 @@ const cutAfterCallsDom = (node: ChildNode): [ChildNode[], ChildNode[]] | undefin
 export const splitFinishedWorkDom = (
   dom: readonly ChildNode[],
   baseOpts: HTMLReactParserOptions,
-  hasFoldableCompactions = false
+  foldableCompactions: readonly { afterTool: number }[] = []
 ): FinishedWorkDomResult => {
   const nodes = cloneDomNodes(dom);
   // Later work in a streaming answer cannot swallow a Canvas that already runs in it.
   const firstCanvas = nodes.findIndex((node) => getReplySlot(node)?.kind === 'canvas');
   const workNodes = firstCanvas < 0 ? nodes : nodes.slice(0, firstCanvas);
-  const { indexes, lastNode } = domContainsText(workNodes, MINDROOM_TOOL_REF_ICON)
-    ? inspectRenderedToolCalls(workNodes, baseOpts)
-    : { indexes: [], lastNode: -1 };
+  const inspect = (part: readonly ChildNode[]) =>
+    domContainsText(part, MINDROOM_TOOL_REF_ICON)
+      ? inspectRenderedToolCalls(part, baseOpts)
+      : { indexes: [], lastNode: -1 };
+  const { indexes, lastNode } = inspect(workNodes);
+  const toolCallIndexes =
+    firstCanvas < 0 ? indexes : [...indexes, ...inspect(nodes.slice(firstCanvas)).indexes];
+  const hasFoldableCompactions =
+    foldableCompactions.length > 0 &&
+    (firstCanvas < 0 ||
+      [...placeReasoningSegments(foldableCompactions, toolCallIndexes).keys()].some(
+        (anchor) => anchor === 0 || indexes.includes(anchor)
+      ));
   // Reply slots (like restart notices) aren't an answer on their own.
   const canFoldCompactionsAbove = (answer: ChildNode[]) =>
     hasFoldableCompactions &&
@@ -129,29 +140,25 @@ export const splitFinishedWorkDom = (
     );
   if (lastNode < 0) {
     return canFoldCompactionsAbove(nodes)
-      ? { toolCallIndexes: indexes, split: { work: [], answer: nodes } }
-      : { toolCallIndexes: indexes };
+      ? { toolCallIndexes, split: { work: [], answer: nodes } }
+      : { toolCallIndexes };
   }
   const drawn = new Set(indexes);
   let end = lastNode + 1;
   for (;;) {
     const tail = nodes.slice(end);
     const workTail = firstCanvas < 0 ? tail : workNodes.slice(end);
-    const drawnInTail = domContainsText(workTail, MINDROOM_TOOL_REF_ICON)
-      ? inspectRenderedToolCalls(workTail, baseOpts).lastNode
-      : -1;
+    const drawnInTail = inspect(workTail).lastNode;
     if (drawnInTail < 0) {
       const last = nodes[end - 1];
       const cut = last && cutAfterCallsDom(last);
-      if (!cut) return { toolCallIndexes: indexes };
+      if (!cut) return { toolCallIndexes };
       const work = cloneDomNodes([...nodes.slice(0, end - 1), ...cut[0]]);
       const answer = cloneDomNodes([...cut[1], ...tail]);
-      if (hasCrossHalfFootnote(work, answer)) return { toolCallIndexes: indexes };
+      if (hasCrossHalfFootnote(work, answer)) return { toolCallIndexes };
       const canSplit =
         (hasVisibleWork(work, drawn) && hasVisibleWork(answer)) || canFoldCompactionsAbove(answer);
-      return canSplit
-        ? { toolCallIndexes: indexes, split: { work, answer } }
-        : { toolCallIndexes: indexes };
+      return canSplit ? { toolCallIndexes, split: { work, answer } } : { toolCallIndexes };
     }
     end += drawnInTail + 1;
   }

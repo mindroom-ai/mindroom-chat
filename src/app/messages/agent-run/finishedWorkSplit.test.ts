@@ -5,6 +5,7 @@ import { sanitizeCustomHtml, sanitizeText } from '../../rich-text/sanitize';
 import { splitFinishedWorkDom } from './finishedWorkSplit';
 import { parseRenderedHtml } from './replyDom';
 import { isDomElementNode } from './toolRefDom';
+import { createReplySlotNode, getReplySlot } from './replyDomNodes';
 import backendBodies from '../__fixtures__/backendToolMarkerBodies.json';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 
@@ -56,6 +57,29 @@ describe('splitFinishedWorkDom', () => {
     const result = splitFinishedWorkDom(dom, baseOpts);
     expect(result.toolCallIndexes).toEqual([1, 2]);
     expect(result.split).toBeDefined();
+  });
+
+  it('reports drawn calls after a Canvas without folding them into the preceding work', () => {
+    const html = `${note}${marker('shell', 1)}`;
+    const canvas = createReplySlotNode({ kind: 'canvas', eventId: '$canvas', label: 'Canvas' });
+    const tail = `${marker('grep', 2)}<p>Done.</p>`;
+    const { toolCallIndexes, split: partition } = splitFinishedWorkDom(
+      [...parseRenderedHtml(html, baseOpts), canvas, ...parseRenderedHtml(tail, baseOpts)],
+      baseOpts
+    );
+    expect(toolCallIndexes).toEqual([1, 2]);
+    expect(serializeDom(partition?.work ?? [])).toBe(html);
+    expect(getReplySlot(partition?.answer[0])).toEqual(getReplySlot(canvas));
+    expect(serializeDom(partition?.answer.slice(1) ?? [])).toBe(tail);
+  });
+
+  it('does not create a work fold for a compaction anchored in the stable answer', () => {
+    const canvas = createReplySlotNode({ kind: 'canvas', eventId: '$canvas', label: 'Canvas' });
+    const dom = [canvas, ...parseRenderedHtml(marker('grep', 1), baseOpts)];
+    expect(splitFinishedWorkDom(dom, baseOpts, [{ afterTool: 1 }])).toEqual({
+      toolCallIndexes: [1],
+    });
+    expect(splitFinishedWorkDom(dom, baseOpts, [{ afterTool: 0 }]).split?.work).toEqual([]);
   });
 
   it('returns undefined when the reply ends in a tool marker', () => {

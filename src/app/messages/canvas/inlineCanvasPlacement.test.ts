@@ -127,6 +127,35 @@ describe('inline Canvas projection', () => {
     expect(project([owner, notice]).byReply.size).toBe(0);
   });
 
+  it.each(['m.text', 'm.notice'])(
+    'parks notices through progress edits of a %s primary',
+    (msgtype) => {
+      const owner = reply({ msgtype, [streamKey]: 'streaming' });
+      const notice = canvas();
+      expect(project([owner, notice]).parked).toEqual(new Set(['$request']));
+      replace(owner, { msgtype: 'm.notice', body: 'Progress', [streamKey]: 'streaming' });
+      expect(project([owner, notice]).parked).toEqual(new Set(['$request']));
+      expect(project([owner, notice]).byReply.get('$reply')?.get('$request')).toBe(notice);
+      replace(owner, { msgtype: 'm.text', body: 'Finished', [streamKey]: 'completed' });
+      expect(project([owner, notice]).parked.size).toBe(0);
+      expect(project([owner, notice]).byReply.get('$reply')?.get('$request')).toBe(notice);
+    }
+  );
+
+  it('does not treat an action-bearing notice as an original or revised reply body', () => {
+    const actionNotice = {
+      msgtype: 'm.notice',
+      body: 'An action rather than a reply',
+      'io.mindroom.ui_action': { action: 'open_panel' },
+      [streamKey]: 'streaming',
+    };
+    const notice = canvas();
+    expect(project([reply(actionNotice), notice]).byReply.size).toBe(0);
+    const owner = reply();
+    replace(owner, actionNotice);
+    expect(project([owner, notice]).byReply.size).toBe(0);
+  });
+
   it('releases parking when a newer encrypted finish has not applied to the reply yet', () => {
     const owner = reply({ [streamKey]: 'streaming' }, { event_id: '$sealed-reply' });
     const notice = canvas();

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -45,6 +45,19 @@ describe.skipIf(!mindroomCheckout)('shared backend fixture parity', () => {
       readFileSync(source, 'utf8')
     );
   });
+
+  const placementCapability = 'tests/test_inline_canvas_placement_contract.py';
+  it.skipIf(!mindroomCheckout || !existsSync(join(mindroomCheckout, placementCapability)))(
+    'matches the backend inline Canvas placement fixture',
+    () => {
+      if (!mindroomCheckout) throw new Error('E2E_MINDROOM_CHECKOUT is required');
+      const source = join(mindroomCheckout, 'tests/fixtures/inline-canvas-placement-v1.json');
+      const target = 'src/app/ui-actions/__fixtures__/inline-canvas-placement-v1.json';
+      expect(readChatFixture(target), `Fixture drift: copy ${source} to ${target}`).toBe(
+        readFileSync(source, 'utf8')
+      );
+    }
+  );
 
   it.skipIf(!chatUiContractFixture)('matches the generated Chat UI contract', () => {
     if (!chatUiContractFixture) throw new Error('CHAT_UI_CONTRACT_FIXTURE is required');
