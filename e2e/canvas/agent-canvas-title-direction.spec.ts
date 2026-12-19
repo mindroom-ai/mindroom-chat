@@ -10,7 +10,7 @@ import {
 
 // A canvas title an agent wrote reads in its own direction, as a thread title does: in the
 // English interface the Arabic title "لوحة التخطيط deploy.yaml للإطلاق" reads right to left in
-// the panel's header and in the thread's canvas line, so its first word stays at the right and
+// the panel's header and in the thread's separate canvas notice, so its first word stays at the right and
 // the file name keeps its place between the Arabic words. CANVAS_DIRECTION_SHOTS names a
 // directory for a screenshot.
 test.describe.configure({ timeout: 300_000 });
@@ -56,13 +56,19 @@ test(
     await expect(panel).toBeVisible();
 
     const header = panel.getByText(TITLE, { exact: true });
+    // A visible notice or shortcut title keeps its direction. A flowing canvas instead has a name.
     const line = open
       .getByText(TITLE, { exact: true })
-      .or(page.locator('[data-canvas-notice-title]').getByText(TITLE, { exact: true }));
+      .or(page.locator('[data-canvas-notice-title]').getByText(TITLE, { exact: true }))
+      .first();
     await expect(header).toBeVisible();
-    await expect(line.first()).toBeVisible();
     expect(await reading(header)).toEqual({ direction: 'rtl', firstWordRight: true });
-    expect(await reading(line.first())).toEqual({ direction: 'rtl', firstWordRight: true });
+    if (await line.count()) {
+      await expect(line).toBeVisible();
+      expect(await reading(line)).toEqual({ direction: 'rtl', firstWordRight: true });
+    } else {
+      await expect(page.getByRole('group', { name: TITLE, exact: true })).toBeVisible();
+    }
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${testInfo.project.name}-canvas.png` });
   }
 );

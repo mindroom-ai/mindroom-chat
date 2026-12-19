@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
-import { sendRoomMessage } from '../helpers/matrix';
-import { openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
+import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { closePanel, openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
 
 // An inline canvas (`inline: true` on the request) shows its page in the thread, in a frame that
 // fits the page's height as the page changes, and leaves the side panel closed until the user opens
@@ -38,34 +38,257 @@ const sendInlineCanvas = (
 const frameHeight = (page: Page, title: string) => async () =>
   (await page.locator(`iframe[title="${title}"]`).boundingBox())?.height ?? 0;
 
-test('an inline canvas fits its page in the thread and leaves the panel closed', async ({
+const noteInput = (host: Locator) =>
+  host.frameLocator('iframe').frameLocator('iframe').getByRole('textbox', { name: 'Note' });
+
+test('a themed canvas flows flush with the reply and opens by keyboard', async ({
   context,
   page,
 }) => {
   const room = await openPanelRoom(context, page);
+  const reply = 'Here is the mockup.';
+  const title = 'لوحة التخطيط deploy.yaml للإطلاق';
+  await sendRoomMessage(HOMESERVER, room.agent.accessToken, room.roomId, {
+    msgtype: 'm.text',
+    body: reply,
+    'm.relates_to': { rel_type: 'm.thread', event_id: room.rootId },
+  });
   await sendInlineCanvas(
     room,
-    'Flow mockup',
-    '<div style="height:400px;border:1px solid var(--mr-border)">Flow mockup body</div>'
+    title,
+    `<div style="height:400px;border:1px solid var(--mr-border)">Flow mockup body
+      <input id="editor" aria-label="Editor">
+    </div><script>
+      document.getElementById('editor').addEventListener('keydown', (event) => {
+        if (event.key === 'Tab') event.preventDefault();
+      });
+    </script>`
   );
-  const frame = page.locator('iframe[title="Flow mockup"]');
+  const canvas = page.getByRole('group', { name: title, exact: true });
+  const frame = canvas.locator('iframe');
   await expect(frame).toBeVisible({ timeout: 60_000 });
-  // 400px of content, its 1px border and the page's 8px gutter above and below.
-  await expect.poll(frameHeight(page, 'Flow mockup'), { timeout: 20_000 }).toBe(418);
-  await expect(
-    page
-      .frameLocator('iframe[title="Flow mockup"]')
-      .frameLocator('iframe')
-      .getByText('Flow mockup body')
-  ).toBeVisible();
+  await expect(frame).toHaveAttribute('title', title);
+  await expect(canvas.locator('[data-canvas-notice-title]')).toHaveCount(0);
+  await expect(canvas).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(canvas).toHaveCSS('border-top-width', '0px');
+  await expect(canvas).toHaveCSS('margin-block-start', '0px');
+  // 400px of content and its own 1px border, without Chat adding a gutter or header.
+  await expect.poll(frameHeight(page, title), { timeout: 20_000 }).toBe(402);
+  const content = frame.contentFrame().frameLocator('iframe').getByText('Flow mockup body');
+  const bounds = (await content.boundingBox())!;
+  const groupBounds = (await canvas.boundingBox())!;
+  const replyBounds = (await page.getByText(reply, { exact: true }).boundingBox())!;
+  expect(bounds.x).toBeCloseTo(replyBounds.x, 0);
+  expect(bounds.y).toBeCloseTo(groupBounds.y, 0);
+  expect(replyBounds.y + replyBounds.height).toBeLessThanOrEqual(bounds.y);
 
-  await page.waitForTimeout(1_500);
-  await expect(panelLocator(page, 'canvas')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Open canvas', exact: true }).last().click();
-  await expect(panelLocator(page, 'canvas')).toBeVisible({ timeout: 30_000 });
+  const panel = panelLocator(page, 'canvas');
+  await expect(panel).toHaveCount(0);
+  const info = canvas.getByRole('button', { name: /^Interactive panel from / });
+  const open = canvas.getByRole('button', { name: 'Open canvas', exact: true });
+  const tip = page.getByRole('tooltip');
+  for (const button of [info, open])
+    expect((await button.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+  await info.hover();
+  await expect(tip).toContainText('It cannot access your account');
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+  const row = page.locator('[data-message-reading-row]').filter({ has: canvas });
+  const sender = row.locator('button[data-user-id]');
+  const start = (await sender.isVisible()) ? sender : row;
+  await start.focus();
+  await expect(start).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(info).toBeFocused();
+  await expect(tip).toContainText('what you enter here may leave this page');
+  await page.keyboard.press('Tab');
+  await expect(open).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await expect(canvas.getByRole('status')).toHaveText('Shown in the panel');
+  await expect(frame).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 
-test('an inline canvas follows absolutely positioned content through transitions as it grows and shrinks', async ({
+test('closing the desktop panel returns its latest input to the only running canvas', async ({
+  context,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const room = await openPanelRoom(context, page);
+  const title = 'Desktop canvas handoff';
+  const channel = 'inline-canvas-handoff';
+  const report = await page.evaluateHandle((channel) => {
+    const live = new WeakSet<Window>();
+    const counts = { inline: 0, panel: 0, overlap: false };
+    const child = (selector: string) =>
+      document.querySelector<HTMLIFrameElement>(selector)?.contentWindow?.frames[0];
+    addEventListener('message', (event) => {
+      if (event.origin !== 'null' || event.data !== channel) return;
+      const inline = child('[data-inline-canvas] iframe');
+      const panel = child('[data-testid="resizable-canvas-panel"] iframe');
+      if (inline && event.source === inline && !live.has(inline)) {
+        live.add(inline);
+        counts.inline++;
+      }
+      if (panel && event.source === panel && !live.has(panel)) {
+        live.add(panel);
+        counts.panel++;
+      }
+      // A sandboxed child must have executed script while both browsing contexts were attached.
+      if (inline && panel && live.has(inline) && live.has(panel)) counts.overlap = true;
+    });
+    return counts;
+  }, channel);
+  await sendInlineCanvas(
+    room,
+    title,
+    `<input id="note" aria-label="Note"><script>
+      const report = () => window.top.postMessage('${channel}', '*');
+      report();
+      setInterval(report, 10);
+    </script>`
+  );
+  const canvas = page.getByRole('group', { name: title, exact: true });
+  const panel = panelLocator(page, 'canvas');
+  await expect.poll(() => report.evaluate((counts) => counts.inline)).toBe(1);
+  await noteInput(canvas).fill('Earlier inline value');
+  await canvas.getByRole('button', { name: 'Open canvas', exact: true }).click();
+  await expect.poll(() => report.evaluate((counts) => counts.panel)).toBe(1);
+  await expect(panel.and(page.locator('[data-panel-motion]'))).toHaveCount(0);
+  await expect(noteInput(panel)).toHaveValue('Earlier inline value');
+  await noteInput(panel).fill('Latest panel value');
+  await closePanel(page, 'canvas');
+  await expect(noteInput(canvas)).toHaveValue('Latest panel value');
+  await expect.poll(() => report.evaluate((counts) => counts.inline)).toBe(2);
+  expect(await report.evaluate((counts) => counts.overlap)).toBe(false);
+});
+
+test('switching the desktop canvas preserves the previous panel input', async ({
+  context,
+  page,
+}) => {
+  const room = await openPanelRoom(context, page);
+  const html = '<input id="note" aria-label="Note">';
+  await sendInlineCanvas(room, 'First canvas', html);
+  await sendInlineCanvas(room, 'Second canvas', html);
+  const first = page.getByRole('group', { name: 'First canvas', exact: true });
+  const second = page.getByRole('group', { name: 'Second canvas', exact: true });
+  const panel = panelLocator(page, 'canvas');
+  const open = (canvas: Locator) =>
+    canvas.getByRole('button', { name: 'Open canvas', exact: true });
+  await noteInput(first).fill('Earlier inline value');
+  await open(first).click();
+  await expect(noteInput(panel)).toHaveValue('Earlier inline value');
+  await expect(open(second)).toBeVisible();
+  await expect(panel.and(page.locator('[data-panel-motion]'))).toHaveCount(0);
+  await noteInput(panel).fill('Latest before switching');
+  await open(second).click();
+  await expect(panel.getByText('Second canvas', { exact: true })).toBeVisible();
+  await expect(noteInput(first)).toHaveValue('Latest before switching');
+  await expect(noteInput(panel)).toHaveValue('');
+});
+
+test.describe('on touch', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('shows the whole Matrix ID for a copied canvas agent name on a phone', async ({
+    context,
+    page,
+  }) => {
+    const room = await openPanelRoom(context, page);
+    const name = `مساعد ${'Planning'.repeat(11)}`;
+    await Promise.all(
+      [room.agent, room.viewer].map(({ userId, accessToken }) =>
+        matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(userId)}/displayname`, {
+          method: 'PUT',
+          accessToken,
+          body: JSON.stringify({ displayname: name }),
+        })
+      )
+    );
+    const title = 'Project notes';
+    await sendInlineCanvas(room, title, '<p>Track the milestones</p>');
+    const canvas = page.getByRole('group', { name: title, exact: true });
+    const info = canvas.getByRole('button', { name: /^Interactive panel from / });
+    const open = canvas.getByRole('button', { name: 'Open canvas', exact: true });
+    await expect(info).toContainText(name);
+    await expect.poll(() => info.getAttribute('aria-label')).toContain(room.agent.userId);
+    await open.scrollIntoViewIfNeeded();
+    expect(
+      await info.evaluate((button, id) => {
+        const label = button.querySelector('bdi')?.parentElement;
+        const suffix = [...(label?.childNodes ?? [])].find(
+          (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.includes(id)
+        );
+        const offset = suffix?.textContent?.indexOf(id) ?? -1;
+        if (!label || !suffix || offset < 0) return false;
+        const bounds = label.getBoundingClientRect();
+        const range = document.createRange();
+        range.setStart(suffix, offset);
+        range.setEnd(suffix, offset + id.length);
+        const fragments = [...range.getClientRects()];
+        return (
+          fragments.length > 0 &&
+          fragments.every(
+            (rect) =>
+              rect.width > 0 &&
+              rect.left >= Math.max(bounds.left, 0) - 1 &&
+              rect.right <= Math.min(bounds.right, document.documentElement.clientWidth) + 1 &&
+              rect.top >= bounds.top - 1 &&
+              rect.bottom <= bounds.bottom + 1
+          )
+        );
+      }, room.agent.userId)
+    ).toBe(true);
+    expect(await canvas.evaluate((box) => box.scrollWidth <= box.clientWidth + 1)).toBe(true);
+    await expect(open).toBeInViewport({ ratio: 1 });
+    await open.tap();
+    await expect(panelLocator(page, 'canvas')).toBeVisible();
+  });
+
+  test('the canvas disclosure dismisses on input tap and panel close restores the page @webkit', async ({
+    context,
+    page,
+  }) => {
+    const room = await openPanelRoom(context, page);
+    const title = 'Field notes';
+    await sendInlineCanvas(
+      room,
+      title,
+      `<p style="height:60px;margin:12px 0 20px;display:flex;align-items:end"><input id="note" aria-label="Note"></p>`
+    );
+    const canvas = page.getByRole('group', { name: title, exact: true });
+    const frame = canvas.locator('iframe');
+    const input = noteInput(canvas);
+    // The first and last child margins still fit inside the body without padding to contain them.
+    await expect.poll(frameHeight(page, title), { timeout: 30_000 }).toBe(92);
+    const info = canvas.getByRole('button', { name: /^Interactive panel from / });
+    const open = canvas.getByRole('button', { name: 'Open canvas', exact: true });
+    const tip = page.getByRole('tooltip');
+    for (const button of [info, open])
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await info.tap();
+    await expect(tip).toContainText('what you enter here may leave this page');
+    await expect(info).toHaveAttribute('aria-describedby');
+    await input.tap();
+    await expect(input).toBeFocused();
+    await page.keyboard.type('Remember this');
+    await expect(input).toHaveValue('Remember this');
+    await expect(input).toBeFocused();
+    await expect(tip).toBeHidden();
+    await expect(info).not.toHaveAttribute('aria-describedby');
+    await open.tap();
+    const panel = panelLocator(page, 'canvas');
+    await expect(panel).toBeVisible({ timeout: 30_000 });
+    await expect(frame).toHaveCount(0);
+    await expect(noteInput(panel)).toHaveValue('Remember this');
+    await panel.getByRole('button', { name: 'Close canvas', exact: true }).tap();
+    await expect(input).toHaveValue('Remember this');
+  });
+});
+
+test('an inline canvas follows absolutely positioned content as it grows, shrinks, and disappears', async ({
   context,
   page,
 }) => {
@@ -73,8 +296,11 @@ test('an inline canvas follows absolutely positioned content through transitions
   await sendInlineCanvas(
     room,
     'Positioned mockup',
-    `<div id="box" style="position:absolute;top:0;left:0;right:0;height:400px;transition:height 0.3s linear">
+    `<style>@layer { :where(body.revealed) { display: block } }</style>
+    <div id="box" style="position:absolute;top:0;left:0;right:0;height:400px;transition:height 0.3s linear">
       <button id="toggle" onclick="box.style.height = box.style.height === '700px' ? '250px' : '700px'">Resize</button>
+      <button onclick="box.hidden = true">Hide content</button>
+      <button onclick="document.body.hidden = true">Hide page</button>
     </div>`
   );
   await expect(page.locator('iframe[title="Positioned mockup"]')).toBeVisible({ timeout: 60_000 });
@@ -85,14 +311,30 @@ test('an inline canvas follows absolutely positioned content through transitions
   await page.waitForTimeout(1_000);
   expect(await height()).toBe(400);
 
-  const toggle = page
-    .frameLocator('iframe[title="Positioned mockup"]')
-    .frameLocator('iframe')
-    .getByRole('button', { name: 'Resize' });
+  const inner = page.frameLocator('iframe[title="Positioned mockup"]').frameLocator('iframe');
+  const toggle = inner.getByRole('button', { name: 'Resize' });
   await toggle.click();
   await expect.poll(height, { timeout: 10_000 }).toBe(700);
   await toggle.click();
   await expect.poll(height, { timeout: 10_000 }).toBe(250);
+  const hidePage = inner.getByText('Hide page', { exact: true });
+  await hidePage.focus();
+  await expect(hidePage).toBeFocused();
+  await hidePage.press('Enter');
+  await expect(inner.locator('#box')).toBeHidden();
+  await expect(hidePage).not.toBeFocused();
+  await expect.poll(height, { timeout: 10_000 }).toBe(80);
+  const body = inner.locator('body');
+  await body.evaluate((body) => {
+    body.classList.add('revealed');
+    body.removeAttribute('hidden');
+  });
+  await expect(body).toHaveCSS('display', 'block');
+  await expect(toggle).toBeVisible();
+  await expect.poll(height, { timeout: 10_000 }).toBe(250);
+  await inner.getByRole('button', { name: 'Hide content' }).click();
+  await expect(inner.locator('#box')).toBeHidden();
+  await expect.poll(height, { timeout: 10_000 }).toBe(80);
 });
 
 // A website preview (raw, or with its own width) is laid out in a 16:10 browser window, 568 to 1080
@@ -344,7 +586,7 @@ const setPageZoom = (page: Page, pageZoom: number) =>
     window.dispatchEvent(new StorageEvent('storage', { key: 'settings' }));
   }, pageZoom);
 
-test('inline and panel canvases follow pageZoom and keep Open canvas in the inline header', async ({
+test('inline and panel canvases follow pageZoom and keep Open canvas below the page', async ({
   context,
   page,
 }) => {
@@ -358,18 +600,18 @@ test('inline and panel canvases follow pageZoom and keep Open canvas in the inli
   await expect(frame).toBeVisible({ timeout: 60_000 });
   await expect.poll(frameHeight(page, 'Zoom card'), { timeout: 20_000 }).toBe(400);
 
-  // Open canvas sits in the card header above the iframe.
-  const openButton = page.getByRole('button', { name: 'Open canvas', exact: true }).last();
+  // Open canvas stays outside the iframe, where the app owns it.
+  const openButton = page
+    .getByRole('group', { name: 'Zoom card', exact: true })
+    .getByRole('button', { name: 'Open canvas', exact: true });
   await expect(openButton).toBeVisible();
   const buttonBox = (await openButton.boundingBox())!;
   const initialFrameBox = (await frame.boundingBox())!;
-  expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(initialFrameBox.y);
+  expect(buttonBox.y).toBeGreaterThanOrEqual(initialFrameBox.y + initialFrameBox.height);
 
   // At 50% page zoom the inline canvas scales visually to half height while filling the column.
   await setPageZoom(page, 50);
-  await expect
-    .poll(() => page.evaluate(() => document.documentElement.style.fontSize))
-    .toBe('50%');
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('50%');
   await expect.poll(frameHeight(page, 'Zoom card'), { timeout: 20_000 }).toBeCloseTo(200, 0);
   const zoomedBoxHeight = (await frame.locator('xpath=..').boundingBox())?.height ?? 0;
   expect(zoomedBoxHeight).toBeCloseTo(200, 0);

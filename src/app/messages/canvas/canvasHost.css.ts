@@ -1,5 +1,6 @@
 import { keyframes, style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
+import { TouchControl } from '../../ui/kit/Fields.css';
 import { footerInset } from '../../ui/styles/RoomOverlay.css';
 
 const countdown = keyframes({
@@ -222,9 +223,27 @@ export const InlineCardInfo = style({
   },
 });
 
-export const InlineCardAction = style({
-  flexShrink: 0,
+export const InlineFlow = style({ display: 'flex', flexDirection: 'column' });
+
+// Keep the trusted controls first in reading and Tab order, before the sandbox can take focus.
+export const InlineFlowBody = style({ order: -1 });
+
+export const InlineFooter = style({
+  alignItems: 'center',
+  display: 'flex',
+  gap: config.space.S100,
 });
+
+export const InlineFooterInfo = style([
+  InlineCardInfo,
+  TouchControl,
+  {
+    gap: config.space.S100,
+    minInlineSize: 0,
+    opacity: 1,
+    '@media': { '(pointer: coarse)': { minInlineSize: 44 } },
+  },
+]);
 
 export const InlineCardNote = style({
   backgroundColor: color.SurfaceVariant.Container,
