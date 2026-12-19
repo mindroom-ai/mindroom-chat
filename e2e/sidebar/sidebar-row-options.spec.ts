@@ -1,4 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { PAGE_ZOOM_MAX, PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
+import { expectPageZoom, setInlinePageZoom } from '../helpers/hitAreas';
 import { buildLoginPath } from '../env';
 import { matrixFetch, sendStateEvent } from '../helpers/matrix';
 import { createRoom } from '../helpers/createRoom';
@@ -125,6 +127,32 @@ test.beforeEach(async () => {
     !(await disposableHomeserverIsUp()),
     `No homeserver at ${HOMESERVER}; run \`just hs-up\``
   );
+});
+
+test.describe('coarse room navigation', () => {
+  test.use({ hasTouch: true });
+
+  test('keeps the room branch elbow centered on its link at both zoom limits @webkit', async ({
+    page,
+  }) => {
+    test.slow();
+    await openRoom(page, await setUp('branch_touch', true));
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const link = pageNav(page).getByRole('link', { name: 'Milestones', exact: true });
+    await expect(link).toBeVisible();
+    for (const zoom of [PAGE_ZOOM_MIN, PAGE_ZOOM_MAX]) {
+      await setInlinePageZoom(page, zoom);
+      await expectPageZoom(page, zoom);
+      const delta = await link.evaluate((element) => {
+        const item = element.closest('[data-sub-rooms-of] > div')!;
+        const elbow = getComputedStyle(item, '::after');
+        const row = element.getBoundingClientRect();
+        const center = row.top + row.height / 2 - item.getBoundingClientRect().top;
+        return parseFloat(elbow.insetBlockStart) + parseFloat(elbow.blockSize) - center;
+      });
+      expect(Math.abs(delta)).toBeLessThanOrEqual(1);
+    }
+  });
 });
 
 for (const direction of ['ltr', 'rtl'] as const) {

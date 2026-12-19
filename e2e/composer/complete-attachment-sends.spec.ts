@@ -568,6 +568,33 @@ test('a spoiler photo clips its blur until revealed', async ({ page }) => {
 test.describe('on a narrow touchscreen', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 } });
 
+  test('contains an unloaded short photo View target at minimum Page Zoom @webkit', async ({
+    page,
+  }) => {
+    await seedSettings(page, { mediaAutoLoad: false });
+    const world = await setup(page, 'short_photo_view', 'classic');
+    const filename = 'short-chart.png';
+    await sendFiles(page, footerOf(page, 'room'), [imageFile(filename, shortPng)]);
+    const event = await eventByBody(world, filename);
+    await setInlinePageZoom(page, PAGE_ZOOM_MIN);
+    await expectPageZoom(page, PAGE_ZOOM_MIN);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const view = rowOf(page, event.event_id).getByRole('button', { name: `View ${filename}` });
+    await expect(view).toBeVisible();
+    const bounds = await view.evaluate((element) => {
+      const target = element.getBoundingClientRect();
+      const frame = element.parentElement!.parentElement!.getBoundingClientRect();
+      return {
+        height: target.height,
+        before: target.top - frame.top,
+        after: frame.bottom - target.bottom,
+      };
+    });
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.before).toBeGreaterThanOrEqual(-0.5);
+    expect(bounds.after).toBeGreaterThanOrEqual(-0.5);
+  });
+
   test('photos stay side by side and a hold reveals only that photo’s actions', async ({
     page,
   }) => {

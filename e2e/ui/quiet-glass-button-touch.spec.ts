@@ -152,13 +152,14 @@ const expectBoxedHits = async (button: Locator, snapOutsideTop = false) => {
     .toEqual(Array.from({ length: 4 }, () => ({ inside: true, outside: false })));
 };
 
-// Font loading, Page Zoom and the active option's scrollIntoView can all move these edges.
+// The phone FormSheet can move as a unit while its Folds modal ancestor enters.
 const waitForForkRows = async (list: Locator) => {
-  await list.page().evaluate(() => document.fonts.ready.then(() => undefined));
   await expect
     .poll(
       () =>
         list.evaluate(async (node) => {
+          const ancestors: Element[] = [];
+          for (let el: Element | null = node; el; el = el.parentElement) ancestors.push(el);
           const sample = () =>
             JSON.stringify({
               rects: [node, ...Array.from(node.querySelectorAll('[role="option"]'))].map((el) => {
@@ -167,11 +168,21 @@ const waitForForkRows = async (list: Locator) => {
               }),
               scroll: [node.scrollLeft, node.scrollTop, scrollX, scrollY],
             });
+          const finiteMotion = ({ effect, pending, playState }: Animation) =>
+            (pending || playState === 'running') &&
+            Number.isFinite(effect?.getComputedTiming().endTime);
+          const moving = () =>
+            document.fonts.status === 'loading' ||
+            ancestors.some((el) => el.getAnimations().some(finiteMotion));
+          const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
           const before = sample();
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          return sample() === before;
+          if (moving()) return false;
+          await nextFrame();
+          if (sample() !== before || moving()) return false;
+          await nextFrame();
+          return sample() === before && !moving();
         }),
-      { message: 'Fork scrollport and option bounds agree across frames' }
+      { message: 'Fork rows stay at the same fractional bounds after the sheet settles' }
     )
     .toBe(true);
 };
@@ -256,6 +267,36 @@ for (const phone of [false, true]) {
           expect(await measureHitAreas(page, months)).toEqual({ checked: 2, misses: [] });
           await expectNoCompetingHits(months);
         }
+      });
+    }
+
+    if (phone) {
+      test('forces the coarse button face and its label to system colors', async ({ page }) => {
+        await page.goto(`${path}?buttonRollout`);
+        const button = page.getByRole('button', { name: 'Review warning' });
+        const label = button.getByText('Review warning', { exact: true });
+        const authorColor = 'rgb(255, 0, 221)';
+        await label.evaluate((element, color) => {
+          (element as HTMLElement).style.color = color;
+        }, authorColor);
+        await expect(label).toHaveCSS('color', authorColor);
+
+        await page.emulateMedia({ forcedColors: 'active' });
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+        const colors = await button.evaluate((element) => {
+          const probe = document.createElement('span');
+          probe.style.cssText =
+            'position:absolute;visibility:hidden;background-color:ButtonFace;color:ButtonText';
+          document.body.append(probe);
+          const system = getComputedStyle(probe);
+          const face = getComputedStyle(element.firstElementChild!);
+          return {
+            actual: [face.backgroundColor, face.color, face.borderTopColor],
+            system: [system.backgroundColor, system.color, system.color],
+          };
+        });
+        expect(colors.actual).toEqual(colors.system);
+        await expect(label).not.toHaveCSS('color', authorColor);
       });
     }
 

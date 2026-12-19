@@ -219,7 +219,7 @@ export const Jump = style([
     },
   },
 ]);
-globalStyle(`${Jump} > span`, wrap);
+export const JumpLabel = style(wrap);
 export const Calls = style([
   List,
   {

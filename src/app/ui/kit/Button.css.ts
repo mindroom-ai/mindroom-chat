@@ -63,6 +63,7 @@ const insetFace: StyleRule = {
   transition,
 };
 const systemFace = {
+  forcedColorAdjust: 'auto' as const,
   backgroundColor: 'ButtonFace',
   borderColor: 'ButtonText',
   color: 'ButtonText',

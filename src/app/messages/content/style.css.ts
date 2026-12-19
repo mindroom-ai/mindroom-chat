@@ -2,6 +2,7 @@ import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, DefaultReset, toRem } from 'folds';
 import { ButtonFace } from '../../ui/kit/Button.css';
 import { glassShadow, glassSurface, surfaceContainer } from '../../ui/styles/Glass.css';
+import { MIN_TARGET } from '../../ui/styles/touchTarget';
 
 // Layers over an image or video thumbnail: the media fills the base, overlays sit on top.
 const fillParent = { width: '100%', height: '100%' } as const;
@@ -31,7 +32,11 @@ export const PhotoTraySpace = style({
   maxInlineSize: '100%',
   selectors: { [`&:has(> ${PhotoFrame})`]: { minBlockSize: shortPhotoSpace } },
 });
-export const PhotoUnavailable = style({ minBlockSize: '2.5rem' });
+const unavailablePhotoSpace = '2.5rem';
+export const PhotoUnavailable = style({
+  minBlockSize: unavailablePhotoSpace,
+  '@media': { [coarse]: { minBlockSize: `max(${unavailablePhotoSpace}, ${MIN_TARGET})` } },
+});
 export const PhotoFilename = style({ display: 'block', overflowWrap: 'anywhere' });
 
 export const PhotoActions = style([

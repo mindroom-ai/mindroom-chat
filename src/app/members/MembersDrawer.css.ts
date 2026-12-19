@@ -185,12 +185,12 @@ export const InviteIdentity = style({
 
 export const InviteButton = style({
   flexShrink: 0,
+  selectors: { '&[aria-disabled="true"]': { opacity: config.opacity.Disabled } },
 });
 
 /** The button once the invitation went out: a confirmation, not dimmed like a control turned off. */
 export const InviteSent = style({
-  vars: { [config.opacity.Disabled]: '1' },
-  selectors: { '&[aria-disabled="true"]': { cursor: 'default' } },
+  selectors: { '&&[aria-disabled="true"]': { opacity: 1, cursor: 'default' } },
 });
 
 /** Read by screen readers only: the line that says an invitation went out. */
