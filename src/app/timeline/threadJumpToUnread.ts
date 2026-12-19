@@ -56,14 +56,14 @@ export const useThreadJumpToUnread = (options: {
   openFold: (id: string) => void;
   targets: ThreadTargetCommands;
 }) => {
-  const { visit, room, threadId, thread, viewerId, bare, scrollElement } = options;
+  const { visit, room, threadId, thread, viewerId, bare, scrollElement, range } = options;
   const [marker] = useViewScopedState(visit, () => {
     if (!bare || !viewerId) return undefined;
     const boundary = exactThreadReceiptState(room, viewerId, threadId, { thread });
     // An unproven threaded target is not evidence of either read or unread history.
     const targets = threadedReceiptEventIds(room, viewerId, threadId, thread);
     if ([...targets].some((id) => !boundary.readPositions.has(id))) return undefined;
-    return { boundary, landing: '' as string | null, dismissed: false, jumping: false };
+    return { boundary, landing: '', dismissed: false, jumping: false };
   });
   const [shown, setShown] = useState<typeof marker>();
   const latest = useLatestRef({ ...options, marker });
@@ -88,14 +88,12 @@ export const useThreadJumpToUnread = (options: {
     if (options.findOpen) return dismiss();
     if (!options.ready || !thread || !viewerId || !scrollElement?.clientHeight || marker.jumping)
       return;
-    if (marker.landing === '')
-      marker.landing =
-        getUnreadThreadReply(thread, viewerId, undefined, undefined, marker.boundary)?.getId() ??
-        null;
+    marker.landing ||=
+      getUnreadThreadReply(thread, viewerId, undefined, undefined, marker.boundary)?.getId() ?? '';
+    if (!marker.landing) return dismiss();
     const id = first(options);
     if (!id) return setShown(undefined);
     const row = getEventElementById(scrollElement, id);
-    const { range } = options;
     const index = options.indexOf(id);
     const above = row
       ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1

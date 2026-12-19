@@ -459,16 +459,18 @@ const useThreadJumpTarget = (o: Options) => {
       scrollToElement(row, {
         align: startsAtTop ? 'start' : 'center',
         behavior: 'instant',
-        stopInView: !startsAtTop,
         // A wrapped row can shrink enough that the old offset hides it entirely.
-        offset: (restoreOffset ?? 0) <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
+        ...(restoreOffset === undefined
+          ? { stopInView: !startsAtTop }
+          : { offset: restoreOffset <= -row.getBoundingClientRect().height ? 0 : restoreOffset }),
       });
     }
     if (row || target.attempts >= THREAD_TARGET_ATTEMPTS) {
       threadTargets.complete(requestId, !!row);
       return;
     }
-    scrollThreadEventIntoView?.(eventId, startsAtTop ? 'start' : undefined);
+    if (startsAtTop) scrollThreadEventIntoView?.(eventId, 'start');
+    else scrollThreadEventIntoView?.(eventId);
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
