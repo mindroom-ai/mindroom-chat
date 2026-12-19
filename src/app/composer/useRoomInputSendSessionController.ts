@@ -455,6 +455,13 @@ const clearReplyDraftForSession = (session: SendSession) => {
   if (session.replyCleared) return;
 
   session.replyCleared = true;
+  const recovery = session.draft?.recovery;
+  const selection = recovery?.reply;
+  if (recovery?.adopted && selection && selection.value === session.replyDraft) {
+    if (recovery.store.get(selection.atom) === selection.value)
+      recovery.store.set(selection.atom, undefined);
+    return;
+  }
   session.composer.clearReplyDraft({
     roomId: session.roomId,
     replyDraft: session.replyDraft,

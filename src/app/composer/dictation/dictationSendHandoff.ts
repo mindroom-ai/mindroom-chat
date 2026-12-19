@@ -276,8 +276,9 @@ export const handoffComposerDictationSend = (
   const tracksEnrollment =
     stagedSnapshot.length > 0 &&
     attachments.snapshot(roomId).enrolled.some((entry) => entry.file === stagedSnapshot[0]!.file);
-  // A model wait can outlive this account's composer. Leave the reply kept until delivery.
-  if (replyDraft && !params.modelChange) params.clearReplyDraft({ roomId, replyDraft });
+  // Model waits and adopted batches keep the exact reply selection until delivery.
+  if (replyDraft && !params.modelChange && !params.recovery?.adopted)
+    params.clearReplyDraft({ roomId, replyDraft });
   params.resetComposer();
   params.stopTyping();
   ask?.onSendingChange?.(true);
@@ -439,7 +440,7 @@ export const startDetachedDictationSend = (
     try {
       if (hasDocContent(fragment)) restoreTextFragment(fragment);
       const owner = getMountedOwner(store, ownerKey);
-      if (replyDraft && !modelChange) {
+      if (replyDraft && !modelChange && !input.recovery?.adopted) {
         if (owner) owner.restoreReplyDraft(replyDraft);
         else input.restoreReplyDraft(replyDraft);
       }
@@ -859,7 +860,11 @@ export const startDetachedDictationSend = (
         batch: { fileItems: sendStaged },
         completeWithinCall:
           isDeferredSend && Boolean(input.prepareAttachmentsForSend && sendStaged.length),
-        capturedDraft: { fragment: mergedFallback, recovery: input.recovery },
+        capturedDraft: {
+          fragment: mergedFallback,
+          fragmentOnDispose: input.recovery && journalId ? input.docSnapshot : undefined,
+          recovery: input.recovery,
+        },
         onUploadSent: (file) => {
           const paste = sendStaged.find((item) => item.file === file)?.metadata
             .mindroomPasteAttachment;

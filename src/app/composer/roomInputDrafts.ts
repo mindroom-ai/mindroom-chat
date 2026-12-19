@@ -566,6 +566,9 @@ const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
   Array.isArray(item) ? item : [item];
 
 // One token follows an adopted batch through board moves and item replacement.
+/** Reply for the exact in-memory caption offer, never persisted with the text. */
+export const parkedUploadReplies = new WeakMap<Descendant[], () => IReplyDraft | undefined>();
+
 export type AdoptedCaption = { draftKey: string };
 export const adoptedCaptionOf = new WeakMap<TUploadItem, AdoptedCaption>();
 

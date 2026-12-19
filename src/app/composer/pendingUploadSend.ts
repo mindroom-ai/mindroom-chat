@@ -10,15 +10,17 @@ export type PendingUploadStop = 'restore' | 'dispose';
 
 export type SendDraftSnapshot = {
   fragment?: Descendant[];
+  /** Typed text only when the paused dictation journal still owns the transcript. */
+  fragmentOnDispose?: Descendant[];
   recovery?: UploadDraftRecovery;
   /** Kept by the recorder or deferred dictation journal, not by the attachment board. */
   externalVoice?: TUploadContent;
 };
 
-export const takeSendDraftSnapshot = (draft?: SendDraftSnapshot): Descendant[] | undefined => {
+export const takeSendDraftSnapshot = (draft?: SendDraftSnapshot, stop?: PendingUploadStop) => {
   if (!draft) return undefined;
-  const { fragment } = draft;
-  draft.fragment = undefined;
+  const fragment = (stop === 'dispose' ? draft.fragmentOnDispose : undefined) ?? draft.fragment;
+  draft.fragment = draft.fragmentOnDispose = undefined;
   return fragment;
 };
 export type PendingUploadSend = {

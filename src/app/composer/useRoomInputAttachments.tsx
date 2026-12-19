@@ -29,9 +29,11 @@ import {
   belongsToAdoptedDraft,
   captureDraftGeneration,
   composerOfferAtom,
+  composerReplyDraftAtom,
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   discardStagedUpload,
+  parkedUploadReplies,
   roomIdToMsgDraftAtomFamily,
   keepStagedFileNames,
   roomIdToUploadItemsAtomFamily,
@@ -762,7 +764,12 @@ export const useRoomInputAttachments = ({
       store.set(parked, { type: 'RESET' });
       access.append(roomId, items);
       if (caption.length) {
-        if (items.length) bindAdoptedCaption(store, draftKey, itemsAtom, items);
+        if (items.length) {
+          bindAdoptedCaption(store, draftKey, itemsAtom, items);
+          const reply = parkedUploadReplies.get(caption)?.();
+          if (reply) store.set(composerReplyDraftAtom(roomId, view), (current) => current ?? reply);
+        }
+        parkedUploadReplies.delete(caption);
         store.set(draft, caption);
         store.set(blockedCaption, []);
         if (

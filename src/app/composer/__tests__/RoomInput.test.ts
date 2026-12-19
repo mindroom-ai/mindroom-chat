@@ -32,7 +32,6 @@ import {
 } from '../RoomInputExtensions';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { createDictationSession } from '../dictation/dictationSession';
-import { registerMountedDictationOwner } from '../dictation/dictationSendHandoff';
 import * as dictationHooks from '../dictation/useRoomInputDictation';
 import { PendingSubmissionPane, usePendingThread } from '../PendingSubmissionPane';
 import { claimPendingUpload, pendingUploadSendsAtom } from '../pendingUploadSend';
@@ -1740,6 +1739,7 @@ describe('RoomInput', () => {
       store,
       mount,
       close,
+      source,
       send,
       owner,
       sdk,
@@ -1827,6 +1827,8 @@ describe('RoomInput', () => {
     async (wavRejected) => {
       const { store, owner, send, close, mount, app, sdk, second, draft, doc, caption } =
         await recoveredCompact({ sdkOwns: true });
+      const selected = createReplyDraft('$reply-target');
+      await act(async () => store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), selected));
       const file = new File(['synthetic'], 'dictation.wav', { type: 'audio/wav' });
       const session = createDictationSession({});
       vi.spyOn(session, 'buildVoiceAudio').mockResolvedValue({ file, duration: 900, waveform: [] });
@@ -1865,6 +1867,9 @@ describe('RoomInput', () => {
       const remaining = wavRejected ? [second.file, file] : [second.file];
       expect(store.get(board).map((item) => item.file)).toEqual(remaining);
       expect(store.get(draft)).toEqual(doc);
+      expect(store.get(composerReplyDraftAtom(ROOM_ID, app.appDraftView))).toBe(
+        wavRejected ? selected : undefined
+      );
       stageComposerText(caption);
       await act(async () => send(retry));
       expect(sentBodies()).toEqual([...attempts, ...remaining.map((item) => item.name), caption]);
@@ -1896,9 +1901,76 @@ describe('RoomInput', () => {
     expect(sentBodies()).toEqual(['first.txt', 'second.txt', 'second.txt', 'voice.m4a', caption]);
   });
 
+  it.each(['switch account', 'keep reply', 'replace reply'])(
+    'settles an adopted dictation transcript after the attachment rejects (%s)',
+    async (scenario) => {
+      const alice = { userId: USER_ID, sessionId: 'dictation-alice' };
+      const bob = { userId: '@bob:example.org', sessionId: 'dictation-bob' };
+      storedSessions.active = alice;
+      storedSessions.list = [alice, bob];
+      onTestFinished(() => {
+        storedSessions.active = undefined;
+        storedSessions.list = [];
+      });
+      const { store, owner, close, app, key, draft, doc, deferRetry, send } =
+        await recoveredCompact();
+      const reply = composerReplyDraftAtom(ROOM_ID, app.appDraftView);
+      const selected = createReplyDraft('$reply-target');
+      const switching = scenario === 'switch account';
+      if (!switching) await act(async () => store.set(reply, selected));
+      const session = createDictationSession({});
+      vi.spyOn(session, 'finish').mockResolvedValue({ status: 'completed', text: 'More words' });
+      if (switching) vi.spyOn(session, 'getJournalId').mockReturnValue('retained-journal');
+      const release = vi
+        .spyOn(captureJournal, 'releaseCapture')
+        .mockImplementation(() => undefined);
+      onTestFinished(() => release.mockRestore());
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      const reject = await deferRetry();
+      await act(async () => {
+        editorOutputState.emptyEditor = true;
+        owner.root.findByType(CustomEditor).props.onChange();
+      });
+      expect(store.get(draft)).toEqual([]);
+      expect(sentBodies()).toEqual(['first.txt', 'second.txt', 'second.txt']);
+      const newer = { ...selected };
+      if (scenario === 'replace reply') await act(async () => store.set(reply, newer));
+      if (switching) {
+        close(owner);
+        storedSessions.active = bob;
+        await act(async () => forgetComposerStateOfSession(store));
+      }
+      await reject('Dictated attachment refused');
+      if (switching) {
+        await vi.waitFor(() => expect(release).toHaveBeenCalledWith('retained-journal'));
+        expect(store.get(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)))).toEqual(doc);
+      } else {
+        expect(store.get(reply)).toBe(scenario === 'replace reply' ? newer : selected);
+        expect(mxState.sendMessage.mock.calls[2]?.[1]).toHaveProperty(
+          ['m.relates_to', 'm.in_reply_to', 'event_id'],
+          selected.eventId
+        );
+        if (scenario === 'keep reply') {
+          expect(JSON.stringify(store.get(draft))).toContain('More words');
+          dictationState.getLiveStatus.mockReturnValue('idle');
+          editorOutputState.emptyEditor = false;
+          await act(async () => send(owner));
+          expect(mxState.sendMessage.mock.calls[3]?.[1]).toHaveProperty(
+            ['m.relates_to', 'm.in_reply_to', 'event_id'],
+            selected.eventId
+          );
+          expect(store.get(reply)).toBeUndefined();
+        }
+      }
+    }
+  );
+
   it('offers dictation discard to the replacement SDK as one batch', async () => {
-    const { store, mount, close, send, owner, sdk, key, second, draft, doc } =
+    const { store, mount, close, source, send, owner, sdk, second, draft, doc } =
       await recoveredCompact({ sdkOwns: true });
+    const selected = createReplyDraft('$reply-target');
+    await act(async () => store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), selected));
     const session = createDictationSession({});
     vi.spyOn(session, 'finish').mockResolvedValue({
       status: 'failed',
@@ -1916,22 +1988,22 @@ describe('RoomInput', () => {
     const [failed] = store.get(detachedDictationSendsAtom).values();
     expect(failed?.status).toBe('failed');
     close(owner);
+    close(source);
+    const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
+      '../dictation/useRoomInputDictation'
+    );
+    const hook = vi
+      .spyOn(dictationHooks, 'useRoomInputDictation')
+      .mockImplementation(useRoomInputDictation);
+    onTestFinished(() => hook.mockRestore());
     const replacement = 'replacement-sdk';
     await mount({ ...sdk, view: replacement });
     const board = composerUploadItemsAtom(ROOM_ID, replacement);
-    const unregister = registerMountedDictationOwner(store, key, {
-      insertDictatedText: vi.fn(),
-      restoreText: vi.fn(),
-      restoreReplyDraft: vi.fn(),
-      restoreAttachments: (_room, items) => store.set(board, { type: 'PUT', item: items }),
-      onCommandProblem: vi.fn(),
-      onNoSpeech: vi.fn(),
-    });
-    onTestFinished(unregister);
     dictationState.getLiveStatus.mockReturnValue('idle');
     await act(async () => failed!.discard());
     expect.soft(store.get(board).map(({ file }) => file)).toEqual([second.file]);
-    expect(store.get(draft)).toEqual(doc);
+    expect.soft(store.get(draft)).toEqual(doc);
+    expect(store.get(composerReplyDraftAtom(ROOM_ID, replacement))).toBe(selected);
   });
 
   it.each([false, true])(

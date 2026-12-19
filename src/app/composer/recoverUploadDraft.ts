@@ -23,8 +23,10 @@ import {
   composerOfferAtom,
   isDraftSessionRetained,
   getBlockedCaptionDraftKey,
+  parkedUploadReplies,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
+  roomIdToReplyDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   type AdoptedCaption,
   type ReplySelection,
@@ -99,7 +101,7 @@ export const settleUploadDraft = (
   source: UploadRemainder,
   destination?: { key: string; confirmed?: boolean }
 ) => {
-  const caption = takeSendDraftSnapshot(draft);
+  const caption = takeSendDraftSnapshot(draft, stop);
   const recovery = draft?.recovery;
   const moved = !!(recovery && (recovery.adopted || destination));
   if (!recovery) return { caption, moved };
@@ -109,6 +111,7 @@ export const settleUploadDraft = (
 
   const key = destination?.key ?? recovery.key;
   const fragment = caption && !isEmptyEditor({ children: caption }) ? caption : undefined;
+  const reply = key === recovery.key && !source.sent?.size ? recovery.reply : undefined;
   const items = unsentUploadDraftItems(source, recovery, draft?.externalVoice);
   const board = source.origin.board;
   const wasStaged = new Set(board && store.get(board).map(({ file }) => file));
@@ -130,7 +133,7 @@ export const settleUploadDraft = (
             board,
             files,
             voice: draft?.externalVoice,
-            reply: key === recovery.key ? recovery.reply : undefined,
+            reply,
           })
         ) === 'empty'
       ) {
@@ -143,6 +146,25 @@ export const settleUploadDraft = (
       if (files.size) {
         source.origin.release(roomId, [...files]);
         store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: remaining });
+        const parked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
+        // A still-live composer keeps its selection; only a retired view can donate it.
+        if (
+          adopted &&
+          fragment &&
+          reply &&
+          !store.get(parked).length &&
+          store.get(reply.atom) === reply.value &&
+          !Array.from(
+            roomIdToReplyDraftAtomFamily.getParams(),
+            roomIdToReplyDraftAtomFamily
+          ).includes(reply.atom)
+        ) {
+          parkedUploadReplies.set(fragment, () =>
+            sameAccount() && mayRecover() ? reply.value : undefined
+          );
+          store.set(parked, fragment);
+          return;
+        }
       }
     }
     if (fragment) {
