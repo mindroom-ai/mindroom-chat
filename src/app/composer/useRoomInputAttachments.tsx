@@ -25,15 +25,13 @@ import { useFilePicker } from '../lib/hooks/useFilePicker';
 import {
   adoptedCaptionBoardAtomFamily,
   adoptedCaptionOf,
-  bindAdoptedCaption,
+  publishAdoptedCaption,
   belongsToAdoptedDraft,
   captureDraftGeneration,
   composerOfferAtom,
-  composerReplyDraftAtom,
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   discardStagedUpload,
-  parkedUploadReplies,
   roomIdToMsgDraftAtomFamily,
   keepStagedFileNames,
   roomIdToUploadItemsAtomFamily,
@@ -723,7 +721,6 @@ export const useRoomInputAttachments = ({
   useLayoutEffect(() => {
     if (passive || stagedListKey || !draftKey || !view) return undefined;
     const parked = roomIdToUploadItemsAtomFamily(draftKey);
-    const draft = roomIdToMsgDraftAtomFamily(draftKey);
     const blockedCaption = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(draftKey));
     const eligibility = composerOfferAtom(
       draftKey,
@@ -764,13 +761,7 @@ export const useRoomInputAttachments = ({
       store.set(parked, { type: 'RESET' });
       access.append(roomId, items);
       if (caption.length) {
-        if (items.length) {
-          bindAdoptedCaption(store, draftKey, itemsAtom, items);
-          const reply = parkedUploadReplies.get(caption)?.();
-          if (reply) store.set(composerReplyDraftAtom(roomId, view), (current) => current ?? reply);
-        }
-        parkedUploadReplies.delete(caption);
-        store.set(draft, caption);
+        publishAdoptedCaption(store, draftKey, itemsAtom, items, caption, view);
         store.set(blockedCaption, []);
         if (
           missing.some(

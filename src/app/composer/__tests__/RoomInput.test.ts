@@ -1729,9 +1729,10 @@ describe('RoomInput', () => {
       await act(async () => {
         retrying = send(owner);
       });
-      return async (message: string) =>
+      return async (message?: string) =>
         act(async () => {
-          retry.reject(new Error(message));
+          if (message) retry.reject(new Error(message));
+          else retry.resolve({ event_id: '$accepted-retry' });
           await retrying;
         });
     };
@@ -2006,62 +2007,94 @@ describe('RoomInput', () => {
     expect(store.get(composerReplyDraftAtom(ROOM_ID, replacement))).toBe(selected);
   });
 
-  it.each([false, true])(
-    'settles an SDK retry taken over by the app (sign out: %s)',
-    async (signOut) => {
-      const {
-        store,
-        mount,
-        close,
-        send,
-        owner,
-        sdk,
-        app,
-        key,
-        second,
-        caption,
-        draft,
-        doc,
-        deferRetry,
-      } = await recoveredCompact({ sdkOwns: true });
-      const rejectRetry = await deferRetry();
-      const attempts = ['first.txt', 'second.txt', 'second.txt'];
+  it.each([
+    'plain reject',
+    'plain sign out',
+    'dictated reject',
+    'dictated accept',
+    'dictated replacement',
+    'dictated sign out',
+  ])('settles an SDK retry taken over by the app (%s)', async (scenario) => {
+    const { store, mount, close, send, owner, sdk, app, key, second, caption, draft, deferRetry } =
+      await recoveredCompact({ sdkOwns: true });
+    const dictated = scenario.startsWith('dictated');
+    const selected = createReplyDraft('$reply-target');
+    const originalReply = composerReplyDraftAtom(ROOM_ID, sdk.view);
+    if (dictated) {
+      await act(async () => store.set(originalReply, selected));
+      const session = createDictationSession({});
+      vi.spyOn(session, 'finish').mockResolvedValue({ status: 'completed', text: 'More words' });
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+    }
+    const finishRetry = await deferRetry();
+    if (dictated) {
+      await act(async () => {
+        editorOutputState.emptyEditor = true;
+        owner.root.findByType(CustomEditor).props.onChange();
+      });
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      if (scenario === 'dictated replacement')
+        await act(async () => store.set(originalReply, { ...selected }));
+    }
+    const attempts = ['first.txt', 'second.txt', 'second.txt'];
+    expect(sentBodies()).toEqual(attempts);
+    expect(store.get(draft)).toEqual([]);
+    close(owner);
+    const native = await mount(app);
+    const board = composerUploadItemsAtom(ROOM_ID, app.appDraftView);
+    expect(store.get(board).map(({ file }) => file)).toEqual([second.file]);
+    const appReply = composerReplyDraftAtom(ROOM_ID, app.appDraftView);
+    expect(store.get(appReply)).toBeUndefined();
+    const replyPath = ['m.relates_to', 'm.in_reply_to', 'event_id'];
+    if (dictated)
+      expect(mxState.sendMessage.mock.calls[2]?.[1]).toHaveProperty(replyPath, selected.eventId);
+    if (scenario.endsWith('sign out')) {
+      await act(async () => {
+        clearRoomInputDrafts(USER_ID);
+        forgetComposerStateOfSession(store);
+      });
+      await finishRetry('Retry rejected after sign-out');
+      expect(store.get(composerReplyDraftAtom(ROOM_ID, app.appDraftView))).toBeUndefined();
       expect(sentBodies()).toEqual(attempts);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
       expect(store.get(draft)).toEqual([]);
-      close(owner);
-      const native = await mount(app);
-      const board = composerUploadItemsAtom(ROOM_ID, app.appDraftView);
-      expect(store.get(board).map(({ file }) => file)).toEqual([second.file]);
-      if (signOut) {
-        await act(async () => {
-          clearRoomInputDrafts(USER_ID);
-          forgetComposerStateOfSession(store);
-        });
-        await rejectRetry('Retry rejected after sign-out');
-        expect(sentBodies()).toEqual(attempts);
-        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
-        expect(store.get(draft)).toEqual([]);
-        expect(store.get(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)))).toEqual([]);
-        expect(store.get(composerUploadItemsAtom(ROOM_ID, app.appDraftView))).toEqual([]);
-        return;
-      }
-      await rejectRetry('Retry rejected after takeover');
-      expect(store.get(draft)).toEqual(doc);
-      expect(store.get(board)).toMatchObject([
-        { file: second.file, deliveryError: 'Retry rejected after takeover' },
-      ]);
-      const competing = await mount({ ...sdk, view: 'reopened-sdk' });
-      expect(getPrimarySendButton(competing).props.disabled).toBe(true);
-      await submitComposer();
-      expect(sentBodies()).toEqual(attempts);
-      await act(async () => send(native));
-      expect(sentBodies()).toEqual([...attempts, second.file.name, caption]);
+      expect(store.get(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)))).toEqual([]);
+      expect(store.get(composerUploadItemsAtom(ROOM_ID, app.appDraftView))).toEqual([]);
+      return;
+    }
+    if (scenario === 'dictated accept') {
+      await finishRetry();
+      expect(sentBodies()).toEqual([...attempts, caption]);
+      expect(store.get(appReply)).toBeUndefined();
       expect(store.get(board)).toEqual([]);
       expect(store.get(draft)).toEqual([]);
-      for (const [, content] of mxState.sendMessage.mock.calls.slice(2))
-        expect(content).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
+      return;
     }
-  );
+    await finishRetry('Retry rejected after takeover');
+    const retryCaption = dictated ? `${caption} More words` : caption;
+    expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: retryCaption }] }]);
+    const donated = scenario === 'dictated reject' ? selected : undefined;
+    expect.soft(store.get(appReply)).toBe(donated);
+    expect(store.get(board)).toMatchObject([
+      { file: second.file, deliveryError: 'Retry rejected after takeover' },
+    ]);
+    const competing = await mount({ ...sdk, view: 'reopened-sdk' });
+    expect(getPrimarySendButton(competing).props.disabled).toBe(true);
+    await submitComposer();
+    expect(sentBodies()).toEqual(attempts);
+    editorOutputState.emptyEditor = false;
+    stageComposerText(retryCaption);
+    await act(async () => send(native));
+    expect(sentBodies()).toEqual([...attempts, second.file.name, retryCaption]);
+    const retriedFile = mxState.sendMessage.mock.calls[3]?.[1];
+    expect(retriedFile).toHaveProperty(replyPath, donated?.eventId ?? sdk.threadId);
+    expect(store.get(appReply)).toBeUndefined();
+    expect(store.get(board)).toEqual([]);
+    expect(store.get(draft)).toEqual([]);
+    for (const [, content] of mxState.sendMessage.mock.calls.slice(2))
+      expect(content).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
+  });
 
   it('restores a pruned paste after a failed retry and reload', async () => {
     const { store, key, second, draft, app, deferRetry } = await recoveredCompact({ paste: true });

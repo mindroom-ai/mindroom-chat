@@ -565,10 +565,10 @@ type TUploadListAction =
 const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
   Array.isArray(item) ? item : [item];
 
-// One token follows an adopted batch through board moves and item replacement.
 /** Reply for the exact in-memory caption offer, never persisted with the text. */
 export const parkedUploadReplies = new WeakMap<Descendant[], () => IReplyDraft | undefined>();
 
+// One token follows an adopted batch through board moves and item replacement.
 export type AdoptedCaption = { draftKey: string };
 export const adoptedCaptionOf = new WeakMap<TUploadItem, AdoptedCaption>();
 
@@ -630,15 +630,32 @@ export const adoptedCaptionBoardAtomFamily = atomFamily((_key: string) =>
   atom<{ board: StagedList; token: AdoptedCaption } | undefined>(undefined)
 );
 
-export const bindAdoptedCaption = (
+/** Bind the files before exposing the caption and any reply to a mounted composer. */
+export const publishAdoptedCaption = (
   store: JotaiStore,
   draftKey: string,
   board: StagedList,
-  items: readonly TUploadItem[]
+  items: readonly TUploadItem[],
+  caption: Descendant[],
+  view?: string
 ): void => {
-  const token = { draftKey };
-  items.forEach((item) => adoptedCaptionOf.set(item, token));
-  store.set(adoptedCaptionBoardAtomFamily(draftKey), { board, token });
+  const reply = parkedUploadReplies.get(caption)?.();
+  parkedUploadReplies.delete(caption);
+  if (items.length) {
+    const token = { draftKey };
+    items.forEach((item) => adoptedCaptionOf.set(item, token));
+    store.set(adoptedCaptionBoardAtomFamily(draftKey), { board, token });
+    if (reply) {
+      const [, roomId, threadId] = parseDraftKey(draftKey);
+      if (typeof roomId === 'string' && typeof threadId === 'string') {
+        const owner = voiceComposerKey({ roomId, threadId, threadView: true });
+        const target = view ?? registeredBoardView(store.get, owner, board);
+        if (target !== undefined)
+          store.set(composerReplyDraftAtom(roomId, target), (current) => current ?? reply);
+      }
+    }
+  }
+  store.set(roomIdToMsgDraftAtomFamily(draftKey), caption);
 };
 
 /** The upload state of a staged file. */
@@ -806,6 +823,14 @@ export type AppThreadDraft = {
 /** App thread draft handles, keyed by room and canonical root, including work left offscreen. */
 export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new Map());
 
+const registeredBoardView = (get: JotaiStore['get'], owner: string, board: StagedList) => {
+  const app = get(appThreadDraftsAtom).get(owner);
+  return (
+    get(threadViewVoiceComposersAtom).find((entry) => entry.key === owner && entry.board === board)
+      ?.view ?? (app?.board === board ? app.view : undefined)
+  );
+};
+
 /**
  * A destination's composers (including drafts left offscreen) against an offered draft.
  * A returning send may exclude its own claim, but not a different pending submission.
@@ -839,10 +864,7 @@ export const composerOfferAtom = (
       : [];
     const app = threadId ? get(appThreadDraftsAtom).get(owner) : undefined;
     const board = ignore?.board;
-    const boardView = board
-      ? (registered.find((entry) => entry.board === board)?.view ??
-        (app?.board === board ? app.view : undefined))
-      : undefined;
+    const boardView = board && threadId ? registeredBoardView(get, owner, board) : undefined;
     if (board && boardView === undefined) return 'busy';
     // Only a return that can bind the caption to surviving files is independent of other boards.
     const returningBoard = adoptingView === undefined && ignore?.files?.size ? board : undefined;

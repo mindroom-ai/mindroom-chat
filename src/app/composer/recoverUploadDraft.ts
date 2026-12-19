@@ -18,7 +18,7 @@ import { trackedAttachments, type RoomInputAttachmentAccess } from './roomInputA
 import {
   adoptedCaptionBoardAtomFamily,
   adoptedCaptionOf,
-  bindAdoptedCaption,
+  publishAdoptedCaption,
   captureDraftGeneration,
   composerOfferAtom,
   isDraftSessionRetained,
@@ -124,6 +124,22 @@ export const settleUploadDraft = (
         return live ? [live] : !wasStaged.has(item.file) ? [item] : [];
       });
       const files = new Set(remaining.map(({ file }) => file));
+      // A live source keeps its selection; a retired source may donate it once with this caption.
+      const donation =
+        adopted &&
+        fragment &&
+        files.size &&
+        reply &&
+        store.get(reply.atom) === reply.value &&
+        !Array.from(
+          roomIdToReplyDraftAtomFamily.getParams(),
+          roomIdToReplyDraftAtomFamily
+        ).includes(reply.atom)
+          ? () =>
+              sameAccount() && mayRecover() && store.get(reply.atom) === reply.value
+                ? reply.value
+                : undefined
+          : undefined;
       if (
         adopted &&
         board &&
@@ -138,8 +154,8 @@ export const settleUploadDraft = (
         ) === 'empty'
       ) {
         if (fragment) {
-          if (files.size) bindAdoptedCaption(store, key, board, remaining);
-          store.set(roomIdToMsgDraftAtomFamily(key), fragment);
+          if (donation) parkedUploadReplies.set(fragment, donation);
+          publishAdoptedCaption(store, key, board, remaining, fragment);
         }
         return;
       }
@@ -147,21 +163,8 @@ export const settleUploadDraft = (
         source.origin.release(roomId, [...files]);
         store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: remaining });
         const parked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
-        // A still-live composer keeps its selection; only a retired view can donate it.
-        if (
-          adopted &&
-          fragment &&
-          reply &&
-          !store.get(parked).length &&
-          store.get(reply.atom) === reply.value &&
-          !Array.from(
-            roomIdToReplyDraftAtomFamily.getParams(),
-            roomIdToReplyDraftAtomFamily
-          ).includes(reply.atom)
-        ) {
-          parkedUploadReplies.set(fragment, () =>
-            sameAccount() && mayRecover() ? reply.value : undefined
-          );
+        if (fragment && donation && !store.get(parked).length) {
+          parkedUploadReplies.set(fragment, donation);
           store.set(parked, fragment);
           return;
         }
