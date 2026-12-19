@@ -142,7 +142,7 @@ test('jumps from Latest to the first unread across history pages', async ({ page
 });
 
 test.describe('at phone width', () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test.use({ viewport: { width: 390, height: 740 }, hasTouch: true });
   test('jumps from Latest to the first unread across history pages', async ({ page }) => {
     await jumpFromLatest(page);
   });
