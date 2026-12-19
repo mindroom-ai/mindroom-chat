@@ -323,7 +323,12 @@ function InlineCanvasPresentation({
       >
         <Icon size="50" src={Icons.Info} style={{ flexShrink: 0 }} />
         {!framed && (
-          <Text as="span" size="T200" truncate>
+          <Text
+            as="span"
+            size="T200"
+            truncate={!idSuffix}
+            style={idSuffix ? { overflowWrap: 'anywhere' } : undefined}
+          >
             <IsolatedText text={attribution} />
           </Text>
         )}

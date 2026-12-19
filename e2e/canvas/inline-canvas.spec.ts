@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
-import { sendRoomMessage } from '../helpers/matrix';
+import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import { closePanel, openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
 
 // An inline canvas (`inline: true` on the request) shows its page in the thread, in a frame that
@@ -191,6 +191,61 @@ test('switching the desktop canvas preserves the previous panel input', async ({
 
 test.describe('on touch', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('shows the whole Matrix ID for a copied canvas agent name on a phone', async ({
+    context,
+    page,
+  }) => {
+    const room = await openPanelRoom(context, page);
+    const name = `مساعد ${'Planning'.repeat(11)}`;
+    await Promise.all(
+      [room.agent, room.viewer].map(({ userId, accessToken }) =>
+        matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(userId)}/displayname`, {
+          method: 'PUT',
+          accessToken,
+          body: JSON.stringify({ displayname: name }),
+        })
+      )
+    );
+    const title = 'Project notes';
+    await sendInlineCanvas(room, title, '<p>Track the milestones</p>');
+    const canvas = page.getByRole('group', { name: title, exact: true });
+    const info = canvas.getByRole('button', { name: /^Interactive panel from / });
+    const open = canvas.getByRole('button', { name: 'Open canvas', exact: true });
+    await expect(info).toContainText(name);
+    await expect.poll(() => info.getAttribute('aria-label')).toContain(room.agent.userId);
+    await open.scrollIntoViewIfNeeded();
+    expect(
+      await info.evaluate((button, id) => {
+        const label = button.querySelector('bdi')?.parentElement;
+        const suffix = [...(label?.childNodes ?? [])].find(
+          (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.includes(id)
+        );
+        const offset = suffix?.textContent?.indexOf(id) ?? -1;
+        if (!label || !suffix || offset < 0) return false;
+        const bounds = label.getBoundingClientRect();
+        const range = document.createRange();
+        range.setStart(suffix, offset);
+        range.setEnd(suffix, offset + id.length);
+        const fragments = [...range.getClientRects()];
+        return (
+          fragments.length > 0 &&
+          fragments.every(
+            (rect) =>
+              rect.width > 0 &&
+              rect.left >= Math.max(bounds.left, 0) - 1 &&
+              rect.right <= Math.min(bounds.right, document.documentElement.clientWidth) + 1 &&
+              rect.top >= bounds.top - 1 &&
+              rect.bottom <= bounds.bottom + 1
+          )
+        );
+      }, room.agent.userId)
+    ).toBe(true);
+    expect(await canvas.evaluate((box) => box.scrollWidth <= box.clientWidth + 1)).toBe(true);
+    await expect(open).toBeInViewport({ ratio: 1 });
+    await open.tap();
+    await expect(panelLocator(page, 'canvas')).toBeVisible();
+  });
 
   test('disclosure and Open canvas are touch targets, and closing the panel restores the page', async ({
     context,
