@@ -1451,12 +1451,16 @@ const recoverPersistence = (target: Runtime, event: StoredDeepTraceEvent): void 
         if (opening.pendingReads > 0) await Promise.resolve();
         if (timedOut || !canProbe()) return false;
         assertCurrentOpening(opening, databaseOpening);
-        // Exercise the live write scope without leaving an event or touching stats.
+        // Exercise both live stores without leaving a row or changing stats.
         tx = db.transaction(TRACE_STORES, 'readwrite');
         void tx.done.catch(() => undefined);
         const events = tx.objectStore(EVENT_STORE);
+        const meta = tx.objectStore(META_STORE);
+        const stats = await meta.get(STATS_KEY);
         const key = await events.add(event);
+        await meta.put(stats === undefined ? EMPTY_STATS : stats, STATS_KEY);
         await events.delete(key);
+        if (stats === undefined) await meta.delete(STATS_KEY);
         await tx.done;
         return true;
       };
@@ -1467,7 +1471,7 @@ const recoverPersistence = (target: Runtime, event: StoredDeepTraceEvent): void 
         });
         if (!committed || !canProbe()) return;
       } catch (error: unknown) {
-        // A synchronous request failure does not auto-abort the preceding add.
+        // A synchronous request failure does not auto-abort earlier writes.
         abortTransaction(tx);
         if (!isCurrent()) return;
         if (opening) releaseDatabase(opening);

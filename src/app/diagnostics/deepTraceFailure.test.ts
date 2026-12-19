@@ -30,7 +30,7 @@ describe('deep diagnostic trace storage failure', () => {
     return { promise, resolve, reject };
   };
 
-  const failEventWrite = function (this: IDBObjectStore) {
+  const failStoreWrite = function (this: IDBObjectStore) {
     const fail = () => {
       throw new DOMException('Synthetic write failure', 'UnknownError');
     };
@@ -482,7 +482,7 @@ describe('deep diagnostic trace storage failure', () => {
       await trace.clearDeepTrace();
       // Hold the delayed retry so it cannot write during the checks.
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(failEventWrite);
+      vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(failStoreWrite);
 
       trace.recordDeepTraceEvent('test.failed_batch', undefined, { flush: true });
       await vi.waitFor(() =>
@@ -921,13 +921,17 @@ describe('deep diagnostic trace storage failure', () => {
       }
     );
 
-    const exhaustEventWrites = async () => {
+    const exhaustWrites = async (operation: 'add' | 'put' = 'add') => {
       expect(await trace.setDeepTraceEnabled(true)).toBe(true);
       await vi.advanceTimersByTimeAsync(1_000); // Prime the initial route sample.
       await trace.readDeepTraceSnapshot();
-      const failedAdd = vi
-        .spyOn(IDBObjectStore.prototype, 'add')
-        .mockImplementation(failEventWrite);
+      const write = IDBObjectStore.prototype[operation];
+      const failedWrite = vi.spyOn(IDBObjectStore.prototype, operation);
+      failedWrite.mockImplementation(function (this: IDBObjectStore, value, key) {
+        const affected =
+          operation === 'add' ? this.name === 'events' : this.name === 'meta' && key === 'stats';
+        return affected ? failStoreWrite.call(this) : write.call(this, value, key);
+      });
       trace.recordDeepTraceEvent('test.failed_batch', undefined, { flush: true });
       for (const [attempt, delay] of [1_000, 2_000, 4_000].entries()) {
         await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false), {
@@ -935,17 +939,18 @@ describe('deep diagnostic trace storage failure', () => {
         });
         expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
         await vi.advanceTimersByTimeAsync(delay - 50);
-        expect(failedAdd).toHaveBeenCalledTimes(attempt + 1);
+        expect(failedWrite).toHaveBeenCalledTimes(attempt + 1);
         await vi.advanceTimersByTimeAsync(50);
       }
       await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only'));
-      expect(failedAdd).toHaveBeenCalledTimes(4);
-      return failedAdd;
+      expect(failedWrite).toHaveBeenCalledTimes(4);
+      return failedWrite;
     };
 
-    it('resumes durable event writes on a real foreground return after live exhaustion', async () => {
+    it.each(['add', 'put'] as const)('recovers on foreground after %s failure', async (op) => {
       const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      const failedAdd = await exhaustEventWrites();
+      const failedWrite = await exhaustWrites(op);
+      const before = await trace.readDeepTraceSnapshot();
       const failureKey = trace.DEEP_TRACE_FAILURE_KEY;
       expect(trace.getDeepTraceHealthSnapshot().lastFailure).toMatchObject({
         stage: 'flush',
@@ -960,28 +965,31 @@ describe('deep diagnostic trace storage failure', () => {
       visibilityChange();
       pageShow(); // Nor is pageshow while hidden.
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(failedAdd).toHaveBeenCalledTimes(4);
+      expect(failedWrite).toHaveBeenCalledTimes(4);
 
       visibility.mockReturnValue('visible');
       pageShow();
       visibilityChange();
-      await vi.waitFor(() => expect(failedAdd).toHaveBeenCalledTimes(5));
       await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+      expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
+      expect(failedWrite).toHaveBeenCalledTimes(5);
       const failure = window.localStorage.getItem(failureKey);
       pageShow();
       visibilityChange();
       trace.recordDeepTraceEvent('test.still_memory_only', undefined, { flush: true });
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(failedAdd).toHaveBeenCalledTimes(5);
+      expect(failedWrite).toHaveBeenCalledTimes(5);
       expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
       expect(window.localStorage.getItem(failureKey)).toBe(failure);
+      expect(await trace.readDeepTraceSnapshot()).toEqual(before);
 
-      failedAdd.mockRestore();
+      failedWrite.mockRestore();
       visibility.mockReturnValue('hidden');
       visibilityChange();
       visibility.mockReturnValue('visible');
       visibilityChange();
       await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('recording'));
+      expect(await trace.readDeepTraceSnapshot()).toEqual({ ...before, status: 'recording' });
       expect(window.localStorage.getItem(failureKey)).toBe(failure);
       trace.recordDeepTraceEvent('test.after_recovery', undefined, { flush: true });
       await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
@@ -1001,7 +1009,7 @@ describe('deep diagnostic trace storage failure', () => {
 
     it('stays memory-only when the persisted opt-in cannot be read as the probe opens', async () => {
       vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      (await exhaustEventWrites()).mockRestore();
+      (await exhaustWrites()).mockRestore();
       const { openDB } = await vi.importActual<typeof import('idb')>('idb');
       const db = await openDB(trace.DEEP_TRACE_DB_NAME);
       const opening = deferred<IDBPDatabase>();
@@ -1024,7 +1032,7 @@ describe('deep diagnostic trace storage failure', () => {
 
     it('does not repopulate the live ring after an independent wipe while recovery is opening', async () => {
       vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      (await exhaustEventWrites()).mockRestore();
+      (await exhaustWrites()).mockRestore();
       const { openDB } = await vi.importActual<typeof import('idb')>('idb');
       const db = await openDB(trace.DEEP_TRACE_DB_NAME);
       const otherTab = await openDB(trace.DEEP_TRACE_DB_NAME);
@@ -1056,7 +1064,7 @@ describe('deep diagnostic trace storage failure', () => {
 
     it('rolls back the probe when delete throws in the live write scope', async () => {
       vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      (await exhaustEventWrites()).mockRestore();
+      (await exhaustWrites()).mockRestore();
       const before = await trace.readDeepTraceSnapshot();
       const deleteEvent = IDBObjectStore.prototype.delete;
       const deleteSpy = vi.spyOn(IDBObjectStore.prototype, 'delete');
@@ -1076,7 +1084,7 @@ describe('deep diagnostic trace storage failure', () => {
       async (boundary) => {
         vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
         const tracked = await trackLiveDatabase();
-        (await exhaustEventWrites()).mockRestore();
+        (await exhaustWrites()).mockRestore();
         const { openDB } = await vi.importActual<typeof import('idb')>('idb');
         const db = await openDB(trace.DEEP_TRACE_DB_NAME);
         const write = withholdNextCommit(db);
