@@ -4,6 +4,7 @@ import {
   PAGE_ZOOM_MAX,
   PAGE_ZOOM_MIN,
 } from '../../src/app/preferences/settings';
+import { contrastRatio, type Rgba } from '../helpers/glassVisual';
 import {
   boxedTouchPoint,
   expectNoCompetingHits,
@@ -56,6 +57,26 @@ const buttonFace = (target: Locator) =>
       extraWidth: width - text.getBoundingClientRect().width - start - end - borders,
     };
   });
+
+const parseRgb = (value: string): Rgba => {
+  const [r, g, b, a = 1] = value.match(/[\d.]+/g)?.map(Number) ?? [];
+  if (r === undefined || g === undefined || b === undefined) throw new Error(`Not RGB: ${value}`);
+  return [r, g, b, a];
+};
+
+const expectButtonContrast = async (face: Locator) => {
+  const { color, backgroundColor } = await face.evaluate((node) => {
+    const css = getComputedStyle(node);
+    return { color: css.color, backgroundColor: css.backgroundColor };
+  });
+  const background = parseRgb(backgroundColor);
+  expect(background[3]).toBe(1);
+  expect(
+    contrastRatio(parseRgb(color), background),
+    `${color} on ${backgroundColor}`
+  ).toBeGreaterThanOrEqual(4.5);
+  return backgroundColor;
+};
 
 const expectBoxedHits = async (button: Locator) => {
   const { width, height, center, edges, diagnostic } = await button.evaluate((node) => {
@@ -241,6 +262,59 @@ for (const phone of [false, true]) {
           expect(await measureHitAreas(page, months)).toEqual({ checked: 2, misses: [] });
           await expectNoCompetingHits(months);
         }
+      });
+    }
+
+    for (const theme of ['light', 'midnight']) {
+      const title = `paints large SDK Button variants with contrast in ${theme} @webkit`;
+      test(title, async ({ page }) => {
+        await page.goto(`${path}?theme=${theme}&buttonRollout`);
+        await expect(page.locator('html')).toHaveAttribute(
+          'data-theme-kind',
+          theme === 'light' ? 'light' : 'dark'
+        );
+        const group = page.getByRole('main', { name: 'Button rollout' });
+        const painted = (root: Locator) => (phone ? root.locator(':scope > span') : root);
+        const warning = group.getByRole('button', { name: 'Review warning' });
+        const success = group.getByRole('button', { name: 'Confirm changes' });
+        for (const [root, labelText, height, padding, gap, before] of [
+          [warning, 'Review warning', 40, 16, 8, true],
+          [success, 'Confirm changes', 48, 20, 12, false],
+        ] as const) {
+          const face = painted(root);
+          await expect(face).toHaveCSS('height', `${height}px`);
+          await expect(face).toHaveCSS('padding-inline-start', `${padding}px`);
+          await expect(face).toHaveCSS('padding-inline-end', `${padding}px`);
+          await expect(face).toHaveCSS('column-gap', `${gap}px`);
+          await expect(root).toHaveCSS('height', `${phone ? Math.max(44, height) : height}px`);
+          const mark = await bounds(root.locator('[aria-hidden="true"]'));
+          const label = await bounds(root.getByText(labelText, { exact: true }));
+          expect(before ? label.left - mark.right : mark.left - label.right).toBeCloseTo(gap);
+          const rest = await expectButtonContrast(face);
+          if (!phone) {
+            await root.hover();
+            const hover = await expectButtonContrast(face);
+            expect(hover).not.toBe(rest);
+            await page.mouse.down();
+            expect(await expectButtonContrast(face)).not.toBe(hover);
+            await page.mouse.up();
+          }
+        }
+        await expect(warning).toHaveAttribute('type', 'button');
+        await expect(warning).not.toHaveAttribute('pill');
+        await expect(warning).not.toHaveAttribute('fullwidth');
+        expect((await bounds(warning)).width).toBeCloseTo((await bounds(group)).width);
+        expect((await bounds(painted(warning))).width).toBeCloseTo((await bounds(warning)).width);
+        const radius = await painted(warning).evaluate((node) =>
+          parseFloat(getComputedStyle(node).borderTopLeftRadius)
+        );
+        expect(radius).toBeGreaterThanOrEqual(20);
+        if (phone) {
+          await expectBoxedHits(warning);
+          await success.tap();
+        }
+        await expect(success).toBeDisabled();
+        await expect(success).toHaveCSS('opacity', '0.5');
       });
     }
 

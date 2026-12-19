@@ -476,8 +476,44 @@ function Gallery() {
   );
 }
 
+function ButtonRollout({
+  Button: SdkButton,
+}: {
+  Button: typeof import('@mindroom/client-sdk/ui').Button;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  return (
+    <Box
+      as="main"
+      aria-label="Button rollout"
+      direction="Column"
+      alignItems="Start"
+      gap="300"
+      style={{ margin: '1rem', maxInlineSize: '24rem' }}
+    >
+      <SdkButton size="lg" tone="warning" pill fullWidth before={<span aria-hidden>!</span>}>
+        <span>Review warning</span>
+      </SdkButton>
+      <SdkButton
+        size="xl"
+        tone="success"
+        fill="Solid"
+        disabled={confirmed}
+        onClick={() => setConfirmed(true)}
+        after={<span aria-hidden>✓</span>}
+      >
+        <span>Confirm changes</span>
+      </SdkButton>
+    </Box>
+  );
+}
+
 const root = createRoot(document.getElementById('root')!);
-if (params.get('actionEdges') === 'settings') {
+if (params.has('buttonRollout')) {
+  void import('@mindroom/client-sdk/ui').then(({ Button }) =>
+    root.render(<ButtonRollout Button={Button} />)
+  );
+} else if (params.get('actionEdges') === 'settings') {
   void import('./quiet-glass-action-edges').then(({ SettingsActionEdges }) =>
     root.render(<SettingsActionEdges />)
   );
