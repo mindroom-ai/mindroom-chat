@@ -364,14 +364,18 @@ test('keeps a staged standalone Canvas on resume while an untouched Canvas yield
   const form = standalone.contentFrame().frameLocator('iframe');
   const input = form.getByRole('textbox');
   await input.fill('North region');
+  await expect(input).toBeFocused();
+  await form.getByRole('button', { name: 'Choose' }).click();
+  const send = row(canvasId).locator('[data-canvas-send]');
+  await expect(send).toHaveText('Send now');
+  await row(canvasId).locator('[data-canvas-inspect]').click();
+  await expect(row(canvasId).locator('pre')).toContainText('North region');
+
   await runs(true);
   await progress('Resumed without a link');
   await expect(row(replyId).getByText('Resumed without a link')).toBeVisible();
   await expect(input).toHaveValue('North region');
-  await expect(input).toBeFocused();
-  await form.locator('form').evaluate((element: HTMLFormElement) => element.requestSubmit());
-  const send = row(canvasId).locator('[data-canvas-send]');
-  await expect(send).toHaveText('Send');
+  expect(await standalone.evaluate((node, before) => node === before, original)).toBe(true);
 
   await progress(
     `Where?\n\n[Canvas: ${FIRST}](${href(canvasId)})\n\n[Canvas: ${SECOND}](${href(untouchedId)})`,
