@@ -218,25 +218,35 @@ final class MindRoomDiagnosticsRecorder {
         let prior: WebContentExit? = previousExit.flatMap {
             (0...MindRoomWebKitMemory.windowSeconds).contains(terminatedAt.timeIntervalSince($0.date)) ? $0 : nil
         }
-        // Only correlation uses the callback boundary; a newly identified PID still gets the full memory lookback.
         let priorCallback = prior?.date ?? .distantPast
+        var stalePIDs: Set<Int> = []
+        if let pid = prior?.pid { stalePIDs.insert(pid) }
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
-        // Resolve the WebContent PID before correlating exits, regardless of subsystem log order.
-        for (date, subsystem, category, message) in window where date > priorCallback {
+        // In time order, pre-boundary markers can veto late evidence even when the previous scan failed.
+        for (date, subsystem, category, message) in window {
+            let afterPriorCallback = date > priorCallback
             if subsystem == "com.apple.extensionkit", category == "launch",
-               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0, pid != prior?.pid {
-                extensionExits.append((pid, date))
+               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
+                if !afterPriorCallback {
+                    stalePIDs.insert(pid)
+                } else if !stalePIDs.contains(pid) {
+                    extensionExits.append((pid, date))
+                }
             }
             guard subsystem == webKitSubsystem else { continue }
             for line in message.split(whereSeparator: \.isNewline) {
                 guard let marker = terminationMarkers.first(where: { line.contains($0) }) else { continue }
-                let reason = logTerminationReason(line)
                 let text = String(line)
-                let pageID = logDigits(after: "[pageProxyID=", in: text).flatMap { UInt64($0) }
                 let pid = ["terminatedPID=", "(pid ", "pid=", "[PID=", ", PID="].lazy.compactMap {
                     logDigits(after: $0, in: text).flatMap { Int($0) }
                 }.first { $0 > 0 }
-                if let pid, pid == prior?.pid { continue } // A late marker still belongs to the previous exit.
+                guard afterPriorCallback else {
+                    if let pid { stalePIDs.insert(pid) }
+                    continue
+                }
+                if let pid, stalePIDs.contains(pid) { continue }
+                let reason = logTerminationReason(line)
+                let pageID = logDigits(after: "[pageProxyID=", in: text).flatMap { UInt64($0) }
                 let current: TerminationMarker = (date, marker, pageID, pid, reason)
                 if let previous = webKitExit,
                    continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
@@ -256,15 +266,15 @@ final class MindRoomDiagnosticsRecorder {
         details.webkitTerminationReason = webKitExit?.reason
         // If the latest marker lacks a PID, an ExtensionKit exit for an earlier
         // marker's PID does not identify this process, even if it was logged late.
-        let extensionExit = extensionExits.lazy
-            .filter { exit in webKitExit?.pid.map { $0 == exit.pid } ?? (firstWebKitExitByPID[exit.pid] == nil) }
-            .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }
-        let terminatedPID = webKitExit?.pid ?? extensionExit?.pid
+        let terminatedPID = webKitExit?.pid ?? extensionExits.lazy
+            .filter { firstWebKitExitByPID[$0.pid] == nil }
+            .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
 
         // Dispatch can refine the reason without moving the process exit boundary forward.
         let processExitDate = terminatedPID.flatMap { firstWebKitExitByPID[$0] }
+        let extensionExitDate = terminatedPID.flatMap { pid in extensionExits.first { $0.pid == pid }?.date }
         var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt,
-                               processExitDate ?? terminatedAt, extensionExit?.date ?? terminatedAt)
+                               processExitDate ?? terminatedAt, extensionExitDate ?? terminatedAt)
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
                 if date > priorCallback, let terminatedPID,
@@ -292,15 +302,15 @@ final class MindRoomDiagnosticsRecorder {
                 details.rbsInvalidationReason = reason
             }
         }
-        // Uncorrelated memory after a recent exit could still belong to the previous process.
-        if terminatedPID != nil || (prior == nil && firstWebKitExitByPID.isEmpty) {
-            let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, pid: terminatedPID)
-            details.webContentMemory = memory.history
-            if let summary = memory.summary {
-                details.webContentFootprintMb = summary.footprint
-                details.webContentJsHeapMb = summary.heap
-                details.webContentFootprintAgeMs = summary.ageMs
-            }
+        // Only a resolved PID gets the full lookback and a trend. Legacy fallback is fresh and non-vetoed.
+        let evidence: MindRoomWebKitMemory.Evidence = terminatedPID.map { .attributed(pid: $0) }
+            ?? .legacy(after: priorCallback, excluding: stalePIDs.union(firstWebKitExitByPID.keys))
+        let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, evidence: evidence)
+        details.webContentMemory = memory.history
+        if let summary = memory.summary {
+            details.webContentFootprintMb = summary.footprint
+            details.webContentJsHeapMb = summary.heap
+            details.webContentFootprintAgeMs = summary.ageMs
         }
         return (details, terminatedPID)
     }

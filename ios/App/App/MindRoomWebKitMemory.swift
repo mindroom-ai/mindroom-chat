@@ -56,12 +56,23 @@ struct MindRoomWebKitMemory: Codable, Equatable {
     ]
 
     private enum Section { case awaitingWebsam, stats, dirty }
+    private enum Anchor { case entry, websam, header }
 
-    // Forwarded WebKit release logs only. A header and a tight time bound are required to join separate entries.
+    enum Evidence {
+        case attributed(pid: Int)
+        case legacy(after: Date, excluding: Set<Int>)
+
+        var isAttributed: Bool {
+            if case .attributed = self { return true }
+            return false
+        }
+    }
+
+    // Only an anchor and a tight time bound let us join separate forwarded WebKit entries.
     static func parse(
-        _ entries: [MindRoomDiagnosticsRecorder.WebKitLogEntry], terminatedAt: Date, through: Date, pid: Int?
+        _ entries: [MindRoomDiagnosticsRecorder.WebKitLogEntry], terminatedAt: Date, through: Date, evidence: Evidence
     ) -> (history: Self?, summary: Reading?) {
-        var active: (pid: Int, reading: Reading, anchored: Bool, section: Section)?
+        var active: (pid: Int, reading: Reading, anchor: Anchor, section: Section)?
         var recent: [Reading] = []
         var older: [Int: Reading] = [:]
         var total = 0
@@ -69,10 +80,10 @@ struct MindRoomWebKitMemory: Codable, Equatable {
 
         func keep(_ reading: Reading, headered: Bool = false) {
             guard !reading.metrics.isEmpty else { return }
-            // A nearby loose heap line could belong to a dump interrupted by a footprint reading.
+            // A Websam-only anchor groups readings but is not enough for heap to replace a nearby footprint.
             let nearFootprint = summary.map { $0.footprint != nil && $0.ageMs - reading.ageMs <= 2_000 } ?? false
             if reading.footprint != nil || (reading.heap != nil && (headered || !nearFootprint)) { summary = reading }
-            guard pid != nil else { return } // Uncorrelated logs may only fill the legacy summary.
+            guard evidence.isAttributed else { return }
             total += 1
             recent.append(reading)
             if recent.count > recentLimit {
@@ -85,7 +96,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         }
 
         func finish() {
-            if let active { keep(active.reading, headered: active.anchored) }
+            if let active { keep(active.reading, headered: active.anchor == .header) }
             active = nil
         }
 
@@ -95,7 +106,13 @@ struct MindRoomWebKitMemory: Codable, Equatable {
             let seconds = terminatedAt.timeIntervalSince(date)
             guard (0...windowSeconds).contains(seconds),
                   let prefix = message.prefixMatch(of: #/^WebContent\[([0-9]+)\]:?[ \t]*/#),
-                  let logPID = Int(prefix.1), logPID > 0, pid == nil || logPID == pid else { continue }
+                  let logPID = Int(prefix.1), logPID > 0 else { continue }
+            switch evidence {
+            case let .attributed(pid):
+                guard logPID == pid else { continue }
+            case let .legacy(after, excluding):
+                guard date > after, !excluding.contains(logPID) else { continue }
+            }
             let ageMs = Int(seconds * 1_000)
             let performance = category == "PerformanceLogging"
             let channel: Source = performance ? .performance : .pressure
@@ -109,14 +126,14 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                     keep(reading)
                 } else if performance && line.hasPrefix("Memory usage info dump") {
                     finish()
-                    active = (logPID, Reading(ageMs: ageMs, source: .performance), true, .stats)
+                    active = (logPID, Reading(ageMs: ageMs, source: .performance), .header, .stats)
                 } else if !performance, let header = line.wholeMatch(of:
                     #/(WebKit memory usage statistics|Dirty memory per VM tag) at time of ([a-z ]+):/#),
                     let source = pressureSources[header.2] {
                     let dirty = header.1 == "Dirty memory per VM tag"
                     if !dirty || active?.reading.source != source || active?.section == .dirty {
                         finish()
-                        active = (logPID, Reading(ageMs: ageMs, source: source), true, dirty ? .dirty : .awaitingWebsam)
+                        active = (logPID, Reading(ageMs: ageMs, source: source), .header, dirty ? .dirty : .awaitingWebsam)
                     } else {
                         active?.section = .dirty
                     }
@@ -126,7 +143,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                         active?.section = .stats
                     } else {
                         finish()
-                        active = (logPID, Reading(ageMs: ageMs, source: .pressure), true, .stats)
+                        active = (logPID, Reading(ageMs: ageMs, source: .pressure), .websam, .stats)
                     }
                 } else if line.hasPrefix("Live JavaScript objects at time of ") {
                     finish() // The following object-type labels are not stats or VM tags.
@@ -139,16 +156,16 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                     let key = String(stat.1)
                     // A duplicate stat without a new header may start another dump. Never merge it.
                     if active?.reading.metrics[key] != nil { finish() }
-                    if active == nil { active = (logPID, Reading(ageMs: ageMs, source: channel), false, .stats) }
+                    if active == nil { active = (logPID, Reading(ageMs: ageMs, source: channel), .entry, .stats) }
                     active?.section = .stats
                     active?.reading.metrics[key] = value
                 }
             }
-            if active?.anchored == false { finish() }
+            if active?.anchor == .entry { finish() }
         }
         finish()
         let retained = older.keys.sorted(by: >).compactMap { older[$0] } + recent
-        return (pid.map { _ in Self(readings: retained, omittedCount: total - retained.count) }, summary)
+        return (evidence.isAttributed ? Self(readings: retained, omittedCount: total - retained.count) : nil, summary)
     }
 
     private static func standalone(_ line: Substring, ageMs: Int, performance: Bool) -> Reading? {

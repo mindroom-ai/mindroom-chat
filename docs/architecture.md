@@ -75,9 +75,9 @@ Media and Wasm estimates in the native trail are rounded to whole MiB; absent ga
 ### WebContent memory observations on iOS
 
 `data.webContentMemory` on `webview.termination_reason` is from the existing post-exit OSLogStore scan, not continuous polling.
-It contains only entries matched to the best-effort PID of the terminated WebContent, within the preceding ten minutes and no later than the identified exit or callback.
+It contains only entries matched to the best-effort PID of the terminated WebContent, within the preceding ten minutes and no later than the earliest matched exit or callback, whichever comes first.
 It is absent if no PID could be associated; an empty `readings` array means the PID was associated but no usable memory lines were visible.
-Each exit uses its own markers for PID correlation, without discarding older readings for a newly identified process.
+Markers at or before the prior callback in the correlation window can veto stale PIDs even if the prior scan failed, without shortening the lookback for a newly identified process.
 OSLogStore is scoped to the app process, and WebKit version, forwarding, retention and redaction affect which lines are visible.
 A gap, absent metric, or absence of pressure logs is not evidence of zero usage or no pressure.
 
@@ -88,10 +88,10 @@ Current and post-shrink footprints use whole MiB, post-load measurements have by
 Subtract `res_swap_before_bytes` from `res_swap_after_bytes` for a signed relief delta; these are separate observations from the host pressure trail.
 Performance and memory pressure dumps may have physical footprint, compressed memory, document or object counts, and JS GC capacity, size and extra memory, which are distinct measurements.
 Dirty memory is reported in whole MiB for selected VM tags only; those values are not a complete attribution of the footprint.
-Metrics are grouped only within one log entry or a short header-led dump, not carried forward to later readings.
+Metrics are grouped only within one log entry or a short dump started by a header or Websam marker, not carried forward to later readings.
 `webContentFootprintMb`, `webContentJsHeapMb` (GC capacity), and `webContentFootprintAgeMs` remain the legacy summary of the latest applicable reading, preferring a recent footprint over a nearby headerless heap-only fragment.
-Without PID correlation, the legacy summary can still use the best-effort fallback if there was no recent exit that could have produced those readings.
-Do not treat that fallback as process attribution.
+Without PID correlation, the legacy summary can use readings after the prior callback that do not belong to a vetoed PID.
+The fallback does not supply a process exit status or memory trend.
 
 ### Reopening thread lists
 
