@@ -511,6 +511,9 @@ test('desktop formatting keeps its buttons and keyboard focus as the pane narrow
     await formatting.press('Enter');
     await expect(button(page, 'Bold')).toBeFocused();
     await expect(formats).toHaveCount(11);
+    const boldGlyph = button(page, 'Bold').locator('svg');
+    await expect(boldGlyph).toHaveCSS('animation-duration', '0.3s');
+    await expect(toolbar).toHaveCSS('animation-name', 'none');
     expect((await boxOf('toolbar', toolbar)).x).toBeCloseTo(aa.x);
     expect(await expectInlineGeometry(page, toolbar)).toEqual(closedSend);
     expect((await geometry(page)).height).toBe(closed.height);
@@ -532,7 +535,9 @@ test('desktop formatting keeps its buttons and keyboard focus as the pane narrow
 
     await text.press('ControlOrMeta+a');
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(draft);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await formatting.click();
+    await expect(boldGlyph).toHaveCSS('animation-name', 'none');
     await button(page, 'Ordered List').click();
     await expect(text).toBeFocused();
     await expect(text.locator('ol')).toHaveText(draft);

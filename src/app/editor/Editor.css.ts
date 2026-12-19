@@ -54,6 +54,7 @@ const narrowWidth = '(width < 32rem)';
 // Fixed-pixel squares still need room when Page Zoom shrinks the rem-based layout.
 const inlineNarrowWidth = 'max(512px, 32rem)';
 const narrowFrame = `${frame} (width < ${inlineNarrowWidth})`;
+export const compactInlineFrame = `${frame} (width < 336px)`;
 // Expanded formatting needs its own row when the full toolbar cannot share the controls row.
 export const wrappingFormattingFrame = `${frame} (width < max(720px, 45rem))`;
 // Split off the leading controls when the model and trailing tools no longer fit beside Aa.
@@ -174,7 +175,7 @@ export const EditorGridInline = style({
       },
     },
     // Leave room for the model and effort chip even at the largest zoom.
-    [`${frame} (width < 336px)`]: {
+    [compactInlineFrame]: {
       vars: { [inlineControlSize]: '24px', [compactControlGap]: '2px' },
     },
     [tinyFrame]: {

@@ -2,6 +2,7 @@ import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-
 import { config, toRem } from 'folds';
 import {
   compactControlGap,
+  compactInlineFrame,
   separateFormattingRow,
   touchRowClearance,
   wrappingFormattingFrame,
@@ -23,16 +24,13 @@ export const Slot = style({
 });
 const revealFrom = createVar();
 const reveal = keyframes({
-  from: { opacity: 0.55, clipPath: revealFrom },
-  to: { opacity: 1, clipPath: 'inset(-4px)' },
+  from: { opacity: 0.2, translate: revealFrom },
+  to: { opacity: 1, translate: '0' },
 });
 
 export const Toolbar = style({
-  '@media': {
-    '(prefers-reduced-motion: no-preference)': { animation: `${reveal} 150ms ease-out` },
-  },
-  vars: { [revealFrom]: 'inset(-4px 55% -4px -4px)' },
-  selectors: { 'html[dir="rtl"] &': { vars: { [revealFrom]: 'inset(-4px -4px -4px 55%)' } } },
+  vars: { [revealFrom]: '-4px' },
+  selectors: { 'html[dir="rtl"] &': { vars: { [revealFrom]: '4px' } } },
   '@container': {
     [wrappingFormattingFrame]: {
       flexWrap: 'wrap',
@@ -56,6 +54,14 @@ export const Button = style({
   position: 'relative',
 });
 
+// Only the glyphs move. Keep the buttons, focus rings and touch targets in place.
+globalStyle(`${Toolbar} ${Button} > svg`, {
+  pointerEvents: 'none',
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': { animation: `${reveal} 300ms ease-out` },
+  },
+});
+
 export const Divider = style({
   height: toRem(20),
   flexShrink: 0,
@@ -73,12 +79,13 @@ export const RevealChevron = style({
 
 globalStyle(`${Button}:is(:hover, :focus-visible) ${RevealChevron}`, { opacity: 1 });
 
-// Aa and the chevron fit side by side inside the 24 px button, independent of Page Zoom.
+// Keep the smaller Aa beside the 8 px chevron on the narrowest, 24 px button.
 export const RevealGlyph = style({
-  inlineSize: '16px',
+  inlineSize: '20px',
   flexShrink: 0,
-  font: '600 12px / 1 system-ui, sans-serif',
+  font: '600 14px / 1 system-ui, sans-serif',
   textAlign: 'center',
+  '@container': { [compactInlineFrame]: { inlineSize: '16px', fontSize: '12px' } },
   selectors: {
     [`${Button}:is(:hover, :focus-visible) &`]: { translate: '-4px' },
     [`html[dir="rtl"] ${Button}:is(:hover, :focus-visible) &`]: {
