@@ -129,6 +129,8 @@ for (const surface of ['thread', 'room'] as const) {
         status: 'success',
         started_at: Date.now(),
         duration_ms: 200,
+        before_tokens: 12_000,
+        after_tokens: 3_000,
       },
     ];
     // The second paragraph before the first slot used to reuse a prose key after it on fold.
@@ -146,7 +148,7 @@ for (const surface of ['thread', 'room'] as const) {
           `<p>Paragraph B</p>\n<p>🔧 <code>read_dates</code> [2]</p>\n<p><a href="${href(secondId)}">Canvas: ${SECOND}</a></p>\n<p>Paragraph C ${tail}</p>`,
         'io.mindroom.stream_status': complete ? 'completed' : 'streaming',
         'io.mindroom.ai_run': { version: 1, status: complete ? 'completed' : 'running' },
-        [complete ? 'io.mindroom.compactions' : 'io.mindroom.live_compactions']: compactions,
+        'io.mindroom.compactions': compactions,
         'io.mindroom.tool_trace': {
           version: 2,
           events: [
@@ -310,6 +312,7 @@ for (const enabled of [true, false]) {
     ];
     const shownLinks = enabled ? links : [...links, [missing, 'Disabled Canvas link'] as const];
     if (enabled) {
+      await expect(row(legacy).locator('iframe')).toBeVisible();
       await page.reload();
       await expect(row(replyId).getByText('Starting a draft')).toBeVisible();
       await expect(row(missing).locator('iframe')).toBeVisible();
