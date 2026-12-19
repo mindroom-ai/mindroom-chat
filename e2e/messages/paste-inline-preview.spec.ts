@@ -10,7 +10,13 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { seedRoomOverviewState, sendReaction } from '../helpers/matrix';
+import {
+  matrixFetch,
+  seedRoomOverviewState,
+  sendReaction,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
 
 const SHOTS = process.env.PASTE_PREVIEW_SHOTS;
 const BASELINE = process.env.PASTE_PREVIEW_BASELINE === '1';
@@ -160,7 +166,7 @@ test('a caption owns its paste previews, with copy, download and independent fol
   }
 });
 
-test('a paste upload that starts a thread still has a row in the room', async ({ page }) => {
+test('a grouped paste in Threads counts only real replies', async ({ page }) => {
   test.skip(BASELINE, 'Only the caption flow is needed for before screenshots');
   const { composer, roomId, writer } = await room(page, 'threaded');
   await composer.pressSequentially(`${FIRST} `);
@@ -168,18 +174,40 @@ test('a paste upload that starts a thread still has a row in the room', async ({
   await expect(names(composer)).toHaveCount(1);
   const filename = (await names(composer).innerText()).trim();
   await composer.press('Enter');
-  const root = page.locator(ROW).filter({ has: page.locator(`[title="${filename}"]`) });
-  const open = root.getByRole('button', { name: /1 reply/i });
-  await expect(open).toBeVisible({ timeout: 30_000 });
-  const rootId = (await root.getAttribute('data-message-id'))!;
-  await expect(page.locator(PREVIEW)).toHaveCount(0);
-  await open.click();
-  const preview = page.locator(ROW).filter({ hasText: FIRST }).locator(PREVIEW);
-  await expect(preview.locator('code')).toContainText('0001  INFO  queue-worker');
-  const fileRow = preview
-    .locator('xpath=ancestor::*[@data-timeline-rows]')
-    .locator(`[title="${filename}"]`);
-  await expect(fileRow).toHaveCount(0);
+  const roomRows = page.getByTestId('room-virtual-inner');
+  const grouped = roomRows.locator('[data-message-id^="$"]').filter({ hasText: FIRST });
+  const excerpt = '0001  INFO  queue-worker';
+  await expect(grouped).toBeVisible({ timeout: 30_000 });
+  await expect(grouped.locator(`${PREVIEW} code`)).toContainText(excerpt);
+  const rootId = (await grouped.getAttribute('data-message-id'))!;
+  const upload = await matrixFetch<{ content: unknown }>(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(rootId)}`,
+    { accessToken: writer.accessToken }
+  );
+  expect(upload.content).toMatchObject({ msgtype: 'm.file', body: filename });
+  const root = roomRows.locator(`[data-message-id="${rootId}"]`);
+  const chip = root.locator('button[data-thread-root-id]');
+  await expect(chip).toHaveCount(0);
+
+  const answer = 'The build log confirms the queue drained.';
+  const answerId = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: answer,
+    ...threadRelation(rootId),
+  });
+  await expect(chip.getByText('1 reply', { exact: true })).toBeVisible();
+  await expect(chip).toHaveAttribute('data-thread-root-id', rootId);
+  const file = `[title="${filename}"]`;
+  await expect(root.locator(file)).toBeVisible();
+  await chip.click();
+
+  const threadRows = page.locator('[data-timeline-rows][data-thread-count]');
+  const threadRoot = threadRows.locator(`[data-message-id="${rootId}"]`);
+  await expect(threadRoot).toContainText(FIRST);
+  await expect(threadRoot.locator(`${PREVIEW} code`)).toContainText(excerpt);
+  await expect(threadRows.locator(`[data-message-id="${answerId}"]`)).toContainText(answer);
+  await expect(threadRows.locator(file)).toHaveCount(0);
   await sendReaction(HOMESERVER, writer.accessToken, roomId, rootId, '👍');
-  await expect(fileRow).toBeVisible();
+  await expect(threadRoot.locator(file)).toBeVisible();
 });
