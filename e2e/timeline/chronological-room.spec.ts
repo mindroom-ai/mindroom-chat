@@ -102,12 +102,12 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
     .poll(
       async () => {
         const text = await footer.locator('[data-editable-name="RoomInput"]').boundingBox();
-        const send = await footer
-          .getByRole('button', { name: 'Send message', exact: true })
+        const record = await footer
+          .getByRole('button', { name: 'Record voice message', exact: true })
           .boundingBox();
-        return !!text && !!send && send.y >= text.y + text.height - 1;
+        return !!text && !!record && record.y >= text.y + text.height - 1;
       },
-      { message: 'Classic puts Send below the text box' }
+      { message: 'Classic puts the recording action below the empty text box' }
     )
     .toBe(true);
   await expect(classic.locator('[data-room-mention]')).toHaveText('@here');

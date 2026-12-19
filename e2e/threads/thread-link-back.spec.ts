@@ -1,3 +1,4 @@
+import { setComposerFiles } from '../helpers/attachFiles';
 import {
   expect,
   test,
@@ -522,15 +523,15 @@ test.describe('desktop All Threads browser history', () => {
     const kept = page.getByTestId('second-thread-panel');
     const keptReply = kept.locator(`[data-message-id="${linked.replyId}"]`);
     await expect(keptReply).toBeVisible();
-    const chooser = page.waitForEvent('filechooser');
-    await kept.getByRole('button', { name: 'Attach files' }).click();
-    await (
-      await chooser
-    ).setFiles({
-      name: 'paper-notes.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Paper notes'),
-    });
+    await setComposerFiles(
+      page,
+      {
+        name: 'paper-notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Paper notes'),
+      },
+      kept
+    );
     const stagedFile = kept.getByText('paper-notes.txt', { exact: true });
     await expect(stagedFile).toBeVisible();
 

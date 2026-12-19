@@ -95,10 +95,15 @@ const go = async (page: Page, route: string) => {
   }, route);
 };
 
-const openRoom = async (page: Page, world: World) => {
+const openRoom = async (
+  page: Page,
+  world: World,
+  action: 'Send message' | 'Record voice message'
+) => {
   await go(page, `/home/${encodeURIComponent(world.roomId)}`);
   await expect(page.getByText(ROOT, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+  const footer = page.locator('[data-footer-of="room"]');
+  await expect(footer.getByRole('button', { name: action, exact: true })).toBeVisible();
 };
 
 const openThread = async (page: Page, world: World) => {
@@ -221,7 +226,7 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
       message: `${engine}: the phone reports a finger`,
     })
     .toBe(true);
-  await openRoom(page, world);
+  await openRoom(page, world, 'Send message');
   const composer = COMPOSER.map((name) => button(page, name));
   await shot(page, page.getByRole('banner'), `header-${engine}-phone`);
   await shot(page, composer[0]!.locator('..').locator('..'), `composer-${engine}-phone`);
@@ -283,9 +288,9 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
 };
 
 const checkDesktop = async (page: Page, world: World, engine: string) => {
-  await openRoom(page, world);
+  await openRoom(page, world, 'Record voice message');
   const formatting = button(page, 'Formatting');
-  const rest = await surface(button(page, 'Attach files'));
+  const rest = await surface(button(page, 'More actions'));
   const at = await formatting.boundingBox();
   if (!at) throw new Error('no Formatting button');
   await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);

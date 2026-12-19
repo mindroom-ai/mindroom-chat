@@ -64,6 +64,7 @@ import { revealDirectionControls } from '../ui/directional';
 import { useConversationDraftView } from '../navigation/conversationView';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { isJoined } from '../matrix/state/roomList';
+import type { ShortcutId } from '../shortcuts/shortcuts';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { isMidTurnMode, type MidTurnMode } from '../preferences/midTurnModes';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -98,6 +99,8 @@ type UseRoomInputVoiceOptions = {
   onRoomMessageSent?: (eventId: string) => boolean | void;
   /** False in a composer that takes no recording: it brings none back from disk either. */
   recover?: boolean;
+  acceptMicrophoneClick?: (clickCount: number) => boolean;
+  keepMicrophoneTextFocus?: boolean;
   /** The upload list atom holding staged companions (differs from roomId for staged drafts). */
   stagedList: StagedList;
   hasVisibleFiles: (predicate: (item: TUploadItem) => boolean) => boolean;
@@ -128,6 +131,7 @@ type VoiceFeature = {
   microphone: React.ReactNode;
   microphoneLabel: string;
   microphoneDisabled: boolean;
+  voiceShortcut: ShortcutId | undefined;
   startRecording: () => boolean;
   renderRecorder: (onRetryRequest: () => void) => React.ReactNode;
   /** What the voice key (⌃⇧Space, Ctrl+Shift+Space) reads and does here. */
@@ -160,6 +164,8 @@ export const useRoomInputVoice = ({
   takeRootModelDraft,
   onRoomMessageSent,
   recover = true,
+  acceptMicrophoneClick,
+  keepMicrophoneTextFocus,
   stagedList,
   hasVisibleFiles,
   stagedDraftKey,
@@ -802,7 +808,9 @@ export const useRoomInputVoice = ({
       {(triggerRef) => (
         <IconButton
           ref={triggerRef}
-          onClick={() => {
+          onMouseDown={keepMicrophoneTextFocus ? (event) => event.preventDefault() : undefined}
+          onClick={(event) => {
+            if (acceptMicrophoneClick?.(event.detail) === false) return;
             startRecording();
           }}
           variant="SurfaceVariant"
@@ -810,6 +818,7 @@ export const useRoomInputVoice = ({
           radii="300"
           disabled={microphoneDisabled}
           aria-label={microphoneLabel}
+          data-inline-trailing-action={acceptMicrophoneClick ? '' : undefined}
           {...shortcutAttributes(voiceShortcut)}
           className={ComposerIconButton}
         >
@@ -826,6 +835,7 @@ export const useRoomInputVoice = ({
     microphone,
     microphoneLabel,
     microphoneDisabled,
+    voiceShortcut,
     startRecording,
     renderRecorder,
     voiceKey,

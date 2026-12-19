@@ -1,3 +1,4 @@
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { switchToStoredUsername } from '../helpers/accounts';
 import { buildLoginPath } from '../env';
@@ -131,11 +132,11 @@ test("a second account in a shared room gets none of the first account's compose
   await question(page).hover();
   await page.getByRole('button', { name: 'Reply', exact: true }).click();
   await expect(cancelReply(page)).toBeVisible();
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-  await (
-    await chooser
-  ).setFiles({ name: FILE_NAME, mimeType: 'text/plain', buffer: Buffer.from('Beans, then peas.') });
+  await setComposerFiles(page, {
+    name: FILE_NAME,
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Beans, then peas.'),
+  });
   await expect(page.getByText(FILE_NAME, { exact: true }).first()).toBeVisible();
   await composer(page).click();
   await page.keyboard.type(UNSENT);

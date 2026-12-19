@@ -2965,6 +2965,7 @@
     "emoji": "Emoji",
     "cancelReply": "Cancelar resposta",
     "moreActions": "Mais ações",
+    "hideFormatting": "Ocultar formatação",
     "attachMenu": "Anexar",
     "attachAppLogs": "Anexar registos da app",
     "lostFiles": "Não mantidos com este rascunho: {{files}}. Anexe-os novamente antes de enviar.",

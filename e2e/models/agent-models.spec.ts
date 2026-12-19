@@ -114,6 +114,9 @@ test('a thread runs a model at the reasoning level picked in the effort column',
 
   const chip = page.getByRole('button', { name: 'Choose model' });
   await expect(chip).toHaveText(UNCHOSEN, { timeout: 60_000 });
+  const footer = chip.locator('xpath=ancestor::*[@data-room-footer][1]');
+  await footer.getByRole('button', { name: 'Formatting', exact: true }).click();
+  await expect(footer.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
   await chip.click();
   const models = page.getByRole('listbox', { name: 'Models' });
   const row = models.getByRole('option', { name: named(think.displayName) });
@@ -129,6 +132,8 @@ test('a thread runs a model at the reasoning level picked in the effort column',
   await page.keyboard.press('Enter');
   await expect(chip).toHaveText(`${think.displayName} · High`, { timeout: 60_000 });
   await expect(applied).toHaveText([`Model set${think.displayName} · High`], { timeout: 60_000 });
+  await footer.getByRole('button', { name: 'Hide formatting', exact: true }).click();
+  await expect(chip).toHaveText(`${think.displayName} · High`);
   await shot(page, `effort-chip-${test.info().project.name}`);
 
   await sendFromComposer(page, `${word} second question`);

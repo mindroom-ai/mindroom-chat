@@ -2779,6 +2779,7 @@
     "emoji": "Emoji",
     "cancelReply": "Batalkan balasan",
     "moreActions": "Tindakan lainnya",
+    "hideFormatting": "Sembunyikan pemformatan",
     "attachMenu": "Lampirkan",
     "attachAppLogs": "Lampirkan log aplikasi",
     "lostFiles": "Tidak disimpan bersama draf ini: {{files}}. Lampirkan lagi sebelum mengirim.",

@@ -1,3 +1,4 @@
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import { sendRoomMessage, threadRelation } from '../helpers/matrix';
@@ -154,6 +155,61 @@ test('full-screen stepping leaves an invalid title draft available to correct', 
   await expect.poll(() => openThread(page)).toBe(second);
 });
 
+test('full-screen stepping cannot drop an attachment or reply draft', async ({ page }) => {
+  test.setTimeout(180_000);
+  const [, second, third] = (await openOrchard(page, 'staged_attachment', 1280)) as [
+    string,
+    string,
+    string,
+  ];
+  await card(page, second).click();
+  await expect(banner(page)).toBeVisible();
+
+  const column = page.getByTestId('thread-column');
+  const attachment = column.getByText('orchard-notes.txt', { exact: true });
+  const cancelReply = column.getByRole('button', { name: 'Cancel reply' });
+  await setComposerFiles(
+    page,
+    {
+      name: 'orchard-notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Orchard notes'),
+    },
+    column
+  );
+  await expect(attachment).toBeVisible();
+  await composer(page).click();
+  expect(await composerText(page)).toBe('');
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect.poll(() => openThread(page)).toBe(third);
+  await expect(attachment).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+  await expect.poll(() => openThread(page)).toBe(second);
+  await expect(attachment).toBeVisible();
+  const reply = column.locator('[data-message-id]').filter({ hasText: 'A first note on:' });
+  await reply.hover();
+  await reply.getByRole('button', { name: 'Reply', exact: true }).click();
+  await expect(cancelReply).toBeVisible();
+  await backButton(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect.poll(() => openThread(page)).toBe(third);
+  await expect(attachment).toHaveCount(0);
+  await expect(cancelReply).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+  await expect.poll(() => openThread(page)).toBe(second);
+  await expect(cancelReply).toBeVisible();
+  await expect(attachment).toBeVisible();
+  await column.getByRole('button', { name: 'Remove All', exact: true }).click();
+
+  await cancelReply.click();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect.poll(() => openThread(page)).toBe(third);
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+  await expect.poll(() => openThread(page)).toBe(second);
+  await expect(cancelReply).toHaveCount(0);
+  await expect(attachment).toHaveCount(0);
+});
+
 test('full-screen stepping is only available without a kept thread', async ({ page }) => {
   test.setTimeout(180_000);
   const [first, neighbor] = (await openOrchard(page, 'kept', 1600)) as [string, string];
@@ -189,12 +245,8 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   await card(page, first).click();
   await expect(banner(page)).toBeVisible();
   const column = page.getByTestId('thread-column');
-  const choose = async (action: string, name: string) => {
-    const picker = page.waitForEvent('filechooser');
-    await column.getByRole('button', { name: action, exact: true }).click();
-    await (await picker).setFiles({ name, mimeType: 'image/png', buffer: TINY_PNG });
-  };
-  await choose('Attach files', 'orchard-original.png');
+  const image = (name: string) => ({ name, mimeType: 'image/png', buffer: TINY_PNG });
+  await setComposerFiles(page, image('orchard-original.png'), column);
   await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
   await column.getByRole('button', { name: 'Send message', exact: true }).click();
   const original = column.locator('[data-message-id^="$"]').filter({
@@ -208,7 +260,9 @@ test('full-screen stepping leaves an inline media edit in place', async ({ page 
   const caption = row.locator('[data-editable-name="MediaMessageEditor"]');
   await expect(caption).toBeFocused();
   await page.keyboard.insertText('Keep this orchard caption');
-  await choose('Replace image', 'orchard-replacement.png');
+  const picker = page.waitForEvent('filechooser');
+  await column.getByRole('button', { name: 'Replace image', exact: true }).click();
+  await (await picker).setFiles(image('orchard-replacement.png'));
   const replacement = row.getByText('orchard-replacement.png', { exact: true });
   await expect(replacement).toBeVisible();
 

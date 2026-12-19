@@ -22,6 +22,7 @@ import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
 import { CustomEditor } from '../editor/Editor';
+import { EditorStackedFrame } from '../editor/Editor.css';
 import {
   AUTOCOMPLETE_PREFIXES,
   AutocompletePrefix,
@@ -86,7 +87,7 @@ import { getReplyThreadRootId } from '../matrix/send/composeMessageRelation';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { hasExplicitThreadContext, hasMatchingReplyDraft } from './roomInputSendSession';
 import { ComposerIconButton } from './ComposerIconButton';
-import { ComposerFormattingToolbar } from './ComposerFormattingToolbar';
+import { ComposerFormattingToolbar, ComposerInlineFormatting } from './ComposerFormattingToolbar';
 import { ComposerActionsMenu } from './ComposerActionsMenu';
 import { ComposerAttachButton } from './ComposerAttachButton';
 import { ComposerSendButton } from './ComposerSendButton';
@@ -208,6 +209,20 @@ export type RoomInputProps = {
 };
 
 // The composer card lines up with the approval and typing bars above it.
+const ROOM_INPUT_NAME = 'RoomInput';
+
+// A keyed boundary can see which control owns focus before React removes it from the slot.
+function InlineTrailingAction({
+  children,
+  onRetire,
+}: {
+  children: ReactNode;
+  onRetire?: () => void;
+}) {
+  const retire = useLatestRef(onRetire);
+  useLayoutEffect(() => () => retire.current?.(), [retire]);
+  return children;
+}
 const COMPOSER_STYLE: React.CSSProperties = { marginInline: composerGutter };
 
 // Shown over the composer while files are dragged in; it never takes the drop itself. Built
@@ -352,6 +367,7 @@ export function RoomInput({
   const roomName = revealDirectionControls(useRoomName(room) || t('composer.roomFallback'));
   const direct = useAtomValue(mDirectAtom).has(roomId);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const desktopTools = !phone && !ask;
   let placeholder = t('composer.placeholder');
   if (forkFrom) {
     placeholder =
@@ -392,12 +408,37 @@ export function RoomInput({
   const [pollRequest, setPollRequest] = useState<{
     destination: string;
     initialQuestion: string;
+    opener?: HTMLButtonElement;
   } | null>(null);
-  const pollDestination = `${roomId}:${threadId ?? 'room'}:${threadingEnabled}:${replyDraft?.eventId ?? ''}`;
+  const actionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const pollFocusAfterClose = useRef<typeof pollRequest>(null);
+  const pollDestinationWithoutReply = `${roomId}:${threadId ?? 'room'}:${threadingEnabled}:`;
+  const pollDestination = `${pollDestinationWithoutReply}${replyDraft?.eventId ?? ''}`;
   const openPollEditor = useCallback(
-    (initialQuestion = '') => setPollRequest({ destination: pollDestination, initialQuestion }),
+    (initialQuestion = '', opener?: HTMLButtonElement) =>
+      setPollRequest({ destination: pollDestination, initialQuestion, opener }),
     [pollDestination]
   );
+  const closePollEditor = () => {
+    pollFocusAfterClose.current = pollRequest?.opener ? pollRequest : null;
+    setPollRequest(null);
+  };
+  useLayoutEffect(() => {
+    const closed = pollFocusAfterClose.current;
+    pollFocusAfterClose.current = null;
+    if (pollRequest || !closed?.opener || closed.destination !== pollDestination) return;
+    const { opener } = closed;
+    // The dialog's trap has unmounted. Keep the next key in this pane without waiting for a timer.
+    if (
+      opener === actionsTriggerRef.current &&
+      opener.isConnected &&
+      !conversationHidden &&
+      !passive &&
+      opener.ownerDocument.activeElement === opener.ownerDocument.body
+    ) {
+      opener.focus({ preventScroll: true });
+    }
+  }, [conversationHidden, passive, pollDestination, pollRequest]);
   useEffect(() => setPollRequest(null), [pollDestination]);
   // A thread's model button starts the row, on phones too: its provider's logo, and a menu.
   const modelPicker = (
@@ -561,15 +602,15 @@ export function RoomInput({
       roomId: string;
       replyDraft?: IReplyDraft;
     }) => {
-      if (!ownsReplyDraft()) return;
+      if (!ownsReplyDraft()) return false;
       const target = replyRoomId === roomId ? replyAtom : composerReplyDraftAtom(replyRoomId, view);
       // A reply chosen after this send started stays for the next message.
       const matchesReply = appDraftView === undefined ? hasMatchingReplyDraft : Object.is;
-      if (consumed && matchesReply(consumed, store.get(target))) {
-        store.set(target, undefined);
-        // The composer may show another room by now; its kept reply goes too.
-        if (userId && view === undefined) keepReplyDraft(userId, replyRoomId, undefined);
-      }
+      if (!consumed || !matchesReply(consumed, store.get(target))) return false;
+      store.set(target, undefined);
+      // The composer may show another room by now; its kept reply goes too.
+      if (userId && view === undefined) keepReplyDraft(userId, replyRoomId, undefined);
+      return true;
     },
     [appDraftView, ownsReplyDraft, replyAtom, roomId, store, userId, view]
   );
@@ -728,11 +769,59 @@ export function RoomInput({
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dictationOwnerKey = `${textKey}:${view ?? 'room'}`;
-  // A fork draft neither shows nor sends a recording: one would start a thread, not the fork.
-  // Home's ask field neither shows nor sends a voice recording either. Neither
-  // brings one back from disk: it would hold it from a tab that can show it.
-  // A gesture preview must not recover or register as the owner of a recording either.
-  const voiceActive = !passive && !forkFrom && !ask;
+  // A recording would start a thread, not the fork, and Home's Ask does not offer voice messages.
+  const voiceEligible = !forkFrom && !ask;
+  // An inert phone swipe preview keeps its controls but must not recover or own a recording.
+  const voiceActive = !passive && voiceEligible;
+  const swappableVoice = desktopTools && voiceActive;
+  const visibleInlineOwner = useLatestRef(
+    swappableVoice && !conversationHidden ? dictationOwnerKey : undefined
+  );
+  const lastInlinePress = useRef<{ action: 'send' | 'record'; clicks: number }>(undefined);
+  const acceptInlinePress = (action: 'send' | 'record', clicks: number) => {
+    const previous = lastInlinePress.current;
+    // The next click in a multi-click sequence must not activate the other action in this slot.
+    if (clicks > 1 && previous && previous.action !== action) return false;
+    lastInlinePress.current = { action, clicks };
+    const editable = rootRef.current?.querySelector<HTMLElement>(
+      `[data-editable-name="${ROOM_INPUT_NAME}"]`
+    );
+    // Keep the pane before the action unmounts without opening the keyboard on an idle tablet.
+    const target =
+      clicks > 0 && mobileOrTablet() && document.activeElement !== editable
+        ? actionsTriggerRef.current
+        : editable;
+    target?.focus({ preventScroll: true });
+    return true;
+  };
+  const restoreInlineOwnerFocus = (restore: () => void) => {
+    queueMicrotask(() => {
+      if (
+        visibleInlineOwner.current === dictationOwnerKey &&
+        document.activeElement === document.body
+      )
+        restore();
+    });
+  };
+  const restoreFocusAfterMenuAction = (action: 'send' | 'record', clicks: number) => {
+    // The trap has released its listeners. Wait only for the closing commit to detach the item.
+    restoreInlineOwnerFocus(() => {
+      const marks = editor.marks;
+      acceptInlinePress(action, clicks === 0 ? 0 : 1);
+      editor.marks = marks;
+    });
+  };
+  const restoreFocusAfterTrailingSwap = () => {
+    const retiring = globalThis.document?.activeElement;
+    if (!retiring?.hasAttribute('data-inline-trailing-action')) return;
+    // The persistent opener's callback ref can be detached until this commit finishes.
+    const owner = retiring.closest('[data-composer-expanded]');
+    restoreInlineOwnerFocus(() => {
+      const opener = actionsTriggerRef.current;
+      if (owner && owner === rootRef.current && !retiring.isConnected && opener?.isConnected)
+        opener.focus({ preventScroll: true });
+    });
+  };
   const dictation = useRoomInputDictation({
     editor,
     roomId,
@@ -767,6 +856,10 @@ export function RoomInput({
     takeRootModelDraft,
     onRoomMessageSent,
     recover: voiceActive,
+    acceptMicrophoneClick: swappableVoice
+      ? (clicks) => acceptInlinePress('record', clicks)
+      : undefined,
+    keepMicrophoneTextFocus: swappableVoice && mobileOrTablet(),
     stagedList: attachments.itemsAtom,
     hasVisibleFiles: attachments.hasVisibleFiles,
     stagedDraftKey,
@@ -1280,9 +1373,17 @@ export function RoomInput({
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (isComposing(event.nativeEvent)) return;
+      const keyEvent = event.nativeEvent ?? event;
+      // A keyboard click can move held Enter off the button and into this editor.
+      if (keyEvent.key === 'Enter' && lastInlinePress.current?.clicks === 0) {
+        if (keyEvent.repeat) {
+          event.preventDefault();
+          return;
+        }
+        lastInlinePress.current = undefined;
+      }
       onAiEditKeyDown(event);
       if (event.defaultPrevented) return;
-      const keyEvent = event.nativeEvent ?? event;
       if (toggleKeyboardShortcut(editor, event)) return;
       // With a menu open, Enter picks its suggestion; it never sends then.
       if (autocompleteMenuOpen && matchesHotkey('enter', keyEvent)) {
@@ -1311,6 +1412,9 @@ export function RoomInput({
   // Escape closes the suggestions as the key goes down; its release must not reopen them.
   const resyncAfterKey = useCallback(
     (event?: KeyboardEvent<HTMLDivElement>) => {
+      if (event?.key === 'Enter' && lastInlinePress.current?.clicks === 0) {
+        lastInlinePress.current = undefined;
+      }
       if (event?.key !== 'Escape') syncAutocompleteQuery();
     },
     [syncAutocompleteQuery]
@@ -1476,7 +1580,24 @@ export function RoomInput({
     !hasVoice &&
     !dictationCanSend;
   const showPhoneEmptyVoice =
-    phone && !ask && dictation.available && !forkFrom && !dictation.active && composerEmpty;
+    phone && voiceEligible && dictation.available && !dictation.active && composerEmpty;
+  const showMenuVoice = phone
+    ? voiceEligible && dictation.available && !showPhoneEmptyVoice
+    : voiceActive;
+  // A visible command can have no sendable text. A file can be staged but not sendable yet.
+  const showDesktopEmptyVoice =
+    swappableVoice &&
+    composerEmpty &&
+    empty &&
+    !attachments.hasVisibleFiles() &&
+    !recorder &&
+    !dictation.active &&
+    !dictation.blocksSubmit &&
+    !dictation.capsule &&
+    !waitingForRoot &&
+    !submitPending &&
+    !pendingUpload &&
+    !sessions.joinedSendPending;
 
   const autocomplete =
     autocompleteQuery &&
@@ -1566,9 +1687,19 @@ export function RoomInput({
             threadingEnabled={threadingEnabled}
             replyDraft={replyDraft}
             initialQuestion={pollRequest.initialQuestion}
-            onReplyConsumed={clearReplyDraft}
+            onReplyConsumed={(context) => {
+              if (!clearReplyDraft(context)) return;
+              const closed = pollFocusAfterClose.current;
+              // This successful submission consumed the reply without changing panes.
+              if (closed && closed === pollRequest && context.roomId === roomId) {
+                pollFocusAfterClose.current = {
+                  ...closed,
+                  destination: pollDestinationWithoutReply,
+                };
+              }
+            }}
             onRoomMessageSent={onRoomMessageSent}
-            onClose={() => setPollRequest(null)}
+            onClose={closePollEditor}
           />
         </React.Suspense>
       )}
@@ -1661,15 +1792,18 @@ export function RoomInput({
       <CustomEditor
         editor={editor}
         initialValue={initialValue}
-        editableName="RoomInput"
+        editableName={ROOM_INPUT_NAME}
         layout={expanded ? 'stacked' : 'row'}
         styleMarkdown={isMarkdown}
         linkSchemes={linkSchemes}
         markdownCommands
         // The composer floats over the timeline and the cards, which scroll beneath it.
-        className={classNames(glassDenseOverBackdrop, forkFrom && ComposerForkDraft)}
-        // A phone keeps the formatting toolbar in a row of its own however wide its composer.
-        inlineBottom={!phone}
+        className={classNames(
+          glassDenseOverBackdrop,
+          forkFrom && ComposerForkDraft,
+          !phone && ask && EditorStackedFrame
+        )}
+        inlineBottom={desktopTools}
         placeholder={ask?.placeholder ?? placeholder}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
@@ -1701,72 +1835,73 @@ export function RoomInput({
         before={
           ask ? (
             ask.pickers
-          ) : phone ? (
-            // Attach, Formatting and Emoji share a menu to leave room for text, voice and Send.
+          ) : (
             <>
               {modelPicker}
               <ComposerActionsMenu
-                formattingOpen={formattingOpen}
+                icon={desktopTools ? Icons.Plus : undefined}
+                editorOnTriggerDismiss={desktopTools ? editor : undefined}
+                triggerButtonRef={desktopTools ? actionsTriggerRef : undefined}
+                formattingOpen={phone ? formattingOpen : undefined}
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}
-                onToggleFormatting={toggleFormatting}
-                onEmoji={(anchor) => openBoard('Emoji', anchor)}
-                onCreatePoll={pollAllowed ? () => openPollEditor() : undefined}
+                onToggleFormatting={phone ? toggleFormatting : undefined}
+                onEmoji={phone ? (anchor) => openBoard('Emoji', anchor) : undefined}
+                onCreatePoll={
+                  pollAllowed
+                    ? () => openPollEditor('', actionsTriggerRef.current ?? undefined)
+                    : undefined
+                }
                 voiceAction={
-                  dictation.available && !forkFrom && !showPhoneEmptyVoice
+                  showMenuVoice
                     ? {
                         label: voice.microphoneLabel,
                         icon: VoiceMessageIcon,
                         disabled: voice.microphoneDisabled,
-                        onSelect: () => {
-                          voice.startRecording();
-                        },
+                        shortcut: phone ? undefined : voice.voiceShortcut,
+                        onSelect: voice.startRecording,
+                        afterClose: swappableVoice
+                          ? (clicks) => restoreFocusAfterMenuAction('record', clicks)
+                          : undefined,
                       }
                     : undefined
                 }
               />
-              {!dictation.available && !forkFrom && voice.microphone}
-            </>
-          ) : (
-            <>
-              {modelPicker}
-              <ComposerAttachButton
-                onAttach={attachments.pickFiles}
-                onAttachAppLogs={attachments.attachAppLogs}
-              />
-              {pollAllowed && (
-                <ComposerIconButton
-                  label={t('featureUi.polls.createTitle')}
-                  icon={Icons.UnorderList}
-                  onPress={() => openPollEditor()}
-                />
+              {phone ? (
+                !dictation.available && voiceEligible && voice.microphone
+              ) : (
+                <>
+                  <ComposerIconButton
+                    label={emojiLabel}
+                    icon={Icons.Smile}
+                    pressed={boardOpen && boardTab === 'Emoji'}
+                    onPress={(event) =>
+                      openBoard('Emoji', event.currentTarget.getBoundingClientRect())
+                    }
+                  />
+                  <AiEditSparkle ai={aiEdit} />
+                </>
               )}
-              {/* A fork draft records no voice: one would start a thread, not the fork. */}
-              {!forkFrom && voice.microphone}
-              <ComposerIconButton
-                label={t('composer.formatting')}
-                icon={Icons.Text}
-                pressed={formattingOpen}
-                onPress={toggleFormatting}
-              />
             </>
           )
         }
-        bottom={formattingOpen && <ComposerFormattingToolbar />}
+        bottom={
+          desktopTools ? (
+            <ComposerInlineFormatting
+              key={textKey}
+              expanded={formattingOpen}
+              onToggle={toggleFormatting}
+            />
+          ) : (
+            formattingOpen && <ComposerFormattingToolbar />
+          )
+        }
         after={
           <>
-            {!phone && !ask && (
-              <ComposerIconButton
-                label={emojiLabel}
-                icon={Icons.Smile}
-                pressed={boardOpen && boardTab === 'Emoji'}
-                onPress={(event) => openBoard('Emoji', event.currentTarget.getBoundingClientRect())}
-              />
-            )}
             <PopOut
               anchor={emojiAnchor}
               position="Top"
-              align={phone ? 'Start' : 'End'}
+              align="Start"
               offset={16}
               content={
                 <EmojiBoard
@@ -1796,29 +1931,46 @@ export function RoomInput({
                 onAttachAppLogs={attachments.attachAppLogs}
               />
             )}
-            <AiEditSparkle ai={aiEdit} />
+            {!desktopTools && <AiEditSparkle ai={aiEdit} />}
             {dictation.button}
-            {showPhoneEmptyVoice ? (
-              voice.microphone
-            ) : (
-              <ComposerSendButton
-                label={sendLabel}
-                alone={phone && !dictation.available}
-                agentReplying={agentReplying}
-                hasContent={() =>
-                  buildTextContent(midTurnSend) !== undefined ||
-                  attachments.hasSendableFiles ||
-                  hasVoice ||
-                  dictationCanSend
-                }
-                empty={composerEmpty}
-                defaultMode={midTurnSend}
-                disabled={
-                  askBlocked || !!pendingUpload || dictation.blocksSubmit || attachments.isPreparing
-                }
-                onSend={handleSend}
-              />
-            )}
+            <InlineTrailingAction
+              key={showDesktopEmptyVoice ? 'record' : 'send'}
+              onRetire={swappableVoice ? restoreFocusAfterTrailingSwap : undefined}
+            >
+              {showPhoneEmptyVoice || showDesktopEmptyVoice ? (
+                voice.microphone
+              ) : (
+                <ComposerSendButton
+                  label={sendLabel}
+                  upArrow={desktopTools}
+                  alone={phone && !dictation.available}
+                  agentReplying={agentReplying}
+                  hasContent={() =>
+                    buildTextContent(midTurnSend) !== undefined ||
+                    attachments.hasSendableFiles ||
+                    hasVoice ||
+                    dictationCanSend
+                  }
+                  empty={composerEmpty}
+                  defaultMode={midTurnSend}
+                  disabled={
+                    askBlocked ||
+                    !!pendingUpload ||
+                    dictation.blocksSubmit ||
+                    attachments.isPreparing
+                  }
+                  acceptClick={
+                    swappableVoice ? (clicks) => acceptInlinePress('send', clicks) : undefined
+                  }
+                  restoreFocusAfterMenuSend={
+                    swappableVoice
+                      ? (clicks) => restoreFocusAfterMenuAction('send', clicks)
+                      : undefined
+                  }
+                  onSend={handleSend}
+                />
+              )}
+            </InlineTrailingAction>
           </>
         }
       />

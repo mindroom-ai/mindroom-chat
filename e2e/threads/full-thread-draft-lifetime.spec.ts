@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { fingersOn } from '../helpers/fingers';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 import {
@@ -74,15 +75,15 @@ const watchSends = (page: Page) => {
 
 const stageThreadDraft = async (page: Page) => {
   const target = await stageReply(page);
-  const chooser = page.waitForEvent('filechooser');
-  await draftFooter(page).getByRole('button', { name: 'Attach files', exact: true }).click();
-  await (
-    await chooser
-  ).setFiles({
-    name: DRAFT_FILE,
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Orchard notes'),
-  });
+  await setComposerFiles(
+    page,
+    {
+      name: DRAFT_FILE,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Orchard notes'),
+    },
+    draftFooter(page)
+  );
   await expect(draftFooter(page).getByText(DRAFT_FILE, { exact: true })).toBeVisible();
   await typeCaption(page);
   await expectThreadDraft(page, target);
@@ -252,15 +253,15 @@ test('cross-room stepping waits for preparation, then parks the whole draft', as
   const fileName = /^orchard-photo\.(png|webp|jpg)$/;
   const attachment = column.getByText(fileName);
   try {
-    const chooser = page.waitForEvent('filechooser');
-    await column.getByRole('button', { name: 'Attach files' }).click();
-    await (
-      await chooser
-    ).setFiles({
-      name: 'orchard-photo.png',
-      mimeType: 'image/png',
-      buffer: Buffer.concat([TINY_PNG, Buffer.alloc(64 * 1024)]),
-    });
+    await setComposerFiles(
+      page,
+      {
+        name: 'orchard-photo.png',
+        mimeType: 'image/png',
+        buffer: Buffer.concat([TINY_PNG, Buffer.alloc(64 * 1024)]),
+      },
+      column
+    );
     await expect(page.locator('html')).toHaveAttribute('data-orchard-photo-preparing', 'true');
     await expect(attachment).toHaveCount(0);
     await banner(page).getByRole('button', { name: 'Thread options', exact: true }).focus();

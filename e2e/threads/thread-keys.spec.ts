@@ -113,6 +113,9 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
     await page.keyboard.press('Alt+ArrowRight');
     await expect(banner(page)).toBeVisible();
     expect(openThread(page)).toBe(second);
+    const threadFooter = page.locator('[data-footer-of="thread"]');
+    await threadFooter.getByRole('button', { name: 'Formatting', exact: true }).press('Enter');
+    await expect(threadFooter.getByRole('button', { name: 'Bold', exact: true })).toBeFocused();
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(banner(page)).toHaveCount(0);
     await expect(card(page, second)).toBeFocused();

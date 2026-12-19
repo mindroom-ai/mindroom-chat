@@ -36,6 +36,7 @@ import * as threadBannerCss from '../../src/app/threads/ThreadContextBanner.css'
 import { MessageGlass } from './MessageGlass';
 import { DialogMenusGlass } from './DialogMenusGlass';
 import { ChatControlsGlass } from './ChatControlsGlass';
+import { InlineComposerGlass } from './InlineComposerGlass';
 import { AccountDataEvent } from '../../src/app/matrix/types/accountData';
 import { showToolCalls } from '../../src/test/utils/showToolCalls';
 
@@ -284,6 +285,8 @@ createRoot(document.getElementById('root')!).render(
           <ChatControlsGlass />
         ) : new URLSearchParams(window.location.search).has('messages') ? (
           <MessageGlass />
+        ) : new URLSearchParams(window.location.search).has('composer') ? (
+          <InlineComposerGlass />
         ) : (
           <Fixture />
         )}

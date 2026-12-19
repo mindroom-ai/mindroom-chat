@@ -2779,6 +2779,7 @@
     "emoji": "이모지",
     "cancelReply": "답장 취소",
     "moreActions": "추가 작업",
+    "hideFormatting": "서식 숨기기",
     "attachMenu": "첨부",
     "attachAppLogs": "앱 로그 첨부",
     "lostFiles": "이 초안에 보관되지 않음: {{files}}. 보내기 전에 다시 첨부하세요.",

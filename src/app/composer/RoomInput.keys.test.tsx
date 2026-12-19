@@ -55,6 +55,7 @@ import type { SlashCommand } from './commands/useCommands';
 import type { RoomInputProps } from './RoomInput';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
+import { ComposerActionsMenu } from './ComposerActionsMenu';
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { liveCaptureAtom } from './capture/liveCapture';
@@ -303,6 +304,7 @@ vi.mock('./useRoomInputUploadTransport', () => ({
   getVoiceMessageContentOptions: () => ({}),
   useRoomInputUploadTransport: () => ({}),
 }));
+vi.mock('./ComposerActionsMenu', () => ({ ComposerActionsMenu: () => null }));
 vi.mock('./useRoomInputVoice', () => ({
   useRoomInputVoice: () => ({
     blocksSubmit: () => false,
@@ -1212,10 +1214,9 @@ describe('sending after a thread model pick', () => {
   );
 });
 
-const findPollButton = () =>
-  renderer?.root
-    .findAllByType(ComposerIconButton)
-    .find((button) => button.props.label === 'Create poll');
+const findPollAction = () =>
+  renderer?.root.findAllByType(ComposerActionsMenu)[0]?.props.onCreatePoll as
+    (() => void) | undefined;
 
 describe('composer', () => {
   it('opens the thread poll editor and hides creation for an unconfirmed root', async () => {
@@ -1226,16 +1227,16 @@ describe('composer', () => {
       findEventById: () => undefined,
     } as unknown as Room;
     await mountComposer([], { store, room, threadId: '$poll-thread:example.org' });
-    const button = findPollButton();
-    expect(button).toBeDefined();
+    const action = findPollAction();
+    expect(action).toBeDefined();
     await act(async () => {
-      button?.props.onPress();
+      action?.();
     });
     expect(
       renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
     ).toHaveLength(1);
     await mountComposer([], { store, room, threadId: '~pending-thread' });
-    expect(findPollButton()).toBeUndefined();
+    expect(findPollAction()).toBeUndefined();
     expect(
       renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
     ).toHaveLength(0);
@@ -1281,7 +1282,7 @@ describe('composer', () => {
       const next = { ...replyDraft, eventId: '$next' };
       store.set(atom, replyDraft);
       await mountComposer([], { store });
-      await act(async () => findPollButton()?.props.onPress());
+      await act(async () => findPollAction()?.());
       const { CreatePollDialog } = await import('./polls/CreatePollDialog');
       const onReplyConsumed = renderer!.root.findByType(CreatePollDialog).props
         .onReplyConsumed as React.ComponentProps<typeof CreatePollDialog>['onReplyConsumed'];
