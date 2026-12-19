@@ -251,6 +251,19 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(state.webContentFootprintMb, 32)
     }
 
+    func testStatuslessExtensionExitCutsOffMemoryBeforeTheCallback() {
+        let state = details([
+            log("WebContent[123] phys_footprint_mb: 32", at: -3, category: "PerformanceLogging"),
+            log("[extension<com.apple.WebKit.WebContent>:123] terminated with no status", at: -2,
+                category: "launch", subsystem: "com.apple.extensionkit"),
+            log("WebContent[123] phys_footprint_mb: 64", at: -1, category: "PerformanceLogging")
+        ])
+        XCTAssertNil(state.webContentExitDomain)
+        XCTAssertNil(state.webContentExitCode)
+        XCTAssertEqual(state.webContentFootprintMb, 32)
+        XCTAssertEqual(state.webContentMemory?.readings.map(\.metrics), [["phys_footprint_mb": 32]])
+    }
+
     func testExitStatusAllowlistsDomainAndClampsNumericCodeWithoutLeakingTextOrPID() throws {
         let limit = MindRoomDiagnosticsStore.maximumSafeInteger
         let cases: [(String, String, String, Int?)] = [
@@ -550,9 +563,10 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 withExtendedLifetime(recorder) {}
             }
             clock = termination
-            store.record(name: .webViewTerminated, data: .init(preExitResources: .init(samples: [],
-                hostPressure: [.init(ageMs: 1, level: .critical)],
-                milestones: [.init(ageMs: 2, phase: .start, open: 1, count: nil)])))
+            store.record(name: .webViewTerminated, data: .init(
+                preExitResources: .init(samples: [], hostPressure: [.init(ageMs: 1, level: .critical)]),
+                preExitActivity: .init(samples: [], checkpoints: [], milestones: [.init(ageMs: 2, phase: .start, open: 1, count: nil)])
+            ))
             recorder.recordMemoryWarning(application: .shared)
             recorder.recordTerminationReason(0, webView: webView)
             let pending = try XCTUnwrap(store.read().events.last)
@@ -587,7 +601,8 @@ final class WebKitTerminationDetailsTests: XCTestCase {
             recorder.read { snapshot in
                 callbackStarted.fulfill()
                 XCTAssertEqual(snapshot.events.map(\.name), [.webViewTerminated, .memoryWarning, .webViewTerminationReason])
-                XCTAssertFalse(snapshot.events.first?.data?.preExitResources?.hasJSEvidence ?? true)
+                XCTAssertNil(snapshot.events.first?.data?.preExitActivity)
+                XCTAssertEqual(snapshot.events.first?.data?.preExitResources?.samples.count, 0)
                 XCTAssertEqual(snapshot.events.first?.data?.preExitResources?.hostPressure.map(\.level), [.critical])
                 XCTAssertEqual(snapshot.events.last, expected)
                 read.fulfill()

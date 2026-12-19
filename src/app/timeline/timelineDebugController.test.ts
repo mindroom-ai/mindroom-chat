@@ -1,8 +1,7 @@
 import React, { useEffect } from 'react';
-import type { Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTimelineDebugTraceIds } from './timelineDebugController';
+import { useRoomTimelineDebugTraceId } from './timelineDebugController';
 
 const debugMock = vi.hoisted(() => ({
   calls: [] as Array<[string | undefined, string, Record<string, unknown> | undefined]>,
@@ -19,60 +18,37 @@ vi.mock('../diagnostics/timelineDebug', () => ({
   ),
 }));
 
-const makeRoom = (roomId = '!room:example.org') => ({ roomId }) as Room;
-
-const TraceHarness = ({
-  eventId,
-  onTraceIds,
-  room,
-  threadId,
-}: {
-  eventId?: string;
-  onTraceIds: (ids: ReturnType<typeof useTimelineDebugTraceIds>) => void;
-  room: Room;
-  threadId?: string;
-}) => {
-  const traceIds = useTimelineDebugTraceIds({ eventId, room, threadId });
+const TraceHarness = ({ eventId, roomId }: { eventId: string; roomId: string }) => {
+  const traceId = useRoomTimelineDebugTraceId(roomId, eventId);
   useEffect(() => {
-    onTraceIds(traceIds);
-  }, [onTraceIds, traceIds]);
+    logCommit(traceId);
+  });
   return null;
 };
+
+const logCommit = vi.fn();
 
 describe('timelineDebugController', () => {
   beforeEach(() => {
     debugMock.calls = [];
+    logCommit.mockClear();
   });
 
-  it('creates stable room and thread trace ids and logs route init phases', async () => {
-    const traceIds: Array<ReturnType<typeof useTimelineDebugTraceIds>> = [];
-
+  it('keeps the room trace id stable across permalink targets and logs route init phases', async () => {
+    const roomId = '!room:example.org';
+    let view!: ReturnType<typeof create>;
     await act(async () => {
-      create(
-        React.createElement(TraceHarness, {
-          eventId: '$focus',
-          onTraceIds: (ids) => traceIds.push(ids),
-          room: makeRoom(),
-          threadId: '$thread',
-        })
-      );
+      view = create(React.createElement(TraceHarness, { roomId, eventId: '$first' }));
     });
-
-    expect(traceIds[0]).toEqual({
-      roomDebugTraceId: 'room-open:!room:example.org:',
-      threadDebugTraceId: 'thread-open:!room:example.org:$thread',
-    });
-    expect(debugMock.calls).toEqual([
-      [
+    await act(async () => view.update(React.createElement(TraceHarness, { roomId, eventId: '$second' })));
+    expect(logCommit.mock.calls).toEqual([['room-open:!room:example.org:'], ['room-open:!room:example.org:']]);
+    expect(debugMock.calls).toEqual(
+      ['$first', '$second'].map((eventId) => [
         'room-open:!room:example.org:',
         'init',
-        { eventId: '$focus', roomId: '!room:example.org', threadId: '$thread' },
-      ],
-      [
-        'thread-open:!room:example.org:$thread',
-        'init',
-        { eventId: '$focus', roomId: '!room:example.org', threadId: '$thread' },
-      ],
-    ]);
+        { eventId, roomId, threadId: undefined },
+      ])
+    );
+    await act(async () => view.unmount());
   });
 });

@@ -2,6 +2,7 @@ import { createClient, EventStatus, MatrixEvent, Room } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as deepTrace from '../../diagnostics/deepTrace';
 import * as memorySampler from '../../diagnostics/memorySampler';
 import * as nativeBridge from '../../diagnostics/nativeDiagnosticsBridge';
 import { getEditedEvent } from '../../matrix/room';
@@ -82,17 +83,40 @@ describe('saveThreadOpenSeedSnapshot', () => {
     clearThreadOpenSeedSnapshotsForTests();
   });
 
+  it('does not read message bodies when saving or merging ordinary seeds with tracing off', () => {
+    const ios = vi.spyOn(nativeBridge, 'isNativeIOSDiagnosticsAvailable').mockReturnValue(true);
+    const root = makeRoot();
+    const reply = makeReply();
+    const rootContent = vi.spyOn(root, 'getContent');
+    const replyContent = vi.spyOn(reply, 'getContent');
+    try {
+      saveThreadOpenSeedSnapshot(room, '$root', [root]);
+      saveThreadOpenSeedSnapshot(room, '$root', [...getThreadOpenSeedSnapshot(room, '$root'), reply]);
+      expect(getThreadOpenSeedSnapshot(room, '$root')).toEqual([root, reply]);
+      expect(rootContent).not.toHaveBeenCalled();
+      expect(replyContent).not.toHaveBeenCalled();
+    } finally {
+      rootContent.mockRestore();
+      replyContent.mockRestore();
+      ios.mockRestore();
+    }
+  });
+
   it('reports event slots and body size in active room seeds, including replacement and removal', () => {
     const register = vi
       .spyOn(memorySampler, 'registerMemoryGauges')
       .mockReturnValue(() => undefined);
     const ios = vi.spyOn(nativeBridge, 'isNativeIOSDiagnosticsAvailable').mockReturnValue(true);
+    const recording = vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(false);
     const inactive = new Room('!inactive:example.org', client, ALICE);
     const unregister = registerThreadSeedMemoryGauge(() => [room]);
     try {
       const [name, read] = register.mock.calls[0]!;
       expect(name).toBe('thread_seed');
       expect(read()).toEqual({ thread_seed_events: 0, thread_seed_body_utf16: 0 });
+      saveThreadOpenSeedSnapshot(room, '$root', [makeRoot()]);
+      expect(read()).toEqual({ thread_seed_events: 1, thread_seed_body_utf16: undefined });
+      recording.mockReturnValue(true);
       saveThreadOpenSeedSnapshot(inactive, '$root', [makeRoot()]);
       const edited = [...makeStreamedEdits(3), makeEdit('$last', 4000)];
       saveThreadOpenSeedSnapshot(room, '$root', [makeRoot(), makeReply(), ...edited]);
@@ -105,6 +129,7 @@ describe('saveThreadOpenSeedSnapshot', () => {
       unregister();
       register.mockRestore();
       ios.mockRestore();
+      recording.mockRestore();
     }
   });
 

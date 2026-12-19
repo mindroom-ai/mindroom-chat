@@ -11,7 +11,7 @@ import type { ReconcileResult, ScheduleReconcileArgs } from '../../event-store/e
 
 /** The caller binds the client, session and scheduler. */
 export type ScheduleReconcileFn = (
-  args: Pick<ScheduleReconcileArgs, 'roomId' | 'room' | 'threadId' | 'cachedPage' | 'onRepaired'>
+  args: Pick<ScheduleReconcileArgs, 'roomId' | 'room' | 'threadId' | 'cachedPage' | 'onRepaired' | 'debugTraceId'>
 ) => Promise<ReconcileResult>;
 
 type RunThreadOpenCacheFirstOptions = {
@@ -67,6 +67,7 @@ export const runThreadOpenCacheFirst = async ({
     room,
     threadId,
     cachedPage: hydratedCachedPage,
+    debugTraceId,
     // Reconciliation can still persist after this visit stops accepting rows.
     onRepaired: (repairedEvents) => {
       logTimelineDebug(debugTraceId, 'thread-reconcile-observer', {

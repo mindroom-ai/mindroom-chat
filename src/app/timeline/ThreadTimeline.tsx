@@ -40,10 +40,7 @@ import {
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
-import { useTimelineDebugTraceIds } from './timelineDebugController';
 import { isDeepTraceRecording } from '../diagnostics/deepTrace';
-import { isNativeIOSDiagnosticsAvailable } from '../diagnostics/nativeDiagnosticsBridge';
-import { logTimelineDebug } from '../diagnostics/timelineDebug';
 import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
@@ -214,13 +211,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   ) {
     supplementalSilentWakesRef.current = { room, threadId, byId: new Map() };
   }
-  const { threadDebugTraceId } = useTimelineDebugTraceIds({ eventId, room, threadId });
-
   const route = useMemo<ThreadRoute>(
     () => ({ roomId: room.roomId, threadId, eventId }),
     [room.roomId, threadId, eventId]
   );
   const session = useThreadSession(route);
+  const threadDebugTraceId = session.snapshot.open.debugTraceId;
   const { notifyEventsChanged } = session.commands;
 
   const [findSearching, setFindSearching] = useState(false);
@@ -322,11 +318,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
-  const [openingTrace] = useViewScopedState(visit, () =>
-    opensAtLatest && threadDebugTraceId && isDeepTraceRecording()
+  const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId ?? visit, () => {
+    const trace = threadDebugTraceId && isDeepTraceRecording()
       ? createThreadViewportTrace(threadDebugTraceId)
-      : undefined
-  );
+      : undefined;
+    return { renderTrace: trace, openingTrace: opensAtLatest ? trace : undefined };
+  });
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);
   }, [bottomFollow, visit, visitOpensAtLatest]);
@@ -370,7 +367,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => engine.persist.forRoom(room).persistThreadEventCache,
     [engine, room]
   );
-  const threadDebugTraceIdRef = useLatestRef(threadDebugTraceId);
   const onThreadLoadErrorRef = useLatestRef(props.onThreadLoadError);
   const { onThreadHistoryUnavailable } = props;
   const runtime = useMemo<ThreadOpenRuntime>(
@@ -385,10 +381,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           mx,
           sessionId,
           scheduler: engine.scheduler,
-          debugTraceId: threadDebugTraceIdRef.current,
         }),
       render: renderPort,
-      debugTraceId: threadDebugTraceId,
       isForkDraft: !!forkAt,
       onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
       onThreadHistoryUnavailable,
@@ -405,8 +399,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       renderPort,
       room,
       sessionId,
-      threadDebugTraceId,
-      threadDebugTraceIdRef,
     ]
   );
   useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
@@ -1233,25 +1225,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [threadHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
-  const didReportRender = useViewScopedFlag(visit);
   const renderedRows = threadEvents.length;
   useLayoutEffect(() => {
-    if (
-      didReportRender.current.value ||
-      !threadDebugTraceId ||
-      !renderedRows ||
-      !isDeepTraceRecording() ||
-      !isNativeIOSDiagnosticsAvailable()
-    )
-      return;
-    didReportRender.current.value = true;
-    logTimelineDebug(
-      threadDebugTraceId,
-      'thread-render-snapshot',
-      { eventCount: renderedRows },
-      { deepTraceOnly: true }
-    );
-  }, [didReportRender, renderedRows, threadDebugTraceId]);
+    if (renderedRows) renderTrace?.('render', null, { eventCount: renderedRows });
+  }, [renderTrace, renderedRows]);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
@@ -1361,8 +1338,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const { refreshLatest, readEditResetEpoch, observeLiveTail } = session.commands;
   const refreshLatestThreadSlice = useCallback(
-    (id: string) => refreshLatest(id, runtime),
-    [refreshLatest, runtime]
+    (id: string) => refreshLatest(id, { ...runtime, debugTraceId: threadDebugTraceId }),
+    [refreshLatest, runtime, threadDebugTraceId]
   );
   useThreadAwareTimelineRefresh({ room, threadId, refreshLatestThreadSlice });
   const getLoadedThreadEvents = useCallback(() => ownThreadEventsRef.current, [ownThreadEventsRef]);

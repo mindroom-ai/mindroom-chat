@@ -129,23 +129,25 @@ private extension MindRoomDiagnosticState {
                 "readings": webContentMemory.readings.map { ["ageMs": $0.ageMs, "source": $0.source.rawValue, "metrics": $0.metrics] }
             ]
         }
+        func samples(_ rows: [MindRoomPreExitResources.Sample]) -> [[String: Any]] {
+            rows.map { ["ageMs": $0.ageMs, "reason": $0.reason.rawValue, "gauges": $0.gauges] }
+        }
         if let preExitResources {
-            func samples(_ rows: [MindRoomPreExitResources.Sample]) -> [[String: Any]] {
-                rows.map { ["ageMs": $0.ageMs, "reason": $0.reason.rawValue, "gauges": $0.gauges] }
-            }
-            var resources: [String: Any] = [
+            value["preExitResources"] = [
                 "samples": samples(preExitResources.samples),
                 "hostPressure": preExitResources.hostPressure.map { ["ageMs": $0.ageMs, "level": $0.level.rawValue] }
             ]
-            if let checkpoints = preExitResources.checkpoints { resources["checkpoints"] = samples(checkpoints) }
-            if let milestones = preExitResources.milestones {
-                resources["milestones"] = milestones.map { step -> [String: Any] in
+        }
+        if let preExitActivity {
+            value["preExitActivity"] = [
+                "samples": samples(preExitActivity.samples),
+                "checkpoints": samples(preExitActivity.checkpoints),
+                "milestones": preExitActivity.milestones.map { step -> [String: Any] in
                     var row: [String: Any] = ["ageMs": step.ageMs, "phase": step.phase.rawValue, "open": step.open]
                     if let count = step.count { row["count"] = count }
                     return row
                 }
-            }
-            value["preExitResources"] = resources
+            ]
         }
         return value
     }

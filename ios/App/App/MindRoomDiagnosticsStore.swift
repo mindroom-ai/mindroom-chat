@@ -85,6 +85,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
     var webContentFootprintAgeMs: Int?
     var webContentMemory: MindRoomWebKitMemory?
     var preExitResources: MindRoomPreExitResources?
+    var preExitActivity: MindRoomPreExitActivity?
 
     var isEmpty: Bool {
         applicationState == nil && sceneState == nil && loading == nil && progress == nil &&
@@ -96,7 +97,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
             networkProcessExited == nil && invalidMessage == nil && rbsInvalidationReason == nil &&
             webContentExitDomain == nil && webContentExitCode == nil &&
             webContentFootprintMb == nil && webContentJsHeapMb == nil && webContentFootprintAgeMs == nil &&
-            webContentMemory == nil && preExitResources == nil
+            webContentMemory == nil && preExitResources == nil && preExitActivity == nil
     }
 
     static func isValidTerminationReason(_ value: String) -> Bool {
@@ -139,7 +140,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
             (webContentFootprintMb.map(safeRange.contains) ?? true) &&
             (webContentJsHeapMb.map(safeRange.contains) ?? true) &&
             (webContentFootprintAgeMs.map(safeRange.contains) ?? true) &&
-            (webContentMemory?.isValid ?? true) && (preExitResources?.isValid ?? true)
+            (webContentMemory?.isValid ?? true) && (preExitResources?.isValid ?? true) && (preExitActivity?.isValid ?? true)
     }
 }
 
@@ -176,7 +177,8 @@ struct MindRoomDiagnosticEvent: Codable, Equatable {
     var isValid: Bool {
         at.isFinite && at >= 0 && monotonicMs.isFinite && monotonicMs >= 0 && sequence >= 0 &&
             sequence <= MindRoomDiagnosticsStore.maximumSafeInteger &&
-            (data?.isValid ?? true) && (data?.preExitResources == nil || name == .webViewTerminated) &&
+            (data?.isValid ?? true) &&
+            ((data?.preExitResources == nil && data?.preExitActivity == nil) || name == .webViewTerminated) &&
             (data?.webContentMemory == nil || name == .webViewTerminationReason)
     }
 }
@@ -291,10 +293,12 @@ final class MindRoomDiagnosticsStore {
             // Do not overwrite an unreadable journal from an empty in-memory snapshot.
             guard hasKnownHistory else { completion(false); return }
             let scrubbed = events.map { event in
-                guard var data = event.data, let resources = data.preExitResources, resources.hasJSEvidence
-                else { return event }
-                data.preExitResources = resources.hostPressure.isEmpty ? nil :
-                    MindRoomPreExitResources(samples: [], hostPressure: resources.hostPressure)
+                guard var data = event.data else { return event }
+                if let resources = data.preExitResources, !resources.samples.isEmpty {
+                    data.preExitResources = resources.hostPressure.isEmpty ? nil :
+                        MindRoomPreExitResources(samples: [], hostPressure: resources.hostPressure)
+                }
+                data.preExitActivity = nil
                 return event.withData(data)
             }
             // Disk can still have samples evicted by in-memory bounds or a failed write.

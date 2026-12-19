@@ -30,9 +30,10 @@ The checkpoint spacing starts at one minute and doubles when full, keeping every
 There are no additional DOM or heap scans and no per-sample native disk writes.
 
 A separate native RAM trail keeps the last 32 allowlisted thread milestones, independent of IndexedDB.
-It uses a page-local open ordinal and at most one count per milestone, never room or thread identifiers or error text.
+It uses a new page-local ordinal for each open attempt, including a retarget to another permalink in the same thread, and at most one count per milestone.
+It never includes room or thread identifiers or error text.
 Compare opens using start, cache applied, SDK ready, first nonempty row commit, viewport reveal, reconciliation settled, and the open's completion, settle, close or error.
-The render count is the number of model rows at the first nonempty commit, not the number of DOM nodes or proof of a visible paint.
+The render count is the number of model rows at the first nonempty commit observed for that open, not the number of DOM nodes or proof of a visible paint.
 A reveal is emitted by the existing latest-reply viewport path; its count is the number of rows at that point.
 Each stage is mirrored at most once per tracked open, and delayed stages for opens outside the four most recent starts are not mirrored.
 A trail can start midway through an open or end before its terminal milestone.
@@ -40,7 +41,10 @@ Hiding or resuming the page does not reset it; use the native scene events to li
 
 Navigation and turning tracing off discard the current JavaScript trail but do not change the saved trail.
 When Capacitor reports a WebContent exit, the native journal freezes the trail on that `webview.terminated` event before reload.
-Attach app logs exports it as `data.preExitResources` even if Deep trace is off at export time.
+Attach app logs exports legacy gauges and host pressure in `data.preExitResources`, even if Deep trace is off at export time.
+The optional `data.preExitActivity` holds the additional recent gauges, coarse checkpoints with all available gauges, and milestones.
+Recent samples in both fields use the same native timestamp and reason, but a row is omitted from either field if it has no gauges for that field.
+This keeps the original journal readable by older shells, which ignore the new activity field.
 **Clear trace** removes the live and archived JavaScript samples, checkpoints and milestones across journal sessions, waits for the journal write, and leaves exit metadata, host pressure and OSLog observations intact.
 With tracing still enabled, the next sample becomes the new checkpoint baseline.
 Previous exits remain subject to the same 128-event and 64 KiB journal limits.
@@ -58,7 +62,9 @@ The last sample may be stale, especially when hidden or if a bridge call never a
 Compare the first and last available value for each gauge for sampled growth; the highest sampled value is not necessarily the peak.
 Counts are proxies, not unique events, heap usage, or OS footprint.
 `threads` counts loaded SDK thread models, non-live SDK slots include held room and thread timelines, and pagination counts pending SDK directions.
-`thread_seed_body_utf16` counts the UTF-16 code units of available `body` strings at save time in the retained in-memory thread-open seeds for the active client's rooms, not encoded bytes or disk contents.
+`thread_seed_body_utf16` counts the UTF-16 code units of available `body` strings at save time for retained in-memory thread-open seeds measured while tracing on iOS, in the active client's rooms.
+Seeds acquired while tracing was off are not measured, so the value can be a lower bound or absent when no retained seed was measured.
+This is not an estimate of encoded bytes or disk contents.
 Thread opens and plugin panel opens and closes count observed operations since enable or Clear.
 `distinct_threads_capped` counts distinct opened roots in that interval up to 512; at the cap it is a lower bound.
 `images_loading` counts incomplete image elements, which can include lazy loads, not active network requests.

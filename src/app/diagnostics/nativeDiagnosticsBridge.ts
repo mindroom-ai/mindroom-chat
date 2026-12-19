@@ -1,7 +1,7 @@
 import { Capacitor, ExceptionCode, registerPlugin } from '@capacitor/core';
 
 // The sampler uses this bridge at startup; snapshot validation stays in the export path.
-export const RESOURCE_GAUGES = [
+export const LEGACY_RESOURCE_GAUGES = [
   'room_live_events',
   'thread_events',
   'sdk_non_live_timelines',
@@ -16,6 +16,8 @@ export const RESOURCE_GAUGES = [
   'object_url_mb',
   'image_decoded_mb',
   'canvas_mb',
+] as const;
+export const ACTIVITY_GAUGES = [
   'threads',
   'thread_seed_body_utf16',
   'thread_opens',
@@ -25,6 +27,7 @@ export const RESOURCE_GAUGES = [
   'plugin_panel_opens',
   'plugin_panel_closes',
 ] as const;
+export const RESOURCE_GAUGES = [...LEGACY_RESOURCE_GAUGES, ...ACTIVITY_GAUGES] as const;
 export const SAMPLE_REASONS = [
   'start',
   'interval',
@@ -109,7 +112,7 @@ export const recordNativeThreadMilestone = (
 ): void => {
   if (!isThreadMilestonePhase(phase) || !isNativeIOSDiagnosticsAvailable()) return;
   if (phase === 'thread.open.start') {
-    recentOpens.delete(open);
+    if (recentOpens.has(open)) return;
     if (recentOpens.size === 4) recentOpens.delete(recentOpens.keys().next().value!);
     recentOpens.set(open, new Set());
     threadOpens += 1;

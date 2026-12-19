@@ -29,6 +29,7 @@ export type ThreadSessionSnapshot = Readonly<{
     /** The first paint waits for the replies the open's first rows would leave out. */
     firstPaintHeld: boolean;
     editResetEpoch: number;
+    debugTraceId?: string;
     /** A verified permalink row, not evidence of loaded thread history. */
     detachedTarget?: MatrixEvent;
   }>;

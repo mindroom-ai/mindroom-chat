@@ -200,14 +200,14 @@ final class MindRoomDiagnosticsRecorder {
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
         var webKitExit: TerminationMarker?
         var loggedWebKitPIDs: Set<Int> = []
-        var extensionExits: [(pid: Int, distance: TimeInterval)] = []
+        var extensionExits: [(pid: Int, date: Date)] = []
         let ordered = entries.sorted { $0.date < $1.date }
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
         // Resolve the WebContent PID before correlating exits, regardless of subsystem log order.
         for (date, subsystem, category, message) in window {
             if subsystem == "com.apple.extensionkit", category == "launch",
                let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
-                extensionExits.append((pid, abs(date.timeIntervalSince(terminatedAt))))
+                extensionExits.append((pid, date))
             }
             guard subsystem == webKitSubsystem else { continue }
             for line in message.split(whereSeparator: \.isNewline) {
@@ -235,11 +235,12 @@ final class MindRoomDiagnosticsRecorder {
         details.webkitTerminationReason = webKitExit?.reason
         // If the latest marker lacks a PID, an ExtensionKit exit for an earlier
         // marker's PID does not identify this process, even if it was logged late.
-        let terminatedPID = webKitExit?.pid ?? extensionExits.lazy
-            .filter { !loggedWebKitPIDs.contains($0.pid) }
-            .min { $0.distance < $1.distance }?.pid
+        let extensionExit = extensionExits.lazy
+            .filter { exit in webKitExit?.pid.map { $0 == exit.pid } ?? !loggedWebKitPIDs.contains(exit.pid) }
+            .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }
+        let terminatedPID = webKitExit?.pid ?? extensionExit?.pid
 
-        var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt)
+        var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt, extensionExit?.date ?? terminatedAt)
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
                 if let terminatedPID,
@@ -394,7 +395,9 @@ final class MindRoomDiagnosticsRecorder {
             let webView = notification.object as? WKWebView
             var data = webViewState(webView)
             if name == .navigationStarted { resourceHistory.clearSamples(for: webView) }
-            if name == .webViewTerminated { data.preExitResources = resourceHistory.freeze(for: webView) }
+            if name == .webViewTerminated {
+                (data.preExitResources, data.preExitActivity) = resourceHistory.freeze(for: webView)
+            }
             if let error = notification.userInfo?["error"] as? Error {
                 let safeError = MindRoomDiagnosticState(error: error)
                 data.errorDomain = safeError.errorDomain

@@ -1,4 +1,6 @@
 import {
+  ACTIVITY_GAUGES,
+  LEGACY_RESOURCE_GAUGES,
   RESOURCE_GAUGES,
   SAMPLE_REASONS,
   THREAD_MILESTONE_COUNT,
@@ -81,11 +83,17 @@ const WEB_CONTENT_EXIT_DOMAIN =
 
 const HOST_PRESSURE_LEVELS = ['normal', 'warning', 'critical'] as const;
 
+type StampedResourceSample = ResourceSample & { ageMs: number };
+
 type PreExitResources = {
-  samples: Array<ResourceSample & { ageMs: number }>;
+  samples: StampedResourceSample[];
   hostPressure: Array<{ ageMs: number; level: (typeof HOST_PRESSURE_LEVELS)[number] }>;
-  checkpoints?: Array<ResourceSample & { ageMs: number }>;
-  milestones?: Array<ThreadMilestone & { ageMs: number }>;
+};
+
+type PreExitActivity = {
+  samples: StampedResourceSample[];
+  checkpoints: StampedResourceSample[];
+  milestones: Array<ThreadMilestone & { ageMs: number }>;
 };
 
 const WEBKIT_MEMORY_SOURCES = [
@@ -163,6 +171,7 @@ type NativeDiagnosticData = {
   webContentFootprintAgeMs?: number;
   webContentMemory?: WebContentMemory;
   preExitResources?: PreExitResources;
+  preExitActivity?: PreExitActivity;
 };
 
 export type NativeDiagnosticEvent = {
@@ -230,57 +239,48 @@ const normalizeTrail = <T>(
   });
 };
 
-const normalizePreExitResources = (value: unknown): PreExitResources => {
-  if (!isRecord(value)) throw new Error('invalid native resource history');
-  const sample = ({ reason, gauges }: Record<string, unknown>, ageMs: number) => {
+const normalizeResourceSamples = (value: unknown, limit: number, allowed: readonly string[]) =>
+  normalizeTrail(value, limit, ({ reason, gauges }, ageMs): StampedResourceSample => {
     if (!hasValue(SAMPLE_REASONS, reason) || !isRecord(gauges)) {
       throw new Error('invalid native resource sample');
     }
     const entries = Object.entries(gauges);
-    if (
-      !entries.length ||
-      !entries.every(
-        ([key, count]) => hasValue(RESOURCE_GAUGES, key) && isResourceGaugeValue(count)
-      )
-    )
+    if (!entries.length || !entries.every(([key, count]) => allowed.includes(key) && isResourceGaugeValue(count))) {
       throw new Error('invalid native resource gauges');
+    }
     return { ageMs, reason, gauges: Object.fromEntries(entries) };
-  };
-  const samples = normalizeTrail(value.samples, 24, sample);
-  const checkpoints =
-    value.checkpoints === undefined ? undefined : normalizeTrail(value.checkpoints, 7, sample);
-  const milestones =
-    value.milestones === undefined
-      ? undefined
-      : normalizeTrail(value.milestones, 32, ({ open, phase, count }, ageMs) => {
-          if (
-            !isNonNegativeInteger(open) ||
-            open === 0 ||
-            !isThreadMilestonePhase(phase) ||
-            (count !== undefined &&
-              (!THREAD_MILESTONE_COUNT[phase] || !isResourceGaugeValue(count)))
-          ) {
-            throw new Error('invalid native thread milestone');
-          }
-          return { ageMs, open, phase, ...(count === undefined ? {} : { count }) };
-        });
+  });
+
+const normalizePreExitResources = (value: unknown): PreExitResources => {
+  if (!isRecord(value)) throw new Error('invalid native resource history');
+  const samples = normalizeResourceSamples(value.samples, 24, LEGACY_RESOURCE_GAUGES);
   const hostPressure = normalizeTrail(value.hostPressure, 16, ({ level }, ageMs) => {
     if (!hasValue(HOST_PRESSURE_LEVELS, level)) throw new Error('invalid host pressure level');
     return { ageMs, level };
   });
-  if (
-    checkpoints?.length === 0 ||
-    milestones?.length === 0 ||
-    (!samples.length && !hostPressure.length && !checkpoints && !milestones)
-  ) {
-    throw new Error('empty native resource history');
+  if (!samples.length && !hostPressure.length) throw new Error('empty native resource history');
+  return { samples, hostPressure };
+};
+
+const normalizePreExitActivity = (value: unknown): PreExitActivity => {
+  if (!isRecord(value)) throw new Error('invalid native activity history');
+  const samples = normalizeResourceSamples(value.samples, 24, ACTIVITY_GAUGES);
+  const checkpoints = normalizeResourceSamples(value.checkpoints, 7, RESOURCE_GAUGES);
+  const milestones = normalizeTrail(value.milestones, 32, ({ open, phase, count }, ageMs) => {
+    if (
+      !isNonNegativeInteger(open) ||
+      open === 0 ||
+      !isThreadMilestonePhase(phase) ||
+      (count !== undefined && (!THREAD_MILESTONE_COUNT[phase] || !isResourceGaugeValue(count)))
+    ) {
+      throw new Error('invalid native thread milestone');
+    }
+    return { ageMs, open, phase, ...(count === undefined ? {} : { count }) };
+  });
+  if (!samples.length && !checkpoints.length && !milestones.length) {
+    throw new Error('empty native activity history');
   }
-  return {
-    samples,
-    hostPressure,
-    ...(checkpoints && { checkpoints }),
-    ...(milestones && { milestones }),
-  };
+  return { samples, checkpoints, milestones };
 };
 
 const normalizeWebContentMemory = (value: unknown): WebContentMemory => {
@@ -315,11 +315,13 @@ const normalizeData = (value: unknown, name: string): NativeDiagnosticData | und
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error('invalid native diagnostic data');
 
-  const safeData: Record<string, number | boolean | string | PreExitResources | WebContentMemory> =
+  const safeData: Record<string, number | boolean | string | PreExitResources | PreExitActivity | WebContentMemory> =
     {};
   Object.entries(value).forEach(([key, item]) => {
     if (key === 'preExitResources' && name === 'webview.terminated') {
       safeData[key] = normalizePreExitResources(item);
+    } else if (key === 'preExitActivity' && name === 'webview.terminated') {
+      safeData[key] = normalizePreExitActivity(item);
     } else if (key === 'webContentMemory' && name === 'webview.termination_reason') {
       safeData[key] = normalizeWebContentMemory(item);
     } else if (BOOLEAN_DATA_KEYS.has(key)) {

@@ -349,6 +349,9 @@ describe('native diagnostics reader', () => {
         { ageMs: 54, reason: 'thread_open', gauges: { sdk_non_live_events: 42 } },
       ],
       hostPressure: [{ ageMs: 29, level: 'critical' }],
+    };
+    const preExitActivity = {
+      samples: [{ ageMs: 54, reason: 'thread_open', gauges: { threads: 8 } }],
       checkpoints: [{ ageMs: 300_000, reason: 'start', gauges: { threads: 8 } }],
       milestones: [
         { ageMs: 3_000, open: 2, phase: 'thread.open.start' },
@@ -380,7 +383,7 @@ describe('native diagnostics reader', () => {
       droppedEventCount: 0,
       events: [
         osExit,
-        { ...event, data: { preExitResources: { ...preExitResources, extra: 'synthetic' } } },
+        { ...event, data: { preExitResources, preExitActivity: { ...preExitActivity, extra: 'synthetic' } } },
       ],
     });
 
@@ -389,7 +392,7 @@ describe('native diagnostics reader', () => {
     expect(JSON.parse(await blob.text())).toMatchObject({
       nativeDiagnostics: {
         status: 'available',
-        events: [osExit, { ...event, data: { preExitResources } }],
+        events: [osExit, { ...event, data: { preExitResources, preExitActivity } }],
       },
     });
     expect(await blob.text()).not.toContain('synthetic');
@@ -408,13 +411,36 @@ describe('native diagnostics reader', () => {
       })),
     },
     { hostPressure: [{ ageMs: 1, level: 'uiKitWarning' }] },
+    { samples: [{ ageMs: 0, reason: 'start', gauges: { threads: 1 } }] },
+  ])('rejects untrusted resource history %o', async (invalidHistory) => {
+    mockTerminationDetails(
+      { preExitResources: { samples: [], hostPressure: [], ...invalidHistory } },
+      'webview.terminated'
+    );
+    await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
+  });
+
+  it('exports a milestone-only exit without an empty legacy resource object', async () => {
+    const preExitActivity = {
+      samples: [],
+      checkpoints: [],
+      milestones: [{ ageMs: 0, open: 1, phase: 'thread.open.start' }],
+    };
+    mockTerminationDetails({ preExitActivity }, 'webview.terminated');
+    await expect(readDiagnostics()).resolves.toMatchObject({
+      status: 'available', events: [{ data: { preExitActivity } }],
+    });
+  });
+
+  it.each([
+    { samples: [{ ageMs: 0, reason: 'start', gauges: { dom_nodes: 1 } }] },
     { checkpoints: [{ ageMs: 0, reason: 'start', gauges: { threads: -1 } }] },
     { milestones: [{ ageMs: 0, open: 0, phase: 'thread.open.start' }] },
     { milestones: [{ ageMs: 0, open: 1, phase: 'thread.open.error', count: 17 }] },
     { milestones: [{ ageMs: 0, open: 1, phase: 'thread.arbitrary' }] },
-  ])('rejects untrusted resource history %o', async (invalidHistory) => {
+  ])('rejects untrusted activity history %o', async (invalidHistory) => {
     mockTerminationDetails(
-      { preExitResources: { samples: [], hostPressure: [], ...invalidHistory } },
+      { preExitActivity: { samples: [], checkpoints: [], milestones: [], ...invalidHistory } },
       'webview.terminated'
     );
     await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
