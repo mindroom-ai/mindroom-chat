@@ -48,8 +48,13 @@ export const ComposerDesktopSend = style({
   },
 });
 
+// Recording sits beside the editor frame, so controls outside it opt in explicitly.
+export const DesktopTools = style({});
+export const DesktopTool = style({});
+const framedTool = `${EditorFrame}${EditorFrame} button:is(${ComposerIconButton}, ${ModelPickerTrigger})`;
+const optedInTool = `${DesktopTools}${DesktopTools} button${DesktopTool}`;
 // Outrank the opaque glass variant too, without changing the ::after touch target.
-const desktopTool = `${EditorFrame}${EditorFrame} button:is(${ComposerIconButton}, ${ModelPickerTrigger}):not(${ComposerDesktopSend})`;
+const desktopTool = `:is(${framedTool}, ${optedInTool}):not(${ComposerDesktopSend})`;
 globalStyle(desktopTool, {
   background: 'transparent',
   border: 0,

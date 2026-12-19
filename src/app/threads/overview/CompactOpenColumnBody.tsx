@@ -205,6 +205,48 @@ export function CompactOpenColumnBody({
     anchorTo: bodyRef.current && bodyRef.current.scrollTop <= 0 ? 'start' : 'end',
     scrollEndThreshold: 2,
   });
+  const changedTiles = useRef<Element[]>([]);
+  const measureTile = useCallback(
+    (node: Element | null, hasBand = false) => {
+      if (!node?.isConnected) return virtual.measureElement(node);
+      const key = virtual.options.getItemKey(virtual.indexFromElement(node));
+      if (virtual.elementsCache.get(key) === node) {
+        changedTiles.current.push(node);
+        return;
+      }
+      virtual.measureElement(node);
+      // Native scrolling registers fresh tiles without measuring them synchronously.
+      if (hasBand && virtual.isScrolling) changedTiles.current.push(node);
+    },
+    [virtual]
+  );
+  // Changing heading presence reattaches the ref, not the card or its virtual key.
+  const measureTileWithBand = useCallback(
+    (node: Element | null) => measureTile(node, true),
+    [measureTile]
+  );
+  useLayoutEffect(() => {
+    if (!changedTiles.current.length) return;
+    // The adapter has now applied the structural anchor. In the ref, a native clamp
+    // from the shrunken extent could be mistaken for an intervening scroll.
+    const tiles = changedTiles.current.splice(0);
+    const { options } = virtual;
+    const { onChange } = options;
+    // Re-render before paint without calling flushSync during the commit.
+    options.onChange = (instance) => onChange(instance, false);
+    try {
+      for (const node of tiles) {
+        if (!node.isConnected) continue;
+        // Refresh cached starts before comparing them with the offset an earlier resize moved.
+        virtual.calculateRange();
+        const index = virtual.indexFromElement(node);
+        const size = options.measureElement(node, undefined, virtual);
+        if (size !== virtual.measurementsCache[index]?.size) virtual.resizeItem(index, size);
+      }
+    } finally {
+      options.onChange = onChange;
+    }
+  });
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
   const remRef = useRef(rem);
@@ -393,7 +435,7 @@ export function CompactOpenColumnBody({
         key={item.key}
         virtualItem={item}
         className={css.CardTile}
-        ref={virtual.measureElement}
+        ref={band ? measureTileWithBand : measureTile}
       >
         {band && <CompactTimeBandDivider band={band} motionRow={timeBandMotionKey(key, band)} />}
         {key !== undefined

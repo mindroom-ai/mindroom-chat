@@ -18,6 +18,7 @@ import { forgetPastesOutsideDraft } from '../../composer/keptPastes';
 import { PendingSubmissionPane, usePendingThread } from '../../composer/PendingSubmissionPane';
 import { pendingUploadSendsAtom } from '../../composer/pendingUploadSend';
 import { RoomInput } from '../../composer/RoomInput';
+import { DesktopTools } from '../../composer/RoomInput.css';
 import {
   detachedDictationSendsAtom,
   keepStagedFileNames,
@@ -250,7 +251,7 @@ export function AllThreadsComposer({
 
   const renderDock = (content: ReactNode) => (
     <div
-      className={classNames(css.ComposerDock, phone && FooterOnPhone)}
+      className={classNames(css.ComposerDock, phone ? FooterOnPhone : DesktopTools)}
       data-space-composer="true"
       data-space-composer-active-target={targetRoomId}
     >

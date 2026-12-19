@@ -7,6 +7,7 @@ import { glassFadeDown, glassFlat, glassFloating, glassSurface } from './Glass.c
 import { shortViewport } from './shortViewport';
 import {
   ROOM_OVERVIEW_HEIGHT,
+  ROOM_OVERVIEW_HEIGHT_FALLBACK,
   THREAD_HEADER_HEIGHT,
   TIMELINE_SELECTION_DRAG_ATTRIBUTE,
   UPLOAD_FOOTER_HEIGHT,
@@ -21,15 +22,18 @@ export const footerInset = aboveUploadStack(physicalFooterInset);
 export const jumpInset = aboveUploadStack(`var(--room-composer-height, ${physicalFooterInset})`);
 // Width of the centered Jump to Latest column in `DockRow` when sharing the dock row.
 export const jumpLane = createVar();
-export const overviewInset = `var(${ROOM_OVERVIEW_HEIGHT}, 0px)`;
+export const overviewInset = `var(${ROOM_OVERVIEW_HEIGHT}, var(${ROOM_OVERVIEW_HEIGHT_FALLBACK}, 0px))`;
 /**
  * For the container of rows or cards, which reads no inset. The room or All Threads page sets the
- * overview inset for its whole view, and a custom property is inherited: without a fixed value
- * here, every change of the filter bar's height would restyle each row and card below. A new
- * reader of the inset must not render inside the Compact card list or the room's virtual inner
- * list, where it would read this constant (RoomOverlay.readers.test.ts lists the readers).
+ * overview inset for its whole view. Stop both inherited properties here so changes to either
+ * do not restyle each row and card below. A new reader of the inset must not render inside the
+ * Compact card list or the room's virtual inner list, where it would read this constant
+ * (RoomOverlay.readers.test.ts lists the readers).
  */
-export const overviewInsetStop = { [ROOM_OVERVIEW_HEIGHT]: '0px' } as CSSProperties;
+export const overviewInsetStop = {
+  [ROOM_OVERVIEW_HEIGHT]: '0px',
+  [ROOM_OVERVIEW_HEIGHT_FALLBACK]: '0px',
+} as CSSProperties;
 export const topInset = `calc(${headerInset} + ${overviewInset})`;
 export const controlsTopInset = `calc(${topInset} + var(${THREAD_HEADER_HEIGHT}, 0px))`;
 

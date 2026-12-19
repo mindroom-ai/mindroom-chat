@@ -21,6 +21,8 @@ type ControlProps = {
   pressed?: boolean;
   expanded?: boolean;
   disabled?: boolean;
+  /** Like TitleButton, keep focus and the explanation while the control is held. */
+  held?: boolean;
   /** Smaller, flat button for a panel's header. */
   small?: boolean;
 };
@@ -37,6 +39,7 @@ export function CallControl({
   pressed,
   expanded,
   disabled,
+  held,
   small,
 }: ControlProps) {
   let variant: 'Critical' | 'Warning' | 'Surface' | 'SurfaceVariant' = small
@@ -61,14 +64,15 @@ export function CallControl({
           radii={small ? '300' : 'Pill'}
           variant={variant}
           fill={critical || (small && !off && !warning) ? 'None' : 'Soft'}
-          className={critical ? css.EndControl : undefined}
+          className={critical ? css.EndControl : held ? css.HeldControl : undefined}
           aria-label={label}
           aria-description={description}
           aria-pressed={pressed}
           aria-expanded={expanded}
           aria-haspopup={expanded === undefined ? undefined : 'menu'}
           disabled={disabled}
-          onClick={onClick}
+          aria-disabled={held || undefined}
+          onClick={held ? undefined : onClick}
         >
           <Icon size={small ? '200' : '400'} src={icon} />
         </IconButton>

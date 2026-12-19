@@ -1483,7 +1483,7 @@ describe('RoomInput', () => {
       expect(originalBoard.parent).toBe(stack);
       expect(stack.children.indexOf(row)).toBeLessThan(stack.children.indexOf(originalBoard));
       if (inline) {
-        expect(stack.props.className).toBe('ai-edit-anchor');
+        expect((stack.props.className as string).split(/\s+/)).toContain('ai-edit-anchor');
         expect(renderer.root.findAllByProps({ className: uploadCss.UploadBoardBase })).toHaveLength(
           0
         );

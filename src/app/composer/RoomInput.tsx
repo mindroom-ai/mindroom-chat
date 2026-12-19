@@ -39,7 +39,7 @@ import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { composerGutter } from '../ui/styles/RoomOverlay.css';
-import { ComposerForkDraft } from './RoomInput.css';
+import { ComposerForkDraft, DesktopTools } from './RoomInput.css';
 import {
   getAudioMsgContent,
   getFileMsgContent,
@@ -1656,7 +1656,7 @@ export function RoomInput({
   return (
     <div
       ref={setComposerRef}
-      className={AiEditAnchor}
+      className={classNames(AiEditAnchor, desktopTools && DesktopTools)}
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
