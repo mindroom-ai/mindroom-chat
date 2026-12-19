@@ -1,9 +1,10 @@
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import classNames from 'classnames';
 import { Box, Icon, IconSrc, Icons, Text } from 'folds';
 import { IconCircle, IconCircleDot } from '@tabler/icons-react';
 import { isComposingKey } from '../../lib/keyboard';
-import { KitButton } from '../../ui/kit/Button';
+import { Button as kitButton } from '../../ui/kit/Button.css';
 import { CreateRoomAccess } from '../../matrix/createRoomTypes';
 import * as css from './CreateRoomAccessSelector.css';
 
@@ -58,16 +59,17 @@ export function CreateRoomAccessSelector(props: CreateRoomAccessSelectorProps) {
         const selected = option.access === value;
         const Marker = selected ? IconCircleDot : IconCircle;
         return (
-          <KitButton
+          <button
             key={option.access}
+            type="button"
             role="radio"
             aria-checked={selected}
             tabIndex={selected ? 0 : -1}
             disabled={disabled}
-            tone={selected ? 'primary' : 'neutral'}
-            fill="Soft"
-            className={css.Option}
-            before={<Marker size={14} aria-hidden />}
+            className={classNames(
+              kitButton({ tone: selected ? 'primary' : 'neutral', size: 'md', fill: 'Soft' }),
+              css.Option
+            )}
             onClick={() => onSelect(option.access)}
             onKeyDown={(event) => {
               if (event.altKey || event.ctrlKey || event.metaKey || isComposingKey(event)) return;
@@ -88,14 +90,17 @@ export function CreateRoomAccessSelector(props: CreateRoomAccessSelectorProps) {
                 [next]?.focus();
             }}
           >
+            <Marker size={14} aria-hidden />
             <Icon size="200" src={option.icon} filled={selected} />
-            <Box grow="Yes" direction="Column" gap="100">
-              <Text size="H6">{option.label}</Text>
-              <Text size="T300" priority="300">
+            <Box as="span" grow="Yes" direction="Column" gap="100">
+              <Text as="span" size="H6">
+                {option.label}
+              </Text>
+              <Text as="span" size="T300" priority="300">
                 {option.hint}
               </Text>
             </Box>
-          </KitButton>
+          </button>
         );
       })}
     </Box>

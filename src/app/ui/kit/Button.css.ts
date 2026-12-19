@@ -80,6 +80,7 @@ export const ButtonFace = style({
   },
 });
 
+const rootWithFace = `button&&&&:where(:has(> ${ButtonFace}))`;
 const proportions = (block: number, padding: number, vars?: Record<string, string>) => ({
   vars: { [faceMinBlock]: toRem(block), [facePadding]: toRem(padding), ...vars },
   selectors: { ':where(&)': { minBlockSize: toRem(block), paddingInline: toRem(padding) } },
@@ -107,7 +108,7 @@ export const CriticalSpinner = style({
 export const Button = recipe({
   base: [
     ControlFocus,
-    // Direct recipe links keep their old geometry and reach; native KitButton needs neither layer.
+    // Direct recipe links keep their old reach; native buttons have an in-flow hit box.
     touchTarget(`calc(${fallbackVar(touchInlineReach, toRem(4))} + 1px)`, ':not(button)', {
       blockReach: `calc(${fallbackVar(touchBlockReach, defaultTouchBlockReach, toRem(4))} + 1px)`,
     }),
@@ -130,12 +131,10 @@ export const Button = recipe({
       '@media': {
         [coarse]: {
           selectors: {
-            'button&&&&': {
-              ...unpaintedRoot,
-              minBlockSize: '44px',
-              minInlineSize: '44px',
-            },
-            'button&&&&:not(:focus-visible)': { boxShadow: 'none' },
+            // Keep the stronger minimum on KitButton without overriding composite sizing.
+            [`button&, ${rootWithFace}`]: { minBlockSize: '44px', minInlineSize: '44px' },
+            [rootWithFace]: unpaintedRoot,
+            [`${rootWithFace}:not(:focus-visible)`]: { boxShadow: 'none' },
           },
         },
         [reducedMotion]: { transition: 'none' },

@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useAtomValue } from 'jotai';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import { EventTimeline, KnownMembership, type Room, type RoomMember } from 'matrix-js-sdk';
@@ -28,7 +29,7 @@ import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { ownDirectionLine } from '../../ui/directional';
-import { KitButton } from '../../ui/kit/Button';
+import { Button as kitButton } from '../../ui/kit/Button.css';
 import { FormSheet } from '../../ui/kit/FormSheet';
 import { TextField } from '../../ui/kit/TextField';
 import * as css from './ForkToRoomDialog.css';
@@ -303,15 +304,21 @@ export function ForkToRoomDialog({
           filtered.map((item, index) => {
             const active = index === clampedIndex;
             return (
-              <KitButton
+              <button
                 key={item.room.roomId}
+                type="button"
                 id={optionId(index)}
                 role="option"
                 aria-selected={active}
                 data-fork-room-id={item.room.roomId}
-                className={css.RoomRow}
-                tone={active ? 'primary' : 'neutral'}
-                fill={active ? 'Soft' : 'None'}
+                className={classNames(
+                  kitButton({
+                    tone: active ? 'primary' : 'neutral',
+                    size: 'md',
+                    fill: active ? 'Soft' : 'None',
+                  }),
+                  css.RoomRow
+                )}
                 tabIndex={-1}
                 onMouseDown={(evt) => evt.preventDefault()}
                 onMouseEnter={() => setActiveIndex(index)}
@@ -335,7 +342,7 @@ export function ForkToRoomDialog({
                     </Text>
                   </span>
                 )}
-              </KitButton>
+              </button>
             );
           })
         )}
