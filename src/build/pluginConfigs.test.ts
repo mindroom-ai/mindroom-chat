@@ -176,6 +176,7 @@ describe('eslint.config.plugin.mjs', () => {
     'Overlay',
     'OverlayBackdrop',
     'OverlayCenter',
+    'Button',
     'Switch',
   ])('directs raw folds %s imports to the SDK', async (name) => {
     expect(await lint(`export { ${name} as Control } from 'folds';`)).toEqual([
@@ -184,6 +185,20 @@ describe('eslint.config.plugin.mjs', () => {
         message: expect.stringContaining('@mindroom/client-sdk/ui'),
       },
     ]);
+  });
+
+  it('requires the SDK Button in plugin code and tests', async () => {
+    const source = (module: string) => `import { Button as SaveButton } from '${module}';
+      export const Panel = () => <form><SaveButton type="submit">Save</SaveButton></form>;`;
+    for (const file of ['src/panel.tsx', 'src/panel.test.tsx']) {
+      expect(await lint(source('folds'), file)).toEqual([
+        {
+          ruleId: 'no-restricted-imports',
+          message: expect.stringContaining('@mindroom/client-sdk/ui'),
+        },
+      ]);
+      expect(await lint(source('@mindroom/client-sdk/ui'), file)).toEqual([]);
+    }
   });
 
   it('requires the shared divider in plugin tests as well as runtime code', async () => {
@@ -248,12 +263,12 @@ describe('eslint.config.plugin.mjs', () => {
     }
   );
 
-  it('allows file inputs, direct Folds Button, native buttons and SDK kit controls', async () => {
+  it('allows file inputs, native buttons and SDK kit controls', async () => {
     expect(
       await lint(`import { TextField, ModalLayer, Checkbox, Switch, Button, MenuItem, Line } from '@mindroom/client-sdk/ui';
-      import { Box, Button as FoldsButton, Icons, color } from 'folds';
+      import { Box, Icons, color } from 'folds';
       export { Icons, color };
-      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><Box as="section"><button type="button">Existing</button><TextField ariaLabel="Note" /><Checkbox aria-label="Share" /><Switch aria-label="Publish" checked={false} /><Button>Save</Button><FoldsButton as="a" href="/notes">Notes</FoldsButton><MenuItem>Open</MenuItem><Line variant="Surface" size="300" /><input type="file" /></Box></ModalLayer>;`)
+      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><Box as="section"><button type="button">Existing</button><TextField ariaLabel="Note" /><Checkbox aria-label="Share" /><Switch aria-label="Publish" checked={false} /><Button>Save</Button><a href="/notes">Notes</a><MenuItem>Open</MenuItem><Line variant="Surface" size="300" /><input type="file" /></Box></ModalLayer>;`)
     ).toEqual([]);
   });
 
