@@ -130,7 +130,7 @@ export function SkillReviewMarker({ review }: { review: SkillReviewNotice }) {
 
   return (
     <div className={css.Marker} data-skill-review="true">
-      {/* eslint-disable-next-line mindroom/no-raw-button -- The skill marker wraps standalone keys but truncates keys inside groups. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The trigger wraps standalone skill names but truncates its label in a marker run. */}
       <button
         ref={triggerRef}
         type="button"
