@@ -280,6 +280,29 @@ const check = async (
     for (const id of progressIds) await expect(row(id)).toHaveCount(0);
     await expect(row(rootId)).toContainText(QUESTION);
     await pill.scrollIntoViewIfNeeded();
+
+    const geometry = await pill.evaluate((button) => {
+      const capsule = button.firstElementChild!;
+      const divider = button.parentElement!;
+      const before = getComputedStyle(divider, '::before');
+      const after = getComputedStyle(divider, '::after');
+      return {
+        capsuleBorder: getComputedStyle(capsule).borderBlockStart,
+        rails: [before.borderBlockStart, after.borderBlockStart],
+        columnGap: getComputedStyle(divider).columnGap,
+        capsuleHeight: capsule.getBoundingClientRect().height,
+        targetHeight: button.getBoundingClientRect().height,
+      };
+    });
+    expect(geometry.capsuleBorder).toMatch(/^1px solid /);
+    expect(geometry.rails).toEqual([
+      expect.stringMatching(/^1px solid /),
+      expect.stringMatching(/^1px solid /),
+    ]);
+    expect(['normal', '0px']).toContain(geometry.columnGap);
+    expect(geometry.targetHeight).toBeGreaterThan(geometry.capsuleHeight);
+    expect(geometry.targetHeight).toBeGreaterThanOrEqual(options.hasTouch ? 44 : 34);
+
     await shot(page, `${name}-folded`);
 
     // Its pill opens the turn: the five messages show again, under the break.
@@ -381,7 +404,7 @@ const DESKTOP: BrowserContextOptions = {
   colorScheme: 'dark',
 };
 const PHONE: BrowserContextOptions = {
-  viewport: { width: 390, height: 844 },
+  viewport: { width: 320, height: 844 },
   hasTouch: true,
   isMobile: true,
   colorScheme: 'dark',

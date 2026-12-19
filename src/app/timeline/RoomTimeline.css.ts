@@ -8,6 +8,7 @@ import { rowSpacingScale } from '../messages/layout/layout.css';
 import { MessageBase } from '../messages/styles.css';
 import { BlockQuote, List, Paragraph } from '../rich-text/CustomHtml.css';
 import { TaskList } from '../rich-text/TaskList.css';
+import { Separator } from './TimelineDisclosure.css';
 
 export const ChronologicalRows = style({});
 const threadRows = '[data-timeline-rows]:where([data-thread-count])';
@@ -15,30 +16,10 @@ const compactRhythm = `:is(${ChronologicalRows}, ${threadRows})`;
 globalStyle(compactRhythm, { vars: { [rowSpacingScale]: '0.5' } });
 globalStyle(`${compactRhythm} ${MessageBase}[data-message-id]`, { paddingBlock: toRem(2) });
 
-export const RoomDayDivider = style({
-  display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
-  alignItems: 'center',
-  columnGap: config.space.S200,
-  padding: `${config.space.S200} ${config.space.S400}`,
-  selectors: {
-    [`${ChronologicalRows} &`]: {
-      gridTemplateColumns: 'minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr)',
-      paddingBlock: config.space.S100,
-    },
-  },
-});
-globalStyle(`${ChronologicalRows} ${RoomDayDivider} > :nth-child(2)`, {
-  background: color.SurfaceVariant.Container,
-  border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
-  borderRadius: config.radii.Pill,
-  paddingInline: config.space.S200,
-  fontSize: config.fontSize.T200,
-  lineHeight: config.lineHeight.T200,
-  maxInlineSize: 'min(22rem, 75vw)',
-  textAlign: 'center',
-  overflowWrap: 'anywhere',
-});
+export const RoomDayDivider = style([
+  Separator,
+  { selectors: { [`${ChronologicalRows} &`]: { paddingBlock: 0 } } },
+]);
 
 globalStyle(`${compactRhythm} :is(${Paragraph}, ${BlockQuote}):not(:first-child)`, {
   marginBlockStart: config.space.S100,
