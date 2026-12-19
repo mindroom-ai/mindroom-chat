@@ -6,6 +6,7 @@ import WebKit
 
 final class MindRoomDiagnosticsRecorder {
     typealias WebKitLogEntry = (date: Date, subsystem: String, category: String, message: String)
+    typealias WebContentExit = (date: Date, pid: Int?)
 
     static let shared = MindRoomDiagnosticsRecorder(store: .shared)
 
@@ -20,6 +21,7 @@ final class MindRoomDiagnosticsRecorder {
     private let webKitLogReader: (Date) throws -> [WebKitLogEntry]
     private let now: () -> Date
     private let launchedAt: Date
+    private var previousWebContentExit: WebContentExit? // Only accessed on the serial OSLog queue.
     let resourceHistory = MindRoomDiagnosticsResourceHistory()
     private var notificationTokens: [NSObjectProtocol] = []
     private var didStart = false
@@ -115,11 +117,16 @@ final class MindRoomDiagnosticsRecorder {
 
     private func enrichTerminationReason(sequence: Int, since: Date, terminatedAt: Date) {
         let details: MindRoomDiagnosticState
+        let pid: Int?
         do {
-            details = Self.parseTerminationDetails(try webKitLogReader(since), terminatedAt: terminatedAt)
+            (details, pid) = Self.parseTerminationDetails(
+                try webKitLogReader(since), terminatedAt: terminatedAt, after: previousWebContentExit
+            )
         } catch {
             details = MindRoomDiagnosticState(osLogStatus: .unavailable)
+            pid = nil
         }
+        previousWebContentExit = (terminatedAt, pid)
         store.update(sequence: sequence) { data in
             data.osLogStatus = details.osLogStatus
             data.webkitTerminationReason = details.webkitTerminationReason
@@ -198,7 +205,9 @@ final class MindRoomDiagnosticsRecorder {
         "NonMainFrameWebContentProcessCrash": .nonMainFrameWebContentProcessCrash
     ]
 
-    static func parseTerminationDetails(_ entries: [WebKitLogEntry], terminatedAt: Date) -> MindRoomDiagnosticState {
+    static func parseTerminationDetails(
+        _ entries: [WebKitLogEntry], terminatedAt: Date, after previousExit: WebContentExit? = nil
+    ) -> (details: MindRoomDiagnosticState, pid: Int?) {
         let windowStart = terminatedAt.addingTimeInterval(-15)
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
@@ -206,11 +215,16 @@ final class MindRoomDiagnosticsRecorder {
         var firstWebKitExitByPID: [Int: Date] = [:]
         var extensionExits: [(pid: Int, date: Date)] = []
         let ordered = entries.sorted { $0.date < $1.date }
+        let prior: WebContentExit? = previousExit.flatMap {
+            (0...MindRoomWebKitMemory.windowSeconds).contains(terminatedAt.timeIntervalSince($0.date)) ? $0 : nil
+        }
+        // Only correlation uses the callback boundary; a newly identified PID still gets the full memory lookback.
+        let priorCallback = prior?.date ?? .distantPast
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
         // Resolve the WebContent PID before correlating exits, regardless of subsystem log order.
-        for (date, subsystem, category, message) in window {
+        for (date, subsystem, category, message) in window where date > priorCallback {
             if subsystem == "com.apple.extensionkit", category == "launch",
-               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
+               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0, pid != prior?.pid {
                 extensionExits.append((pid, date))
             }
             guard subsystem == webKitSubsystem else { continue }
@@ -222,6 +236,7 @@ final class MindRoomDiagnosticsRecorder {
                 let pid = ["terminatedPID=", "(pid ", "pid=", "[PID=", ", PID="].lazy.compactMap {
                     logDigits(after: $0, in: text).flatMap { Int($0) }
                 }.first { $0 > 0 }
+                if let pid, pid == prior?.pid { continue } // A late marker still belongs to the previous exit.
                 let current: TerminationMarker = (date, marker, pageID, pid, reason)
                 if let previous = webKitExit,
                    continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
@@ -252,7 +267,7 @@ final class MindRoomDiagnosticsRecorder {
                                processExitDate ?? terminatedAt, extensionExit?.date ?? terminatedAt)
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
-                if let terminatedPID,
+                if date > priorCallback, let terminatedPID,
                    let status = webContentExitStatus(subsystem, category, message, terminatedPID: terminatedPID) {
                     memoryCutoff = min(memoryCutoff, date)
                     details.webContentExitDomain = status.domain
@@ -277,8 +292,8 @@ final class MindRoomDiagnosticsRecorder {
                 details.rbsInvalidationReason = reason
             }
         }
-        // Keep the best-effort memory fallback only when no older marker named a PID.
-        if terminatedPID != nil || firstWebKitExitByPID.isEmpty {
+        // Uncorrelated memory after a recent exit could still belong to the previous process.
+        if terminatedPID != nil || (prior == nil && firstWebKitExitByPID.isEmpty) {
             let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, pid: terminatedPID)
             details.webContentMemory = memory.history
             if let summary = memory.summary {
@@ -287,7 +302,7 @@ final class MindRoomDiagnosticsRecorder {
                 details.webContentFootprintAgeMs = summary.ageMs
             }
         }
-        return details
+        return (details, terminatedPID)
     }
 
     private static func continuesPageTermination(

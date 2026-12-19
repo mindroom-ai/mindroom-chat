@@ -64,7 +64,8 @@ Compare the first and last available value for each gauge for sampled growth; th
 Counts are proxies, not unique events, heap usage, or OS footprint.
 `threads` counts loaded SDK thread models, non-live SDK slots include held room and thread timelines, and pagination counts pending SDK directions.
 `thread_seed_body_utf16` counts the UTF-16 code units of available `body` strings at save time for retained in-memory thread-open seeds measured while tracing on iOS, in the active client's rooms.
-Seeds acquired while tracing was off are not measured, so the value can be a lower bound or absent when no retained seed was measured.
+Only measurements from the current capture count, so after Clear or stop the gauge does not reuse an earlier seed measurement.
+The reported sum can be a lower bound or absent when no retained seed was measured.
 This is not an estimate of encoded bytes or disk contents.
 Thread opens and plugin panel opens and closes count observed operations since enable or Clear.
 `distinct_threads_capped` counts distinct opened roots in that interval up to 512; at the cap it is a lower bound.
@@ -76,6 +77,7 @@ Media and Wasm estimates in the native trail are rounded to whole MiB; absent ga
 `data.webContentMemory` on `webview.termination_reason` is from the existing post-exit OSLogStore scan, not continuous polling.
 It contains only entries matched to the best-effort PID of the terminated WebContent, within the preceding ten minutes and no later than the identified exit or callback.
 It is absent if no PID could be associated; an empty `readings` array means the PID was associated but no usable memory lines were visible.
+Each exit uses its own markers for PID correlation, without discarding older readings for a newly identified process.
 OSLogStore is scoped to the app process, and WebKit version, forwarding, retention and redaction affect which lines are visible.
 A gap, absent metric, or absence of pressure logs is not evidence of zero usage or no pressure.
 
@@ -88,7 +90,8 @@ Performance and memory pressure dumps may have physical footprint, compressed me
 Dirty memory is reported in whole MiB for selected VM tags only; those values are not a complete attribution of the footprint.
 Metrics are grouped only within one log entry or a short header-led dump, not carried forward to later readings.
 `webContentFootprintMb`, `webContentJsHeapMb` (GC capacity), and `webContentFootprintAgeMs` remain the legacy summary of the latest applicable reading, preferring a recent footprint over a nearby headerless heap-only fragment.
-Without PID correlation the legacy summary can still use the existing best-effort fallback, so do not treat it alone as process attribution.
+Without PID correlation, the legacy summary can still use the best-effort fallback if there was no recent exit that could have produced those readings.
+Do not treat that fallback as process attribution.
 
 ### Reopening thread lists
 

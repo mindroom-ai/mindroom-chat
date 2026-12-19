@@ -97,6 +97,10 @@ const openedThreads = new Set<string>();
 let threadOpens = 0;
 let panelOpens = 0;
 let panelCloses = 0;
+let resourceCapture = Symbol();
+
+// Save-time resource observations are only valid until the next live or archive reset.
+export const getNativeResourceCapture = (): symbol => resourceCapture;
 
 const resetCounters = (): void => {
   recentOpens.clear();
@@ -154,8 +158,13 @@ export const recordNativeResourceSample = (
     .catch(() => undefined);
 };
 
-export const clearNativeResourceSamples = (): void => {
+const resetResourceCapture = (): void => {
+  resourceCapture = Symbol();
   resetCounters();
+};
+
+export const clearNativeResourceSamples = (): void => {
+  resetResourceCapture();
   if (!isNativeIOSDiagnosticsAvailable()) return;
   void getMindRoomDiagnosticsPlugin()
     .clearResourceSamples()
@@ -163,7 +172,7 @@ export const clearNativeResourceSamples = (): void => {
 };
 
 export const clearNativeDeepTraceSamples = async (): Promise<void> => {
-  resetCounters();
+  resetResourceCapture();
   if (!isNativeIOSDiagnosticsAvailable()) return;
   try {
     const result = await getMindRoomDiagnosticsPlugin().clearResourceSamples({

@@ -56,6 +56,47 @@ describe('explicit Deep trace clear on iOS', () => {
     }
   );
 
+  it('does not resample old seed sizes after Clear or stop, but keeps the cached events', async () => {
+    const trace = await import('./deepTrace');
+    const { sampleMemory, startMemorySampler } = await import('./memorySampler');
+    const seeds = await import('../event-store/cache/threadOpenSeedCache');
+    const { createClient, MatrixEvent, Room } = await import('matrix-js-sdk');
+    const client = createClient({ baseUrl: 'https://example.test' });
+    const room = new Room('!invented:example.test', client, '@user:example.test');
+    const event = new MatrixEvent({ event_id: '$seed', content: { body: 'invented' } });
+    const dispose = trace.initializeDeepTraceRecorder();
+    const stop = startMemorySampler();
+    const unregister = seeds.registerThreadSeedMemoryGauge(() => [room]);
+    const save = () => seeds.saveThreadOpenSeedSnapshot(room, '$seed', [event]);
+    const expectSize = (size: number | undefined) => {
+      sampleMemory('interval');
+      const sample = native.recordResourceSample.mock.lastCall?.[0] as {
+        gauges: Record<string, number>;
+      };
+      expect(sample.gauges.thread_seed_events).toBe(1);
+      expect(sample.gauges.thread_seed_body_utf16).toBe(size);
+    };
+    try {
+      await trace.setDeepTraceEnabled(true);
+      save();
+      expectSize(8);
+      const clearing = trace.clearDeepTrace();
+      expectSize(undefined);
+      await clearing;
+      expectSize(undefined);
+      expect(seeds.getThreadOpenSeedSnapshot(room, '$seed')).toEqual([event]);
+      save();
+      expectSize(8);
+      await trace.setDeepTraceEnabled(false);
+      await trace.setDeepTraceEnabled(true);
+      expectSize(undefined);
+    } finally {
+      unregister();
+      stop();
+      dispose();
+    }
+  });
+
   it('keeps safe native milestones when IDB fails, and discards old opens immediately on Clear', async () => {
     const trace = await import('./deepTrace');
     const { startMemorySampler } = await import('./memorySampler');

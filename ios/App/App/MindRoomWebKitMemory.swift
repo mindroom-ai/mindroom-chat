@@ -55,11 +55,13 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         "out of memory death": .oom, "debug notification": .debug
     ]
 
+    private enum Section { case awaitingWebsam, stats, dirty }
+
     // Forwarded WebKit release logs only. A header and a tight time bound are required to join separate entries.
     static func parse(
         _ entries: [MindRoomDiagnosticsRecorder.WebKitLogEntry], terminatedAt: Date, through: Date, pid: Int?
     ) -> (history: Self?, summary: Reading?) {
-        var active: (pid: Int, reading: Reading, anchored: Bool, dirty: Bool)?
+        var active: (pid: Int, reading: Reading, anchored: Bool, section: Section)?
         var recent: [Reading] = []
         var older: [Int: Reading] = [:]
         var total = 0
@@ -107,29 +109,38 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                     keep(reading)
                 } else if performance && line.hasPrefix("Memory usage info dump") {
                     finish()
-                    active = (logPID, Reading(ageMs: ageMs, source: .performance), true, false)
+                    active = (logPID, Reading(ageMs: ageMs, source: .performance), true, .stats)
                 } else if !performance, let header = line.wholeMatch(of:
                     #/(WebKit memory usage statistics|Dirty memory per VM tag) at time of ([a-z ]+):/#),
                     let source = pressureSources[header.2] {
                     let dirty = header.1 == "Dirty memory per VM tag"
-                    if !dirty || active?.reading.source != source {
+                    if !dirty || active?.reading.source != source || active?.section == .dirty {
                         finish()
-                        active = (logPID, Reading(ageMs: ageMs, source: source), true, dirty)
+                        active = (logPID, Reading(ageMs: ageMs, source: source), true, dirty ? .dirty : .awaitingWebsam)
                     } else {
-                        active?.dirty = true
+                        active?.section = .dirty
+                    }
+                } else if !performance && line.hasPrefix("Websam state: ") {
+                    // Websam precedes the stats even if the pressure header was not forwarded.
+                    if active?.section == .awaitingWebsam {
+                        active?.section = .stats
+                    } else {
+                        finish()
+                        active = (logPID, Reading(ageMs: ageMs, source: .pressure), true, .stats)
                     }
                 } else if line.hasPrefix("Live JavaScript objects at time of ") {
                     finish() // The following object-type labels are not stats or VM tags.
-                } else if active?.dirty == true,
+                } else if active?.section == .dirty,
                           let tag = line.wholeMatch(of: #/([^:]+): ([0-9]+) MB in [0-9]+ regions/#),
                           let key = vmTags[String(tag.1)], let value = number(tag.2) {
                     active?.reading.metrics[key] = value
-                } else if active?.dirty != true, let stat = line.wholeMatch(of: #/([a-z_]+): ([0-9]+)/#),
+                } else if active?.section != .dirty, let stat = line.wholeMatch(of: #/([a-z_]+): ([0-9]+)/#),
                           stats.contains(String(stat.1)), let value = number(stat.2) {
                     let key = String(stat.1)
                     // A duplicate stat without a new header may start another dump. Never merge it.
                     if active?.reading.metrics[key] != nil { finish() }
-                    if active == nil { active = (logPID, Reading(ageMs: ageMs, source: channel), false, false) }
+                    if active == nil { active = (logPID, Reading(ageMs: ageMs, source: channel), false, .stats) }
+                    active?.section = .stats
                     active?.reading.metrics[key] = value
                 }
             }
