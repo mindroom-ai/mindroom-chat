@@ -1,12 +1,14 @@
 import { useLayoutEffect, useState } from 'react';
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
-import { getUnreadThreadReply, isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
-import { getFinishingEdit } from '../event-store/threads/streamFinish';
+import {
+  getUnreadThreadReply,
+  isReplyUnread,
+  isUnreadWorthyReply,
+} from '../event-store/threads/roomThreadList';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   exactThreadReceiptState,
-  isAfterThreadReceipt,
   threadedReceiptEventIds,
   type ThreadReceiptState,
 } from '../matrix/receiptReadTs';
@@ -20,7 +22,7 @@ export const findThreadUnreadBeforeLanding = (
   rows: readonly MatrixEvent[],
   thread: Thread,
   viewerId: string,
-  boundary: ThreadReceiptState | undefined,
+  boundary: ThreadReceiptState,
   landing: string,
   isHidden: IsHidden
 ) => {
@@ -29,10 +31,9 @@ export const findThreadUnreadBeforeLanding = (
     (row, index) =>
       index < end &&
       row.threadRootId === thread.id &&
-      row.getSender() !== viewerId &&
       isUnreadWorthyReply(row, thread.room) &&
       !isHidden(row) &&
-      isAfterThreadReceipt(boundary, row, getFinishingEdit(row, thread))
+      isReplyUnread(thread, viewerId, row, boundary)
   );
 };
 
@@ -48,7 +49,7 @@ export const useThreadJumpToUnread = (options: {
   rows: readonly MatrixEvent[];
   isHidden: IsHidden;
   scrollElement: HTMLElement | null;
-  rangeStart: number | undefined;
+  range: { startIndex: number; endIndex: number } | null;
   indexOf: (id: string) => number;
   hasOlder: boolean;
   loadOlder: () => Promise<boolean>;
@@ -70,17 +71,18 @@ export const useThreadJumpToUnread = (options: {
     if (marker) marker.dismissed = true;
     setShown(undefined);
   };
-  const first = ({ rows, thread: ownThread, isHidden }: typeof options) =>
-    marker?.landing && ownThread && viewerId
-      ? findThreadUnreadBeforeLanding(
-          rows,
-          ownThread,
-          viewerId,
-          marker.boundary,
-          marker.landing,
-          isHidden
-        )?.getId()
-      : undefined;
+  const first = ({ rows, thread: loaded, isHidden }: typeof options) => {
+    if (!marker?.landing || !loaded || !viewerId) return undefined;
+    const { boundary, landing } = marker;
+    return findThreadUnreadBeforeLanding(
+      rows,
+      loaded,
+      viewerId,
+      boundary,
+      landing,
+      isHidden
+    )?.getId();
+  };
   const refresh = useLatestRef(() => {
     if (!marker || marker.dismissed) return;
     if (options.findOpen) return dismiss();
@@ -93,15 +95,20 @@ export const useThreadJumpToUnread = (options: {
     const id = first(options);
     if (!id) return setShown(undefined);
     const row = getEventElementById(scrollElement, id);
-    if (row && row.getBoundingClientRect().top >= readableScrollBounds(scrollElement).top - 1)
-      dismiss();
-    else if (row || options.indexOf(id) < (options.rangeStart ?? 0)) setShown(marker);
+    const { range } = options;
+    const index = options.indexOf(id);
+    const above = row
+      ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1
+      : range && index < range.startIndex;
+    if (above) setShown(marker);
+    else if (row || (range && index > range.endIndex)) dismiss();
   });
   useLayoutEffect(() => {
+    if (!marker || !scrollElement) return undefined;
     const onScroll = () => refresh.current();
-    scrollElement?.addEventListener('scroll', onScroll, { passive: true });
-    return () => scrollElement?.removeEventListener('scroll', onScroll);
-  }, [scrollElement, refresh]);
+    scrollElement.addEventListener('scroll', onScroll, { passive: true });
+    return () => scrollElement.removeEventListener('scroll', onScroll);
+  }, [marker, scrollElement, refresh]);
   useLayoutEffect(() => refresh.current());
 
   const jump = async () => {

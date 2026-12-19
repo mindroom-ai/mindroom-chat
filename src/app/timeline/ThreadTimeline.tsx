@@ -1222,6 +1222,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
+  const isOpeningRowHidden = (event: MatrixEvent, id = event.getId() ?? '') =>
+    threadHiddenIds.has(id) ||
+    closedBreakKeys.has(id) ||
+    ignoredUsersSet.has(event.getSender() ?? '') ||
+    isHiddenBeforeTurnFolds(event) ||
+    isTurnQuietMarker(event);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
@@ -1237,12 +1243,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadState.thread,
         viewerId,
         scroller,
-        (event, id) =>
-          threadHiddenIds.has(id) ||
-          closedBreakKeys.has(id) ||
-          ignoredUsersSet.has(event.getSender() ?? '') ||
-          isHiddenBeforeTurnFolds(event) ||
-          isTurnQuietMarker(event)
+        isOpeningRowHidden
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
@@ -1466,13 +1467,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ready: !hideOpeningThreadRows && threadTailLoaded,
     findOpen: find.open,
     rows: ownThreadEvents,
-    isHidden: (event) =>
-      isReplyAboveRowHidden(event) ||
-      threadHiddenIds.has(event.getId() ?? '') ||
-      closedBreakKeys.has(event.getId() ?? '') ||
-      isTurnQuietMarker(event),
+    isHidden: isOpeningRowHidden,
     scrollElement,
-    rangeStart: virtualizer.range?.startIndex,
+    range: virtualizer.range,
     indexOf: (id) => (threadEventIndexMap.get(id) ?? -1) + threadLeadingOffset,
     hasOlder: showThreadLoadOlder,
     loadOlder: threadPagination.paginateBackForFind,
@@ -1693,7 +1690,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       onJumpToLatest={() => {
         unreadJump.dismiss();
         const target = session.targets.getPending();
-        if (target?.restoreOffset !== undefined) session.targets.discard(target.requestId);
+        if (target?.restoreOffset !== undefined || target?.align === 'start')
+          session.targets.discard(target.requestId);
         readingPlace.current?.finish();
         handleJumpToLatestTap();
       }}

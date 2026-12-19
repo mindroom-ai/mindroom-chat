@@ -456,18 +456,13 @@ const useThreadJumpTarget = (o: Options) => {
     const row = getEventElementById(scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
-      scrollToElement(
-        row,
-        !startsAtTop
-          ? { align: 'center', behavior: 'instant', stopInView: true }
-          : {
-              align: 'start',
-              behavior: 'instant',
-              // A wrapped row can shrink enough that the old offset hides it entirely.
-              offset:
-                (restoreOffset ?? 0) <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
-            }
-      );
+      scrollToElement(row, {
+        align: startsAtTop ? 'start' : 'center',
+        behavior: 'instant',
+        stopInView: !startsAtTop,
+        // A wrapped row can shrink enough that the old offset hides it entirely.
+        offset: (restoreOffset ?? 0) <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
+      });
     }
     if (row || target.attempts >= THREAD_TARGET_ATTEMPTS) {
       threadTargets.complete(requestId, !!row);

@@ -47,7 +47,7 @@ it('finds the first eligible reply above the landing, or nothing for just one un
   vi.spyOn(thread, 'findEventById').mockImplementation((id) =>
     rows.find((event) => event.getId() === id)
   );
-  const find = (boundary = getThreadReadState(thread, viewer), loaded = rows) =>
+  const find = (boundary = getThreadReadState(thread, viewer)!, loaded = rows) =>
     findThreadUnreadBeforeLanding(
       loaded,
       thread,
@@ -85,7 +85,7 @@ it('finds the first eligible reply above the landing, or nothing for just one un
   rows.at(-2)!.makeReplaced(finish('$first', 11));
   rows.at(-1)!.makeReplaced(finish('$latest', 10));
   expect(find()?.getId()).toBe('$first');
-  const snapshot = getThreadReadState(thread, viewer);
+  const snapshot = getThreadReadState(thread, viewer)!;
   read('$latest', 12);
   // Read through both finishes, still comparing the opening snapshot in row order.
   const lastFinish = finish('$first', 11);
