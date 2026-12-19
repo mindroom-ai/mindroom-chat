@@ -151,49 +151,6 @@ export const Footer = style({
   paddingInlineStart: toRem(31),
 });
 
-export const ActionButton = style([
-  DefaultReset,
-  {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: toRem(5),
-    paddingBlock: toRem(5),
-    paddingInline: toRem(11),
-    borderRadius: toRem(8),
-    border: `${config.borderWidth.B300} solid transparent`,
-    backgroundColor: color.Primary.Main,
-    color: color.Primary.OnMain,
-    fontSize: toRem(12.5),
-    fontWeight: config.fontWeight.W600,
-    lineHeight: 1.35,
-    cursor: 'pointer',
-    transition: 'background-color 120ms ease, transform 80ms ease',
-    selectors: {
-      '&:hover:not(:disabled)': {
-        backgroundColor: color.Primary.MainHover,
-      },
-      '&:active:not(:disabled)': {
-        backgroundColor: color.Primary.MainActive,
-        transform: 'scale(0.97)',
-      },
-      '&:focus-visible': {
-        outline: `${toRem(2)} solid ${color.Primary.Main}`,
-        outlineOffset: toRem(2),
-      },
-      '&:disabled': {
-        opacity: config.opacity.Disabled,
-        cursor: 'default',
-      },
-    },
-    '@media': {
-      [reducedMotion]: {
-        transition: 'none',
-        selectors: { '&:active:not(:disabled)': { transform: 'none' } },
-      },
-    },
-  },
-]);
-
 export const DetailsToggle = style([
   DefaultReset,
   {

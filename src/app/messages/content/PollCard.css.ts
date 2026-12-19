@@ -125,21 +125,6 @@ export const Actions = style({
   gap: toRem(8),
   marginBlockStart: toRem(12),
 });
-export const Button = style({
-  border: `${config.borderWidth.B300} solid ${controlLine}`,
-  borderRadius: config.radii.R300,
-  paddingBlock: toRem(7),
-  paddingInline: toRem(10),
-  background: color.Surface.Container,
-  color: color.Surface.OnContainer,
-  font: 'inherit',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover:not(:disabled)': { borderColor: color.Primary.Main },
-    '&:focus-visible': focusVisible,
-    '&:disabled': { opacity: 0.55, cursor: 'default' },
-  },
-});
 export const Status = style({
   marginBlock: toRem(9),
   color: color.SurfaceVariant.OnContainer,

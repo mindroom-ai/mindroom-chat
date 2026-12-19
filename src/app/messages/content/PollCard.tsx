@@ -244,11 +244,9 @@ export function PollCard({
           )}
         {showIncomplete && (
           <div className={css.Warning} role="status">
-            {t('featureUi.polls.incomplete')}
+            {t('featureUi.polls.incomplete')}{' '}
             {loadFailed && (
-              <button className={css.Button} type="button" onClick={retry}>
-                {t('featureUi.polls.retry')}
-              </button>
+              <KitButton onClick={retry}>{t('featureUi.polls.retry')}</KitButton>
             )}
           </div>
         )}
@@ -260,36 +258,27 @@ export function PollCard({
 
         <footer className={css.Actions}>
           {canVote && selected.length > 0 && (
-            <button
-              className={css.Button}
-              type="button"
-              disabled={votePending}
-              onClick={() => void submitVote([])}
-            >
+            <KitButton disabled={votePending} onClick={() => void submitVote([])}>
               {t('featureUi.polls.removeVote')}
-            </button>
+            </KitButton>
           )}
           {results.showResults && results.totalVoters > 0 && (
-            <button
-              className={css.Button}
-              type="button"
+            <KitButton
               data-message-disclosure-toggle=""
               aria-expanded={votersOpen}
               aria-controls={votersId}
               onClick={() => setVotersOpen((value) => !value)}
             >
               {votersOpen ? t('featureUi.polls.hideVoters') : t('featureUi.polls.viewVoters')}
-            </button>
+            </KitButton>
           )}
           {canEdit && (
-            <button className={css.Button} type="button" onClick={() => setEditing(true)}>
+            <KitButton onClick={() => setEditing(true)}>
               {t('featureUi.polls.editTitle')}
-            </button>
+            </KitButton>
           )}
           {mayClose && (
-            <button
-              className={css.Button}
-              type="button"
+            <KitButton
               disabled={!canClose}
               onClick={() => {
                 setEndFailed(false);
@@ -297,7 +286,7 @@ export function PollCard({
               }}
             >
               {t('featureUi.polls.closePoll')}
-            </button>
+            </KitButton>
           )}
           {votePending && (
             <span className={css.Status} role="status">

@@ -19,6 +19,7 @@ import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { sanitizeText } from '../../rich-text/sanitize';
 import { ownDirectionLine } from '../../ui/directional';
+import { KitButton } from '../../ui/kit/Button';
 import { formatRunErrorCode } from './aiRunDisplay';
 import { RunErrorReceiptsContext, runErrorReceiptKey } from './runErrorReceipts';
 import * as css from './RunErrorCard.css';
@@ -372,15 +373,15 @@ export function RunErrorCard({
       {showFooter && (
         <div className={css.Footer}>
           {action && (
-            <button
+            <KitButton
               ref={actionButtonRef}
-              type="button"
-              className={css.ActionButton}
+              tone="primary"
+              size="sm"
+              before={<ActionIcon action={action} />}
               onClick={handleAction}
             >
-              <ActionIcon action={action} />
-              <span>{t(ACTION_LABEL_KEYS[action])}</span>
-            </button>
+              {t(ACTION_LABEL_KEYS[action])}
+            </KitButton>
           )}
           {techRows.length > 0 && (
             <button
