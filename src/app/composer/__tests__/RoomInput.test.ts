@@ -2139,11 +2139,32 @@ describe('RoomInput', () => {
     expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
   });
 
-  it.each([false, true])(
-    'returns a rejected adopted retry beside its own reply, not a replacement (reselected: %s)',
-    async (reselected) => {
-      const { store, key, owner, app, send, deferRetry, draft, doc, second, caption } =
-        await recoveredCompact();
+  it.each(['original', 'reselected', 'sibling file'])(
+    'returns a rejected adopted retry beside its own reply (%s)',
+    async (scenario) => {
+      const {
+        store,
+        key,
+        owner,
+        app,
+        sdk,
+        send,
+        deferRetry,
+        draft,
+        doc,
+        second,
+        caption,
+        sibling,
+      } = await recoveredCompact();
+      const reselected = scenario === 'reselected';
+      const competing = scenario === 'sibling file' ? await sibling() : undefined;
+      const independent = createUploadItem(new File(['independent'], 'independent.txt'));
+      if (competing) {
+        await act(async () => {
+          store.set(composerUploadItemsAtom(ROOM_ID, sdk.view), { type: 'PUT', item: independent });
+          store.set(roomUploadAtomFamily(independent.file), { mxc: 'mxc://mindroom/independent' });
+        });
+      }
       const reply = composerReplyDraftAtom(ROOM_ID, app.appDraftView);
       const selected = createReplyDraft('$reply-target');
       await act(async () => store.set(reply, selected));
@@ -2166,7 +2187,18 @@ describe('RoomInput', () => {
         await act(async () => store.set(reply, undefined));
       }
       expect.soft(files()).toEqual([second.file]);
+      if (competing) {
+        expect.soft(store.get(draft)).toEqual(doc);
+        const card = competing.other.root.findByType(UploadCardRenderer);
+        expect(card.props.fileItem.file).toBe(independent.file);
+        expect.soft(getPrimarySendButton(competing.other).props.disabled).toBe(true);
+        await act(async () => card.props.onRemove(independent.file));
+      }
       expect(store.get(draft)).toEqual(doc);
+      if (competing) {
+        await act(async () => competing.enter());
+        expect(sentBodies()).toEqual(attempts);
+      }
       await act(async () => send(owner));
       expect(sentBodies()).toEqual([...attempts, 'second.txt', caption]);
       if (!reselected)

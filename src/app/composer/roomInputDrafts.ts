@@ -836,8 +836,13 @@ export const composerOfferAtom = (
       : [];
     const app = threadId ? get(appThreadDraftsAtom).get(owner) : undefined;
     const board = ignore?.board;
-    if (board && !registered.some((entry) => entry.board === board) && app?.board !== board)
-      return 'busy';
+    const boardView = board
+      ? (registered.find((entry) => entry.board === board)?.view ??
+        (app?.board === board ? app.view : undefined))
+      : undefined;
+    if (board && boardView === undefined) return 'busy';
+    // Only a return that can bind the caption to surviving files is independent of other boards.
+    const returningBoard = adoptingView === undefined && ignore?.files?.size ? board : undefined;
     const draftViews: (string | undefined)[] = threadId
       ? registered.map(({ view }) => view)
       : [undefined];
@@ -858,8 +863,8 @@ export const composerOfferAtom = (
             get(voiceDraftRestoresAtom).get(userId) !== null))) ||
       (!!parked && voiceComposerKey(parked) === owner) ||
       (!!pendingUpload && pendingUpload !== ignore?.pending) ||
-      draftViews.some((v) => {
-        const items = composerUploadItemsAtom(roomId, v);
+      (returningBoard ? [boardView] : draftViews).some((v) => {
+        const items = returningBoard ?? composerUploadItemsAtom(roomId, v);
         const replyAtom = composerReplyDraftAtom(roomId, v);
         const reply = get(replyAtom);
         const ownReply =
