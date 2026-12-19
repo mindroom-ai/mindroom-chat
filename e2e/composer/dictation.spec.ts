@@ -233,19 +233,15 @@ test('uploads a speech segment before Finish, inserts editable text, and makes n
     // Direct Finish & Send is enabled on the composer Send button while dictating.
     await expect(page.getByRole('button', { name: 'Finish and send' })).toBeEnabled();
 
-    // Opaque glass mode still leaves the secondary capsule controls flat and full-sized.
+    // Opaque glass mode still leaves the secondary capsule controls flat.
     await page.emulateMedia({ contrast: 'more' });
     await page.mouse.move(0, 0);
-    const moreGlyph = page
-      .getByRole('button', { name: 'More actions', exact: true })
-      .locator('svg');
-    const glyphWidth = await moreGlyph.evaluate((el) => getComputedStyle(el).width);
     const labels = ['Cancel dictation', 'Pause dictation', 'Finish into composer'];
     await Promise.all(
       labels.map(async (name) => {
         const control = page.getByRole('button', { name, exact: true });
         await expect(control).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-        await expect(control.locator('svg')).toHaveCSS('width', glyphWidth);
+        await expect(control.locator('svg')).toHaveCSS('width', '20px');
       })
     );
     await page.emulateMedia({ contrast: null });

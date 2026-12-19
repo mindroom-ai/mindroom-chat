@@ -69,8 +69,8 @@ const desktopControl = `${DesktopTools} ${Control}${DesktopTool}`;
 globalStyle(desktopControl, { inlineSize: '32px', blockSize: '32px', borderRadius: '8px' });
 // Target only the glyph, not the spinner nested in its own span.
 globalStyle(`${desktopControl} > svg`, {
-  inlineSize: config.size.X400,
-  blockSize: config.size.X400,
+  inlineSize: config.size.X200,
+  blockSize: config.size.X200,
   maxBlockSize: '100%',
 });
 globalTouchTarget(desktopControl, `calc(${config.space.S200} / 2)`, {

@@ -2,6 +2,7 @@ import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-
 import { config, toRem } from 'folds';
 import {
   compactControlGap,
+  compactInlineFrame,
   separateFormattingRow,
   touchRowClearance,
   wrappingFormattingFrame,
@@ -78,12 +79,13 @@ export const RevealChevron = style({
 
 globalStyle(`${Button}:is(:hover, :focus-visible) ${RevealChevron}`, { opacity: 1 });
 
-// Aa and the chevron fit side by side inside the 24 px button, independent of Page Zoom.
+// Keep the smaller Aa beside the 8 px chevron on the narrowest, 24 px button.
 export const RevealGlyph = style({
-  inlineSize: '16px',
+  inlineSize: '20px',
   flexShrink: 0,
-  font: '600 12px / 1 system-ui, sans-serif',
+  font: '600 14px / 1 system-ui, sans-serif',
   textAlign: 'center',
+  '@container': { [compactInlineFrame]: { inlineSize: '16px', fontSize: '12px' } },
   selectors: {
     [`${Button}:is(:hover, :focus-visible) &`]: { translate: '-4px' },
     [`html[dir="rtl"] ${Button}:is(:hover, :focus-visible) &`]: {
