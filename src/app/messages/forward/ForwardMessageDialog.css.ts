@@ -53,7 +53,9 @@ export const Row = style({
       boxShadow: `inset 0 0 0 2px ${color.Other.FocusRing}`,
     },
   },
-  '@media': { '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.75rem)' } } } },
+  '@media': {
+    '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.75rem)' } } },
+  },
 });
 export const TargetText = style({ minInlineSize: 0, flexGrow: 1 });
 globalStyle(`${Row} > :not(${TargetText})`, { flexShrink: 0 });

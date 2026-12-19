@@ -712,7 +712,12 @@ test.describe.serial('Space Threads overview', () => {
               const cx = x + width / 2;
               const cy = y + height / 2;
               const owns = (hit: Element | null) => hit?.closest('button') === node;
-              const axes = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+              const axes = [
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1],
+              ] as const;
               return axes.every(([dx, dy]) => {
                 const hits = (offset: number) =>
                   document.elementsFromPoint(
