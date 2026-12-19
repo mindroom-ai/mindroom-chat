@@ -51,6 +51,7 @@ import {
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { useMentionClickHandler } from './useMentionClickHandler';
 import { Time } from './Time';
+import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './TriggerWakeMarker.css';
 
 const KEY = 'mindroomUi.messages.triggerWakeMarker';
@@ -240,27 +241,27 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
 
   const summary = summaryParts(wake);
   const source = describeSource(wake);
+  const { triggerId } = wake;
   const metaItems: ReactNode[] = [];
-  if (wake.triggerId) {
-    const id = revealDirectionControls(wake.triggerId);
+  if (triggerId) {
+    const id = revealDirectionControls(triggerId);
     const label = t(`${KEY}.triggerLabel`, { id });
     metaItems.push(
       roomId && currentRoom?.roomId === roomId ? (
-        <button
-          type="button"
+        <InlineAction
           className={css.MetaLink}
           aria-haspopup="dialog"
           aria-label={t(`${KEY}.openTriggerLabel`, { id })}
           onClick={(event) =>
             store.set(roomTriggersDialogAtom, {
               roomId,
-              triggerId: wake.triggerId!,
+              triggerId,
               opener: event.currentTarget,
             })
           }
         >
           {label}
-        </button>
+        </InlineAction>
       ) : (
         label
       )
@@ -291,6 +292,7 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
 
   return (
     <div className={css.Marker} data-trigger-wake={wake.sourceKind}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The quiet-marker fold stays above the independent metadata and copy targets. */}
       <button
         type="button"
         className={css.Trigger}
@@ -328,6 +330,7 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
                 ))}
               </Text>
             )}
+            {/* eslint-disable-next-line mindroom/no-raw-button -- The metadata copy target retains its own reach beside the wrapping trigger label. */}
             <button
               type="button"
               className={css.CopyButton}

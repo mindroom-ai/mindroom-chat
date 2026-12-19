@@ -126,7 +126,6 @@ describe('eslint.config.plugin.mjs', () => {
     // The resolver resolves nothing from a folder that does not exist, which would leave the
     // boundary rule silent.
     'src/panel.tsx': '',
-    'src/panel.test.tsx': '',
     'e2e/panel.spec.ts': '',
   });
   const eslint = syntaxOnlyEslint(dir);
@@ -145,6 +144,11 @@ describe('eslint.config.plugin.mjs', () => {
       'A plugin imports the app only through @mindroom/client-sdk/<subpath>'
     ),
   };
+
+  const sdkRule = (ruleId: string) => ({
+    ruleId,
+    message: expect.stringContaining('@mindroom/client-sdk/ui'),
+  });
 
   it.each([
     '../.mindroom-chat/src/client-sdk/core',
@@ -176,14 +180,21 @@ describe('eslint.config.plugin.mjs', () => {
     'Overlay',
     'OverlayBackdrop',
     'OverlayCenter',
+    'Button',
     'Switch',
   ])('directs raw folds %s imports to the SDK', async (name) => {
     expect(await lint(`export { ${name} as Control } from 'folds';`)).toEqual([
-      {
-        ruleId: 'no-restricted-imports',
-        message: expect.stringContaining('@mindroom/client-sdk/ui'),
-      },
+      sdkRule('no-restricted-imports'),
     ]);
+  });
+
+  it('requires the SDK Button in plugin code and tests', async () => {
+    const source = (module: string) => `import { Button as SaveButton } from '${module}';
+      export const Panel = () => <form><SaveButton type="submit">Save</SaveButton></form>;`;
+    for (const file of ['src/panel.tsx', 'src/panel.test.tsx']) {
+      expect(await lint(source('folds'), file)).toEqual([sdkRule('no-restricted-imports')]);
+      expect(await lint(source('@mindroom/client-sdk/ui'), file)).toEqual([]);
+    }
   });
 
   it('requires the shared divider in plugin tests as well as runtime code', async () => {
@@ -191,12 +202,7 @@ describe('eslint.config.plugin.mjs', () => {
     const source = (module: string) => `import { Line as Divider } from '${module}';
       export const Panel = () => <Divider variant="Surface" size="300" />;`;
     for (const file of ['src/panel.tsx', testFile]) {
-      expect(await lint(source('folds'), file)).toEqual([
-        {
-          ruleId: 'no-restricted-imports',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ]);
+      expect(await lint(source('folds'), file)).toEqual([sdkRule('no-restricted-imports')]);
     }
     const internal = '../.mindroom-chat/src/app/ui/glass/GlassPrimitives';
     expect(await lint(source(internal), testFile)).toEqual([BOUNDARY]);
@@ -204,19 +210,15 @@ describe('eslint.config.plugin.mjs', () => {
   });
 
   it.each([
-    '<input />',
-    '<select />',
-    '<textarea />',
-    '<dialog />',
-    '<input data-child={<input type="file" />} />',
-  ])('directs raw JSX %s to the SDK in JS, JSX and TSX', async (control) => {
+    ['<input />', 'no-restricted-syntax'],
+    ['<select />', 'no-restricted-syntax'],
+    ['<textarea />', 'no-restricted-syntax'],
+    ['<dialog />', 'no-restricted-syntax'],
+    ['<input data-child={<input type="file" />} />', 'no-restricted-syntax'],
+    ['<button>Save</button>', 'mindroom/no-raw-button'],
+  ])('directs raw JSX %s to the SDK in JS, JSX and TSX', async (control, rule) => {
     for (const file of ['src/panel.tsx', 'src/panel.jsx', 'src/panel.js']) {
-      expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([
-        {
-          ruleId: 'no-restricted-syntax',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ]);
+      expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([sdkRule(rule)]);
     }
   });
 
@@ -224,14 +226,7 @@ describe('eslint.config.plugin.mjs', () => {
     "import * as Folds from 'folds'; export { Folds };",
     "export { IconButton } from 'folds/dist/components/button/IconButton';",
   ])('rejects a namespace or deep import bypass: %s', async (source) => {
-    expect(await lint(source)).toEqual(
-      expect.arrayContaining([
-        {
-          ruleId: 'no-restricted-imports',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ])
-    );
+    expect(await lint(source)).toEqual(expect.arrayContaining([sdkRule('no-restricted-imports')]));
   });
 
   it.each(["{'button'}", "{choice ? 'span' : 'button'}", '{`button`}'])(
@@ -239,21 +234,24 @@ describe('eslint.config.plugin.mjs', () => {
     async (as) => {
       const source = `import { Box as Layout } from 'folds';
         export const Panel = ({ choice }: { choice: boolean }) => <Layout as=${as} />;`;
-      expect(await lint(source)).toEqual([
-        {
-          ruleId: 'mindroom/no-raw-folds-element',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ]);
+      expect(await lint(source)).toEqual([sdkRule('mindroom/no-raw-folds-element')]);
     }
   );
 
-  it('allows file inputs, direct Folds Button, native buttons and SDK kit controls', async () => {
+  it.each(['src/panel.test.tsx', 'src/__tests__/panel.jsx', 'e2e/fixtures/panel.tsx'])(
+    'preserves the raw field and button test boundary in %s',
+    async (file) => {
+      const source = 'export const Panel = () => <><button>Fixture action</button><input /></>;';
+      expect(await lint(source, file)).toEqual([]);
+    }
+  );
+
+  it('allows file inputs, native links and SDK kit controls', async () => {
     expect(
       await lint(`import { TextField, ModalLayer, Checkbox, Switch, Button, MenuItem, Line } from '@mindroom/client-sdk/ui';
-      import { Box, Button as FoldsButton, Icons, color } from 'folds';
+      import { Box, Icons, color } from 'folds';
       export { Icons, color };
-      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><Box as="section"><button type="button">Existing</button><TextField ariaLabel="Note" /><Checkbox aria-label="Share" /><Switch aria-label="Publish" checked={false} /><Button>Save</Button><FoldsButton as="a" href="/notes">Notes</FoldsButton><MenuItem>Open</MenuItem><Line variant="Surface" size="300" /><input type="file" /></Box></ModalLayer>;`)
+      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><Box as="section"><TextField ariaLabel="Note" /><Checkbox aria-label="Share" /><Switch aria-label="Publish" checked={false} /><Button>Save</Button><a href="/notes">Notes</a><MenuItem>Open</MenuItem><Line variant="Surface" size="300" /><input type="file" /></Box></ModalLayer>;`)
     ).toEqual([]);
   });
 

@@ -12,44 +12,6 @@ const { mx } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-
-  return {
-    Avatar: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Box: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) =>
-      reactModule.createElement('div', props, children),
-    Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
-      reactModule.createElement('button', { type: 'button', ...props }, children),
-    Icon: ({ src }: { src: string }) => reactModule.createElement('span', { 'data-icon': src }),
-    Icons: {
-      Check: 'Check',
-      User: 'User',
-    },
-    Spinner: () => reactModule.createElement('span', { 'data-testid': 'spinner' }),
-    Text: ({
-      as,
-      children,
-      ...props
-    }: {
-      as?: keyof React.JSX.IntrinsicElements;
-      children?: React.ReactNode;
-    }) => reactModule.createElement(as ?? 'span', props, children),
-    color: {
-      Critical: {
-        Main: 'red',
-      },
-    },
-    config: {
-      space: {
-        S100: '4px',
-        S200: '8px',
-      },
-    },
-  };
-});
-
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mx,
 }));

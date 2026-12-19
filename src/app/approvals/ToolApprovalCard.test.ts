@@ -115,6 +115,7 @@ vi.mock('./ApprovalArgumentFields.css', () => ({
   Code: 'Code',
   Toggle: 'Toggle',
   Count: 'Count',
+  Retry: 'Retry',
 }));
 
 vi.mock('./ToolApprovalCard.css.ts', () => ({

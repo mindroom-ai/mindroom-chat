@@ -2,6 +2,7 @@ import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import { useId, useMemo, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import { Icon, Icons } from 'folds';
+import classNames from 'classnames';
 import type { PollDraft } from '../../event-store/polls/pollTypes';
 import {
   MAX_POLL_ANSWERS,
@@ -12,6 +13,7 @@ import {
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { ownDirectionLine } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
+import { Button as kitButton } from '../../ui/kit/Button.css';
 import { FormSheet } from '../../ui/kit/FormSheet';
 import { SheetActions } from '../../ui/kit/PropertyList';
 import { TextField } from '../../ui/kit/TextField';
@@ -112,11 +114,14 @@ export function PollEditorDialog({
   ) => (
     <div className={segmented.Segments} role="radiogroup" aria-label={label}>
       {options.map(([value, text]) => (
-        <KitButton
+        // eslint-disable-next-line mindroom/no-raw-button -- Segment radios anchor wrapping labels and keep their arrow-key tab stop.
+        <button
           key={String(value)}
-          className={css.Segment}
-          size="sm"
-          fill="None"
+          type="button"
+          className={classNames(
+            kitButton({ tone: 'neutral', size: 'sm', fill: 'None' }),
+            css.Segment
+          )}
           role="radio"
           aria-checked={selected === value}
           tabIndex={selected === value ? 0 : -1}
@@ -125,7 +130,7 @@ export function PollEditorDialog({
           onClick={() => onSelect(value)}
         >
           {text}
-        </KitButton>
+        </button>
       ))}
     </div>
   );

@@ -1,7 +1,6 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import {
   Fragment,
-  type MouseEvent,
   type ReactNode,
   type Ref,
   useEffect,
@@ -13,10 +12,11 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { copyToClipboard } from '../lib/dom';
 import { RoomDialogEmpty, RoomDialogFrame } from '../ui/RoomDialogOverlay';
+import { KitButton } from '../ui/kit/Button';
 import { CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { useOwnerMention } from '../messages/useOwnerMention';
 import {
@@ -35,9 +35,7 @@ type ScheduleFilter = 'all' | 'once' | 'recurring';
 
 const COPY_FEEDBACK_MS = 2_000;
 const IMMINENT_COUNTDOWN_WINDOW_MS = 120_000;
-const BTN = { type: 'button', size: '300', radii: '300' } as const;
-const COMPACT_BTN = { ...BTN, variant: 'Secondary', className: css.CompactAction } as const;
-const ICON_BTN = { ...BTN, fill: 'None', className: css.IconAction } as const;
+const COMPACT_BTN = { size: 'sm', className: css.CompactAction } as const;
 
 const filterByType = (tasks: readonly ParsedScheduledTask[], filter: ScheduleFilter) =>
   filter === 'all'
@@ -196,7 +194,7 @@ function ScheduleAccordionItem({
     historyChip,
   ].filter(Boolean);
 
-  const handleCopyId = async (trigger?: Element | null) => {
+  const handleCopyId = async (trigger: HTMLButtonElement) => {
     const ok = await copyToClipboard(task.taskId, trigger);
     if (!mountedRef.current) return;
     if (ok) {
@@ -237,6 +235,7 @@ function ScheduleAccordionItem({
       data-schedule-task-id={task.taskId}
     >
       <div role="heading" aria-level={grouped ? 4 : 3} className={css.RowHeading}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The schedule row header ties its icon, title and status to a tracked disclosure. */}
         <button
           ref={toggleButtonRef}
           type="button"
@@ -293,38 +292,34 @@ function ScheduleAccordionItem({
           <div className={css.ActionsRow}>
             <div className={css.ActionsPrimary}>
               {!task.newThread && task.threadId && (
-                <Button
+                <KitButton
                   {...COMPACT_BTN}
-                  fill="Soft"
-                  outlined
+                  before={<Icon size="100" src={Icons.Thread} aria-hidden />}
                   onClick={() => onOpenThread(task.threadId!)}
                 >
-                  <Icon size="100" src={Icons.Thread} />
-                  <Text size="T200">{t('roomSchedules.openThread')}</Text>
-                </Button>
+                  {t('roomSchedules.openThread')}
+                </KitButton>
               )}
-              <Button
+              <KitButton
                 {...COMPACT_BTN}
                 fill="None"
                 aria-expanded={detailsOpen}
                 aria-controls={detailsOpen ? `${id}-details` : undefined}
                 onClick={() => setDetailsOpen((v) => !v)}
               >
-                <Text size="T200">
-                  {t(detailsOpen ? 'roomSchedules.hideDetails' : 'roomSchedules.details')}
-                </Text>
-              </Button>
+                {t(detailsOpen ? 'roomSchedules.hideDetails' : 'roomSchedules.details')}
+              </KitButton>
             </div>
 
             <div className={css.ActionsSecondary}>
-              <Button
+              <KitButton
                 {...COMPACT_BTN}
                 fill="None"
-                onClick={(e: MouseEvent<HTMLButtonElement>) => void handleCopyId(e.currentTarget)}
+                before={copied ? <Icon size="100" src={Icons.Check} aria-hidden /> : <CopyIcon />}
+                onClick={(event) => void handleCopyId(event.currentTarget)}
               >
-                {copied ? <Icon size="100" src={Icons.Check} /> : <CopyIcon />}
-                <Text size="T200">{t('roomSchedules.copyId')}</Text>
-              </Button>
+                {t('roomSchedules.copyId')}
+              </KitButton>
               <span
                 className={copied ? css.CopiedStatus : css.SrOnly}
                 role="status"
@@ -336,7 +331,10 @@ function ScheduleAccordionItem({
               {canCancel && (
                 <IconButton
                   ref={cancelButtonRef}
-                  {...ICON_BTN}
+                  size="300"
+                  radii="300"
+                  fill="None"
+                  className={css.IconAction}
                   variant="Critical"
                   aria-label={t('roomSchedules.cancel')}
                   title={t('roomSchedules.cancel')}

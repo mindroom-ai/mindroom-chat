@@ -1,7 +1,8 @@
+import { KitButton } from '../ui/kit/Button';
 import { Checkbox } from '../ui/kit/Checkbox';
 import { TextField } from '../ui/kit/TextField';
 import React, { useMemo, useState } from 'react';
-import { Avatar, Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Avatar, Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -198,29 +199,27 @@ export function AddExistingModal({ kind, into, requestClose }: AddExistingModalP
             </Text>
           )}
         </Box>
-        <Button
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
+        <KitButton
           disabled={applying}
           onClick={() => {
             setChosen(new Set());
             setFailed(false);
           }}
         >
-          <Text size="B300">{t('featureUi.addExisting.reset')}</Text>
-        </Button>
-        <Button
-          size="300"
-          radii="300"
-          variant="Primary"
+          <Text as="span" size="B300">
+            {t('featureUi.addExisting.reset')}
+          </Text>
+        </KitButton>
+        <KitButton
+          tone="primary"
           disabled={applying}
           before={applying ? <Spinner variant="Primary" fill="Solid" size="100" /> : undefined}
           onClick={() => void apply()}
         >
-          <Text size="B300">{t('featureUi.addExisting.applyChanges')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('featureUi.addExisting.applyChanges')}
+          </Text>
+        </KitButton>
       </Box>
     ) : null;
 

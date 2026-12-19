@@ -2,12 +2,12 @@ import { Switch } from '../ui/kit/Switch';
 import { useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { Box, Spinner, Text, color, config } from 'folds';
+import { Box, Text, color, config } from 'folds';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { ModalLayer } from '../ui/ModalLayer';
 import { KitButton } from '../ui/kit/Button';
-import { CriticalSpinner } from '../ui/kit/Button.css';
+import { CriticalButtonSpinner } from '../ui/kit/CriticalButtonSpinner';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { SettingTile } from '../ui/SettingTile';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -160,11 +160,7 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
               fill="Solid"
               disabled={leaving}
               onClick={confirmLeave}
-              before={
-                leaving ? (
-                  <Spinner variant="Critical" fill="Solid" size="200" className={CriticalSpinner} />
-                ) : undefined
-              }
+              before={leaving ? <CriticalButtonSpinner size="200" /> : undefined}
             >
               {t(
                 leaving

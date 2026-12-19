@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
@@ -57,19 +58,19 @@ export function AgentCallButton({
 
   return (
     <Box direction="Column" gap="100">
-      <Button
-        size="300"
-        radii="300"
-        variant="Success"
-        fill="Soft"
+      <KitButton
+        fullWidth
+        tone="success"
         disabled={pending}
         before={
           pending ? <Spinner size="100" variant="Success" /> : <Icon size="100" src={Icons.Phone} />
         }
         onClick={() => void start()}
       >
-        <Text size="B300">{t('mindroomUi.calls.agentCallButton.call')}</Text>
-      </Button>
+        <Text as="span" size="B300">
+          {t('mindroomUi.calls.agentCallButton.call')}
+        </Text>
+      </KitButton>
       {error && (
         <Text size="T200" style={{ color: color.Critical.Main }} role="alert">
           {t(AGENT_CALL_ERROR_KEYS[error])}

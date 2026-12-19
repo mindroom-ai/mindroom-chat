@@ -1,6 +1,7 @@
 import { memo, useState } from 'react';
 import type { TFunction } from 'i18next';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { localDigits } from '../../lib/localDigits';
 import type { WorkflowRunGroup, WorkflowRunNode } from '../../matrix/protocol/workflowFrame';
 import {
@@ -102,9 +103,11 @@ export function ShowMoreButton({
 }) {
   return (
     <div>
-      <Button type="button" size="300" variant="Secondary" fill="Soft" onClick={onExpand}>
-        <Text size="B300">{t('mindroomUi.workflowRun.panel.showMore', { count })}</Text>
-      </Button>
+      <KitButton type="button" onClick={onExpand}>
+        <Text as="span" size="B300">
+          {t('mindroomUi.workflowRun.panel.showMore', { count })}
+        </Text>
+      </KitButton>
     </div>
   );
 }
@@ -170,6 +173,7 @@ const WorkflowStepRow = memo(function WorkflowStepRow({
     reusedLabel ?? (node.status !== 'completed' && !errorBadge ? statusLabel : undefined);
   const hasBadges = Boolean(sessionLabel || errorBadge || visibleStatus || elapsed);
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- A workflow step opens from its entire node status and selection row.
     <button
       type="button"
       className={css.StepRow}

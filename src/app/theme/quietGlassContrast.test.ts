@@ -57,15 +57,26 @@ const solidButton = (tone: 'primary' | 'critical', onMain: string) => {
   return solid;
 };
 
+const buttonFill = (paint: StyleRule | undefined, dark?: StyleRule): string => {
+  const ref = dark?.backgroundColor ?? paint?.backgroundColor;
+  if (typeof ref !== 'string' || !ref.startsWith('var(--') || !ref.endsWith(')')) {
+    throw new Error('Missing solid button fill reference');
+  }
+  const name = ref.slice(4, -1);
+  const fill = dark?.vars?.[ref] ?? dark?.vars?.[name] ?? paint?.vars?.[ref] ?? paint?.vars?.[name];
+  if (typeof fill !== 'string') throw new Error(`Missing solid button value for ${ref}`);
+  return fill;
+};
+
 it.each(['primary', 'critical'] as const)(
   'keeps Dark Custom solid %s buttons on the palette',
   (tone) => {
     const { Main, MainHover, MainActive, OnMain } =
       tone === 'primary' ? color.Primary : color.Critical;
     const solid = solidButton(tone, OnMain);
-    expect(solid.backgroundColor).toBe(Main);
-    expect(solid.selectors?.['&:not(:disabled):hover']?.backgroundColor).toBe(MainHover);
-    expect(solid.selectors?.['&:not(:disabled):active']?.backgroundColor).toBe(MainActive);
+    expect(buttonFill(solid)).toBe(Main);
+    expect(buttonFill(solid.selectors?.['&:not(:disabled):hover'])).toBe(MainHover);
+    expect(buttonFill(solid.selectors?.['&:not(:disabled):active'])).toBe(MainActive);
     expect(
       Object.keys(solid.selectors ?? {}).some((selector) =>
         selector.startsWith(`.${CUSTOM_THEME_ID}`)
@@ -98,11 +109,8 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
         const foreground = isDark(name)
           ? (solid.selectors?.[inDarkTheme('&', BUILTIN_DARK_THEMES)]?.color ?? solid.color)
           : solid.color;
-        const fill =
-          dark?.backgroundColor ??
-          (state ? solid.selectors?.[selector]?.backgroundColor : solid.backgroundColor);
-        if (typeof foreground !== 'string' || typeof fill !== 'string')
-          throw new Error(`Missing ${tone} colors`);
+        const fill = buttonFill(state ? solid.selectors?.[selector] : solid, dark);
+        if (typeof foreground !== 'string') throw new Error(`Missing ${tone} foreground`);
         contrast(resolve(foreground), resolve(fill), `${name} ${tone} ${state || 'rest'}`);
       }
     }

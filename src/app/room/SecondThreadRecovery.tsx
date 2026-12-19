@@ -37,6 +37,7 @@ export function SecondThreadRecovery({
       onBlur={onBlur}
     >
       {probe}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The recovery strip uses the panel tab's clipped title and directional split glyph. */}
       <button
         type="button"
         className={`${Tab} ${css.Open}`}

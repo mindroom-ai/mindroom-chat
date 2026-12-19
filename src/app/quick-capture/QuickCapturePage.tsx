@@ -179,6 +179,7 @@ function CaptureWidget({
   return (
     <>
       <div className={css.Header}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The room title truncates in the draggable title bar and its button owns the no-drag hit area. */}
         <button
           type="button"
           className={css.RoomButton}
@@ -263,6 +264,7 @@ function CaptureNotice({ signedIn }: { signedIn: boolean }) {
           : t('featureUi.quickCapture.signedOut.title')}
       </p>
       {signedIn && native && (
+        // eslint-disable-next-line mindroom/no-raw-button -- The main-window command fits the capture notice's small widget bezel.
         <button
           type="button"
           className={css.SmallButton}

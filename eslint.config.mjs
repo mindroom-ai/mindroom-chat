@@ -162,7 +162,6 @@ export default [
     '**/.*/**',
     '**/.*',
   ]),
-  // Config covers .jsx for explicit checks; package.json "lint" limits directory globs to .ts,.tsx,.js,.mjs,.cjs.
   ...createCommonConfigs(),
   {
     name: 'mindroom/node-globals',
@@ -233,6 +232,10 @@ export default [
     rules: {
       ...restrictImports(DIRECTIONAL_RESTRICTION, ...STANDARD_UI_RESTRICTIONS),
       'mindroom/no-raw-folds-element': ['error', FOLDS_CONTROL_MESSAGE],
+      'mindroom/no-raw-button': [
+        'error',
+        'Use KitButton, InlineAction or another shared Quiet Glass control for standard actions.',
+      ],
     },
   },
   {

@@ -1,7 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
 import { Switch } from '../../ui/kit/Switch';
 import React, { useCallback, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Button, Spinner, Text, color } from 'folds';
+import { Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -123,9 +124,11 @@ function DesktopNotificationTile({ permission }: { permission: PermissionState }
 
   const control =
     shown === 'prompt' ? (
-      <Button size="300" radii="300" fill="Soft" onClick={enable}>
-        <Text size="B300">{t('featureUi.settings.notifications.systemNotification.enable')}</Text>
-      </Button>
+      <KitButton tone="primary" fill="Soft" onClick={enable}>
+        <Text as="span" size="B300">
+          {t('featureUi.settings.notifications.systemNotification.enable')}
+        </Text>
+      </KitButton>
     ) : (
       <Switch checked={granted && enabled} disabled={!granted} onChange={setEnabled} />
     );

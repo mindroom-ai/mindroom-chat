@@ -1265,6 +1265,12 @@ const shownComposer: TestRendererOptions = {
   }),
 };
 
+const findButtonByText = (root: ReactTestRenderer['root'], label: string) =>
+  root.find(
+    (node) =>
+      node.type === 'button' && node.findAll((child) => child.children.includes(label)).length > 0
+  );
+
 const renderRoomInput = async (
   store = createStore(),
   props?: Parameters<typeof createRoomInputTree>[1],
@@ -2558,8 +2564,7 @@ describe('RoomInput', () => {
     onTestFinished(() => {
       act(() => renderer.unmount());
     });
-    const retry = () =>
-      renderer.root.find((node) => node.type === 'button' && node.children.includes('Retry'));
+    const retry = () => findButtonByText(renderer.root, 'Retry');
     encryptionState.encryptAttachment.mockRejectedValueOnce(new Error('Encryption unavailable'));
     await act(async () => retry().props.onClick());
     expect(store.get(board)[0]?.prepError).toBeDefined();
@@ -3432,9 +3437,7 @@ describe('RoomInput', () => {
       return;
     }
 
-    const retry = renderer.root.find(
-      (node) => node.type === 'button' && node.children.includes('Retry')
-    );
+    const retry = findButtonByText(renderer.root, 'Retry');
     mxState.uploadContent.mockResolvedValueOnce({
       content_uri: 'mxc://mindroom/encrypted-companion',
     });
@@ -7104,10 +7107,7 @@ describe('RoomInput unknown command recovery', () => {
       kik: { name: 'kik', source: 'app', description: 'A local command', run },
     });
     await updateRoomInput(renderer, store, { editor });
-    const sendAnyway = renderer.root.find(
-      (node) =>
-        node.type === 'button' && node.props.children?.props?.children === 'Send to room anyway'
-    );
+    const sendAnyway = findButtonByText(renderer.root, 'Send to room anyway');
     await act(async () => sendAnyway.props.onClick());
     expect(run).not.toHaveBeenCalled();
     expect(mxState.sendMessage).toHaveBeenCalledTimes(1);

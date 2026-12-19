@@ -202,7 +202,11 @@ See [anchored dialog popovers and floating surfaces](design/components.md#anchor
 
 #### Standard controls (version 90)
 
-The existing SDK `Button` and `ButtonProps` are unchanged.
+Use the SDK `Button` for standard actions, and keep actual navigation on links.
+Starting in SDK version 91, `Button` also accepts `size="lg"` or `size="xl"`, `tone="warning"` or `tone="success"`, and boolean `pill` and `fullWidth` props.
+Warning and success default to `fill="Soft"` and also support `Solid` and `None`.
+In SDK version 91, `Button` wraps its content in a face, so replace direct-child selectors like `button > svg` with selectors on your own content classes.
+On coarse pointers the inner face owns paint and padding, while the native root remains the hit target.
 `IconButton`, `Chip` and `MenuItem` now default to `type="button"` when rendering a button, without adding a default type to links.
 This behavior applies on updated hosts regardless of the plugin's declared `apiVersion`.
 Set `type="submit"` explicitly on shared controls that are meant to submit a form.
@@ -214,12 +218,14 @@ Use `Line` from `@mindroom/client-sdk/ui` beside `MenuItem` for the same inset d
 An existing `<Line variant="Surface" size="300" />` needs only an import change.
 
 When advancing an external plugin's `.mindroom-chat` pin, migrate raw `folds` controls, surfaces and overlays to their SDK equivalents before running lint with the updated config.
-`eslint.config.plugin.mjs` rejects those imports except the direct named Folds `Button` export, which remains supported during this phase.
-It also rejects literal and inline `as` targets that render Folds layout as controls, and direct JSX `<input>`, `<select>`, `<textarea>` and `<dialog>` elements other than literal `<input type="file">`.
+`eslint.config.plugin.mjs` rejects those imports, including `Button`, in plugin code and tests.
+It also rejects literal and inline `as` targets that render Folds layout as controls.
 The polymorphic check does not follow data flow through variables or prop spreads.
 Folds layout, icons and theme tokens remain available.
-A follow-up will migrate and guard the remaining boxed Folds `Button` usages.
-A separate change after that will classify and guard native `<button>` usages, which remain legal for now.
+When replacing a native action, preserve its label and pending behavior.
+Production lint rejects literal JSX `<button>`, `<input>`, `<select>`, `<textarea>` and `<dialog>` openings, except literal `<input type="file">`.
+These intrinsic checks do not apply to existing unit and end-to-end test paths.
+When a native button owns a specialized interaction, put `eslint-disable-next-line mindroom/no-raw-button -- <reason>` immediately above the opening and explain why the native geometry or behavior is necessary.
 See the [component cookbook](design/components.md) for recipes.
 
 #### Text as the app shows it
@@ -289,7 +295,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 90), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 91), naming the plugin.
 The SDK version gates additive exports and contribution declarations, so plugins using older SDK exports still build and plugins that declare a newer requirement do not build into a host that lacks it.
 Declaring an older version does not select older host behavior, so the shared `IconButton`, `Chip` and `MenuItem` use their `type="button"` default on actual buttons for all plugins.
 Set `type="submit"` explicitly wherever an existing shared action is meant to submit a form.
@@ -385,6 +391,7 @@ Set `type="submit"` explicitly wherever an existing shared action is meant to su
 - version 88 `HistoricalActivityMatch` in `core` adds a structured join result to `matchHistoricalActivity`
 - version 89 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
 - Version 90 `ui` adds `Switch`, `Checkbox` and the inset `Line` divider, plus `fill` on `IconButton`, `fill` and `outlined` on `Chip` and named `size` options on `TextField`.
+- Version 91 `ui` extends `Button` with larger sizes, warning and success tones, and `pill` and `fullWidth` props.
 
 ## Page zoom
 

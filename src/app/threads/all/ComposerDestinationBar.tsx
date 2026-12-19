@@ -13,7 +13,7 @@ import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize'
 import { isComposingKey } from '../../lib/keyboard';
 import { ownDirectionLine } from '../../ui/directional';
 import { moveMenuFocus } from '../../ui/glass/menuBehaviour';
-import { KitButton } from '../../ui/kit/Button';
+import { Button as kitButton } from '../../ui/kit/Button.css';
 import { TextField } from '../../ui/kit/TextField';
 import { normalizeThreadSearchText } from '../cross-room/crossRoomThreadIndex';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
@@ -196,11 +196,14 @@ export function ComposerDestinationBar({
               <Icon size="50" src={Icons.RecentClock} />
             </span>
             {recent.map((item) => (
-              <KitButton
+              // eslint-disable-next-line mindroom/no-raw-button -- Recent destinations keep direct avatar and clipped label geometry as focus transfers.
+              <button
                 key={item.room.roomId}
-                size="sm"
-                fill="None"
-                className={css.RecentDestination}
+                type="button"
+                className={classNames(
+                  kitButton({ tone: 'neutral', size: 'sm', fill: 'None' }),
+                  css.RecentDestination
+                )}
                 aria-label={postTo(item.badgeLabel)}
                 title={item.badgeLabel}
                 onClick={() => {
@@ -219,7 +222,7 @@ export function ComposerDestinationBar({
                 >
                   {item.badgeLabel}
                 </Text>
-              </KitButton>
+              </button>
             ))}
           </div>
         )}

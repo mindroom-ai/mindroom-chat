@@ -112,6 +112,7 @@ export function WorkflowRunShelf({
   const armReveal = useRevealOnOpen(open, toggleRef, panelRef);
   return (
     <section className={css.Shelf} data-workflow-run-shelf="" data-message-disclosure="">
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The shelf header wraps its summary and count within its inset disclosure ring. */}
       <button
         ref={toggleRef}
         className={css.ShelfToggle}

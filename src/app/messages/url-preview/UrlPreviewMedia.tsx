@@ -117,6 +117,7 @@ export function PreviewImage({
       {(imageSrc || loading) && (
         <div className={className} style={{ aspectRatio: ratio }}>
           {imageSrc && (
+            // eslint-disable-next-line mindroom/no-raw-button -- The preview image itself is the zoom opener for the media viewer.
             <button
               type="button"
               className={css.Zoom}

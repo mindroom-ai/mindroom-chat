@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Box, Button, Text } from 'folds';
+import { Box, Text } from 'folds';
 import classNames from 'classnames';
+import { KitButton } from '../../ui/kit/Button';
 import { reminderErrorKind } from './api';
 import { useTranslation } from 'react-i18next';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
@@ -180,13 +181,19 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
                 {t(`featureUi.reminders.errors.${reminderErrorKind(mutation.error)}`)}
               </Text>
             )}
-            <Button type="submit" variant="Primary" disabled={locked || noChange}>
-              <Text size="B300">
+            <KitButton
+              size="lg"
+              fullWidth
+              type="submit"
+              tone="primary"
+              disabled={locked || noChange}
+            >
+              <Text as="span" size="B300">
                 {mutation.isPending
                   ? t('featureUi.reminders.saving')
                   : t('featureUi.reminders.save')}
               </Text>
-            </Button>
+            </KitButton>
           </Box>
         </div>
       </form>

@@ -131,6 +131,7 @@ export function ThreadActivity({
         }
       }}
     >
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The activity line truncates text, extends touch reach while collapsed, and paints a sticky header while expanded. */}
       <button
         ref={toggleRef}
         type="button"
@@ -203,6 +204,7 @@ export function ActivityResult({ text, disclosureKey }: { text: string; disclosu
   const buttonRef = useRef<HTMLButtonElement>(null);
   const armReveal = useRevealOnOpen(full, buttonRef, buttonRef);
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The directional result text expands and scrolls into view on the same button.
     <button
       ref={buttonRef}
       type="button"

@@ -7,8 +7,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Box, Button, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
 import { useSetting } from '../../preferences/useSetting';
 import { useCanvasFrame } from './canvasFrame';
@@ -126,15 +127,11 @@ export function SizedInlineCanvasFrame({
         <Text size="T300" role="alert">
           {t('mindroomUi.canvas.escaped')}
         </Text>
-        <Button
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
-          onClick={() => setReloads(0)}
-        >
-          <Text size="B300">{t('mindroomUi.canvas.reload')}</Text>
-        </Button>
+        <KitButton onClick={() => setReloads(0)}>
+          <Text as="span" size="B300">
+            {t('mindroomUi.canvas.reload')}
+          </Text>
+        </KitButton>
       </Box>
     );
   // A page with its own viewport width renders at that width and shrinks to the column, so a

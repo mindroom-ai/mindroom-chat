@@ -48,6 +48,7 @@ export function TimelineDisclosure({
       data-silent-run-break={kind === 'silent' ? '' : undefined}
     >
       {onToggle ? (
+        // eslint-disable-next-line mindroom/no-raw-button -- The timeline seam fits the label, count and chevron between separator lines.
         <button
           type="button"
           className={css.Control}

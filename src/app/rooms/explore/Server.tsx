@@ -1,6 +1,7 @@
+import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEventHandler } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -89,9 +90,11 @@ export function PublicRooms() {
                     style={{ flexGrow: 1 }}
                   />
                 </Box>
-                <Button type="submit" size="500" radii="400" variant="Secondary">
-                  <Text size="B400">{t('sharedUi.server.search')}</Text>
-                </Button>
+                <KitButton fill="Solid" type="submit" size="xl">
+                  <Text as="span" size="B400">
+                    {t('sharedUi.server.search')}
+                  </Text>
+                </KitButton>
               </Box>
               {isLoading && (
                 <Box justifyContent="Center">

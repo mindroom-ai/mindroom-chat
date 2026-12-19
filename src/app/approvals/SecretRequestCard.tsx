@@ -291,17 +291,22 @@ function SecretRequestAnswer({
             const selected = keep === name;
             const Marker = selected ? IconCircleDot : IconCircle;
             return (
-              <KitButton
+              // eslint-disable-next-line mindroom/no-raw-button -- Keep-for radios lay out their marker and wrapping label directly on the segment.
+              <button
                 key={name}
-                size="sm"
-                tone={selected ? 'primary' : 'neutral'}
-                fill={selected ? 'Soft' : 'None'}
+                type="button"
                 role="radio"
                 aria-checked={selected}
                 data-keep={name}
                 tabIndex={selected ? 0 : -1}
-                className={css.KeepOption}
-                before={<Marker size={14} aria-hidden />}
+                className={classNames(
+                  kitButton({
+                    tone: selected ? 'primary' : 'neutral',
+                    size: 'sm',
+                    fill: selected ? 'Soft' : 'None',
+                  }),
+                  css.KeepOption
+                )}
                 onClick={() => setKeep(name)}
                 onKeyDown={(event) => {
                   if (
@@ -331,10 +336,11 @@ function SecretRequestAnswer({
                     ?.focus();
                 }}
               >
+                <Marker size={14} aria-hidden />
                 {t(KEEP_KEYS[name], {
                   duration: formatLifetime(temporary.keep[name] ?? 0, language),
                 })}
-              </KitButton>
+              </button>
             );
           })}
         </div>

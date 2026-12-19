@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { Button as kitButton, touchBlockReach, touchInlineReach } from './kit/Button.css';
+import { Button as kitButton } from './kit/Button.css';
 import { SwitchControl } from './kit/Switch.css';
 import { globalTouchTarget } from './styles/touchTarget';
 
@@ -21,12 +21,7 @@ globalStyle(`${After}:has(> ${loneButton})`, {
     },
   },
 });
-// Use the kit button's own hit layer; Folds buttons keep the slot's single hit layer.
-globalStyle(`${After} > ${loneButton}.${kitBase}`, {
-  '@media': {
-    '(pointer: coarse)': { vars: { [touchBlockReach]: '22px', [touchInlineReach]: '22px' } },
-  },
-});
+// KitButton fills its own target in flow; legacy buttons still need the slot's hit layer.
 globalTouchTarget(`${After} > ${loneButton}:not(.${kitBase})`, '22px');
 
 export const Main = style({ minInlineSize: 0, overflowWrap: 'anywhere' });

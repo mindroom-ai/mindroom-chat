@@ -5,7 +5,8 @@ import { act, create, ReactTestInstance, ReactTestRenderer } from 'react-test-re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MARKER_DETAILS_CLOSE_DELAY_MS, ThreadSummaryMarker } from './ThreadSummaryMarker';
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ as: Tag = 'div', children, ...props }: any) => React.createElement(Tag, props, children),
   Text: ({ as: Tag = 'span', children, size, priority, ...props }: any) =>
     React.createElement(Tag, props, children),
@@ -42,7 +43,7 @@ const nodeMock = (element: React.ReactElement<Record<string, unknown>>) => {
   node.getBoundingClientRect = () => ({ ...triggerRect }) as DOMRect;
   vi.spyOn(node, 'focus');
   if (element.props.className === 'MarkerTrigger') nodes.trigger = node;
-  if (element.props.className === 'MarkerSettingsLink') nodes.link = node;
+  if (element.type === 'button' && element.props.children === 'Title settings…') nodes.link = node;
   if (element.props.role === 'dialog') {
     nodes.card = node;
     if (nodes.link) node.append(nodes.link);
@@ -227,7 +228,7 @@ describe('ThreadSummaryMarker', () => {
     const card = (renderer: ReactTestRenderer) =>
       renderer.root.findByProps({ 'data-tooltip': true });
     const link = (renderer: ReactTestRenderer) =>
-      renderer.root.findByProps({ className: 'MarkerSettingsLink' });
+      renderer.root.find((node) => node.type === 'button' && text(node) === 'Title settings…');
     const keyDown = (key: string, shiftKey = false) => ({ key, shiftKey, preventDefault: vi.fn() });
     // A real Tab pressed in the card, which bubbles to the card's document listener.
     const tabIn = (target: HTMLElement, shiftKey = false) => {

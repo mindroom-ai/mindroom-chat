@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Box, Button, Switch as LegacySwitch, Text } from 'folds';
+import { Box, Switch as LegacySwitch, Text } from 'folds';
+import { KitButton } from '../../src/app/ui/kit/Button';
 import { Checkbox } from '../../src/app/ui/kit/Checkbox';
 import { Switch } from '../../src/app/ui/kit/Switch';
 
@@ -37,9 +38,9 @@ export function ChoiceSample({ legacySwitch }: { legacySwitch: boolean }) {
           )}
         </Box>
         <Switch aria-label="Managed notifications" checked={false} disabled />
-        <Button type="submit" variant="Primary">
+        <KitButton size="lg" type="submit" tone="primary">
           Save choices
-        </Button>
+        </KitButton>
         {status && <Text role="status">{status}</Text>}
       </Box>
     </form>

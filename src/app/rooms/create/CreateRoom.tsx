@@ -1,9 +1,10 @@
+import { KitButton } from '../../ui/kit/Button';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { TextField } from '../../ui/kit/TextField';
 import { Switch } from '../../ui/kit/Switch';
 import { TextAreaField } from '../../ui/kit/TextAreaField';
 import { FormEvent, ReactNode, useId, useState } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { SequenceCard } from '../../ui/SequenceCard';
@@ -265,16 +266,18 @@ export function CreateRoomForm({
         </Text>
       ) : null}
       <Box direction="Column" shrink="No">
-        <Button
+        <KitButton
+          fullWidth
           type="submit"
-          variant="Primary"
-          size="500"
-          radii="400"
+          tone="primary"
+          size="xl"
           disabled={creating}
           before={creating ? spinner : undefined}
         >
-          <Text size="B500">{t(`${strings}.create`)}</Text>
-        </Button>
+          <Text as="span" size="B500">
+            {t(`${strings}.create`)}
+          </Text>
+        </KitButton>
       </Box>
     </Box>
   );

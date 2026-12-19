@@ -10,6 +10,7 @@ import { DefaultReset, color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../../ui/InsetScrollbar.css';
+import { ButtonFace } from '../../ui/kit/Button.css';
 import {
   footerInset,
   overviewInset,
@@ -150,6 +151,23 @@ export const SectionHeader = style({
   paddingBlockStart: config.space.S200,
 });
 
+export const SectionToggle = style({
+  maxInlineSize: '100%',
+  overflowWrap: 'anywhere',
+  selectors: { '&&': { whiteSpace: 'normal' } },
+});
+
+export const PassiveSectionLabel = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  minInlineSize: 0,
+  minBlockSize: toRem(28),
+  paddingInline: toRem(10),
+  gap: toRem(6),
+  color: color.Surface.OnContainer,
+  overflowWrap: 'anywhere',
+});
+
 export const SectionEmptyHint = style({ overflowWrap: 'anywhere' });
 
 const timeBandBase = {
@@ -174,17 +192,14 @@ export const TimeBandDivider = style({
 });
 
 // The cleanup actions are soft tinted pills: present beside a section, quieter than a card.
+const stalePillStart = createVar();
+const stalePillPadding = `${fallbackVar(stalePillStart, config.space.S300)} ${config.space.S300}`;
 const stalePill = style({
-  selectors: {
-    '&&': {
-      height: 'auto',
-      minHeight: toRem(26),
-      gap: config.space.S100,
-      paddingInline: config.space.S300,
-    },
-    '&&[data-ui-before=true]': { paddingInlineStart: config.space.S200 },
-  },
-  '@media': { '(pointer: coarse)': { selectors: { '&&': { minHeight: toRem(32) } } } },
+  gap: config.space.S100,
+  selectors: { '&&': { minBlockSize: toRem(26), paddingInline: stalePillPadding } },
+});
+globalStyle(`${stalePill} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: toRem(32), paddingInline: stalePillPadding } },
 });
 export const StalePillLabel = style({
   fontWeight: config.fontWeight.W500,
@@ -193,7 +208,13 @@ export const StalePillLabel = style({
 });
 export const StaleCleanupAction = style([
   stalePill,
-  { marginInlineStart: 'auto', alignSelf: 'center', flexShrink: 0, whiteSpace: 'nowrap' },
+  {
+    vars: { [stalePillStart]: config.space.S200 },
+    marginInlineStart: 'auto',
+    alignSelf: 'center',
+    flexShrink: 0,
+    whiteSpace: 'nowrap',
+  },
 ]);
 
 export const StaleBandDivider = style({

@@ -80,6 +80,7 @@ function Cog({ calls, open, onToggle, cogRef }: CogProps) {
       data-tool-calls-fold=""
       data-state={summary.state}
     >
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The cog hosts the tool fold's ripple and tracked disclosure ref. */}
       <button
         ref={cogRef}
         type="button"

@@ -124,6 +124,7 @@ export function AttachmentSidePanel({
                   close(tab, index);
                 }}
               >
+                {/* eslint-disable-next-line mindroom/no-raw-button -- Attachment tabs own clipped names and roving focus in the side rail. */}
                 <button
                   type="button"
                   className={css.Tab}
@@ -144,6 +145,7 @@ export function AttachmentSidePanel({
                   {name}
                 </button>
                 {!single && (
+                  // eslint-disable-next-line mindroom/no-raw-button -- The selected tab's independent close sibling has its own keyboard entry.
                   <button
                     type="button"
                     className={css.CloseTab}

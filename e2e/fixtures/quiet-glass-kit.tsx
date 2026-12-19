@@ -476,10 +476,68 @@ function Gallery() {
   );
 }
 
+function ButtonRollout({
+  Button: SdkButton,
+}: {
+  Button: typeof import('@mindroom/client-sdk/ui').Button;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  return (
+    <Box
+      as="main"
+      aria-label="Button rollout"
+      direction="Column"
+      alignItems="Start"
+      gap="300"
+      style={{ margin: '1rem', maxInlineSize: '24rem' }}
+    >
+      <SdkButton size="lg" tone="warning" pill fullWidth before={<span aria-hidden>!</span>}>
+        <span>Review warning</span>
+      </SdkButton>
+      <SdkButton
+        size="xl"
+        tone="success"
+        fill="Solid"
+        disabled={confirmed}
+        onClick={() => setConfirmed(true)}
+        after={<span aria-hidden>✓</span>}
+      >
+        <span>Confirm changes</span>
+      </SdkButton>
+    </Box>
+  );
+}
+
 const root = createRoot(document.getElementById('root')!);
-if (params.get('actionEdges') === 'settings') {
+if (params.has('buttonRollout')) {
+  void import('@mindroom/client-sdk/ui').then(({ Button }) =>
+    root.render(<ButtonRollout Button={Button} />)
+  );
+} else if (params.has('configRecovery')) {
+  void import('../../src/app/shell/ConfigConfig').then(({ ConfigConfigError }) =>
+    root.render(
+      <ConfigConfigError
+        error={new Error('Example configuration is unavailable.')}
+        retry={() => {}}
+        authenticate={() => {}}
+      />
+    )
+  );
+} else if (params.has('pendingModeration')) {
+  void import('./quiet-glass-touch').then(({ PendingModeration }) =>
+    root.render(<PendingModeration />)
+  );
+} else if (params.get('actionEdges') === 'settings') {
   void import('./quiet-glass-action-edges').then(({ SettingsActionEdges }) =>
     root.render(<SettingsActionEdges />)
+  );
+} else if (params.has('consumerLayout')) {
+  void import('./quiet-glass-consumer-layout').then(({ ConsumerLayout }) =>
+    root.render(<ConsumerLayout />)
+  );
+} else if (params.has('settingsActions')) {
+  void import('./quiet-glass-settings-actions').then(({ SettingsActions }) =>
+    root.render(<SettingsActions page={params.get('settingsActions')} />)
   );
 } else if (params.has('shortcutZoom')) {
   void import('./quiet-glass-shortcut-sample').then(({ ShortcutSample }) =>

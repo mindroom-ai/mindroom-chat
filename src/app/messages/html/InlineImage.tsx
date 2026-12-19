@@ -117,6 +117,7 @@ function InlineImageButton(props: {
   const label = props.alt || t('sharedUi.imageContent.view');
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The inline image itself opens zoom without activating the parent message. */}
       <button
         type="button"
         className={css.InlineImageButton}

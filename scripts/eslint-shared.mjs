@@ -37,6 +37,19 @@ export const RUNTIME_GLOBALS = {
 // eslint-plugin-react 7.37.5 still calls RuleContext/SourceCode methods removed in ESLint 10.
 const compatReactPlugin = fixupPluginRules(reactPlugin);
 
+const noRawButton = {
+  meta: { type: 'problem', schema: [{ type: 'string' }] },
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        if (node.name.type === 'JSXIdentifier' && node.name.name === 'button') {
+          context.report({ node, message: context.options[0] });
+        }
+      },
+    };
+  },
+};
+
 /** Shared rules applied on top of the recommended presets. */
 export const COMMON_RULES = {
   // TypeScript checks prop types; the React prop-types rule would only duplicate it.
@@ -137,7 +150,9 @@ export const createCommonConfigs = ({
       // Registered as `import` so existing rule IDs (`import/no-restricted-paths`) and
       // disable comments (`import/first`, `import/no-relative-packages`) keep their names.
       import: importX,
-      mindroom: { rules: { 'no-raw-folds-element': noRawFoldsElement } },
+      mindroom: {
+        rules: { 'no-raw-button': noRawButton, 'no-raw-folds-element': noRawFoldsElement },
+      },
     },
     settings: {
       react: { version: '19.3' },
@@ -176,8 +191,8 @@ export const RAW_FOLDS_SURFACES = [
   'Header',
   'Line',
 ];
-// The direct Button export stays available until the boxed-action migration.
 export const RAW_FOLDS_CONTROLS = [
+  'Button',
   'IconButton',
   'Chip',
   'Input',

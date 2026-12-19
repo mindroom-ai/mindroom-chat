@@ -182,6 +182,7 @@ export function ThreadFilterPanel({
                   className={classNames(css.OptionRow, option.groupHeader && css.OptionGroupHeader)}
                 >
                   {label}
+                  {/* eslint-disable-next-line mindroom/no-raw-button -- Exclude stays independently pressed and focusable beside the filter checkbox. */}
                   <button
                     type="button"
                     className={css.ExcludeButton}

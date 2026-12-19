@@ -1,9 +1,10 @@
+import { KitButton } from '../ui/kit/Button';
 import { TextField } from '../ui/kit/TextField';
 import { ChangeEvent, useMemo, useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Text, config } from 'folds';
+import { Box, Icon, Icons, Text, config } from 'folds';
 import { Menu, MenuItem } from '../ui/glass/GlassPrimitives';
 import { RoomIcon } from '../avatars/RoomAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -144,23 +145,19 @@ export function SearchRoomPicker({
         </div>
         <Box gap="200" justifyContent="End" style={{ padding: config.space.S200 }}>
           {draft.size > 0 && (
-            <Button
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="None"
-              onClick={() => setDraft(new Set())}
-            >
-              <Text size="B300">{t('mindroomUi.message-search.searchFilters.deselectAll')}</Text>
-            </Button>
+            <KitButton fill="None" onClick={() => setDraft(new Set())}>
+              <Text as="span" size="B300">
+                {t('mindroomUi.message-search.searchFilters.deselectAll')}
+              </Text>
+            </KitButton>
           )}
-          <Button size="300" radii="300" variant="Primary" onClick={save}>
-            <Text size="B300">
+          <KitButton tone="primary" onClick={save}>
+            <Text as="span" size="B300">
               {draft.size > 0
                 ? t('mindroomUi.message-search.searchFilters.saveCount', { count: draft.size })
                 : t('mindroomUi.message-search.searchFilters.save')}
             </Text>
-          </Button>
+          </KitButton>
         </Box>
       </Menu>
     </FocusTrap>

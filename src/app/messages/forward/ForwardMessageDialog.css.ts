@@ -1,6 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { touchBlockReach, touchInlineReach } from '../../ui/kit/Button.css';
 
 const rim = `1px solid color-mix(in srgb, ${color.Surface.ContainerLine} 68%, transparent)`;
 
@@ -35,8 +34,6 @@ export const Preview = style({
   WebkitBoxOrient: 'vertical',
 });
 export const Row = style({
-  // Rows abut, so the button's entire touch target stays inside the row.
-  vars: { [touchInlineReach]: '0px', [touchBlockReach]: '0px' },
   minBlockSize: toRem(44),
   padding: `${config.space.S100} ${config.space.S200}`,
   textAlign: 'start',
@@ -56,7 +53,9 @@ export const Row = style({
       boxShadow: `inset 0 0 0 2px ${color.Other.FocusRing}`,
     },
   },
-  '@media': { '(pointer: coarse)': { minBlockSize: 'max(44px, 2.75rem)' } },
+  '@media': {
+    '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.75rem)' } } },
+  },
 });
 export const TargetText = style({ minInlineSize: 0, flexGrow: 1 });
 globalStyle(`${Row} > :not(${TargetText})`, { flexShrink: 0 });

@@ -1,8 +1,9 @@
 import { useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtomValue, useStore } from 'jotai';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { unignoreThread } from '../../preferences/roamingIgnoredThreads';
 import { Surface, IconButton } from '../../ui/glass/GlassPrimitives';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../../ui/noticeSlots';
@@ -35,12 +36,9 @@ export function ThreadIgnoreUndoNotice() {
       <Text size="T300" className={css.Message}>
         {t('threadActions.ignoreUndoNotice')}
       </Text>
-      <Button
-        type="button"
-        size="300"
-        radii="300"
+      <KitButton
         fill="Soft"
-        variant="Primary"
+        tone="primary"
         className={css.Control}
         data-thread-ignore-undo-button="true"
         onClick={() => {
@@ -51,7 +49,7 @@ export function ThreadIgnoreUndoNotice() {
         <Text as="span" size="B300">
           {t('sharedUi.imageTile.undo')}
         </Text>
-      </Button>
+      </KitButton>
       <IconButton
         type="button"
         size="300"

@@ -24,6 +24,7 @@ export function TipButton({ tip, align = 'Start', children, ...props }: TipButto
 
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The caller-sized label anchors the tooltip on hover, keyboard focus and tap. */}
       <button
         {...props}
         ref={triggerRef}

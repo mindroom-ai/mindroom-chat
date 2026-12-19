@@ -35,6 +35,7 @@ export function ModelChips({ keys, max = 6 }: { keys: readonly string[]; max?: n
         </span>
       ))}
       {hidden.length > 0 && (
+        // eslint-disable-next-line mindroom/no-raw-button -- More models shares the monospace chip lane with the passive model labels.
         <button
           type="button"
           className={css.ModelChipButton}

@@ -1,9 +1,10 @@
+import { KitButton } from '../ui/kit/Button';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import classNames from 'classnames';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomName } from '../matrix/hooks/useRoomMeta';
@@ -154,16 +155,11 @@ function MembersCannotCallNotice({ room }: { room: Room }) {
   return (
     <Notice
       action={
-        <Button
-          size="300"
-          radii="300"
-          variant="Warning"
-          fill="Solid"
-          disabled={saving}
-          onClick={allow}
-        >
-          <Text size="B300">{t('featureUi.calls.access.allowMembers')}</Text>
-        </Button>
+        <KitButton tone="warning" fill="Solid" disabled={saving} onClick={allow}>
+          <Text as="span" size="B300">
+            {t('featureUi.calls.access.allowMembers')}
+          </Text>
+        </KitButton>
       }
     >
       {failed
@@ -438,9 +434,11 @@ function JoinedCall({
   const controls = finished ? (
     <div className={css.ControlBar}>
       <div className={css.Controls}>
-        <Button size="400" radii="Pill" variant="Secondary" fill="Soft" onClick={dismissCall}>
-          <Text size="B400">{dismissLabel}</Text>
-        </Button>
+        <KitButton size="lg" pill onClick={dismissCall}>
+          <Text as="span" size="B400">
+            {dismissLabel}
+          </Text>
+        </KitButton>
       </div>
     </div>
   ) : (
@@ -465,13 +463,10 @@ function JoinedCall({
         />
         {agentCall ? <Box ref={shareControl}>{screenShareControl}</Box> : screenShareControl}
         {liveShare && showLive && (
-          <Button
+          <KitButton
             ref={liveControl}
             className={css.LiveButton}
-            size="300"
-            radii="400"
-            variant={live === 'on' ? 'Warning' : 'Secondary'}
-            fill="Soft"
+            tone={live === 'on' ? 'warning' : 'neutral'}
             aria-label={liveLabel}
             aria-pressed={live === 'on'}
             aria-live="polite"
@@ -484,8 +479,10 @@ function JoinedCall({
             }
             onClick={() => call.setLiveDesktop(!live)}
           >
-            <Text size="T200">{liveLabel}</Text>
-          </Button>
+            <Text as="span" size="T200">
+              {liveLabel}
+            </Text>
+          </KitButton>
         )}
         <CallControl
           label={
@@ -544,9 +541,11 @@ function JoinedCall({
     status: problem,
     closes: finished,
     controls: finished ? (
-      <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={dismissCall}>
-        <Text size="B300">{dismissLabel}</Text>
-      </Button>
+      <KitButton onClick={dismissCall}>
+        <Text as="span" size="B300">
+          {dismissLabel}
+        </Text>
+      </KitButton>
     ) : (
       <>
         <TitleButton
@@ -614,10 +613,8 @@ function JoinedCall({
           action={
             <Box gap="100" alignItems="Center" justifyContent="End" wrap="Wrap">
               {shareProblem === 'permission' && (
-                <Button
-                  size="300"
-                  radii="300"
-                  variant="Warning"
+                <KitButton
+                  tone="warning"
                   fill="Solid"
                   className={css.WrapButton}
                   onClick={() =>
@@ -626,8 +623,10 @@ function JoinedCall({
                       .catch(() => undefined)
                   }
                 >
-                  <Text size="B300">{t('featureUi.quickCapture.screenshot.openSettings')}</Text>
-                </Button>
+                  <Text as="span" size="B300">
+                    {t('featureUi.quickCapture.screenshot.openSettings')}
+                  </Text>
+                </KitButton>
               )}
               <IconButton
                 size="300"
@@ -649,15 +648,11 @@ function JoinedCall({
       {state.audioBlocked && (
         <Notice
           action={
-            <Button
-              size="300"
-              radii="300"
-              variant="Warning"
-              fill="Solid"
-              onClick={() => void call.resumeAudio()}
-            >
-              <Text size="B300">{t('featureUi.calls.panel.playSound')}</Text>
-            </Button>
+            <KitButton tone="warning" fill="Solid" onClick={() => void call.resumeAudio()}>
+              <Text as="span" size="B300">
+                {t('featureUi.calls.panel.playSound')}
+              </Text>
+            </KitButton>
           }
         >
           {t('featureUi.calls.panel.audioBlocked')}
@@ -670,18 +665,16 @@ function JoinedCall({
             key={flag}
             action={
               <Box gap="100" alignItems="Center">
-                <Button
-                  size="300"
-                  radii="300"
-                  variant="Warning"
+                <KitButton
+                  tone="warning"
                   fill="Solid"
                   disabled={share && state.phase !== 'connected'}
                   onClick={() => void act(call)}
                 >
-                  <Text size="B300">
+                  <Text as="span" size="B300">
                     {t(`featureUi.calls.panel.${share ? 'shareAgain' : 'turnBackOn'}`)}
                   </Text>
-                </Button>
+                </KitButton>
                 <IconButton
                   size="300"
                   radii="300"
@@ -876,10 +869,10 @@ function CallPrescreen({ room, onClose }: { room: Room; onClose: () => void }) {
                 }
               />
             </Box>
-            <Button
-              size="400"
-              radii="Pill"
-              variant="Success"
+            <KitButton
+              size="lg"
+              pill
+              tone="success"
               fill="Solid"
               disabled={isJoining || support === 'checking'}
               before={
@@ -891,12 +884,12 @@ function CallPrescreen({ room, onClose }: { room: Room; onClose: () => void }) {
               }
               onClick={join}
             >
-              <Text size="B400">
+              <Text as="span" size="B400">
                 {isJoining
                   ? t('featureUi.calls.panel.connecting')
                   : t('featureUi.call.prescreenControls.join')}
               </Text>
-            </Button>
+            </KitButton>
           </>
         )}
       </div>

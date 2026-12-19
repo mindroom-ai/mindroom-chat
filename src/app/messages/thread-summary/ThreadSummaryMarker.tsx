@@ -8,6 +8,7 @@ import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import type { ThreadSummaryMarkerPlan } from '../../event-store/threads/threadSummaryTimeline';
 import { OWNS_FOCUS_ATTRIBUTE } from '../../lib/overlayFocus';
 import { threadSummaryProvenance } from './threadSummaryProvenance';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './ThreadSummaryMarker.css';
 
 type ThreadSummaryMarkerProps = {
@@ -68,9 +69,8 @@ export function ThreadSummaryMarker({
         </Text>
       )}
       {onOpenSettings && (
-        <button
+        <InlineAction
           ref={linkRef}
-          type="button"
           className={css.MarkerSettingsLink}
           onClick={() => {
             close();
@@ -78,13 +78,14 @@ export function ThreadSummaryMarker({
           }}
         >
           {t('mindroomUi.messages.mindroomThreadSummaryMarker.titleSettings')}
-        </button>
+        </InlineAction>
       )}
     </div>
   );
 
   return (
     <div className={css.Marker}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The summary marker keeps its fixed glyph lane and routes Tab into its details card. */}
       <button
         ref={triggerRef}
         type="button"

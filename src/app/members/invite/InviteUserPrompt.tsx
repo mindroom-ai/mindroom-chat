@@ -16,6 +16,7 @@ import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import { Dialog, Header, IconButton } from '../../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../../ui/ModalLayer';
 import { KitButton } from '../../ui/kit/Button';
+import { Button as kitButton } from '../../ui/kit/Button.css';
 import { TextField } from '../../ui/kit/TextField';
 import { useRevealFocusedEditorOnResize } from '../../ui/useRevealFocusedEditorOnResize';
 import { UserAvatar } from '../../avatars/UserAvatar';
@@ -211,11 +212,15 @@ function InviteDirectoryRow({
           </Text>
         )}
       </Box>
-      <KitButton
-        size="sm"
-        tone={status === 'failed' ? 'critical' : 'neutral'}
-        fill={status === 'failed' ? 'Soft' : 'None'}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The bare row recipe preserves touch paint, while aria-disabled lets the pending action retain focus. */}
+      <button
+        type="button"
         className={classNames(
+          kitButton({
+            tone: status === 'failed' ? 'critical' : 'neutral',
+            size: 'sm',
+            fill: status === 'failed' ? 'Soft' : 'None',
+          }),
           css.RowAction,
           (!status || status === 'inviting') && dialogCss.SheetRowActionIdle,
           status === 'invited' && css.RowActionSent
@@ -225,10 +230,10 @@ function InviteDirectoryRow({
         aria-label={ariaLabel}
         aria-describedby={subtitleId}
         onClick={disabled ? undefined : onInvite}
-        before={before}
       >
+        {before}
         {label}
-      </KitButton>
+      </button>
     </li>
   );
 }
@@ -683,6 +688,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
               className={css.FilterSegments}
             >
               {FILTERS.map((entry) => (
+                // eslint-disable-next-line mindroom/no-raw-button -- The filter segments share their pressed border and neighboring hit areas.
                 <button
                   key={entry}
                   type="button"
@@ -826,6 +832,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
                     >
                       {moderatorLabel}
                     </Text>
+                    {/* eslint-disable-next-line mindroom/no-raw-button -- The moderation help opener anchors the disclosure beside an independent switch. */}
                     <button
                       type="button"
                       className={css.InfoButton}
@@ -851,6 +858,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
                 )}
               </>
             )}
+            {/* eslint-disable-next-line mindroom/no-raw-button -- The note toggle fits the compact disclosure above its associated field. */}
             <button
               type="button"
               className={css.NoteToggle}

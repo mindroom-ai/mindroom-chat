@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { SheetTitleBar } from '../../../ui/DialogChrome.css';
 import { ModalLayer } from '../../../ui/ModalLayer';
 import { KitButton } from '../../../ui/kit/Button';
-import { CriticalSpinner } from '../../../ui/kit/Button.css';
+import { CriticalButtonSpinner } from '../../../ui/kit/CriticalButtonSpinner';
 import { SheetActions } from '../../../ui/kit/PropertyList';
 import { Actions } from '../../../ui/kit/PropertyList.css';
 import { Dialog, Header } from '../../../ui/glass/GlassPrimitives';
@@ -102,11 +102,7 @@ function ClearContentDialog({ onCancel, onConfirm, clearing, failed }: ClearCont
               tone="critical"
               fill="Solid"
               disabled={clearing}
-              before={
-                clearing ? (
-                  <Spinner variant="Critical" fill="Solid" size="100" className={CriticalSpinner} />
-                ) : undefined
-              }
+              before={clearing ? <CriticalButtonSpinner size="100" /> : undefined}
               onClick={onConfirm}
             >
               {t(`${OFFLINE_KEY}.clearConfirm`)}

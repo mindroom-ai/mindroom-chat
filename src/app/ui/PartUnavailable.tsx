@@ -1,9 +1,10 @@
 import { type ReactNode, createContext, useContext, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Text, config } from 'folds';
+import { Box, Text, config } from 'folds';
 import { reloadForNewVersion } from '../config/appUpdate';
 import type { PartLoadRetry } from '../lib/lazyPart';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
+import { KitButton } from './kit/Button';
 import { retryPart } from './partRetry';
 
 /**
@@ -72,19 +73,16 @@ export function PartUnavailable({ retryLoad, children }: PartLoadRetry & { child
             : t('sharedUi.partUnavailable.reloadNeeded')
           : t('sharedUi.partUnavailable.failed')}
       </Text>
-      <Button
+      <KitButton
         type="button"
-        size="300"
-        radii="300"
-        variant="Secondary"
-        fill="Soft"
+        size="sm"
         disabled={state !== 'failed' && state !== 'reloadNeeded'}
         onClick={needsReload ? () => reload(true) : retry}
       >
-        <Text size="B300">
+        <Text as="span" size="B300">
           {needsReload ? t('sharedUi.partUnavailable.reload') : t('sharedUi.partUnavailable.retry')}
         </Text>
-      </Button>
+      </KitButton>
       {children}
     </Box>
   );

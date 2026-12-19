@@ -78,6 +78,7 @@ export function ToolbarPopover({
         close();
       }}
     >
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The animated toolbar opener fits its full or split slot while anchoring the popover. */}
       <button
         {...bind(open ? close : () => setOpen(true), button)}
         type="button"

@@ -1,6 +1,7 @@
+import { KitButton } from '../../../ui/kit/Button';
 import { Chip } from '../../../ui/glass/GlassPrimitives';
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Button, Icon, Icons, Text, config, toRem } from 'folds';
+import { Box, Icon, Icons, Text, config, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { EventTimeline, type MatrixEvent, type Room, RoomEvent } from 'matrix-js-sdk';
 import { SettingTile } from '../../../ui/SettingTile';
@@ -88,15 +89,11 @@ function JsonChips({
       )}
       {shown && onEdit && (
         <Box>
-          <Button
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
-            onClick={() => onEdit(shown)}
-          >
-            <Text size="B300">{t(`${EDITOR}.edit`)}</Text>
-          </Button>
+          <KitButton onClick={() => onEdit(shown)}>
+            <Text as="span" size="B300">
+              {t(`${EDITOR}.edit`)}
+            </Text>
+          </KitButton>
         </Box>
       )}
     </>
@@ -156,9 +153,11 @@ const useRoomAccountData = (room: Room): MatrixEvent[] => {
 /** A small soft button beside a section's title. */
 function SideButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={onClick}>
-      <Text size="B300">{label}</Text>
-    </Button>
+    <KitButton onClick={onClick}>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
+    </KitButton>
   );
 }
 
@@ -211,17 +210,11 @@ export function RoomDeveloperToolsPage({
           title={t(`${TOOLS}.roomId`)}
           description={room.roomId}
           after={
-            <Button
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
-              onClick={() => void copyToClipboard(room.roomId).then(setCopied)}
-            >
-              <Text size="B300">
+            <KitButton onClick={() => void copyToClipboard(room.roomId).then(setCopied)}>
+              <Text as="span" size="B300">
                 {copied ? t('featureUi.settings.account.matrixId.copied') : t(`${TOOLS}.copy`)}
               </Text>
-            </Button>
+            </KitButton>
           }
         />
       </SettingsCard>

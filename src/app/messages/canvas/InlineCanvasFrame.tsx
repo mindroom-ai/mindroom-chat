@@ -8,8 +8,9 @@ import {
   useState,
 } from 'react';
 import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { canvasesEnabled } from '../../config/canvases';
 import { useClientConfig } from '../../config/useClientConfig';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -45,9 +46,11 @@ function PageStatus({ failed, onRetry }: { failed: boolean; onRetry: () => void 
         {t(failed ? 'mindroomUi.canvas.loadFailed' : 'mindroomUi.canvas.loading')}
       </Text>
       {failed && (
-        <Button size="300" variant="Secondary" fill="Soft" radii="300" onClick={onRetry}>
-          <Text size="B300">{t('mindroomUi.canvas.retry')}</Text>
-        </Button>
+        <KitButton onClick={onRetry}>
+          <Text as="span" size="B300">
+            {t('mindroomUi.canvas.retry')}
+          </Text>
+        </KitButton>
       )}
     </Box>
   );

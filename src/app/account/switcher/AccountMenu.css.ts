@@ -113,15 +113,10 @@ export const AccountsHead = style({
   paddingInline: toRem(7),
 });
 
-export const ManageButton = style([
-  Control,
-  {
-    fontSize: config.fontSize.T200,
-    color: color.Primary.Main,
-    padding: `${config.space.S100} ${toRem(6)}`,
-    marginInlineEnd: toRem(-6),
-  },
-]);
+export const ManageButton = style({
+  marginInlineEnd: toRem(-6),
+  selectors: { '&&': { inlineSize: 'auto', color: color.Primary.Main } },
+});
 
 export const AccountRow = style({
   selectors: {

@@ -3,6 +3,7 @@ import { IconRefresh } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { dateTimeFormat } from '../lib/time';
+import { KitButton } from '../ui/kit/Button';
 import { Select, type SelectOption } from '../ui/kit/Select';
 import { ProviderModelIcon } from '../ui/ProviderModelIcon';
 import { formatWholePercent, QuotaBar, shortWindowTag } from './QuotaBar';
@@ -245,16 +246,15 @@ export function PersonalCodexSection(props: SectionProps) {
               </div>
             )
           )}
-          <button
-            className={css.ActionButton}
-            type="button"
+          <KitButton
+            size="sm"
             disabled={loading}
             aria-label={t(`${codex}.refresh`)}
             onClick={refresh}
           >
             <IconRefresh size={15} aria-hidden="true" />
             {t('mindroomUi.usage.refresh')}
-          </button>
+          </KitButton>
         </div>
       </div>
       <p className={css.MutedText}>{t(`${codex}.description`)}</p>
