@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import {
   allowActiveRunsState,
+  matrixFetch,
   publishActiveRuns,
   seedRoomOverviewState,
   sendRoomMessage,
@@ -301,7 +302,36 @@ for (const surface of ['thread', 'room'] as const) {
   });
 }
 
-test('keeps a released Canvas running when its owner resumes before placing it', async ({
+const FORM = `<form data-mindroom-label="Region chosen">
+  <label>Choice <input name="choice"></label>
+  <button type="submit">Choose</button>
+</form>`;
+
+const responses = async ({ roomId, viewer }: PanelRoom) =>
+  (
+    await matrixFetch<{ chunk: Array<{ sender: string; content: Record<string, unknown> }> }>(
+      HOMESERVER,
+      `/rooms/${encodeURIComponent(roomId)}/messages?dir=b&limit=50`,
+      { accessToken: viewer.accessToken }
+    )
+  ).chunk.flatMap(({ sender, content }) =>
+    sender === viewer.userId && content['io.mindroom.canvas_response']
+      ? [content['io.mindroom.canvas_response']]
+      : []
+  );
+
+const expectOneAnswer = async (room: PanelRoom, canvasId: string) => {
+  await expect.poll(() => responses(room)).toEqual([
+    expect.objectContaining({
+      canvas_event_id: canvasId,
+      canvas_revision_event_id: canvasId,
+      label: 'Region chosen',
+      data: { choice: 'North region' },
+    }),
+  ]);
+};
+
+test('keeps a staged standalone Canvas on resume while an untouched Canvas yields', async ({
   page,
   context,
 }) => {
@@ -313,7 +343,8 @@ test('keeps a released Canvas running when its owner resumes before placing it',
   await allowActiveRunsState(HOMESERVER, viewer.accessToken, roomId);
   await runs(true);
   const replyId = await beginReply('m.notice');
-  const canvasId = await canvas(FIRST);
+  const canvasId = await canvas(FIRST, { canvas: { title: FIRST, html: FORM } });
+  const untouchedId = await canvas(SECOND);
   const progress = (body: string, formatted_body?: string) =>
     replaceReply(replyId, {
       msgtype: 'm.notice',
@@ -324,25 +355,81 @@ test('keeps a released Canvas running when its owner resumes before placing it',
   await progress('Preparing the controls before the pause');
   await expect(row(replyId).getByText('Preparing the controls before the pause')).toBeVisible();
   await expect(row(canvasId)).toHaveCount(0);
+  await expect(row(untouchedId)).toHaveCount(0);
 
   await runs(false);
+  await expect(row(untouchedId).locator('iframe')).toBeVisible();
   const standalone = row(canvasId).locator('iframe');
-  const input = standalone.contentFrame().frameLocator('iframe').getByRole('textbox');
-  await input.fill('North region');
   const original = await standalone.elementHandle();
+  const form = standalone.contentFrame().frameLocator('iframe');
+  const input = form.getByRole('textbox');
+  await input.fill('North region');
   await runs(true);
   await progress('Resumed without a link');
   await expect(row(replyId).getByText('Resumed without a link')).toBeVisible();
   await expect(input).toHaveValue('North region');
   await expect(input).toBeFocused();
-  expect(await standalone.evaluate((node, before) => node === before, original)).toBe(true);
+  await form.locator('form').evaluate((element: HTMLFormElement) => element.requestSubmit());
+  const send = row(canvasId).locator('[data-canvas-send]');
+  await expect(send).toHaveText('Send');
 
   await progress(
-    `Where?\n\n[Canvas: ${FIRST}](${href(canvasId)})`,
-    `<p>Where?</p><p><a href="${href(canvasId)}">Canvas: ${FIRST}</a></p>`
+    `Where?\n\n[Canvas: ${FIRST}](${href(canvasId)})\n\n[Canvas: ${SECOND}](${href(untouchedId)})`,
+    `<p>Where?</p><p><a href="${href(canvasId)}">Canvas: ${FIRST}</a></p>` +
+      `<p><a href="${href(untouchedId)}">Canvas: ${SECOND}</a></p>`
   );
-  await expect(row(replyId).locator('iframe')).toBeVisible();
+  await expect(row(replyId).getByRole('link', { name: `Canvas: ${FIRST}` })).toBeVisible();
+  await expect(row(replyId).getByRole('group', { name: SECOND }).locator('iframe')).toBeVisible();
+  await expect(row(untouchedId)).toHaveCount(0);
+  await expect(page.locator(`iframe[title="${FIRST}"]`)).toHaveCount(1);
+  expect(await standalone.evaluate((node, before) => node === before, original)).toBe(true);
+  await expect(row(canvasId).locator('[data-canvas-summary]')).toContainText('North region');
+  expect(await responses(room)).toEqual([]);
+  await send.click();
+  await expectOneAnswer(room, canvasId);
+});
+
+test('removing a placement returns the same pending answer to the original notice', async ({
+  page,
+  context,
+}) => {
+  const room = await openPanelRoom(context, page);
+  const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, room.rootId);
+  await allowActiveRunsState(HOMESERVER, room.viewer.accessToken, room.roomId);
+  await publishActiveRuns(HOMESERVER, room.agent, room.roomId, [room.rootId]);
+  const replyId = await beginReply('m.notice');
+  const canvasId = await canvas(FIRST, { canvas: { title: FIRST, html: FORM } });
+  await replaceReply(replyId, {
+    msgtype: 'm.notice',
+    body: `Where?\n\n[Canvas: ${FIRST}](${href(canvasId)})`,
+    format: LINK_FORMAT,
+    formatted_body: `<p>Where?</p><p><a href="${href(canvasId)}">Canvas: ${FIRST}</a></p>`,
+    'io.mindroom.stream_status': 'streaming',
+  });
+  const form = row(replyId).locator('iframe').contentFrame().frameLocator('iframe');
+  await form.getByRole('textbox').fill('North region');
+  await form.getByRole('button', { name: 'Choose' }).click();
+  await expect(row(replyId).locator('[data-canvas-send]')).toHaveText('Send now');
+  await row(replyId).locator('[data-canvas-inspect]').click();
+  await expect(row(replyId).locator('pre')).toContainText('North region');
   await expect(row(canvasId)).toHaveCount(0);
+
+  await replaceReply(replyId, {
+    msgtype: 'm.text',
+    body: 'The placement was removed.',
+    'io.mindroom.stream_status': 'completed',
+  });
+  await expect(row(replyId).getByText('The placement was removed.')).toBeVisible();
+  await expect(row(replyId).locator('iframe')).toHaveCount(0);
+  await expect(row(canvasId).locator('iframe')).toBeVisible();
+  await expect(page.locator(`iframe[title="${FIRST}"]`)).toHaveCount(1);
+  await expect(row(canvasId).locator('[data-canvas-summary]')).toContainText('North region');
+  await expect(row(canvasId).locator('[data-canvas-send]')).toHaveText('Send now');
+  await expect(row(canvasId).locator('[data-canvas-send]')).toBeEnabled();
+  await page.waitForTimeout(2_800);
+  expect(await responses(room)).toEqual([]);
+  await row(canvasId).locator('[data-canvas-send]').click();
+  await expectOneAnswer(room, canvasId);
 });
 
 for (const enabled of [true, false]) {
