@@ -267,6 +267,37 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ))
     }
 
+    func testPIDLessCallbackDoesNotBorrowTheNextWebContentExit() {
+        let entries = [
+            log("WebContent[123] phys_footprint_mb: 42", at: -1, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 48", at: -0.25, category: "PerformanceLogging"),
+            log("WebPageProxy::processDidTerminate: reason=Crash"),
+            log("WebContent[456] phys_footprint_mb: 64", at: 1, category: "PerformanceLogging"),
+            log("WebPageProxy::processDidTerminate: (pid 456), reason=ExceededMemoryLimit", at: 1.2),
+            extensionExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)
+        ]
+        let first = MindRoomDiagnosticsRecorder.parseTerminationDetails(entries, terminatedAt: terminatedAt)
+        XCTAssertNil(first.pid)
+        XCTAssertEqual(first.details, MindRoomDiagnosticState(
+            osLogStatus: .available, webkitTerminationReason: .crash,
+            webContentFootprintMb: 42, webContentFootprintAgeMs: 1_000
+        ))
+
+        let second = MindRoomDiagnosticsRecorder.parseTerminationDetails(
+            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25), after: (terminatedAt, first.pid)
+        )
+        XCTAssertEqual(second.pid, 456)
+        XCTAssertEqual(second.details, MindRoomDiagnosticState(
+            osLogStatus: .available, webkitTerminationReason: .exceededMemoryLimit,
+            webContentExitDomain: "jetsam", webContentExitCode: 7,
+            webContentFootprintMb: 64, webContentFootprintAgeMs: 250,
+            webContentMemory: .init(readings: [
+                .init(ageMs: 1_500, source: .performance, metrics: ["phys_footprint_mb": 48]),
+                .init(ageMs: 250, source: .performance, metrics: ["phys_footprint_mb": 64])
+            ], omittedCount: 0)
+        ))
+    }
+
     func testExtensionKitFallbackSelectsOnlyWebContentAndCorrelatesEarlierRunningBoardExit() {
         let status = "domain:jetsam(1) code:per-process-limit(7)"
         let exits = [extensionExit(123, status, at: 1.5),

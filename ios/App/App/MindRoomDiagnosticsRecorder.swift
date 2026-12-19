@@ -246,6 +246,10 @@ final class MindRoomDiagnosticsRecorder {
                     logDigits(after: $0, in: text).flatMap { Int($0) }
                 }.first { $0 > 0 }
                 guard acceptExit(pid: pid, at: date) else { continue }
+                // Even a marker that loses preference can tie a PID to a different exit.
+                if let pid, firstWebKitExitByPID[pid] == nil {
+                    firstWebKitExitByPID[pid] = date
+                }
                 let reason = logTerminationReason(line)
                 let pageID = logDigits(after: "[pageProxyID=", in: text).flatMap { UInt64($0) }
                 let current: TerminationMarker = (date, marker, pageID, pid, reason)
@@ -256,17 +260,11 @@ final class MindRoomDiagnosticsRecorder {
                     // Prefer the last marker before the delegate callback. A later
                     // marker is only a fallback, not a replacement for an identified exit.
                     webKitExit = current
-                } else {
-                    continue
-                }
-                if let pid, firstWebKitExitByPID[pid] == nil {
-                    firstWebKitExitByPID[pid] = date
                 }
             }
         }
         details.webkitTerminationReason = webKitExit?.reason
-        // If the latest marker lacks a PID, an ExtensionKit exit for an earlier
-        // marker's PID does not identify this process, even if it was logged late.
+        // If the chosen marker lacks a PID, do not borrow another marker's PID via ExtensionKit.
         let terminatedPID = webKitExit?.pid ?? extensionExits.lazy
             .filter { firstWebKitExitByPID[$0.pid] == nil }
             .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
