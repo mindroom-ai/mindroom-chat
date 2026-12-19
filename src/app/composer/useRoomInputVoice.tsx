@@ -15,6 +15,7 @@ import { useMediaConfig } from '../matrix/hooks/useMediaConfig';
 import {
   type PendingVoiceSendContext,
   type StagedList,
+  draftRecoveryEligibility,
   getRoomInputDraftKey,
   pendingVoiceSendDraftAtom,
   restoreTextToDraft,
@@ -24,7 +25,6 @@ import {
   voiceComposerKey,
 } from './roomInputDrafts';
 import { isUploadItemReady, TUploadItem, UploadStatus } from '../matrix/state/upload';
-import { listSessions } from '../matrix/session/sessions';
 import { pauseAllMediaElements } from '../lib/dom';
 import {
   MatrixUploadErrorStage,
@@ -336,7 +336,7 @@ export const useRoomInputVoice = ({
       const userId = mx.getUserId();
       if (sameAccount) {
         restoreText(bundle.roomId, bundle.composerFallback, bundle.composerThreadId);
-      } else if (userId && listSessions().some((session) => session.userId === userId)) {
+      } else if (userId && draftRecoveryEligibility(userId)) {
         // Left, not signed out: the caption waits in the stored draft of the account it was
         // typed under, never in the next account's composer.
         restoreTextToDraft(

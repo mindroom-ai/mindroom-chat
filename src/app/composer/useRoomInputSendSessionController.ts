@@ -23,6 +23,7 @@ import {
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   IReplyDraft,
+  isDraftSessionRetained,
   restoreTextToDraft,
   roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
@@ -35,7 +36,7 @@ import {
 } from './pendingUploadSend';
 import { captureAccountGuard } from './capture/liveCapture';
 import { isClientDeactivated } from '../matrix/client/closeClient';
-import { getActiveSession, listSessions } from '../matrix/session/sessions';
+import { getActiveSession } from '../matrix/session/sessions';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { useAppThreadDraftView, useInConversationView } from '../navigation/conversationView';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -701,7 +702,7 @@ export const useRoomInputSendSessionController = ({
       if (
         !ownerSessionId ||
         isEmptyEditor({ children: fragment }) ||
-        !listSessions().some((s) => s.sessionId === ownerSessionId)
+        !isDraftSessionRetained(ownerSessionId)
       )
         return;
       const key =
