@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Linter } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { syntaxOnlyEslint } from '../../../test/syntaxOnlyEslint';
 
@@ -123,6 +124,7 @@ describe('shared surface import boundary', () => {
 });
 
 const appConsumer = 'src/app/example/FormConsumer.tsx';
+const rawButtonRule = 'mindroom/no-raw-button';
 type LintMessage = { ruleId: string | null; message: string };
 const isImportRestriction = ({ ruleId }: LintMessage) => ruleId === 'no-restricted-imports';
 const isControl = ({ ruleId, message }: LintMessage) =>
@@ -224,7 +226,7 @@ describe('native Quiet Glass controls and overlay boundary', () => {
   ])('rejects a literal native button in %s', async (file, button) => {
     const result = await lint(`export const Probe = () => ${button};`, file);
     expect(result.messages).toEqual([
-      expect.objectContaining({ ruleId: 'mindroom/no-raw-button', severity: 2 }),
+      expect.objectContaining({ ruleId: rawButtonRule, severity: 2 }),
     ]);
   });
 
@@ -259,6 +261,76 @@ describe('native Quiet Glass controls and overlay boundary', () => {
       expect.objectContaining({ line: 4, ruleId: 'mindroom/no-raw-button' }),
     ]);
   });
+
+  it('ties every production native button exception to one opening and a reason', async () => {
+    const linter = new Linter({ cwd: root });
+    const src = join(root, 'src');
+    const blanket = /\beslint-disable(?:-next-line|-line)?(?=\s*(?:--|\*\/|$))/m;
+    let count = 0;
+    for (const entry of readdirSync(src, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !/\.(?:tsx?|jsx?|mjs|cjs)$/.test(entry.name)) continue;
+      const file = join(entry.parentPath, entry.name);
+      const source = readFileSync(file, 'utf8');
+      if (!source.includes(rawButtonRule) && !blanket.test(source)) continue;
+      const config = await eslint.calculateConfigForFile(file);
+      const rule = config?.rules?.[rawButtonRule];
+      if (!config || !rule) continue;
+
+      // Keep the actual parser and rule, without resolving imports or running unrelated rules.
+      const messages = linter.verify(
+        source,
+        [
+          {
+            files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
+            languageOptions: config.languageOptions ?? {},
+            linterOptions: config.linterOptions ?? {},
+            plugins: config.plugins ?? {},
+            rules: { [rawButtonRule]: rule },
+          },
+        ],
+        { filename: file }
+      );
+      expect(
+        messages.filter(({ fatal, ruleId }) => fatal || ruleId === rawButtonRule),
+        file
+      ).toEqual([]);
+      const parsed = linter.getSourceCode();
+      if (!parsed) throw new Error(`No parsed source for ${file}`);
+      const expected = parsed.getAllComments().flatMap((comment) => {
+        const match = /^(eslint(?:-disable(?:-next-line|-line)?|-enable)?)(?:\s+|$)([\s\S]*)$/.exec(
+          comment.value.trim()
+        );
+        if (!match) return [];
+        const [, kind = '', text = ''] = match;
+        const [targets = '', reason = ''] = text
+          .split(/(?:^|\s)--+(?:\s+|$)/, 2)
+          .map((s) => s.trim());
+        if (!targets.includes(rawButtonRule) && (targets || !kind.startsWith('eslint-disable'))) {
+          return [];
+        }
+        const { start, end } = comment.loc!;
+        expect(
+          { kind, targets, lines: end.line - start.line, reason },
+          `${file}:${start.line}`
+        ).toEqual({
+          kind: 'eslint-disable-next-line',
+          targets: rawButtonRule,
+          lines: 0,
+          reason: expect.stringMatching(/\S/),
+        });
+        return [
+          { line: end.line + 1, suppressions: [{ kind: 'directive', justification: reason }] },
+        ];
+      });
+      const actual = linter
+        .getSuppressedMessages()
+        .filter(({ ruleId }) => ruleId === rawButtonRule)
+        .map(({ line, suppressions }) => ({ line, suppressions }));
+      expect(actual, file).toEqual(expected);
+      count += expected.length;
+    }
+    expect(count).toBeLessThanOrEqual(207);
+  }, 30_000);
 
   it.each(['Overlay', 'OverlayBackdrop', 'OverlayCenter'])(
     'restricts %s to overlay owners',
