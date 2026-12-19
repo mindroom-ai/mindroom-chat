@@ -60,6 +60,8 @@ export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | '
 };
 
 const CARD = '[data-thread-root-id]';
+const timeBandMotionKey = (cardKey: string, band: CompactTimeBandId) =>
+  `time-band:${band}:${cardKey}`;
 const SHORT_COLUMN_BUFFER_PX = 512;
 const columnFlickRange = (range: Range, virtual: Virtualizer<HTMLDivElement, Element>) => {
   const height = virtual.scrollRect?.height ?? 0;
@@ -139,6 +141,15 @@ export function CompactOpenColumnBody({
     () => new Map(rootIds.map((key, index) => [key, index + first])),
     [first, rootIds]
   );
+  const offWindow = useMemo(() => {
+    if (!bandBeforeId?.size) return ids;
+    // Only a divider still attached to one of this column's cards can be off-window.
+    const bandKeys = new Set<string>();
+    for (const [key, band] of bandBeforeId) {
+      if (ids.has(key)) bandKeys.add(timeBandMotionKey(key, band));
+    }
+    return { has: (key: string) => ids.has(key) || bandKeys.has(key) };
+  }, [bandBeforeId, ids]);
   const cardId = useCallback((index: number) => rootIds[index - first], [first, rootIds]);
   const getItemKey = useCallback((index: number) => cardId(index) ?? -1, [cardId]);
   // Mounted tiles still have the previous order's data-index while extracting the next window.
@@ -345,7 +356,7 @@ export function CompactOpenColumnBody({
   const listMotion = useListMotion(
     extentRef,
     rootIds.length <= MOST_ROWS_IN_MOTION ? rootIds.join(',') : undefined,
-    ids,
+    offWindow,
     true
   );
 
@@ -383,7 +394,7 @@ export function CompactOpenColumnBody({
         className={css.CardTile}
         ref={virtual.measureElement}
       >
-        {band && <CompactTimeBandDivider band={band} />}
+        {band && <CompactTimeBandDivider band={band} motionRow={timeBandMotionKey(key, band)} />}
         {key !== undefined
           ? render(key)
           : quietStaleAction && (
