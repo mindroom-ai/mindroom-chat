@@ -1,5 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { PAGE_ZOOM_MAX, PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
+import {
+  PAGE_ZOOM_DEFAULT,
+  PAGE_ZOOM_MAX,
+  PAGE_ZOOM_MIN,
+} from '../../src/app/preferences/settings';
 import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
@@ -11,16 +15,64 @@ const openInspector = async (page: Page) => {
   return sheet;
 };
 
-const setMinimumPageZoom = (page: Page) =>
+const setPageZoom = (page: Page, zoom: number = PAGE_ZOOM_MIN) =>
   page.locator('html').evaluate((root, zoom) => {
     root.style.fontSize = `${zoom}%`;
-  }, PAGE_ZOOM_MIN);
+  }, zoom);
 
 const bounds = (target: Locator) =>
   target.evaluate((element) => {
     const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
     return { top, bottom, left, right, height, width };
   });
+
+const buttonFace = (target: Locator) =>
+  target.evaluate((button) => {
+    const paintsFill = (el: Element) =>
+      getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
+    // On PR1 the native root still paints the compact face itself.
+    const face = Array.from(button.children).find(paintsFill) ?? button;
+    const { height, width, x, y } = face.getBoundingClientRect();
+    const root = button.getBoundingClientRect();
+    const { paddingInlineStart, paddingInlineEnd, borderLeftWidth, borderRightWidth } =
+      getComputedStyle(face);
+    const start = parseFloat(paddingInlineStart);
+    const end = parseFloat(paddingInlineEnd);
+    const borders = parseFloat(borderLeftWidth) + parseFloat(borderRightWidth);
+    const text = document.createRange();
+    text.selectNodeContents(face);
+    return {
+      height,
+      padding: [start, end],
+      centerOffset: [
+        x - root.x + (width - root.width) / 2,
+        y - root.y + (height - root.height) / 2,
+      ],
+      filled: paintsFill(face) && (face === button || !paintsFill(button)),
+      extraWidth: width - text.getBoundingClientRect().width - start - end - borders,
+    };
+  });
+
+const expectBoxedHits = async (button: Locator) => {
+  const { width, height, center, edges } = await button.evaluate((node) => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    const cx = x + width / 2;
+    const cy = y + height / 2;
+    const axes = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+    const edges = axes.map(([dx, dy]) => {
+      const at = (offset: number) =>
+        document.elementsFromPoint(cx + dx * (width / 2 + offset), cy + dy * (height / 2 + offset));
+      return { inside: at(-1)[0] === node, outside: at(1).includes(node) };
+    });
+    return { width, height, center: document.elementFromPoint(cx, cy) === node, edges };
+  });
+  expect.soft(width, 'native root width').toBeGreaterThanOrEqual(44);
+  expect.soft(height, 'native root height').toBeGreaterThanOrEqual(44);
+  expect.soft(center, 'the face does not intercept hits on the root').toBe(true);
+  expect.soft(edges, 'edge ownership ends at the native root').toEqual(
+    Array.from({ length: 4 }, () => ({ inside: true, outside: false }))
+  );
+};
 
 // Unlike measureHitAreas, do not excuse a clipped target at a scroll boundary.
 const expectFullBlockHits = async (buttons: Locator) => {
@@ -61,39 +113,53 @@ for (const phone of [false, true]) {
       reducedMotion: 'reduce',
     });
 
-    test('keeps KitButton proportions and gives phone actions full-size hit targets @webkit', async ({
-      page,
-    }) => {
-      await page.goto(path);
-      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
-      const small = page.getByRole('button', { name: 'Preview trail' });
-      await expect(small).toHaveCSS('height', phone ? '32px' : '28px');
-      await expect(small).toHaveCSS('padding-inline-start', phone ? '12px' : '10px');
-      if (phone) {
-        await small.scrollIntoViewIfNeeded();
-        expect(await small.evaluate((button) => getComputedStyle(button, '::after').height)).toBe(
-          '44px'
-        );
-        expect(await measureHitAreas(page, small)).toEqual({ checked: 1, misses: [] });
-      }
+    const zooms = phone ? [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN, PAGE_ZOOM_MAX] : [PAGE_ZOOM_DEFAULT];
+    for (const zoom of zooms) {
+      const title = `keeps KitButton proportions and touch roots at ${zoom}% Page Zoom @webkit`;
+      test(title, async ({ page }) => {
+        await page.goto(path);
+        if (zoom !== PAGE_ZOOM_DEFAULT) await setPageZoom(page, zoom);
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
-      const sheet = await openInspector(page);
-      const inline = sheet.getByRole('button', { name: /^(Cancel|Save changes)$/ });
-      await expect(inline.first()).toHaveCSS('height', phone ? '36px' : '32px');
-      await expect(inline.first()).toHaveCSS('padding-inline-start', phone ? '16px' : '13px');
-      if (phone) {
-        expect(await measureHitAreas(page, inline)).toEqual({ checked: 2, misses: [] });
-        await expectNoCompetingHits(inline);
-      }
+        const check = async (button: Locator, height: number, padding: number) => {
+          await button.scrollIntoViewIfNeeded();
+          await expect(button).toHaveJSProperty('tagName', 'BUTTON');
+          const face = await buttonFace(button);
+          expect(face.filled).toBe(true);
+          expect(face.height).toBe((height * zoom) / PAGE_ZOOM_DEFAULT);
+          const scaledPadding = (padding * zoom) / PAGE_ZOOM_DEFAULT;
+          expect(face.padding).toEqual([scaledPadding, scaledPadding]);
+          for (const offset of face.centerOffset) expect(Math.abs(offset)).toBeLessThan(0.5);
+          expect(Math.abs(face.extraWidth)).toBeLessThan(1);
+          if (phone) await expectBoxedHits(button);
+          else await expect(button).toHaveCSS('height', `${height}px`);
+        };
 
-      if (phone) {
-        const date = await openDueDate(page);
-        const months = date.getByRole('button', { name: /^(Previous|Next) month$/ });
-        await months.first().scrollIntoViewIfNeeded();
-        expect(await measureHitAreas(page, months)).toEqual({ checked: 2, misses: [] });
-        await expectNoCompetingHits(months);
-      }
-    });
+        const small = page.getByRole('button', { name: 'Preview trail' });
+        await check(small, phone ? 32 : 28, phone ? 12 : 10);
+        if (phone && zoom === PAGE_ZOOM_DEFAULT) {
+          expect(await measureHitAreas(page, small)).toEqual({ checked: 1, misses: [] });
+        }
+
+        const sheet = await openInspector(page);
+        const inline = sheet.getByRole('button', { name: /^(Cancel|Save changes)$/ });
+        await expect(inline).toHaveCount(2);
+        for (const action of await inline.all()) {
+          await check(action, phone ? 36 : 32, phone ? 16 : 13);
+        }
+        if (phone) await expectNoCompetingHits(inline);
+
+        if (phone && zoom === PAGE_ZOOM_DEFAULT) {
+          expect(await measureHitAreas(page, inline)).toEqual({ checked: 2, misses: [] });
+          const date = await openDueDate(page);
+          const months = date.getByRole('button', { name: /^(Previous|Next) month$/ });
+          await months.first().scrollIntoViewIfNeeded();
+          expect(await measureHitAreas(page, months)).toEqual({ checked: 2, misses: [] });
+          await expectNoCompetingHits(months);
+        }
+      });
+    }
 
     test('profile actions stay gapless and only grow on touch screens @webkit', async ({
       page,
@@ -136,7 +202,7 @@ for (const phone of [false, true]) {
       };
       await expectSpacing(phone ? 6 : 3, phone ? 12 : 6, phone ? 6 : 2);
       if (phone) {
-        await setMinimumPageZoom(page);
+        await setPageZoom(page);
         await expect(peek).toHaveCSS('padding-block-end', '3px');
         await expectSpacing(3, 6, 3);
         await expectNoCompetingHits(row.or(actions));
@@ -193,7 +259,7 @@ for (const phone of [false, true]) {
         await expect(buttons).toHaveCount(9);
         await expectFullBlockHits(buttons);
         await expectNoCompetingHits(buttons);
-        await setMinimumPageZoom(page);
+        await setPageZoom(page);
         await expectNoCompetingHits(buttons);
       });
 
@@ -214,10 +280,10 @@ for (const phone of [false, true]) {
           .getByRole('dialog', { name: 'Archive this trail?' })
           .getByRole('button');
         await expect(actions).toHaveCount(2);
-        await expect(actions.first()).toHaveCSS('height', '36px');
+        expect((await buttonFace(actions.first())).height).toBe(36);
         expect(await measureHitAreas(page, actions)).toEqual({ checked: 2, misses: [] });
         await expectNoCompetingHits(actions);
-        await setMinimumPageZoom(page);
+        await setPageZoom(page);
         await expectNoCompetingHits(actions);
       });
 
@@ -235,7 +301,7 @@ for (const phone of [false, true]) {
         await expect(rows).toHaveCount(1);
         await expectFullBlockHits(rows);
 
-        await setMinimumPageZoom(page);
+        await setPageZoom(page);
         await search.fill('');
         await expect(rows).toHaveCount(3);
         for (const row of await rows.all()) await expect(row).toHaveCSS('height', '44px');
@@ -247,16 +313,16 @@ for (const phone of [false, true]) {
         page,
       }) => {
         await page.goto(path);
-        await setMinimumPageZoom(page);
+        await setPageZoom(page);
         const sheet = await openInspector(page);
         const inline = sheet.getByRole('button', { name: /^(Cancel|Save changes)$/ });
-        await expect(inline.first()).toHaveCSS('height', '18px');
+        expect((await buttonFace(inline.first())).height).toBe(18);
         await expectNoCompetingHits(inline);
 
         const date = await openDueDate(page);
         const actions = date.getByRole('button', { name: /^(Apply|Clear)$/ });
         await actions.first().scrollIntoViewIfNeeded();
-        await expect(actions.first()).toHaveCSS('height', '16px');
+        expect((await buttonFace(actions.first())).height).toBe(16);
         await expect(date.getByLabel('Due date')).toBeInViewport();
         await expectNoCompetingHits(actions);
       });
@@ -300,8 +366,9 @@ test.describe('lone Settings actions', () => {
           await expect(slot).toBeInViewport({ ratio: 0.99 });
           const slotBox = await bounds(slot);
           const { left, top, width, height } = await bounds(action);
-          if (zoom === PAGE_ZOOM_MIN) expect(height).toBeLessThan(44);
-          else expect(height).toBeGreaterThan(44);
+          const { height: faceHeight } = await buttonFace(action);
+          if (zoom === PAGE_ZOOM_MIN) expect(faceHeight).toBeLessThan(44);
+          else expect(faceHeight).toBeGreaterThan(44);
 
           // SettingTile expands each axis to 44px without shrinking a larger face.
           const targetWidth = Math.max(44, width);

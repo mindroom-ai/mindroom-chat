@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { workflowContent } from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
 import { WORKFLOW_RUN_CONTENT_KEY } from '../../src/app/matrix/protocol/workflowRunContent';
+import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { disposableHomeserverIsUp, DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
 import { sendRoomMessage } from '../helpers/matrix';
 import { openPanelRoom } from '../helpers/sidePanels';
@@ -150,6 +151,67 @@ test.describe('workflow run cards fixture', () => {
         path: testInfo.outputPath(`workflow-run-cards-${label}.png`),
         fullPage: true,
       });
+    });
+  }
+});
+
+test.describe('finished workflow receipt touch ownership', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 1,
+    reducedMotion: 'reduce',
+  });
+
+  for (const opensGraph of [false, true]) {
+    const owner = opensGraph ? 'Graph' : 'receipt';
+    const title = `dispatches a ${owner} seam tap independently at minimum Page Zoom @webkit`;
+    test(title, async ({ page }) => {
+      await page.goto('/e2e/fixtures/workflow-run.html?lang=en');
+      await page.locator('html').evaluate((html, zoom) => {
+        html.style.fontSize = `${zoom}%`;
+      }, PAGE_ZOOM_MIN);
+      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const receipt = page.getByRole('region', { name: 'Review API contract changes' });
+      const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
+      const graph = receipt.getByRole('button', { name: 'Graph', exact: true });
+      const action = opensGraph ? graph : toggle;
+      const panel = page.getByTestId('workflow-panel');
+      const details = receipt.getByText(/Compare the sample API contract/);
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(panel).toHaveCount(0);
+      await action.scrollIntoViewIfNeeded();
+
+      // Aim just inside each facing edge at the button's midline, in whole CSS pixels.
+      const { x, y } = await action.evaluate((button, atStart) => {
+        const box = button.getBoundingClientRect();
+        return {
+          x: atStart ? Math.ceil(box.left + 1) : Math.floor(box.right - 1),
+          y: Math.round(box.top + box.height / 2),
+        };
+      }, opensGraph);
+      const inputs = await action.evaluateHandle((button) => {
+        const seen: string[] = [];
+        const record = (event: Event) => {
+          const hit = event.target instanceof Element && event.target.closest('button') === button;
+          seen.push(`${event.type}:${String(event.isTrusted && hit)}`);
+        };
+        document.addEventListener('touchstart', record, true);
+        document.addEventListener('click', record, true);
+        return seen;
+      });
+      await page.touchscreen.tap(x, y);
+      await expect.poll(() => inputs.evaluate((seen) => seen)).toEqual([
+        'touchstart:true',
+        'click:true',
+      ]);
+      await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
+      await expect(details).toBeVisible({ visible: !opensGraph });
+      await expect(panel).toHaveCount(opensGraph ? 1 : 0);
+      if (opensGraph) await expect(panel).toBeVisible();
     });
   }
 });
