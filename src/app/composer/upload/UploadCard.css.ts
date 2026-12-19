@@ -1,6 +1,7 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { artworkWidth, dividerInset } from '../../ui/FileIdentity.css';
+import { ButtonFace } from '../../ui/kit/Button.css';
 
 const thumbSize = toRem(36);
 const rowGap = toRem(10);
@@ -57,4 +58,7 @@ export const Remove = style({
   minBlockSize: toRem(36),
   paddingInline: 0,
   '@media': { '(pointer: coarse)': { minInlineSize: toRem(44), minBlockSize: toRem(44) } },
+});
+globalStyle(`${Remove} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { inlineSize: toRem(36), minInlineSize: 0, paddingInline: 0 } },
 });

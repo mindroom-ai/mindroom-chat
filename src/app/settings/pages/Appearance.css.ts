@@ -28,8 +28,8 @@ export const AppearanceChoice = style([
         },
       },
       [`not all and ${COMPACT_SETTINGS}`]: {
-        // Cap the minimum against the viewport, not the picker's shrink-wrapped slot.
-        selectors: { '&&': { minInlineSize: `min(${toRem(160)}, 25vi)` } },
+        // The wide minimum exceeds 44px throughout Page Zoom and must beat the coarse root rule.
+        selectors: { '&&&&&': { minInlineSize: `min(${toRem(160)}, 25vi)` } },
       },
     },
   },

@@ -10,6 +10,7 @@ import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient
 import { archivedRoomsAtom } from '../../src/app/matrix/state/archivedRooms';
 import { allRoomsAtom } from '../../src/app/matrix/state/roomList';
 import { ArchivedRooms } from '../../src/app/rooms/archive/ArchivedRoomsPage';
+import { Appearance } from '../../src/app/settings/pages/Appearance';
 import { usePageZoom } from '../../src/app/theme/usePageZoom';
 import { AdvancedFold } from '../../src/app/ui/settings/AdvancedFold';
 import {
@@ -56,6 +57,8 @@ export function SettingsActions({ page }: { page: string | null }) {
             <div data-settings-modal="" style={{ display: 'flex', blockSize: '100dvh' }}>
               {page === 'archive' ? (
                 <ArchivedRooms requestClose={noop} onNavigate={() => record('open-room')} />
+              ) : page === 'appearance' ? (
+                <Appearance requestClose={noop} />
               ) : (
                 <SettingsPageFrame title="Action examples" requestClose={noop}>
                   {page === 'account' ? (

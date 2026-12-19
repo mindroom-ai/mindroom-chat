@@ -205,6 +205,8 @@ See [anchored dialog popovers and floating surfaces](design/components.md#anchor
 Use the SDK `Button` for standard actions, and keep actual navigation on links.
 Starting in SDK version 91, `Button` also accepts `size="lg"` or `size="xl"`, `tone="warning"` or `tone="success"`, and boolean `pill` and `fullWidth` props.
 Warning and success default to `fill="Soft"` and also support `Solid` and `None`.
+In SDK version 91, `Button` wraps its content in a face, so replace direct-child selectors like `button > svg` with selectors on your own content classes.
+On coarse pointers the inner face owns paint and padding, while the native root remains the hit target.
 `IconButton`, `Chip` and `MenuItem` now default to `type="button"` when rendering a button, without adding a default type to links.
 This behavior applies on updated hosts regardless of the plugin's declared `apiVersion`.
 Set `type="submit"` explicitly on shared controls that are meant to submit a form.

@@ -6,6 +6,7 @@ import {
   type GlobalStyleRule,
 } from '@vanilla-extract/css';
 import { color, toRem } from 'folds';
+import { ButtonFace } from '../ui/kit/Button.css';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
@@ -268,6 +269,10 @@ export const EntryButton = style({
       selectors: { '&&&': { inlineSize: toRem(44), minBlockSize: toRem(44) } },
     },
   },
+});
+
+globalStyle(`${EntryButton} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { inlineSize: toRem(32), minInlineSize: 0, paddingInline: 0 } },
 });
 
 export const ToolButton = style([EntryButton, { selectors: { '&&': { color: dim } } }]);
