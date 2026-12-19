@@ -214,6 +214,60 @@ for (const phone of [false, true]) {
     });
 
     if (phone) {
+      for (const zoom of [PAGE_ZOOM_MIN, PAGE_ZOOM_MAX]) {
+        const title = `keeps both month arrows reachable at ${zoom}% Page Zoom on a narrow phone @webkit`;
+        test(title, async ({ page }) => {
+          await page.setViewportSize({ width: 320, height: 844 });
+          await page.goto(`${path}?dueTime`);
+          await setPageZoom(page, zoom);
+          expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          await openInspector(page);
+          const date = await openDueDate(page);
+          await expect(date.getByLabel('Due date')).toHaveAttribute('type', 'datetime-local');
+          const calendar = date.getByRole('group', { name: 'Calendar' });
+          const heading = calendar.locator('[aria-live="polite"]');
+          const previous = calendar.getByRole('button', { name: 'Previous month' });
+          const next = calendar.getByRole('button', { name: 'Next month' });
+
+          // Reach the long heading without relying on the arrows under test.
+          const activeDay = calendar.locator('button[aria-pressed][tabindex="0"]');
+          for (let i = 0; i < 3; i += 1) await activeDay.press('PageDown');
+          await expect(heading).toHaveText('September 2030');
+          await expect(heading).toBeVisible();
+
+          const panel = await bounds(date);
+          for (const arrow of [previous, next]) {
+            await expect.soft(arrow).toBeInViewport({ ratio: 1 });
+            await expectBoxedHits(arrow);
+            const root = await bounds(arrow);
+            const glyph = await bounds(arrow.locator('svg'));
+            expect
+              .soft(root.left, 'arrow starts inside the popup')
+              .toBeGreaterThanOrEqual(panel.left);
+            expect
+              .soft(root.right, 'arrow ends inside the popup')
+              .toBeLessThanOrEqual(panel.right);
+            expect
+              .soft(glyph.width, 'the glyph keeps its square proportions')
+              .toBeCloseTo(glyph.height, 0);
+            expect.soft(glyph.left - root.left).toBeCloseTo(root.right - glyph.right, 0);
+            expect.soft(glyph.top - root.top).toBeCloseTo(root.bottom - glyph.bottom, 0);
+          }
+          await expectNoCompetingHits(previous.or(next));
+
+          const nextBox = await bounds(next);
+          await page.touchscreen.tap(nextBox.right - 2, (nextBox.top + nextBox.bottom) / 2);
+          await expect(heading).toHaveText('October 2030');
+          const previousBox = await bounds(previous);
+          await page.touchscreen.tap(
+            previousBox.left + 2,
+            (previousBox.top + previousBox.bottom) / 2
+          );
+          await expect(heading).toHaveText('September 2030');
+        });
+      }
+
       test('clear and apply share one row with full hit targets @webkit', async ({ page }) => {
         await page.goto(path);
         await openInspector(page);
