@@ -9,7 +9,6 @@ import {
 import {
   joinRoom,
   postReadReceipt,
-  registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
   threadRelation,
@@ -37,8 +36,9 @@ const openThread = async (
   page: Page,
   { count, read = false, staged = false }: { count: number; read?: boolean; staged?: boolean }
 ) => {
-  const reader = await registerDisposableUser(`jtu_${Date.now()}`, 'unread-fixture-password');
-  const writer = await registerAgentAccount(homeserver, 'unread_fixture');
+  const stamp = Date.now();
+  const reader = await registerDisposableUser(`jtu_reader_${stamp}`, 'unread-fixture-password');
+  const writer = await registerDisposableUser(`jtu_writer_${stamp}`, 'unread-fixture-password');
   const roomId = await createRoom(homeserver, reader.accessToken, {
     name: 'Garden notes',
     invite: [writer.userId],
@@ -49,29 +49,17 @@ const openThread = async (
     body: 'How are the seedlings?',
   });
   const ids: string[] = [];
-  const history: string[] = [];
   /* eslint-disable no-await-in-loop */
   for (let i = 0; i <= count; i += 1) {
-    // Separate turns keep the long fixtures from folding into one agent answer.
-    if (count > 3) {
-      history.push(
-        await sendRoomMessage(homeserver, reader.accessToken, roomId, {
-          msgtype: 'm.text',
-          body: `How is seedling ${i + 1}?`,
-          ...threadRelation(root, history.at(-1)),
-        })
-      );
-    }
     // Timestamp ties are ordered by event ID, not by send order.
     await wait(5);
     ids.push(
       await sendRoomMessage(homeserver, writer.accessToken, roomId, {
         msgtype: 'm.text',
         body: `Seedling ${i + 1} is ready.`,
-        ...threadRelation(root, history.at(-1)),
+        ...threadRelation(root, ids.at(-1)),
       })
     );
-    history.push(ids.at(-1)!);
     if (i === 0 && !read) {
       // An unthreaded receipt retains its timestamp even before the target has hydrated.
       await postReadReceipt(
@@ -89,7 +77,7 @@ const openThread = async (
   const served = new Set<string>();
   let olderAvailable = false;
   if (staged) {
-    await page.route(withheldEventPaths, withholdEvents(new Set(history.slice(0, -20))));
+    await page.route(withheldEventPaths, withholdEvents(new Set(ids.slice(0, -20))));
     await page.route(threadRelations(root), async (route) => {
       const url = new URL(route.request().url());
       if (url.searchParams.has('from') && !olderAvailable) {
@@ -166,7 +154,8 @@ for (const [name, options] of [
   ['the thread was read', { count: 24, read: true }],
 ] as const) {
   test(`does not offer a jump when ${name}`, async ({ page }) => {
-    await openThread(page, options);
+    const { first } = await openThread(page, options);
+    if (options.count === 3) await expect(row(page, first)).toBeInViewport({ ratio: 1 });
     await settlePaint(page);
     await expect(pill(page)).toHaveCount(0);
   });
