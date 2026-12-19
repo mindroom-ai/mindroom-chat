@@ -811,6 +811,38 @@
         "restartToUpdate": "Mulai ulang untuk memperbarui",
         "updateInstallFailed": "Tidak dapat memulai ulang untuk memasang pembaruan. Coba lagi."
       },
+      "meetingDetection": {
+        "section": "Deteksi rapat",
+        "title": "Tawarkan transkripsi rapat",
+        "description": "Tampilkan pemberitahuan mengambang saat aplikasi lain mulai menggunakan mikrofon di Mac ini. Perekaman hanya dimulai setelah Anda memilih untuk mentranskripsikan.",
+        "keywords": "mikrofon, mic, rapat, transkripsi, otomatis, deteksi, panggilan, rekaman, macOS",
+        "destination": "Tujuan transkrip",
+        "private": "Pribadi: Simpan ke {{name}}.",
+        "shared": "Bersama: Orang di {{name}} dapat membaca transkrip. Konfirmasikan percakapan di pemberitahuan mengambang sebelum perekaman dimulai.",
+        "unlisted": "Percakapan tersimpan tidak ada dalam daftar. Anda dapat menyimpannya, menghapus pilihan, atau memilih percakapan lain.",
+        "phase": {
+          "off": "Nonaktif",
+          "noRoom": "Pilih percakapan",
+          "checking": "Memeriksa…",
+          "ready": "Tujuan siap",
+          "unavailable": "Tidak tersedia"
+        },
+        "reason": {
+          "roomMissing": "Percakapan ini belum tersedia.",
+          "encrypted": "Percakapan terenkripsi tidak dapat menerima transkrip rapat.",
+          "notJoined": "Anda bukan lagi anggota percakapan ini.",
+          "verificationFailed": "MindRoom tidak dapat memverifikasi percakapan ini untuk transkripsi.",
+          "unsupported": "Deteksi rapat tidak didukung di Mac ini."
+        },
+        "retry": "Coba lagi",
+        "systemAudio": "Audio Sistem",
+        "permission": {
+          "granted": "Diizinkan",
+          "denied": "Ditolak",
+          "restricted": "Dibatasi",
+          "unknown": "Belum dikonfirmasi"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "Utamakan mikrofon bawaan",
         "description": "Gunakan mikrofon perangkat ini alih-alih mikrofon headphone untuk dikte dan pesan suara (bukan untuk panggilan)."

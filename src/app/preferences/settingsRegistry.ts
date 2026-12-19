@@ -51,6 +51,8 @@ export type SettingsContext = {
   hasPlugins: boolean;
   /** Native Mac Computer Access is exposed by the Electron desktop shell. */
   desktopAccess: boolean;
+  /** The desktop bridge confirmed native meeting capture support. */
+  meetingCapture: boolean;
 };
 
 export const SETTINGS_GROUPS = [
@@ -65,7 +67,13 @@ export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]['id'];
 /** What decides whether a page is offered: the platform and the account. */
 export type SettingsPageContext = Pick<
   SettingsContext,
-  'native' | 'nativeIOS' | 'localMindroom' | 'serverAdmin' | 'hasPlugins' | 'desktopAccess'
+  | 'native'
+  | 'nativeIOS'
+  | 'localMindroom'
+  | 'serverAdmin'
+  | 'hasPlugins'
+  | 'desktopAccess'
+  | 'meetingCapture'
 >;
 
 type PageDefinition = {
@@ -119,7 +127,7 @@ export const SETTINGS_PAGES = [
     group: 'mindroom',
     labelKey: 'featureUi.desktopAccess.settings.sectionTitle',
     aliases: ['mac', 'computer access', 'desktop control', 'shell'],
-    hidden: (context) => !context.desktopAccess,
+    hidden: (context) => !context.desktopAccess && !context.meetingCapture,
   },
   {
     id: 'mindroom.local-mindroom',
@@ -855,6 +863,16 @@ export const SETTINGS = [
     keywordsKey: 'featureUi.desktopAccess.browserControl.keywords',
     scope: 'device',
     hidden: (context) => !context.desktopAccess,
+  },
+  {
+    id: 'meetingDetection',
+    page: 'thisMac',
+    group: 'featureUi.settings.meetingDetection.section',
+    labelKey: 'featureUi.settings.meetingDetection.title',
+    descriptionKey: 'featureUi.settings.meetingDetection.description',
+    keywordsKey: 'featureUi.settings.meetingDetection.keywords',
+    scope: 'device',
+    hidden: (context) => !context.meetingCapture,
   },
   // MindRoom: Local MindRoom
   {

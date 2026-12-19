@@ -1,5 +1,15 @@
-import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Box, Icon, Icons, Text } from 'folds';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { MenuItem } from '../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../ui/ModalLayer';
@@ -20,6 +30,7 @@ import {
 import {
   SETTINGS_GROUPS,
   getShownSettings,
+  resolveSettingsPageId,
   type SettingsPageId,
 } from '../preferences/settingsRegistry';
 import { searchSettings, type SettingsSearchResult } from './settingsSearchIndex';
@@ -47,7 +58,7 @@ import { AppleWatch } from '../account/watch/WatchSettings';
 import { Sidebar } from './pages/InterfaceSettings';
 import { Plugins } from './pages/Plugins';
 import { StorageOffline } from './pages/StorageOffline';
-import { SettingsBreadcrumbRoot } from '../ui/settings/SettingsPageFrame';
+import { SettingsBreadcrumbRoot, SettingsPageFrame } from '../ui/settings/SettingsPageFrame';
 import {
   SettingsClose,
   SettingsMenu,
@@ -73,17 +84,13 @@ type SettingsProps = {
 };
 
 type PageContentProps = {
-  page: SettingsPageId;
+  page: Exclude<SettingsPageId, 'thisMac'>;
   requestClose: () => void;
   /** Closes the whole dialog, for pages that navigate away from Settings. */
   closeDialog: () => void;
 };
 
-const LazyThisMacSettingsPage = lazy(() =>
-  import('../desktop-access/ThisMacSettingsPage').then((mod) => ({
-    default: mod.ThisMacSettingsPage,
-  }))
-);
+const LazyThisMac = lazy(() => import('./pages/ThisMac').then((mod) => ({ default: mod.ThisMac })));
 
 function SettingsPageContent({ page, requestClose, closeDialog }: PageContentProps) {
   switch (page) {
@@ -109,12 +116,6 @@ function SettingsPageContent({ page, requestClose, closeDialog }: PageContentPro
       return <LanguageRegion requestClose={requestClose} />;
     case 'mindroom':
       return <MindroomSettingsPage requestClose={requestClose} onNavigate={closeDialog} />;
-    case 'thisMac':
-      return (
-        <Suspense fallback={null}>
-          <LazyThisMacSettingsPage requestClose={requestClose} />
-        </Suspense>
-      );
     case 'mindroom.local-mindroom':
       return <LocalMindroom requestClose={requestClose} onNavigate={closeDialog} />;
     case 'storage':
@@ -126,6 +127,24 @@ function SettingsPageContent({ page, requestClose, closeDialog }: PageContentPro
     case 'about':
       return <About requestClose={requestClose} closeDialog={closeDialog} />;
   }
+}
+
+function SettingsPageDetail({
+  children,
+  target,
+}: {
+  children: ReactNode;
+  target?: SettingsTarget;
+}) {
+  const pageRef = useRef<HTMLDivElement>(null);
+  // Inside Suspense, so the reveal timeout starts when the page mounts, not during chunk loading.
+  useEffect(() => (target ? revealSetting(pageRef.current, target.id) : undefined), [target]);
+
+  return (
+    <div ref={pageRef} style={{ display: 'contents' }}>
+      <SettingsTargetContext value={target}>{children}</SettingsTargetContext>
+    </div>
+  );
 }
 
 const GROUP_HEADING_STYLE = { minHeight: 0 };
@@ -233,23 +252,15 @@ export function Settings({
   const context = useSettingsContext();
   const clientConfig = useClientConfig();
   const [activePage, setActivePage] = useState<SettingsPageId | undefined>(() =>
-    resolveSettingsInitialPage(
-      initialPage,
-      viewport,
-      context.localMindroom,
-      context.native,
-      context.serverAdmin,
-      context.nativeIOS,
-      context.hasPlugins,
-      context.desktopAccess,
-      recoveredPage
-    )
+    resolveSettingsInitialPage(initialPage, viewport, context, recoveredPage)
   );
+  const waitForThisMac =
+    resolveSettingsPageId(initialPage) === 'thisMac' && activePage !== 'thisMac';
+  const pendingThisMac = useRef(waitForThisMac);
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<SettingsTarget | undefined>(() =>
-    initialSetting ? { id: initialSetting, seq: 0 } : undefined
+    initialSetting && !waitForThisMac ? { id: initialSetting, seq: 0 } : undefined
   );
-  const pageRef = useRef<HTMLDivElement>(null);
   const searchValues = useSettingsSearchValues();
   const offeredPlugins = useMemo(
     () => registeredPlugins.filter((plugin) => isPluginEnabled(clientConfig, plugin.id)),
@@ -267,52 +278,74 @@ export function Settings({
   );
 
   const selectPage = useCallback((page: SettingsPageId) => {
+    pendingThisMac.current = false;
     setActivePage(page);
     setTarget(undefined);
   }, []);
+  const changeQuery = useCallback((query: string) => {
+    pendingThisMac.current = false;
+    setQuery(query);
+  }, []);
   const openResult = useCallback((result: SettingsSearchResult) => {
+    pendingThisMac.current = false;
     setActivePage(result.setting.page);
     setTarget((previous) => ({ id: result.setting.id, seq: (previous?.seq ?? 0) + 1 }));
   }, []);
 
+  // A cold This Mac request without Computer Access can arrive before meeting support is known.
+  useEffect(() => {
+    if (!pendingThisMac.current || !context.meetingCapture) return;
+    pendingThisMac.current = false;
+    setActivePage('thisMac');
+    if (initialSetting) setTarget({ id: initialSetting, seq: 0 });
+  }, [context.meetingCapture, initialSetting]);
+
   useEffect(() => {
     onActivePageChange?.(activePage);
   }, [activePage, onActivePageChange]);
-  useEffect(() => (target ? revealSetting(pageRef.current, target.id) : undefined), [target]);
 
+  const {
+    desktopAccess,
+    hasPlugins,
+    localMindroom,
+    meetingCapture,
+    native,
+    nativeIOS,
+    serverAdmin,
+  } = context;
   const menuItems = useMemo(
     () =>
       getSettingsMenuItems(
-        context.localMindroom,
-        t,
-        context.native,
-        context.serverAdmin,
-        context.nativeIOS,
-        context.hasPlugins,
-        context.desktopAccess
+        {
+          desktopAccess,
+          hasPlugins,
+          localMindroom,
+          meetingCapture,
+          native,
+          nativeIOS,
+          serverAdmin,
+        },
+        t
       ),
-    [
-      context.desktopAccess,
-      context.hasPlugins,
-      context.localMindroom,
-      context.native,
-      context.serverAdmin,
-      context.nativeIOS,
-      t,
-    ]
+    [desktopAccess, hasPlugins, localMindroom, meetingCapture, native, nativeIOS, serverAdmin, t]
   );
   const isMobile = viewport === ScreenSize.Mobile;
 
+  const stepBack = useCallback(() => {
+    pendingThisMac.current = false;
+    setActivePage(undefined);
+  }, []);
+
   // On mobile a page closes back to the menu; on desktop it closes the dialog.
   const handlePageRequestClose = useCallback(
-    () => (isMobile ? setActivePage(undefined) : requestClose()),
-    [isMobile, requestClose]
+    () => (isMobile ? stepBack() : requestClose()),
+    [isMobile, stepBack, requestClose]
   );
 
   useEffect(() => {
     if (!isMobile || activePage === undefined) return undefined;
-    return registerSettingsStepBack(() => setActivePage(undefined));
-  }, [activePage, isMobile]);
+    return registerSettingsStepBack(stepBack);
+  }, [activePage, isMobile, stepBack]);
 
   // The sidebar title names the dialog. On phones its id follows the title into the page header.
   const titleId = useId();
@@ -343,7 +376,7 @@ export function Settings({
       <Box grow="Yes" direction="Column" style={{ minHeight: 0 }}>
         <SettingsSearch
           query={query}
-          onQueryChange={setQuery}
+          onQueryChange={changeQuery}
           results={results}
           onChoose={openResult}
           title={menuTitle}
@@ -356,21 +389,34 @@ export function Settings({
     </PageNav>
   );
 
-  const detail =
+  const content =
     activePage === undefined ? undefined : (
-      // `display: contents` keeps the page in its flex row; search looks for settings here.
-      <div ref={pageRef} style={{ display: 'contents' }}>
-        <SettingsBreadcrumbRoot value={dialogTitle}>
-          <SettingsTargetContext value={target}>
-            <SettingsPageContent
-              page={activePage}
-              requestClose={handlePageRequestClose}
-              closeDialog={requestClose}
-            />
-          </SettingsTargetContext>
-        </SettingsBreadcrumbRoot>
-      </div>
+      <SettingsPageDetail target={target}>
+        {activePage === 'thisMac' ? (
+          <LazyThisMac />
+        ) : (
+          <SettingsPageContent
+            page={activePage}
+            requestClose={handlePageRequestClose}
+            closeDialog={requestClose}
+          />
+        )}
+      </SettingsPageDetail>
     );
+  const detail = content && (
+    <SettingsBreadcrumbRoot value={dialogTitle}>
+      {activePage === 'thisMac' ? (
+        <SettingsPageFrame
+          title={t('featureUi.desktopAccess.settings.title')}
+          requestClose={handlePageRequestClose}
+        >
+          <Suspense fallback={<Spinner size="200" aria-hidden />}>{content}</Suspense>
+        </SettingsPageFrame>
+      ) : (
+        content
+      )}
+    </SettingsBreadcrumbRoot>
+  );
 
   return (
     <PageRoot nav={isMobile ? null : nav}>

@@ -843,6 +843,38 @@
         "restartToUpdate": "Redémarrer pour mettre à jour",
         "updateInstallFailed": "Impossible de redémarrer pour installer la mise à jour. Réessayez."
       },
+      "meetingDetection": {
+        "section": "Détection des réunions",
+        "title": "Proposer de transcrire les réunions",
+        "description": "Affiche une fenêtre flottante lorsqu’une autre app commence à utiliser le micro de ce Mac. L’enregistrement ne commence que si vous choisissez de transcrire.",
+        "keywords": "microphone, micro, réunion, transcription, automatique, détecter, appel, enregistrement, macOS",
+        "destination": "Destination de la transcription",
+        "private": "Privée : enregistrer dans {{name}}.",
+        "shared": "Partagée : les personnes dans {{name}} peuvent lire la transcription. Confirmez la conversation dans la fenêtre flottante avant le début de l’enregistrement.",
+        "unlisted": "La conversation enregistrée ne figure pas dans la liste. Vous pouvez la conserver, l’effacer ou en choisir une autre.",
+        "phase": {
+          "off": "Désactivé",
+          "noRoom": "Choisir une conversation",
+          "checking": "Vérification…",
+          "ready": "Destination prête",
+          "unavailable": "Indisponible"
+        },
+        "reason": {
+          "roomMissing": "Cette conversation n’est pas encore disponible.",
+          "encrypted": "Les conversations chiffrées ne peuvent pas recevoir de transcriptions de réunions.",
+          "notJoined": "Vous ne faites plus partie de cette conversation.",
+          "verificationFailed": "MindRoom n’a pas pu vérifier cette conversation pour la transcription.",
+          "unsupported": "Ce Mac ne prend pas en charge la détection des réunions."
+        },
+        "retry": "Réessayer",
+        "systemAudio": "Audio du système",
+        "permission": {
+          "granted": "Autorisé",
+          "denied": "Refusé",
+          "restricted": "Restreint",
+          "unknown": "Non confirmé"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "Privilégier le micro intégré",
         "description": "Utilisez le micro de cet appareil plutôt que celui des écouteurs pour la dictée et les messages vocaux (hors appels)."

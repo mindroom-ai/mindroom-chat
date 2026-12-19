@@ -811,6 +811,38 @@
         "restartToUpdate": "重启以更新",
         "updateInstallFailed": "无法重启以安装更新，请重试。"
       },
+      "meetingDetection": {
+        "section": "会议检测",
+        "title": "提示转录会议",
+        "description": "当其他应用开始使用这台 Mac 的麦克风时，显示浮动提示。只有你选择转录后才会开始录音。",
+        "keywords": "麦克风，会议，转录，自动，检测，通话，录音，macOS",
+        "destination": "转录保存位置",
+        "private": "私密：保存到 {{name}}。",
+        "shared": "共享：{{name}} 中的成员可以阅读转录。录音开始前，请在浮动提示中确认会话。",
+        "unlisted": "已保存的会话不在列表中。你可以保留、清除或另选一个会话。",
+        "phase": {
+          "off": "关闭",
+          "noRoom": "选择会话",
+          "checking": "正在检查…",
+          "ready": "保存位置已就绪",
+          "unavailable": "不可用"
+        },
+        "reason": {
+          "roomMissing": "此会话暂不可用。",
+          "encrypted": "加密会话无法接收会议转录。",
+          "notJoined": "你已不在此会话中。",
+          "verificationFailed": "MindRoom 无法验证此会话是否可用于转录。",
+          "unsupported": "这台 Mac 不支持会议检测。"
+        },
+        "retry": "重试",
+        "systemAudio": "系统音频",
+        "permission": {
+          "granted": "已允许",
+          "denied": "已拒绝",
+          "restricted": "受限制",
+          "unknown": "未确认"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "优先使用内置麦克风",
         "description": "语音输入或录制语音消息时，使用此设备的麦克风，而非耳机的麦克风（不适用于通话）。"

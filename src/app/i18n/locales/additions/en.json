@@ -827,6 +827,38 @@
         "restartToUpdate": "Restart to update",
         "updateInstallFailed": "Couldn't restart to install the update. Try again."
       },
+      "meetingDetection": {
+        "section": "Meeting detection",
+        "title": "Offer to transcribe meetings",
+        "description": "Show a floating prompt when another app starts using the microphone on this Mac. Recording starts only after you choose to transcribe.",
+        "keywords": "microphone, mic, meeting, transcribe, automatic, detect, call, recording, macOS",
+        "destination": "Transcript destination",
+        "private": "Private: Save to {{name}}.",
+        "shared": "Shared: People in {{name}} can read the transcript. Confirm the conversation in the floating prompt before recording starts.",
+        "unlisted": "The saved conversation is not in the list. You can keep it, clear it, or choose another.",
+        "phase": {
+          "off": "Off",
+          "noRoom": "Choose a conversation",
+          "checking": "Checking…",
+          "ready": "Destination ready",
+          "unavailable": "Unavailable"
+        },
+        "reason": {
+          "roomMissing": "This conversation is not available yet.",
+          "encrypted": "Encrypted conversations cannot receive meeting transcripts.",
+          "notJoined": "You are no longer joined to this conversation.",
+          "verificationFailed": "MindRoom could not verify this conversation for transcription.",
+          "unsupported": "Meeting detection is not supported on this Mac."
+        },
+        "retry": "Retry",
+        "systemAudio": "System Audio",
+        "permission": {
+          "granted": "Allowed",
+          "denied": "Denied",
+          "restricted": "Restricted",
+          "unknown": "Not confirmed"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "Prefer built-in mic",
         "description": "Use this device's mic instead of headphones for dictation and voice messages (not calls)."

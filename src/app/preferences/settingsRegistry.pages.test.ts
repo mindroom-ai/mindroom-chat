@@ -46,7 +46,12 @@ const PAGE_FILES: Record<SettingsPageId, string[]> = {
     'connections/ConnectionsShortcutTile.tsx',
     'computer/ComputerSettings.tsx',
   ],
-  thisMac: ['desktop-access/ThisMacSettingsPage.tsx', 'desktop-access/BrowserControlSection.tsx'],
+  thisMac: [
+    'settings/pages/ThisMac.tsx',
+    'desktop-access/ThisMacDesktopAccessSections.tsx',
+    'desktop-access/BrowserControlSection.tsx',
+    'calls/transcription/MeetingDetectionSettings.tsx',
+  ],
   'mindroom.local-mindroom': ['local-mindroom/LocalMindroom.tsx'],
   'archived-rooms': ['rooms/archive/ArchivedRoomsPage.tsx'],
   'server-accounts': ['server-admin/ServerAccounts.tsx', 'server-admin/ServerAccountDetail.tsx'],

@@ -19,7 +19,6 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { SettingTile } from '../ui/SettingTile';
 import { AdvancedFold } from '../ui/settings/AdvancedFold';
-import { SettingsPageFrame, type SettingsPageProps } from '../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../ui/settings/SettingsSection';
 import { requireOwnedPairedController } from './agentOwnership';
 import {
@@ -53,18 +52,20 @@ type StatusPillInfo = {
 const actionSlot = (stacked: boolean, actions: ReactNode) =>
   stacked ? { children: actions } : { after: actions };
 
-/** Settings -> This Mac: account-scoped controls and device-wide permissions and revoke-all. */
-export function ThisMacSettingsPage(props: SettingsPageProps) {
+/** Account-scoped controls and device-wide permissions and revoke-all. */
+export function ThisMacDesktopAccessSections() {
   const mx = useMatrixClient();
   const accountKey = activeDesktopAccountKey(mx);
-  return <ThisMacSettings key={accountKey} {...props} mx={mx} accountKey={accountKey} />;
+  return <ThisMacDesktopAccessContent key={accountKey} mx={mx} accountKey={accountKey} />;
 }
 
-function ThisMacSettings({
-  requestClose,
+function ThisMacDesktopAccessContent({
   mx,
   accountKey,
-}: SettingsPageProps & { mx: MatrixClient; accountKey: string | null }) {
+}: {
+  mx: MatrixClient;
+  accountKey: string | null;
+}) {
   const dt = useDesktopT();
   const screenSize = useScreenSizeContext();
   const setModalRequest = useSetAtom(desktopAccessModalAtom);
@@ -217,10 +218,7 @@ function ThisMacSettings({
   );
 
   return (
-    <SettingsPageFrame
-      title={dt('featureUi.desktopAccess.settings.title', 'This Mac')}
-      requestClose={requestClose}
-    >
+    <>
       <SettingsSection>
         <SettingTile
           focusId="thisMacAccess"
@@ -535,6 +533,6 @@ function ThisMacSettings({
           </AdvancedFold>
         </>
       )}
-    </SettingsPageFrame>
+    </>
   );
 }

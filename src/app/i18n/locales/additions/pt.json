@@ -843,6 +843,38 @@
         "restartToUpdate": "Reiniciar para atualizar",
         "updateInstallFailed": "Não foi possível reiniciar para instalar a atualização. Tente novamente."
       },
+      "meetingDetection": {
+        "section": "Detecção de reuniões",
+        "title": "Oferecer transcrição de reuniões",
+        "description": "Mostre um aviso flutuante quando outro app começar a usar o microfone neste Mac. A gravação só começa se você escolher transcrever.",
+        "keywords": "microfone, mic, reunião, transcrever, automático, detectar, chamada, gravação, macOS",
+        "destination": "Destino da transcrição",
+        "private": "Privado: salvar em {{name}}.",
+        "shared": "Compartilhado: as pessoas em {{name}} podem ler a transcrição. Confirme a conversa no aviso flutuante antes de iniciar a gravação.",
+        "unlisted": "A conversa salva não está na lista. Você pode mantê-la, limpar a seleção ou escolher outra.",
+        "phase": {
+          "off": "Desativado",
+          "noRoom": "Escolha uma conversa",
+          "checking": "Verificando…",
+          "ready": "Destino pronto",
+          "unavailable": "Indisponível"
+        },
+        "reason": {
+          "roomMissing": "Esta conversa ainda não está disponível.",
+          "encrypted": "Conversas criptografadas não podem receber transcrições de reuniões.",
+          "notJoined": "Você não faz mais parte desta conversa.",
+          "verificationFailed": "O MindRoom não conseguiu verificar esta conversa para transcrição.",
+          "unsupported": "Este Mac não oferece suporte à detecção de reuniões."
+        },
+        "retry": "Tentar novamente",
+        "systemAudio": "Áudio do sistema",
+        "permission": {
+          "granted": "Permitido",
+          "denied": "Negado",
+          "restricted": "Restrito",
+          "unknown": "Não confirmado"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "Preferir o microfone integrado",
         "description": "Use o microfone deste dispositivo em vez do microfone dos fones de ouvido para ditado e mensagens de voz (não para chamadas)."
