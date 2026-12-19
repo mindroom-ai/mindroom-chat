@@ -111,6 +111,12 @@ private extension MindRoomDiagnosticState {
         if let webContentFootprintMb { value["webContentFootprintMb"] = webContentFootprintMb }
         if let webContentJsHeapMb { value["webContentJsHeapMb"] = webContentJsHeapMb }
         if let webContentFootprintAgeMs { value["webContentFootprintAgeMs"] = webContentFootprintAgeMs }
+        if let webContentMemory {
+            value["webContentMemory"] = [
+                "omittedCount": webContentMemory.omittedCount,
+                "readings": webContentMemory.readings.map { ["ageMs": $0.ageMs, "source": $0.source.rawValue, "metrics": $0.metrics] }
+            ]
+        }
         if let preExitResources {
             value["preExitResources"] = [
                 "samples": preExitResources.samples.map { sample -> [String: Any] in

@@ -306,6 +306,39 @@ describe('native diagnostics reader', () => {
     await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
   });
 
+  it('exports allowlisted memory trends with the existing exit evidence', async () => {
+    const readings = [
+      { ageMs: 120_000, source: 'performance', metrics: { javascript_gc_heap_capacity_mb: 20 } },
+      { ageMs: 2_000, source: 'warning', metrics: { compressed_mb: 12, dirty_iosurface_mb: 0 } },
+      {
+        ageMs: 1,
+        source: 'relief',
+        metrics: { res_swap_before_bytes: 2, res_swap_after_bytes: 1 },
+      },
+    ];
+    const webContentMemory = { readings, omittedCount: 52 };
+    mockTerminationDetails({
+      webContentMemory: {
+        ...webContentMemory,
+        readings: readings.map((row) => ({ ...row, pid: 123 })),
+      },
+      webContentFootprintMb: 0,
+    });
+    const snapshot = await readDiagnostics();
+    expect(snapshot.status).toBe('available');
+    expect(snapshot.events[0]?.data).toEqual({ webContentMemory, webContentFootprintMb: 0 });
+  });
+
+  it.each([
+    [{ ageMs: 0, source: 'arbitrary', metrics: { compressed_mb: 1 } }],
+    [{ ageMs: 600_001, source: 'performance', metrics: { compressed_mb: 1 } }],
+    [{ ageMs: 0, source: 'performance', metrics: { arbitrary: 1 } }],
+    [{ ageMs: 0, source: 'relief', metrics: { res_swap_after_bytes: 1 } }],
+  ])('rejects untrusted memory readings %o', (reading) => {
+    mockTerminationDetails({ webContentMemory: { readings: [reading], omittedCount: 0 } });
+    return expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
+  });
+
   it('round-trips a frozen pre-exit trail into the Attach app logs JSON', async () => {
     vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);

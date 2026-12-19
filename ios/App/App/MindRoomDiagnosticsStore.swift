@@ -83,6 +83,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
     var webContentFootprintMb: Int?
     var webContentJsHeapMb: Int?
     var webContentFootprintAgeMs: Int?
+    var webContentMemory: MindRoomWebKitMemory?
     var preExitResources: MindRoomPreExitResources?
 
     var isEmpty: Bool {
@@ -95,7 +96,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
             networkProcessExited == nil && invalidMessage == nil && rbsInvalidationReason == nil &&
             webContentExitDomain == nil && webContentExitCode == nil &&
             webContentFootprintMb == nil && webContentJsHeapMb == nil && webContentFootprintAgeMs == nil &&
-            preExitResources == nil
+            webContentMemory == nil && preExitResources == nil
     }
 
     static func isValidTerminationReason(_ value: String) -> Bool {
@@ -138,7 +139,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
             (webContentFootprintMb.map(safeRange.contains) ?? true) &&
             (webContentJsHeapMb.map(safeRange.contains) ?? true) &&
             (webContentFootprintAgeMs.map(safeRange.contains) ?? true) &&
-            (preExitResources?.isValid ?? true)
+            (webContentMemory?.isValid ?? true) && (preExitResources?.isValid ?? true)
     }
 }
 
@@ -175,7 +176,8 @@ struct MindRoomDiagnosticEvent: Codable, Equatable {
     var isValid: Bool {
         at.isFinite && at >= 0 && monotonicMs.isFinite && monotonicMs >= 0 && sequence >= 0 &&
             sequence <= MindRoomDiagnosticsStore.maximumSafeInteger &&
-            (data?.isValid ?? true) && (data?.preExitResources == nil || name == .webViewTerminated)
+            (data?.isValid ?? true) && (data?.preExitResources == nil || name == .webViewTerminated) &&
+            (data?.webContentMemory == nil || name == .webViewTerminationReason)
     }
 }
 

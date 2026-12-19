@@ -158,7 +158,9 @@ final class WebKitTerminationDetailsTests: XCTestCase {
             XCTAssertEqual(state, MindRoomDiagnosticState(
                 osLogStatus: .available, webkitTerminationReason: .crash,
                 webContentExitDomain: "signal", webContentExitCode: 6,
-                webContentFootprintMb: 42, webContentJsHeapMb: 12, webContentFootprintAgeMs: 3_000
+                webContentFootprintMb: 42, webContentJsHeapMb: 12, webContentFootprintAgeMs: 3_000,
+                webContentMemory: .init(readings: [.init(ageMs: 3_000, source: .performance,
+                    metrics: ["phys_footprint_mb": 42, "javascript_gc_heap_capacity_mb": 12])], omittedCount: 0)
             ), dispatch)
         }
         let legacyDispatch = details(evidence.dropLast() + [log(dispatches[0].message, category: "Loading")])
@@ -199,7 +201,9 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         let expected = MindRoomDiagnosticState(
             osLogStatus: .available, webkitTerminationReason: .exceededMemoryLimit,
             webContentExitDomain: "jetsam", webContentExitCode: 7,
-            webContentFootprintMb: 64, webContentFootprintAgeMs: 250
+            webContentFootprintMb: 64, webContentFootprintAgeMs: 250,
+            webContentMemory: .init(readings: [.init(ageMs: 250, source: .performance,
+                metrics: ["phys_footprint_mb": 64])], omittedCount: 0)
         )
         XCTAssertEqual(
             MindRoomDiagnosticsRecorder.parseTerminationDetails(entries, terminatedAt: secondCallback), expected
@@ -327,6 +331,60 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ))
     }
 
+    func testMemoryTrendUsesTheTerminatedProcessAndKeepsPressureBreakdownsAndRelief() throws {
+        let state = details(Array([
+            log("WebContent[123] WebKit memory usage statistics at time of warning memory pressure notification:",
+                at: -40, category: "MemoryPressure"),
+            log("WebContent[123] javascript_gc_heap_capacity_mb: 54", at: -39.99, category: "MemoryPressure"),
+            log("WebContent[456] javascript_gc_heap_size_mb: 999", at: -39.98, category: "MemoryPressure"),
+            log("WebContent[123] javascript_gc_heap_size_mb: 21\njavascript_gc_heap_extra_memory_size_mb: 8\n" +
+                "javascript_gc_object_count: 75\njavascript_gc_protected_object_count: 2\n" +
+                "document_count: 4\ncompressed_mb: 15\nphys_footprint_mb: 300", at: -39.97, category: "MemoryPressure"),
+            log("WebContent[123] Dirty memory per VM tag at time of warning memory pressure notification:\n" +
+                "  IOSurface: 64 MB in 2 regions\n  invented-tag: 99 MB in 1 regions", at: -39.96, category: "MemoryPressure"),
+            log("WebContent[123] WebKit memory usage statistics at time of critical memory pressure notification:\n" +
+                "phys_footprint_mb: 500", at: -12, category: "MemoryPressure"),
+            log("WebContent[123] Memory pressure relief: Total: res = 1/2/1, res+swap = 500000003/400000001/-100000002",
+                at: -8, category: "MemoryPressure"),
+            log("WebContent[123] WebKit memory usage statistics at time of out of memory death:\n" +
+                "phys_footprint_mb: 600", at: -2, category: "MemoryPressure"),
+            log("WebContent[123] New memory footprint: 612 MB", at: -1, category: "MemoryPressure"),
+            log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -0.5),
+            log("WebContent[123] Current memory footprint: 999 MB", at: -0.25, category: "MemoryPressure"),
+            log("WebContent[456] Current memory footprint: 999 MB", at: 0.1, category: "MemoryPressure")
+        ].reversed()))
+        let trail = try XCTUnwrap(state.webContentMemory)
+        XCTAssertTrue(trail.isValid)
+        XCTAssertEqual(trail.readings.map(\.source), [.warning, .critical, .relief, .oom, .shrink])
+        XCTAssertEqual(trail.readings.map(\.ageMs), [40_000, 12_000, 8_000, 2_000, 1_000])
+        XCTAssertEqual(trail.readings[0].metrics, [
+            "javascript_gc_heap_capacity_mb": 54, "javascript_gc_heap_size_mb": 21,
+            "javascript_gc_heap_extra_memory_size_mb": 8, "javascript_gc_object_count": 75,
+            "javascript_gc_protected_object_count": 2, "document_count": 4,
+            "compressed_mb": 15, "phys_footprint_mb": 300, "dirty_iosurface_mb": 64
+        ])
+        XCTAssertEqual(trail.readings[2].metrics, ["res_swap_before_bytes": 500_000_003, "res_swap_after_bytes": 400_000_001])
+        XCTAssertEqual(state.webContentFootprintMb, 612)
+        XCTAssertNil(state.webContentJsHeapMb)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(trail), as: UTF8.self).contains("invented-tag"))
+    }
+
+    func testMemoryTrendKeepsEarlierBreakdownThroughChurnAndDoesNotGuessPID() throws {
+        let old = log("WebContent[123] Memory usage info dump at MainFrameLoadCompleted\n" +
+                      "javascript_gc_heap_capacity_mb: 32\nphys_footprint_mb: 80", at: -550, category: "PerformanceLogging")
+        let stale = log("WebContent[123] Current memory footprint: 999 MB", at: -601, category: "MemoryPressure")
+        let samples = (1...50).map { log("WebContent[123] Current memory footprint: \($0) MB",
+                                        at: Double($0 - 51), category: "MemoryPressure") }
+        XCTAssertNil(details(samples).webContentMemory)
+        let state = details([stale, old] + samples + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+        let trail = try XCTUnwrap(state.webContentMemory)
+        XCTAssertEqual(trail.readings.first?.ageMs, 550_000)
+        XCTAssertEqual(trail.readings.first?.metrics["javascript_gc_heap_capacity_mb"], 32)
+        XCTAssertEqual(trail.readings.last?.metrics["phys_footprint_mb"], 50)
+        XCTAssertLessThanOrEqual(trail.readings.count, 13)
+        XCTAssertEqual(trail.readings.count + trail.omittedCount, 51)
+    }
+
     func testStandaloneFootprintsAreFreshAndNeverInheritHeapOrUseAnotherPID() {
         let priorLogs = [
             log("WebContent[123] Memory usage info dump\nphys_footprint_mb: 42\njavascript_gc_heap_capacity_mb: 12",
@@ -380,7 +438,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
 
     func testMemoryDumpUsesOnlyTheKnownTerminatedPIDWhenAvailable() {
         let logs = [
-            log("WebContent[123] phys_footprint_mb: 42", at: -5, category: "PerformanceLogging"),
+            log("WebContent[123] Memory usage info dump\nphys_footprint_mb: 42", at: -5, category: "PerformanceLogging"),
             log("WebContent[123] javascript_gc_heap_capacity_mb: 12", at: -4, category: "PerformanceLogging"),
             log("WebContent[123] Memory usage info dump", at: -3, category: "PerformanceLogging"),
             log("WebContent[456] phys_footprint_mb: 21", at: -2, category: "PerformanceLogging"),

@@ -97,7 +97,7 @@ final class MindRoomDiagnosticsRecorder {
         let terminatedAt = now()
         // Let late OSLog entries arrive without blocking Capacitor's reload.
         let scanDeadline = DispatchTime.now() + enrichmentDelay
-        let since = max(launchedAt.addingTimeInterval(-5), terminatedAt.addingTimeInterval(-600))
+        let since = max(launchedAt.addingTimeInterval(-5), terminatedAt.addingTimeInterval(-MindRoomWebKitMemory.windowSeconds))
         let group = enrichmentGroup
         group.enter()
         store.record(name: .webViewTerminationReason, data: data) { [weak self, osLogQueue] sequence in
@@ -130,6 +130,7 @@ final class MindRoomDiagnosticsRecorder {
             data.webContentFootprintMb = details.webContentFootprintMb
             data.webContentJsHeapMb = details.webContentJsHeapMb
             data.webContentFootprintAgeMs = details.webContentFootprintAgeMs
+            data.webContentMemory = details.webContentMemory
         }
     }
 
@@ -220,7 +221,7 @@ final class MindRoomDiagnosticsRecorder {
                 let current: TerminationMarker = (date, marker, pageID, pid, reason)
                 if let previous = webKitExit,
                    continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
-                    webKitExit = (date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
+                    webKitExit = (previous.date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
                 } else if date <= terminatedAt || webKitExit == nil {
                     // Prefer the last marker before the delegate callback. A later
                     // marker is only a fallback, not a replacement for an identified exit.
@@ -238,10 +239,12 @@ final class MindRoomDiagnosticsRecorder {
             .filter { !loggedWebKitPIDs.contains($0.pid) }
             .min { $0.distance < $1.distance }?.pid
 
+        var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt)
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
                 if let terminatedPID,
                    let status = webContentExitStatus(subsystem, category, message, terminatedPID: terminatedPID) {
+                    memoryCutoff = min(memoryCutoff, date)
                     details.webContentExitDomain = status.domain
                     details.webContentExitCode = status.code
                 }
@@ -265,12 +268,14 @@ final class MindRoomDiagnosticsRecorder {
             }
         }
         // Keep the best-effort memory fallback only when no older marker named a PID.
-        if terminatedPID != nil || loggedWebKitPIDs.isEmpty,
-           let dump = latestMemoryDump(ordered, terminatedAt: terminatedAt, terminatedPID: terminatedPID) {
-            details.webContentFootprintMb = dump.footprint
-            details.webContentJsHeapMb = dump.heap
-            let ageMs = terminatedAt.timeIntervalSince(dump.date) * 1_000
-            details.webContentFootprintAgeMs = Int(min(ageMs, Double(MindRoomDiagnosticsStore.maximumSafeInteger)))
+        if terminatedPID != nil || loggedWebKitPIDs.isEmpty {
+            let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, pid: terminatedPID)
+            details.webContentMemory = memory.history
+            if let summary = memory.summary {
+                details.webContentFootprintMb = summary.footprint
+                details.webContentJsHeapMb = summary.heap
+                details.webContentFootprintAgeMs = summary.ageMs
+            }
         }
         return details
     }
@@ -352,63 +357,6 @@ final class MindRoomDiagnosticsRecorder {
         return clampedLogInteger(hex ? number.dropFirst(2) : number, radix: hex ? 16 : 10)
     }
 
-    private struct MemoryDump {
-        let index: Int
-        let date: Date
-        var footprint: Int?
-        var heap: Int?
-    }
-
-    private static func latestMemoryDump(_ ordered: [WebKitLogEntry], terminatedAt: Date, terminatedPID: Int?)
-        -> MemoryDump? {
-        var active: [Int: MemoryDump] = [:]
-        var latest: MemoryDump?
-        var matching: MemoryDump?
-        for (index, (date, subsystem, category, message)) in ordered.enumerated()
-        where date <= terminatedAt && subsystem == webKitSubsystem &&
-              (category == "PerformanceLogging" || category == "MemoryPressure") {
-            guard let marker = message.range(of: "WebContent["),
-                  let end = message[marker.upperBound...].firstIndex(of: "]"),
-                  let pid = Int(message[marker.upperBound..<end]) else { continue }
-            var dump = MemoryDump(index: index, date: date)
-            if let footprint = standaloneFootprintMb(category, message) {
-                dump.footprint = footprint
-            } else if category == "PerformanceLogging" {
-                let footprint = logInteger(after: "phys_footprint_mb: ", in: message)
-                let heap = logInteger(after: "javascript_gc_heap_capacity_mb: ", in: message)
-                let isHeader = message.contains("Memory usage info dump")
-                guard isHeader || footprint != nil || heap != nil else { continue }
-                if !isHeader, let previous = active[pid], date.timeIntervalSince(previous.date) <= 2 { dump = previous }
-                dump.footprint = footprint ?? dump.footprint
-                dump.heap = heap ?? dump.heap
-                active[pid] = dump
-            }
-            if dump.footprint != nil || dump.heap != nil {
-                if dump.index >= (latest?.index ?? -1) { latest = dump }
-                if pid == terminatedPID, dump.index >= (matching?.index ?? -1) { matching = dump }
-            }
-        }
-        return terminatedPID != nil ? matching : latest
-    }
-
-    private static func standaloneFootprintMb(_ category: String, _ message: String) -> Int? {
-        switch category {
-        case "PerformanceLogging":
-            let bytes = message.firstMatch(of: #/PerformanceMonitor::measurePostLoadMemoryUsage: Process was using ([0-9]+) bytes/#)?.1
-            return bytes.flatMap { UInt64($0) }.map { Int($0 / 1_048_576) }
-        case "MemoryPressure":
-            if message.contains("Memory pressure relief: Total:"),
-               let after = message.firstMatch(of: #/res\+swap = [0-9]+\/([0-9]+)\//#)?.1,
-               let bytes = UInt64(after) {
-                return Int(bytes / 1_048_576)
-            }
-            let mb = message.firstMatch(of: #/(?:Current|New) memory footprint: ([0-9]+) MB/#)?.1
-            return mb.flatMap { clampedLogInteger($0, radix: 10) }
-        default:
-            return nil
-        }
-    }
-
     private static func logDigits(after marker: String, in message: String) -> Substring? {
         guard let start = message.range(of: marker)?.upperBound else { return nil }
         let digits = message[start...].prefix { $0.isASCII && $0.isNumber }
@@ -419,7 +367,7 @@ final class MindRoomDiagnosticsRecorder {
         logDigits(after: marker, in: message).flatMap { clampedLogInteger($0, radix: 10) }
     }
 
-    private static func clampedLogInteger(_ digits: Substring, radix: Int) -> Int? {
+    static func clampedLogInteger(_ digits: Substring, radix: Int) -> Int? {
         guard !digits.isEmpty else { return nil }
         var value = 0
         for char in digits {
