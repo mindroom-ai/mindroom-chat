@@ -31,6 +31,7 @@ import {
   composerOfferAtom,
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
+  readStoredMsgDraft,
   discardStagedUpload,
   roomIdToMsgDraftAtomFamily,
   keepStagedFileNames,
@@ -924,13 +925,15 @@ export const useRoomInputAttachments = ({
           const fileName = pasteFileNameOf(item);
           if (fileName) held.add(fileName);
         }
+        const keys = [keptDraftKey, getBlockedCaptionDraftKey(keptDraftKey)];
         return forgetPastesOutsideDraft(userId, keptDraftKey, (name) => {
-          // A recovery can publish after cleanup is scheduled but before its cursor runs.
+          // A recovery can publish before the cursor runs, including from another tab.
           return (
             held.has(name) ||
-            [keptDraftKey, getBlockedCaptionDraftKey(keptDraftKey)].some((key) =>
+            keys.some((key) =>
               getRoomInputPasteMarkerFileNames(store.get(roomIdToMsgDraftAtomFamily(key))).has(name)
-            )
+            ) ||
+            keys.some((key) => getRoomInputPasteMarkerFileNames(readStoredMsgDraft(key)).has(name))
           );
         });
       })

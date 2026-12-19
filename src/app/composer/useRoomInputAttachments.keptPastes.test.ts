@@ -14,6 +14,7 @@ import {
   getBlockedCaptionDraftKey,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
+  readStoredMsgDraft,
   roomIdToMsgDraftAtomFamily,
 } from './roomInputDrafts';
 import {
@@ -89,14 +90,31 @@ afterEach(async () => {
   await clearKeptPastes(USER);
 });
 
+const shareLocalStorage = () => {
+  const saved = new Map<string, string>();
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    },
+  });
+  onTestFinished(() => {
+    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+};
+
 /** A composer opened on the draft a reload restores, with nothing staged. */
 const openRestoredDraft = async (
-  draft = draftWithPaste(),
+  draft: Descendant[] | null = draftWithPaste(),
   store = createStore(),
   threadId?: string
 ) => {
   const key = getRoomInputDraftKey(USER, ROOM_ID, threadId);
-  store.set(roomIdToMsgDraftAtomFamily(key), draft);
+  if (draft) store.set(roomIdToMsgDraftAtomFamily(key), draft);
   // The composer's editor treats a paste chip as an inline void element.
   const editor = withInlineElements(withHistory(createEditor()));
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
@@ -198,20 +216,7 @@ describe('large pastes in a draft restored after a reload', () => {
   });
 
   it('recovers exact paste bytes after the origin draft is pruned', async () => {
-    const saved = new Map<string, string>();
-    const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      value: {
-        getItem: (key: string) => saved.get(key) ?? null,
-        setItem: (key: string, value: string) => saved.set(key, value),
-        removeItem: (key: string) => saved.delete(key),
-      },
-    });
-    onTestFinished(() => {
-      if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
-      else Reflect.deleteProperty(globalThis, 'localStorage');
-    });
+    shareLocalStorage();
     const store = createStore();
     const originKey = getRoomInputDraftKey(USER, ROOM_ID);
     const threadId = '$file1';
@@ -253,6 +258,38 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(JSON.stringify(reopened.editor.children)).not.toContain(LOG.slice(0, 200));
     expect(createStore().get(blocked)).toEqual([]);
   });
+
+  it.each(['normal', 'blocked'])(
+    'keeps another tab’s recovered thread paste (%s)',
+    async (location) => {
+      shareLocalStorage();
+      const threadId = '$cross-tab';
+      const key = getRoomInputDraftKey(USER, ROOM_ID, threadId);
+      const blocked = getBlockedCaptionDraftKey(key);
+      const destination = location === 'blocked' ? blocked : key;
+      const orphan = 'mindroom-paste-000001.txt';
+      const text = `\uFEFF${LOG}\r\nlast line`;
+      const readPaste = async (name: string) =>
+        (await readKeptPasteTexts(USER, [name], key)).get(name);
+      const staleTab = createStore();
+      staleTab.set(roomIdToMsgDraftAtomFamily(blocked), []);
+      await keepPasteText(USER, key, orphan, LOG);
+      await openRestoredDraft([], staleTab, threadId);
+      await expect.poll(() => readPaste(orphan)).toBeUndefined();
+      act(() => renderers.pop()!.unmount());
+
+      const recoveredTab = createStore();
+      await keepPasteText(USER, key, marker.fileName, text);
+      recoveredTab.set(roomIdToMsgDraftAtomFamily(destination), draftWithPaste());
+      await keepPasteText(USER, key, orphan, LOG);
+      const { editor } = await openRestoredDraft(null, staleTab, threadId);
+      expect(isEmptyEditor(editor)).toBe(true);
+      expect(staleTab.get(roomIdToMsgDraftAtomFamily(destination))).toEqual([]);
+      expect(readStoredMsgDraft(destination)).toEqual(draftWithPaste());
+      await expect.poll(() => readPaste(orphan)).toBeUndefined();
+      expect(await readPaste(marker.fileName)).toBe(text);
+    }
+  );
 
   it('does not prune the paste in a blocked caption while the newer thread draft is open', async () => {
     const threadId = '$file1';
