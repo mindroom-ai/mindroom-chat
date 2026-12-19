@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Activity } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { EventType, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -110,13 +111,7 @@ const renderScenario = ({
 } & Partial<
   Pick<
     AllThreadsListProps,
-    | 'columns'
-    | 'foldedSections'
-    | 'sections'
-    | 'pinnedKeys'
-    | 'scrollMemory'
-    | 'scrollMemoryKey'
-    | 'timeBands'
+    'columns' | 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey' | 'timeBands'
   >
 >) => {
   const needsYouKeys = new Set(props.sections?.find(({ id }) => id === 'needsYou')?.rootIds);
@@ -153,77 +148,21 @@ const swipeCard = (shell: HTMLElement, toX = 70) => {
   pointer('pointerup', toX);
 };
 
-const renderBandedColumns = ({
-  today,
-  thisWeek = 14 - today,
-  height = 760,
-}: {
-  today: number;
-  thisWeek?: number;
-  height?: number;
-}) => {
-  vi.useFakeTimers({ toFake: ['Date', 'performance'] });
-  vi.setSystemTime(new Date(2026, 10, 29, 12));
-  vi.stubGlobal('innerHeight', 800);
-  restoreColumns();
-  restoreColumns = stubColumnLayout(height);
+// Use the virtualizer's offsets, but measure a heading and its card separately.
+const standInForColumnMotion = (height: number) => {
   const layout = standInForListMotion();
-  // Use the virtualizer's tile offsets, but measure a heading and its card separately.
   layout.rects.mockImplementation(function rect(this: HTMLElement) {
-    const body = this.closest<HTMLElement>('[data-compact-column-body]');
-    if (!body || this === body) return new DOMRect(0, 0, 320, height);
     if (this.classList.contains(ColumnExtent))
-      return new DOMRect(0, -body.scrollTop, 320, Number.parseFloat(this.style.height));
+      return new DOMRect(0, 0, 320, Number.parseFloat(this.style.height));
     const tile = this.closest<HTMLElement>(`.${CardTile}`);
-    if (!tile) return new DOMRect();
-    const top = Number.parseFloat(tile.style.top) - body.scrollTop;
+    if (!tile) return new DOMRect(0, 0, 320, height);
+    const top = Number.parseFloat(tile.style.top);
     const bandHeight = tile.querySelector('[data-time-band]') ? 30 : 0;
     if (this === tile) return new DOMRect(8, top, 304, 86 + bandHeight);
-    if (this.closest('[data-time-band]')) return new DOMRect(8, top, 304, bandHeight);
+    if (this.hasAttribute('data-time-band')) return new DOMRect(8, top, 304, bandHeight);
     return new DOMRect(8, top + bandHeight, 304, 86);
   });
-  const entries = Array.from({ length: 14 }, (_, i) => {
-    const daysAgo = i < today ? 0 : i < today + thisWeek ? 1 : 7;
-    return entry(ROOM_A, `$banded-${i}`, `Thread ${i}`, {
-      lastActivityTs: Date.now() - daysAgo * 86_400_000 - i * 60_000,
-    });
-  });
-  const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$sent' });
-  const { container, shellOf, rerenderProps } = renderScenario({
-    rooms: [
-      makeRoom(ROOM_A, 'Engineering', {
-        knownRootIds: entries.map(({ threadRootId }) => threadRootId),
-      }),
-    ],
-    entries,
-    sections: [{ id: 'needsYou', rootIds: entries.map(({ key }) => key) }],
-    columns: true,
-    foldedSections: ['done'],
-    timeBands: true,
-    sendStateEvent,
-  });
-  const body = container.querySelector<HTMLElement>('[data-compact-column-body="needsYou"]')!;
-  const motionRow = (index: number) =>
-    shellOf(ROOM_A, entries[index]!.threadRootId).querySelector<HTMLElement>('[data-motion-row]')!;
-  const resolveCard = (index: number) =>
-    act(async () => {
-      const departing = entries[index]!;
-      fireEvent.click(motionRow(index).querySelector('[data-compact-thread-resolve]')!);
-      expect(sendStateEvent).toHaveBeenCalledWith(
-        ROOM_A,
-        MINDROOM_THREAD_TAGS_EVENT,
-        expect.objectContaining({ set_by: ME }),
-        buildPerTagStateKey(departing.threadRootId, 'resolved')
-      );
-      expect(motionRow(index).hasAttribute('data-motion-fold')).toBe(true);
-      rerenderProps({
-        sections: [
-          { id: 'needsYou', rootIds: entries.filter((e) => e !== departing).map(({ key }) => key) },
-          { id: 'done', rootIds: [departing.key] },
-        ],
-      });
-    });
-  return { body, container, entries, layout, motionRow, resolveCard };
+  return layout;
 };
 
 let restoreColumns: () => void;
@@ -237,7 +176,6 @@ afterEach(() => {
   resetPendingThreadTagsForTests();
   restoreColumns();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -551,75 +489,90 @@ describe('AllThreadsList in a Space', () => {
   });
 
   it.each([
-    { today: 7, height: 760, visible: true },
-    { today: 13, height: 640, visible: false },
-  ])(
-    'folds a directly resolved Columns card above a stable date divider (visible: $visible)',
-    async ({ today, height, visible }) => {
-      const { body, container, entries, layout, motionRow, resolveCard } = renderBandedColumns({
-        today,
-        height,
-      });
-      const week = body.querySelector<HTMLElement>('[data-time-band="thisWeek"]')!;
-      const oldLastToday = motionRow(today - 1).getBoundingClientRect();
-      const oldWeek = week.getBoundingClientRect();
-      const cutoff = window.innerHeight * 1.5;
-      expect(body.scrollTop).toBe(0);
-      expect(oldWeek.top).toBeGreaterThan(oldLastToday.bottom);
-      if (visible) expect(oldWeek.bottom).toBeLessThan(height);
-      else expect(oldWeek.top).toBeGreaterThanOrEqual(cutoff);
+    { departing: 2, outcome: 'glides the heading' },
+    { departing: 7, outcome: 'skips the fold when the heading changes owner' },
+  ])('keeps held Columns headings, then $outcome', async ({ departing }) => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] });
+    vi.setSystemTime(new Date(2026, 10, 29, 12));
+    const layout = standInForColumnMotion(700);
+    const entries = Array.from({ length: 14 }, (_, i) => entry(ROOM_A, `$id${i}`, `Thread ${i}`));
+    const needsYouActivityTs = new Map(
+      entries.map(({ key }, i) => [key, Date.now() - (i < 7 ? 0 : 86_400_000) - i * 60_000])
+    );
+    const room = makeRoom(ROOM_A, 'Engineering', {
+      knownRootIds: entries.map(({ threadRootId }) => threadRootId),
+    });
+    const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$sent' });
+    const { container, shellOf, rerenderProps } = renderAllThreadsList({
+      mx: makeFakeListClient([room], sendStateEvent),
+      rooms: [room],
+      entries,
+      props: {
+        columns: true,
+        foldedSections: ['done'],
+        sections: [{ id: 'needsYou', rootIds: [...needsYouActivityTs.keys()] }],
+        needsYouActivityTs,
+      },
+    });
+    const { key, threadRootId } = entries[departing]!;
+    const resolve = shellOf(ROOM_A, threadRootId).querySelector('[data-compact-thread-resolve]')!;
+    const row = resolve.closest('[data-motion-row]')!;
+    const headings = () => [...container.querySelectorAll<HTMLElement>('[data-time-band]')];
+    const before = headings();
+    expect(before.map(({ dataset }) => dataset.timeBand)).toEqual(['today', 'thisWeek']);
+    const liveTs = new Map(needsYouActivityTs);
+    liveTs.delete(key);
+    const sections: CompactThreadSection[] = [
+      { id: 'needsYou', rootIds: [...liveTs.keys()] },
+      { id: 'done', rootIds: [key] },
+    ];
 
-      const movers = [motionRow(3), motionRow(6)];
-      if (visible) movers.push(week, motionRow(today));
-      const starts = new Map<Element, string>();
-      const computed = window.getComputedStyle.bind(window);
-      vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
-        if (element instanceof HTMLElement && element.style.transition === 'none')
-          starts.set(element, element.style.translate);
-        return computed(element, pseudo);
-      });
-      await resolveCard(2);
+    // Publish the live result after Resolve but before the window releases the hard hold.
+    const during = vi.fn();
+    container.addEventListener(
+      'click',
+      () => {
+        for (const needsYouActivityTs of [liveTs, new Map(liveTs)]) {
+          flushSync(() => rerenderProps({ sections, needsYouActivityTs }));
+          during({
+            cued: row.isConnected && row.hasAttribute('data-motion-fold'),
+            headings: before.filter((band) => band.isConnected).length,
+            writes: sendStateEvent.mock.calls.length,
+          });
+        }
+      },
+      { once: true }
+    );
+    const mouse = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+    fireEvent.pointerMove(resolve, mouse);
+    fireEvent.pointerDown(resolve, mouse);
+    fireEvent.pointerUp(resolve, mouse);
+    await act(async () => {
+      fireEvent.click(resolve);
+    });
 
-      const divider = week.getBoundingClientRect();
-      expect(divider.top).toBeLessThan(oldLastToday.bottom);
-      expect(divider.bottom).toBeGreaterThan(oldLastToday.top);
-      if (!visible) {
-        expect(divider.top).toBeLessThan(cutoff);
-        expect(divider.top).toBeGreaterThan(height);
-      }
+    const held = { cued: true, headings: 2, writes: 1 };
+    expect(during.mock.calls).toEqual([[held], [held]]);
+    expect(row.isConnected).toBe(false);
+    const week = headings()[1]!;
+    const survivor = entries[departing + 1]!;
+    if (departing === 7) {
+      expect(before[1]!.isConnected).toBe(false);
+      expect(week.parentElement).toBe(
+        shellOf(ROOM_A, survivor.threadRootId).closest(`.${CardTile}`)
+      );
+      expect(layout.left()).toEqual([]);
+      expect(layout.glided()).toEqual([]);
+    } else {
+      expect(week).toBe(before[1]);
       const copies = layout.left();
       expect(copies).toHaveLength(1);
       expect(copies[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
-      expect(copies[0]?.textContent).toContain(entries[2]!.summaryText);
+      expect(copies[0]?.textContent).toContain(entries[departing]!.summaryText);
       expect(copies[0]?.querySelector('[data-time-band]')).toBeNull();
-      expect(
-        container.querySelector('[data-compact-column="done"][data-collapsed="true"]')
-      ).not.toBeNull();
-      for (const mover of movers) {
-        expect(starts.get(mover)).toBe('0px 90px');
-        expect(mover.style.transition).toContain('700ms');
-        expect(mover.style.transition).toBe(movers[0]!.style.transition);
-        expect(mover.style.translate).toBe('none');
-      }
+      expect(layout.glided()).toContain(week.dataset.motionRow);
+      expect(layout.glided()).toContain(survivor.key);
     }
-  );
-
-  it.each([
-    { today: 7, thisWeek: 7, change: 'transfers to the next card' },
-    { today: 1, thisWeek: 7, change: 'disappears' },
-  ])('does not fold or clone a Columns divider that $change', async ({ today, thisWeek }) => {
-    const { body, layout, motionRow, resolveCard } = renderBandedColumns({ today, thisWeek });
-    const heading = '[data-time-band="today"]';
-    const original = body.querySelector(heading)!;
-    expect(original.parentElement).toBe(motionRow(0).closest(`.${CardTile}`));
-    await resolveCard(0);
-
-    expect(original.isConnected).toBe(false);
-    const current = body.querySelector(heading);
-    if (today === 1) expect(current).toBeNull();
-    else expect(current?.parentElement).toBe(motionRow(1).closest(`.${CardTile}`));
-    expect(layout.left()).toEqual([]);
-    expect(layout.glided()).toEqual([]);
   });
 
   it.each([{ fits: true }, { fits: false }])(
@@ -628,15 +581,7 @@ describe('AllThreadsList in a Space', () => {
       const height = 180;
       restoreColumns();
       restoreColumns = stubColumnLayout(height);
-      const layout = standInForListMotion();
-      // Give jsdom the virtual tiles' actual offsets and the extent that clips them.
-      layout.rects.mockImplementation(function rect(this: HTMLElement) {
-        if (this.classList.contains(ColumnExtent))
-          return new DOMRect(0, 0, 320, Number.parseFloat(this.style.height));
-        const tile = this.closest<HTMLElement>(`.${CardTile}`);
-        if (tile) return new DOMRect(8, Number.parseFloat(tile.style.top), 304, 86);
-        return new DOMRect(0, 0, 320, height);
-      });
+      const layout = standInForColumnMotion(height);
       const a = entry(ROOM_A, '$shared', 'Alpha');
       const b = entry(ROOM_B, '$shared', 'Beta');
       // A third (overscanned) card leaves enough extent for Beta's old position.

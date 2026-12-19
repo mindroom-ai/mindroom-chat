@@ -3,13 +3,9 @@ import { useTranslation } from 'react-i18next';
 import type { CompactTimeBandId } from './compactTimeBands';
 import { TimeBandDivider } from './CompactRoomView.css';
 
-export function CompactTimeBandDivider({
-  band,
-  motionRow,
-}: {
-  band: CompactTimeBandId;
-  motionRow?: string;
-}) {
+type TimeBandDividerProps = { band: CompactTimeBandId; motionRow?: string };
+
+export function CompactTimeBandDivider({ band, motionRow }: TimeBandDividerProps) {
   const { t } = useTranslation();
   return (
     <div

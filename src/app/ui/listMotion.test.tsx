@@ -6,18 +6,9 @@ import { ROW_HEIGHT, ROW_WIDTH, standInForListMotion } from './__tests__/listMot
 import { LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, useListMotion } from './listMotion';
 import { cueListFold } from './listMotionFold';
 
-function List({
-  order,
-  pinned = [],
-  foldOnly = false,
-}: {
-  order: string[];
-  pinned?: string[];
-  foldOnly?: boolean;
-}) {
+function List({ order, pinned = [] }: { order: string[]; pinned?: string[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  const orderKey = [pinned.join(','), order.join(',')].join('|');
-  const motion = useListMotion(ref, orderKey, undefined, foldOnly);
+  const motion = useListMotion(ref, [pinned.join(','), order.join(',')].join('|'));
   const item = (key: string) => (
     <div key={key} data-motion-row={key}>
       <span>{key}</span>
@@ -38,25 +29,6 @@ const row = (key: string) => list().querySelector<HTMLElement>(`[data-motion-row
 const rows = (count: number) => Array.from({ length: count }, (_, index) => `row${index}`);
 const transition = (target: Element, type: string, propertyName: string) =>
   target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { propertyName }));
-
-const renderClipped = (order: string[], viewport: DOMRect) => {
-  const measure = motion.rects.getMockImplementation()!;
-  motion.rects.mockImplementation(function rect(this: HTMLElement) {
-    if (this.dataset.testid === 'viewport') return viewport;
-    if (this.dataset.testid === 'list') return new DOMRect(0, 0, ROW_WIDTH, 5 * ROW_HEIGHT);
-    // A newcomer below every previously occupied slot cannot obstruct those old positions.
-    if (this.dataset.motionRow === 'new')
-      return new DOMRect(0, 4 * ROW_HEIGHT, ROW_WIDTH, ROW_HEIGHT);
-    return measure.call(this);
-  });
-  const column = (keys: string[]) => (
-    <div data-testid="viewport">
-      <List order={keys} foldOnly />
-    </div>
-  );
-  const { rerender } = render(column(order));
-  return (keys: string[]) => rerender(column(keys));
-};
 
 // jsdom doesn't paint the first frame: take a copy of the inline styles at the style flush.
 const observeStarts = () => {
@@ -164,8 +136,8 @@ describe('useListMotion', () => {
     expect(left?.isConnected).toBe(false);
   });
 
-  it.each([false, true])('skips a fold after scroll anchoring (clipped: %s)', (foldOnly) => {
-    const { rerender } = render(<List order={['a', 'b', 'c']} foldOnly={foldOnly} />);
+  it('uses ordinary motion when scroll anchoring shifts the list after a cued removal', () => {
+    const { rerender } = render(<List order={['a', 'b', 'c']} />);
     const departing = row('a');
     const measure = motion.rects.getMockImplementation()!;
     motion.rects.mockImplementation(function rect(this: HTMLElement) {
@@ -180,46 +152,9 @@ describe('useListMotion', () => {
     });
     const clear = cueListFold(departing, () => undefined);
     try {
-      rerender(<List order={['b', 'c']} foldOnly={foldOnly} />);
+      rerender(<List order={['b', 'c']} />);
       expect(motion.glided()).toEqual([]);
-      if (foldOnly) expect(motion.left()).toEqual([]);
-      else expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(false);
-    } finally {
-      clear();
-    }
-  });
-
-  it('does not clone any departure when a clipped list loses two motion rows', () => {
-    const rerender = renderClipped(['resolved', 'keep', 'divider'], new DOMRect(0, 0, 300, 500));
-    const clear = cueListFold(row('resolved'), () => undefined);
-    try {
-      rerender(['keep']);
-      expect(motion.left()).toEqual([]);
-      expect(motion.glided()).toEqual([]);
-    } finally {
-      clear();
-    }
-  });
-
-  it.each([
-    { width: 300, height: 500, folds: false },
-    { width: 300, height: 300, folds: true },
-    { width: 300, height: 0, folds: false },
-    { width: 0, height: 300, folds: false },
-  ])('checks a new row against a $width x $height viewport', ({ width, height, folds }) => {
-    const viewport = new DOMRect(0, 0, width, height);
-    const rerender = renderClipped(['resolved', 'keep', 'tail'], viewport);
-    const clear = cueListFold(row('resolved'), () => undefined);
-    try {
-      rerender(['keep', 'tail', 'new']);
-      if (folds) {
-        expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
-        expect(motion.glided()).toEqual(['keep', 'tail']);
-      } else {
-        expect(motion.left()).toEqual([]);
-        expect(motion.glided()).toEqual([]);
-        expect(row('new').style.transition).toBe('');
-      }
+      expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(false);
     } finally {
       clear();
     }

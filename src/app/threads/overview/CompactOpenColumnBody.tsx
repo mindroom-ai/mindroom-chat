@@ -60,6 +60,7 @@ export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | '
 };
 
 const CARD = '[data-thread-root-id]';
+// A different owner means a different measured tile, not the same heading gliding.
 const timeBandMotionKey = (cardKey: string, band: CompactTimeBandId) =>
   `time-band:${band}:${cardKey}`;
 const SHORT_COLUMN_BUFFER_PX = 512;
@@ -143,7 +144,7 @@ export function CompactOpenColumnBody({
   );
   const offWindow = useMemo(() => {
     if (!bandBeforeId?.size) return ids;
-    // Only a divider still attached to one of this column's cards can be off-window.
+    // Like cards, unmounted headings are still in the list if they keep their owning tile.
     const bandKeys = new Set<string>();
     for (const [key, band] of bandBeforeId) {
       if (ids.has(key)) bandKeys.add(timeBandMotionKey(key, band));
