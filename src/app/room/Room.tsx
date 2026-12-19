@@ -1204,11 +1204,16 @@ function RoomContent() {
     secondShown ?? '',
     ...panels.filter((panel) => panel.open).map((panel) => panel.id),
   ].join('\n');
-  const onCanvasOpen = useOpenCanvasById(client, room, panelContext, uiActions.activate);
+  const {
+    activate: activateUiAction,
+    read: readUiAction,
+    unavailable: uiActionUnavailable,
+    textRequest: uiActionTextRequest,
+  } = uiActions;
+  const onCanvasOpen = useOpenCanvasById(client, room, panelContext, activateUiAction);
 
   // The Canvases page opens its canvas across the whole room; during a call, the conversation shows
   // its request with the reason instead.
-  const { read: readUiAction } = uiActions;
   const openRequestedCanvas = useCallback(
     (event: MatrixEvent) => {
       if (!inCall && readUiAction(event)?.action === 'show_canvas') showCanvas(event, true);
@@ -1489,11 +1494,36 @@ function RoomContent() {
           (!mobile && key === attachmentSlotKey && isJoinedRoom(room))
   );
 
+  const panelExiting = !shown && !!sidePanel;
+  const hostedCanvasId = shownId === 'canvas' ? openCanvasId : undefined;
+  const lastHostedCanvas = useRef<{ roomId: string; eventId: string }>(undefined);
+  useLayoutEffect(() => {
+    if (!panelExiting) {
+      lastHostedCanvas.current = hostedCanvasId ? { roomId, eventId: hostedCanvasId } : undefined;
+    }
+  }, [hostedCanvasId, panelExiting, roomId]);
+  // The outgoing canvas still runs until the slot releases it. Keep its inline page parked,
+  // without treating it as open for the header or for new navigation requests.
+  const timelineCanvasId =
+    panelExiting && lastHostedCanvas.current?.roomId === roomId
+      ? lastHostedCanvas.current.eventId
+      : openCanvasId;
+  const timelineUiActions = useMemo(
+    () => ({
+      activate: activateUiAction,
+      read: readUiAction,
+      unavailable: uiActionUnavailable,
+      textRequest: uiActionTextRequest,
+      openCanvasId: timelineCanvasId,
+    }),
+    [activateUiAction, readUiAction, uiActionUnavailable, uiActionTextRequest, timelineCanvasId]
+  );
+
   const wasBehindPanelRef = useRef(false);
   const visibleWidthRef = useRef(0);
   // The slot still renders the outgoing panel until its exit finishes. Don't let a retiring
   // full-width panel squeeze the conversation beside it, even for one commit.
-  const parked = behindPanel || (!shown && !!sidePanel && wasBehindPanelRef.current);
+  const parked = behindPanel || (panelExiting && wasBehindPanelRef.current);
   useLayoutEffect(() => {
     wasBehindPanelRef.current = parked;
     const box = conversationRef.current;
@@ -1519,7 +1549,7 @@ function RoomContent() {
 
   return (
     <PowerLevelsContextProvider value={powerLevels}>
-      <ChatUiActionContext value={uiActions}>
+      <ChatUiActionContext value={timelineUiActions}>
         <PluginPanelControlsContext value={pluginPanelControls}>
           <SecondThreadContext value={secondThread}>
             <Box

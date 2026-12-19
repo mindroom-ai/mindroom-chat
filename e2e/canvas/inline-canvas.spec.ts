@@ -95,6 +95,63 @@ test('a themed canvas flows flush with the reply and opens by keyboard', async (
   await expect(open).toBeFocused();
 });
 
+test('closing the desktop panel returns its latest input to the only running canvas', async ({
+  context,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const room = await openPanelRoom(context, page);
+  const title = 'Desktop canvas handoff';
+  const channel = 'inline-canvas-handoff';
+  const report = await page.evaluateHandle((channel) => {
+    const live = new WeakSet<Window>();
+    const counts = { inline: 0, panel: 0, overlap: false };
+    const child = (selector: string) =>
+      document.querySelector<HTMLIFrameElement>(selector)?.contentWindow?.frames[0];
+    addEventListener('message', (event) => {
+      if (event.origin !== 'null' || event.data !== channel) return;
+      const inline = child('[data-inline-canvas] iframe');
+      const panel = child('[data-testid="resizable-canvas-panel"] iframe');
+      if (inline && event.source === inline && !live.has(inline)) {
+        live.add(inline);
+        counts.inline++;
+      }
+      if (panel && event.source === panel && !live.has(panel)) {
+        live.add(panel);
+        counts.panel++;
+      }
+      // A sandboxed child must have executed script while both browsing contexts were attached.
+      if (inline && panel && live.has(inline) && live.has(panel)) counts.overlap = true;
+    });
+    return counts;
+  }, channel);
+  await sendInlineCanvas(
+    room,
+    title,
+    `<input id="note" aria-label="Note"><script>
+      const report = () => window.top.postMessage('${channel}', '*');
+      report();
+      setInterval(report, 10);
+    </script>`
+  );
+  const canvas = page.getByRole('group', { name: title, exact: true });
+  const panel = panelLocator(page, 'canvas');
+  const input = (host: typeof panel) =>
+    host.frameLocator('iframe').frameLocator('iframe').getByRole('textbox', { name: 'Note' });
+  await expect.poll(() => report.evaluate((counts) => counts.inline)).toBe(1);
+  await input(canvas).fill('Earlier inline value');
+  await canvas.getByRole('button', { name: 'Open canvas', exact: true }).click();
+  await expect.poll(() => report.evaluate((counts) => counts.panel)).toBe(1);
+  await expect(panel.and(page.locator('[data-panel-motion]'))).toHaveCount(0);
+  await expect(input(panel)).toHaveValue('Earlier inline value');
+  await input(panel).fill('Latest panel value');
+  await panel.getByRole('button', { name: 'Close canvas', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(input(canvas)).toHaveValue('Latest panel value');
+  await expect.poll(() => report.evaluate((counts) => counts.inline)).toBe(2);
+  expect(await report.evaluate((counts) => counts.overlap)).toBe(false);
+});
+
 test.describe('on touch', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
