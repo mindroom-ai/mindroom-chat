@@ -16,7 +16,6 @@ import { OverlayLayer } from '../../ui/OverlayLayer';
 import { revealDirectionControls } from '../../ui/directional';
 import { SplitIcon } from '../../ui/panels/panelIcons';
 import { AttachmentDownloadChip } from '../viewers/AttachmentDownloadChip';
-import { DockButton } from '../viewers/TextViewer.css';
 import { useViewerFrame } from './viewerFrame';
 import { bytesToSize } from '../../lib/common';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
@@ -94,7 +93,7 @@ export function DockAttachmentButton({ descriptor }: { descriptor: AttachmentDes
   return (
     <Chip
       type="button"
-      className={compactInHeader ? DockButton : undefined}
+      data-compact-dock={compactInHeader || undefined}
       aria-label={compactInHeader ? label : undefined}
       title={compactInHeader ? label : undefined}
       radii="300"

@@ -107,7 +107,10 @@ export const TextViewer = as<'div', TextViewerProps>(
         <Header
           size="400"
           appearance="inherit"
-          className={classNames(css.TextHeader, embeddedControls && css.EmbeddedControlsHeader)}
+          className={classNames(
+            css.TextHeader,
+            embeddedControls ? css.EmbeddedControlsHeader : undefined
+          )}
         >
           {!embedded && (
             <Text className={css.Title} title={shownName} truncate size="H4" {...ownDirectionLine}>

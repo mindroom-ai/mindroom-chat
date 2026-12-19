@@ -80,14 +80,14 @@ export const CloseButton = style({});
 globalStyle(`${CloseButton} > svg`, { inlineSize: toRem(26), blockSize: toRem(26) });
 
 // Keep the labelled Dock chip in load statuses, but show only its icon in a text header.
-export const DockButton = style({});
-globalStyle(`${DockButton} > svg`, { display: 'none' });
-globalStyle(`${action}.${DockButton}`, {
+const compactDock = '[data-compact-dock]';
+globalStyle(`button${compactDock} > svg`, { display: 'none' });
+globalStyle(`${action}${compactDock}`, {
   paddingInline: 0,
   color: color.SurfaceVariant.OnContainer,
 });
-globalStyle(`${HeaderActions} > ${DockButton} > svg`, { display: 'block' });
-globalStyle(`${HeaderActions} > ${DockButton} > span`, { display: 'none' });
+globalStyle(`${HeaderActions} > button${compactDock} > svg`, { display: 'block' });
+globalStyle(`${HeaderActions} > button${compactDock} > span`, { display: 'none' });
 
 // The code canvas fills the scroll area, gutter and empty space below short text included.
 export const TextViewerContent = style({
