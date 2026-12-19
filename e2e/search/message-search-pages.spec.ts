@@ -329,6 +329,8 @@ const checkPaging = async (page: Page, touch: boolean, shot: string) => {
   await expect(page.getByRole('status').filter({ hasText: `${HITS} results` })).toBeVisible();
 };
 
+// Classic scrollbars, as desktop browsers show them.
+test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 test.describe.configure({ timeout: 240_000 });
 
 test.beforeAll(async () => {
@@ -340,8 +342,7 @@ test.beforeAll(async () => {
   );
 });
 
-test('room picker actions do not submit the search form @webkit', async ({ page }) => {
-  await page.setViewportSize(DESKTOP);
+const checkRoomPickerActions = async (page: Page) => {
   await login(page);
   await page.goto(searchPath(seeded!.word));
   const input = page.getByRole('searchbox', { name: 'Search Messages', exact: true });
@@ -373,11 +374,19 @@ test('room picker actions do not submit the search form @webkit', async ({ page 
   await expect(root).toHaveAttribute('data-search-submits', '0');
   await input.press('Enter');
   await expect(root).toHaveAttribute('data-search-submits', '1');
+};
+
+test('room picker actions do not submit the search form', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await checkRoomPickerActions(page);
+});
+
+test('WebKit room picker actions do not submit the search form', async () => {
+  test.skip(!WEBKIT_EXECUTABLE, 'PLAYWRIGHT_WEBKIT_EXECUTABLE not set');
+  await onWebKitPage({ viewport: DESKTOP }, checkRoomPickerActions);
 });
 
 test.describe('L1-F019 every page of hits', () => {
-  test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
-
   test('desktop: scrolling to the end loads every page and the total shows', async ({ page }) => {
     await page.setViewportSize(DESKTOP);
     await checkPaging(page, false, 'paging-desktop');
@@ -451,8 +460,6 @@ const checkPlaceholderHits = async (page: Page, shot: string) => {
 };
 
 test.describe('L1-F020 hits by their latest edit', () => {
-  test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
-
   test('desktop: a reply edited away from "Thinking" is not a hit; previews are plain', async ({
     page,
   }) => {
