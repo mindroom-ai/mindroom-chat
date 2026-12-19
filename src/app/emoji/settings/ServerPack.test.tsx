@@ -3,6 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImagePack } from '../custom/ImagePack';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
+import { SettingTile } from '../../ui/SettingTile';
 import { ServerPack } from './ServerPack';
 
 const ALICE = '@alice:example.org';
@@ -123,6 +124,23 @@ describe('ServerPack', () => {
     await click(buttons('View')[1]!);
 
     expect(onViewPack).toHaveBeenLastCalledWith(overflow);
+  });
+
+  it.each(['', '   '])('titles the View tile for a blank pack name (%j)', async (name) => {
+    const pack = livePack('', name);
+    hooks.useRoomImagePacks.mockReturnValue([pack]);
+    const { onViewPack } = renderSection();
+
+    expect(buttons('View')).toHaveLength(1);
+    const view = buttons('View')[0]!;
+    const tile = renderer!.root
+      .findAllByType(SettingTile)
+      .find((row) => row.findAllByType('button').includes(view));
+    expect(tile?.props.title).toBe('Server Emoji');
+
+    await click(view);
+
+    expect(onViewPack.mock.calls[0]?.[0]).toBe(pack);
   });
 
   it.each([
