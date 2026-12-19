@@ -79,7 +79,8 @@ export const TextBlock = style({
   display: 'flex',
   flexDirection: 'column',
   flexShrink: 1,
-  minHeight: 0,
+  // Leave a readable text scrollport; the dialog scrolls if the whole stack cannot fit.
+  minHeight: toRem(64),
   overflowY: 'auto',
   rowGap: space.S100,
   paddingInline: space.S400,

@@ -285,6 +285,55 @@ test.describe('coarse Quick tour footer', () => {
   });
 });
 
+test.describe('zoomed coarse Quick tour', () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: true, reducedMotion: 'reduce' });
+
+  for (const [lang, direction] of [
+    ['en', 'ltr'],
+    ['ar', 'rtl'],
+  ] as const) {
+    test(`keeps the zoomed Quick tour explanation readable in ${lang} @webkit`, async ({
+      page,
+    }) => {
+      const dialog = await openTour(page, `level=quick&zoom=150&lang=${lang}`);
+      await expect(page.locator('html')).toHaveAttribute('dir', direction);
+      const next = dialog.locator('[data-tour-action="next"]');
+      for (let step = 1; step < QUICK_STEP_COUNT; step += 1) await next.click();
+      const done = dialog.locator('[data-tour-action="done"]');
+      await expect(done).toBeFocused();
+
+      const explanation = dialog.locator('[aria-live="polite"] h3 + span');
+      const { clips, lines } = await explanation.evaluate((node) => {
+        node.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+        const clips = [{ x: 0, y: 0, width: innerWidth, height: innerHeight }];
+        for (let el = node.parentElement; el; el = el.parentElement) {
+          const dialog = el.hasAttribute('data-tour-dialog');
+          if (dialog || getComputedStyle(el).overflowY === 'auto') {
+            const { x, y, width, height } = el.getBoundingClientRect();
+            clips.push({ x, y, width, height });
+          }
+          if (dialog) break;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = Array.from(range.getClientRects(), ({ x, y, width, height }) => ({
+          x,
+          y,
+          width,
+          height,
+        }));
+        return { clips, lines };
+      });
+      const hasLine = lines.some(
+        (line) => line.width > 0 && line.height > 0 && clips.every((box) => inside(line, box, 0))
+      );
+      expect.soft(hasLine, JSON.stringify({ clips, lines })).toBe(true);
+      await done.click();
+      await expect(page.locator('body')).toHaveAttribute('data-tour-closed', 'done');
+    });
+  }
+});
+
 test('the spotlight is on the check of a card while the scene of Resolve plays', async ({
   page,
 }) => {
