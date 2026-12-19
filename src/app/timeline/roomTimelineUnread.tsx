@@ -139,7 +139,7 @@ export function UnreadActions({
   onMarkAsRead,
 }: {
   onJumpToUnread: () => void;
-  onMarkAsRead: () => void;
+  onMarkAsRead?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -154,11 +154,13 @@ export function UnreadActions({
         label={t('mindroomUi.threads.mindroomRoomTimeline.jumpToUnread')}
         onSelect={onJumpToUnread}
       />
-      <FloatingAction
-        icon={Icons.CheckTwice}
-        label={t('mindroomUi.threads.mindroomRoomTimeline.markAsRead')}
-        onSelect={onMarkAsRead}
-      />
+      {onMarkAsRead && (
+        <FloatingAction
+          icon={Icons.CheckTwice}
+          label={t('mindroomUi.threads.mindroomRoomTimeline.markAsRead')}
+          onSelect={onMarkAsRead}
+        />
+      )}
     </div>
   );
 }

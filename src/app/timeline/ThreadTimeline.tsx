@@ -107,6 +107,8 @@ import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
+import { UnreadActions } from './roomTimelineUnread';
+import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
@@ -1454,6 +1456,29 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       load: threadPagination.paginateBackForFind,
     },
   });
+  const unreadJump = useThreadJumpToUnread({
+    visit: `${visit}|${viewMode}`,
+    room,
+    threadId,
+    thread: threadState.thread,
+    viewerId,
+    bare: visitOpensAtLatest && !forkAt,
+    ready: !hideOpeningThreadRows && threadTailLoaded,
+    findOpen: find.open,
+    rows: ownThreadEvents,
+    isHidden: (event) =>
+      isReplyAboveRowHidden(event) ||
+      threadHiddenIds.has(event.getId() ?? '') ||
+      closedBreakKeys.has(event.getId() ?? '') ||
+      isTurnQuietMarker(event),
+    scrollElement,
+    rangeStart: virtualizer.range?.startIndex,
+    indexOf: (id) => (threadEventIndexMap.get(id) ?? -1) + threadLeadingOffset,
+    hasOlder: showThreadLoadOlder,
+    loadOlder: threadPagination.paginateBackForFind,
+    openFold: turnFolds.openForEvent,
+    targets: session.targets,
+  });
   useThreadAutoPaginateBack({
     scrollElement,
     virtualizerRef,
@@ -1662,7 +1687,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           />
         )
       }
+      unreadActions={
+        unreadJump.shown && <UnreadActions onJumpToUnread={() => void unreadJump.jump()} />
+      }
       onJumpToLatest={() => {
+        unreadJump.dismiss();
         const target = session.targets.getPending();
         if (target?.restoreOffset !== undefined) session.targets.discard(target.requestId);
         readingPlace.current?.finish();

@@ -62,17 +62,31 @@ const openThread = async (
     );
     if (i === 0 && !read) {
       // An unthreaded receipt retains its timestamp even before the target has hydrated.
-      await postReadReceipt(homeserver, reader.accessToken, roomId, ids[0]!, staged ? undefined : root);
+      await postReadReceipt(
+        homeserver,
+        reader.accessToken,
+        roomId,
+        ids[0]!,
+        staged ? undefined : root
+      );
     }
   }
   /* eslint-enable no-await-in-loop */
   const newest = ids.at(-1)!;
   if (read) await postReadReceipt(homeserver, reader.accessToken, roomId, newest, root);
   const served = new Set<string>();
+  let olderAvailable = false;
   if (staged) {
     await page.route(withheldEventPaths, withholdEvents(new Set(ids.slice(0, -20))));
     await page.route(threadRelations(root), async (route) => {
       const url = new URL(route.request().url());
+      if (url.searchParams.has('from') && !olderAvailable) {
+        await route.fulfill({
+          status: 503,
+          json: { errcode: 'M_UNKNOWN', error: 'History pending' },
+        });
+        return;
+      }
       url.searchParams.set('limit', '20');
       const response = await route.fetch({ url: url.href });
       const { chunk } = (await response.json()) as { chunk: { event_id: string }[] };
@@ -95,16 +109,23 @@ const openThread = async (
   await expect(row(page, newest)).toBeInViewport({ ratio: 1, timeout: 30_000 });
   await expect.poll(() => gapToLatest(scrollBox(page))).toBeLessThanOrEqual(landedPx);
   if (!read) await expect.poll(() => receipts.acknowledged).toContain(newest);
-  return { first: ids[1]!, served };
+  return {
+    first: ids[1]!,
+    served,
+    releaseOlder: () => {
+      olderAvailable = true;
+    },
+  };
 };
 
 const jumpFromLatest = async (page: Page) => {
-  const { first, served } = await openThread(page, { count: 62, staged: true });
+  const { first, served, releaseOlder } = await openThread(page, { count: 32, staged: true });
   expect(served.has(first), 'first unread not fetched on open').toBe(false);
   await expect(row(page, first)).toHaveCount(0);
   await expect(pill(page)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Mark as Read', exact: true })).toHaveCount(0);
   const url = page.url();
+  releaseOlder();
   await pill(page).click();
   await expect.poll(() => distanceFromReadableTop(row(page, first))).toBeLessThanOrEqual(landedPx);
   expect(served.has(first), 'click back-paginates').toBe(true);
@@ -135,7 +156,9 @@ for (const [name, options] of [
   });
 }
 
-test('keeps the pill after the opening receipt until scrolling reaches the first unread', async ({ page }) => {
+test('keeps the pill after the opening receipt until scrolling reaches the first unread', async ({
+  page,
+}) => {
   const { first } = await openThread(page, { count: 18 });
   await expect(pill(page)).toBeVisible();
   const box = scrollBox(page);

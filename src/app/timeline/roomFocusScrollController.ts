@@ -438,7 +438,8 @@ const useThreadJumpTarget = (o: Options) => {
     if (!threadId) return;
     const target = threadTargets.getPending();
     if (!target) return;
-    const { requestId, eventId, restoreOffset } = target;
+    const { requestId, eventId, restoreOffset, align } = target;
+    const startsAtTop = align === 'start' || restoreOffset !== undefined;
     if (restoreOffset !== undefined && threadUserScrolled) {
       threadTargets.complete(requestId, false);
       return;
@@ -457,13 +458,14 @@ const useThreadJumpTarget = (o: Options) => {
       cancelThreadBottomSettle?.();
       scrollToElement(
         row,
-        restoreOffset === undefined
+        !startsAtTop
           ? { align: 'center', behavior: 'instant', stopInView: true }
           : {
               align: 'start',
               behavior: 'instant',
               // A wrapped row can shrink enough that the old offset hides it entirely.
-              offset: restoreOffset <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
+              offset:
+                (restoreOffset ?? 0) <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
             }
       );
     }
@@ -471,8 +473,7 @@ const useThreadJumpTarget = (o: Options) => {
       threadTargets.complete(requestId, !!row);
       return;
     }
-    if (restoreOffset === undefined) scrollThreadEventIntoView?.(eventId);
-    else scrollThreadEventIntoView?.(eventId, 'start');
+    scrollThreadEventIntoView?.(eventId, startsAtTop ? 'start' : undefined);
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
