@@ -29,6 +29,7 @@ const pill = (page: Page) => page.getByRole('button', { name: 'Jump to Unread', 
 const row = (page: Page, id: string) => scrollBox(page).locator(`[data-message-id="${id}"]`);
 const landedPx = 4;
 const stagedPageSize = 20;
+const findQuery = 'Lighthouse telemetry';
 
 test.use({ viewport: { width: 1200, height: 760 } });
 test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
@@ -41,12 +42,14 @@ const openThread = async (
     staged = false,
     roomReceiptAfter,
     pageSize = stagedPageSize,
+    findMatches = false,
   }: {
     count: number;
     read?: boolean;
     staged?: boolean;
     roomReceiptAfter?: number;
     pageSize?: number;
+    findMatches?: boolean;
   }
 ) => {
   const stamp = Date.now();
@@ -72,10 +75,11 @@ const openThread = async (
       roomReceiptAfter !== undefined && (i > receiptAfter || pageSize > stagedPageSize)
         ? '\nLeave space between pots.\nWater again tomorrow.'
         : '';
+    const match = findMatches && (i === 1 || i === count) ? ` ${findQuery}.` : '';
     ids.push(
       await sendRoomMessage(homeserver, writer.accessToken, roomId, {
         msgtype: 'm.text',
-        body: `Seedling ${i + 1} is ready.${notes}`,
+        body: `Seedling ${i + 1} is ready.${notes}${match}`,
         ...threadRelation(root, ids.at(-1)),
       })
     );
@@ -146,6 +150,7 @@ const openThread = async (
   if (!read) await expect.poll(() => receipts.acknowledged).toContain(newest);
   return {
     first: ids[receiptAfter + 1]!,
+    newest,
     firstLoaded: ids.at(-pageSize)!,
     lastRead: ids[receiptAfter]!,
     olderCursor,
@@ -283,12 +288,19 @@ for (const action of ['scroll', 'click'] as const) {
 }
 
 test('hides the jump while Find is open and restores it when Find closes', async ({ page }) => {
-  await openThread(page, { count: 18 });
+  const { first, newest } = await openThread(page, { count: 18, findMatches: true });
   await expect(pill(page)).toBeVisible();
   await page.keyboard.press('ControlOrMeta+f');
   const find = page.getByRole('searchbox', { name: 'Find in conversation' });
   await expect(find).toBeFocused();
   await expect(pill(page)).toHaveCount(0);
+  await find.fill(findQuery);
+  await expect(page.getByText('1 of 2', { exact: true })).toBeVisible();
+  await expect(row(page, first)).toBeInViewport({ ratio: 1 });
+  await find.press('Enter');
+  await expect(page.getByText('2 of 2', { exact: true })).toBeVisible();
+  await expect(row(page, newest)).toBeInViewport({ ratio: 1 });
+  await expect(row(page, first)).not.toBeInViewport();
   await find.press('Escape');
   await expect(find).toHaveCount(0);
   await expect(pill(page)).toBeVisible();
