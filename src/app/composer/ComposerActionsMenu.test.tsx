@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Icons } from 'folds';
 import { getDefaultStore } from 'jotai';
 import type { ReactNode } from 'react';
+import { createEditor } from 'slate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   conversationBehindPanelAtom,
@@ -12,13 +13,26 @@ import {
   ConversationViewContext,
   shownConversationViewsAtom,
 } from '../navigation/conversationView';
-import { DEBUG_MODE_KEY } from '../diagnostics/debugMode';
+import { DEBUG_MODE_KEY, setDebugModeEnabled } from '../diagnostics/debugMode';
 import { ComposerActionsMenu } from './ComposerActionsMenu';
 
 // jsdom lays nothing out, so the trap would find no control to hold.
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
+
+// Exercise the real debug subscription without starting or clearing any recorders.
+vi.mock('../diagnostics/flightRecorder', () => ({
+  FLIGHT_RECORDER_CURRENT_KEY: 'test.flight.current',
+  FLIGHT_RECORDER_ABNORMAL_KEY: 'test.flight.abnormal',
+  installFlightRecorder: () => () => undefined,
+}));
+vi.mock('../diagnostics/deepTrace', () => ({
+  initializeDeepTraceRecorder: vi.fn(),
+  setDeepTraceEnabled: vi.fn(async () => true),
+  clearDeepTrace: vi.fn(async () => undefined),
+}));
+vi.mock('../diagnostics/memorySampler', () => ({ startMemorySampler: vi.fn() }));
 
 const store = getDefaultStore();
 
@@ -52,10 +66,91 @@ const openMenu = (
   fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
 };
 
-const entryNames = () =>
-  Array.from(screen.getByRole('menu').querySelectorAll('[role^="menuitem"]'), (entry) =>
+const entryNames = (name?: string) =>
+  Array.from(screen.getByRole('menu', { name }).querySelectorAll('[role^="menuitem"]'), (entry) =>
     entry.textContent?.trim()
   );
+
+describe('attachment choices', () => {
+  it('opens the Home file picker directly while debug mode is off', () => {
+    const onAttach = vi.fn();
+    render(<ComposerActionsMenu attachOnly onAttach={onAttach} onAttachAppLogs={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Attach files' });
+    expect(button.getAttribute('aria-haspopup')).toBeNull();
+
+    fireEvent.click(button);
+    expect(onAttach).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it.each(['Home', 'desktop', 'phone'])(
+    'runs both attachment choices synchronously and preserves focus behavior on %s',
+    (surface) => {
+      window.localStorage.setItem(DEBUG_MODE_KEY, '1');
+      const beforeClose = () => expect(screen.getByRole('menu')).toBeDefined();
+      const onAttach = vi.fn(beforeClose);
+      const onAttachAppLogs = vi.fn(beforeClose);
+      const callbacks = { onAttach, onAttachAppLogs };
+      const desktop = surface === 'desktop';
+      render(
+        surface === 'Home' ? (
+          <ComposerActionsMenu attachOnly {...callbacks} />
+        ) : (
+          <ComposerActionsMenu
+            {...callbacks}
+            editorOnTriggerDismiss={desktop ? createEditor() : undefined}
+          />
+        )
+      );
+      const name = surface === 'Home' ? 'Attach' : 'More actions';
+      const trigger = screen.getByRole('button', { name });
+      expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+
+      for (const [label, callback] of [
+        ['Attach app logs', onAttachAppLogs],
+        ['Attach files', onAttach],
+      ] as const) {
+        fireEvent.click(trigger);
+        expect(entryNames(name)).toEqual(['Attach files', 'Attach app logs']);
+        expect(callback).not.toHaveBeenCalled();
+        const entry = screen.getByRole('menuitem', { name: label });
+        entry.focus();
+        expect(document.activeElement).toBe(entry);
+        fireEvent.click(entry);
+        expect(callback).toHaveBeenCalledOnce();
+        expect(screen.queryByRole('menu')).toBeNull();
+        expect(document.activeElement).toBe(desktop ? trigger : document.body);
+      }
+    }
+  );
+
+  it('follows live debug changes for Home and a conversation without optional controls', async () => {
+    const callbacks = { onAttach: vi.fn(), onAttachAppLogs: vi.fn() };
+    render(
+      <>
+        <ComposerActionsMenu attachOnly {...callbacks} />
+        <ComposerActionsMenu {...callbacks} />
+      </>
+    );
+    expect(screen.getByRole('button', { name: 'Attach files' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(entryNames()).toEqual(['Attach files']);
+
+    await act(async () => {
+      await setDebugModeEnabled(true);
+    });
+    expect(screen.getByRole('button', { name: 'Attach' }).getAttribute('aria-haspopup')).toBe(
+      'menu'
+    );
+    expect(entryNames()).toEqual(['Attach files', 'Attach app logs']);
+
+    await act(async () => {
+      await setDebugModeEnabled(false);
+    });
+    expect(screen.getByRole('button', { name: 'Attach files' })).toBeDefined();
+    expect(entryNames()).toEqual(['Attach files']);
+  });
+});
 
 describe('the composer actions menu', () => {
   it('keeps desktop formatting and Emoji outside the menu and names the voice shortcut', () => {

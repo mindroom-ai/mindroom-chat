@@ -5,6 +5,7 @@ import type { Editor } from 'slate';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import { MenuEntry } from '../ui/MenuEntry';
 import { useDebugMode } from '../diagnostics/useDebugMode';
+import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerMenuButton } from './ComposerMenuButton';
 import * as css from './RoomInput.css';
 
@@ -17,14 +18,12 @@ export type ComposerExtraVoiceAction = {
   afterClose?: (clickCount: number) => void;
 };
 
-type ComposerActionsMenuProps = {
+type ConversationActions = {
+  attachOnly?: false;
   icon?: IconSrc;
   editorOnTriggerDismiss?: Editor;
   triggerButtonRef?: RefObject<HTMLButtonElement | null>;
   formattingOpen?: boolean;
-  onAttach(): void;
-  /** Stages this device's diagnostics as a file; offered while debug mode is on. */
-  onAttachAppLogs(): void;
   onToggleFormatting?: () => void;
   /** Opens the emoji board at the given place, the "More actions" button. */
   onEmoji?: (anchor: RectCords) => void;
@@ -34,28 +33,42 @@ type ComposerActionsMenuProps = {
   voiceAction?: ComposerExtraVoiceAction;
 };
 
+type ComposerActionsMenuProps = {
+  onAttach(): void;
+  /** Stages this device's diagnostics as a file; offered while debug mode is on. */
+  onAttachAppLogs(): void;
+} & ({ attachOnly: true } | ConversationActions);
+
 /**
- * The conversation composer's attachment and action menu. Phones also shelve Formatting and
- * Emoji here to leave more room for text.
+ * Home opens the file picker directly unless debug mode adds the logs choice.
+ * Conversations keep More actions, with Formatting and Emoji shelved there on phones.
  */
-export function ComposerActionsMenu({
-  icon = Icons.PlusCircle,
-  editorOnTriggerDismiss,
-  triggerButtonRef,
-  formattingOpen,
-  onAttach,
-  onAttachAppLogs,
-  onToggleFormatting,
-  onEmoji,
-  onCreatePoll,
-  voiceAction,
-}: ComposerActionsMenuProps) {
+export function ComposerActionsMenu(props: ComposerActionsMenuProps) {
   const { t } = useTranslation();
   const debugMode = useDebugMode();
+  const { attachOnly, onAttach, onAttachAppLogs } = props;
+
+  if (attachOnly && !debugMode) {
+    return (
+      <ComposerIconButton label={t('composer.attach')} icon={Icons.PlusCircle} onPress={onAttach} />
+    );
+  }
+
+  const {
+    icon = Icons.PlusCircle,
+    editorOnTriggerDismiss,
+    triggerButtonRef,
+    formattingOpen,
+    onToggleFormatting,
+    onEmoji,
+    onCreatePoll,
+    voiceAction,
+  } = attachOnly ? {} : props;
+  const attachmentOptions = editorOnTriggerDismiss ? { restoreTriggerFocus: true } : undefined;
 
   return (
     <ComposerMenuButton
-      label={t('composer.moreActions')}
+      label={t(attachOnly ? 'composer.attachMenu' : 'composer.moreActions')}
       icon={icon}
       editorOnTriggerDismiss={editorOnTriggerDismiss}
       triggerButtonRef={triggerButtonRef}
@@ -67,7 +80,7 @@ export function ComposerActionsMenu({
             className={css.ComposerMenuItem}
             label={t('composer.attach')}
             icon={Icons.Attachment}
-            onSelect={choose(onAttach, { restoreTriggerFocus: !!editorOnTriggerDismiss })}
+            onSelect={choose(onAttach, attachmentOptions)}
           />
           {debugMode && (
             <MenuEntry
@@ -75,7 +88,7 @@ export function ComposerActionsMenu({
               className={css.ComposerMenuItem}
               label={t('composer.attachAppLogs')}
               icon={Icons.File}
-              onSelect={choose(onAttachAppLogs, { restoreTriggerFocus: !!editorOnTriggerDismiss })}
+              onSelect={choose(onAttachAppLogs, attachmentOptions)}
             />
           )}
           {onCreatePoll && (
