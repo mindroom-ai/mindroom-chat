@@ -245,26 +245,31 @@ test.describe('finished workflow receipt touch ownership', () => {
         await expect(toggle).toHaveAttribute('aria-expanded', 'false');
         await expect(panel).toHaveCount(0);
 
-        const documentDir = dir === 'rtl' ? 'ltr' : 'rtl';
-        await receipt.evaluate(
-          (card, { documentDir, zoom }) => {
-            document.documentElement.dir = documentDir;
+        // The fixture renders after i18n sets the document direction for the selected language.
+        await page.evaluate(
+          ({ dir, zoom }) => {
+            document.documentElement.dir = dir;
             document.documentElement.style.fontSize = `${zoom}%`;
-            // Let the fixture's local direction override the timeline's document direction rule.
-            card.style.direction = 'inherit';
           },
-          { documentDir, zoom: PAGE_ZOOM_MIN }
+          { dir, zoom: PAGE_ZOOM_MIN }
         );
         expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
         await graph.scrollIntoViewIfNeeded();
 
-        const { x, y, direction, rootDir } = await graph.evaluate((button, aim) => {
+        const { x, y, direction, rootDir, stable } = await graph.evaluate(async (button, aim) => {
           const header = button.parentElement!;
-          const direction = getComputedStyle(header).direction;
+          const measure = () => ({
+            row: header.getBoundingClientRect(),
+            box: button.getBoundingClientRect(),
+            direction: getComputedStyle(header).direction,
+            rootDir: document.documentElement.dir,
+          });
+          const first = measure();
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          const second = measure();
+          const { row, box, direction, rootDir } = second;
           const rtl = direction === 'rtl';
-          const row = header.getBoundingClientRect();
-          const box = button.getBoundingClientRect();
           const graphEnd = rtl ? box.left : box.right;
           const rowEnd = rtl ? row.left : row.right;
           const x = {
@@ -276,18 +281,24 @@ test.describe('finished workflow receipt touch ownership', () => {
             x,
             y: Math.round(box.top + box.height / 2),
             direction,
-            rootDir: document.documentElement.dir,
+            rootDir,
+            stable: JSON.stringify(first) === JSON.stringify(second),
           };
         }, point);
-        expect(rootDir).toBe(documentDir);
+        expect(rootDir).toBe(dir);
         expect(direction).toBe(dir);
+        expect(stable, 'Receipt and Graph bounds stay stable across frames').toBe(true);
         const opensGraph = point === 'graph-inline-end';
         const action = opensGraph ? graph : toggle;
         const cssHit = await action.evaluate(
-          (button, { x, y }) => document.elementFromPoint(x, y)?.closest('button') === button,
+          (button, { x, y }) => ({
+            ownedByAction: document.elementFromPoint(x, y)?.closest('button') === button,
+            rootDir: document.documentElement.dir,
+            direction: getComputedStyle(button.parentElement!).direction,
+          }),
           { x, y }
         );
-        expect(cssHit).toBe(true);
+        expect(cssHit).toEqual({ ownedByAction: true, rootDir: dir, direction: dir });
         const inputs = await action.evaluateHandle((button) => {
           const seen: string[] = [];
           const record = (event: Event) => {
