@@ -350,6 +350,15 @@ test('keeps a staged standalone Canvas on resume while an untouched Canvas yield
   await allowActiveRunsState(HOMESERVER, viewer.accessToken, roomId);
   await runs(true);
   const replyId = await beginReply('m.notice');
+  // A send acknowledgement doesn't mean this client knows the primary and its live writer yet.
+  await expect(row(replyId).getByText('Starting a draft')).toBeVisible();
+  const composer = page.locator('[data-editable-name="RoomInput"]').last();
+  await composer.fill('Follow-up draft');
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toHaveAttribute(
+    'aria-haspopup',
+    'menu'
+  );
+  await composer.fill('');
   const canvasId = await canvas(FIRST, { canvas: { title: FIRST, html: FORM } });
   const untouchedId = await canvas(SECOND);
   const progress = (body: string, formatted_body?: string) =>
