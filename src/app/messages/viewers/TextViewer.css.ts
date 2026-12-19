@@ -83,6 +83,7 @@ globalStyle(`${CloseButton} > svg`, { inlineSize: toRem(26), blockSize: toRem(26
 const compactDock = '[data-compact-dock]';
 globalStyle(`button${compactDock} > svg`, { display: 'none' });
 globalStyle(`${action}${compactDock}`, {
+  justifyContent: 'center',
   paddingInline: 0,
   color: color.SurfaceVariant.OnContainer,
 });
