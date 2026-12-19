@@ -218,6 +218,14 @@ test('keeps the pill after the opening receipt until scrolling reaches the first
   });
   await expect(row(page, first)).toBeInViewport({ ratio: 1 });
   await expect(pill(page)).toHaveCount(0);
+
+  await box.evaluate((element) => {
+    element.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }));
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect.poll(() => gapToLatest(box)).toBeLessThanOrEqual(landedPx);
+  await settlePaint(page);
+  await expect(pill(page)).toHaveCount(0);
 });
 
 test('keeps the jump retryable when older pages are withheld', async ({ page }) => {

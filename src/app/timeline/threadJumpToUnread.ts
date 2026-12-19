@@ -54,7 +54,6 @@ export const useThreadJumpToUnread = (options: {
   indexOf: (id: string) => number;
   hasOlder: boolean;
   loadOlder: () => Promise<boolean>;
-  openFold: (id: string) => void;
   targets: ThreadTargetCommands;
 }) => {
   const { visit, threadId, thread, viewerId, bare, scrollElement, range } = options;
@@ -112,7 +111,6 @@ export const useThreadJumpToUnread = (options: {
       }
       const id = currentVisit() && marker.unreadId;
       if (!id) return;
-      latest.current.openFold(id);
       latest.current.targets.queue({
         threadId,
         eventId: id,

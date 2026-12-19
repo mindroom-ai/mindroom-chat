@@ -1477,7 +1477,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     indexOf: (id) => (threadEventIndexMap.get(id) ?? -1) + threadLeadingOffset,
     hasOlder: showThreadLoadOlder,
     loadOlder: threadPagination.paginateBackForFind,
-    openFold: turnFolds.openForEvent,
     targets: session.targets,
   });
   useThreadAutoPaginateBack({
