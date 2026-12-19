@@ -295,7 +295,8 @@ const normalizeWebContentMemory = (value: unknown): WebContentMemory => {
     if (
       !entries.length ||
       !entries.every(
-        ([key, metric]) => WEBKIT_MEMORY_METRICS.has(key) && isNonNegativeInteger(metric)
+        (entry): entry is [string, number] =>
+          WEBKIT_MEMORY_METRICS.has(entry[0]) && isNonNegativeInteger(entry[1])
       ) ||
       (source === 'relief' &&
         (entries.length !== 2 ||
