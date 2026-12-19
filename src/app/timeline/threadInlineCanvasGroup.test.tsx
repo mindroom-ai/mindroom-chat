@@ -27,11 +27,14 @@ type ReplyRelation = typeof inThread & {
 };
 const answers: ReplyRelation = { ...inThread, 'm.in_reply_to': { event_id: '$prompt' } };
 const text = (body: string) => ({ msgtype: 'm.text', body });
+const noticeText = (body: string) => ({ msgtype: 'm.notice', body });
 const file = { msgtype: 'm.file', body: 'Forecast excerpt', url: 'mxc://example.org/forecast' };
 const sidecar = {
   ...file,
   'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
 };
+// Large terminal text edits carry a file replacement inside a text fallback.
+const sidecarFallback = text(sidecar.body);
 const event = (
   id: string,
   second: number,
@@ -53,13 +56,17 @@ const edit = (
   second: number,
   target: string,
   reply: string | ReplyContent,
-  status?: string
+  status?: string,
+  fallback?: ReplyContent
 ) => {
   const content = typeof reply === 'string' ? text(reply) : reply;
+  const stream = status ? { [STREAM_STATUS_KEY]: status } : {};
   return event(id, second, {
-    ...text(`* ${content.body}`),
+    ...(fallback ?? content),
+    ...stream,
+    body: `* ${content.body}`,
     'm.relates_to': { rel_type: 'm.replace', event_id: target },
-    'm.new_content': { ...content, ...(status && { [STREAM_STATUS_KEY]: status }) },
+    'm.new_content': { ...content, ...stream },
   });
 };
 const canvas = (
@@ -90,14 +97,18 @@ const canvas = (
     sender
   );
 
-const streamedThread = (finished: ReplyContent) => [
+const streamedThread = (
+  finished: ReplyContent,
+  initial = text('Checking…'),
+  finishedFallback?: ReplyContent
+) => [
   event(ROOT, -10, text('Weather'), viewerId),
   event('$older', -6, { ...text('Earlier answer'), 'm.relates_to': inThread }),
   event('$prompt', -1, { ...text('How is tomorrow?'), 'm.relates_to': inThread }, viewerId),
   event('$prose', 0, {
-    ...text('Checking…'),
+    ...initial,
     'm.relates_to': answers,
-    [STREAM_STATUS_KEY]: 'streaming',
+    [STREAM_STATUS_KEY]: 'pending',
   }),
   event(
     '$reaction',
@@ -106,11 +117,11 @@ const streamedThread = (finished: ReplyContent) => [
     viewerId,
     'm.reaction'
   ),
-  edit('$working', 4, '$prose', 'Looking up the forecast.', 'streaming'),
+  edit('$working', 4, '$prose', noticeText('Looking up the forecast.'), 'streaming'),
   edit('$correction', 7, '$older', 'Earlier answer, corrected.'),
-  edit('$partial', 13, '$prose', 'Mostly sunny tomorrow.', 'streaming'),
+  edit('$partial', 13, '$prose', noticeText('Mostly sunny tomorrow.'), 'streaming'),
   canvas(),
-  edit('$finished', 27, '$prose', finished, 'done'),
+  edit('$finished', 27, '$prose', finished, 'completed', finishedFallback),
 ];
 
 const messageData = {
@@ -178,14 +189,29 @@ const project = (
 };
 
 it.for([
-  { label: 'plain text', finished: text('Mostly sunny with a light breeze.') },
-  { label: 'long-text sidecar', finished: sidecar },
-])('keeps one author line on arrival, after a $label edit, and on reopen', ({ finished }) => {
-  const wire = streamedThread(finished);
+  { label: 'plain text edit', finished: text('Mostly sunny with a light breeze.') },
+  {
+    label: 'progress notice anchor',
+    initial: noticeText('Checking…'),
+    finished: text('Mostly sunny with a light breeze.'),
+  },
+  { label: 'long-text sidecar edit', finished: sidecar, fallback: sidecarFallback },
+  {
+    label: 'progress notice anchor with a long-text sidecar edit',
+    initial: noticeText('Checking…'),
+    finished: sidecar,
+    fallback: sidecarFallback,
+  },
+])('keeps one author line throughout ($label)', ({ finished, initial, fallback }) => {
+  const wire = streamedThread(finished, initial, fallback);
   const live = mergeThreadRenderEvents([], wire.slice(0, -2), undefined, ROOT);
   const prose = live.find((row) => row.getId() === '$prose')!;
   applyCachedReplaceRelations(live);
   expect(prose.replacingEventId()).toBe('$partial');
+  expect(effectiveContent(prose)).toMatchObject({
+    msgtype: 'm.notice',
+    [STREAM_STATUS_KEY]: 'streaming',
+  });
   const before = project(live);
   expect(before.shown.map(({ eventId }) => eventId)).toEqual([ROOT, '$older', '$prompt', '$prose']);
 
@@ -234,9 +260,14 @@ it.for([
 
 it.for([
   { kind: 'an ordinary attachment', finished: file },
-  { kind: 'an unusable sidecar', finished: { ...sidecar, url: 'https://example.org/forecast' } },
-])('keeps a separate canvas author when prose is replaced by $kind', ({ finished }) => {
-  const events = mergeThreadRenderEvents([], streamedThread(finished), undefined, ROOT);
+  {
+    kind: 'an unusable sidecar',
+    finished: { ...sidecar, url: 'https://example.org/forecast' },
+    fallback: sidecarFallback,
+  },
+])('keeps a separate canvas author when prose is replaced by $kind', ({ finished, fallback }) => {
+  const wire = streamedThread(finished, undefined, fallback);
+  const events = mergeThreadRenderEvents([], wire, undefined, ROOT);
   applyCachedReplaceRelations(events);
   const index = events.findIndex((row) => row.getId() === '$canvas');
   expect(project(events, [index]).shown[0]).toMatchObject({ eventId: '$canvas', collapse: false });
@@ -307,6 +338,28 @@ const expectSeparate = (rows: MatrixEvent[]) => {
   const { shown } = project(rows, [last]);
   expect(shown[0]?.collapse).toBe(false);
 };
+
+it.for([
+  { label: 'a notice replacing text', original: text('Forecast') },
+  {
+    label: 'an active edit to an ordinary notice',
+    original: noticeText('Note'),
+    status: 'streaming',
+  },
+  {
+    label: 'another canvas',
+    original: { ...canvas().getOriginalContent(), [STREAM_STATUS_KEY]: 'pending' },
+    status: 'streaming',
+  },
+])('does not treat $label as live prose', ({ original, status }) => {
+  const rows = [
+    event('$prose', 0, { ...original, 'm.relates_to': answers }),
+    edit('$update', 5, '$prose', noticeText('Updated'), status),
+    canvas(),
+  ];
+  applyCachedReplaceRelations(rows);
+  expectSeparate(rows);
+});
 
 it('does not bridge from a sidecar that was originally a file message', () => {
   expectSeparate([

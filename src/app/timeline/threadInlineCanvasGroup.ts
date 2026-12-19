@@ -2,6 +2,7 @@ import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { inSameDay } from '../lib/time';
+import { ACTIVE_STREAM_STATUSES, readOwnStreamStatus } from '../matrix/protocol/aiRun';
 import { readCanvasNoticeTitle } from '../matrix/protocol/chatUiProtocol';
 import { getLongTextMxcUri } from '../matrix/protocol/longText';
 import { reactionOrEditEvent } from '../matrix/room';
@@ -12,6 +13,12 @@ import {
 } from '../messages/canvas/inlineCanvasPresentation';
 import { continuesGroup, genuineReplyEventId } from './timelineRowFold';
 import type { ThreadAuthorContinuation } from './timelineRowFold';
+
+// The backend sends live reply progress as a notice to suppress push notifications.
+const isLiveReplyNotice = (content: Record<string, unknown>): boolean =>
+  content.msgtype === 'm.notice' &&
+  ACTIVE_STREAM_STATUSES.has(readOwnStreamStatus(content) ?? '') &&
+  !readCanvasNoticeTitle(content);
 
 /** The inline page extends its answer's author group, without taking over either row. */
 export const threadInlineCanvasGroup =
@@ -66,12 +73,13 @@ export const threadInlineCanvasGroup =
       )
         return false;
       const content = o.getContent(previous);
+      const original = previous.getOriginalContent();
+      const startedAsReply = original.msgtype === 'm.text' || isLiveReplyNotice(original);
       // A long-text edit can store the same prose in a file.
       const isProse =
         content.msgtype === 'm.text' ||
-        (content.msgtype === 'm.file' &&
-          previous.getOriginalContent().msgtype === 'm.text' &&
-          !!getLongTextMxcUri(content));
+        (startedAsReply && isLiveReplyNotice(content)) ||
+        (startedAsReply && content.msgtype === 'm.file' && !!getLongTextMxcUri(content));
       return isProse && !shouldShowSteeredSeam(content) && !o.isSeparate(previous);
     }
     return false;
