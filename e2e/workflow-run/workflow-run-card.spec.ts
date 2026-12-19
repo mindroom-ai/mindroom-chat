@@ -175,7 +175,9 @@ test.describe('finished workflow receipt touch ownership', () => {
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
-      const receipt = page.getByRole('region', { name: 'Review API contract changes' });
+      const receipt = page
+        .getByRole('region', { name: 'Run cards' })
+        .getByRole('region', { name: 'Review API contract changes' });
       const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
       const graph = receipt.getByRole('button', { name: 'Graph', exact: true });
       const action = opensGraph ? graph : toggle;
