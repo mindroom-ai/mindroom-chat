@@ -22,6 +22,8 @@ import {
   useRegisterComplete,
 } from './registerUtil';
 import { AuthField } from '../AuthField';
+import { Button as kitButton } from '../../../ui/kit/Button.css';
+import { flowActionLink } from '../../../ui/styles/actionLink.css';
 
 const REGISTER_ERROR_KEYS = {
   [RegisterError.UserTaken]: 'sharedUi.passwordRegisterForm.thisUsernameIsAlreadyTaken',
@@ -98,20 +100,17 @@ function WaitingPanel({
       ) : (
         <>
           <Text size="T300">{t('sharedUi.reCaptchaStage.pleaseCheckTheBoxBelowToProceed')}</Text>
-          <Button
-            as="a"
+          <a
             href={step.url}
             target="_blank"
             rel="noreferrer"
-            variant="Secondary"
-            fill="Soft"
-            size="400"
+            className={`${kitButton({ size: 'md', tone: 'neutral', fill: 'Soft' })} ${flowActionLink}`}
           >
             {/* A brand name, the same in every language. */}
             <Text as="span" size="B400">
               reCAPTCHA
             </Text>
-          </Button>
+          </a>
         </>
       )}
       <Box gap="200">

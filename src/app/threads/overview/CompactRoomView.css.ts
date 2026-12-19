@@ -150,6 +150,23 @@ export const SectionHeader = style({
   paddingBlockStart: config.space.S200,
 });
 
+export const SectionToggle = style({
+  maxInlineSize: '100%',
+  overflowWrap: 'anywhere',
+  selectors: { '&&': { whiteSpace: 'normal' } },
+});
+
+export const PassiveSectionLabel = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  minInlineSize: 0,
+  minBlockSize: toRem(28),
+  paddingInline: toRem(10),
+  gap: toRem(6),
+  color: color.Surface.OnContainer,
+  overflowWrap: 'anywhere',
+});
+
 export const SectionEmptyHint = style({ overflowWrap: 'anywhere' });
 
 const timeBandBase = {

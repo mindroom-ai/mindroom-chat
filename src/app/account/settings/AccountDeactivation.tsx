@@ -1,10 +1,11 @@
 import { Switch } from '../../ui/kit/Switch';
 import { useState } from 'react';
-import { Box, Button, Spinner, Text, color, config } from 'folds';
+import { Box, Spinner, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
-import { CriticalSpinner } from '../../ui/kit/Button.css';
+import { Button as kitButton, CriticalSpinner } from '../../ui/kit/Button.css';
+import { flowActionLink } from '../../ui/styles/actionLink.css';
 import { SheetActions } from '../../ui/kit/PropertyList';
 import { SettingTile } from '../../ui/SettingTile';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -145,31 +146,32 @@ export function AccountDeactivation() {
           description={t(
             providerUrl ? `${KEY}.descriptionWithProvider` : `${KEY}.descriptionWithoutProvider`
           )}
+          wrapAfter
           after={
             <Box gap="200" wrap="Wrap" justifyContent="End">
               {providerUrl && (
-                <Button
-                  as="a"
+                <a
                   href={providerUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  size="300"
-                  radii="300"
-                  variant="Secondary"
-                  fill="Soft"
+                  className={`${kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' })} ${flowActionLink}`}
                 >
-                  <Text size="B300">{t(`${KEY}.openProviderPortal`)}</Text>
-                </Button>
+                  <Text as="span" size="B300">
+                    {t(`${KEY}.openProviderPortal`)}
+                  </Text>
+                </a>
               )}
-              <Button
-                size="300"
-                radii="300"
-                variant="Critical"
+              <KitButton
+                size="sm"
+                tone="critical"
                 fill="Soft"
+                style={{ maxInlineSize: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
                 onClick={() => setConfirming(true)}
               >
-                <Text size="B300">{t(`${KEY}.deleteDeactivate`)}</Text>
-              </Button>
+                <Text as="span" size="B300">
+                  {t(`${KEY}.deleteDeactivate`)}
+                </Text>
+              </KitButton>
             </Box>
           }
         />

@@ -1,4 +1,6 @@
 import { TextField } from '../../ui/kit/TextField';
+import { Button as kitButton } from '../../ui/kit/Button.css';
+import { flowActionLink } from '../../ui/styles/actionLink.css';
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Badge, Box, Button, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -437,19 +439,18 @@ export function DeviceSettings({ trust }: { trust: OwnDeviceTrust | undefined })
             <SettingTile
               title={t(`${OTHERS}.deviceDashboard`)}
               description={t(`${OTHERS}.manageYourDevicesOnOidcDashboard`)}
+              wrapAfter
               after={
-                <Button
-                  as="a"
+                <a
                   href={dashboardUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  size="300"
-                  radii="300"
-                  variant="Secondary"
-                  fill="Soft"
+                  className={`${kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' })} ${flowActionLink}`}
                 >
-                  <Text size="B300">{t(`${OTHERS}.open`)}</Text>
-                </Button>
+                  <Text as="span" size="B300">
+                    {t(`${OTHERS}.open`)}
+                  </Text>
+                </a>
               }
             />
           </SettingsCard>

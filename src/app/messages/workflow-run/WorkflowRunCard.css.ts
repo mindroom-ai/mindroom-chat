@@ -403,6 +403,19 @@ export const Metric = style({
   ...wrappingText,
 });
 export const Muted = style(muted);
-export const Actions = style([Row, { marginInlineStart: 'auto', gap: space.S100 }]);
+// Reserve real space between separate touch targets, even at minimum Page Zoom.
+const actionSpacing = (gap: string) => ({
+  gap,
+  '@media': { [coarse]: { gap: `max(${gap}, 12px)` } },
+});
+export const Actions = style([Row, { marginInlineStart: 'auto', ...actionSpacing(space.S100) }]);
+export const ConfirmActions = style([Row, actionSpacing(space.S200)]);
+export const ActionButton = style({
+  minInlineSize: 0,
+  maxInlineSize: '100%',
+  selectors: { '&&': { whiteSpace: 'normal', overflowWrap: 'anywhere' } },
+  '@media': {
+    [nonCoarse]: { selectors: { [`${Actions} &&`]: compactAction } },
+  },
+});
 export const ActionError = style({ flexBasis: '100%', overflowWrap: 'anywhere' });
-globalStyle(`${Actions} button:not(.${GraphAction})`, compactAction);

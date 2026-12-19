@@ -278,10 +278,12 @@ async function tapReceipt(page: Page, dir: 'ltr' | 'rtl', point: ReceiptPoint) {
     return seen;
   });
   await page.touchscreen.tap(x, y);
-  await expect.poll(() => inputs.jsonValue(), { message: diagnostic }).toMatchObject([
-    { type: 'touchstart', trusted: true, owned: true },
-    { type: 'click', trusted: true, owned: true },
-  ]);
+  await expect
+    .poll(() => inputs.jsonValue(), { message: diagnostic })
+    .toMatchObject([
+      { type: 'touchstart', trusted: true, owned: true },
+      { type: 'click', trusted: true, owned: true },
+    ]);
   await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
   await expect(details).toBeVisible({ visible: !opensGraph });
   await expect(panel).toHaveCount(opensGraph ? 1 : 0);

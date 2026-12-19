@@ -97,6 +97,12 @@ export const NavAction = style([
     textAlign: 'start',
     borderRadius: 'inherit',
     outline: 'none',
+    '@media': {
+      // Fill the row in flow without changing its compact desktop layout or the options slot.
+      '(pointer: coarse)': {
+        selectors: { 'button&, a&': { minBlockSize: '44px', minInlineSize: '44px' } },
+      },
+    },
     selectors: {
       '&:focus-visible': {
         boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,

@@ -1,5 +1,7 @@
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Switch } from '../../ui/kit/Switch';
+import { Button as kitButton } from '../../ui/kit/Button.css';
+import { flowActionLink } from '../../ui/styles/actionLink.css';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, ReactNode } from 'react';
 import { Box, Button, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import { useSetAtom } from 'jotai';
@@ -439,20 +441,18 @@ function MacAppSetting() {
   };
 
   const download = (
-    <Button
-      as="a"
+    <a
       href={downloadUrl}
       target="_blank"
       rel="noreferrer noopener"
-      size="300"
-      radii="300"
-      variant="Primary"
-      fill="Solid"
-      before={<Icon size="100" src={Icons.Download} />}
+      className={`${kitButton({ size: 'sm', tone: 'primary', fill: 'Solid' })} ${flowActionLink}`}
       data-mac-app-download="about"
     >
-      <Text size="B300">{t('featureUi.macApp.downloadDmg')}</Text>
-    </Button>
+      <Icon size="100" src={Icons.Download} aria-hidden />
+      <Text as="span" size="B300">
+        {t('featureUi.macApp.downloadDmg')}
+      </Text>
+    </a>
   );
 
   return (
@@ -461,6 +461,7 @@ function MacAppSetting() {
       before={<Icon size="200" src={MacAppIcon} />}
       title={t('featureUi.macApp.title')}
       description={t('featureUi.macApp.text')}
+      wrapAfter={!phone}
       after={phone ? undefined : download}
     >
       <Box direction="Column" alignItems="Start" gap="200">
@@ -671,19 +672,17 @@ function AppIdentity() {
         </Box>
         <Text size="T300">{subtitle}</Text>
         <Box wrap="Wrap" gap="200" style={{ paddingTop: config.space.S400 }}>
-          <Button
-            as="a"
+          <a
             href={sourceUrl}
             target="_blank"
             rel="noreferrer noopener"
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
-            before={<Icon size="100" src={Icons.Code} filled />}
+            className={`${kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' })} ${flowActionLink}`}
           >
-            <Text size="B300">{t('featureUi.settings.about.sourceCode')}</Text>
-          </Button>
+            <Icon size="100" src={Icons.Code} filled aria-hidden />
+            <Text as="span" size="B300">
+              {t('featureUi.settings.about.sourceCode')}
+            </Text>
+          </a>
         </Box>
       </Box>
     </Box>

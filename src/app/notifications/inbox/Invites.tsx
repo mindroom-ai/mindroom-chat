@@ -24,6 +24,8 @@ import {
   type RoomStateEventHandlerMap,
 } from 'matrix-js-sdk';
 import { SequenceCard } from '../../ui/SequenceCard';
+import { Button as kitButton } from '../../ui/kit/Button.css';
+import { flowActionLink } from '../../ui/styles/actionLink.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
 import { Page, PageContent, PageContentCenter, PageHeader } from '../../ui/page/Page';
@@ -416,7 +418,6 @@ const SECTION_HEADER_STYLE = { minHeight: toRem(32) } as const;
 const EMPTY_LINK_STYLE = {
   alignSelf: 'flex-start',
   marginBlockStart: config.space.S200,
-  textDecoration: 'none',
 } as const;
 
 /** What an empty list holds once invites arrive. */
@@ -570,19 +571,19 @@ export function Invites() {
                       {t(EMPTY_HINT_KEYS[category])}
                     </Text>
                     {invites.length === 0 && (
-                      <Button
-                        as={Link}
+                      <Link
                         to={getActivityPath()}
-                        size="300"
-                        radii="300"
-                        variant="Secondary"
-                        fill="Soft"
-                        className={QUIET_BUTTON}
-                        before={<Icon size="100" src={Icons.Bell} />}
+                        className={classNames(
+                          kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' }),
+                          flowActionLink
+                        )}
                         style={EMPTY_LINK_STYLE}
                       >
-                        <Text size="B300">{t('activity.openActivity')}</Text>
-                      </Button>
+                        <Icon size="100" src={Icons.Bell} aria-hidden />
+                        <Text as="span" size="B300">
+                          {t('activity.openActivity')}
+                        </Text>
+                      </Link>
                     )}
                   </Box>
                 ) : (
