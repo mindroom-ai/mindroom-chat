@@ -12,8 +12,7 @@ import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
 import { getReplyTiming } from '../../messages/replyTiming';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
-import type { ThreadAuthorContinuation } from '../threadInlineCanvasGroup';
-import { foldTimelineRowContexts } from '../timelineRowFold';
+import { foldTimelineRowContexts, type ThreadAuthorContinuation } from '../timelineRowFold';
 import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 
 type Options = {

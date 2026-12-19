@@ -66,6 +66,7 @@ import {
   genuineReplyEventId,
   rowOwnsDate,
   startsTimelineDay,
+  type ThreadAuthorContinuation,
 } from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
@@ -81,7 +82,6 @@ import { SilentRunBreak } from './SilentRunAuditCard';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
-import type { ThreadAuthorContinuation } from './threadInlineCanvasGroup';
 
 /**
  * The rows of the room timeline: which events the room shows, what each row is priced at until it

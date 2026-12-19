@@ -175,6 +175,8 @@ const primeReplyRun = (
   return { rowId, markerIds: markerIds.reverse() };
 };
 
+export type ThreadAuthorContinuation = (index: number, event: MatrixEvent) => boolean;
+
 type FoldOptions = {
   /** The virtual indexes that render, ascending. */
   indexes: readonly number[];
@@ -186,7 +188,7 @@ type FoldOptions = {
   /** An independent row with no speech chrome. It keeps its date and reply placement. */
   breaksAuthorGroup?: (event: MatrixEvent) => boolean;
   /** A thread canvas may continue its prose row past invisible relation traffic. */
-  continuesAfterMetadata?: (index: number, event: MatrixEvent) => boolean;
+  continuesAfterMetadata?: ThreadAuthorContinuation;
   /** Number of visible attachments on a row, including members of a grouped send. */
   countAttachments?: (event: MatrixEvent) => number;
   /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */

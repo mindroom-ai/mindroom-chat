@@ -11,8 +11,7 @@ import {
   readInlineCanvasAction,
 } from '../messages/canvas/inlineCanvasPresentation';
 import { continuesGroup, genuineReplyEventId } from './timelineRowFold';
-
-export type ThreadAuthorContinuation = (index: number, event: MatrixEvent) => boolean;
+import type { ThreadAuthorContinuation } from './timelineRowFold';
 
 /** The inline page extends its answer's author group, without taking over either row. */
 export const threadInlineCanvasGroup =
