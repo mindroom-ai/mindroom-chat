@@ -489,6 +489,11 @@ export const roomIdToReplyDraftAtomFamily = atomFamily((_key: string) =>
 export const composerReplyDraftAtom = (roomId: string, view: string | undefined) =>
   roomIdToReplyDraftAtomFamily(composerStateKey(roomId, view));
 
+export type ReplySelection = {
+  atom: ReturnType<typeof composerReplyDraftAtom>;
+  value: IReplyDraft;
+};
+
 const isOptionalString = (value: unknown): boolean =>
   value === undefined || typeof value === 'string';
 
@@ -812,6 +817,7 @@ export const composerOfferAtom = (
     board?: StagedList;
     files?: ReadonlySet<TUploadContent>;
     voice?: TUploadContent;
+    reply?: ReplySelection;
   },
   adoptingView?: string
 ) =>
@@ -854,6 +860,10 @@ export const composerOfferAtom = (
       (!!pendingUpload && pendingUpload !== ignore?.pending) ||
       draftViews.some((v) => {
         const items = composerUploadItemsAtom(roomId, v);
+        const replyAtom = composerReplyDraftAtom(roomId, v);
+        const reply = get(replyAtom);
+        const ownReply =
+          items === board && replyAtom === ignore?.reply?.atom && reply === ignore.reply.value;
         return (
           get(items).some(
             (item) =>
@@ -861,7 +871,7 @@ export const composerOfferAtom = (
               (items !== board || !ignore?.files?.has(item.file))
           ) ||
           get(items.pendingStaging) ||
-          get(composerReplyDraftAtom(roomId, v))
+          (reply && !ownReply)
         );
       });
     const draft = get(roomIdToMsgDraftAtomFamily(draftKey));

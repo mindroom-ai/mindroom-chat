@@ -706,6 +706,17 @@ export function RoomInput({
   });
 
   const { restoreText: restoreSentText } = sessions;
+  const captureRecovery = useCallback(
+    () =>
+      captureUploadRecovery(
+        store,
+        mx,
+        textKey,
+        roomId,
+        replyDraft && { atom: replyAtom, value: replyDraft }
+      ),
+    [store, mx, textKey, roomId, replyAtom, replyDraft]
+  );
   const composer = useMemo(
     () => ({
       getContext: () => ({
@@ -717,11 +728,7 @@ export function RoomInput({
         threadView: view !== undefined,
       }),
       snapshotText: () => structuredClone(editor.children),
-      captureAdopted: () =>
-        captureAdoptedUploadRecovery(
-          captureUploadRecovery(store, mx, textKey, roomId),
-          attachments.access
-        ),
+      captureAdopted: () => captureAdoptedUploadRecovery(captureRecovery(), attachments.access),
       resetText: () => {
         resetEditor(editor);
         resetEditorHistory(editor);
@@ -734,15 +741,13 @@ export function RoomInput({
     }),
     [
       attachments.access,
+      captureRecovery,
       clearReplyDraft,
       editor,
-      mx,
       replyDraft,
       restoreSentText,
       room,
       roomId,
-      store,
-      textKey,
       threadId,
       threadingEnabled,
       view,
@@ -975,7 +980,7 @@ export function RoomInput({
   const submit = useCallback(
     async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
       if (passive) return;
-      const captured = captureUploadRecovery(store, mx, textKey, roomId);
+      const captured = captureRecovery();
       const { owner, sameAccount, mayRecover } = captured;
       const voiceOnly = options?.voiceOnly === true;
       if (store.get(pendingUploadSendsAtom).has(textKey)) return;
@@ -1347,6 +1352,7 @@ export function RoomInput({
       ask,
       attachments,
       buildTextContent,
+      captureRecovery,
       clearModelSendBlocked,
       clearModelSendWait,
       clearReplyDraft,

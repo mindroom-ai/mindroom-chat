@@ -27,19 +27,21 @@ import {
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   type AdoptedCaption,
+  type ReplySelection,
 } from './roomInputDrafts';
 
 export const captureUploadRecovery = (
   store: ReturnType<typeof createStore>,
   mx: MatrixClient,
   key: string,
-  roomId: string
+  roomId: string,
+  reply?: ReplySelection
 ) => {
   const sameAccount = captureAccountGuard(store);
   const current = captureDraftGeneration(mx.getUserId() ?? '');
   const owner = getActiveSession()?.sessionId;
   const mayRecover = () => current() && (owner ? isDraftSessionRetained(owner) : sameAccount());
-  return { store, mx, key, roomId, owner, sameAccount, mayRecover };
+  return { store, mx, key, roomId, owner, sameAccount, mayRecover, reply };
 };
 
 export type UploadDraftRecovery = ReturnType<typeof captureUploadRecovery> & {
@@ -128,6 +130,7 @@ export const settleUploadDraft = (
             board,
             files,
             voice: draft?.externalVoice,
+            reply: key === recovery.key ? recovery.reply : undefined,
           })
         ) === 'empty'
       ) {

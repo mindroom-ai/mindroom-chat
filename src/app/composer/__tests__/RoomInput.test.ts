@@ -2139,6 +2139,41 @@ describe('RoomInput', () => {
     expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
   });
 
+  it.each([false, true])(
+    'returns a rejected adopted retry beside its own reply, not a replacement (reselected: %s)',
+    async (reselected) => {
+      const { store, key, owner, app, send, deferRetry, draft, doc, second, caption } =
+        await recoveredCompact();
+      const reply = composerReplyDraftAtom(ROOM_ID, app.appDraftView);
+      const selected = createReplyDraft('$reply-target');
+      await act(async () => store.set(reply, selected));
+      const reject = await deferRetry();
+      const attempts = ['first.txt', 'second.txt', 'second.txt'];
+      expect(sentBodies()).toEqual(attempts);
+      const replyPath = ['m.relates_to', 'm.in_reply_to', 'event_id'];
+      expect(mxState.sendMessage.mock.calls[2]?.[1]).toHaveProperty(replyPath, selected.eventId);
+      // Selecting the same message again is still a different reply selection.
+      const replacement = reselected ? { ...selected } : selected;
+      if (reselected) await act(async () => store.set(reply, replacement));
+      await reject('Reply retry refused');
+      expect(store.get(reply)).toBe(replacement);
+      const files = () =>
+        owner.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file);
+      if (reselected) {
+        expect(files()).toEqual([]);
+        expect(store.get(draft)).toEqual([]);
+        expect(store.get(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)))).toEqual(doc);
+        await act(async () => store.set(reply, undefined));
+      }
+      expect.soft(files()).toEqual([second.file]);
+      expect(store.get(draft)).toEqual(doc);
+      await act(async () => send(owner));
+      expect(sentBodies()).toEqual([...attempts, 'second.txt', caption]);
+      if (!reselected)
+        expect(mxState.sendMessage.mock.calls[3]?.[1]).toHaveProperty(replyPath, selected.eventId);
+    }
+  );
+
   it('returns a cancelled retry to its attachment board', async () => {
     const { store, key, owner, send, draft, doc, second, sibling } = await recoveredCompact();
     const { other, enter } = await sibling();
