@@ -55,7 +55,6 @@ export const SparkleIcon = style({
 
 export const ActionButton = style({
   flexShrink: 0,
-  selectors: { '&&': { borderRadius: config.radii.Pill } },
   '@media': {
     '(pointer: coarse)': {
       selectors: { [`${FloatingPill} &&&`]: { minBlockSize: toRem(28) } },

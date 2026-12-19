@@ -4,6 +4,7 @@ import {
   PAGE_ZOOM_MAX,
   PAGE_ZOOM_MIN,
 } from '../../src/app/preferences/settings';
+import { cornersOf } from '../helpers/cardCorners';
 import { seedSettings } from '../helpers/designChoices';
 import { contrastRatio, type Rgba } from '../helpers/glassVisual';
 import {
@@ -553,6 +554,14 @@ for (const phone of [false, true]) {
         const edit = page.getByRole('group', { name: 'AI edit' });
         const buttons = edit.getByRole('button');
         await expect(buttons).toHaveCount(9);
+        for (const name of ['Run', 'Fix']) {
+          const face = edit.getByRole('button', { name, exact: true }).locator(':scope > span');
+          const { width, height } = await bounds(face);
+          const radius = Math.min(...(await face.evaluate(cornersOf)));
+          expect
+            .soft(radius, `${name} has pill corners on the painted face`)
+            .toBeGreaterThanOrEqual(Math.min(width, height) / 2);
+        }
         await expectFullBlockHits(buttons);
         await expectNoCompetingHits(buttons);
         await setInlinePageZoom(page, PAGE_ZOOM_MIN);

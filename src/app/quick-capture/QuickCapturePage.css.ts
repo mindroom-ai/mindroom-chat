@@ -261,7 +261,7 @@ export const EntryTools = style({
   columnGap: toRem(4),
 });
 
-const EntryButton = style({
+export const EntryButton = style({
   selectors: { '&&': { inlineSize: toRem(26), minBlockSize: toRem(26), paddingInline: 0 } },
   '@media': {
     '(pointer: coarse)': {
@@ -272,13 +272,8 @@ const EntryButton = style({
 
 export const ToolButton = style([EntryButton, { selectors: { '&&': { color: dim } } }]);
 
-/** Send: an arrow in a disc, gray until there is something to send, then the accent. */
-export const SendButton = style([
-  EntryButton,
-  { selectors: { '&&': { borderRadius: config.radii.Pill } } },
-]);
 export const IdleSendButton = style([
-  SendButton,
+  EntryButton,
   {
     // The kit's Soft highlight follows the app theme, not the system appearance of this panel.
     '@media': {
