@@ -202,7 +202,7 @@ See [anchored dialog popovers and floating surfaces](design/components.md#anchor
 
 #### Standard controls (version 90)
 
-The existing SDK `Button` and `ButtonProps` keep their defaults.
+Use the SDK `Button` for standard actions, and keep actual navigation on links.
 Starting in SDK version 91, `Button` also accepts `size="lg"` or `size="xl"`, `tone="warning"` or `tone="success"`, and boolean `pill` and `fullWidth` props.
 Warning and success default to `fill="Soft"` and also support `Solid` and `None`.
 `IconButton`, `Chip` and `MenuItem` now default to `type="button"` when rendering a button, without adding a default type to links.
@@ -216,12 +216,11 @@ Use `Line` from `@mindroom/client-sdk/ui` beside `MenuItem` for the same inset d
 An existing `<Line variant="Surface" size="300" />` needs only an import change.
 
 When advancing an external plugin's `.mindroom-chat` pin, migrate raw `folds` controls, surfaces and overlays to their SDK equivalents before running lint with the updated config.
-`eslint.config.plugin.mjs` rejects those imports except the direct named Folds `Button` export, which remains supported during this phase.
+`eslint.config.plugin.mjs` rejects those imports, including `Button`, in plugin code and tests.
 It also rejects literal and inline `as` targets that render Folds layout as controls, and direct JSX `<input>`, `<select>`, `<textarea>` and `<dialog>` elements other than literal `<input type="file">`.
 The polymorphic check does not follow data flow through variables or prop spreads.
 Folds layout, icons and theme tokens remain available.
-A follow-up will migrate and guard the remaining boxed Folds `Button` usages.
-A separate change after that will classify and guard native `<button>` usages, which remain legal for now.
+Native `<button>` elements remain legal, with classification and any additional guard deferred to a separate change.
 See the [component cookbook](design/components.md) for recipes.
 
 #### Text as the app shows it

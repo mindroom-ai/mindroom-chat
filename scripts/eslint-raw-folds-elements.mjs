@@ -1,25 +1,21 @@
 const controlTags = new Set(['button', 'input', 'select', 'textarea', 'dialog']);
 
 // Look through inline alternatives and TypeScript wrappers, not through arbitrary value flow.
-function isControl(node, allowedTag = null) {
-  const isRestrictedTag = (tag) => tag !== allowedTag && controlTags.has(tag);
+function isControl(node) {
   switch (node?.type) {
     case 'Literal':
-      return isRestrictedTag(node.value);
+      return controlTags.has(node.value);
     case 'TemplateLiteral':
-      return node.expressions.length === 0 && isRestrictedTag(node.quasis[0]?.value.cooked);
+      return node.expressions.length === 0 && controlTags.has(node.quasis[0]?.value.cooked);
     case 'ConditionalExpression':
-      return isControl(node.consequent, allowedTag) || isControl(node.alternate, allowedTag);
+      return isControl(node.consequent) || isControl(node.alternate);
     case 'LogicalExpression':
-      return (
-        isControl(node.right, allowedTag) ||
-        (node.operator !== '&&' && isControl(node.left, allowedTag))
-      );
+      return isControl(node.right) || (node.operator !== '&&' && isControl(node.left));
     case 'TSAsExpression':
     case 'TSNonNullExpression':
     case 'TSSatisfiesExpression':
     case 'TSTypeAssertion':
-      return isControl(node.expression, allowedTag);
+      return isControl(node.expression);
     default:
       return false;
   }
@@ -41,17 +37,10 @@ export const noRawFoldsElement = {
         for (let scope = context.sourceCode.getScope(node); scope; scope = scope.upper) {
           const binding = scope.set.get(node.name.name);
           if (!binding) continue;
-          const foldsImport = binding.defs.find(
+          const fromFolds = binding.defs.some(
             (def) => def.type === 'ImportBinding' && def.parent.source.value === 'folds'
-          )?.node;
-          if (foldsImport) {
-            // The named Folds Button still implements buttons in this phase, not raw fields.
-            const imported = foldsImport.type === 'ImportSpecifier' ? foldsImport.imported : null;
-            const isButton = (imported?.name ?? imported?.value) === 'Button';
-            if (!isButton || isControl(value, 'button')) {
-              context.report({ node, message: context.options[0] });
-            }
-          }
+          );
+          if (fromFolds) context.report({ node, message: context.options[0] });
           return;
         }
       },

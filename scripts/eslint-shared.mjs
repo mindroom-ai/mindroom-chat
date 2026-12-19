@@ -176,8 +176,8 @@ export const RAW_FOLDS_SURFACES = [
   'Header',
   'Line',
 ];
-// The direct Button export stays available until the boxed-action migration.
 export const RAW_FOLDS_CONTROLS = [
+  'Button',
   'IconButton',
   'Chip',
   'Input',
