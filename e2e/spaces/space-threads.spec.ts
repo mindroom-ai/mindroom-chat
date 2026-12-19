@@ -674,7 +674,7 @@ test.describe.serial('Space Threads overview', () => {
           (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize)
         );
       const placeholder = composer.locator('[data-slate-placeholder]');
-      const expectOneRow = async (enlargedAvatarMinimum?: number) => {
+      const expectOneRow = async (avatarSize = 28) => {
         await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
         await expect(buttons).toHaveCount(3);
         const pickerBox = (await picker.boundingBox())!;
@@ -690,16 +690,18 @@ test.describe.serial('Space Threads overview', () => {
           previousRight = box.x + box.width;
           expect(previousRight).toBeLessThanOrEqual(bar.x + bar.width);
           expect([box.width, box.height]).toEqual([44, 44]);
-          const tile = button.locator(':scope > [aria-hidden="true"]');
+          const avatar = button.locator(':scope > [aria-hidden="true"]');
+          await expect(avatar).toBeVisible();
+          const avatarBox = (await avatar.boundingBox())!;
+          if (avatarSize === 28) {
+            expect([avatarBox.width, avatarBox.height]).toEqual([28, 28]);
+          } else {
+            expect(Math.min(avatarBox.width, avatarBox.height)).toBeGreaterThanOrEqual(avatarSize);
+          }
+          const tile = button.locator(':scope > [aria-hidden="true"] > :first-child');
           await expect(tile).toBeVisible();
           const tileBox = (await tile.boundingBox())!;
-          if (enlargedAvatarMinimum === undefined) {
-            expect([tileBox.width, tileBox.height]).toEqual([28, 28]);
-          } else {
-            expect(Math.min(tileBox.width, tileBox.height)).toBeGreaterThanOrEqual(
-              enlargedAvatarMinimum
-            );
-          }
+          expect(Math.min(tileBox.width, tileBox.height)).toBeGreaterThanOrEqual(avatarSize);
           expect(tileBox.x).toBeGreaterThanOrEqual(box.x);
           expect(tileBox.y).toBeGreaterThanOrEqual(box.y);
           expect(tileBox.x + tileBox.width).toBeLessThanOrEqual(box.x + box.width);
@@ -728,7 +730,7 @@ test.describe.serial('Space Threads overview', () => {
         const card = (await header.locator('..').boundingBox())!;
         const tile = (await buttons
           .first()
-          .locator(':scope > [aria-hidden="true"]')
+          .locator(':scope > [aria-hidden="true"] > :first-child')
           .boundingBox())!;
         const actions = (await composer
           .getByRole('button', { name: 'More actions' })
