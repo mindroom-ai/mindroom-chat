@@ -113,6 +113,8 @@ export class CopilotShare {
   private consent?: ScreenConsent;
   private publication?: LocalTrackPublication;
   private runtime?: ModelRuntime;
+  private readiness: 'waiting' | 'checking' | 'verified' = 'waiting';
+  private consentSent = false;
   private ack: 'waiting' | 'checking' | 'verified' = 'waiting';
   private deadline = Infinity;
   private timeout?: number;
@@ -201,7 +203,14 @@ export class CopilotShare {
       this.id = picker.value;
       const selected = await capture.ready(this.id);
       if (!selected.ok) return this.stop(pickerFailure(selected.code));
-      if (!selected.value) return this.stop();
+      if (selected.value === false) return this.stop();
+      if (
+        selected.value !== true &&
+        selected.value !== 'stills' &&
+        selected.value !== 'openai_live_video'
+      )
+        return this.lost();
+      const mode = selected.value === 'openai_live_video' ? selected.value : undefined;
       if (!this.check()) return;
       this.deadline = performance.now() + 15_000;
       this.timeout = window.setTimeout(() => this.stop('agent'), 15_000);
@@ -215,8 +224,8 @@ export class CopilotShare {
       mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
       if (!(await isCurrentModelRuntime(mx, this.runtime))) return this.stop('agent');
       if (!this.check()) return;
-      // Only a blank surface exists until the publication matches the call's
-      // media mode and the targeted Olm send succeeds.
+      // No capture until Olm Start is sent; live viewing also needs the agent's
+      // authenticated readiness before we can request pixels from the helper.
       this.canvas.width = 1280;
       this.canvas.height = 720;
       // Create the drawing context before Chromium initializes its canvas track.
@@ -243,16 +252,18 @@ export class CopilotShare {
         roomId: room.roomId,
         deviceId: pair.device,
         mediaE2EE: encrypted,
+        ...(mode && { mode }),
         shareId: this.id,
         trackSid: publication.trackSid,
         to: { userId: agent, deviceId: pair.peer.deviceId },
         active: true,
       };
-      mx.on(ClientEvent.ReceivedToDeviceMessage, this.onAck);
+      mx.on(ClientEvent.ReceivedToDeviceMessage, this.onReply);
       await this.sendConsent();
       if (this.check()) {
+        this.consentSent = true;
         this.options.publishing();
-        this.pull();
+        if (!mode || this.readiness === 'verified') this.pull();
       }
     } catch {
       this.lost();
@@ -272,36 +283,57 @@ export class CopilotShare {
     }
   };
 
-  private onAck = (event: ReceivedToDeviceMessage) => {
+  private onReply = (event: ReceivedToDeviceMessage) => {
     const { consent, runtime } = this;
     if (!consent || !runtime) return;
-    const ack = parseOlmToDeviceResponse(
+    const { mode } = consent;
+    const ready = !!mode && event.message.type === 'io.mindroom.screen_share_ready.v2';
+    const reply = parseOlmToDeviceResponse(
       event,
-      'io.mindroom.screen_share_ack.v1',
+      ready
+        ? 'io.mindroom.screen_share_ready.v2'
+        : mode
+          ? 'io.mindroom.screen_share_ack.v2'
+          : 'io.mindroom.screen_share_ack.v1',
       (data) =>
         isRecord(data) &&
-        Object.keys(data).length === 6 &&
-        data.v === 1 &&
+        Object.keys(data).length === (mode ? 7 : 6) &&
+        data.v === (mode ? 2 : 1) &&
+        data.mode === mode &&
         data.room_id === consent.roomId &&
         data.device_id === runtime.deviceId &&
         data.share_id === consent.shareId &&
         data.track_sid === consent.trackSid &&
-        typeof data.active === 'boolean'
+        (ready ? data.active === true : typeof data.active === 'boolean')
           ? data.active
           : undefined,
       { requireSenderDevice: true }
     );
-    if (!ack?.matchRuntime([runtime]) || !this.check()) return;
-    if (!ack.response) return this.stop('agent');
-    if (this.ack !== 'waiting') return;
-    this.ack = 'checking';
-    window.clearTimeout(this.retry);
+    if (!reply?.matchRuntime([runtime])) return;
+    // A pinned refusal revokes the tuple even if the track is already gone.
+    if (reply.response === false) return this.stop('agent');
+    if (!this.check()) return;
+    if (ready) {
+      if (this.readiness !== 'waiting') return;
+      this.readiness = 'checking';
+    } else {
+      // A live acknowledgement is for a sample, never permission to start capture.
+      if (this.ack !== 'waiting' || (mode && (!this.consentSent || this.readiness !== 'verified')))
+        return;
+      this.ack = 'checking';
+      window.clearTimeout(this.retry);
+    }
     void isCurrentModelRuntime(this.options.mx, runtime)
       .then((valid) => {
         if (!valid) return this.stop('agent');
         if (!this.check()) return;
-        this.ack = 'verified';
-        if (this.lastImage) this.activate(consent);
+        if (ready) {
+          this.readiness = 'verified';
+          if (this.consentSent) this.pull();
+        } else {
+          this.ack = 'verified';
+          if (this.lastImage) this.activate(consent);
+        }
       })
       .catch(this.lost);
   };
@@ -337,6 +369,7 @@ export class CopilotShare {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return this.lost();
     if (!reply.value) {
+      if (consent.mode) return this.stop('protected');
       ctx.fillStyle = '#111827';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       track.requestFrame();
@@ -392,7 +425,7 @@ export class CopilotShare {
     this.unsubscribe?.();
     this.shellOff?.();
     mx.off(ClientEvent.Sync, this.check);
-    mx.off(ClientEvent.ReceivedToDeviceMessage, this.onAck);
+    mx.off(ClientEvent.ReceivedToDeviceMessage, this.onReply);
     mx.off(CryptoEvent.DevicesUpdated, this.devicesChanged);
     mx.off(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
     room.off(RoomStateEvent.Events, this.check);

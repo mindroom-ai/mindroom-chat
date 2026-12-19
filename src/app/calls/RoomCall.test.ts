@@ -5,7 +5,7 @@ import { ClientEvent, RoomStateEvent, type MatrixClient, type Room } from 'matri
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { DisconnectReason } from 'livekit-client';
 import { MatrixRTCSessionEvent } from 'matrix-js-sdk/lib/matrixrtc';
-import type { CopilotStop, DesktopResult } from '../lib/desktopBridge';
+import type { CopilotCaptureBridge, CopilotStop, DesktopResult } from '../lib/desktopBridge';
 import type { LiveDesktopBridge, LiveEvent } from '../lib/liveDesktop';
 import { RoomCall, type RoomCallOptions } from './RoomCall';
 import { getLivekitServiceUrl, requestSfuGrant } from './rtcFocus';
@@ -3274,6 +3274,7 @@ describe('opt-in live desktop relay', () => {
 
 describe('agent-only screen publishing', () => {
   const shareId = '94bf7b48-db00-484f-8a87-aba2dfb928bf';
+  const mode = 'openai_live_video' as const;
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -3305,10 +3306,15 @@ describe('agent-only screen publishing', () => {
       senderDevice: OTHER_DEVICE,
       senderCurve25519KeyBase64: 'signed-key',
     };
-    const ack = (content = {}, encryption: object | null = envelope, sender = OTHER) => {
+    const ack = (
+      content = {},
+      encryption: object | null = envelope,
+      sender = OTHER,
+      type = 'io.mindroom.screen_share_ack.v1'
+    ) => {
       events.emit(ClientEvent.ReceivedToDeviceMessage, {
         message: {
-          type: 'io.mindroom.screen_share_ack.v1',
+          type,
           sender,
           content: {
             v: 1,
@@ -3323,6 +3329,8 @@ describe('agent-only screen publishing', () => {
         encryptionInfo: encryption,
       });
     };
+    const liveReply = (type: 'ready' | 'ack', content = {}, encryption: object | null = envelope) =>
+      ack({ v: 2, mode, ...content }, encryption, OTHER, `io.mindroom.screen_share_${type}.v2`);
     const roomEvents = new EventEmitter();
     const rules = vi.fn<() => unknown>(() => ({ join_rule: 'invite' }));
     Object.assign(room, {
@@ -3397,7 +3405,9 @@ describe('agent-only screen publishing', () => {
     });
     const capture = {
       start: vi.fn(async () => ({ ok: true, value: shareId })),
-      ready: vi.fn(async (): Promise<DesktopResult<boolean>> => ({ ok: true, value: true })),
+      ready: vi
+        .fn<CopilotCaptureBridge['ready']>()
+        .mockResolvedValue({ ok: true, value: 'stills' }),
       frame: vi.fn(async () => ({ ok: true, value: btoa('synthetic image') })),
       stop: vi.fn(async () => ({ ok: true })),
       onStop: vi.fn((_fn: (id: string, reason: CopilotStop) => void) => vi.fn()),
@@ -3414,6 +3424,7 @@ describe('agent-only screen publishing', () => {
       participant,
       mic,
       ack,
+      liveReply,
       events,
       roomEvents,
       rules,
@@ -3814,6 +3825,193 @@ describe('agent-only screen publishing', () => {
     ]);
     await call.leave();
   });
+
+  it('keeps live video blank until pinned readiness and activates only after an ACK and a sent frame', async () => {
+    const { call, session, ack, liveReply, envelope, track, ctx, capture, signed, media } =
+      await fixture();
+    await installShareKey(session);
+    capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
+    const sent = pending();
+    vi.mocked(sendScreenConsent).mockReturnValueOnce(sent.promise);
+    const share = call.setScreenShare(true);
+    await settle();
+    expect(sendScreenConsent).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ mode, active: true }),
+      expect.any(Function)
+    );
+    liveReply('ack'); // The positive ACK is not a readiness message.
+    ack(); // Legacy ACK cannot authorize native viewing.
+    for (const fields of [
+      { mode: 'stills' },
+      { mode: undefined },
+      { v: 1 },
+      { active: false },
+      { active: 1 },
+      { track_sid: 'TR_old' },
+      { share_id: 'old' },
+      { room_id: '!other:test' },
+      { device_id: DEVICE },
+      { media_e2ee: false },
+      { extra: true },
+    ])
+      liveReply('ready', fields);
+    liveReply('ready', {}, null);
+    liveReply('ready', {}, { ...envelope, senderDevice: 'other' });
+    liveReply('ready', {}, { ...envelope, senderCurve25519KeyBase64: 'wrong' });
+    await settle();
+    expect(capture.frame).not.toHaveBeenCalled();
+    expect(track.requestFrame).not.toHaveBeenCalled();
+    const trust = pending<{ signedByOwner: boolean }>();
+    signed.mockReturnValueOnce(trust.promise);
+    liveReply('ready');
+    liveReply('ready');
+    await settle();
+    expect(capture.frame).not.toHaveBeenCalled();
+    trust.resolve({ signedByOwner: true });
+    await settle();
+    expect(capture.frame).not.toHaveBeenCalled(); // Even pinned readiness waits for the Start send.
+    const frame = pending<{ ok: true; value: string }>();
+    capture.frame.mockReturnValueOnce(frame.promise);
+    sent.resolve();
+    await share;
+    liveReply('ready');
+    await settle();
+    expect(capture.frame).toHaveBeenCalledExactlyOnceWith(shareId);
+    expect(call.getState()).toMatchObject({ screenShare: false, copilotStatus: 'publishing' });
+    liveReply('ack');
+    await settle();
+    expect(call.getState().screenShare).toBe(false);
+    expect(track.requestFrame).not.toHaveBeenCalled();
+    frame.resolve({ ok: true, value: btoa('synthetic sample') });
+    await settle();
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+    expect(call.getState().copilotShare).toEqual({
+      shareId,
+      trackSid: 'TR_screen',
+      agentUserId: OTHER,
+      agentDeviceId: OTHER_DEVICE,
+    });
+    await call.setScreenShare(false);
+    expect(sendScreenConsent).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ mode, active: false })
+    );
+    expect(media.disconnect).not.toHaveBeenCalled();
+    await call.leave();
+  });
+
+  it('does not activate a live sample with a legacy or malformed acknowledgement', async () => {
+    const { call, capture, ack, liveReply, envelope, track } = await fixture(false);
+    capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
+    await call.setScreenShare(true);
+    liveReply('ready');
+    await settle();
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+    ack();
+    liveReply('ack', { media_e2ee: false });
+    liveReply('ack', { mode: 'stills' });
+    liveReply('ack', {}, { ...envelope, senderDevice: 'other' });
+    await settle();
+    expect(call.getState().screenShare).toBe(false);
+    liveReply('ack');
+    await settle();
+    expect(call.getState().screenShare).toBe(true);
+    await call.leave();
+  });
+
+  it.each([false, true])(
+    'expires live viewing at the original deadline (ready: %s)',
+    async (ready) => {
+      const { call, capture, liveReply, track, unpublishTrack } = await fixture(false);
+      vi.useFakeTimers();
+      capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
+      await call.setScreenShare(true);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(capture.frame).not.toHaveBeenCalled();
+      if (ready) liveReply('ready');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(capture.frame.mock.calls.length > 0).toBe(ready);
+      expect(call.getState()).toMatchObject({ screenShare: false, copilotStatus: 'agent' });
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(unpublishTrack).toHaveBeenCalledOnce();
+      liveReply('ready');
+      liveReply('ack');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(capture.start).toHaveBeenCalledOnce();
+      const consents = vi.mocked(sendScreenConsent).mock.calls.map(([, c]) => c);
+      const [start, ...retries] = consents.filter((c) => c.active);
+      expect(start).toMatchObject({ mode, mediaE2EE: false });
+      expect(retries.length).toBeGreaterThan(0);
+      retries.forEach((retry) => expect(retry).toEqual(start));
+      expect(consents.at(-1)).toEqual({ ...start, active: false });
+      await call.leave();
+    }
+  );
+
+  it('does not revive stopped viewing from delayed readiness or a replay into a new still share', async () => {
+    const { call, capture, liveReply, publication, signed, track } = await fixture(false);
+    capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
+    await call.setScreenShare(true);
+    const verifying = pending<{ signedByOwner: boolean }>();
+    signed.mockReturnValueOnce(verifying.promise);
+    liveReply('ready');
+    await settle();
+    await call.setScreenShare(false);
+    verifying.resolve({ signedByOwner: true });
+    await settle();
+    expect(capture.frame).not.toHaveBeenCalled();
+    const newId = '10f3405d-4bca-4531-bac9-17505bc8054e';
+    capture.start.mockResolvedValueOnce({ ok: true, value: newId });
+    publication.trackName = `mindroom.screen.v1:${newId}`;
+    capture.ready.mockResolvedValueOnce({ ok: true, value: true });
+    await call.setScreenShare(true); // A legacy boolean is still-only.
+    liveReply('ready', { share_id: newId });
+    liveReply('ack', { share_id: newId });
+    await settle();
+    expect(capture.frame).toHaveBeenCalledExactlyOnceWith(newId);
+    expect(call.getState().screenShare).toBe(false);
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(vi.mocked(sendScreenConsent).mock.lastCall?.[1]).not.toHaveProperty('mode');
+    await call.leave();
+  });
+
+  it.each(['protected', 'rejected'])(
+    'revokes live viewing on %s without emitting a slate or ending voice',
+    async (why) => {
+      const { call, capture, liveReply, track, ctx, media, unpublishTrack } = await fixture(false);
+      vi.useFakeTimers();
+      capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
+      const firstSample = why === 'protected' ? 1 : 0;
+      const frame = pending<{ ok: true; value: string }>();
+      if (firstSample) capture.frame.mockResolvedValueOnce({ ok: true, value: btoa('visible') });
+      capture.frame.mockReturnValueOnce(frame.promise);
+      await call.setScreenShare(true);
+      liveReply('ready');
+      await vi.advanceTimersByTimeAsync(0);
+      if (firstSample) {
+        liveReply('ack');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(call.getState().screenShare).toBe(true);
+        await vi.advanceTimersByTimeAsync(250);
+      }
+      if (why === 'rejected') {
+        media.localParticipant.trackPublications.delete('screen_share');
+        liveReply('ack', { active: false });
+        expect(call.getState().copilotStatus).toBe('agent');
+      }
+      frame.resolve({ ok: true, value: why === 'protected' ? '' : btoa('late') });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(call.getState().copilotStatus).toBe(why === 'protected' ? 'protected' : 'agent');
+      expect(call.getState().screenShare).toBe(false);
+      expect(ctx.drawImage).toHaveBeenCalledTimes(firstSample);
+      expect(track.requestFrame).toHaveBeenCalledTimes(firstSample);
+      expect(unpublishTrack).toHaveBeenCalledOnce();
+      expect(media.disconnect).not.toHaveBeenCalled();
+      await call.leave();
+    }
+  );
 
   it('never publishes to an unsigned device', async () => {
     const { call, session, signed, publishTrack, capture } = await fixture();

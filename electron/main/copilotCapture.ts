@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, systemPreferences } from 'electron';
-import type { CopilotStop } from '../../src/app/lib/desktopBridge';
+import type { CopilotCaptureMode, CopilotStop } from '../../src/app/lib/desktopBridge';
 import { isRecord } from './desktopBridgeStatus';
 import { handle, isAuthorized, onMainFrameNavigation, type Result } from './ipc';
 
@@ -79,8 +79,8 @@ function openPicker(
   let initial = true;
   let lastRequest = -Infinity;
   let healthyUntil = -Infinity;
-  let resolveReady!: (result: Result<boolean>) => void;
-  const ready = new Promise<Result<boolean>>((resolve) => {
+  let resolveReady!: (result: Result<CopilotCaptureMode | false>) => void;
+  const ready = new Promise<Result<CopilotCaptureMode | false>>((resolve) => {
     resolveReady = resolve;
   });
   let pending: ((result: Result<string>) => void) | undefined;
@@ -134,14 +134,21 @@ function openPicker(
     initial = false;
     if (exited) return;
     if (message.type === 'selected' && !selected) {
-      const ids = message.windowIds;
-      selected = sourceOf(message.source);
-      if (!selected || !Array.isArray(ids) || ids.length !== 1 || !positiveId(ids[0]))
+      const { windowIds: ids, mode } = message;
+      const source = sourceOf(message.source);
+      if (
+        !source ||
+        (mode !== 'stills' && (mode !== 'openai_live_video' || source.kind !== 'window')) ||
+        !Array.isArray(ids) ||
+        ids.length !== 1 ||
+        !positiveId(ids[0])
+      )
         return stop();
+      selected = source;
       hud(child, [ids[0]]);
       // Wait for a publication matching the call's media mode and encrypted device consent.
       expire(15_000);
-      return resolveReady({ ok: true, value: true });
+      return resolveReady({ ok: true, value: mode });
     }
     // A pipe callback can run before an overdue timer after a main-loop stall.
     // A new pull must never restore a lease that expired while awaiting its reply.
