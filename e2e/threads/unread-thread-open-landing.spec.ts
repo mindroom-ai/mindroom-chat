@@ -456,8 +456,9 @@ const checkBareOpen = async (
     // eslint-disable-next-line no-await-in-loop
     lastId = await send({ body: `Update ${reply}.`, ...threadRelation(rootId, lastId) });
     if (readFirst && reply === 1) {
+      // Use an unthreaded receipt so cold-open admission does not need a held thread target.
       // eslint-disable-next-line no-await-in-loop
-      await postReadReceipt(HOMESERVER, reader.accessToken, roomId, lastId, rootId);
+      await postReadReceipt(HOMESERVER, reader.accessToken, roomId, lastId);
     }
   }
   const finalContent = tall ? tallReport() : { body: 'The checklist is ready.' };
