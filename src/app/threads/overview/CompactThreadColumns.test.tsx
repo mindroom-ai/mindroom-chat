@@ -257,6 +257,87 @@ describe('CompactThreadColumns', () => {
     ).toBe('$old');
   });
 
+  it.each(['gains', 'loses'] as const)(
+    'fits a mounted card that %s a date heading during a scroll, before ResizeObserver',
+    (change) => {
+      restoreLayout();
+      restoreLayout = stubColumnLayout(200);
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+      );
+      stubMatchMedia(true);
+      const headingHeight = 37;
+      // The returning first card can use its estimate; the surviving card cannot.
+      const heights = new Map([
+        ['$pin', 74],
+        ['$first', 79],
+        ['$survivor', 123],
+        ['$following', 95],
+        ['$tail', 225],
+      ]);
+      const bounds = HTMLElement.prototype.getBoundingClientRect;
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ) {
+        const body = this.closest<HTMLElement>('[data-compact-column-body]');
+        if (!body || !this.classList.contains(CardTile)) return bounds.call(this);
+        const key = this.querySelector<HTMLElement>('[data-thread-root-id]')!.dataset.threadRootId!;
+        const height =
+          heights.get(key)! + (this.querySelector('[data-time-band]') ? headingHeight : 0);
+        return new DOMRect(0, Number.parseFloat(this.style.top) - body.scrollTop, 320, height);
+      });
+      const board = (removed: boolean) => (
+        <CompactThreadColumns
+          sections={[
+            {
+              id: 'needsYou',
+              rootIds: [...heights.keys()].filter((key) => !removed || key !== '$first'),
+            },
+          ]}
+          folded={[]}
+          bandBeforeId={new Map([[removed ? '$survivor' : '$first', 'thisWeek']])}
+          onToggleFold={vi.fn()}
+          onReorder={vi.fn()}
+          renderCard={(id) => (
+            <button type="button" data-thread-root-id={id}>
+              {id}
+            </button>
+          )}
+        />
+      );
+      const removesFirst = change === 'gains';
+      const { container, rerender } = render(board(!removesFirst));
+      const body = container.querySelector<HTMLElement>('[data-compact-column-body]')!;
+      const card = (key: string) =>
+        body.querySelector<HTMLElement>(`[data-thread-root-id="${key}"]`)!;
+      const rect = (key: string) => card(key).closest(`.${CardTile}`)!.getBoundingClientRect();
+      const gap = () => rect('$following').top - rect('$survivor').bottom;
+      expect(gap()).toBe(4);
+      const extent = body.scrollHeight;
+      const survivor = card('$survivor');
+      act(() => survivor.focus());
+      const scrollTop = rect('$following').top + 5;
+      body.scrollTop = scrollTop;
+      fireEvent.scroll(body);
+      const errors = vi.spyOn(console, 'error');
+      rerender(board(removesFirst));
+
+      expect(gap()).toBe(4);
+      const delta = (removesFirst ? -1 : 1) * (heights.get('$first')! + 4);
+      expect(body.scrollHeight).toBe(extent + delta);
+      expect(body.scrollTop).toBe(scrollTop + delta);
+      expect(rect('$following').top).toBe(-5);
+      expect(survivor.isConnected).toBe(true);
+      expect(document.activeElement).toBe(survivor);
+      expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('flushSync was called'));
+    }
+  );
+
   it('shares the same upright animated count and glyph between header and collapsed rail', () => {
     function Board({ count, closed }: { count: number; closed: boolean }) {
       const bucketMotion = useWorkflowBucketMotion({

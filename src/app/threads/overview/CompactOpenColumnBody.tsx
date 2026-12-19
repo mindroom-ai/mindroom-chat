@@ -205,6 +205,33 @@ export function CompactOpenColumnBody({
     anchorTo: bodyRef.current && bodyRef.current.scrollTop <= 0 ? 'start' : 'end',
     scrollEndThreshold: 2,
   });
+  const measureTile = useCallback(
+    (node: Element | null) => {
+      if (node?.isConnected) {
+        const index = virtual.indexFromElement(node);
+        const { options } = virtual;
+        // Reattaching a mounted tile must measure even when scrolling defers new mounts.
+        if (virtual.elementsCache.get(options.getItemKey(index)) === node) {
+          const { onChange } = options;
+          // Like the adapter's measureElement ref, let React finish this commit before rendering.
+          options.onChange = (instance) => onChange(instance, false);
+          try {
+            virtual.resizeItem(index, options.measureElement(node, undefined, virtual));
+          } finally {
+            options.onChange = onChange;
+          }
+          return;
+        }
+      }
+      virtual.measureElement(node);
+    },
+    [virtual]
+  );
+  // Changing heading presence reattaches the ref, not the card or its virtual key.
+  const measureTileWithBand = useCallback(
+    (node: Element | null) => measureTile(node),
+    [measureTile]
+  );
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
   const remRef = useRef(rem);
@@ -393,7 +420,7 @@ export function CompactOpenColumnBody({
         key={item.key}
         virtualItem={item}
         className={css.CardTile}
-        ref={virtual.measureElement}
+        ref={band ? measureTileWithBand : measureTile}
       >
         {band && <CompactTimeBandDivider band={band} motionRow={timeBandMotionKey(key, band)} />}
         {key !== undefined
