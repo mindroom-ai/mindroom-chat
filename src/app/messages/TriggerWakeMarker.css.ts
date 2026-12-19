@@ -37,16 +37,9 @@ globalStyle(`${Meta} time`, {
 });
 
 export const MetaLink = style({
-  padding: 0,
-  border: 0,
   borderRadius: config.radii.R300,
-  background: 'transparent',
-  color: 'inherit',
-  font: 'inherit',
   textDecoration: 'underline',
   textUnderlineOffset: toRem(2),
-  cursor: 'pointer',
-  selectors: { '&:focus-visible': focusRing },
 });
 
 export const CopyButton = style({

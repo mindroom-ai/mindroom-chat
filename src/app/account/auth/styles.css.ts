@@ -3,6 +3,8 @@ import { DefaultReset, color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { corner } from '../../ui/styles/corners';
 
+export const PasswordSubmit = style({ minBlockSize: toRem(40) });
+
 const mist = (strength: number) =>
   `color-mix(in srgb, ${color.Background.Container} ${strength}%, transparent)`;
 

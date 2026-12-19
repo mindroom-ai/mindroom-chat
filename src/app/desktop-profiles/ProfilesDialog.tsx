@@ -1,6 +1,7 @@
+import { Checkbox } from '../ui/kit/Checkbox';
 import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Checkbox, Icon, Icons, Text, Tooltip } from 'folds';
+import { Box, Icon, Icons, Text, Tooltip } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
   DESKTOP_PROFILE_PRESETS,
@@ -213,6 +214,7 @@ export default function ProfilesDialog({
                         tooltip={<Tooltip>{label}</Tooltip>}
                       >
                         {(ref) => (
+                          // eslint-disable-next-line mindroom/no-raw-button -- Profile swatches keep a roving radio tab stop on fixed image frames.
                           <button
                             ref={ref}
                             className={css.Swatch}
@@ -257,11 +259,9 @@ export default function ProfilesDialog({
                 {draft.id !== 'default' && (
                   <Text as="label" className={css.Actions} size="T300">
                     <Checkbox
-                      variant="Primary"
                       checked={openOnLaunch}
                       disabled={busy}
-                      readOnly
-                      onClick={() => setDraft({ ...draft, openOnLaunch: !openOnLaunch })}
+                      onChange={() => setDraft({ ...draft, openOnLaunch: !openOnLaunch })}
                     />
                     {t(`${PREFIX}.openOnLaunch`)}
                   </Text>

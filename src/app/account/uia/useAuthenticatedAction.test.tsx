@@ -8,12 +8,13 @@ import { defined } from '../../../test/utils/defined';
 // The one user-interactive authentication loop of the app: account deactivation, signing out
 // devices and the cross-signing setup all run their request through it.
 
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
   const tag =
     (name: string) =>
     ({ children, ...props }: { children?: React.ReactNode }) =>
       React.createElement(name, props, children);
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: tag('div'),
     Button: ({ children, onClick }: { children?: React.ReactNode; onClick?: () => void }) => (
       <button type="button" onClick={onClick}>
@@ -21,10 +22,10 @@ vi.mock('folds', () => {
       </button>
     ),
     Text: tag('span'),
-    config: { space: { S400: '16px' } },
   };
 });
-vi.mock('../../ui/glass/GlassPrimitives', () => ({
+vi.mock('../../ui/glass/GlassPrimitives', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../ui/glass/GlassPrimitives')>()),
   Dialog: ({ children }: { children?: React.ReactNode }) => (
     <div role="alertdialog">{children}</div>
   ),

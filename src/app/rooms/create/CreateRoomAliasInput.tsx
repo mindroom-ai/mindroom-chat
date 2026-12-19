@@ -1,5 +1,6 @@
+import { TextField } from '../../ui/kit/TextField';
 import { useTranslation } from 'react-i18next';
-import { Input, Text } from 'folds';
+import { Text } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 
 type CreateRoomAliasInputProps = {
@@ -13,11 +14,9 @@ export function CreateRoomAliasInput({ disabled }: CreateRoomAliasInputProps) {
   const server = mx.getDomain();
 
   return (
-    <Input
+    <TextField
       name="aliasInput"
-      variant="SurfaceVariant"
-      size="500"
-      radii="400"
+      size="lg"
       autoComplete="off"
       spellCheck={false}
       disabled={disabled}

@@ -1,5 +1,5 @@
+import { OverlayLayer } from '../ui/OverlayLayer';
 import { useRef, type ReactNode } from 'react';
-import { Overlay, OverlayBackdrop } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -54,7 +54,7 @@ export function ResizableMembersPanel({
   }
 
   return (
-    <Overlay open backdrop={<OverlayBackdrop onClick={onClose} />}>
+    <OverlayLayer open backdrop={{ onClick: onClose }}>
       <FocusTrap
         focusTrapOptions={{
           allowOutsideClick: true,
@@ -76,6 +76,6 @@ export function ResizableMembersPanel({
           {panel}
         </DialogFrame>
       </FocusTrap>
-    </Overlay>
+    </OverlayLayer>
   );
 }

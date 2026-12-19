@@ -1,5 +1,6 @@
+import { Checkbox } from '../../ui/kit/Checkbox';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Box, Checkbox, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -92,13 +93,10 @@ function RoomPackGroup({
               title={label}
               after={
                 <Checkbox
-                  variant="Primary"
                   aria-label={label}
                   checked={chosen.has(id)}
                   disabled={disabled}
-                  // folds' Checkbox types leave out onChange; a click toggles the choice.
-                  readOnly
-                  onClick={() => onToggle(id)}
+                  onChange={() => onToggle(id)}
                 />
               }
             />

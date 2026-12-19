@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   tagsContent: {},
 }));
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ as = 'div', children, ...props }: React.PropsWithChildren<{ as?: string }>) =>
     React.createElement(as, props, children),
   Button: ({ before, children, ...props }: React.PropsWithChildren<{ before?: React.ReactNode }>) =>
@@ -42,8 +43,6 @@ vi.mock('folds', () => ({
   }: {
     children: (triggerRef: React.Ref<HTMLElement>) => React.ReactNode;
   }) => children(null),
-  config: { space: { S200: '0.5rem', S400: '1rem' } },
-  toRem: (value: number) => `${value / 16}rem`,
 }));
 
 vi.mock('jotai', () => ({ useAtomValue: () => new Map() }));

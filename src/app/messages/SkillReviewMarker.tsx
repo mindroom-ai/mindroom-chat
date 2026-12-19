@@ -40,6 +40,7 @@ function FileDiff({ file }: { file: SkillReviewFile }) {
           <Counts file={file} />
         </span>
         {file.diff && (
+          // eslint-disable-next-line mindroom/no-raw-button -- The wrap toggle owns a pressed slot in the scrolling code toolbar.
           <button
             type="button"
             className={CodeBlockAction}
@@ -129,6 +130,7 @@ export function SkillReviewMarker({ review }: { review: SkillReviewNotice }) {
 
   return (
     <div className={css.Marker} data-skill-review="true">
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The trigger wraps standalone skill names but truncates its label in a marker run. */}
       <button
         ref={triggerRef}
         type="button"

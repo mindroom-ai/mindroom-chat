@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { ButtonFace } from '../../ui/kit/Button.css';
 
 const hairline = (line: string, percent: number) =>
   `${config.borderWidth.B300} solid color-mix(in srgb, ${line} ${percent}%, transparent)`;
@@ -115,15 +116,15 @@ export const SelectionActions = style({
   marginInlineStart: 'auto',
 });
 export const SelectionButton = style({
-  selectors: {
-    '&&': {
-      height: toRem(26),
-      paddingInline: config.space.S200,
-      fontWeight: config.fontWeight.W500,
-      color: color.Primary.OnContainer,
+  selectors: { '&&': { color: color.Primary.OnContainer } },
+  '@media': {
+    'not all and (pointer: coarse)': {
+      selectors: { '&&': { minBlockSize: toRem(26), paddingInline: config.space.S200 } },
     },
   },
-  '@media': { '(pointer: coarse)': { selectors: { '&&': { height: toRem(36) } } } },
+});
+globalStyle(`${SelectionButton} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { paddingInline: config.space.S200 } },
 });
 
 // Eligible threads: one grouped card with hairlines between its rows.
@@ -157,14 +158,6 @@ export const Row = style({
   },
 });
 export const RowDisabled = style({ cursor: 'default' });
-globalStyle(`${Row} input[type=checkbox]`, {
-  '@media': {
-    '(forced-colors: active)': { appearance: 'auto', border: 'revert', forcedColorAdjust: 'auto' },
-  },
-});
-globalStyle(`${Row} input[type=checkbox] + svg`, {
-  '@media': { '(forced-colors: active)': { display: 'none' } },
-});
 
 export const Thread = style({
   flex: 1,

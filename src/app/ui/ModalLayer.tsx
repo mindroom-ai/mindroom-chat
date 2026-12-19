@@ -8,7 +8,8 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop, OverlayCenter, PopOutContainerProvider } from 'folds';
+import { PopOutContainerProvider } from 'folds';
+import { OverlayLayer } from './OverlayLayer';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { stopPropagation } from '../lib/keyboard';
 import { useNestedMenuHost } from './useNestedMenuHost';
@@ -95,46 +96,44 @@ export function ModalLayer({
   // A top layer to react-aria: a bottom sheet or the command palette it opens over neither
   // hides it nor takes a press or the focus in it for leaving, which would close them.
   return (
-    <Overlay
+    <OverlayLayer
       open={open}
-      backdrop={<OverlayBackdrop />}
       data-modal-layer=""
       data-react-aria-top-layer
+      center={{
+        className: classNames(ViewportCenter, centerClassName),
+        'data-fill-frame': fillFrame ? '' : undefined,
+      }}
     >
-      <OverlayCenter
-        className={classNames(ViewportCenter, centerClassName)}
-        data-fill-frame={fillFrame ? '' : undefined}
+      <FocusTrap
+        focusTrapOptions={{
+          ...focus,
+          initialFocus: focus?.initialFocus ?? focusDialog,
+          fallbackFocus: focus?.fallbackFocus ?? (() => dialogRef.current ?? document.body),
+          escapeDeactivates: (event) => !hasMenu() && stopPropagation(event) && dismiss(),
+          clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current && dismiss(),
+        }}
       >
-        <FocusTrap
-          focusTrapOptions={{
-            ...focus,
-            initialFocus: focus?.initialFocus ?? focusDialog,
-            fallbackFocus: focus?.fallbackFocus ?? (() => dialogRef.current ?? document.body),
-            escapeDeactivates: (event) => !hasMenu() && stopPropagation(event) && dismiss(),
-            clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current && dismiss(),
-          }}
+        <div
+          ref={dialogRef}
+          role={role}
+          tabIndex={-1}
+          aria-modal="true"
+          aria-label={label}
+          aria-labelledby={labelledBy}
+          aria-describedby={describedBy}
+          style={
+            fillFrame
+              ? { display: 'flex', width: '100%', height: '100%' }
+              : { display: 'inline-flex', maxWidth: '100%', maxHeight: '100%' }
+          }
         >
-          <div
-            ref={dialogRef}
-            role={role}
-            tabIndex={-1}
-            aria-modal="true"
-            aria-label={label}
-            aria-labelledby={labelledBy}
-            aria-describedby={describedBy}
-            style={
-              fillFrame
-                ? { display: 'flex', width: '100%', height: '100%' }
-                : { display: 'inline-flex', maxWidth: '100%', maxHeight: '100%' }
-            }
-          >
-            <PopOutContainerProvider value={menus ?? undefined}>
-              {children}
-              <div ref={mountMenus} />
-            </PopOutContainerProvider>
-          </div>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+          <PopOutContainerProvider value={menus ?? undefined}>
+            {children}
+            <div ref={mountMenus} />
+          </PopOutContainerProvider>
+        </div>
+      </FocusTrap>
+    </OverlayLayer>
   );
 }

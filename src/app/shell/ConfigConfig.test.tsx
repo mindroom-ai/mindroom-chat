@@ -4,29 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { ClientConfigAuthenticationError } from '../config/ClientConfigLoader';
 import { ConfigConfigError } from './ConfigConfig';
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
-  Button: ({
-    children,
-    onClick,
-  }: {
-    children?: React.ReactNode;
-    onClick?: (event?: unknown) => void;
-  }) => React.createElement('button', { onClick }, children),
   Dialog: ({ children }: { children?: React.ReactNode }) =>
     React.createElement('div', null, children),
   Text: ({ children }: { children?: React.ReactNode }) =>
     React.createElement('span', null, children),
-  color: {
-    Critical: {
-      Main: 'red',
-    },
-  },
-  config: {
-    space: {
-      S400: '16px',
-    },
-  },
 }));
 
 vi.mock('../ui/splash/SplashScreen', () => ({

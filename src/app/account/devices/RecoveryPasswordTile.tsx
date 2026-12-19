@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Text, color } from 'folds';
+import { Text, color } from 'folds';
 import { ClientEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { SettingTile } from '../../ui/SettingTile';
 import { SecurityOverlay } from '../verification/SecurityOverlay';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -64,17 +65,11 @@ function RecoveryPasswordRow({ secretStorageKey }: { secretStorageKey: DefaultSe
       title={t(`${KEY}.title`)}
       description={t(`${KEY}.tileDescription`)}
       after={
-        <Button
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
-          onClick={() => setOpen(true)}
-        >
-          <Text size="B300">
+        <KitButton onClick={() => setOpen(true)}>
+          <Text as="span" size="B300">
             {t(secretStorageKey.hasPassphrase ? `${KEY}.change` : `${KEY}.setRecoveryPassword`)}
           </Text>
-        </Button>
+        </KitButton>
       }
     >
       {!ready && (

@@ -69,6 +69,7 @@ function DateInput({
   return (
     <FieldChrome {...{ id, ariaLabel, label, hint, error, describedBy }}>
       {(a11y) => (
+        // eslint-disable-next-line no-restricted-syntax -- Browser date or date-time input for the native picker.
         <input
           {...a11y}
           {...props}
@@ -98,6 +99,7 @@ function DatePresetRail({
     <div className={css.PresetRail}>
       <div ref={list} className={css.Presets}>
         {presets.map(({ value, label }) => (
+          // eslint-disable-next-line mindroom/no-raw-button -- Date presets share the selected rail alongside the calendar.
           <button
             key={value}
             type="button"
@@ -174,13 +176,13 @@ function DatePopover({
     }
     if (input.reportValidity()) commit(input.value);
   };
-  const hasFeedback = (label != null && label !== false) || !!hint || !!error;
   const renderPicker = (triggerId: string, descriptionIds = valueId) => (
     <PickerPopover
       {...popoverProps}
       label={ariaLabel}
       panelClassName={hasPresets ? css.WidePopover : css.Popover}
       trigger={
+        // eslint-disable-next-line mindroom/no-raw-button -- The date field trigger initializes the draft and anchors the value picker.
         <button
           {...triggerProps}
           id={triggerId}
@@ -269,7 +271,6 @@ function DatePopover({
       hint={hint}
       error={error}
       describedBy={describedBy ? `${valueId} ${describedBy}` : valueId}
-      compact={!hasFeedback}
     >
       {(a11y) => renderPicker(a11y.id, a11y['aria-describedby'])}
     </FieldChrome>

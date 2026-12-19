@@ -1,5 +1,6 @@
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import type { CanvasHost } from './useCanvasHost';
 import * as css from './canvasHost.css';
 
@@ -23,17 +24,11 @@ export function CanvasUpdateNotice({
           agent: agentName,
         })}
       </Text>
-      <Button
-        size="300"
-        variant="Secondary"
-        onClick={host.loadUpdate}
-        data-message-disclosure-toggle={inline ? '' : undefined}
-        fill="Soft"
-        outlined
-        radii="300"
-      >
-        <Text size="B300">{t('mindroomUi.canvas.loadUpdate')}</Text>
-      </Button>
+      <KitButton onClick={host.loadUpdate} data-message-disclosure-toggle={inline ? '' : undefined}>
+        <Text as="span" size="B300">
+          {t('mindroomUi.canvas.loadUpdate')}
+        </Text>
+      </KitButton>
     </div>
   );
 }

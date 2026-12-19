@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -15,6 +15,7 @@ import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { useSentCancels } from '../../matrix/state/sentCancels';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { useDetailsRevealOnOpen } from '../../ui/disclosureReveal';
+import { KitButton } from '../../ui/kit/Button';
 import { canActOnWorkflowRun, type WorkflowRunView } from '../live/workflowRunStore';
 import * as questionCss from '../question/QuestionCard.css';
 import {
@@ -145,60 +146,68 @@ function WorkflowRunAttemptControls({
     <>
       {leading}
       {showStop && (
-        <Button
+        <KitButton
           type="button"
-          size="300"
-          variant="Critical"
+          size="sm"
+          tone="critical"
           fill="Soft"
+          className={css.ActionButton}
           disabled={stopping}
           onClick={() => void stop()}
         >
-          <Text size="B300">
+          <Text as="span" size="B300">
             {stopping ? t('mindroomUi.workflowRun.stopping') : t('mindroomUi.workflowRun.stop')}
           </Text>
-        </Button>
+        </KitButton>
       )}
       {resumeMode === 'runAgain' && confirmingRunAgain && !resuming ? (
         <div
-          className={css.Row}
+          className={css.ConfirmActions}
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
             event.stopPropagation();
             dismissConfirm();
           }}
         >
-          <Button
+          <KitButton
             type="button"
-            size="300"
-            variant="Primary"
+            size="sm"
+            tone="primary"
             fill="Soft"
+            className={css.ActionButton}
             onClick={() => {
               focusTargetRef.current = null;
               setConfirmingRunAgain(false);
               void resume();
             }}
           >
-            <Text size="B300">{t('mindroomUi.workflowRun.confirmRunAgain')}</Text>
-          </Button>
-          <Button
+            <Text as="span" size="B300">
+              {t('mindroomUi.workflowRun.confirmRunAgain')}
+            </Text>
+          </KitButton>
+          <KitButton
             ref={cancelRunAgainRef}
             type="button"
-            size="300"
-            variant="Secondary"
+            size="sm"
+            tone="neutral"
             fill="Soft"
+            className={css.ActionButton}
             onClick={dismissConfirm}
           >
-            <Text size="B300">{t('mindroomUi.workflowRun.cancel')}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t('mindroomUi.workflowRun.cancel')}
+            </Text>
+          </KitButton>
         </div>
       ) : (
         resumeMode && (
-          <Button
+          <KitButton
             ref={resumeMode === 'runAgain' ? runAgainRef : undefined}
             type="button"
-            size="300"
-            variant="Secondary"
+            size="sm"
+            tone="neutral"
             fill="Soft"
+            className={css.ActionButton}
             disabled={resuming}
             onClick={() => {
               if (resumeMode === 'runAgain') {
@@ -209,14 +218,14 @@ function WorkflowRunAttemptControls({
               }
             }}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {resuming
                 ? t('mindroomUi.workflowRun.starting')
                 : resumeMode === 'runAgain'
                   ? t('mindroomUi.workflowRun.runAgain')
                   : t('mindroomUi.workflowRun.resume')}
             </Text>
-          </Button>
+          </KitButton>
         )
       )}
     </>

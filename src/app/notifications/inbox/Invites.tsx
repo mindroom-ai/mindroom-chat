@@ -1,18 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import {
-  Avatar,
-  Badge,
-  Box,
-  Button,
-  Icon,
-  Icons,
-  Spinner,
-  Text,
-  color,
-  config,
-  toRem,
-} from 'folds';
-import classNames from 'classnames';
+import { Avatar, Badge, Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import { useAtomValue } from 'jotai';
 import { Link, useNavigate } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
@@ -23,7 +10,9 @@ import {
   type Room,
   type RoomStateEventHandlerMap,
 } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { SequenceCard } from '../../ui/SequenceCard';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
 import { Page, PageContent, PageContentCenter, PageHeader } from '../../ui/page/Page';
@@ -42,7 +31,6 @@ import { settingsAtom } from '../../preferences/settings';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { localDigits } from '../../lib/localDigits';
 import { timeHourMinute } from '../../lib/time';
-import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
 import { acceptInvite, acceptInvites } from './acceptInvite';
@@ -55,7 +43,7 @@ import {
   type InviteCategory,
 } from './inviteFilter';
 import { ACTIVITY_PATH } from '../../routes/paths';
-import { getActivityPath, getDirectRoomPath } from '../../routes/pathUtils';
+import { getDirectRoomPath } from '../../routes/pathUtils';
 
 const FSI = '\u2068';
 const LRI = '\u2066';
@@ -235,11 +223,6 @@ const useInviteTimeFormat = (): InviteTimeFormat => {
   return { dateFormatString, hour24Clock };
 };
 
-// Decline and Accept All: quiet glass controls with a hairline, so Accept is the one tinted button.
-const QUIET_BUTTON = classNames(
-  glassSurface({ level: 'control', variant: 'Surface' }),
-  glassOutline
-);
 const CARD_STYLE = { padding: config.space.S400 } as const;
 // The picture and name keep at least 16rem; narrower than that and the buttons, the card's
 // trailing column, wrap onto a line of their own at its end.
@@ -352,32 +335,27 @@ export function InviteCard({
           </Box>
         </Box>
         <Box gap="200" shrink="No" style={ACTIONS_STYLE}>
-          <Button
-            size="300"
-            variant="Secondary"
-            fill="Soft"
-            className={QUIET_BUTTON}
-            radii="300"
+          <KitButton
             disabled={busy}
             aria-describedby={nameId}
             onClick={() => void handleDecline()}
             before={state === 'leaving' ? <Spinner size="100" variant="Secondary" /> : undefined}
           >
-            <Text size="B300">{t('sharedUi.invites.decline')}</Text>
-          </Button>
-          <Button
-            size="300"
-            variant="Success"
-            fill="Soft"
-            outlined
-            radii="300"
+            <Text as="span" size="B300">
+              {t('sharedUi.invites.decline')}
+            </Text>
+          </KitButton>
+          <KitButton
+            tone="success"
             disabled={busy}
             aria-describedby={nameId}
             onClick={() => void handleAccept()}
             before={state === 'joining' ? <Spinner size="100" variant="Success" /> : undefined}
           >
-            <Text size="B300">{t('sharedUi.invites.accept')}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t('sharedUi.invites.accept')}
+            </Text>
+          </KitButton>
         </Box>
       </Box>
       {(invite.senderName || time) && (
@@ -411,12 +389,10 @@ export function InviteCard({
 // button comes and goes.
 const SECTION_HEADER_STYLE = { minHeight: toRem(32) } as const;
 
-// With no invite waiting the empty page leads on to Activity: a button as wide as its label,
-// under the hint. It is a link, drawn without the underline links get.
+// Keep the Activity link aligned to the start and only as wide as its label.
 const EMPTY_LINK_STYLE = {
   alignSelf: 'flex-start',
   marginBlockStart: config.space.S200,
-  textDecoration: 'none',
 } as const;
 
 /** What an empty list holds once invites arrive. */
@@ -545,18 +521,15 @@ export function Invites() {
                     {t(INVITE_CATEGORY_LABEL_KEYS[category])}
                   </Text>
                   {acceptAllShown && (
-                    <Button
-                      size="300"
-                      radii="300"
-                      variant="Secondary"
-                      fill="Soft"
-                      className={QUIET_BUTTON}
+                    <KitButton
                       disabled={acceptingAll}
                       onClick={() => void handleAcceptAll()}
                       before={acceptingAll ? <Spinner size="100" variant="Secondary" /> : undefined}
                     >
-                      <Text size="B300">{t('sharedUi.invites.acceptAll')}</Text>
-                    </Button>
+                      <Text as="span" size="B300">
+                        {t('sharedUi.invites.acceptAll')}
+                      </Text>
+                    </KitButton>
                   )}
                 </Box>
                 {shownInvites.length === 0 ? (
@@ -570,19 +543,16 @@ export function Invites() {
                       {t(EMPTY_HINT_KEYS[category])}
                     </Text>
                     {invites.length === 0 && (
-                      <Button
-                        as={Link}
-                        to={getActivityPath()}
-                        size="300"
-                        radii="300"
-                        variant="Secondary"
-                        fill="Soft"
-                        className={QUIET_BUTTON}
-                        before={<Icon size="100" src={Icons.Bell} />}
+                      <Link
+                        to={ACTIVITY_PATH}
+                        className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'Soft' })}
                         style={EMPTY_LINK_STYLE}
                       >
-                        <Text size="B300">{t('activity.openActivity')}</Text>
-                      </Button>
+                        <Icon size="100" src={Icons.Bell} aria-hidden />
+                        <Text as="span" size="B300">
+                          {t('activity.openActivity')}
+                        </Text>
+                      </Link>
                     )}
                   </Box>
                 ) : (

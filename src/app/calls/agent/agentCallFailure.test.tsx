@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,25 +21,6 @@ vi.mock('../rtcFocus', () => ({
   getLivekitServiceUrl: () => support.service(),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('folds', () => {
-  const plain =
-    (tag: string) =>
-    ({ children, ...props }: Record<string, unknown> & { children?: React.ReactNode }) =>
-      React.createElement(tag, props, children);
-  return {
-    Box: plain('div'),
-    Text: plain('span'),
-    Icon: () => null,
-    IconButton: plain('button'),
-    Icons: { Warning: 'Warning', Cross: 'Cross' },
-    color: { Critical: { Main: 'red' } },
-  };
-});
-vi.mock('../../ui/glass/GlassPrimitives', () => ({
-  Surface: ({ children, ...props }: Record<string, unknown> & { children?: React.ReactNode }) =>
-    React.createElement('section', props, children),
-}));
-vi.mock('../IncomingCalls.css', () => ({ Card: 'card', Host: 'host' }));
 
 type Caller = ReturnType<typeof useAgentCaller>;
 
@@ -152,14 +132,18 @@ describe('AgentCallFailureNotice', () => {
     const store = createStore();
     store.set(agentCallFailureAtom, { error: 'homeserver', id: 1 });
     const renderer = render(store);
-    const alert = renderer.root.findByProps({ role: 'alert' });
+    const alert = renderer.root.find((node) => node.type === 'div' && node.props.role === 'alert');
     expect(alert.props['data-agent-call-failure']).toBe('homeserver');
     expect(JSON.stringify(renderer.toJSON())).toContain(
       'mindroomUi.calls.agentCallButton.homeserverUnsupported'
     );
     act(() => {
       renderer.root
-        .findByProps({ 'aria-label': 'featureUi.call.callView.dismissVoiceCallError' })
+        .find(
+          (node) =>
+            node.type === 'button' &&
+            node.props['aria-label'] === 'featureUi.call.callView.dismissVoiceCallError'
+        )
         .props.onClick();
     });
     expect(store.get(agentCallFailureAtom)).toBeUndefined();

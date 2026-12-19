@@ -2,7 +2,8 @@ import { type Ref, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import type {
   WorkflowRunEdge,
@@ -218,26 +219,21 @@ export function WorkflowNodeInspector({
       {(canOpenSubagent || (canStop && node.job)) && (
         <div className={cardCss.Row}>
           {canOpenSubagent && (
-            <Button
+            <KitButton
               type="button"
-              size="300"
-              variant="Secondary"
-              fill="Soft"
               onClick={() => openSubagentsPanel(jotaiStore, room.roomId, threadId, node.run)}
             >
-              <Text size="B300">{t('mindroomUi.workflowRun.node.open')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('mindroomUi.workflowRun.node.open')}
+              </Text>
+            </KitButton>
           )}
           {canStop && node.job && (
-            <Button
-              type="button"
-              size="300"
-              variant="Critical"
-              fill="Soft"
-              onClick={() => onStopNode(node.job!)}
-            >
-              <Text size="B300">{t('mindroomUi.workflowRun.node.stop')}</Text>
-            </Button>
+            <KitButton type="button" tone="critical" onClick={() => onStopNode(node.job!)}>
+              <Text as="span" size="B300">
+                {t('mindroomUi.workflowRun.node.stop')}
+              </Text>
+            </KitButton>
           )}
         </div>
       )}

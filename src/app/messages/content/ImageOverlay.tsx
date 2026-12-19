@@ -1,7 +1,7 @@
+import { OverlayLayer } from '../../ui/OverlayLayer';
 import React, { useEffect, useRef } from 'react';
 import { useSetAtom } from 'jotai';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop } from 'folds';
 import { revealDirectionControls } from '../../ui/directional';
 import { DialogFrame } from '../../ui/noticeSlots';
 import { ImageViewer, type ImageViewerProps } from '../viewers/ImageViewer';
@@ -115,12 +115,12 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
   useImageViewerOpenFlag(open);
   if (!open) return null;
   return (
-    <Overlay
+    <OverlayLayer
       ref={overlayRef}
       {...(phone ? PINCH_SURFACE : {})}
       open
       data-image-viewer-overlay=""
-      backdrop={<OverlayBackdrop data-image-viewer-backdrop="" className={Backdrop} />}
+      backdrop={{ 'data-image-viewer-backdrop': '', className: Backdrop }}
     >
       <FocusTrap
         focusTrapOptions={{
@@ -156,6 +156,6 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
           />
         </DialogFrame>
       </FocusTrap>
-    </Overlay>
+    </OverlayLayer>
   );
 }

@@ -40,6 +40,7 @@ vi.mock('./ThreadApprovals.css', () => ({
   SingleCall: 'SingleCall',
   CallsToggle: 'CallsToggle',
   DenyRow: 'DenyRow',
+  DenyField: 'DenyField',
   SectionBody: 'SectionBody',
   SectionTool: 'SectionTool',
   BarTitle: 'BarTitle',
@@ -114,6 +115,7 @@ vi.mock('./ApprovalArgumentFields.css', () => ({
   Code: 'Code',
   Toggle: 'Toggle',
   Count: 'Count',
+  Retry: 'Retry',
 }));
 
 vi.mock('./ToolApprovalCard.css.ts', () => ({

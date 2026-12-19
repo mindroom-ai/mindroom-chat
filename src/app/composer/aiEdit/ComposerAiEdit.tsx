@@ -37,7 +37,8 @@ function SelectionActions({ ai }: { ai: AiEdit }) {
       <KitButton
         tone="primary"
         size="sm"
-        className={css.FloatingPillButton}
+        pill
+        className={css.ActionButton}
         before={<IconSparkles size={13} stroke={1.8} aria-hidden />}
         {...selectionPress}
         onClick={() => ai.submit('fix')}
@@ -49,7 +50,8 @@ function SelectionActions({ ai }: { ai: AiEdit }) {
         <KitButton
           fill="None"
           size="sm"
-          className={css.FloatingPillButton}
+          pill
+          className={css.ActionButton}
           before={<Icon size="100" src={Icons.Mic} aria-hidden />}
           {...selectionPress}
           onClick={ai.speak}
@@ -60,7 +62,8 @@ function SelectionActions({ ai }: { ai: AiEdit }) {
       <KitButton
         fill="None"
         size="sm"
-        className={css.FloatingPillButton}
+        pill
+        className={css.ActionButton}
         {...selectionPress}
         onClick={() => ai.open(true)}
       >
@@ -317,6 +320,7 @@ function Review({
         <div className={css.Actions}>
           <KitButton
             size="sm"
+            pill
             tone={diff ? 'primary' : 'neutral'}
             fill={diff ? 'Soft' : 'None'}
             className={css.ActionButton}
@@ -325,13 +329,13 @@ function Review({
           >
             {t('composer.aiEdit.diff')}
           </KitButton>
-          <KitButton size="sm" fill="None" className={css.ActionButton} onClick={retry}>
+          <KitButton size="sm" pill fill="None" className={css.ActionButton} onClick={retry}>
             {t('composer.aiEdit.retry')}
           </KitButton>
-          <KitButton size="sm" fill="None" className={css.ActionButton} onClick={undo}>
+          <KitButton size="sm" pill fill="None" className={css.ActionButton} onClick={undo}>
             {t('composer.aiEdit.undo')}
           </KitButton>
-          <KitButton size="sm" tone="primary" className={css.ActionButton} onClick={keep}>
+          <KitButton size="sm" pill tone="primary" className={css.ActionButton} onClick={keep}>
             {t('composer.aiEdit.keep')}
           </KitButton>
         </div>
@@ -456,7 +460,7 @@ export function ComposerAiEdit({
                   <Icon size="100" src={Icons.Mic} aria-hidden />
                 </IconButton>
               )}
-              <KitButton tone="primary" size="sm" className={css.ActionButton} onClick={run}>
+              <KitButton tone="primary" size="sm" pill className={css.ActionButton} onClick={run}>
                 {t('composer.aiEdit.run')}
               </KitButton>
               <IconButton
@@ -475,6 +479,7 @@ export function ComposerAiEdit({
           <div className={css.Presets}>
             <KitButton
               size="sm"
+              pill
               fill="Soft"
               className={css.PresetChip}
               before={<IconSparkles size={12} stroke={1.8} aria-hidden />}
@@ -486,6 +491,7 @@ export function ComposerAiEdit({
               <KitButton
                 key={key}
                 size="sm"
+                pill
                 fill="Soft"
                 className={css.PresetChip}
                 onClick={() => ai.submit(key, presets[key])}
@@ -515,6 +521,7 @@ export function ComposerAiEdit({
           <div className={css.Actions}>
             <KitButton
               size="sm"
+              pill
               fill="None"
               className={css.ActionButton}
               ref={cancel}
@@ -525,6 +532,7 @@ export function ComposerAiEdit({
             {panel.kind === 'listening' && (
               <KitButton
                 size="sm"
+                pill
                 tone="primary"
                 className={css.ActionButton}
                 ref={focusInput}
@@ -537,7 +545,7 @@ export function ComposerAiEdit({
               </KitButton>
             )}
             {panel.kind === 'error' && panel.retry && (
-              <KitButton size="sm" fill="Soft" className={css.ActionButton} onClick={ai.retry}>
+              <KitButton size="sm" pill fill="Soft" className={css.ActionButton} onClick={ai.retry}>
                 {t('composer.aiEdit.retry')}
               </KitButton>
             )}

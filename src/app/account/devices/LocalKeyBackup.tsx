@@ -1,7 +1,8 @@
 import { ChangeEvent, FormEvent, ReactNode, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { ImportRoomKeyStage, type ImportRoomKeyProgressData } from 'matrix-js-sdk/lib/crypto-api';
+import { KitButton } from '../../ui/kit/Button';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { SettingTile } from '../../ui/SettingTile';
@@ -61,18 +62,17 @@ function ToggleTile({ focusId, title, description, open, onToggle, children }: T
         title={title}
         description={description}
         after={
-          <Button
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
+          <KitButton
+            fullWidth
             aria-expanded={open}
             aria-label={`${label} ${title}`}
             after={<Icon size="50" src={open ? Icons.ChevronTop : Icons.ChevronBottom} />}
             onClick={onToggle}
           >
-            <Text size="B300">{label}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {label}
+            </Text>
+          </KitButton>
         }
       />
       {open && children}
@@ -144,9 +144,7 @@ function ExportKeys() {
             <PasswordInput
               name="exportPassword"
               autoComplete="new-password"
-              size="300"
-              variant={tooShort ? 'Critical' : 'Background'}
-              outlined
+              size="sm"
               required
               aria-invalid={tooShort}
               aria-describedby={tooShort ? 'exportPasswordTooShort' : undefined}
@@ -165,9 +163,7 @@ function ExportKeys() {
             <PasswordInput
               name="exportPasswordConfirmation"
               autoComplete="new-password"
-              size="300"
-              variant={mismatch ? 'Critical' : 'Background'}
-              outlined
+              size="sm"
               required
               aria-invalid={mismatch}
               value={confirmation}
@@ -179,17 +175,17 @@ function ExportKeys() {
           </Box>
         </Box>
         <Box gap="200" alignItems="Center">
-          <Button
+          <KitButton
             type="submit"
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="Soft"
             disabled={busy || !longEnough || confirmation !== password}
             before={busy ? <Spinner size="50" variant="Primary" /> : undefined}
           >
-            <Text size="B300">{t(`${KEY}.export`)}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t(`${KEY}.export`)}
+            </Text>
+          </KitButton>
           <OutcomeLine outcome={outcome} />
         </Box>
       </Box>
@@ -282,12 +278,8 @@ function ImportKeys() {
           }}
         />
         <Box>
-          <Button
+          <KitButton
             type="button"
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
             disabled={busy}
             aria-label={`${t(`${KEY}.importMessagesData`)}: ${
               file?.name ?? t('featureUi.settings.emojisStickers.globalPacks.select')
@@ -295,19 +287,17 @@ function ImportKeys() {
             before={<Icon size="50" src={Icons.File} />}
             onClick={() => fileInput.current?.click()}
           >
-            <Text size="B300" truncate>
+            <Text as="span" size="B300" truncate>
               {file?.name ?? t('featureUi.settings.emojisStickers.globalPacks.select')}
             </Text>
-          </Button>
+          </KitButton>
         </Box>
         <Box direction="Column" gap="100">
           <Text size="L400">{t(`${KEY}.password`)}</Text>
           <PasswordInput
             name="importPassword"
             autoComplete="off"
-            size="300"
-            variant="Background"
-            outlined
+            size="sm"
             required
             value={password}
             disabled={busy}
@@ -315,21 +305,19 @@ function ImportKeys() {
           />
         </Box>
         <Box gap="200" alignItems="Center">
-          <Button
+          <KitButton
             type="submit"
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="Soft"
             disabled={busy || !file || !password}
             before={busy ? <Spinner size="50" variant="Primary" /> : undefined}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {progress && progress !== 'decrypting'
                 ? t('sharedUi.backupRestore.restoring', { progress: percent })
                 : t(`${KEY}.import`)}
             </Text>
-          </Button>
+          </KitButton>
           <OutcomeLine outcome={outcome} />
         </Box>
       </Box>

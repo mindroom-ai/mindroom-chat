@@ -32,6 +32,7 @@ export const Reaction = as<'button', ReactionProps>(
       : undefined;
     const { imageSrc, loading, onImageError } = useAvatarImage(mediaSrc, mx);
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- Reaction pills pair emoji and tallies without expanding into adjacent reactions.
       <button
         type="button"
         className={classNames(css.Reaction, className)}

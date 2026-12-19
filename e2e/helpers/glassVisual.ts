@@ -36,13 +36,15 @@ export const pixelDifference = (first: Rgba, second: Rgba) =>
     .slice(0, 3)
     .reduce((total, channel, index) => total + Math.abs(channel - second[index]!), 0);
 
+// Points are document CSS coordinates even when sampling device pixels.
 export const sampleScreenshot = async (
   page: Page,
-  points: Array<{ x: number; y: number }>
+  points: Array<{ x: number; y: number }>,
+  scale: 'css' | 'device' = 'css'
 ): Promise<Rgba[]> => {
-  const screenshot = await page.screenshot({ fullPage: true, scale: 'css' });
+  const screenshot = await page.screenshot({ fullPage: true, scale });
   return page.evaluate(
-    async ({ source, samplePoints }) => {
+    async ({ source, samplePoints, devicePixels }) => {
       const image = new Image();
       image.src = source;
       await image.decode();
@@ -52,10 +54,11 @@ export const sampleScreenshot = async (
       const context = canvas.getContext('2d', { willReadFrequently: true });
       if (!context) throw new Error('Canvas context unavailable');
       context.drawImage(image, 0, 0);
+      const factor = devicePixels ? window.devicePixelRatio : 1;
       return samplePoints.map(({ x, y }) => {
         const pixel = context.getImageData(
-          Math.min(canvas.width - 1, Math.max(0, Math.floor(x))),
-          Math.min(canvas.height - 1, Math.max(0, Math.floor(y))),
+          Math.min(canvas.width - 1, Math.max(0, Math.floor(x * factor))),
+          Math.min(canvas.height - 1, Math.max(0, Math.floor(y * factor))),
           1,
           1
         ).data;
@@ -65,6 +68,7 @@ export const sampleScreenshot = async (
     {
       source: `data:image/png;base64,${screenshot.toString('base64')}`,
       samplePoints: points,
+      devicePixels: scale === 'device',
     }
   );
 };

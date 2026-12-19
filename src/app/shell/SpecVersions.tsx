@@ -7,7 +7,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Box, Button, Spinner, Text, config } from 'folds';
+import { Box, Spinner, Text, config } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { Dialog } from '../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -72,17 +73,15 @@ function ConnectingSplash({
   return (
     <MindRoomSplashScreen message={t('sharedUi.specVersions.connectingToServer')}>
       {onCancel && (
-        <Button
-          variant="Secondary"
-          fill="Soft"
-          size="300"
-          radii="300"
+        <KitButton
           disabled={cancelling}
           before={cancelling ? <Spinner size="100" variant="Secondary" /> : undefined}
           onClick={onCancel}
         >
-          <Text size="B300">{t('sharedUi.specVersions.cancelAndReturnToSignIn')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('sharedUi.specVersions.cancelAndReturnToSignIn')}
+          </Text>
+        </KitButton>
       )}
     </MindRoomSplashScreen>
   );
@@ -125,21 +124,21 @@ function ConnectionError({ baseUrl, onRetry, onContinue }: ConnectionErrorProps)
         <Dialog>
           <Box direction="Column" gap="400" style={{ padding: config.space.S400 }}>
             <Text>{problem}</Text>
-            <Button variant="Critical" onClick={onRetry}>
+            <KitButton size="lg" fill="Solid" fullWidth tone="critical" onClick={onRetry}>
               <RecoveryLabel>{t('sharedUi.specVersions.retry')}</RecoveryLabel>
-            </Button>
-            <Button variant="Secondary" fill="Soft" onClick={onContinue}>
+            </KitButton>
+            <KitButton size="lg" fullWidth onClick={onContinue}>
               <RecoveryLabel>{t('sharedUi.specVersions.continue')}</RecoveryLabel>
-            </Button>
-            <Button
-              variant="Secondary"
-              fill="Soft"
+            </KitButton>
+            <KitButton
+              size="lg"
+              fullWidth
               disabled={clearing}
               before={clearing ? <Spinner size="100" variant="Secondary" /> : undefined}
               onClick={clearCacheOnce}
             >
               <RecoveryLabel>{clearLabel}</RecoveryLabel>
-            </Button>
+            </KitButton>
           </Box>
         </Dialog>
       </Box>

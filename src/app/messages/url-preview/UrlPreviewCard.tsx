@@ -1,7 +1,8 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, IconButton, Icons, Scroll, Text, as } from 'folds';
+import { Box, Icon, Icons, Scroll, Text, as } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { coalesceOnNextFrame } from '../../lib/nextPaint';
 import { revealDirectionControls } from '../../ui/directional';

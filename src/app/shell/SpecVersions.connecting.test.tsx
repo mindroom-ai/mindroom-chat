@@ -5,26 +5,6 @@ import { Spinner } from 'folds';
 import { SpecVersions } from './SpecVersions';
 
 // The connecting splash with the real branded splash: one spinner and one line on the screen.
-vi.mock('folds', async (original) => ({
-  ...(await original<typeof import('folds')>()),
-  Box: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Spinner: () => <div />,
-  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  Button: ({
-    children,
-    before,
-    onClick,
-  }: {
-    children?: ReactNode;
-    before?: ReactNode;
-    onClick?: () => void;
-  }) => (
-    <button type="button" onClick={onClick}>
-      {before}
-      {children}
-    </button>
-  ),
-}));
 vi.mock('../ui/splash/SplashScreen', () => ({
   SplashScreen: ({ children }: { children?: ReactNode }) => <main>{children}</main>,
 }));
@@ -51,7 +31,10 @@ vi.mock('../matrix/session/useSessionStore', () => ({
 }));
 
 const texts = (renderer: ReactTestRenderer) =>
-  renderer.root.findAllByType('span').map((node) => node.children.join(''));
+  renderer.root
+    .findAll((node) => typeof node.type === 'string')
+    .map((node) => node.children.filter((child) => typeof child === 'string').join(''))
+    .filter(Boolean);
 
 describe('SpecVersions while connecting', () => {
   it('shows one spinner over the connecting line, then the way back to sign in', () => {

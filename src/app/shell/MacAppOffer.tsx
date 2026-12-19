@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Trans, useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
-import { Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useClientConfig } from '../config/useClientConfig';
 import { useAccountData } from '../matrix/hooks/useAccountData';
 import { useSetAccountSettings } from '../matrix/hooks/useAccountSettings';
@@ -17,7 +17,9 @@ import {
   MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE,
   sanitizeAccountSettings,
 } from '../preferences/accountSettings';
-import { Surface } from '../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../ui/glass/GlassPrimitives';
+import { KitButton } from '../ui/kit/Button';
+import { actionLinkClass } from '../ui/styles/actionLink';
 import { listNoticeSlotAtom, pageNoticeSlotAtom, useNoticePresence } from '../ui/noticeSlots';
 import * as css from './MacAppOffer.css';
 
@@ -89,24 +91,19 @@ export function MacAppOffer() {
   };
 
   const download = (label: string, action: string) => (
-    <Button
-      as="a"
-      className={css.Download}
+    <a
       href={downloadUrl}
       target="_blank"
       rel="noreferrer noopener"
-      size="300"
-      radii="300"
-      variant="Primary"
-      fill="Solid"
-      before={<Icon src={Icons.Download} size="50" />}
+      className={actionLinkClass({ size: 'sm', tone: 'primary', fill: 'Solid' })}
       data-mac-app-offer-action={action}
       onClick={answer}
     >
+      <Icon src={Icons.Download} size="50" aria-hidden />
       <Text as="span" size="B300" truncate>
         {label}
       </Text>
-    </Button>
+    </a>
   );
 
   // The page's place, a narrow window's included, gets the one line, which wraps when it must.
@@ -135,18 +132,18 @@ export function MacAppOffer() {
           </div>
           <div className={css.Actions}>
             {download(t('featureUi.macApp.download'), 'download')}
-            <Button
-              size="300"
-              radii="300"
-              variant="Secondary"
+            <KitButton
+              size="sm"
+              tone="neutral"
               fill="None"
+              style={{ maxInlineSize: '100%' }}
               data-mac-app-offer-action="later"
               onClick={answer}
             >
               <Text as="span" size="B300" truncate>
                 {t('featureUi.macApp.notNow')}
               </Text>
-            </Button>
+            </KitButton>
           </div>
         </>
       ) : (

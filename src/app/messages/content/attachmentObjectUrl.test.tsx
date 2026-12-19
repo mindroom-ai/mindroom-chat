@@ -21,28 +21,25 @@ vi.mock('../../ui/media/BlurHash', () => ({
   BlurHash: () => null,
   getInfoBlurHash: () => undefined,
 }));
-vi.mock('../../ui/glass/GlassPrimitives', () => ({ Modal: () => null }));
+vi.mock('../../ui/glass/GlassPrimitives', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../ui/glass/GlassPrimitives')>()),
+  Modal: () => null,
+}));
 vi.mock('focus-trap-react', () => ({ FocusTrap: () => null }));
 vi.mock('../../ui/Modal500.css', () => ({
   PhoneModal: 'phone-modal',
   PhoneOverlayCenter: 'phone-center',
 }));
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const { createElement } = await import('react');
   const tag =
     (name: string) =>
     ({ children, ...props }: { children?: React.ReactNode }) =>
       createElement(name, props, children);
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: tag('div'),
-    Button: tag('button'),
-    Chip: tag('button'),
     Icon: () => null,
-    IconButton: tag('button'),
-    Icons: {},
-    Overlay: () => null,
-    OverlayBackdrop: () => null,
-    OverlayCenter: tag('div'),
     Spinner: () => null,
     Text: tag('span'),
   };

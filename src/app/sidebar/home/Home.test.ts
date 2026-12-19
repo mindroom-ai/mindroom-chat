@@ -192,26 +192,6 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
   }),
 }));
 
-vi.mock('../../ui/glass/GlassPrimitives', async () => {
-  const reactModule = await import('react');
-  return {
-    Line: () => reactModule.createElement('hr'),
-    Menu: ({ children, ...props }: { children?: React.ReactNode }) =>
-      reactModule.createElement('div', { role: 'menu', ...props }, children),
-    MenuItem: ({
-      as: As = 'button',
-      children,
-      after,
-      ...props
-    }: {
-      as?: 'button' | 'div';
-      children?: React.ReactNode;
-      after?: React.ReactNode;
-      [key: string]: unknown;
-    }) => reactModule.createElement(As, props, children, after),
-  };
-});
-
 vi.mock('../../matrix/state/archivedRooms', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/state/archivedRooms')>()),
   useVisibleRooms: (rooms: string[]) => rooms,

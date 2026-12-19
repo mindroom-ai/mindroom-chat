@@ -41,7 +41,11 @@ const startRecording = (elapsedMs?: number) =>
 const getButton = (renderer: ReactTestRenderer, name: string) => {
   const buttons = renderer.root
     .findAllByType('button')
-    .filter((button) => button.props['aria-label'] === name || button.children.includes(name));
+    .filter(
+      (button) =>
+        button.props['aria-label'] === name ||
+        button.findAll((node) => node.children.includes(name)).length > 0
+    );
   expect(buttons, `Expected one button named "${name}"`).toHaveLength(1);
   return buttons[0]!;
 };

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { MemoryRouter } from 'react-router-dom';
@@ -11,61 +12,6 @@ const { permissionState, screenSizeState } = vi.hoisted(() => ({
     canKick: true,
   },
 }));
-
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-
-  return {
-    Avatar: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Badge: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Box: ({ children }: { children?: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Icon: ({ src }: { src: string }) => reactModule.createElement('span', { 'data-icon': src }),
-    IconButton: ({
-      children,
-      ref,
-      ...props
-    }: React.ComponentPropsWithRef<'button'> & { children?: React.ReactNode }) =>
-      reactModule.createElement('button', { ref, type: 'button', ...props }, children),
-    Icons: {
-      ArrowGoLeft: 'ArrowGoLeft',
-      ArrowLeft: 'ArrowLeft',
-      Setting: 'Setting',
-      Thread: 'Thread',
-      User: 'User',
-      UserPlus: 'UserPlus',
-      VerticalDots: 'VerticalDots',
-    },
-    Line: () => reactModule.createElement('hr'),
-    Menu: ({ children }: { children?: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    MenuItem: ({ children }: { children?: React.ReactNode }) =>
-      reactModule.createElement('button', { type: 'button' }, children),
-    PopOut: () => null,
-    Text: ({ children }: { children?: React.ReactNode }) =>
-      reactModule.createElement('span', null, children),
-    Tooltip: ({ children }: { children?: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    TooltipProvider: ({
-      children,
-    }: {
-      children: (triggerRef: React.Ref<HTMLButtonElement>) => React.ReactNode;
-    }) =>
-      reactModule.createElement(
-        reactModule.Fragment,
-        null,
-        children(() => undefined)
-      ),
-    config: {
-      space: {
-        S100: '4px',
-      },
-    },
-    toRem: (value: number) => `${value}rem`,
-  };
-});
 
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: React.ReactNode }) =>

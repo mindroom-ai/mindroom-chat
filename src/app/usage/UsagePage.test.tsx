@@ -714,9 +714,10 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
   });
 
   it('keeps Refresh with the title and before the runtime controls on phones', () => {
-    const usage = makeUsageState();
+    const ready = makeUsageState();
     const other = { id: 'second', userId: '@bench:example.org', deviceId: 'TWO', curveKey: '2' };
-    renderPage({ ...usage, runtimes: [...usage.runtimes, other] }, ScreenSize.Mobile);
+    const usage = { ...ready, runtimes: [...ready.runtimes, other] };
+    renderPage(usage, ScreenSize.Mobile);
 
     const heading = screen.getByRole('heading', { name: 'Usage & Limits' });
     const refresh = screen.getByRole('button', { name: 'Refresh' });
@@ -727,6 +728,12 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     expect(refresh.nextElementSibling?.contains(updated)).toBe(true);
     fireEvent.click(refresh);
     expect(usage.refresh).toHaveBeenCalledWith(true);
+
+    renderPage({ ...usage, refreshing: true }, ScreenSize.Mobile);
+    const refreshing = screen.getByRole('button', { name: 'Refresh' });
+    expect(refreshing.hasAttribute('disabled')).toBe(true);
+    refreshing.click();
+    expect(usage.refresh).toHaveBeenCalledOnce();
   });
 
   it('shows Not signed in / Usage limits unavailable for subscription providers with empty windows while keeping uncapped metered accounts out of quotas', () => {

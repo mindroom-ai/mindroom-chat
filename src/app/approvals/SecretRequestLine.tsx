@@ -149,6 +149,7 @@ export function SecretRequestLine({
           : 'mindroomUi.messages.secretRequestCard.label'
       )}
     >
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The secret request owns the full activity disclosure row and its reveal focus. */}
       <button
         ref={toggleRef}
         type="button"

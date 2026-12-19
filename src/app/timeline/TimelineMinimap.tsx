@@ -386,6 +386,7 @@ export function TimelineMinimap({
   return (
     <div className={css.MinimapContainer} data-testid="timeline-minimap">
       <div className={css.MinimapBody}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The minimap rail owns scrub coordinates and keyboard positioning. */}
         <button
           ref={railRef}
           type="button"

@@ -7,17 +7,17 @@ import { ConfigConfigError } from './ConfigConfig';
 // Why the configuration did not load, under the screen's title: in words where this client
 // knows the failure, and the error's own text for whoever debugs it.
 
-vi.mock('folds', () => ({
-  Box: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  Button: ({ children }: { children?: React.ReactNode }) => (
-    <button type="button">{children}</button>
-  ),
-  Text: ({ children, ...props }: { children?: React.ReactNode }) => (
-    <span {...props}>{children}</span>
-  ),
-  color: { Critical: { Main: 'red' } },
-  config: { space: { S400: '16px' } },
-}));
+vi.mock('folds', async (importOriginal) => {
+  const folds = await importOriginal<typeof import('folds')>();
+  return {
+    ...folds,
+    Box: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    Text: ({ children, ...props }: { children?: React.ReactNode }) => (
+      <span {...props}>{children}</span>
+    ),
+    color: { ...folds.color, Critical: { ...folds.color.Critical, Main: 'red' } },
+  };
+});
 vi.mock('../ui/glass/GlassPrimitives', () => ({
   Dialog: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));

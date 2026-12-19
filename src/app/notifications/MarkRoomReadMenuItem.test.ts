@@ -11,35 +11,6 @@ const { state, markRoomAndThreadsAsReadMock } = vi.hoisted(() => ({
   markRoomAndThreadsAsReadMock: vi.fn(),
 }));
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-
-  return {
-    Icon: ({ src }: { src: string }) => reactModule.createElement('span', { 'data-icon': src }),
-    Icons: {
-      CheckTwice: 'CheckTwice',
-    },
-    MenuItem: ({
-      children,
-      'aria-disabled': ariaDisabled,
-      disabled,
-      onClick,
-    }: {
-      children: React.ReactNode;
-      'aria-disabled'?: boolean;
-      disabled?: boolean;
-      onClick?: () => void;
-    }) =>
-      reactModule.createElement(
-        'button',
-        { 'aria-disabled': ariaDisabled, disabled, onClick, type: 'button' },
-        children
-      ),
-    Text: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('span', null, children),
-  };
-});
-
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => state.mx,
 }));

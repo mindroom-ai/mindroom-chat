@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, IconButton, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
+import { IconButton } from '../glass/GlassPrimitives';
 import { IconTooltip } from '../IconTooltip';
 import { ExpandIcon, ShrinkIcon } from './panelIcons';
 import { usePanelFrame, type PanelFrame } from './panelFrameContext';
@@ -72,6 +73,7 @@ export function PanelFrameStrip({
   const { t } = useTranslation();
   if (frame.layout === 'folded') {
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- The collapsed panel edge owns the directional tab and opens the panel layout.
       <button
         type="button"
         className={css.Tab}

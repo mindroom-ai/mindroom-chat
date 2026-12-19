@@ -1,6 +1,5 @@
 import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { touchBlockReach, touchInlineReach } from '../../ui/kit/Button.css';
 import { glassFloating, glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
@@ -27,7 +26,6 @@ export const FloatingPill = style([
     flexWrap: 'wrap',
     alignItems: 'center',
     columnGap: toRem(2),
-    // Wrapped rows need room for both buttons' 8px vertical touch extensions.
     rowGap: toRem(16),
     padding: 4,
     borderRadius: config.radii.Pill,
@@ -57,30 +55,24 @@ export const SparkleIcon = style({
 
 export const ActionButton = style({
   flexShrink: 0,
-  selectors: { '&&': { borderRadius: config.radii.Pill } },
   '@media': {
     '(pointer: coarse)': {
       selectors: { [`${FloatingPill} &&&`]: { minBlockSize: toRem(28) } },
     },
   },
 });
-export const FloatingPillButton = style([
-  ActionButton,
-  { vars: { [touchInlineReach]: toRem(1), [touchBlockReach]: toRem(8) } },
-]);
 export const PresetChip = style([
   ActionButton,
   { '@media': { 'not (pointer: coarse)': { selectors: { '&&': { minBlockSize: toRem(24) } } } } },
 ]);
 
-// Two rows of small actions can each reach 6px into the block gap.
 const touchRowGap = toRem(12);
 
 export const Prompt = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',
   gap: toRem(8),
-  // Leave room for the full 8px icon reach and 6px preset reach, even if the icon fills its row.
+  // Leave room for the icon's touch reach, even if the icon fills its row.
   '@media': { '(pointer: coarse)': { rowGap: toRem(14) } },
   padding: '10px 14px 9px',
 });
@@ -113,7 +105,6 @@ export const Presets = style({
   alignItems: 'center',
   columnGap: toRem(6),
   rowGap: toRem(6),
-  vars: { [touchInlineReach]: toRem(3) },
   '@media': { '(pointer: coarse)': { rowGap: touchRowGap } },
 });
 export const Scope = style({
@@ -138,13 +129,12 @@ export const Actions = style({
   columnGap: toRem(4),
   rowGap: toRem(4),
   marginInlineStart: 'auto',
-  vars: { [touchInlineReach]: toRem(2) },
   '@media': {
     '(pointer: coarse)': {
       rowGap: touchRowGap,
       // Floating status actions use the same 28px height as the selection pill.
       selectors: {
-        [`${FloatingPill} &`]: { rowGap: toRem(16), vars: { [touchBlockReach]: toRem(8) } },
+        [`${FloatingPill} &`]: { rowGap: toRem(16) },
       },
     },
   },

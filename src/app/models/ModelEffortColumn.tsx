@@ -69,6 +69,7 @@ export function ModelEffortColumn({
     <div ref={columnRef} className={css.EffortColumn} data-effort-column="" data-mode={mode}>
       <div className={css.EffortHeader}>
         {mode === 'view' && (
+          // eslint-disable-next-line mindroom/no-raw-button -- The phone effort Back button fits the view header and returns focus to the opener.
           <button
             type="button"
             className={css.EffortBack}
@@ -98,6 +99,7 @@ export function ModelEffortColumn({
             const isDefault = level === model.reasoning_default;
             const checked = level === active;
             return (
+              // eslint-disable-next-line mindroom/no-raw-button -- Effort options are roving radios that leave pointer focus in the picker.
               <button
                 key={level}
                 type="button"
@@ -155,6 +157,7 @@ export function ModelEffortEntry({
   const level = active && t(`mindroomUi.models.modelPicker.levels.${active}`);
   return (
     <div className={css.EffortEntryBar}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The phone effort row opens the replacement view with ArrowRight and keeps the focus-return ref. */}
       <button
         ref={entryRef}
         type="button"

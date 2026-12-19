@@ -1,4 +1,5 @@
-import { Box, Icon, IconButton, Icons, Text } from 'folds';
+import { IconButton } from '../ui/glass/GlassPrimitives';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 
@@ -36,6 +37,7 @@ export function SecondThreadRecovery({
       onBlur={onBlur}
     >
       {probe}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The recovery strip uses the panel tab's clipped title and directional split glyph. */}
       <button
         type="button"
         className={`${Tab} ${css.Open}`}

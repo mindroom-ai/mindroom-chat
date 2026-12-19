@@ -1,5 +1,6 @@
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import * as css from './CompactRoomView.css';
 
 export type StaleCleanupAction = {
@@ -18,12 +19,10 @@ export function CompactStaleCleanupButton({
   const { t, i18n } = useTranslation();
   const { count, onOpen } = action;
   return (
-    <Button
-      type="button"
-      size="300"
-      radii="Pill"
+    <KitButton
+      pill
       fill="Soft"
-      variant="Primary"
+      tone="primary"
       className={css.StaleCleanupAction}
       data-stale-cleanup-trigger={trigger}
       data-motion-fold-obstacle={trigger === 'quiet-column' ? '' : undefined}
@@ -33,7 +32,7 @@ export function CompactStaleCleanupButton({
       <Text as="span" size="T200" className={css.StalePillLabel}>
         {t('staleThreads.cleanUp')} · {new Intl.NumberFormat(i18n.language).format(count)}
       </Text>
-    </Button>
+    </KitButton>
   );
 }
 
@@ -52,12 +51,10 @@ export function CompactStaleThreadsDivider({ count, days, onOpen }: StaleCleanup
         </Text>
       </span>
       <span className={css.StaleBandRule} aria-hidden="true" />
-      <Button
-        type="button"
-        size="300"
-        radii="Pill"
+      <KitButton
+        pill
         fill="Soft"
-        variant="Primary"
+        tone="primary"
         className={css.StaleBandButton}
         data-stale-cleanup-trigger="divider"
         onClick={(event) => onOpen(event.currentTarget)}
@@ -65,7 +62,7 @@ export function CompactStaleThreadsDivider({ count, days, onOpen }: StaleCleanup
         <Text as="span" size="T200" className={css.StalePillLabel}>
           {t('staleThreads.reviewAndResolve')}
         </Text>
-      </Button>
+      </KitButton>
     </div>
   );
 }

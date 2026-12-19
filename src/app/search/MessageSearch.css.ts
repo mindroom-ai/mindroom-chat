@@ -1,9 +1,5 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { config, toRem } from 'folds';
-
-// The field draws its own Clear button, so the browser's search cancel mark stays hidden.
-export const SearchField = style({});
-globalStyle(`${SearchField} input::-webkit-search-cancel-button`, { display: 'none' });
 
 /** The order chip keeps to the far end of the filter chips. */
 export const FilterEnd = style({ marginInlineStart: 'auto' });

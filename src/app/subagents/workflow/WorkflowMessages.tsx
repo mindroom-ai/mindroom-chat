@@ -11,6 +11,7 @@ import type {
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { ownDirectionBlock } from '../../ui/directional';
 import { messageEndpointName, routeEndpointName } from './workflowGraphModel';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as msgCss from './workflowMessages.css';
 import * as css from './workflowPanel.css';
 
@@ -94,6 +95,7 @@ export function WorkflowNodeMessageItems({
           </>
         );
         return clickablePeer ? (
+          // eslint-disable-next-line mindroom/no-raw-button -- The multiline peer message is itself the navigation target.
           <button
             key={m.seq}
             type="button"
@@ -109,6 +111,7 @@ export function WorkflowNodeMessageItems({
         );
       })}
       {outEdges.map((e) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- The outbound destination occupies a full-width peer row with matched hover and focus.
         <button
           key={`out:${e.from}->${e.to}`}
           type="button"
@@ -122,6 +125,7 @@ export function WorkflowNodeMessageItems({
         </button>
       ))}
       {inEdges.map((e) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- The inbound destination occupies a full-width peer row with matched hover and focus.
         <button
           key={`in:${e.from}->${e.to}`}
           type="button"
@@ -165,9 +169,9 @@ export function WorkflowMessagesTab({
 
   const renderEndpoint = (id: string | null, name: string) =>
     id && nodesById.has(id) ? (
-      <button type="button" className={msgCss.MessageNodeLink} onClick={() => onJumpToNode(id)}>
+      <InlineAction className={msgCss.MessageNodeLink} onClick={() => onJumpToNode(id)}>
         <bdi>{name}</bdi>
-      </button>
+      </InlineAction>
     ) : (
       <bdi className={css.StrongText}>{name}</bdi>
     );

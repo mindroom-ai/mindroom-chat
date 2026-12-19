@@ -1,7 +1,7 @@
+import { TextField } from '../../ui/kit/TextField';
 import { useTranslation } from 'react-i18next';
 import React, {
   ChangeEventHandler,
-  ComponentProps,
   KeyboardEvent as ReactKeyboardEvent,
   type Ref,
   useCallback,
@@ -11,7 +11,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Avatar, Icon, Icons, Input, Text } from 'folds';
+import { Avatar, Icon, Icons, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
 
@@ -36,8 +36,7 @@ type InviteUserAutocompleteProps = {
   onSelect: (userId: string) => void;
   disabled?: boolean;
   autoFocus?: boolean;
-  variant?: ComponentProps<typeof Input>['variant'];
-  radii?: ComponentProps<typeof Input>['radii'];
+  invalid?: boolean;
   menuLabel?: string;
   ref?: Ref<HTMLInputElement>;
 };
@@ -61,8 +60,7 @@ export function InviteUserAutocomplete({
   onSelect,
   disabled,
   autoFocus,
-  variant = 'Background',
-  radii,
+  invalid,
   menuLabel,
   ref,
 }: InviteUserAutocompleteProps) {
@@ -170,8 +168,8 @@ export function InviteUserAutocomplete({
         open={menuOpen}
         requestClose={requestClose}
         input={
-          <Input
-            size="500"
+          <TextField
+            size="lg"
             ref={ref}
             value={inputValue}
             onChange={handleChange}
@@ -180,13 +178,12 @@ export function InviteUserAutocomplete({
             onBlur={() => setInputFocused(false)}
             name="userIdInput"
             placeholder={t('sharedUi.inviteUserAutocomplete.placeholder')}
-            variant={variant}
-            radii={radii}
             disabled={disabled}
             autoFocus={autoFocus}
             autoComplete="off"
             required
             role="combobox"
+            aria-invalid={invalid || undefined}
             aria-autocomplete="list"
             aria-expanded={menuOpen}
             aria-controls={listboxId}

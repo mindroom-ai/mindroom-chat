@@ -1,6 +1,7 @@
+import { Chip } from '../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import { type CSSProperties, type ReactNode } from 'react';
-import { Box, Chip, color, Text } from 'folds';
+import { Box, color, Text } from 'folds';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';

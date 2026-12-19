@@ -1,4 +1,4 @@
-import { Switch } from 'folds';
+import { Switch } from '../../ui/kit/Switch';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { SettingTile } from '../../ui/SettingTile';
@@ -154,12 +154,7 @@ function ThemeSection() {
         title={systemTitle}
         description={t('settings.general.appearance.systemThemeDescription')}
         after={
-          <Switch
-            variant="Primary"
-            aria-label={systemTitle}
-            value={followSystem}
-            onChange={setFollowSystem}
-          />
+          <Switch aria-label={systemTitle} checked={followSystem} onChange={setFollowSystem} />
         }
       />
       {(followSystem ? SYSTEM_PICKS : FIXED_PICKS).map((pick) => (
@@ -189,7 +184,7 @@ function ConversationSection() {
         showScope={false}
         title={label}
         description={t('featureUi.settings.appearance.applyThemeDescription')}
-        after={<Switch variant="Primary" aria-label={label} value={themed} onChange={setThemed} />}
+        after={<Switch aria-label={label} checked={themed} onChange={setThemed} />}
       />
       {!themed && (
         <AppearanceChoiceTile

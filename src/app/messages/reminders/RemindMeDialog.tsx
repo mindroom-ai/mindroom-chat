@@ -1,14 +1,16 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Box, Button, Chip, Text, TextArea } from 'folds';
+import { Box, Text } from 'folds';
 import classNames from 'classnames';
+import { KitButton } from '../../ui/kit/Button';
 import { reminderErrorKind } from './api';
 import { useTranslation } from 'react-i18next';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import * as chrome from '../../ui/DialogChrome.css';
-import { Header } from '../../ui/glass/GlassPrimitives';
+import { Chip, Header } from '../../ui/glass/GlassPrimitives';
 import { Modal500 } from '../../ui/Modal500';
 import { DateTimeField } from '../../ui/kit/DateTimeField';
+import { TextAreaField } from '../../ui/kit/TextAreaField';
 import { formatDateTimeLocalValue, parseDateTimeLocalValue } from '../../lib/localDate';
 import { reminderPatch, type ReminderPublic, type ReminderReference } from './api';
 import {
@@ -152,8 +154,7 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
                 setTimeError(undefined);
               }}
             />
-            <TextArea
-              size="400"
+            <TextAreaField
               rows={3}
               className={classNames(chrome.InsetField, css.Note)}
               dir="auto"
@@ -180,13 +181,19 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
                 {t(`featureUi.reminders.errors.${reminderErrorKind(mutation.error)}`)}
               </Text>
             )}
-            <Button type="submit" variant="Primary" disabled={locked || noChange}>
-              <Text size="B300">
+            <KitButton
+              size="lg"
+              fullWidth
+              type="submit"
+              tone="primary"
+              disabled={locked || noChange}
+            >
+              <Text as="span" size="B300">
                 {mutation.isPending
                   ? t('featureUi.reminders.saving')
                   : t('featureUi.reminders.save')}
               </Text>
-            </Button>
+            </KitButton>
           </Box>
         </div>
       </form>

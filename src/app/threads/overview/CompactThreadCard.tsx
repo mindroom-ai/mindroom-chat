@@ -232,6 +232,7 @@ function CompactThreadCardBase({
     .join(' ');
 
   const card = (
+    // eslint-disable-next-line mindroom/no-raw-button -- The card owns modifier activation and leaves attachments and swipe independently reachable.
     <button
       ref={attachment ? undefined : cardRef}
       className={attachment ? css.CardButton : cardClassName}

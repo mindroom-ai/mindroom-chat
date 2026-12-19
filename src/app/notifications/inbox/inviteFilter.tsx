@@ -1,5 +1,6 @@
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import { useId } from 'react';
-import { Badge, Box, Chip, Icon, Icons, Text } from 'folds';
+import { Badge, Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { EventType, type MatrixClient } from 'matrix-js-sdk';
 

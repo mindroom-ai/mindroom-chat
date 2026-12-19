@@ -87,6 +87,7 @@ function WorkbookSheets({ workbook }: { workbook: XlsxWorkbook }) {
         aria-label={t('sharedUi.attachmentViewer.worksheets')}
       >
         {workbook.sheets.map(({ name }, index) => (
+          // eslint-disable-next-line mindroom/no-raw-button -- Workbook tabs own the scroll rail, directional names and roving focus.
           <button
             key={index}
             type="button"

@@ -1,6 +1,7 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
-import { Icon, IconButton, Icons, Spinner } from 'folds';
+import { Icon, Icons, Spinner } from 'folds';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { useAttachmentSave } from './attachmentDownload';
 import { revealDirectionControls } from '../../ui/directional';
@@ -49,6 +50,7 @@ export function FileDownloadButton({
 
   if (label !== undefined) {
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- The labelled file action aligns its icon with the volume control in the menu.
       <button
         type="button"
         className={className}

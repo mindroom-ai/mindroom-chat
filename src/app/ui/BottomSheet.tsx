@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
-import { Box, Overlay, OverlayBackdrop, PopOutContainerProvider, Text, toRem } from 'folds';
+import { Box, PopOutContainerProvider, Text, toRem } from 'folds';
+import { OverlayLayer } from './OverlayLayer';
 import { corner } from './styles/corners';
 import classNames from 'classnames';
 import { FocusScope, mergeProps, useDialog, useModalOverlay } from 'react-aria';
@@ -88,9 +89,8 @@ export function BottomSheet({
   useRevealFocusedEditorOnResize(scrollRef, bodyRef);
 
   return (
-    <Overlay
+    <OverlayLayer
       open
-      backdrop={<OverlayBackdrop />}
       onPointerDownCapture={(event) => {
         if (event.pointerType !== 'touch') touchInGutter.current = false;
       }}
@@ -175,6 +175,6 @@ export function BottomSheet({
           </PopOutContainerProvider>
         </div>
       </FocusScope>
-    </Overlay>
+    </OverlayLayer>
   );
 }

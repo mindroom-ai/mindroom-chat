@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import { useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { formatClockDurationMs } from '../../lib/time';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
@@ -153,61 +154,38 @@ export function DictationCapsule({
             </Text>
             <div className={css.RecoveryActions}>
               {onRetry && (
-                <Button
-                  size="300"
-                  radii="300"
-                  variant="Primary"
-                  className={css.RecoveryButton}
-                  onClick={onRetry}
-                >
-                  <Text size="B300">
+                <KitButton tone="primary" className={css.RecoveryButton} onClick={onRetry}>
+                  <Text as="span" size="B300">
                     {sending ? t('composer.dictation.retryAndSend') : t('composer.dictation.retry')}
                   </Text>
-                </Button>
+                </KitButton>
               )}
               {hasVoiceAudio && onVoiceFallback && (
-                <Button
-                  size="300"
-                  radii="300"
-                  variant="Secondary"
-                  fill="Soft"
-                  outlined
+                <KitButton
                   className={css.RecoveryButton}
                   disabled={voiceFallbackPending}
                   before={<Icon size="50" src={VoiceMessageIcon} aria-hidden="true" />}
                   onClick={onVoiceFallback}
                 >
-                  <Text size="B300">
+                  <Text as="span" size="B300">
                     {sending
                       ? t('composer.dictation.sendAsVoice')
                       : t('composer.dictation.attachAsVoice')}
                   </Text>
-                </Button>
+                </KitButton>
               )}
               {hasPartialText && (
-                <Button
-                  size="300"
-                  radii="300"
-                  variant="Secondary"
-                  fill="Soft"
-                  outlined
-                  className={css.RecoveryButton}
-                  onClick={onInsertPartial}
-                >
-                  <Text size="B300">{t('composer.dictation.insertPartial')}</Text>
-                </Button>
+                <KitButton className={css.RecoveryButton} onClick={onInsertPartial}>
+                  <Text as="span" size="B300">
+                    {t('composer.dictation.insertPartial')}
+                  </Text>
+                </KitButton>
               )}
-              <Button
-                size="300"
-                radii="300"
-                variant="Critical"
-                fill="Soft"
-                outlined
-                className={css.RecoveryButton}
-                onClick={onDiscard}
-              >
-                <Text size="B300">{t('composer.dictation.discard')}</Text>
-              </Button>
+              <KitButton tone="critical" className={css.RecoveryButton} onClick={onDiscard}>
+                <Text as="span" size="B300">
+                  {t('composer.dictation.discard')}
+                </Text>
+              </KitButton>
             </div>
           </div>
         </Box>

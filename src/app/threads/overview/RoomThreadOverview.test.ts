@@ -785,11 +785,11 @@ describe('RoomThreadOverview', () => {
 
     openTags(renderer);
     act(() => {
-      tagBox(renderer, 'blocked').props.onClick();
+      tagBox(renderer, 'blocked').props.onChange();
     });
     expect(onAddTag).toHaveBeenCalledWith('blocked');
     act(() => {
-      tagBox(renderer, 'resolved').props.onClick();
+      tagBox(renderer, 'resolved').props.onChange();
     });
     expect(onRemoveTag).toHaveBeenCalledWith('resolved');
     expect(

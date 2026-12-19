@@ -21,12 +21,7 @@ export const NoticeText = style({ margin: 0, minWidth: 0 });
 
 /** A link-styled button, which Home's thread list heading uses too. */
 export const NoticeAction = style({
-  all: 'unset',
-  cursor: 'pointer',
-  color: color.Primary.Main,
+  display: 'inline',
   borderRadius: config.radii.R300,
-  selectors: {
-    '&:hover': { textDecoration: 'underline' },
-    '&:focus-visible': { outline: `${config.borderWidth.B600} solid ${color.Primary.Main}` },
-  },
+  selectors: { '&&': { color: color.Primary.Main } },
 });

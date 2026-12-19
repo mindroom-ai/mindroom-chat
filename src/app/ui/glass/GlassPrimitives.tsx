@@ -1,5 +1,6 @@
 import { ComponentProps, Ref } from 'react';
 import classNames from 'classnames';
+/* eslint-disable no-restricted-imports -- This import supplies the low-level elements wrapped below. */
 import {
   ContainerColor,
   Chip as FoldsChip,
@@ -12,6 +13,7 @@ import {
   Modal as FoldsModal,
   as,
 } from 'folds';
+/* eslint-enable no-restricted-imports */
 import { ContainerColor as containerColor } from '../styles/ContainerColor.css';
 import {
   glassFlat,
@@ -68,18 +70,21 @@ type SurfaceProps = AppearanceProps & { level?: SurfaceLevel; variant?: Containe
 
 type IconButtonProps = Pick<
   ComponentProps<typeof FoldsIconButton>,
-  'variant' | 'size' | 'radii' | 'outlined'
+  'variant' | 'size' | 'radii' | 'outlined' | 'fill'
 >;
 
 // Small controls share the material without an optical filter or observer per button.
 export const IconButton = as<'button', IconButtonProps>(
-  ({ className, variant = 'SurfaceVariant', ...props }, ref) => (
+  ({ as: element, type, className, fill, variant = 'SurfaceVariant', ...props }, ref) => (
     <FoldsIconButton
       {...props}
+      as={element}
+      type={type ?? (!element || element === 'button' ? 'button' : undefined)}
       ref={ref}
+      fill={fill}
       variant={variant}
       className={classNames(
-        glassSurface({ level: 'control', variant }),
+        fill !== 'None' && glassSurface({ level: 'control', variant }),
         iconButtonSurface,
         className
       )}
@@ -89,20 +94,25 @@ export const IconButton = as<'button', IconButtonProps>(
 
 type ChipProps = Pick<
   ComponentProps<typeof FoldsChip>,
-  'variant' | 'size' | 'radii' | 'before' | 'after'
+  'variant' | 'size' | 'radii' | 'before' | 'after' | 'fill' | 'outlined'
 >;
 
 export const Chip = as<'button', ChipProps>(
-  ({ className, size, variant = 'SurfaceVariant', ...props }, ref) => (
+  ({ as: element, type, className, size, fill, variant = 'SurfaceVariant', ...props }, ref) => (
     <FoldsChip
       {...props}
+      as={element}
+      type={type ?? (!element || element === 'button' ? 'button' : undefined)}
+      fill={fill}
       ref={ref}
       variant={variant}
       size={size}
       className={classNames(
-        glassSurface({ level: 'control', variant }),
-        glassFloating,
-        glassOutline,
+        fill !== 'None' && [
+          glassSurface({ level: 'control', variant }),
+          glassFloating,
+          glassOutline,
+        ],
         chipSurface({ size }),
         className
       )}
@@ -302,9 +312,11 @@ type MenuItemProps = Pick<
   'variant' | 'fill' | 'size' | 'radii' | 'before' | 'after'
 >;
 export const MenuItem = as<'button', MenuItemProps>(
-  ({ fill = 'None', role, radii, className, ...props }, ref) => (
+  ({ as: element, type, fill = 'None', role, radii, className, ...props }, ref) => (
     <FoldsMenuItem
       {...props}
+      as={element}
+      type={type ?? (!element || element === 'button' ? 'button' : undefined)}
       role={useMenuItemRole(role)}
       fill={fill}
       radii={radii}

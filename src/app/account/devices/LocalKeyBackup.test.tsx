@@ -13,31 +13,12 @@ const crypto = vi.hoisted(() => ({
   importRoomKeysAsJson: vi.fn(),
 }));
 
-vi.mock('folds', () => {
-  const Passthrough = ({
-    as = 'div',
-    children,
-    before: _before,
-    after: _after,
-    ...props
-  }: {
-    as?: string;
-    children?: React.ReactNode;
-    before?: React.ReactNode;
-    after?: React.ReactNode;
-  }) => React.createElement(as, props, children);
-  return {
-    Box: Passthrough,
-    Button: ({ children, before: _before, after: _after, ...props }: Record<string, unknown>) =>
-      React.createElement('button', props, children as React.ReactNode),
-    Icon: () => null,
-    Icons: {},
-    Spinner: () => null,
-    Text: ({ as = 'span', children, ...props }: { as?: string; children?: React.ReactNode }) =>
-      React.createElement(as, props, children),
-    color: { Critical: { Main: 'red' }, Success: { Main: 'green' } },
-  };
-});
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
+  Icon: () => null,
+  Text: ({ as = 'span', children, ...props }: { as?: string; children?: React.ReactNode }) =>
+    React.createElement(as, props, children),
+}));
 vi.mock('../../ui/SettingTile', () => ({
   SettingTile: ({ title, after }: Record<string, React.ReactNode>) => (
     <div>

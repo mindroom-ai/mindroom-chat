@@ -7,7 +7,7 @@ import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
 import i18n from '../../src/app/i18n/i18n';
-import { LightTheme } from '../../src/app/theme/useTheme';
+import { DarkTheme, LightTheme } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { SpecVersionsProvider } from '../../src/app/matrix/hooks/useSpecVersions';
@@ -21,10 +21,10 @@ import type { CallParticipant, CallState, RoomCall } from '../../src/app/calls/R
 // The call this device is in, in a room whose name holds direction controls: the rail's call tab
 // (its label and tooltip) and the call panel (its heading, its name and its controls' name), as
 // a call shows them once connected. No call service: the call is a stand-in that only reports a
-// connected state. Query parameter: `lang` (default en).
+// connected state. Query parameters: `lang` (default en) and `theme` (default light).
 
 const params = new URLSearchParams(window.location.search);
-applyThemeToDom(LightTheme);
+applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
 
 const ROOM_ID = '!payroll-call:matrix.localhost';
 const ME = '@robin:matrix.localhost';

@@ -136,16 +136,13 @@ const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, ro
     },
   }));
 
-vi.mock('folds', () => ({
-  Box: ({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) =>
-    React.createElement('div', { style }, children),
-  Line: () => React.createElement('div'),
-  Overlay: ({ children }: { children: React.ReactNode }) =>
-    React.createElement(React.Fragment, null, children),
-  OverlayBackdrop: () => React.createElement('div'),
+// Render the member drawer inline in the room's DOM-free renderer.
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
+  Overlay: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
+    open ? children : null,
 }));
 
-// The composer's helpers draw with folds, which is mocked thin here.
 vi.mock('../../composer/RoomInputExtensions', () => ({
   confirmedVoiceThreadId: (_room: unknown, threadId?: string) => threadId,
 }));

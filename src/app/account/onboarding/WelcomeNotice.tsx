@@ -1,4 +1,5 @@
 import { Icon, Text, type IconSrc } from 'folds';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './WelcomeNotice.css';
 
 type WelcomeNoticeProps = {
@@ -21,11 +22,11 @@ export function WelcomeNotice({ icon, action, onAction, text, label }: WelcomeNo
     <div className={css.Notice} role={label ? 'region' : undefined} aria-label={label}>
       <Icon size="100" src={icon} className={css.NoticeIcon} aria-hidden="true" />
       <p className={css.NoticeText}>
-        <button type="button" className={css.NoticeAction} onClick={onAction}>
+        <InlineAction className={css.NoticeAction} onClick={onAction}>
           <Text as="span" size="T300">
             {action}
           </Text>
-        </button>{' '}
+        </InlineAction>{' '}
         <Text as="span" size="T300" priority="300">
           {text}
         </Text>

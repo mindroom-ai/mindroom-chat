@@ -1,5 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
+import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
+import { TextField } from '../../ui/kit/TextField';
 import { type FormEvent, useState } from 'react';
-import { Box, Button, Icon, Icons, Input, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import type { Room, RoomMember } from 'matrix-js-sdk';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -96,18 +99,17 @@ export function UserModeration({ room, userId, abilities }: UserModerationProps)
   };
 
   const button = (action: Action, label: string, critical: boolean, onClick: () => void) => (
-    <Button
+    <KitButton
       key={action}
-      size="300"
-      radii="300"
-      variant={critical ? 'Critical' : 'Secondary'}
-      fill="Soft"
+      tone={critical ? 'critical' : 'neutral'}
       disabled={busy !== undefined}
       before={busy === action ? <Spinner size="50" variant="Secondary" /> : undefined}
       onClick={onClick}
     >
-      <Text size="B300">{label}</Text>
-    </Button>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
+    </KitButton>
   );
 
   const noteAction = (() => {
@@ -170,39 +172,36 @@ export function UserModeration({ room, userId, abilities }: UserModerationProps)
       {asking && (
         <Box as="form" direction="Column" gap="200" onSubmit={submit}>
           <Text size="L400">{t(`${KEY}.${asking}`)}</Text>
-          <Input
+          <TextField
             autoFocus
             aria-label={t('sharedUi.inviteUserPrompt.reasonOptional')}
             placeholder={t('sharedUi.inviteUserPrompt.reasonOptional')}
             value={reason}
             onChange={(event) => setReason(event.currentTarget.value)}
-            variant="Background"
-            size="300"
-            radii="300"
+            size="sm"
             disabled={busy !== undefined}
           />
           <Box gap="200">
-            <Button
+            <KitButton
+              fill="Solid"
               type="submit"
-              size="300"
-              radii="300"
-              variant="Critical"
+              tone="critical"
               disabled={busy !== undefined}
-              before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
+              before={busy ? <CriticalButtonSpinner size="50" /> : undefined}
             >
-              <Text size="B300">{t(`${KEY}.${asking}`)}</Text>
-            </Button>
-            <Button
+              <Text as="span" size="B300">
+                {t(`${KEY}.${asking}`)}
+              </Text>
+            </KitButton>
+            <KitButton
               type="button"
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
               disabled={busy !== undefined}
               onClick={() => setAsking(undefined)}
             >
-              <Text size="B300">{t('featureUi.commonSettings.general.roomProfile.cancel')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('featureUi.commonSettings.general.roomProfile.cancel')}
+              </Text>
+            </KitButton>
           </Box>
         </Box>
       )}

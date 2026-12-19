@@ -5,27 +5,6 @@ import { WelcomePage } from './WelcomePage';
 import { useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-
-  return {
-    Box: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement('div', props, children),
-    Button: ({
-      before,
-      children,
-      ...props
-    }: {
-      before?: React.ReactNode;
-      children?: React.ReactNode;
-      [key: string]: unknown;
-    }) => reactModule.createElement('a', props, before, children),
-    color: { Primary: { Main: 'primary' } },
-    Text: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement('span', props, children),
-  };
-});
-
 vi.mock('../ui/page/Page', async () => {
   const reactModule = await import('react');
   const passthrough = ({

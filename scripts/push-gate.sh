@@ -229,7 +229,7 @@ check_lint() {
   )
   # Config inputs can change lint results for unchanged files.
   if [ -n "$(git -C "$checkout" diff --name-only "$base_sha...$sha" -- eslint.config.mjs scripts/eslint-shared.mjs \
-    scripts/eslint-legacy-ui.mjs tsconfig.json config/tsconfig.strict.json)" ]; then
+    scripts/eslint-raw-folds-elements.mjs tsconfig.json config/tsconfig.strict.json)" ]; then
     scope='every file (the ESLint config or a file it reads changed)'
     (cd "$tree" && npm run lint) >"$logs/lint.log" 2>&1 || rc=$?
   elif [ ${#files[@]} -eq 0 ]; then

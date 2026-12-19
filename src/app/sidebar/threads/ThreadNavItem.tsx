@@ -1,3 +1,4 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
 import { IconActivity, IconAlertCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
@@ -5,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { NavigateOptions } from 'react-router-dom';
-import { Box, Icon, IconButton, Icons, Text, Tooltip } from 'folds';
+import { Box, Icon, Icons, Text, Tooltip } from 'folds';
 import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';

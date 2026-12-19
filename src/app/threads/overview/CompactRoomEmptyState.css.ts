@@ -1,5 +1,6 @@
-import { keyframes, style } from '@vanilla-extract/css';
+import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { ButtonFace } from '../../ui/kit/Button.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 
@@ -85,25 +86,18 @@ export const Separator = style({
   userSelect: 'none',
 });
 
-export const InlineLink = style([
-  DefaultReset,
-  {
-    color: color.Primary.Main,
-    fontSize: config.fontSize.T300,
-    fontWeight: 500,
-    lineHeight: config.lineHeight.T300,
-    cursor: 'pointer',
-    borderRadius: config.radii.R300,
-    transition: transition(['color', 'opacity']),
-    ':focus-visible': focusRing,
-    selectors: {
-      '&:hover': {
-        textDecoration: 'underline',
-        textUnderlineOffset: toRem(2),
-      },
+export const InlineLink = style({
+  borderRadius: config.radii.R300,
+  textUnderlineOffset: toRem(2),
+  selectors: {
+    '&&': {
+      color: color.Primary.Main,
+      fontSize: config.fontSize.T300,
+      fontWeight: 500,
+      lineHeight: config.lineHeight.T300,
     },
   },
-]);
+});
 
 export const Subtitle = style({
   marginBlockStart: config.space.S100,
@@ -120,9 +114,11 @@ export const Actions = style({
 });
 
 export const SecondaryActionButton = style({
-  borderColor: color.SurfaceVariant.ContainerLine,
-  selectors: {
-    '&:hover:not(:disabled), &:active:not(:disabled)': {
+  selectors: { '&&': { borderColor: color.SurfaceVariant.ContainerLine } },
+});
+globalStyle(`${SecondaryActionButton} > ${ButtonFace}`, {
+  '@media': {
+    '(pointer: coarse) and (forced-colors: none)': {
       borderColor: color.SurfaceVariant.ContainerLine,
     },
   },

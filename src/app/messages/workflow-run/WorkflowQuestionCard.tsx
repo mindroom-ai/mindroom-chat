@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { ClientEvent, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
-import { Button, Icon, Icons, Input, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
@@ -12,6 +12,8 @@ import {
 } from '../../matrix/protocol/workflowRunContent';
 import { useReportUnsavedAnswer } from '../../navigation/unsavedMessageAnswers';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
+import { KitButton } from '../../ui/kit/Button';
+import { TextField } from '../../ui/kit/TextField';
 import * as questionCss from '../question/QuestionCard.css';
 import * as css from './WorkflowRunCard.css';
 
@@ -104,6 +106,7 @@ export function WorkflowQuestionCard({
       : question.requester;
   const disabled = !isRequester || pending;
   const shownFeedback = isOpen ? feedback : null;
+  const answerLabel = t('mindroomUi.workflowRun.question.placeholder');
 
   return (
     <section
@@ -144,6 +147,7 @@ export function WorkflowQuestionCard({
           {question.options.length > 0 && (
             <div className={questionCss.Options}>
               {question.options.map((option) => (
+                // eslint-disable-next-line mindroom/no-raw-button -- Workflow choices keep the shared option face and their wrapping selection labels.
                 <button
                   key={option}
                   type="button"
@@ -175,23 +179,26 @@ export function WorkflowQuestionCard({
                 if (draft.trim()) void submitAnswer({ text: draft.trim() });
               }}
             >
-              <Input
-                size="300"
-                variant="Surface"
+              <TextField
+                size="sm"
                 className={css.FreeTextInput}
                 value={draft}
                 disabled={disabled}
-                placeholder={t('mindroomUi.workflowRun.question.placeholder')}
+                ariaLabel={answerLabel}
+                placeholder={answerLabel}
                 onChange={(e) => setDraft(e.currentTarget.value)}
               />
-              <Button
+              <KitButton
                 type="submit"
-                size="300"
-                variant="Primary"
+                size="md"
+                tone="primary"
+                className={css.ActionButton}
                 disabled={disabled || !draft.trim()}
               >
-                <Text size="B300">{t('mindroomUi.workflowRun.question.send')}</Text>
-              </Button>
+                <Text as="span" size="B300">
+                  {t('mindroomUi.workflowRun.question.send')}
+                </Text>
+              </KitButton>
             </form>
           )}
           {!isRequester && !readOnly && requesterName && (

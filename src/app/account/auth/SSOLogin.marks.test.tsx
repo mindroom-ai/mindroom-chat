@@ -10,26 +10,14 @@ import githubMark from '../../../../public/res/svg/sso-github.svg';
 import googleMark from '../../../../public/res/svg/sso-google.svg';
 import { SSOLogin } from './SSOLogin';
 import * as css from './SSOLogin.css';
+import { hasSpanLabel } from './SSOLogin.test.shared';
 
 // Which mark each sign-in button shows in front of its label: the client's own for Apple, Google
 // and GitHub, whatever icon the homeserver lists for them; the homeserver's icon for any other.
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-  type Props = { children?: React.ReactNode; [key: string]: unknown };
-  const passThrough =
-    (tag: string) =>
-    ({ children, ...props }: Props) =>
-      reactModule.createElement(tag, props, children);
-  return {
-    Avatar: passThrough('div'),
-    AvatarImage: (props: Props) => reactModule.createElement('img', props),
-    Box: passThrough('div'),
-    // The `before` slot is rendered ahead of the label, as folds does.
-    Button: ({ children, before, as: _as, ...props }: Props) =>
-      reactModule.createElement('button', props, before as React.ReactNode, children),
-    Text: passThrough('span'),
-  };
+vi.mock('folds', async (importOriginal) => {
+  const { ssoFoldsStubs } = await import('./SSOLogin.test.shared');
+  return { ...(await importOriginal<typeof import('folds')>()), ...ssoFoldsStubs(true) };
 });
 
 vi.mock('@capacitor/core', () => ({
@@ -63,10 +51,8 @@ const render = (providers: IIdentityProvider[]) => {
 };
 
 const buttonFor = (renderer: ReturnType<typeof create>, label: string): ReactTestInstance => {
-  const button = renderer.root
-    .findAllByType('button')
-    .find((node) => node.findAllByType('span').some((span) => span.children.join('') === label));
-  if (!button) throw new Error(`No button labelled ${label}`);
+  const button = renderer.root.findAllByType('a').find((node) => hasSpanLabel(node, label));
+  if (!button) throw new Error(`No provider link labelled ${label}`);
   return button;
 };
 
@@ -129,9 +115,9 @@ describe('SSOLogin provider marks', () => {
     const apple = buttonFor(renderer, 'Sign in with Apple');
     const google = buttonFor(renderer, 'Continue with Google');
     const github = buttonFor(renderer, 'Continue with GitHub');
-    expect(apple.props.className).toBe(css.AppleButton);
-    expect(google.props.className).toBeUndefined();
-    expect(github.props.className).toBeUndefined();
+    expect(apple.props.className).toContain(css.AppleButton);
+    expect(google.props.className ?? '').not.toContain(css.AppleButton);
+    expect(github.props.className ?? '').not.toContain(css.AppleButton);
     expect(String(markOf(github)?.className)).toContain(css.GitHubMark);
     expect(String(markOf(google)?.className)).not.toContain(css.GitHubMark);
     expect(String(markOf(apple)?.className)).not.toContain(css.GitHubMark);

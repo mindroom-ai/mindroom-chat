@@ -822,7 +822,7 @@ test('nested page layouts share the outer material while portal menus own a surf
   await expect(menu).toHaveCount(0);
 });
 
-test('unified thread popovers receive shared material and retain keyboard actions', async ({
+test('unified thread popovers receive shared material and retain keyboard actions @webkit', async ({
   page,
 }) => {
   await page.goto('/e2e/fixtures/glass-surfaces.html');
@@ -860,7 +860,7 @@ test('unified thread popovers receive shared material and retain keyboard action
   await expect(tag).toBeFocused();
   const tagRow = filters.locator('label[data-tag-option="priority"]');
   await expect(tagRow).toHaveCSS('border-top-left-radius', '10px');
-  await expect(tagRow.locator('input[type="checkbox"]')).toHaveCSS('border-top-left-radius', '8px');
+  await expect(tagRow.locator('input[type="checkbox"]')).toHaveCSS('border-top-left-radius', '4px');
   await page.keyboard.press('Enter');
   await expect(tag).toBeChecked();
   await closeFilterPopover(toolbar);

@@ -16,8 +16,9 @@ import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { ReactEditor } from 'slate-react';
+import { KitButton } from '../ui/kit/Button';
 import { useEditor } from '../editor/Editor';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { Page, PageHero, PageHeroSection } from '../ui/page/Page';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { desktopBridge } from '../lib/nativeShell';
@@ -853,15 +854,11 @@ export function RoomView(props: RoomViewProps) {
                     icon={<Icon size="600" src={Icons.Thread} />}
                     title={t('thread.notFound')}
                   >
-                    <Button
-                      size="300"
-                      radii="300"
-                      variant="Secondary"
-                      fill="Soft"
-                      onClick={threadState.handleThreadRootDeleted}
-                    >
-                      <Text size="B300">{t('thread.back')}</Text>
-                    </Button>
+                    <KitButton onClick={threadState.handleThreadRootDeleted}>
+                      <Text as="span" size="B300">
+                        {t('thread.back')}
+                      </Text>
+                    </KitButton>
                   </PageHero>
                 </PageHeroSection>
               </>

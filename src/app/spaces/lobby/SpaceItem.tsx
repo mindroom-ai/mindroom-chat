@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Avatar, Box, Chip, Icon, Icons, Text, toRem } from 'folds';
+import { Avatar, Box, Icon, Icons, Text, toRem } from 'folds';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { Menu } from '../../ui/glass/GlassPrimitives';
+import { Menu, Chip } from '../../ui/glass/GlassPrimitives';
 import { MenuGroup } from '../../ui/MenuEntry';
 import * as scrollableMenuCss from '../../ui/ScrollableMenu.css';
 import type { RectCords } from 'folds';

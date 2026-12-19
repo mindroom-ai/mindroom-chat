@@ -1,6 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
-import { globalTouchTarget } from '../ui/styles/touchTarget';
 
 const line = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 const focusRing = { outline: `0.125rem solid ${color.Primary.Main}`, outlineOffset: '0.125rem' };
@@ -63,8 +62,6 @@ export const Toggle = style({
   cursor: 'pointer',
   ...wrap,
 });
-globalTouchTarget(`${Toggle} > [role="switch"]`, '0px');
-globalStyle(`${Toggle} > [role="switch"]`, { flexShrink: 0 });
 
 export const FilterGrid = style({
   display: 'grid',
@@ -222,7 +219,7 @@ export const Jump = style([
     },
   },
 ]);
-globalStyle(`${Jump} > span`, wrap);
+export const JumpLabel = style(wrap);
 export const Calls = style([
   List,
   {

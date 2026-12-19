@@ -95,6 +95,7 @@ export function ModelChangeMarker({ change, room, ts }: ModelChangeMarkerProps) 
 
   return (
     <div className={css.Marker} data-model-change={change.operation}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The fold shares its wrapping label layout with the passive pending marker it replaces. */}
       <button
         type="button"
         className={css.Trigger}
