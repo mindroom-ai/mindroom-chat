@@ -148,72 +148,38 @@ const showNewestEdit = (thread: SummarizedThread, target: MatrixEvent): boolean 
   return true;
 };
 
-type EditWatcher = {
-  /** Shows the waiting edits of one thread; returns whether a reply changed. */
-  showThreadEdits: (thread: Thread) => boolean;
-  /** Removes the listeners the watcher put on edits. */
-  stop: () => void;
+type ThreadSubscriptions = {
+  shown: Map<MatrixEvent, { edit: MatrixEvent; stop: () => void }>;
+  decrypting: Map<MatrixEvent, () => void>;
 };
 
-const createEditWatcher = (): EditWatcher => {
-  // Edits waiting for a successful decryption, and the edits shown on a reply, each listened to
-  // once; `listening` holds the removal of every listener still on an edit.
-  const decrypting = new WeakSet<MatrixEvent>();
-  const shownEdits = new WeakSet<MatrixEvent>();
-  const listening = new Set<() => void>();
+const isHeldReply = (thread: Thread, target: MatrixEvent): boolean => {
+  const id = target.getId();
+  return (
+    !target.isRedacted() &&
+    (target === thread.replyToEvent ||
+      target === summarizedReplies.get(thread) ||
+      (!!id && thread.findEventById(id) === target))
+  );
+};
 
-  const notify = (thread: Thread) => {
-    thread.emit(ThreadEvent.Update, thread);
+const watchRoomEdits = (room: Room) => {
+  // SDK retention (#482, #503) only releases SDK references. Keep our own subscriptions sparse:
+  // one per shown replacement of a held reply, and one per still-buffered edit waiting for a key.
+  const threads = new Map<Thread, ThreadSubscriptions>();
+  let stopped = false;
+  const stopThread = (thread: Thread) => {
+    const watching = threads.get(thread);
+    threads.delete(thread);
+    watching?.shown.forEach(({ stop }) => stop());
+    watching?.decrypting.forEach((stop) => stop());
+    summarizedReplies.delete(thread);
   };
 
-  /**
-   * A failed attempt also announces itself as decrypted, and the SDK decrypts the edit again
-   * once its key arrives, so listen until an attempt succeeds or the thread opens.
-   */
-  const awaitDecryption = (thread: Thread, edit: MatrixEvent) => {
-    if (decrypting.has(edit)) return;
-    decrypting.add(edit);
-    const stopListening = () => {
-      edit.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
-      listening.delete(stopListening);
-      decrypting.delete(edit);
-    };
-    const onDecrypted = () => {
-      if (thread.initialEventsFetched) {
-        stopListening();
-        return;
-      }
-      if (edit.isDecryptionFailure()) return;
-      stopListening();
-      if (showThreadEdits(thread)) notify(thread);
-    };
-    edit.on(MatrixEventEvent.Decrypted, onDecrypted);
-    listening.add(stopListening);
-  };
-
-  /** The SDK takes a redacted edit out of the waiting ones; show the newest one left. */
-  const followRedaction = (thread: Thread, target: MatrixEvent, edit: MatrixEvent) => {
-    if (shownEdits.has(edit)) return;
-    shownEdits.add(edit);
-    const stopListening = () => {
-      edit.removeListener(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
-      listening.delete(stopListening);
-    };
-    const onBeforeRedaction = () => {
-      stopListening();
-      queueMicrotask(() => {
-        if (target.replacingEvent() !== edit || thread.initialEventsFetched) return;
-        showNewestEdit(thread, target);
-        notify(thread);
-      });
-    };
-    edit.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
-    listening.add(stopListening);
-  };
-
-  const showThreadEdits = (thread: Thread): boolean => {
+  const showThreadEdits = (thread: Thread, redactedTarget?: MatrixEvent): boolean => {
+    if (stopped) return false;
     if (thread.initialEventsFetched) {
-      summarizedReplies.delete(thread);
+      stopThread(thread);
       return false;
     }
     const summary = thread.replyToEvent;
@@ -226,33 +192,94 @@ const createEditWatcher = (): EditWatcher => {
       if (!previous || previous.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
         summarizedReplies.set(thread, summary);
     }
-    let changed = false;
-    const targets = new Set<MatrixEvent>();
-    (thread.replayEvents ?? []).forEach((edit) => {
-      if (!edit.isRelation(RelationType.Replace)) return;
+
+    // A redaction can remove the last buffered edit before the queued fallback runs.
+    let targets =
+      redactedTarget && isHeldReply(thread, redactedTarget) ? new Set([redactedTarget]) : undefined;
+    let pending: Set<MatrixEvent> | undefined;
+    thread.replayEvents?.forEach((edit) => {
+      if (!edit.isRelation(RelationType.Replace) || edit.isRedacted()) return;
       const targetId = edit.getAssociatedId();
       const target = targetId ? findReply(thread, targetId) : undefined;
-      if (!target) return;
+      if (!target || target.isRedacted()) return;
       if (edit.shouldAttemptDecryption() || edit.isBeingDecrypted() || edit.isDecryptionFailure()) {
-        awaitDecryption(thread, edit);
-        return;
+        (pending ??= new Set()).add(edit);
+      } else {
+        (targets ??= new Set()).add(target);
       }
-      targets.add(target);
     });
-    targets.forEach((target) => {
-      if (!showNewestEdit(thread, target)) return;
-      changed = true;
+
+    let changed = false;
+    targets?.forEach((target) => {
+      if (showNewestEdit(thread, target)) changed = true;
+    });
+    if (stopped) return changed;
+    const previous = threads.get(thread);
+    if (!previous && !targets && !pending) return changed;
+    const { shown, decrypting }: ThreadSubscriptions = previous ?? {
+      shown: new Map(),
+      decrypting: new Map(),
+    };
+
+    shown.forEach(({ edit, stop }, target) => {
+      // A newer encrypted edit may have evicted this edit from replay without replacing it on screen.
+      if (target.replacingEvent() === edit && isHeldReply(thread, target)) return;
+      shown.delete(target);
+      stop();
+    });
+    targets?.forEach((target) => {
       const edit = target.replacingEvent();
-      if (edit) followRedaction(thread, target, edit);
+      if (!edit || edit.isRedacted() || shown.has(target) || !isHeldReply(thread, target)) return;
+      const stop = () => {
+        edit.removeListener(MatrixEventEvent.BeforeRedaction, onRedaction);
+      };
+      const onRedaction = () => {
+        queueMicrotask(() => {
+          if (thread.initialEventsFetched || threads.get(thread)?.shown.get(target)?.stop !== stop)
+            return;
+          const visible = target.replacingEvent() === edit && isHeldReply(thread, target);
+          if (showThreadEdits(thread, visible ? target : undefined) || visible)
+            thread.emit(ThreadEvent.Update, thread);
+        });
+      };
+      edit.on(MatrixEventEvent.BeforeRedaction, onRedaction);
+      shown.set(target, { edit, stop });
     });
+
+    decrypting.forEach((stop, edit) => {
+      if (pending?.has(edit)) return;
+      decrypting.delete(edit);
+      stop();
+    });
+    pending?.forEach((edit) => {
+      if (decrypting.has(edit)) return;
+      const stop = () => {
+        edit.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+      };
+      const onDecrypted = () => {
+        if (thread.initialEventsFetched || threads.get(thread)?.decrypting.get(edit) !== stop)
+          return;
+        // A failed attempt emits Decrypted too. Stay subscribed for a later key while buffered.
+        if (!edit.isDecryptionFailure() && showThreadEdits(thread))
+          thread.emit(ThreadEvent.Update, thread);
+      };
+      edit.on(MatrixEventEvent.Decrypted, onDecrypted);
+      decrypting.set(edit, stop);
+    });
+
+    if (!shown.size && !decrypting.size) threads.delete(thread);
+    else if (!previous) threads.set(thread, { shown, decrypting });
     return changed;
   };
 
-  const stop = () => {
-    [...listening].forEach((stopListening) => stopListening());
+  return {
+    showThreadEdits,
+    stop: () => {
+      stopped = true;
+      threads.forEach((_watching, thread) => stopThread(thread));
+      room.getThreads().forEach((thread) => summarizedReplies.delete(thread));
+    },
   };
-
-  return { showThreadEdits, stop };
 };
 
 /**
@@ -260,17 +287,20 @@ const createEditWatcher = (): EditWatcher => {
  * before the client starts. Returns a function that stops it.
  */
 export const keepUnopenedThreadEditsShown = (mx: MatrixClient): (() => void) => {
-  const watcher = createEditWatcher();
+  const rooms = new WeakMap<Room, ReturnType<typeof watchRoomEdits>>();
   // The SDK updates a thread after each batch it adds, also one that only brings edits. The
   // listeners that rebuild the thread cards come later in the same update, so they see the edit.
-  const stopRooms = watchRoomThreads(mx, {
-    onThread: (_room, thread) => {
-      watcher.showThreadEdits(thread);
+  return watchRoomThreads(mx, {
+    onRoom: (room) => {
+      const watcher = watchRoomEdits(room);
+      rooms.set(room, watcher);
+      return () => {
+        rooms.delete(room);
+        watcher.stop();
+      };
+    },
+    onThread: (room, thread) => {
+      rooms.get(room)?.showThreadEdits(thread);
     },
   });
-
-  return () => {
-    stopRooms();
-    watcher.stop();
-  };
 };

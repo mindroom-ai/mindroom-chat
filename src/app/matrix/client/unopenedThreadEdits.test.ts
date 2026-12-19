@@ -23,6 +23,7 @@ import type { ThreadSource } from '../../event-store/threads/threadRevision';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { getThreadStreamingReplies } from '../../event-store/threads/useThreadStreamingState';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../protocol/toolApproval';
 import { ORIGINAL_SENDER_KEY } from '../protocol/originalSender';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../protocol/secretRequest';
@@ -232,6 +233,12 @@ const fixture = (serverThread: () => IEvent[]) => {
 
 const indexForViewer = (f: ReturnType<typeof fixture>) =>
   buildCrossRoomThreadIndexEntry({ room: f.room(), threadRootId: rootId, currentUserId: otherId });
+
+const bufferedEdit = (thread: Thread, ts: number) =>
+  defined(
+    thread.replayEvents?.find((event) => event.getId() === `$edit-${ts}`),
+    'the buffered edit'
+  );
 
 const threadNamespaces = [
   FILTER_RELATED_BY_REL_TYPES,
@@ -446,12 +453,15 @@ describe('edits of unopened threads', () => {
     expect(f.card()).toEqual({ preview: 'Arrived first', streaming: false });
   });
 
-  it('shows the reply as sent again when its shown edit is redacted', async () => {
+  it('falls back through the remaining edits as each shown edit is redacted', async () => {
     const f = await streamingThread();
-    await f.deliver([edit('Leaked a secret', 150)]);
-    expect(f.card().preview).toBe('Leaked a secret');
+    await f.deliver([edit('Newest', 160)]);
+    await f.deliver([edit('Older, delivered out of order', 150)]);
+    expect(f.card().preview).toBe('Newest');
 
-    await f.deliver([redaction('$edit-150', 170)]);
+    await f.deliver([redaction('$edit-160', 170)]);
+    expect(f.card().preview).toBe('Older, delivered out of order');
+    await f.deliver([redaction('$edit-150', 180)]);
     expect(f.card()).toEqual({ preview: 'Thinking about it', streaming: true });
   });
 
@@ -511,7 +521,7 @@ describe('edits of unopened threads', () => {
   it('shows an encrypted edit once a later attempt decrypts it', async () => {
     const f = await streamingThread();
     await f.deliver([encryptedEdit(150)]);
-    const held = f.thread().replayEvents!.find((event) => event.getId() === '$edit-150')!;
+    const held = bufferedEdit(f.thread(), 150);
     const { content } = edit('Decrypted once the key came', 150, 'completed');
     const crypto = {
       decryptEvent: vi
@@ -533,16 +543,50 @@ describe('edits of unopened threads', () => {
     expect(f.card()).toEqual({ preview: 'Decrypted once the key came', streaming: false });
   });
 
-  it('lets go of a room the account forgets', async () => {
+  it('drops a decryption wait when a later sync evicts the still-decrypting edit', async () => {
     const f = await streamingThread(false);
+    await f.deliver([encryptedEdit(150)]);
+    const earlier = bufferedEdit(f.thread(), 150);
+    const sdkListeners = earlier.listeners(MatrixEventEvent.Decrypted);
+    const stop = keepUnopenedThreadEditsShown(f.mx);
+    try {
+      const { content } = edit('Superseded while decrypting', 150);
+      const clear = deferred<{
+        clearEvent: { type: string; content: typeof content };
+      }>();
+      const attempt = earlier.attemptDecryption({ decryptEvent: () => clear.promise } as never);
+      expect(earlier.isBeingDecrypted()).toBe(true);
+      await f.deliver([encryptedEdit(151)]);
+      expect(earlier.listeners(MatrixEventEvent.Decrypted)).toEqual(sdkListeners);
+      clear.resolve({ clearEvent: { type: 'm.room.message', content } });
+      await attempt;
+      expect(f.card()).toEqual({ preview: 'Thinking about it', streaming: true });
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(['forget', 'stop'])('releases room subscriptions on %s', async (end) => {
+    const f = await streamingThread(false);
+    await f.deliver([edit('Shown', 150)]);
+    await f.deliver([encryptedEdit(149)]);
     const room = f.room();
-    const before = room.listenerCount(ThreadEvent.Update);
-    keepUnopenedThreadEditsShown(f.mx);
-    expect(room.listenerCount(ThreadEvent.Update)).toBe(before + 1);
+    const shown = bufferedEdit(f.thread(), 150);
+    const pending = bufferedEdit(f.thread(), 149);
+    const counts = () => [
+      room.listenerCount(ThreadEvent.Update),
+      shown.listenerCount(MatrixEventEvent.BeforeRedaction),
+      pending.listenerCount(MatrixEventEvent.Decrypted),
+    ];
+    const before = counts();
+    const stop = keepUnopenedThreadEditsShown(f.mx);
+    expect(counts()).toEqual(before.map((count) => count + 1));
 
     // What the SDK announces once `forget` takes the room out of the store.
-    f.mx.emit(ClientEvent.DeleteRoom, roomId);
-    expect(room.listenerCount(ThreadEvent.Update)).toBe(before);
+    if (end === 'forget') f.mx.emit(ClientEvent.DeleteRoom, roomId);
+    else stop();
+    expect(counts()).toEqual(before);
+    if (end === 'forget') stop();
   });
 
   it('shows the same edit once the thread opens', async () => {
@@ -567,10 +611,7 @@ describe('edits of unopened threads', () => {
       await f.deliver([edit('The build', 150)]);
       const thread = f.thread();
       const target = defined(thread.findEventById('$reply'), 'the streaming reply');
-      const first = defined(
-        thread.replayEvents?.find((event) => event.getId() === '$edit-150'),
-        'the first edit'
-      );
+      const first = bufferedEdit(thread, 150);
       const redacted = MatrixEventEvent.BeforeRedaction;
       // Starting the watcher synchronously lets us distinguish its subscription from the SDK's.
       const sdkListeners = first.listeners(redacted);
@@ -582,8 +623,9 @@ describe('edits of unopened threads', () => {
       const latest = defined(target.replacingEvent(), 'the latest edit');
       expect(latest.getId()).toBe('$edit-151');
       expect(thread.initialEventsFetched).toBe(false);
-      const unopened = first.listeners(redacted).filter((fn) => watcherListeners.includes(fn))
-        .length;
+      const unopened = first
+        .listeners(redacted)
+        .filter((fn) => watcherListeners.includes(fn)).length;
 
       await thread.initialize();
       await settle();
@@ -593,7 +635,10 @@ describe('edits of unopened threads', () => {
       const beforeStop = listenerCount();
       stop();
       stop = undefined;
-      expect({ unopened, opened: beforeStop - listenerCount() }).toEqual({ unopened: 0, opened: 0 });
+      expect({ unopened, opened: beforeStop - listenerCount() }).toEqual({
+        unopened: 0,
+        opened: 0,
+      });
     } finally {
       stop?.();
       setReplacementRetentionPolicy(undefined);
