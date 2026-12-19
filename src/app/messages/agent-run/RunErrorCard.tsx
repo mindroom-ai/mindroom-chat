@@ -376,6 +376,7 @@ export function RunErrorCard({
           {action && (
             <KitButton
               ref={actionButtonRef}
+              className={css.ActionButton}
               tone="primary"
               size="sm"
               before={<ActionIcon action={action} />}

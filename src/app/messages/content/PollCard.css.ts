@@ -116,6 +116,11 @@ export const Actions = style({
   gap: toRem(8),
   marginBlockStart: toRem(12),
 });
+export const ActionButton = style({
+  maxInlineSize: '100%',
+  overflowWrap: 'anywhere',
+  selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.2 } },
+});
 export const Status = style({
   marginBlock: toRem(9),
   color: color.SurfaceVariant.OnContainer,

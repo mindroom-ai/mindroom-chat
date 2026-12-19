@@ -516,6 +516,13 @@ function ServerGreeting({ roomId }: { roomId: string }) {
   );
 }
 
+const panelButtonLayout = {
+  maxInlineSize: '100%',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  lineHeight: 1.2,
+} as const;
+
 /**
  * The room's agents with a computer, and a session on the one chosen: its state and mode, control
  * taken (through the screen's stream, which control needs open) and released, and its end, also
@@ -581,11 +588,14 @@ function RoomComputers({ roomId }: { roomId: string }) {
   };
   return (
     <>
-      <p>Agents with a computer: {computers.map(({ name }) => name).join(', ')}</p>
+      <p style={{ overflowWrap: 'anywhere' }}>
+        Agents with a computer: {computers.map(({ name }) => name).join(', ')}
+      </p>
       {computers.map((computer) => (
         <SDKButton
           key={computer.userId}
           size="sm"
+          style={panelButtonLayout}
           disabled={session !== undefined || line === 'starting'}
           onClick={() => void open(computer)}
         >
@@ -595,13 +605,17 @@ function RoomComputers({ roomId }: { roomId: string }) {
       {line !== undefined && <p>Computer session: {line}</p>}
       {session && (
         <>
-          <SDKButton size="sm" onClick={() => void takeControl(session)}>
+          <SDKButton size="sm" style={panelButtonLayout} onClick={() => void takeControl(session)}>
             Take computer control
           </SDKButton>
-          <SDKButton size="sm" onClick={() => void session.control('release').then(show, fail)}>
+          <SDKButton
+            size="sm"
+            style={panelButtonLayout}
+            onClick={() => void session.control('release').then(show, fail)}
+          >
             Release computer control
           </SDKButton>
-          <SDKButton size="sm" onClick={() => void end(session)}>
+          <SDKButton size="sm" style={panelButtonLayout} onClick={() => void end(session)}>
             End computer session
           </SDKButton>
         </>
@@ -702,7 +716,11 @@ function ExamplePdf() {
   const frameUrl = objectUrl && pdfFrameUrl(objectUrl);
   if (!frameUrl) {
     return (
-      <SDKButton size="sm" onClick={() => setObjectUrl(URL.createObjectURL(examplePdf()))}>
+      <SDKButton
+        size="sm"
+        style={panelButtonLayout}
+        onClick={() => setObjectUrl(URL.createObjectURL(examplePdf()))}
+      >
         Show example PDF
       </SDKButton>
     );
@@ -971,7 +989,7 @@ function ExampleThread({ roomId }: { roomId: string }) {
   const title = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px' }}>
       <h2 style={{ flex: '1 1 auto', fontSize: '1rem' }}>Example thread</h2>
-      <SDKButton size="sm" onClick={close}>
+      <SDKButton size="sm" style={panelButtonLayout} onClick={close}>
         Close Example thread
       </SDKButton>
     </div>
@@ -1125,10 +1143,14 @@ function ExampleCard() {
       <style>{CARD_CSS}</style>
       <section aria-label="Example card" data-example-card style={look}>
         <h2>Example card</h2>
-        <SDKButton size="sm" onClick={() => setLayout(filled ? 'beside' : 'filled')}>
+        <SDKButton
+          size="sm"
+          style={panelButtonLayout}
+          onClick={() => setLayout(filled ? 'beside' : 'filled')}
+        >
           {filled ? 'Shrink example card' : 'Fill example card'}
         </SDKButton>
-        <SDKButton size="sm" onClick={() => setLayout('folded')}>
+        <SDKButton size="sm" style={panelButtonLayout} onClick={() => setLayout('folded')}>
           Hide example card
         </SDKButton>
         <p>Theme: {themeKind}</p>

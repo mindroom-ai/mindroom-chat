@@ -149,6 +149,12 @@ export const Footer = style({
   paddingInlineStart: toRem(31),
 });
 
+export const ActionButton = style({
+  maxInlineSize: '100%',
+  overflowWrap: 'anywhere',
+  selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.2 } },
+});
+
 export const DetailsToggle = style([
   DefaultReset,
   {

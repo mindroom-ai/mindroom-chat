@@ -246,7 +246,11 @@ export function PollCard({
         {showIncomplete && (
           <div className={css.Warning} role="status">
             {t('featureUi.polls.incomplete')}{' '}
-            {loadFailed && <KitButton onClick={retry}>{t('featureUi.polls.retry')}</KitButton>}
+            {loadFailed && (
+              <KitButton className={css.ActionButton} onClick={retry}>
+                {t('featureUi.polls.retry')}
+              </KitButton>
+            )}
           </div>
         )}
         {voteFailed && (
@@ -257,12 +261,17 @@ export function PollCard({
 
         <footer className={css.Actions}>
           {canVote && selected.length > 0 && (
-            <KitButton disabled={votePending} onClick={() => void submitVote([])}>
+            <KitButton
+              className={css.ActionButton}
+              disabled={votePending}
+              onClick={() => void submitVote([])}
+            >
               {t('featureUi.polls.removeVote')}
             </KitButton>
           )}
           {results.showResults && results.totalVoters > 0 && (
             <KitButton
+              className={css.ActionButton}
               data-message-disclosure-toggle=""
               aria-expanded={votersOpen}
               aria-controls={votersId}
@@ -272,10 +281,13 @@ export function PollCard({
             </KitButton>
           )}
           {canEdit && (
-            <KitButton onClick={() => setEditing(true)}>{t('featureUi.polls.editTitle')}</KitButton>
+            <KitButton className={css.ActionButton} onClick={() => setEditing(true)}>
+              {t('featureUi.polls.editTitle')}
+            </KitButton>
           )}
           {mayClose && (
             <KitButton
+              className={css.ActionButton}
               disabled={!canClose}
               onClick={() => {
                 setEndFailed(false);
