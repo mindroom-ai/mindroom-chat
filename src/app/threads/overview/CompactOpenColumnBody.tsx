@@ -207,21 +207,22 @@ export function CompactOpenColumnBody({
   });
   const changedTiles = useRef<Element[]>([]);
   const measureTile = useCallback(
-    (node: Element | null) => {
-      if (node?.isConnected) {
-        const key = virtual.options.getItemKey(virtual.indexFromElement(node));
-        if (virtual.elementsCache.get(key) === node) {
-          changedTiles.current.push(node);
-          return;
-        }
+    (node: Element | null, hasBand = false) => {
+      if (!node?.isConnected) return virtual.measureElement(node);
+      const key = virtual.options.getItemKey(virtual.indexFromElement(node));
+      if (virtual.elementsCache.get(key) === node) {
+        changedTiles.current.push(node);
+        return;
       }
       virtual.measureElement(node);
+      // Native scrolling registers fresh tiles without measuring them synchronously.
+      if (hasBand && virtual.isScrolling) changedTiles.current.push(node);
     },
     [virtual]
   );
   // Changing heading presence reattaches the ref, not the card or its virtual key.
   const measureTileWithBand = useCallback(
-    (node: Element | null) => measureTile(node),
+    (node: Element | null) => measureTile(node, true),
     [measureTile]
   );
   useLayoutEffect(() => {
@@ -239,7 +240,8 @@ export function CompactOpenColumnBody({
         // Refresh cached starts before comparing them with the offset an earlier resize moved.
         virtual.calculateRange();
         const index = virtual.indexFromElement(node);
-        virtual.resizeItem(index, options.measureElement(node, undefined, virtual));
+        const size = options.measureElement(node, undefined, virtual);
+        if (size !== virtual.measurementsCache[index]?.size) virtual.resizeItem(index, size);
       }
     } finally {
       options.onChange = onChange;

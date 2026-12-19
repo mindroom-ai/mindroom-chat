@@ -292,10 +292,10 @@ describe('CompactThreadColumns', () => {
       );
       stubMatchMedia(true);
       const headingHeight = 37;
-      // The returning first card can use its estimate; the surviving card cannot.
+      // Neither the first mount with a heading nor the survivor fits the estimate.
       const heights = new Map([
         ['$pin', 74],
-        ['$first', 79],
+        ['$first', 100],
         ['$survivor', 123],
         ['$following', 95],
         ['$tail', 225],
@@ -370,6 +370,7 @@ describe('CompactThreadColumns', () => {
       const errors = vi.spyOn(console, 'error');
       rerender(board(after));
 
+      if (after === 'first') expect(rect('$survivor').top - rect('$first').bottom).toBe(4);
       expect(gap()).toBe(4);
       const delta =
         after === 'none'
