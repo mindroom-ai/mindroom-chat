@@ -9,7 +9,7 @@ import {
 } from '../helpers/matrix';
 
 for (const surface of ['room', 'thread'] as const) {
-  for (const width of [390, 1280]) {
+  for (const width of surface === 'thread' ? [390, 920, 1280] : [390, 1280]) {
     test(`message disclosure clears the composer in ${surface} at ${width}px`, async ({
       page,
     }, testInfo) => {
@@ -35,16 +35,25 @@ for (const surface of ['room', 'thread'] as const) {
         replyBody: surface === 'thread' ? body : 'Short reply',
       });
       try {
-        await page.setViewportSize({ width, height: 844 });
+        await page.setViewportSize({ width, height: width === 920 ? 780 : 844 });
         await page.route('**/v1/local-mindroom/connections', (route) =>
           route.fulfill({ json: { connections: [] } })
         );
-        await page.addInitScript(() => {
-          localStorage.setItem(
-            'settings',
-            JSON.stringify({ useSystemTheme: false, themeId: 'dark-theme', isPeopleDrawer: false })
-          );
-        });
+        await page.addInitScript(
+          ({ width, userId }) => {
+            localStorage.setItem(
+              'settings',
+              JSON.stringify({
+                useSystemTheme: false,
+                themeId: 'dark-theme',
+                isPeopleDrawer: false,
+                messageLayout: 0, // Modern
+              })
+            );
+            if (width === 920) localStorage.setItem(`mindroom.pageNav.width:${userId}`, '300');
+          },
+          { width, userId: session.userId }
+        );
         await loginWithPassword(page, { homeserver, ...credentials });
         await seedRoomOverviewState({
           page,
@@ -104,14 +113,29 @@ for (const surface of ['room', 'thread'] as const) {
             })
             .toBeGreaterThanOrEqual(7);
           expect(
-            await collapse.evaluate((el) => {
+            await collapse.evaluate((el, atEnd) => {
               const box = el.getBoundingClientRect();
               return el.contains(
-                document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+                document.elementFromPoint(
+                  atEnd ? box.right - 6 : box.x + box.width / 2,
+                  box.y + box.height / 2
+                )
               );
-            })
+            }, width === 920)
           ).toBe(true);
         };
+        if (width === 920) {
+          await expect(page.getByTestId('resizable-page-nav')).toBeVisible();
+          const area = footer.locator('xpath=ancestor::*[@data-room-area][1]');
+          await expect(area.locator('[data-room-following]')).toHaveCount(0);
+          const jump = area.getByRole('button', { name: 'Jump to Latest', exact: true });
+          // The arrow only mounts after the timeline reports that it has left the live end.
+          await expect(jump).toBeVisible();
+          const arrow = (await jump.boundingBox())!;
+          const button = (await collapse.boundingBox())!;
+          expect(arrow.width).toBeCloseTo(arrow.height);
+          expect(button.y + button.height, 'Show less must clear the arrow').toBeLessThan(arrow.y);
+        }
         await expectClearControl();
         await page.screenshot({
           path: testInfo.outputPath('disclosure-above-composer.png'),
