@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { SCHEMES, seedSettings } from '../helpers/designChoices';
 import { bounds, expectPageZoom } from '../helpers/hitAreas';
 
@@ -21,14 +21,12 @@ const expectEdge = async (target: Locator, item: Locator, coarse: boolean, end =
     }, end),
   ]);
   expect
-    .soft(end ? root.right - child.right : child.left - root.left, `${end ? 'end' : 'start'} inset for ${item}`)
+    .soft(
+      end ? root.right - child.right : child.left - root.left,
+      `${end ? 'end' : 'start'} inset for ${item}`
+    )
     .toBeCloseTo(inset, 0);
 };
-const shot = async (info: TestInfo, name: string, sample: Locator) => {
-  if (process.env.QUIET_GLASS_CONSUMER_PROOF)
-    await sample.screenshot({ path: info.outputPath(`${name}.png`), animations: 'disabled' });
-};
-
 for (const theme of SCHEMES) {
   for (const [width, coarse, zoom] of [
     [1280, false, 100],
@@ -38,9 +36,15 @@ for (const theme of SCHEMES) {
   ] as const) {
     const desktop = width === 1280;
     test.describe(`${theme} ${desktop ? 'desktop' : 'narrow'} ${coarse ? 'coarse' : 'fine'}`, () => {
-      test.use({ viewport: { width, height: 900 }, hasTouch: coarse, colorScheme: theme, locale: 'en-US', reducedMotion: 'reduce' });
+      test.use({
+        viewport: { width, height: 900 },
+        hasTouch: coarse,
+        colorScheme: theme,
+        locale: 'en-US',
+        reducedMotion: 'reduce',
+      });
 
-      test('keeps consumer button faces aligned and compact', async ({ page }, info) => {
+      test('keeps consumer button faces aligned and compact', async ({ page }) => {
         await seedSettings(page, { pageZoom: zoom });
         await page.goto(`${path}?consumerLayout&theme=${theme}`);
         expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(coarse);
@@ -68,7 +72,9 @@ for (const theme of SCHEMES) {
           [idle.getByRole('button', { name: 'Screenshot of the whole screen' }), 32],
         ] as const) {
           const painted = coarse ? face(button) : button;
-          expect.soft(await painted.evaluate((node) => getComputedStyle(node).paddingInline)).toBe('0px');
+          expect
+            .soft(await painted.evaluate((node) => getComputedStyle(node).paddingInline))
+            .toBe('0px');
           if (coarse) {
             const { width: paintWidth, height } = await bounds(painted);
             expect.soft(paintWidth, `${button} face width`).toBeCloseTo((size * zoom) / 100, 0);
@@ -76,14 +82,12 @@ for (const theme of SCHEMES) {
             await expectTouchSize(button);
           }
         }
-        await shot(info, 'access-and-icons', page.getByRole('main'));
 
         await page.getByRole('button', { name: 'Linked threads (1)', exact: true }).click();
         const links = page.getByRole('dialog', { name: 'Linked threads', exact: true });
         const title = links.getByRole('button', { name: /^Map/ });
         await expectEdge(title, title.getByText('Map', { exact: true }), coarse);
         if (coarse) await expectTouchSize(title);
-        await shot(info, 'linked-threads', links);
 
         await page.goto(`${path}?settingsActions=appearance&theme=${theme}`);
         const tile = page.locator('[data-setting-id="pageZoom"]');
@@ -92,7 +96,6 @@ for (const theme of SCHEMES) {
         if (desktop) expect.soft(box.width, 'wide Appearance picker').toBeGreaterThanOrEqual(160);
         else expect.soft(box.width, 'compact Appearance picker').toBeLessThan(100);
         if (coarse) await expectTouchSize(appearance);
-        await shot(info, 'appearance', tile);
       });
     });
   }
