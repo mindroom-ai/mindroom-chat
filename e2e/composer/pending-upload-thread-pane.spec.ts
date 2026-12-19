@@ -171,7 +171,7 @@ for (const back of [false, true]) {
   });
 }
 
-test.describe('phone queued upload cancellation', () => {
+test.describe('phone upload stack', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
   test('one tap on queued Cancel after Back restores the draft', async ({ page }) => {
@@ -195,6 +195,33 @@ test.describe('phone queued upload cancellation', () => {
     } finally {
       releaseUpload('ok');
     }
+  });
+
+  test('a staged file leaves failed-root actions clear above the editor', async ({ page }) => {
+    const { composer, editor } = await openFixture(page, 'failed_root', { populated: true });
+    await page.route(sendRoute, (route) =>
+      route.fulfill({ status: 403, json: { errcode: 'M_FORBIDDEN', error: 'Posting refused' } })
+    );
+    await editor.fill('Weekend shift notes');
+    await composer.getByRole('button', { name: 'Send message', exact: true }).tap();
+
+    const footer = page.locator('[data-footer-of="thread"]');
+    const retry = footer.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeVisible();
+    await attachFiles(page, footer, file);
+    const notice = retry.locator('xpath=../..'); // Actions row, then notice surface.
+    const [noticeBox, editorBox, boardBox] = await Promise.all([
+      notice.boundingBox(),
+      footer.locator('[data-editor-layout]').locator('..').boundingBox(),
+      footer.locator('[data-room-upload-stack] > *').boundingBox(),
+    ]);
+    if (!noticeBox || !editorBox || !boardBox) throw new Error('Expected all three surfaces');
+    expect(noticeBox.y - (boardBox.y + boardBox.height), 'file preview to notice').toBeCloseTo(
+      8,
+      0
+    );
+    expect(editorBox.y - (noticeBox.y + noticeBox.height), 'notice to editor').toBeCloseTo(8, 0);
+    await retry.tap({ trial: true });
   });
 });
 
@@ -372,7 +399,7 @@ for (const phone of [false, true]) {
     }
     if (phone) {
       expect(rowBox.y + rowBox.height).toBeLessThan(boardBox.y);
-      // The stack clips the staged board if the two panels do not fit at once.
+      // On the short phone, the scrollport may clip the board and its trailing gap.
       expect(stackBox.y + stackBox.height).toBeLessThanOrEqual(jobsBox.y);
       await shot(page, 'queued-row-with-staged-followups');
     } else {
