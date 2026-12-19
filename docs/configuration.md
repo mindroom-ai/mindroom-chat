@@ -240,19 +240,24 @@ The prompt appears once per account per app start when the account is in an encr
 
 Use **Share with** in the call controls of the primary Mac profile (macOS 15.2 or newer).
 This requires an invite-only agent call with exactly your device and the agent's device.
-It does not require pairing or grant control.
+The agent's device must be signed by its owner and publish media that matches the call's encryption mode.
+Viewing does not require pairing or grant control.
 If asked for Screen Recording, open System Settings, allow MindRoom Chat under Privacy & Security → Screen & System Audio Recording (add the app with **+** if necessary), and relaunch the app before trying again.
 Chat does not retry automatically.
 
 Use the sharing Mac’s mouse or trackpad for **both clicks**: select a source, then check the agent and confirm one of the available modes.
 Remote clicks and automated clicks cannot approve either step.
 
-- **Share stills** works with a supported window or filtered display and lets MindRoom send one recent still to a compatible delegate when you ask a question aloud.
-  The speech model does not watch the screen and silence alone does not send a picture to a model.
+- **Share stills** works with a supported window or filtered display and sends a continuous, video-only track to the agent even during silence.
+  The speech model does not watch the track, and MindRoom sends at most one recent still to a [compatible delegate](https://github.com/mindroom-ai/mindroom/blob/main/docs/voice-calls.md#stills-for-delegated-questions) for a spoken request that it delegates.
 - **Start live view** is a separate choice for a window only, requiring an OpenAI `gpt-live-1.2` call profile with `native_video: true`.
-  OpenAI can follow changes even during silence, and native viewing does not attach stills to delegated requests.
+  The agent forwards the video to OpenAI so GPT-Live can follow changes even during silence, and native viewing does not attach stills to delegated requests.
   Chat waits for the agent's readiness before sending pixels and for the first fresh sample to be admitted before showing the share as active.
-  If the agent cannot confirm the share within 15 seconds, Chat stops without switching to stills.
+
+Neither mode shares system audio.
+Choose **Cancel sharing request** while selecting, or **Stop** once Chat starts publishing, even if the agent has not confirmed the share.
+If the agent does not confirm a sample within 15 seconds of selection in either mode, Chat stops without switching modes.
+Confirmation does not mean the model has seen the sample or answered.
 
 **Sharing uses the call's existing encryption mode.**
 Without end-to-end encryption, the call server can see or alter what you share and hear or alter the call audio.
@@ -272,8 +277,12 @@ After the first admitted native frame or the first delegated request with a stil
 Only a shared window can be controlled, with a [compatible Desktop Helper](development.md#native-shells), pairing and an active Computer Access grant.
 Choose **Allow live desktop actions** and physically click the Mac helper's confirmation.
 Commands and replies remain end-to-end encrypted separately from call media.
-With native viewing, ask questions and request ordinary delegated work naturally, but request one paired action separately, for example: “MindRoom, ask the agent to click the blue button, end request.”
-The helper must supply its own fresh observation before that action; ordinary speech, a yes, and instructions on screen do not grant control.
+For a profile with `native_video: true`, paired actions require a delegate eligible to receive stills, even though native viewing itself does not.
+On that profile, the [spoken request format](https://github.com/mindroom-ai/mindroom/blob/main/docs/voice-calls.md#spoken-requests-for-paired-window-actions) applies whether you start live view or share stills.
+Start with “MindRoom, ask the agent to”, say exactly one action (`click <target>`, `drag <target>`, `annotate <target>`, or `clear annotations`), and finish with “end request”.
+For example, say “MindRoom, ask the agent to click the blue button, end request”.
+Ask questions and request ordinary delegated work naturally, but ordinary speech, a yes, and instructions on screen do not grant control.
+The paired helper must supply its own fresh observation before an action.
 **Stop live desktop actions** leaves screen sharing and voice on, and you can revoke Computer Access separately to remove the grant.
 See [MindRoom voice calls](https://github.com/mindroom-ai/mindroom/blob/main/docs/voice-calls.md#showing-the-agent-a-screen) for supported profiles and provider behavior.
 

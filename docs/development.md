@@ -128,6 +128,10 @@ The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares 
   In both versions, only Start and Stop for unencrypted media add `media_e2ee: false`.
   The positive `io.mindroom.screen_share_ready.v2` reply lets the Mac begin capture, while `io.mindroom.screen_share_ack.v2` acknowledges the first admitted sample or rejects the share.
   The v2 replies carry the same fields as each other and neither carries `media_e2ee`.
+  Both modes publish a generated video-only track in the existing MatrixRTC call and stop if the agent does not confirm a sample within 15 seconds of selection.
+  Capture is limited to 1280 pixels on the longest side, polls at up to 4 Hz, and resends an unchanged picture about once a second when the caller is quiet.
+  Chat requests H.264 without a backup codec or simulcast, with a 1.5 Mbps bitrate ceiling and a 5 fps encoding cap.
+  WebRTC negotiates the actual encoder, bitrate and keyframe cadence.
   The separate paired Desktop Helper protocol and per-action authority are unchanged.
 
   For source development, pair an unpackaged Chat build with the matching MindRoom checkout. Point `MINDROOM_DESKTOP_HELPER_BIN` at an executable wrapper that forwards the supplied arguments, for example `exec /absolute/path/to/mindroom/.venv/bin/python -m mindroom.desktop.native_entry "$@"` in a shell script. Use a disposable profile and a backend environment with the desktop-helper dependencies. Chat defaults the override's config, storage and helper home to `desktop-bridge-test/` under its user data directory. Packaged builds ignore this override. The `MINDROOM_DESKTOP_TEST=1` mode deliberately disables native capture and overlays; `electron/main/primaryServices.copilot.test.ts` exercises both routes with synthetic child processes and no OS permissions.

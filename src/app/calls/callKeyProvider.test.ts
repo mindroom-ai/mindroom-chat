@@ -171,52 +171,41 @@ describe('screen consent', () => {
     active: true,
     to: agent,
   };
-  it.each([true, false])('binds start and stop over Olm (media E2EE: %s)', async (mediaE2EE) => {
-    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true, true);
-    for (const active of [true, false]) {
-      await sendScreenConsent(mx, { ...consent, active, mediaE2EE });
-      expect(encryptToDeviceMessages).toHaveBeenLastCalledWith(
-        'io.mindroom.screen_share.v1',
-        [agent],
-        {
-          v: 1,
+  describe.each([
+    { event: 'io.mindroom.screen_share.v1', mode: undefined, versionFields: { v: 1 } },
+    {
+      event: 'io.mindroom.screen_share.v2',
+      mode: 'openai_live_video',
+      versionFields: { v: 2, mode: 'openai_live_video' },
+    },
+  ] as const)('$event', ({ event, mode, versionFields }) => {
+    it.each([true, false])(
+      'sends exact Start and Stop over Olm (media E2EE: %s)',
+      async (mediaE2EE) => {
+        const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true, true);
+        const request = { ...consent, mediaE2EE, ...(mode ? { mode } : {}) };
+        await sendScreenConsent(mx, { ...request, active: true });
+        await sendScreenConsent(mx, { ...request, active: false });
+
+        const fields = {
+          ...versionFields,
           room_id: '!call:test',
           device_id: 'MYDEVICE',
           share_id: 'nonce',
           track_sid: 'TR_sid',
-          active,
           ...(mediaE2EE ? {} : { media_e2ee: false }),
-        }
-      );
-      expect(sendToDevice).toHaveBeenLastCalledWith('m.room.encrypted', sentContent);
-    }
-    expect(sendToDevice).toHaveBeenCalledTimes(2);
-  });
-  it.each([true, false])(
-    'sends the exact v2 start and stop over Olm (media E2EE: %s)',
-    async (mediaE2EE) => {
-      const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true, true);
-      const mode = 'openai_live_video' as const;
-      for (const active of [true, false]) {
-        await sendScreenConsent(mx, { ...consent, mode, active, mediaE2EE });
-        expect(encryptToDeviceMessages).toHaveBeenLastCalledWith(
-          'io.mindroom.screen_share.v2',
-          [agent],
-          {
-            v: 2,
-            mode,
-            room_id: '!call:test',
-            device_id: 'MYDEVICE',
-            share_id: 'nonce',
-            track_sid: 'TR_sid',
-            active,
-            ...(mediaE2EE ? {} : { media_e2ee: false }),
-          }
-        );
-        expect(sendToDevice).toHaveBeenLastCalledWith('m.room.encrypted', sentContent);
+        };
+        expect(encryptToDeviceMessages.mock.calls).toEqual([
+          [event, [agent], { ...fields, active: true }],
+          [event, [agent], { ...fields, active: false }],
+        ]);
+        expect(sendToDevice.mock.calls).toEqual([
+          ['m.room.encrypted', sentContent],
+          ['m.room.encrypted', sentContent],
+        ]);
       }
-    }
-  );
+    );
+  });
 
   it('rechecks permission after key discovery and rejects plaintext transport', async () => {
     const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(false, true);
