@@ -1,8 +1,8 @@
 {
   "repo": "mindroom-ai/mindroom",
-  "tag": "v2026.12.558",
+  "tag": "v2026.12.566",
   "asset": "MindRoom-Desktop-Helper-arm64.tar.gz",
-  "sha256": "047bd7aa8c3591bf6ee8d2cee57dc3d366138f444e9d3bd4581f4b159bb0f7c5",
+  "sha256": "5e5dfa92df96255bbe80b53413d20b6e575b7dafd7e9106e82894ad152c4d85f",
   "bundleId": "chat.mindroom.desktophelper",
   "teamId": "DNA6966LGZ"
 }
