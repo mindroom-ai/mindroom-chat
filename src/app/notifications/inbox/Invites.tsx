@@ -33,7 +33,6 @@ import { settingsAtom } from '../../preferences/settings';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { localDigits } from '../../lib/localDigits';
 import { timeHourMinute } from '../../lib/time';
-import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
 import { acceptInvite, acceptInvites } from './acceptInvite';
@@ -226,11 +225,6 @@ const useInviteTimeFormat = (): InviteTimeFormat => {
   return { dateFormatString, hour24Clock };
 };
 
-// Decline and Accept All: quiet glass controls with a hairline, so Accept is the one tinted button.
-const QUIET_BUTTON = classNames(
-  glassSurface({ level: 'control', variant: 'Surface' }),
-  glassOutline
-);
 const CARD_STYLE = { padding: config.space.S400 } as const;
 // The picture and name keep at least 16rem; narrower than that and the buttons, the card's
 // trailing column, wrap onto a line of their own at its end.
@@ -344,7 +338,6 @@ export function InviteCard({
         </Box>
         <Box gap="200" shrink="No" style={ACTIONS_STYLE}>
           <KitButton
-            className={QUIET_BUTTON}
             disabled={busy}
             aria-describedby={nameId}
             onClick={() => void handleDecline()}
@@ -532,7 +525,6 @@ export function Invites() {
                   </Text>
                   {acceptAllShown && (
                     <KitButton
-                      className={QUIET_BUTTON}
                       disabled={acceptingAll}
                       onClick={() => void handleAcceptAll()}
                       before={acceptingAll ? <Spinner size="100" variant="Secondary" /> : undefined}
