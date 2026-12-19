@@ -1119,6 +1119,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             viewerId,
             openCanvasId,
             heldFraming,
+            hiddenCanvasIds,
             loadOlderAt: threadLoadOlderAt,
             getContent: getRowContent,
             isSeparate: (event) => {
@@ -1144,6 +1145,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadId,
       openCanvasId,
       heldFraming,
+      hiddenCanvasIds,
       threadLoadOlderAt,
       getRowContent,
       displayOnlyEvent,
