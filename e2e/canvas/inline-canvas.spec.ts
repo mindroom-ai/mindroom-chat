@@ -91,6 +91,7 @@ test('a themed canvas flows flush with the reply and opens by keyboard', async (
   await expect(panel).toBeVisible({ timeout: 30_000 });
   await expect(canvas.getByRole('status')).toHaveText('Shown in the panel');
   await expect(frame).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 
 test.describe('on touch', () => {

@@ -1027,7 +1027,11 @@ describe('InlineCanvasFrame as a host', () => {
   });
 
   it('names the panel instead of running a second copy while the panel shows the canvas', () => {
-    render(event(), true, false, { openCanvasId: '$request' });
+    const request = event();
+    const read = (e: MatrixEvent) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room);
+    render(request, true, false, { read });
+    act(() => buttonNamed('Open canvas')!.focus());
+    render(request, true, false, { read, openCanvasId: '$request' });
     expectCard('[data-canvas-in-panel]');
     expect(container.querySelector(inlineCard)?.getAttribute('aria-label')).toBe(canvas.title);
     expect(container.querySelector('[data-canvas-notice-title]')).toBeNull();
@@ -1035,10 +1039,12 @@ describe('InlineCanvasFrame as a host', () => {
     expect(container.querySelector('[data-canvas-in-panel]')?.textContent).toBe(
       'Shown in the panel'
     );
+    expect(document.activeElement).toBe(buttonNamed('Open canvas'));
     // Closing the panel starts the page again, from what the panel saved.
     saved.value = { json: '{"step":4}' };
-    render();
+    render(request, true, false, { read });
     expect(pageSource()).toContain('{\\"step\\":4}');
+    expect(document.activeElement).toBe(buttonNamed('Open canvas'));
   });
 
   it('finishes sending a large answer after its row scrolled away', async () => {
