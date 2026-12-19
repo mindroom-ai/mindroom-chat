@@ -116,7 +116,7 @@ export function SectionHeaderButton({
           aria-label={t('featureUi.spaceNav.toggleSpaceRooms', { name: label })}
           onClick={onClick}
         />
-        {/* eslint-disable-next-line mindroom/no-raw-button -- The space heading opens from its clipped avatar and name beside the drag area. */}
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The space opener keeps its avatar and clipped name separate from the room-list disclosure. */}
         <button
           type="button"
           ref={buttonRef}

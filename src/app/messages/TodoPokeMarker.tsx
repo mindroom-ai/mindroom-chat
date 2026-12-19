@@ -118,7 +118,7 @@ export function TodoPokeMarker({ poke, ts, senderDisplayName, senderId }: TodoPo
             </Text>
           )}
         </span>
-        {/* eslint-disable-next-line mindroom/no-raw-button -- The To-do Poke row owns the disclosure ref and reveal position. */}
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The trailing Show/Hide button fits the compact heading and anchors the list's scroll reveal. */}
         <button
           ref={toggleRef}
           type="button"

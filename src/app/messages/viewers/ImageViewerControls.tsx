@@ -83,7 +83,7 @@ export function ImageViewerControls({
 
   return (
     <>
-      {/* eslint-disable-next-line mindroom/no-raw-button -- Close occupies the dark viewer's corner hit zone and returns dialog focus. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- Close occupies the dark corner hit zone and takes the overlay's initial focus. */}
       <button
         className={cornerClass}
         data-corner="close"
@@ -119,7 +119,7 @@ export function ImageViewerControls({
           )}
         </button>
       )}
-      {/* eslint-disable-next-line mindroom/no-raw-button -- The dark More corner anchors its own viewer menu. */}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The dark More corner receives focus back when the viewer menu closes. */}
       <button
         className={cornerClass}
         data-corner="more"

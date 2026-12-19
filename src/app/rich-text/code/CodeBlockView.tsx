@@ -244,7 +244,7 @@ export function CodeBlockView({
   );
 
   const copyAction = (
-    // eslint-disable-next-line mindroom/no-raw-button -- Copy keeps its feedback target beside Wrap in the narrow code toolbar.
+    // eslint-disable-next-line mindroom/no-raw-button -- Copy swaps its feedback icon without changing its in-layout touch target.
     <button
       type="button"
       className={css.CodeBlockAction}

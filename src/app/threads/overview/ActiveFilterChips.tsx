@@ -320,7 +320,7 @@ export function ActiveFilterChips({
               ) : (
                 <span className={css.Part}>{content}</span>
               ))}
-            {/* eslint-disable-next-line mindroom/no-raw-button -- Removing a facet transfers focus to its neighbor from the chip's separate target. */}
+            {/* eslint-disable-next-line mindroom/no-raw-button -- Remove owns part or all of the chip and can hand focus to another chip or the selected tab. */}
             <button
               type="button"
               className={facet ? css.Remove : css.RemoveOnly}
