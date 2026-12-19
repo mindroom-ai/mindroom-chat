@@ -62,6 +62,7 @@ import {
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
+  isDraftSessionRetained,
   type IReplyDraft,
   keepReplyDraft,
   parseSpaceThreadsDraftKey,
@@ -141,7 +142,7 @@ import { useThreadStreamingState } from '../event-store/threads/useThreadStreami
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
-import { getActiveSession, listSessions } from '../matrix/session/sessions';
+import { getActiveSession } from '../matrix/session/sessions';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
 import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
@@ -1128,8 +1129,7 @@ export function RoomInput({
       const composerContext = { roomId, threadId: draftThreadId };
       const owner = getActiveSession()?.sessionId;
       const restoreForRetainedSession = (fragment: Descendant[]) => {
-        if (owner && listSessions().some((s) => s.sessionId === owner))
-          restoreTextToDraft(store, textKey, fragment);
+        if (owner && isDraftSessionRetained(owner)) restoreTextToDraft(store, textKey, fragment);
       };
       const message = {
         textContent,
