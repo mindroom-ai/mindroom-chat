@@ -11,6 +11,7 @@ import {
   clearRoomCachedContent,
   deleteCacheStoreDb,
   loadLatestCachedThreadEvents,
+  resetCacheStoreForTesting,
   saveRoomEventsToCache,
   saveThreadEventsToCache,
 } from '../../event-store/cache/db';
@@ -58,6 +59,8 @@ afterEach(async () => {
   await act(async () => renderer?.unmount());
   renderer = undefined;
   if (sessionId) await deleteCacheStoreDb(sessionId);
+  // Clear in-flight thread-root reads that can survive database deletion.
+  resetCacheStoreForTesting();
   Thread.hasServerSideListSupport = originalListSupport;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
