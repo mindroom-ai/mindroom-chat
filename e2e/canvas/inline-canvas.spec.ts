@@ -141,7 +141,7 @@ test.describe('on touch', () => {
   });
 });
 
-test('an inline canvas follows absolutely positioned content through transitions as it grows and shrinks', async ({
+test('an inline canvas follows absolutely positioned content as it grows, shrinks, and disappears', async ({
   context,
   page,
 }) => {
@@ -151,6 +151,7 @@ test('an inline canvas follows absolutely positioned content through transitions
     'Positioned mockup',
     `<div id="box" style="position:absolute;top:0;left:0;right:0;height:400px;transition:height 0.3s linear">
       <button id="toggle" onclick="box.style.height = box.style.height === '700px' ? '250px' : '700px'">Resize</button>
+      <button onclick="box.hidden = true">Hide content</button>
     </div>`
   );
   await expect(page.locator('iframe[title="Positioned mockup"]')).toBeVisible({ timeout: 60_000 });
@@ -161,14 +162,15 @@ test('an inline canvas follows absolutely positioned content through transitions
   await page.waitForTimeout(1_000);
   expect(await height()).toBe(400);
 
-  const toggle = page
-    .frameLocator('iframe[title="Positioned mockup"]')
-    .frameLocator('iframe')
-    .getByRole('button', { name: 'Resize' });
+  const inner = page.frameLocator('iframe[title="Positioned mockup"]').frameLocator('iframe');
+  const toggle = inner.getByRole('button', { name: 'Resize' });
   await toggle.click();
   await expect.poll(height, { timeout: 10_000 }).toBe(700);
   await toggle.click();
   await expect.poll(height, { timeout: 10_000 }).toBe(250);
+  await inner.getByRole('button', { name: 'Hide content' }).click();
+  await expect(inner.locator('#box')).toBeHidden();
+  await expect.poll(height, { timeout: 10_000 }).toBe(80);
 });
 
 // A website preview (raw, or with its own width) is laid out in a 16:10 browser window, 568 to 1080

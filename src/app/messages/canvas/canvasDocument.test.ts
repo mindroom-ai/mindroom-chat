@@ -1067,10 +1067,14 @@ describe('inline canvas sizing', () => {
     const page = buildCanvasPage('', 'light', undefined, false, {}, { inline: true });
     expect(page).toContain('padding:0;background:transparent;position:relative');
     expect(page).toContain('display:flow-root');
+    expect(page).toContain('min-height:1px');
     const fixed = buildCanvasPage('', 'light', undefined, false, {}, { inline: true, width: 960 });
     expect(fixed).toContain('padding:8px;background:transparent;position:relative');
-    expect(buildCanvasPage('', 'light')).toContain('padding:16px;background:var(--mr-bg)');
-    expect(buildCanvasPage('', 'light')).not.toContain('position:relative');
+    expect(fixed).not.toContain('min-height:1px');
+    const panel = buildCanvasPage('', 'light');
+    expect(panel).toContain('padding:16px;background:var(--mr-bg)');
+    expect(panel).not.toContain('position:relative');
+    expect(panel).not.toContain('min-height:1px');
     expect(buildCanvasDocument('', 'light', undefined, '', false, {}, { inline: true })).toContain(
       'padding:0;background:transparent;position:relative'
     );

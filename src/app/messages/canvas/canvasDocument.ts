@@ -561,9 +561,9 @@ const pageStyle = (theme: CanvasTheme, inline: boolean, width: number | undefine
     inline
       ? BASE_STYLE.replace(
           'padding:16px;background:var(--mr-bg)',
-          // Keep child margins inside the fitted body so they count toward its height.
+          // Count child margins in the fitted body and report a positive height even when empty.
           width === undefined
-            ? 'padding:0;background:transparent;position:relative;display:flow-root'
+            ? 'padding:0;background:transparent;position:relative;display:flow-root;min-height:1px'
             : 'padding:8px;background:transparent;position:relative'
         )
       : BASE_STYLE
