@@ -583,7 +583,11 @@ export function RoomRowsTimeline({
     },
     [feature.editingEventId, groupedTailIds, isHiddenBeforeFolding, workflowRunShelves]
   );
-  const { placement: canvasPlacement, hiddenCanvasIds } = useInlineCanvasPlacement({
+  const {
+    placement: canvasPlacement,
+    hiddenCanvasIds,
+    canvasTitlesFor,
+  } = useInlineCanvasPlacement({
     events: loadedRoomRows,
     room,
     ignored: ignoredUsersSet,
@@ -1101,10 +1105,12 @@ export function RoomRowsTimeline({
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
       chronologicalRoom,
       sanitizeOptions,
+      canvasTitlesFor,
       getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
       readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
     });
   }, [
+    canvasTitlesFor,
     chronologicalRoom,
     findSearching,
     timelineSetForRow,

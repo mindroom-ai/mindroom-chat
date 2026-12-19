@@ -19,7 +19,7 @@ it('honors an in-use standalone destination and leaves other answer destinations
   slots.register(ID, firstAnswer, mounted);
   slots.register(ID, secondAnswer, mounted);
   expect(slots.locationOf(ID)).toBe(notice);
-  expect(slots.getPlacedIds().has(ID)).toBe(false);
+  expect(slots.getPlacedCanvases().has(ID)).toBe(false);
 });
 
 it('lets an untouched notice yield and returns to it when the chosen answer is removed', () => {
@@ -30,22 +30,27 @@ it('lets an untouched notice yield and returns to it when the chosen answer is r
   const removeAnswer = slots.register(ID, answer, mounted);
   removeNotice();
   expect(slots.locationOf(ID)).toBe(answer);
-  expect(slots.getPlacedIds().has(ID)).toBe(true);
+  expect(slots.getPlacedCanvases().has(ID)).toBe(true);
 
   removeAnswer();
   expect(slots.locationOf(ID)).toBe('returning');
-  expect(slots.getPlacedIds().has(ID)).toBe(false);
+  expect(slots.getPlacedCanvases().has(ID)).toBe(false);
   slots.register(ID, notice, mounted);
   expect(slots.locationOf(ID)).toBe(notice);
 });
 
 it('keeps geometry but not a destination after virtual eviction, until the reply is reconciled', () => {
   const slots = createCanvasPlacementSlots();
-  const remove = slots.register(ID, slot('answer'), () => true);
+  const answer = slot('answer');
+  const remove = slots.register(ID, answer, () => true);
+  slots.reportTitle(ID, answer, 'Displayed title');
+  expect(slots.getPlacedCanvases().get(ID)).toBe('Displayed title');
   remove();
+  slots.reportTitle(ID, answer, 'An obsolete destination');
   expect(slots.locationOf(ID)).toBe('offscreen');
-  expect(slots.getPlacedIds().has(ID)).toBe(true);
+  expect(slots.getPlacedCanvases().has(ID)).toBe(true);
+  expect(slots.getPlacedCanvases().get(ID)).toBeUndefined();
   slots.reconcile([ID]);
   expect(slots.locationOf(ID)).toBeUndefined();
-  expect(slots.getPlacedIds().has(ID)).toBe(false);
+  expect(slots.getPlacedCanvases().has(ID)).toBe(false);
 });

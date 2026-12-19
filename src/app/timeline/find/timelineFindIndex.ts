@@ -47,6 +47,7 @@ export type TimelineFindEntry = {
   voiceTranscript?: string;
   chronologicalRoom?: boolean;
   sanitizeOptions?: Pick<SanitizeCustomHtmlOptions, 'additionalAllowedUriSchemes'>;
+  canvasTitles?: ReadonlyMap<string, string | null>;
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
@@ -74,7 +75,7 @@ const cachedVisibleBodyText = (key: string, project: () => string): string => {
 
 const projectHtmlText = (
   dom: readonly ChildNode[],
-  agentReply?: { questionText?: string }
+  agentReply?: { questionText?: string; canvasTitles?: TimelineFindEntry['canvasTitles'] }
 ): string => {
   const projection = createFindText();
   const read = (nodes: readonly ChildNode[], preserve = false, toolBlocks = !!agentReply) => {
@@ -83,9 +84,15 @@ const projectHtmlText = (
       if (!isTag(node)) continue;
       const slot = getReplySlot(node);
       if (slot) {
-        if (slot.kind === 'questionCard' && agentReply?.questionText) {
+        const text =
+          slot.kind === 'canvas'
+            ? (agentReply?.canvasTitles?.get(slot.eventId) ?? slot.label)
+            : slot.kind === 'questionCard'
+              ? agentReply?.questionText
+              : undefined;
+        if (text) {
           projection.blockBreak();
-          projection.add(agentReply.questionText, false);
+          projection.add(text, false);
           projection.blockBreak();
         }
         continue;
@@ -117,10 +124,9 @@ export const visibleHtmlText = (html: string): string =>
 const visibleBodyText = (
   display: Record<string, unknown>,
   content: Record<string, unknown>,
-  event: MatrixEvent,
   agentReply: boolean,
   chronological: boolean,
-  sanitizeOptions: TimelineFindEntry['sanitizeOptions']
+  { event, sanitizeOptions, canvasTitles }: TimelineFindEntry
 ): string => {
   const html = getFormattedMessageBody(display);
   const runError = agentReply ? (getAiRunInfo(display) ?? getAiRunInfo(content))?.error : undefined;
@@ -132,19 +138,28 @@ const visibleBodyText = (
     : undefined;
   const mentionBody = chronological && hasRoomMention(display) ? body : undefined;
   const schemes = chronological ? sanitizeOptions?.additionalAllowedUriSchemes : undefined;
+  const roomId = event.getRoomId();
   const project = () => {
     const canonicalDom = parseFindHtml(html, { additionalAllowedUriSchemes: schemes });
     const plan = agentReply
-      ? prepareAgentReplyDom({ canonicalDom, runErrorEnabled: true, runError, question })
+      ? prepareAgentReplyDom({
+          canonicalDom,
+          runErrorEnabled: true,
+          runError,
+          question,
+          canvases: roomId && canvasTitles ? { roomId, ids: canvasTitles } : undefined,
+        })
       : undefined;
     if (plan?.bodyEmpty) return '';
     const nodes = plan?.nodes ?? canonicalDom;
     // Only inline slots show question text. The appended fallback card is controls-only.
     return projectHtmlText(
       chronological ? projectChronologicalMessageDom(nodes, mentionBody) : nodes,
-      agentReply ? { questionText: question?.text } : undefined
+      agentReply ? { questionText: question?.text, canvasTitles } : undefined
     );
   };
+  // A placed header can change independently of the reply HTML.
+  if (canvasTitles) return project();
   return cachedVisibleBodyText(
     `body:${JSON.stringify([chronological, agentReply, mentionBody, runError, question, schemes])}\0${html}`,
     project
@@ -155,8 +170,7 @@ export function extractSearchableFields(
   entry: TimelineFindEntry,
   mx?: MatrixClient
 ): SearchableField[] {
-  const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom, sanitizeOptions } =
-    entry;
+  const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom } = entry;
   if (
     event.isRedacted() ||
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
@@ -201,10 +215,9 @@ export function extractSearchableFields(
     const body = visibleBodyText(
       display,
       content,
-      event,
       fromAgent && (!!sidecar || isText),
       !!chronologicalRoom && (!!sidecar || isText),
-      sanitizeOptions
+      entry
     );
     if (!sidecar && isMedia) {
       add('body', visibleAttachmentFilename(content));

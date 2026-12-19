@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -35,7 +36,7 @@ import { isEventId } from '../../lib/matrixIds';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { canvasesEnabled } from '../../config/canvases';
 import { createCanvasPlacementSlots } from './canvasPlacementSlots';
-import { readInlineCanvasAction } from './inlineCanvasPresentation';
+import { isFramedInlineCanvas, readInlineCanvasAction } from './inlineCanvasPresentation';
 
 const binding = (sender: string, threadId: string | undefined, replyId: string) =>
   JSON.stringify([sender, threadId, replyId]);
@@ -117,6 +118,7 @@ export const projectCanvasPlacements = ({
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
 }) => {
   const byReply = new Map<string, Map<string, MatrixEvent>>();
+  const titles = new Map<string, string | null>();
   const notices = new Map<string, MatrixEvent>();
   const parked = new Set<string>();
   const revisions = new Map<string, string>();
@@ -170,10 +172,11 @@ export const projectCanvasPlacements = ({
     const canvases = byReply.get(replyEventId) ?? new Map<string, MatrixEvent>();
     canvases.set(id, notice);
     byReply.set(replyEventId, canvases);
+    titles.set(id, isFramedInlineCanvas(action.canvas) ? action.canvas.title : null);
     revisions.set(id, owner.revision);
     if (owner.live) parked.add(id);
   }
-  return { byReply, notices, parked, revisions };
+  return { byReply, notices, parked, revisions, titles };
 };
 
 const sameEvents = (a: ReadonlyMap<string, MatrixEvent>, b?: ReadonlyMap<string, MatrixEvent>) =>
@@ -294,7 +297,22 @@ export const useInlineCanvasPlacement = ({
     previous.current = revisions;
     slots.reconcile([...before.keys()].filter((id) => before.get(id) !== revisions.get(id)));
   }, [slots, revisions]);
-  const placed = useSyncExternalStore(slots.subscribe, slots.getPlacedIds);
+  const placed = useSyncExternalStore(slots.subscribe, slots.getPlacedCanvases);
+  const canvasTitlesFor = useCallback(
+    (replyId: string) => {
+      const canvases = projection.byReply.get(replyId);
+      if (!canvases) return undefined;
+      const titles = new Map<string, string | null>();
+      for (const id of canvases.keys()) {
+        if (!placed.has(id)) continue;
+        const displayed = placed.get(id);
+        // A held revision can differ from the latest authorized version read for offscreen rows.
+        titles.set(id, displayed === undefined ? (projection.titles.get(id) ?? null) : displayed);
+      }
+      return titles.size ? titles : undefined;
+    },
+    [placed, projection]
+  );
   // A resumed writer does not repark a notice that was already available or placed.
   const parkingEnded = useRef(new Set<string>());
   useLayoutEffect(() => {
@@ -306,12 +324,12 @@ export const useInlineCanvasPlacement = ({
   }, [placed, index, parked]);
   const hidden = useRef<ReadonlySet<string>>(new Set());
   const nextHidden = new Set([...parked].filter((id) => !parkingEnded.current.has(id)));
-  for (const id of placed) if (revisions.has(id)) nextHidden.add(id);
+  for (const id of placed.keys()) if (revisions.has(id)) nextHidden.add(id);
   if (
     nextHidden.size !== hidden.current.size ||
     [...nextHidden].some((id) => !hidden.current.has(id))
   ) {
     hidden.current = nextHidden;
   }
-  return { placement: latest.current, hiddenCanvasIds: hidden.current };
+  return { placement: latest.current, hiddenCanvasIds: hidden.current, canvasTitlesFor };
 };

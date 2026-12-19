@@ -329,6 +329,7 @@ function InteractiveInlineCanvas({
       canvas={displayed}
       agentName={agentName}
       controlsRef={controlsRef}
+      portal={portal}
     >
       {body}
     </InlineCanvasPresentation>
@@ -381,6 +382,7 @@ function InlineCanvasPresentation({
   agentName,
   readOnly = false,
   controlsRef,
+  portal,
   children,
 }: {
   action: CanvasAction;
@@ -388,6 +390,7 @@ function InlineCanvasPresentation({
   agentName: string;
   readOnly?: boolean;
   controlsRef?: Ref<HTMLDivElement>;
+  portal?: CanvasPortal;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -398,6 +401,11 @@ function InlineCanvasPresentation({
     return () => setInlineCanvasCount((count) => count - 1);
   }, [setInlineCanvasCount]);
   const framed = readOnly || isFramedInlineCanvas(canvas);
+  const { slot, slots } = portal ?? {};
+  const title = framed ? canvas.title : null;
+  useLayoutEffect(() => {
+    if (slot?.kind === 'answer') slots?.reportTitle(action.eventId, slot, title);
+  }, [action.eventId, slot, slots, title]);
   const { event, agentUserId } = action;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const openAction = actions && !actions.textRequest ? actions.read(event) : undefined;
@@ -406,7 +414,11 @@ function InlineCanvasPresentation({
   const agent = `${isolateInSentence(name)}${idSuffix}`;
   const attribution = t('mindroomUi.canvas.fromAgent', { agent });
   const controls = !readOnly && (
-    <div ref={controlsRef} className={framed ? css.InlineCardControls : css.InlineFooter}>
+    <div
+      ref={controlsRef}
+      className={framed ? css.InlineCardControls : css.InlineFooter}
+      data-find-ignore
+    >
       <TipButton
         data-inline-canvas-control="info"
         align={framed ? 'End' : 'Start'}
@@ -431,7 +443,7 @@ function InlineCanvasPresentation({
     </div>
   );
   const note = unavailableReason && (
-    <div className={framed ? css.InlineCardNote : undefined}>
+    <div className={framed ? css.InlineCardNote : undefined} data-find-ignore>
       <Text size="T200" priority="300" role="note">
         {unavailableReason}
       </Text>
@@ -458,7 +470,9 @@ function InlineCanvasPresentation({
       )}
       {!framed && controls}
       {framed && note}
-      <div className={framed ? css.InlineCardBody : css.InlineFlowBody}>{children}</div>
+      <div className={framed ? css.InlineCardBody : css.InlineFlowBody} data-find-ignore>
+        {children}
+      </div>
       {!framed && note}
     </div>
   );
@@ -477,9 +491,11 @@ function CanvasDestination({
   const rowScope = use(SecretRequestRowScopeContext);
   const registerCount = use(MessageInlineCanvasContext);
   const ref = useRef<HTMLDivElement>(null);
-  const placed = useSyncExternalStore(slots.subscribe, () => {
+  const title = useSyncExternalStore(slots.subscribe, () => {
     const location = slots.locationOf(eventId);
-    return typeof location === 'object' && location.node === ref.current;
+    return typeof location === 'object' && location.node === ref.current
+      ? (slots.getPlacedCanvases().get(eventId) ?? null)
+      : undefined;
   });
   useLayoutEffect(() => {
     const node = ref.current;
@@ -493,14 +509,14 @@ function CanvasDestination({
   if (!answer) return <div ref={ref} />;
   return (
     <div>
-      {placed ? (
-        <div data-find-active-only hidden>
-          {answer.label}
-        </div>
-      ) : (
-        answer.fallback
-      )}
-      <div ref={ref} data-find-ignore />
+      {title === undefined
+        ? answer.fallback
+        : title === null && (
+            <div data-find-active-only hidden>
+              {answer.label}
+            </div>
+          )}
+      <div ref={ref} />
     </div>
   );
 }
@@ -561,6 +577,7 @@ function InlineCanvas({
               canvas={action.canvas}
               agentName={agentName}
               controlsRef={controlsRef}
+              portal={portal}
             >
               <Text size="T300" priority="300" role="status" data-canvas-in-panel>
                 {t('mindroomUi.canvas.shownInPanel')}

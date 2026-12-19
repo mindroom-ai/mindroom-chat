@@ -29,6 +29,7 @@ type Options = {
   alwaysShowSender?: boolean;
   chronologicalRoom?: boolean;
   sanitizeOptions?: TimelineFindEntry['sanitizeOptions'];
+  canvasTitlesFor?: (id: string) => TimelineFindEntry['canvasTitles'];
   groupStartIndex?: number;
   getAbsoluteIndex?: (index: number) => number | undefined;
   readUptoAbsoluteIndex?: number;
@@ -49,6 +50,7 @@ export function timelineFindEntries({
   alwaysShowSender,
   chronologicalRoom,
   sanitizeOptions,
+  canvasTitlesFor,
   groupStartIndex,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
@@ -120,7 +122,15 @@ export function timelineFindEntries({
       }
     }
     return [
-      { event, timelineSet, senderName, voiceTranscript, chronologicalRoom, sanitizeOptions },
+      {
+        event,
+        timelineSet,
+        senderName,
+        voiceTranscript,
+        chronologicalRoom,
+        sanitizeOptions,
+        canvasTitles: canvasTitlesFor?.(id),
+      },
     ];
   });
 }

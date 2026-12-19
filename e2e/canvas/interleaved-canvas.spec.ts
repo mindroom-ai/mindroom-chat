@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import {
   allowActiveRunsState,
@@ -16,15 +16,19 @@ const WORK = 'Read the available options before answering.';
 const REPLY_ID = 'e2e-interleaved-primary';
 const LINK_FORMAT = 'org.matrix.custom.html';
 
-const expectFindLabel = async (page: Page, eventId: string, label: string, linked: boolean) => {
-  const find = page.getByRole('search', { name: 'Find in conversation' });
-  const input = find.getByRole('searchbox');
-  await input.fill(label);
-  await expect(find.getByText('1 of 1', { exact: true })).toBeVisible();
+const find = (page: Page) => page.getByRole('search', { name: 'Find in conversation' });
+const expectFindLabel = async (
+  page: Page,
+  eventId: string,
+  label: string,
+  target: 'link' | 'label' | 'title'
+) => {
+  await find(page).getByRole('searchbox').fill(label);
+  await expect(find(page).getByText('1 of 1', { exact: true })).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(
-        ({ eventId, label, linked }) =>
+        ({ eventId, label, target }) =>
           [...(CSS.highlights.get('mindroom-find-active') ?? [])].some((range) => {
             if (!(range instanceof Range)) return false;
             const text = range.startContainer.parentElement;
@@ -34,10 +38,16 @@ const expectFindLabel = async (page: Page, eventId: string, label: string, linke
               width > 0 &&
               height > 0 &&
               text?.closest('[data-message-id]')?.getAttribute('data-message-id') === eventId &&
-              !!text?.closest('a') === linked
+              !!text?.closest(
+                target === 'title'
+                  ? '[data-canvas-notice-title]'
+                  : target === 'label'
+                    ? '[data-find-active-only]'
+                    : 'a'
+              )
             );
           }),
-        { eventId, label, linked }
+        { eventId, label, target }
       )
     )
     .toBe(true);
@@ -96,18 +106,24 @@ const fixture = (page: Page, { agent, viewer, roomId }: PanelRoom, threadId: str
   };
 };
 
+const openCanvasRoom = async (context: BrowserContext, page: Page, surface: 'thread' | 'room') => {
+  const room = await openPanelRoom(context, page);
+  const { roomId, rootId, viewer } = room;
+  const threadId = surface === 'thread' ? rootId : null;
+  if (!threadId) {
+    await seedRoomOverviewState({ page, roomId, userId: viewer.userId, viewMode: 'classic' });
+    await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  }
+  return { room, threadId };
+};
+
 for (const surface of ['thread', 'room'] as const) {
   test(`keeps the same running Canvas between reply paragraphs in the ${surface}`, async ({
     page,
     context,
   }) => {
-    const room = await openPanelRoom(context, page);
-    const { viewer, roomId, rootId } = room;
-    const threadId = surface === 'thread' ? rootId : null;
-    if (!threadId) {
-      await seedRoomOverviewState({ page, roomId, userId: viewer.userId, viewMode: 'classic' });
-      await page.goto(`/home/${encodeURIComponent(roomId)}/`);
-    }
+    const { room, threadId } = await openCanvasRoom(context, page, surface);
+    const { viewer, roomId } = room;
     await allowActiveRunsState(HOMESERVER, viewer.accessToken, roomId);
     await publishActiveRuns(HOMESERVER, room.agent, roomId, [threadId]);
     const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, threadId);
@@ -298,10 +314,10 @@ for (const surface of ['thread', 'room'] as const) {
 
     const beforeFind = await outer.elementHandle();
     await page.keyboard.press('ControlOrMeta+f');
-    await expectFindLabel(page, replyId, FIRST, false);
+    await expectFindLabel(page, replyId, FIRST, 'label');
     await expect(firstLabel).toBeVisible();
     await expect(secondLabel).toBeHidden();
-    await expectFindLabel(page, replyId, SECOND, false);
+    await expectFindLabel(page, replyId, SECOND, 'label');
     await expect(firstLabel).toBeHidden();
     await expect(secondLabel).toBeVisible();
     await page.keyboard.press('Escape');
@@ -338,6 +354,58 @@ for (const surface of ['thread', 'room'] as const) {
       await expect(row(secondId).locator('iframe')).toBeVisible();
       await expect(second).toHaveCount(0);
     }
+  });
+
+  test(`Find uses framed Canvas titles instead of authored labels in the ${surface}`, async ({
+    page,
+    context,
+  }) => {
+    const { room, threadId } = await openCanvasRoom(context, page, surface);
+    const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, threadId);
+    const replyId = await beginReply();
+    const framed = (title: string) => ({
+      canvas: { title, width: 480, html: '<label>Choice <input name="choice"></label>' },
+    });
+    const original = 'River survey';
+    const renamed = 'Reservoir inventory';
+    const special = 'Basin [east]';
+    const firstId = await canvas(original, framed(original));
+    const secondId = await canvas(special, framed(special));
+    await replaceReply(replyId, {
+      msgtype: 'm.text',
+      body: `[Canvas: ${original}](${href(firstId)})\n\n[Canvas](${href(secondId)})`,
+      format: LINK_FORMAT,
+      formatted_body: `<p><a href="${href(firstId)}">Canvas: ${original}</a></p>
+        <p><a href="${href(secondId)}">Canvas</a></p>`,
+      'io.mindroom.stream_status': 'completed',
+    });
+    const reply = row(replyId);
+    const titles = reply.locator('[data-canvas-notice-title]');
+    await expect(titles).toHaveText([original, special]);
+    await expect(row(firstId)).toHaveCount(0);
+    await expect(row(secondId)).toHaveCount(0);
+
+    await page.keyboard.press('ControlOrMeta+f');
+    const expectNoMatch = async (query: string) => {
+      await find(page).getByRole('searchbox').fill(query);
+      await expect(find(page).getByText('No matches', { exact: true })).toBeVisible();
+    };
+    await expectNoMatch(renamed);
+    const first = reply.getByRole('group', { name: original });
+    const input = first.frameLocator('iframe').frameLocator('iframe').getByRole('textbox');
+    await input.focus();
+    await canvas(renamed, framed(renamed), firstId);
+    const update = first.getByRole('button', { name: 'Load update' });
+    await expect(update).toBeVisible();
+    await expectNoMatch(renamed);
+    await expectFindLabel(page, replyId, original, 'title');
+    await update.click();
+    await expect(titles).toHaveText([renamed, special]);
+    await expectFindLabel(page, replyId, renamed, 'title');
+    await expectFindLabel(page, replyId, special, 'title');
+    await expect(reply.locator('[data-find-active-only]')).toHaveCount(0);
+    await expectNoMatch(original);
+    await expectNoMatch('Canvas');
   });
 }
 
@@ -719,7 +787,7 @@ for (const enabled of [true, false]) {
     await expect(row(replyId).getByText('Stopped without a placement')).toBeVisible();
     await expect(row(missing).locator('iframe')).toBeVisible();
     await page.keyboard.press('ControlOrMeta+f');
-    await expectFindLabel(page, replyId, 'Canvas for another member', true);
+    await expectFindLabel(page, replyId, 'Canvas for another member', 'link');
     await page.keyboard.press('Escape');
     const panel = panelLocator(page, 'canvas');
     await expect(panel).toHaveCount(0);

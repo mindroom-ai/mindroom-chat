@@ -20,18 +20,19 @@ type Entry = {
 export const createCanvasPlacementSlots = () => {
   const entries = new Map<string, Entry>();
   const listeners = new Set<() => void>();
-  let placedIds: ReadonlySet<string> = new Set();
+  // null means no visible caption; undefined means no mounted header has reported yet.
+  let placedCanvases: ReadonlyMap<string, string | null | undefined> = new Map();
   const isPlaced = (location: CanvasLocation | undefined) =>
     location === 'offscreen' || (typeof location === 'object' && location.kind === 'answer');
   const setLocation = (id: string, entry: Entry, next?: CanvasLocation) => {
     const previous = entry.location;
     if (previous === next) return;
     entry.location = next;
-    if (isPlaced(previous) !== isPlaced(next)) {
-      const ids = new Set(placedIds);
-      if (isPlaced(next)) ids.add(id);
-      else ids.delete(id);
-      placedIds = ids;
+    if (isPlaced(previous) || isPlaced(next)) {
+      const placed = new Map(placedCanvases);
+      if (isPlaced(next)) placed.set(id, undefined);
+      else placed.delete(id);
+      placedCanvases = placed;
     }
     listeners.forEach((notify) => notify());
   };
@@ -60,7 +61,17 @@ export const createCanvasPlacementSlots = () => {
       return () => listeners.delete(listener);
     },
     locationOf: (id: string) => entries.get(id)?.location,
-    getPlacedIds: () => placedIds,
+    getPlacedCanvases: () => placedCanvases,
+    reportTitle: (id: string, slot: CanvasSlot, title: string | null) => {
+      if (
+        slot.kind !== 'answer' ||
+        entries.get(id)?.location !== slot ||
+        placedCanvases.get(id) === title
+      )
+        return;
+      placedCanvases = new Map(placedCanvases).set(id, title);
+      listeners.forEach((notify) => notify());
+    },
     register: (id: string, slot: CanvasSlot, evicted: () => boolean) => {
       let entry = entries.get(id);
       if (!entry) {

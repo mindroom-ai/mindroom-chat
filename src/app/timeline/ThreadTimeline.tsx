@@ -1083,7 +1083,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     },
     [feature.editingEventId, forkAt, isCanvasRowHidden, turnFolds.view.breaks]
   );
-  const { placement: canvasPlacement, hiddenCanvasIds } = useInlineCanvasPlacement({
+  const {
+    placement: canvasPlacement,
+    hiddenCanvasIds,
+    canvasTitlesFor,
+  } = useInlineCanvasPlacement({
     events: ownThreadRows,
     room,
     threadId,
@@ -1518,10 +1522,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         ),
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
+      canvasTitlesFor,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
       groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
     });
   }, [
+    canvasTitlesFor,
     continuesAfterMetadata,
     findSearching,
     timelineSetForRow,
