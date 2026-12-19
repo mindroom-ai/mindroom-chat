@@ -1,6 +1,7 @@
+import { KitButton } from '../ui/kit/Button';
 import { Chip } from '../ui/glass/GlassPrimitives';
 import { useState } from 'react';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useOptionalClientConfig } from '../config/useClientConfig';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
@@ -45,17 +46,17 @@ export function CopyInvitation({ email, providers, showText = false }: CopyInvit
         >
           {line}
         </Text>
-        <Button
+        <KitButton
           type="button"
-          size="300"
-          variant="Primary"
-          radii="300"
+          tone="primary"
           aria-label={`${label}: ${email}`}
           data-copy-invitation={email}
           onClick={copy}
         >
-          <Text size="B300">{label}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {label}
+          </Text>
+        </KitButton>
       </div>
     );
   }

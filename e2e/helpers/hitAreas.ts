@@ -28,6 +28,43 @@ const CONTROLS = [
 /** The smallest hit area a finger gets, as the platform guidelines put it. */
 const TARGET = 44;
 
+export const bounds = (target: Locator) =>
+  target.evaluate((element) => {
+    const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
+    return { top, bottom, left, right, height, width };
+  });
+
+export const setInlinePageZoom = (page: Page, zoom: number) =>
+  page.locator('html').evaluate((root, value) => {
+    root.style.fontSize = `${value}%`;
+  }, zoom);
+
+export const PAGE_ZOOM_WITNESS_ID = 'page-zoom-witness';
+
+export const expectPageZoom = async (page: Page, zoom: number) => {
+  await page.evaluate((id) => {
+    if (document.getElementById(id)) return;
+    const witness = document.createElement('div');
+    witness.id = id;
+    // Compare a laid-out rem against an em at the browser's initial font size.
+    witness.style.cssText =
+      'position:fixed;width:1rem;height:1em;font-size:initial;visibility:hidden;pointer-events:none';
+    document.body.append(witness);
+  }, PAGE_ZOOM_WITNESS_ID);
+  const witness = page.locator(`#${PAGE_ZOOM_WITNESS_ID}`);
+  await expect
+    .poll(() =>
+      witness.evaluate((node) => {
+        const { width, height } = node.getBoundingClientRect();
+        return {
+          inline: document.documentElement.style.fontSize,
+          percent: height > 0 ? (width / height) * 100 : 0,
+        };
+      })
+    )
+    .toEqual({ inline: `${zoom}%`, percent: expect.closeTo(zoom, 0) });
+};
+
 /** A control whose hit area is too short along one axis. */
 export type HitAreaMiss = {
   control: string;
@@ -179,6 +216,52 @@ export const measureHitAreas = (
     },
     { controls: CONTROLS, target: TARGET }
   );
+
+type BoxedTouchKind = 'button' | 'inset-face' | 'link';
+
+// Measure an actual native edge without scrolling after a caller has checked neighbouring hits.
+export const measureBoxedTouchPoint = async (target: Locator, kind: BoxedTouchKind = 'button') => {
+  const hit = await target.evaluate((node) => {
+    const { left, top, width, height } = node.getBoundingClientRect();
+    const x = Math.round(left + width / 2);
+    const y = Math.ceil(top + 1);
+    const face = node.firstElementChild;
+    const paint = face?.getBoundingClientRect();
+    return {
+      x,
+      y,
+      width,
+      height,
+      tag: node.localName,
+      label: node.textContent,
+      ownsEdge: document.elementFromPoint(x, y)?.closest('button, a') === node,
+      extendsPastRoot: document.elementsFromPoint(x, Math.floor(top) - 2).includes(node),
+      inertFace: !!face && !!paint?.height && getComputedStyle(face).pointerEvents === 'none',
+      aboveFace: !!paint && y < paint.top,
+    };
+  });
+  const { label } = hit;
+  expect(hit.width, `${label}: native root width`).toBeGreaterThanOrEqual(TARGET);
+  expect(hit.height, `${label}: native root height`).toBeGreaterThanOrEqual(TARGET);
+  expect(hit).toMatchObject({
+    tag: kind === 'link' ? 'a' : 'button',
+    ownsEdge: true,
+    extendsPastRoot: false,
+  });
+  if (kind !== 'link') expect(hit.inertFace, `${label}: inert face`).toBe(true);
+  if (kind === 'inset-face') expect(hit.aboveFace, `${label}: hit outside the face`).toBe(true);
+  return { x: hit.x, y: hit.y };
+};
+
+export const boxedTouchPoint = async (target: Locator, kind: BoxedTouchKind = 'button') => {
+  await target.scrollIntoViewIfNeeded();
+  return measureBoxedTouchPoint(target, kind);
+};
+
+export const tapBoxedTarget = async (target: Locator, kind?: BoxedTouchKind) => {
+  const { x, y } = await boxedTouchPoint(target, kind);
+  await target.page().touchscreen.tap(x, y);
+};
 
 // Hit stacks catch layers hidden by a neighbour on the same surface.
 export const expectNoCompetingHits = async (buttons: Locator) => {

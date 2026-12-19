@@ -11,6 +11,7 @@ export function ConnectionsShortcutTile({ onOpen }: { onOpen: () => void }) {
   return (
     <SettingTile
       focusId="connectedAccounts"
+      wrapAfter
       title={t('settings.general.connections.title')}
       description={t('mindroomUi.connectionsNav.description')}
       after={

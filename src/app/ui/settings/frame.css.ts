@@ -10,6 +10,7 @@ import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { SheetFooter, SheetTitleBar } from '../DialogChrome.css';
 import { Main as TileBody } from '../SettingTile.css';
+import { ButtonFace } from '../kit/Button.css';
 import { ClearButton, textFieldInset } from '../kit/Fields.css';
 import { surfaceContainer } from '../styles/Glass.css';
 import { COMPACT_SETTINGS, ScopeLabel, ScopeLine } from './scopeLabel.css';
@@ -388,18 +389,28 @@ globalStyle(`${GLOBAL_PAGE} ${TileBody} > [id$="-title"]`, {
 globalStyle(`${GLOBAL_TILE} ${ScopeLine}`, { fontSize: toRem(14), lineHeight: toRem(20) });
 
 export const AdvancedTrigger = style({ paddingInlineStart: config.space.S200 });
-globalStyle(`${GLOBAL_PAGE} ${AdvancedTrigger} > button > p`, {
+export const AdvancedTriggerLabel = style({
+  minInlineSize: 0,
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  textAlign: 'start',
+});
+globalStyle(`${AdvancedTrigger} > button`, { maxInlineSize: '100%' });
+const globalAdvanced = `${GLOBAL_PAGE} ${AdvancedTrigger}`;
+globalStyle(`${globalAdvanced} ${AdvancedTriggerLabel}`, {
   fontSize: toRem(18),
   fontWeight: config.fontWeight.W600,
 });
-globalStyle(`${GLOBAL_PAGE} ${AdvancedTrigger}, ${GLOBAL_PAGE} ${AdvancedTrigger} > button`, {
-  '@media': { [DESKTOP]: { paddingInlineStart: 0 } },
-});
+globalStyle(
+  `${globalAdvanced}, ${globalAdvanced} > button, ${globalAdvanced} > button > ${ButtonFace}`,
+  { '@media': { [DESKTOP]: { paddingInlineStart: 0 } } }
+);
 
-// settings.png draws every button in a card with its outline ("Save computer service",
-// "Use app default", "Open Connections"), whether or not the button asks for one.
-globalStyle(`${SETTINGS_CARD} button:not([role="switch"])`, {
-  borderWidth: config.borderWidth.B400,
+// The card outline belongs to the paint surface, not the coarse KitButton hit box.
+const cardButton = `${SETTINGS_CARD} button:not([role="switch"])`;
+globalStyle(cardButton, { borderWidth: config.borderWidth.B400 });
+globalStyle(`${cardButton} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { borderWidth: config.borderWidth.B400 } },
 });
 
 // A search result's setting glows once in the primary color when its page brings it into view,

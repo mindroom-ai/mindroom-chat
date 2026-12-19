@@ -1,10 +1,10 @@
 import { CSSProperties, type Ref, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Box, Icon, Icons, Text, color, config } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
-import { CriticalSpinner } from '../ui/kit/Button.css';
+import { CriticalButtonSpinner } from '../ui/kit/CriticalButtonSpinner';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
@@ -193,11 +193,7 @@ export function LogoutDialog({
             fill="Solid"
             onClick={() => void handleLogout()}
             disabled={loggingOut}
-            before={
-              loggingOut ? (
-                <Spinner variant="Critical" fill="Solid" size="200" className={CriticalSpinner} />
-              ) : undefined
-            }
+            before={loggingOut ? <CriticalButtonSpinner size="200" /> : undefined}
           >
             {t('sharedUi.logoutDialog.logout')}
           </KitButton>

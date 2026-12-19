@@ -1,7 +1,15 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { workflowContent } from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
 import { WORKFLOW_RUN_CONTENT_KEY } from '../../src/app/matrix/protocol/workflowRunContent';
+import { PAGE_ZOOM_MAX, PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { disposableHomeserverIsUp, DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
+import {
+  boxedTouchPoint,
+  expectNoCompetingHits,
+  expectPageZoom,
+  PAGE_ZOOM_WITNESS_ID,
+  setInlinePageZoom,
+} from '../helpers/hitAreas';
 import { sendRoomMessage } from '../helpers/matrix';
 import { openPanelRoom } from '../helpers/sidePanels';
 
@@ -95,7 +103,20 @@ test.describe('workflow run cards fixture', () => {
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await panel.getByRole('button', { name: 'Close', exact: true }).click();
 
-      const headerBox = (await toggle.locator('..').boundingBox())!;
+      const header = toggle.locator('..');
+      const beforeHeader = (await header.boundingBox())!;
+      const beforeGraph = (await graph.boundingBox())!;
+      expect(beforeGraph.y).toBeGreaterThan(beforeHeader.y);
+      await page.mouse.click(
+        beforeGraph.x + beforeGraph.width / 2,
+        (beforeHeader.y + beforeGraph.y) / 2
+      );
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(panel).toHaveCount(0);
+      await toggle.press('Enter');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      const headerBox = (await header.boundingBox())!;
       const graphBox = (await graph.boundingBox())!;
       await page.mouse.click(
         (graphBox.x + graphBox.width + headerBox.x + headerBox.width) / 2,
@@ -154,11 +175,150 @@ test.describe('workflow run cards fixture', () => {
   }
 });
 
-test('free-text workflow answers keep Send beside the field until the pane is narrow @webkit', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 900, height: 844 });
-  await page.goto('/e2e/fixtures/workflow-run.html?lang=en&layout=stress');
+const workflowTouchOptions = {
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true,
+  deviceScaleFactor: 1,
+  reducedMotion: 'reduce',
+} as const;
+
+const trailingPoints = ['graph-inline-end', 'gutter-mid', 'gutter-inline-end'] as const;
+type ReceiptPoint = 'toggle-inline-end' | 'graph-inline-start' | (typeof trailingPoints)[number];
+
+async function tapReceipt(page: Page, dir: 'ltr' | 'rtl', point: ReceiptPoint) {
+  await page.goto(`/e2e/fixtures/workflow-run.html?lang=en&dir=${dir}&receiptZoom=min`);
+  await expectPageZoom(page, PAGE_ZOOM_MIN);
+  const receipt = page
+    .getByRole('region', { name: 'Run cards' })
+    .getByRole('region', { name: 'Review API contract changes' });
+  const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
+  const graph = receipt.getByRole('button', { name: 'Graph', exact: true });
+  const panel = page.getByTestId('workflow-panel');
+  const details = receipt.getByText(/Compare the sample API contract/);
+  const opensGraph = point.startsWith('graph-');
+  const action = opensGraph ? graph : toggle;
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel).toHaveCount(0);
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await (point === 'toggle-inline-end' ? toggle : graph).scrollIntoViewIfNeeded();
+
+  const measure = () =>
+    graph.evaluate((button, witnessId) => {
+      const row = button.parentElement!;
+      const main = row.closest('main')!;
+      const toggle = row.querySelector(':scope > [data-message-disclosure-toggle]')!;
+      const witness = document.getElementById(witnessId)!;
+      const { width: rem, height: medium } = witness.getBoundingClientRect();
+      const box = (el: Element) => {
+        const { left, right, top, height } = el.getBoundingClientRect();
+        return { left, right, top, height };
+      };
+      const root = document.documentElement;
+      return {
+        row: box(row),
+        toggle: box(toggle),
+        graph: box(button),
+        scroll: [main.scrollLeft, main.scrollTop, scrollX, scrollY],
+        rem,
+        medium,
+        zoom: root.style.fontSize,
+        rootDir: root.dir,
+        direction: getComputedStyle(row).direction,
+        fonts: document.fonts.status,
+      };
+    }, PAGE_ZOOM_WITNESS_ID);
+  let layout!: Awaited<ReturnType<typeof measure>>;
+  await expect
+    .poll(async () => {
+      const next = await measure();
+      const stable = JSON.stringify(next) === JSON.stringify(layout);
+      layout = next;
+      // Two consecutive polls must agree, so the first measurement cannot qualify on its own.
+      const rem = (next.medium * PAGE_ZOOM_MIN) / 100;
+      return {
+        stable,
+        zoomed: next.zoom === `${PAGE_ZOOM_MIN}%` && rem > 0 && Math.abs(next.rem - rem) < 0.05,
+        directions: [next.rootDir, next.direction],
+        fonts: next.fonts,
+      };
+    })
+    .toEqual({ stable: true, zoomed: true, directions: [dir, dir], fonts: 'loaded' })
+    .catch((cause: unknown) => {
+      throw new Error(`Receipt preflight: ${JSON.stringify(layout)}`, { cause });
+    });
+
+  const { row, graph: g, toggle: t } = layout;
+  const rtl = dir === 'rtl';
+  const end = (box: typeof row) => (rtl ? Math.ceil(box.left + 1) : Math.floor(box.right - 1));
+  const x = {
+    'toggle-inline-end': end(t),
+    'graph-inline-start': rtl ? Math.floor(g.right - 1) : Math.ceil(g.left + 1),
+    'graph-inline-end': end(g),
+    'gutter-mid': Math.round((rtl ? g.left + row.left : g.right + row.right) / 2),
+    'gutter-inline-end': end(row),
+  }[point];
+  const target = point === 'toggle-inline-end' ? t : g;
+  const y = Math.round(target.top + target.height / 2);
+  const diagnostic = `${point} at (${x}, ${y}): ${JSON.stringify(layout)}`;
+  const cssHit = await action.evaluate(
+    (button, { x, y }) => ({
+      owned: document.elementFromPoint(x, y)?.closest('button') === button,
+      rootDir: document.documentElement.dir,
+      direction: getComputedStyle(button.parentElement!).direction,
+    }),
+    { x, y }
+  );
+  expect(cssHit, diagnostic).toEqual({ owned: true, rootDir: dir, direction: dir });
+  const inputs = await action.evaluateHandle((button) => {
+    const seen: Array<{ type: string; trusted: boolean; owned: boolean; tag?: string }> = [];
+    const record = (event: Event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      seen.push({
+        type: event.type,
+        trusted: event.isTrusted,
+        owned: target?.closest('button') === button,
+        tag: target?.localName,
+      });
+    };
+    document.addEventListener('touchstart', record, true);
+    document.addEventListener('click', record, true);
+    return seen;
+  });
+  await page.touchscreen.tap(x, y);
+  await expect
+    .poll(() => inputs.jsonValue(), { message: diagnostic })
+    .toMatchObject([
+      { type: 'touchstart', trusted: true, owned: true },
+      { type: 'click', trusted: true, owned: true },
+    ]);
+  await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
+  await expect(details).toBeVisible({ visible: !opensGraph });
+  await expect(panel).toHaveCount(opensGraph ? 1 : 0);
+  if (opensGraph) await expect(panel).toBeVisible();
+}
+
+test.describe('finished workflow receipt touch ownership', () => {
+  test.use(workflowTouchOptions);
+
+  for (const [owner, point] of [
+    ['receipt', 'toggle-inline-end'],
+    ['Graph', 'graph-inline-start'],
+  ] as const) {
+    const title = `dispatches a ${owner} seam tap independently at minimum Page Zoom @webkit`;
+    test(title, ({ page }) => tapReceipt(page, 'ltr', point));
+  }
+
+  for (const dir of ['ltr', 'rtl'] as const) {
+    for (const point of trailingPoints) {
+      const title = `dispatches a receipt trailing-edge ${point} tap in ${dir} @webkit`;
+      test(title, ({ page }) => tapReceipt(page, dir, point));
+    }
+  }
+});
+
+const fillWorkflowAnswer = async (page: Page) => {
   const question = page.getByRole('region', {
     name: 'Which release note line should be included?',
   });
@@ -167,6 +327,15 @@ test('free-text workflow answers keep Send beside the field until the pane is na
   await expect(send).toBeDisabled();
   await field.fill('Improved the sample export.');
   await expect(send).toBeEnabled();
+  return { question, field, send };
+};
+
+test('free-text workflow answers keep Send beside the field until the pane is narrow @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 844 });
+  await page.goto('/e2e/fixtures/workflow-run.html?lang=en&layout=stress');
+  const { question, field, send } = await fillWorkflowAnswer(page);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
   const fieldWide = (await field.boundingBox())!;
@@ -189,6 +358,128 @@ test('free-text workflow answers keep Send beside the field until the pane is na
   await expect(send).toHaveAttribute('type', 'submit');
   await send.click();
   await expect(send).toBeDisabled();
+});
+
+test.describe('live workflow action touch ownership', () => {
+  test.use(workflowTouchOptions);
+
+  const openAtZoom = async (page: Page, zoom: number, layout?: 'stress') => {
+    const fixture = '/e2e/fixtures/workflow-run.html?lang=en&dir=ltr';
+    await page.goto(layout ? `${fixture}&layout=${layout}` : fixture);
+    await expect(page.getByRole('region', { name: 'Run cards' })).toBeVisible();
+    await setInlinePageZoom(page, zoom);
+    await expectPageZoom(page, zoom);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  };
+
+  test('submits from the Send root outside the face @webkit', async ({ page }) => {
+    await openAtZoom(page, PAGE_ZOOM_MIN, 'stress');
+    const { field, send } = await fillWorkflowAnswer(page);
+    const { x, y } = await boxedTouchPoint(send, 'inset-face');
+    const submissions = await send.evaluateHandle((node) => {
+      if (!(node instanceof HTMLButtonElement) || !node.form) throw new Error('Send needs a form');
+      const seen: boolean[] = [];
+      node.form.addEventListener('submit', (event) => {
+        seen.push(event.isTrusted && event.submitter === node);
+      });
+      return seen;
+    });
+    await page.touchscreen.tap(x, y);
+    await expect(send).toBeDisabled();
+    await expect(field).toBeDisabled();
+    expect(await submissions.jsonValue()).toEqual([true]);
+    await submissions.dispose();
+  });
+
+  const tapEdge = async (target: Locator, edge: 'top' | 'left' | 'right') => {
+    await target.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await target.evaluate((node, edge) => {
+      const { left, right, top, width, height } = node.getBoundingClientRect();
+      const x = { top: left + width / 2, left: Math.ceil(left + 1), right: Math.floor(right - 1) };
+      return {
+        x: Math.round(x[edge]),
+        y: edge === 'top' ? Math.ceil(top + 1) : Math.round(top + height / 2),
+        width,
+        height,
+      };
+    }, edge);
+    await target.page().touchscreen.tap(x, y);
+    return { width, height };
+  };
+
+  for (const width of [320, 390]) {
+    test(`keeps disabled Stop and Graph taps separate at ${width}px and 150% LTR @webkit`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await openAtZoom(page, PAGE_ZOOM_MAX);
+      const title = 'Audit the sample module';
+      const run = page
+        .getByRole('region', { name: 'Run cards' })
+        .getByRole('region', { name: title, exact: true });
+      const graph = run.getByRole('button', { name: 'Graph', exact: true });
+      const stop = run.getByRole('button', { name: 'Stop', exact: true });
+      const panel = page.getByTestId('workflow-panel');
+      const close = panel.getByRole('button', { name: 'Close', exact: true });
+      await tapEdge(graph, 'top');
+      await expect(panel).toHaveAttribute('aria-label', title);
+      await expect(stop).toBeEnabled();
+      await close.press('Enter');
+      await expect(panel).toHaveCount(0);
+      const stopBox = await tapEdge(stop, 'left');
+
+      const stopping = run.getByRole('button', { name: 'Stopping…', exact: true });
+      await expect(stopping).toHaveJSProperty('disabled', true);
+      await expect(panel).toHaveCount(0);
+      const inputs = await stopping.evaluateHandle((node) => {
+        const contacts: boolean[] = [];
+        const strayClicks: string[] = [];
+        const abort = new AbortController();
+        const options = { capture: true, signal: abort.signal };
+        const owner = (event: Event) =>
+          event.target instanceof Element
+            ? event.target.closest(
+                'button, a[href], input, textarea, select, summary, [role="button"]'
+              )
+            : null;
+        const record = (event: Event) => {
+          const control = owner(event);
+          if (event.type === 'touchstart') contacts.push(event.isTrusted && control === node);
+          else if (control && control !== node) strayClicks.push(control.textContent?.trim() ?? '');
+        };
+        document.addEventListener('touchstart', record, options);
+        document.addEventListener('click', record, options);
+        return { contacts, strayClicks, finish: () => abort.abort() };
+      });
+      await tapEdge(stopping, 'left');
+      const observed = await inputs.evaluate(async ({ contacts, strayClicks, finish }) => {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve());
+        });
+        finish();
+        return { contacts, strayClicks };
+      });
+      await inputs.dispose();
+      expect.soft(observed.contacts, 'trusted first contact on disabled Stop').toEqual([true]);
+      expect.soft(observed.strayClicks, 'no compatibility click on another control').toEqual([]);
+      // Still check the deliberate Graph hit if the disabled tap opened it by mistake.
+      const opened = await panel.count();
+      expect.soft(opened, 'disabled tap must not open Graph').toBe(0);
+      if (opened) await close.press('Enter');
+      await expect(panel).toHaveCount(0);
+      await expect(stopping).toBeDisabled();
+      await tapEdge(graph, 'right');
+      await expect(panel).toBeVisible();
+      await expect(panel).toHaveAttribute('aria-label', title);
+      await expect(stopping).toBeDisabled();
+      await close.press('Enter');
+      expect.soft(stopBox.width, 'enabled Stop root width').toBeGreaterThanOrEqual(44);
+      expect.soft(stopBox.height, 'enabled Stop root height').toBeGreaterThanOrEqual(44);
+      await boxedTouchPoint(stopping);
+      await expectNoCompetingHits(graph.or(stopping));
+    });
+  }
 });
 
 test('keeps crowded live headers and a 12-run German shelf readable at phone width', async ({

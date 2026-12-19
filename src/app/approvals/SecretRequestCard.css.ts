@@ -1,6 +1,5 @@
 import { globalStyle, style, type GlobalStyleRule } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { touchBlockReach } from '../ui/kit/Button.css';
 import { DenyField, DenyRow, SectionHeader, SectionTitle } from './ThreadApprovals.css';
 
 export const Header = style([
@@ -97,10 +96,8 @@ export const Keep = style({
 });
 
 export const KeepOption = style({
-  vars: { [touchBlockReach]: toRem(2) },
   minInlineSize: 0,
-  // The stacked rows share a 4px gap, so give each option most of its target on the button.
-  '@media': { '(pointer: coarse)': { minBlockSize: 'max(40px, 2.5rem)' } },
+  '@media': { '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.5rem)' } } } },
   selectors: {
     '&&': {
       justifyContent: 'flex-start',

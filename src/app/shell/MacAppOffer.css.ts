@@ -58,9 +58,6 @@ export const Actions = style({
   gap: config.space.S200,
 });
 
-/** The download button, a link drawn as a button: no link underline. */
-export const Download = style({ textDecoration: 'none' });
-
 /** The row's line and its download button, which wraps under the line when the row is narrow. */
 export const Line = style({
   flexGrow: 1,

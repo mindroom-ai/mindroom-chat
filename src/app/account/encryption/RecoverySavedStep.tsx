@@ -1,8 +1,9 @@
+import { KitButton } from '../../ui/kit/Button';
 import { Checkbox } from '../../ui/kit/Checkbox';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { CSSProperties, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Text, config } from 'folds';
+import { Box, Icon, Icons, Text, config } from 'folds';
 import { copyToClipboard } from '../../lib/dom';
 import { saveFile } from '../../native/nativeFileSave';
 import { ContainerColor } from '../../ui/styles/ContainerColor.css';
@@ -74,21 +75,24 @@ export function RecoverySavedStep({ recoveryKey, onDone }: RecoverySavedStepProp
         <Text size="T300">{t('sharedUi.recoveryPassword.savedCheckbox')}</Text>
       </Box>
       <Box direction="Column" gap="200">
-        <Button
+        <KitButton
+          fullWidth
           type="button"
-          size="300"
-          variant="Secondary"
           fill="None"
           aria-expanded={keyShown}
           onClick={() => setKeyShown((shown) => !shown)}
         >
-          <Text size="B300">{t('sharedUi.recoveryPassword.keyToggle')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('sharedUi.recoveryPassword.keyToggle')}
+          </Text>
+        </KitButton>
         {keyShown && <RecoveryKeyForOtherApps recoveryKey={recoveryKey} />}
       </Box>
-      <Button variant="Primary" disabled={!saved} onClick={onDone}>
-        <Text size="B400">{t('sharedUi.recoveryPassword.done')}</Text>
-      </Button>
+      <KitButton size="lg" fullWidth tone="primary" disabled={!saved} onClick={onDone}>
+        <Text as="span" size="B400">
+          {t('sharedUi.recoveryPassword.done')}
+        </Text>
+      </KitButton>
     </Box>
   );
 }

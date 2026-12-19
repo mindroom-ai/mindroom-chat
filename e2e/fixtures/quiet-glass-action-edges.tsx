@@ -1,4 +1,4 @@
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
 import { usePageZoom } from '../../src/app/theme/usePageZoom';
 import { SequenceCard } from '../../src/app/ui/SequenceCard';
@@ -24,16 +24,14 @@ export function SettingsActionEdges() {
               key={name}
               title={name}
               after={
-                <Button
-                  size="300"
-                  variant="Secondary"
-                  fill="Soft"
-                  radii="300"
+                <KitButton
                   aria-label={`Restore ${name}`}
                   onClick={(event) => recordTouchAction(name, event.isTrusted)}
                 >
-                  <Text size="B300">Restore</Text>
-                </Button>
+                  <Text as="span" size="B300">
+                    Restore
+                  </Text>
+                </KitButton>
               }
             />
           ))}

@@ -11,7 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import type { Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Text, config, toRem, type RectCords } from 'folds';
+import { Box, Icon, Icons, Text, config, toRem, type RectCords } from 'folds';
 import { Line } from '../ui/glass/GlassPrimitives';
 import { PopOut } from '../ui/directional';
 import {
@@ -411,15 +411,11 @@ export function ThreadActionsMenu({
       >
         {tagEditor(false, true)}
         <Box justifyContent="End">
-          <Button
-            type="button"
-            size="300"
-            variant="Secondary"
-            disabled={tagsUpdating}
-            onClick={closeDialog}
-          >
-            <Text size="B300">{t('threadActions.done')}</Text>
-          </Button>
+          <KitButton fill="Solid" disabled={tagsUpdating} onClick={closeDialog}>
+            <Text as="span" size="B300">
+              {t('threadActions.done')}
+            </Text>
+          </KitButton>
         </Box>
       </ActionDialog>
     );

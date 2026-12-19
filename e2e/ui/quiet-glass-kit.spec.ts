@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
+import { bounds, expectNoCompetingHits } from '../helpers/hitAreas';
 import { pressTab } from '../helpers/keyboard';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 
@@ -531,11 +532,21 @@ test('the end-docked inspector closes child pickers first, while the page stays 
   await expect(sheet).toBeHidden();
 });
 
-const bounds = (target: Locator) =>
-  target.evaluate((element) => {
-    const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
-    return { top, bottom, left, right, height, width };
-  });
+const stackedFace = (button: Locator) => button.locator(':scope > span');
+const expectStackedTouchFaces = async (actions: Locator) => {
+  for (const action of await actions.all()) {
+    const [root, face, row] = await Promise.all([
+      bounds(action),
+      bounds(stackedFace(action)),
+      bounds(action.locator('..')),
+    ]);
+    expect(root.height).toBeGreaterThanOrEqual(44);
+    expect(face.left).toBeCloseTo(row.left, 0);
+    expect(face.right).toBeCloseTo(row.right, 0);
+    expect((face.top + face.bottom) / 2).toBeCloseTo((root.top + root.bottom) / 2, 0);
+  }
+  await expectNoCompetingHits(actions);
+};
 
 for (const phone of [false, true]) {
   test.describe(phone ? 'phone confirmation' : 'desktop confirmation', () => {
@@ -557,7 +568,11 @@ for (const phone of [false, true]) {
       await expect(dialog).toBeFocused();
       await expect(dialog).toHaveCSS('outline-style', 'none');
       await expect(cancel).not.toBeFocused();
-      await expect(archive).toHaveCSS('background-color', 'rgb(160, 39, 63)');
+      await expect(phone ? stackedFace(archive) : archive).toHaveCSS(
+        'background-color',
+        'rgb(160, 39, 63)'
+      );
+      if (phone) await expect(archive).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(archive).toHaveCSS('color', 'rgb(255, 255, 255)');
       await expect(archive.locator('svg path').last()).toHaveCSS('fill', 'rgb(255, 255, 255)');
       await expect(dialog.getByRole('button')).toHaveText(['Archive', 'Cancel']);
@@ -566,7 +581,9 @@ for (const phone of [false, true]) {
       expect(bottom.top - top.bottom).toBeCloseTo(8);
       expect(top.left).toBeCloseTo(bottom.left, 0);
       expect(top.width).toBeCloseTo(bottom.width, 0);
-      if (!phone) {
+      if (phone) {
+        await expectStackedTouchFaces(archive.or(cancel));
+      } else {
         expect(top.height).toBeGreaterThanOrEqual(36);
         expect(bottom.height).toBeGreaterThanOrEqual(36);
       }
@@ -609,8 +626,10 @@ for (const phone of [false, true]) {
       const ok = dialog.getByRole('button', { name: 'OK' });
       const [action, row] = await Promise.all([bounds(ok), bounds(ok.locator('..'))]);
       expect(action.right).toBeCloseTo(row.right);
-      if (phone) expect(action.width).toBeCloseTo(row.width);
-      else {
+      if (phone) {
+        expect(action.width).toBeCloseTo(row.width);
+        await expectStackedTouchFaces(ok);
+      } else {
         expect(action.width).toBeGreaterThanOrEqual(96);
         expect(action.width).toBeLessThan(row.width);
       }

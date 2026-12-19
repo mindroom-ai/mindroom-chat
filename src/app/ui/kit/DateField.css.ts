@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ScrollableMenu.css';
 import { VerticalScrollFade } from '../verticalScrollFade.css';
-import { touchInlineReach } from './Button.css';
+import { ButtonFace } from './Button.css';
 import { ControlFocus, textFieldInset } from './Fields.css';
 
 const divider = `1px solid color-mix(in srgb, ${color.Surface.ContainerLine} 48%, transparent)`;
@@ -41,7 +41,16 @@ globalStyle(`${Input}:dir(rtl)::-webkit-calendar-picker-indicator`, {
 });
 // WebKit centers its native date value by default, independently of the input's alignment.
 globalStyle(`${Input}::-webkit-date-and-time-value`, { textAlign: 'inherit' });
-export const Popover = style({ selectors: { '&&': { inlineSize: toRem(248) } } });
+const compactPopoverWidth = toRem(248);
+export const Popover = style({
+  selectors: { '&&': { inlineSize: compactPopoverWidth } },
+  // Leave room for the heading between both 44px arrows at minimum Page Zoom.
+  '@media': {
+    '(pointer: coarse)': {
+      selectors: { '&&': { inlineSize: `max(160px, ${compactPopoverWidth})` } },
+    },
+  },
+});
 export const WidePopover = style({
   // The viewport-clamped width replaces the shared picker panel's narrower cap.
   selectors: { '&&': { inlineSize: 'min(29rem, calc(100vi - 2rem))', maxInlineSize: 'none' } },
@@ -113,11 +122,17 @@ export const CalendarHeader = style({
   fontSize: toRem(13),
   fontWeight: config.fontWeight.W600,
 });
-export const MonthButton = style({
-  inlineSize: toRem(28),
-  flexShrink: 0,
-  paddingInline: 0,
-  vars: { [touchInlineReach]: toRem(8) },
+globalStyle(`${CalendarHeader} > [aria-live]`, {
+  // A long localized heading wraps rather than pushing an arrow out of the panel.
+  '@media': {
+    '(pointer: coarse)': { minInlineSize: 0, overflowWrap: 'anywhere', textAlign: 'center' },
+  },
+});
+const monthButtonGeometry = { inlineSize: toRem(28), paddingInline: 0 };
+export const MonthButton = style({ ...monthButtonGeometry, flexShrink: 0 });
+globalStyle(`${MonthButton} > ${ButtonFace}`, {
+  // Reserve the compact hover face without using text-button padding around the icon.
+  '@media': { '(pointer: coarse)': monthButtonGeometry },
 });
 export const Weekdays = style({
   display: 'grid',

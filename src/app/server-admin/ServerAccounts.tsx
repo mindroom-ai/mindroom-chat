@@ -1,7 +1,8 @@
+import { KitButton } from '../ui/kit/Button';
 import { Chip } from '../ui/glass/GlassPrimitives';
 import { TextField } from '../ui/kit/TextField';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
@@ -181,13 +182,27 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
           )}
         </Box>
         {error !== undefined && (
-          <Box alignItems="Center" gap="300">
-            <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+          <Box alignItems="Center" gap="300" wrap="Wrap">
+            <Text
+              size="T200"
+              role="alert"
+              style={{ color: color.Critical.Main, flex: '1 1 12ch', overflowWrap: 'anywhere' }}
+            >
               {t('serverAccounts.loadFailed')} {describeError(t, error)}
             </Text>
-            <Button size="300" variant="Secondary" fill="Soft" radii="300" onClick={load}>
-              <Text size="B300">{t('sharedUi.roomCard.retry')}</Text>
-            </Button>
+            <KitButton
+              onClick={load}
+              style={{
+                flexShrink: 0,
+                maxInlineSize: '100%',
+                whiteSpace: 'normal',
+                overflowWrap: 'anywhere',
+              }}
+            >
+              <Text as="span" size="B300">
+                {t('sharedUi.roomCard.retry')}
+              </Text>
+            </KitButton>
           </Box>
         )}
         {!accounts && error === undefined && <Spinner size="200" />}
@@ -199,18 +214,11 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
                 description={hidden > 0 && t('serverAccounts.hiddenDeactivated', { count: hidden })}
                 after={
                   hidden > 0 && (
-                    <Button
-                      size="300"
-                      variant="Secondary"
-                      fill="Soft"
-                      radii="300"
-                      data-show-hidden=""
-                      onClick={() => setShowDeactivated(true)}
-                    >
-                      <Text size="B300">
+                    <KitButton data-show-hidden="" onClick={() => setShowDeactivated(true)}>
+                      <Text as="span" size="B300">
                         {t('serverAccounts.showDeactivated', { count: hidden })}
                       </Text>
-                    </Button>
+                    </KitButton>
                   )
                 }
               />
@@ -229,15 +237,11 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
         )}
         {matches.length > limit && (
           <Box justifyContent="Center">
-            <Button
-              size="300"
-              variant="Secondary"
-              fill="Soft"
-              radii="300"
-              onClick={() => setLimit(limit + STEP)}
-            >
-              <Text size="B300">{t('threadsPage.showMore')}</Text>
-            </Button>
+            <KitButton onClick={() => setLimit(limit + STEP)}>
+              <Text as="span" size="B300">
+                {t('threadsPage.showMore')}
+              </Text>
+            </KitButton>
           </Box>
         )}
       </Box>

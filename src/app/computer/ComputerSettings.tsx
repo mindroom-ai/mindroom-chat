@@ -1,7 +1,8 @@
+import { KitButton } from '../ui/kit/Button';
 import { TextField } from '../ui/kit/TextField';
 import { ChangeEvent, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
 import { useClientConfig } from '../config/useClientConfig';
@@ -96,18 +97,16 @@ export function ComputerSettings({ className }: { className?: string }) {
               onChange={handleChange}
             />
             <Box wrap="Wrap" gap="200">
-              <Button onClick={save} variant="Primary" fill="Soft" size="300" radii="300">
-                <Text size="B300">{t('settings.general.computers.save')}</Text>
-              </Button>
-              <Button
-                onClick={followDefault}
-                variant="Secondary"
-                fill="Soft"
-                size="300"
-                radii="300"
-              >
-                <Text size="B300">{t('settings.general.computers.reset')}</Text>
-              </Button>
+              <KitButton onClick={save} tone="primary" fill="Soft">
+                <Text as="span" size="B300">
+                  {t('settings.general.computers.save')}
+                </Text>
+              </KitButton>
+              <KitButton onClick={followDefault}>
+                <Text as="span" size="B300">
+                  {t('settings.general.computers.reset')}
+                </Text>
+              </KitButton>
             </Box>
             {isPlainHttp(draft) && (
               <Text size="T200" role="note">

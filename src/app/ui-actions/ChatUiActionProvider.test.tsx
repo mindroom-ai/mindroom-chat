@@ -13,23 +13,6 @@ import { atom, getDefaultStore } from 'jotai';
 import { makeUiEvent, makeUiRoom } from './testUtils';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-vi.mock('folds', () => ({
-  Button: ({
-    children,
-    disabled,
-    onClick,
-  }: React.PropsWithChildren<{ disabled?: boolean; onClick?: () => void }>) => (
-    <button disabled={disabled} onClick={onClick}>
-      {children}
-    </button>
-  ),
-  Text: ({ children, role }: React.PropsWithChildren<{ role?: string }>) => (
-    <span role={role}>{children}</span>
-  ),
-  Box: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-  Icon: () => null,
-  Icons: {},
-}));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options: { defaultValue?: string }) => options?.defaultValue ?? key,

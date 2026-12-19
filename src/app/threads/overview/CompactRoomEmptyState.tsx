@@ -2,9 +2,10 @@ import type React from 'react';
 import { useId, useMemo, useState } from 'react';
 import { IconArrowDown, IconCheck, IconFilter } from '@tabler/icons-react';
 import classNames from 'classnames';
-import { Button, Spinner, Text } from 'folds';
+import { Spinner, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import {
   effectiveIgnoredFilter,
   type ThreadFilterState,
@@ -461,48 +462,35 @@ export function CompactRoomEmptyState({
       <div className={css.Actions}>
         {filterState.forMe && onToggleForMe ? (
           <>
-            <Button
-              type="button"
-              size="300"
-              radii="300"
-              variant="Primary"
+            <KitButton
+              tone="primary"
               fill="Soft"
-              outlined
               onClick={(event) => activateWithFocusRestore(event, onToggleForMe)}
             >
               <Text as="span" size="B300">
                 {t('mindroomUi.threads.compactRoomEmptyState.turnOffForMe')}
               </Text>
-            </Button>
-            <Button
-              type="button"
-              size="300"
-              radii="300"
-              variant="Secondary"
+            </KitButton>
+            <KitButton
               fill="None"
-              outlined
               className={css.SecondaryActionButton}
               onClick={(event) => activateWithFocusRestore(event, onReset)}
             >
               <Text as="span" size="B300">
                 {t('mindroomUi.threads.compactRoomEmptyState.resetAll')}
               </Text>
-            </Button>
+            </KitButton>
           </>
         ) : (
-          <Button
-            type="button"
-            size="300"
-            radii="300"
-            variant="Primary"
+          <KitButton
+            tone="primary"
             fill="Soft"
-            outlined
             onClick={(event) => activateWithFocusRestore(event, onReset)}
           >
             <Text as="span" size="B300">
               {t('mindroomUi.threads.compactRoomEmptyState.resetFilters')}
             </Text>
-          </Button>
+          </KitButton>
         )}
       </div>
     </div>

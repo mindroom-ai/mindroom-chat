@@ -178,7 +178,7 @@ function ActionRow({
             onClick={() => jump(action)}
             after={<IconArrowUpRight size={14} aria-hidden className={css.JumpArrow} />}
           >
-            <span>{t(jumpLabel)}</span>
+            <span className={css.JumpLabel}>{t(jumpLabel)}</span>
           </KitButton>
         )}
       </div>

@@ -1,7 +1,7 @@
 import { globalStyle, type StyleRule } from '@vanilla-extract/css';
 
 /** The smallest hit area a finger gets, as the platform guidelines put it. */
-const MIN_TARGET = '44px';
+export const MIN_TARGET = '44px';
 
 /**
  * How far the layer reaches out on one axis: until the area is 44 px, `reach` at most. `reach` may

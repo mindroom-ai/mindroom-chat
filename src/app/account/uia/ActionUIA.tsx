@@ -1,8 +1,9 @@
+import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEventHandler, ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AuthDict, AuthType, IAuthData, UIAFlow } from 'matrix-js-sdk';
-import { Box, Button, Text, color, config } from 'folds';
+import { Box, Text, color, config } from 'folds';
 import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
 import { externalOpenProps, isDesktopApp } from '../../lib/nativeShell';
@@ -97,9 +98,11 @@ function PasswordStage({ session, action }: StageProps) {
           autoFocus
         />
       </Box>
-      <Button variant="Primary" type="submit">
-        <Text size="B400">{t('sharedUi.passwordStage.continue')}</Text>
-      </Button>
+      <KitButton size="lg" fullWidth tone="primary" type="submit">
+        <Text as="span" size="B400">
+          {t('sharedUi.passwordStage.continue')}
+        </Text>
+      </KitButton>
     </Box>
   );
 }
@@ -125,20 +128,24 @@ function SsoStage({ session, stage, action }: StageProps) {
         )}
       </Text>
       {opened && (
-        <Button variant="Primary" autoFocus onClick={() => action({ session })}>
-          <Text size="B400">{t('sharedUi.sSOStage.continue')}</Text>
-        </Button>
+        <KitButton size="lg" fullWidth tone="primary" autoFocus onClick={() => action({ session })}>
+          <Text as="span" size="B400">
+            {t('sharedUi.sSOStage.continue')}
+          </Text>
+        </KitButton>
       )}
-      <Button
-        variant={opened ? 'Secondary' : 'Primary'}
+      <KitButton
+        size="lg"
+        fullWidth
+        tone={opened ? 'neutral' : 'primary'}
         fill={opened ? 'None' : 'Solid'}
         {...externalOpenProps(ssoUrl)}
         onClick={openSso}
       >
-        <Text size="B400">
+        <Text as="span" size="B400">
           {t(opened ? 'sharedUi.sSOStage.reopen' : 'sharedUi.sSOStage.continueWithSso')}
         </Text>
-      </Button>
+      </KitButton>
     </Box>
   );
 }
@@ -174,20 +181,24 @@ function OAuthStage({ session, stage, action, url }: StageProps & { url?: string
         {t(opened ? 'sharedUi.oauthStage.returnDescription' : 'sharedUi.oauthStage.description')}
       </Text>
       {opened && (
-        <Button variant="Primary" autoFocus onClick={() => action({ session })}>
-          <Text size="B400">{t('sharedUi.sSOStage.continue')}</Text>
-        </Button>
+        <KitButton size="lg" fullWidth tone="primary" autoFocus onClick={() => action({ session })}>
+          <Text as="span" size="B400">
+            {t('sharedUi.sSOStage.continue')}
+          </Text>
+        </KitButton>
       )}
-      <Button
-        variant={opened ? 'Secondary' : 'Primary'}
+      <KitButton
+        size="lg"
+        fullWidth
+        tone={opened ? 'neutral' : 'primary'}
         fill={opened ? 'None' : 'Solid'}
         {...externalOpenProps(accountUrl)}
         onClick={openAccountPage}
       >
-        <Text size="B400">
+        <Text as="span" size="B400">
           {t(opened ? 'sharedUi.oauthStage.reopen' : 'sharedUi.oauthStage.open')}
         </Text>
-      </Button>
+      </KitButton>
     </Box>
   );
 }

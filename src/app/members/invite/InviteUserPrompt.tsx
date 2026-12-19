@@ -16,6 +16,7 @@ import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import { Dialog, Header, IconButton } from '../../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../../ui/ModalLayer';
 import { KitButton } from '../../ui/kit/Button';
+import { Button as kitButton } from '../../ui/kit/Button.css';
 import { TextField } from '../../ui/kit/TextField';
 import { useRevealFocusedEditorOnResize } from '../../ui/useRevealFocusedEditorOnResize';
 import { UserAvatar } from '../../avatars/UserAvatar';
@@ -211,11 +212,14 @@ function InviteDirectoryRow({
           </Text>
         )}
       </Box>
-      <KitButton
-        size="sm"
-        tone={status === 'failed' ? 'critical' : 'neutral'}
-        fill={status === 'failed' ? 'Soft' : 'None'}
+      <button
+        type="button"
         className={classNames(
+          kitButton({
+            tone: status === 'failed' ? 'critical' : 'neutral',
+            size: 'sm',
+            fill: status === 'failed' ? 'Soft' : 'None',
+          }),
           css.RowAction,
           (!status || status === 'inviting') && dialogCss.SheetRowActionIdle,
           status === 'invited' && css.RowActionSent
@@ -225,10 +229,10 @@ function InviteDirectoryRow({
         aria-label={ariaLabel}
         aria-describedby={subtitleId}
         onClick={disabled ? undefined : onInvite}
-        before={before}
       >
+        {before}
         {label}
-      </KitButton>
+      </button>
     </li>
   );
 }

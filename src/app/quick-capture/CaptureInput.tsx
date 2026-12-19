@@ -285,9 +285,10 @@ export function CaptureInput({
             {/* Gray while there is nothing to send, the accent once there is. */}
             <KitButton
               size="sm"
+              pill
               tone={ready ? 'primary' : 'neutral'}
               fill={ready ? 'Solid' : 'Soft'}
-              className={ready ? css.SendButton : css.IdleSendButton}
+              className={ready ? css.EntryButton : css.IdleSendButton}
               aria-label={t('featureUi.quickCapture.input.send')}
               title={t('featureUi.quickCapture.input.send')}
               disabled={sending}

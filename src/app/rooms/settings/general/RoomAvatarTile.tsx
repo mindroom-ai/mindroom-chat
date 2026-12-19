@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Avatar, Box, Button, Spinner, Text, color } from 'folds';
+import { Avatar, Box, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { KitButton } from '../../../ui/kit/Button';
 import { RoomAvatar } from '../../../avatars/RoomAvatar';
 import { RoomIcon } from '../../../avatars/RoomAvatar';
 import { SettingTile } from '../../../ui/SettingTile';
@@ -88,28 +89,26 @@ export function RoomAvatarTile({ room, space }: { room: Room; space: boolean }) 
     <SettingTile title={t(`${PROFILE}.avatar`)} before={picture}>
       {allowed && (
         <Box gap="200" wrap="Wrap">
-          <Button
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
+          <KitButton
             disabled={busy}
             before={busy ? <Spinner size="50" variant="Secondary" /> : undefined}
             onClick={pick}
           >
-            <Text size="B300">{t(`${PROFILE}.upload`)}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t(`${PROFILE}.upload`)}
+            </Text>
+          </KitButton>
           {mxc && (
-            <Button
-              size="300"
-              radii="300"
-              variant="Critical"
+            <KitButton
+              tone="critical"
               fill="None"
               disabled={busy}
               onClick={() => setPicture(async () => '')}
             >
-              <Text size="B300">{t(`${PROFILE}.remove`)}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t(`${PROFILE}.remove`)}
+              </Text>
+            </KitButton>
           )}
         </Box>
       )}

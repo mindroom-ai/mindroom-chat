@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { useClientConfig } from '../config/useClientConfig';
 import { useAccountData } from '../matrix/hooks/useAccountData';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -82,11 +83,9 @@ function ContextualTipNoticeForSession({ sessionId }: { sessionId: string }) {
           </Text>
         </div>
         <div className={css.Actions({ layout })}>
-          <Button
+          <KitButton
             className={css.Action({ layout })}
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="Solid"
             data-contextual-tip-action="show-how"
             onClick={() => {
@@ -97,7 +96,7 @@ function ContextualTipNoticeForSession({ sessionId }: { sessionId: string }) {
             <Text as="span" size="B300" truncate>
               {t('tour.help.showHow')}
             </Text>
-          </Button>
+          </KitButton>
         </div>
       </div>
       <IconButton

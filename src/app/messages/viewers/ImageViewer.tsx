@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useRef, useState, type Ref, type RefObje
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { Box, Button, Icon, Icons, Spinner, Text, as } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, as } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { useZoom } from '../../lib/hooks/useZoom';
 import { usePan } from '../../lib/hooks/usePan';
 import { downloadMedia } from '../../matrix/matrix';
@@ -472,19 +473,16 @@ export const ImageViewer = as<'div', ImageViewerProps>(
           // Outside the gesture area, whose pointer capture would take Retry's click.
           <Box className={css.Error} direction="Column" alignItems="Center" gap="300">
             <Text size="T300">{t('sharedUi.imageContent.failedToLoadImage')}</Text>
-            <Button
+            <KitButton
               type="button"
-              variant="Critical"
-              fill="Soft"
-              radii="300"
-              size="300"
+              tone="critical"
               onClick={onRetry}
               before={<Icon size="50" src={Icons.Warning} />}
             >
               <Text as="span" size="B300">
                 {t('sharedUi.imageContent.retry')}
               </Text>
-            </Button>
+            </KitButton>
           </Box>
         )}
         {paging &&

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -51,10 +51,10 @@ vi.mock('react-i18next', async () => {
 
 let renderer: ReactTestRenderer;
 let store: ReturnType<typeof createStore>;
+const labelOf = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(labelOf).join('');
 const button = (label: string) =>
-  renderer.root
-    .findAllByType('button')
-    .find((node) => node.findByType('span').children.join('') === label)!;
+  renderer.root.findAllByType('button').find((node) => labelOf(node) === label)!;
 const input = () => renderer.root.findByType('input');
 const message = (role: string) =>
   renderer.root.findAllByType('span').find((node) => node.props.role === role)!;
@@ -91,9 +91,10 @@ describe('computer service settings', () => {
     expect(input().props.value).toBe('');
     expect(input().props.placeholder).toBeUndefined();
     expect(loadComputerServicePreference(ALICE)).toBeNull();
-    expect(
-      renderer.root.findAllByType('button').map((node) => node.findByType('span').children.join(''))
-    ).toEqual(['Save computer service', 'Use app default']);
+    expect(renderer.root.findAllByType('button').map(labelOf)).toEqual([
+      'Save computer service',
+      'Use app default',
+    ]);
   });
 
   it('shows the server found from the agents while the setting follows the default', () => {

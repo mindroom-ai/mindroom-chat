@@ -1,5 +1,6 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, toRem } from 'folds';
+import { ButtonFace } from '../../ui/kit/Button.css';
 import { corner } from '../../ui/styles/corners';
 import { glassSurface } from '../../ui/styles/Glass.css';
 import { COMPACT_SETTINGS } from '../../ui/settings/scopeLabel.css';
@@ -20,6 +21,12 @@ export const AppearanceChoice = style([
       },
     },
     '@media': {
+      '(pointer: coarse)': {
+        // Do not let the glass decoration scale or blur a real hit cell.
+        selectors: {
+          '&&&&': { scale: 'none', backdropFilter: 'none', WebkitBackdropFilter: 'none' },
+        },
+      },
       [`not all and ${COMPACT_SETTINGS}`]: {
         // Cap the minimum against the viewport, not the picker's shrink-wrapped slot.
         selectors: { '&&': { minInlineSize: `min(${toRem(160)}, 25vi)` } },
@@ -27,3 +34,6 @@ export const AppearanceChoice = style([
     },
   },
 ]);
+globalStyle(`${AppearanceChoice} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { inlineSize: '100%', justifyContent: 'space-between' } },
+});

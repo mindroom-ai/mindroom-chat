@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, type FocusEvent, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Button, Icon, Icons, Text, type IconSrc } from 'folds';
+import { Icon, Icons, Text, type IconSrc } from 'folds';
 import { IconKeyboard } from '@tabler/icons-react';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../ui/kit/Button';
 import { stopPropagation } from '../lib/keyboard';
 import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
 import { helpMenuOpenAtom, tourAtom, type TourLevel } from '../navigation/tourState';
@@ -140,19 +141,17 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
                     )}
                   </Text>
                   <div className={css.SuggestedActions}>
-                    <Button
+                    <KitButton
                       type="button"
                       role="menuitem"
-                      size="300"
-                      radii="300"
-                      variant="Primary"
+                      tone="primary"
                       fill="Solid"
                       onClick={closeThen(() => openTipTour(tip))}
                     >
                       <Text as="span" size="B300">
                         {t('tour.help.showHow')}
                       </Text>
-                    </Button>
+                    </KitButton>
                   </div>
                 </div>
                 <Line variant="Surface" size="300" role="separator" />

@@ -1,7 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
@@ -72,17 +73,16 @@ export function BlockedUsers() {
                 spellCheck={false}
               />
             </Box>
-            <Button
+            <KitButton
               type="submit"
-              size="300"
-              radii="300"
-              variant="Critical"
-              fill="Soft"
+              tone="critical"
               disabled={!canBlock || saving}
               before={saving ? <Spinner size="50" variant="Critical" /> : undefined}
             >
-              <Text size="B300">{t(`${KEY}.block`)}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t(`${KEY}.block`)}
+              </Text>
+            </KitButton>
           </Box>
           {failed && (
             <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>

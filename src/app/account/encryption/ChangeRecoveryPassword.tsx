@@ -1,7 +1,8 @@
 import { FormEventHandler, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text, color, config } from 'folds';
+import { Box, Spinner, Text, color, config } from 'folds';
 import type { GeneratedSecretStorageKey } from 'matrix-js-sdk/lib/crypto-api';
+import { KitButton } from '../../ui/kit/Button';
 import { Dialog } from '../../ui/glass/GlassPrimitives';
 import { PasswordInput } from '../../ui/PasswordInput';
 import { ErrorDetail } from '../../ui/ErrorDetail';
@@ -113,18 +114,24 @@ function CurrentStep({
           readOnly={busy}
         />
       </Box>
-      <Button
+      <KitButton
+        size="lg"
+        fullWidth
         type="submit"
-        variant="Primary"
+        tone="primary"
         disabled={busy}
         before={busy ? <Spinner size="200" variant="Primary" fill="Solid" /> : undefined}
       >
-        <Text size="B400">{t('sharedUi.deviceVerificationSetup.continue')}</Text>
-      </Button>
+        <Text as="span" size="B400">
+          {t('sharedUi.deviceVerificationSetup.continue')}
+        </Text>
+      </KitButton>
       {!busy && (
-        <Button type="button" variant="Secondary" fill="None" onClick={onCancel}>
-          <Text size="B400">{t(`${KEY}.notNow`)}</Text>
-        </Button>
+        <KitButton size="lg" fullWidth type="button" fill="None" onClick={onCancel}>
+          <Text as="span" size="B400">
+            {t(`${KEY}.notNow`)}
+          </Text>
+        </KitButton>
       )}
       {state.status === AsyncStatus.Error && <Failure error={state.error} />}
     </Box>
@@ -189,18 +196,24 @@ function NewStep({ onChanged, onCancel, onRunningChange }: NewStepProps) {
     <Box as="form" onSubmit={submit} direction="Column" gap="400">
       <Text size="T300">{t(`${KEY}.newIntro`)}</Text>
       <NewRecoveryPasswordFields disabled={busy || newKey.current !== undefined} />
-      <Button
+      <KitButton
+        size="lg"
+        fullWidth
         type="submit"
-        variant="Primary"
+        tone="primary"
         disabled={busy}
         before={busy ? <Spinner size="200" variant="Primary" fill="Solid" /> : undefined}
       >
-        <Text size="B400">{retrying ? t('sharedUi.clientRoot.retry') : t(`${KEY}.change`)}</Text>
-      </Button>
+        <Text as="span" size="B400">
+          {retrying ? t('sharedUi.clientRoot.retry') : t(`${KEY}.change`)}
+        </Text>
+      </KitButton>
       {!busy && (
-        <Button type="button" variant="Secondary" fill="None" onClick={onCancel}>
-          <Text size="B400">{t(`${KEY}.notNow`)}</Text>
-        </Button>
+        <KitButton size="lg" fullWidth type="button" fill="None" onClick={onCancel}>
+          <Text as="span" size="B400">
+            {t(`${KEY}.notNow`)}
+          </Text>
+        </KitButton>
       )}
       {inputError !== undefined && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>

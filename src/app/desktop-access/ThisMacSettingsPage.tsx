@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import classNames from 'classnames';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import { useSetAtom } from 'jotai';
+import { KitButton } from '../ui/kit/Button';
 import {
   FULL_ACCESS_REVIEW_REQUIRED,
   fullAccessControlState,
@@ -469,12 +470,9 @@ function ThisMacSettings({
                     }
                     description={`${handle.state} (${handle.handle})`}
                     after={
-                      <Button
+                      <KitButton
                         type="button"
-                        size="300"
-                        radii="300"
-                        variant="Critical"
-                        fill="Soft"
+                        tone="critical"
                         disabled={busyKey !== null}
                         before={busyKey === killKey ? <Spinner size="100" /> : undefined}
                         onClick={() =>
@@ -488,10 +486,10 @@ function ThisMacSettings({
                           )
                         }
                       >
-                        <Text size="B300">
+                        <Text as="span" size="B300">
                           {dt('featureUi.desktopAccess.settings.stopCommand', 'Stop')}
                         </Text>
-                      </Button>
+                      </KitButton>
                     }
                   />
                 );

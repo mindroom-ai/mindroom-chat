@@ -1,8 +1,9 @@
 import { FocusEvent, MouseEvent, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { Avatar, Button, Spinner, Text } from 'folds';
+import { Avatar, Spinner, Text } from 'folds';
 import type { JoinRule } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomAccessControl } from '../RoomAccessControl';
@@ -71,16 +72,11 @@ export function JoinRoomRow({
 
   const actionProps = { [ROW_ACTION_ATTRIBUTE]: true, ref: takeFocus, className: css.RowAction };
   const openButton = (
-    <Button
-      {...actionProps}
-      variant="Secondary"
-      fill="Soft"
-      size="300"
-      radii="Pill"
-      onClick={() => onOpen(target)}
-    >
-      <Text size="B300">{t('sharedUi.joinAddressPrompt.open')}</Text>
-    </Button>
+    <KitButton {...actionProps} pill onClick={() => onOpen(target)}>
+      <Text as="span" size="B300">
+        {t('sharedUi.joinAddressPrompt.open')}
+      </Text>
+    </KitButton>
   );
 
   // Direction controls in the name and topic show as code points, so they cannot reorder them.
@@ -125,16 +121,9 @@ export function JoinRoomRow({
           viaServers={viaServers}
           fallback={
             joinRule === undefined ? (
-              <Button
-                className={css.RowAction}
-                variant="Secondary"
-                fill="Soft"
-                size="300"
-                radii="300"
-                disabled
-              >
-                <Spinner variant="Secondary" size="100" />
-              </Button>
+              <KitButton className={css.RowAction} disabled>
+                <Spinner variant="Secondary" fill="Soft" size="100" />
+              </KitButton>
             ) : (
               <Text size="T200" priority="300">
                 {t('sharedUi.roomCard.accessUnavailable')}
@@ -155,16 +144,15 @@ export function JoinRoomRow({
             const failure = access.joinError;
             return (
               <>
-                <Button
+                <KitButton
                   {...actionProps}
                   className={classNames(
                     css.RowAction,
                     !access.requested && dialogCss.SheetRowActionIdle
                   )}
-                  variant={access.requested ? 'Secondary' : 'Primary'}
+                  tone={access.requested ? 'neutral' : 'primary'}
                   fill={access.requested ? 'Soft' : 'None'}
-                  size="300"
-                  radii={access.requested ? 'Pill' : '300'}
+                  pill={access.requested}
                   // A busy button keeps focus (a disabled one would drop it); a second press
                   // does nothing while the join runs.
                   aria-disabled={access.loading || access.requested}
@@ -173,10 +161,16 @@ export function JoinRoomRow({
                     holdFocus(event);
                     access.activate();
                   }}
-                  before={access.loading ? <Spinner size="100" variant="Primary" /> : undefined}
+                  before={
+                    access.loading ? (
+                      <Spinner size="100" variant="Secondary" fill="Soft" />
+                    ) : undefined
+                  }
                 >
-                  <Text size="B300">{label}</Text>
-                </Button>
+                  <Text as="span" size="B300">
+                    {label}
+                  </Text>
+                </KitButton>
                 {failure !== undefined && <JoinFailure error={failure} className={css.RowError} />}
               </>
             );

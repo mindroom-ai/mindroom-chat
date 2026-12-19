@@ -1,6 +1,6 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Badge, Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { describeError } from '../lib/describeError';
@@ -147,26 +147,28 @@ export function RegistrationInvites() {
             'serverAccounts.invites.sendYourself'
           )}`}
           after={
-            <Button
+            <KitButton
               type="button"
-              size="300"
-              variant="Primary"
-              radii="300"
+              tone="primary"
               // An invite replaces the one its address has: the form says so once it knows them.
               disabled={invites === undefined}
               data-invite-add=""
               onClick={() => setAdding(true)}
             >
-              <Text size="B300">{t('serverAccounts.invites.add')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('serverAccounts.invites.add')}
+              </Text>
+            </KitButton>
           }
         />
         {error !== undefined && (
           <SettingTile
             after={
-              <Button size="300" variant="Secondary" fill="Soft" radii="300" onClick={load}>
-                <Text size="B300">{t('sharedUi.roomCard.retry')}</Text>
-              </Button>
+              <KitButton onClick={load}>
+                <Text as="span" size="B300">
+                  {t('sharedUi.roomCard.retry')}
+                </Text>
+              </KitButton>
             }
           >
             <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>

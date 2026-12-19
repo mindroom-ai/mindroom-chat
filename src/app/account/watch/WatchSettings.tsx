@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { SettingTile } from '../../ui/SettingTile';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
@@ -229,42 +230,38 @@ function WatchSettingsSection() {
       <Box gap="200">
         {((crossSigned === false && signedDeviceId !== deviceId) ||
           (step.kind === 'message' && step.retry)) && (
-          <Button
-            size="300"
-            radii="300"
-            variant="Primary"
+          <KitButton
+            tone="primary"
             fill="Soft"
             disabled={busy}
             before={busy ? <Spinner size="50" variant="Primary" /> : undefined}
             onClick={() => void verify(device)}
           >
-            <Text size="B300">{t(`${W}.verify`)}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t(`${W}.verify`)}
+            </Text>
+          </KitButton>
         )}
-        <Button
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
-          onClick={() => void disconnect(device.deviceId)}
-        >
-          <Text size="B300">{t(`${W}.disconnect`)}</Text>
-        </Button>
+        <KitButton onClick={() => void disconnect(device.deviceId)}>
+          <Text as="span" size="B300">
+            {t(`${W}.disconnect`)}
+          </Text>
+        </KitButton>
       </Box>
     );
   } else if (status.paired && status.installed) {
     action = (
-      <Button
-        size="300"
-        radii="300"
-        variant="Primary"
+      <KitButton
+        tone="primary"
         fill="Soft"
         disabled={busy}
         before={busy ? <Spinner size="50" variant="Primary" /> : undefined}
         onClick={() => void connect()}
       >
-        <Text size="B300">{t(`${W}.connect`)}</Text>
-      </Button>
+        <Text as="span" size="B300">
+          {t(`${W}.connect`)}
+        </Text>
+      </KitButton>
     );
   }
 

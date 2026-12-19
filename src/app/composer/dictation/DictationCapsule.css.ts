@@ -52,16 +52,19 @@ export const RecoveryActions = style({
   maxInlineSize: '100%',
 });
 
-// Locks every recovery button (Primary solid, Secondary with icon, Secondary text-only, Critical)
-// to identical 32px border-box height so solid vs outlined and icon vs text-only stay pixel-aligned.
+// Preserve the compact fine row without capping coarse roots when recovery labels wrap.
 export const RecoveryButton = style({
-  selectors: {
-    '&&': {
-      blockSize: toRem(32),
-      minBlockSize: toRem(32),
-      maxBlockSize: toRem(32),
-      boxSizing: 'border-box',
-      whiteSpace: 'nowrap',
+  '@media': {
+    'not all and (pointer: coarse)': {
+      selectors: {
+        '&&': {
+          blockSize: toRem(32),
+          minBlockSize: toRem(32),
+          maxBlockSize: toRem(32),
+          boxSizing: 'border-box',
+          whiteSpace: 'nowrap',
+        },
+      },
     },
   },
 });

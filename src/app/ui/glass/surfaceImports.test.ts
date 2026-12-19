@@ -148,25 +148,31 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     ).toHaveLength(1);
   });
 
-  it.each(['IconButton', 'Chip', 'Input', 'TextArea', 'Switch', 'Checkbox', 'RadioButton'])(
-    'rejects aliased imports and re-exports of %s even in shared UI',
-    async (name) => {
-      const sources = [
-        `import { ${name} as Control } from 'folds'; export { Control };`,
-        `export { ${name} as Control } from 'folds';`,
-      ];
-      for (const source of sources) {
-        for (const file of [appConsumer, 'src/app/ui/UnrelatedControl.tsx']) {
-          expect((await lint(source, file)).messages).toEqual([
-            expect.objectContaining({
-              ruleId: 'no-restricted-imports',
-              message: expect.stringContaining('Quiet Glass'),
-            }),
-          ]);
-        }
+  it.each([
+    'Button',
+    'IconButton',
+    'Chip',
+    'Input',
+    'TextArea',
+    'Switch',
+    'Checkbox',
+    'RadioButton',
+  ])('rejects aliased imports and re-exports of %s even in shared UI', async (name) => {
+    const sources = [
+      `import { ${name} as Control } from 'folds'; export { Control };`,
+      `export { ${name} as Control } from 'folds';`,
+    ];
+    for (const source of sources) {
+      for (const file of [appConsumer, 'src/app/ui/UnrelatedControl.tsx']) {
+        expect((await lint(source, file)).messages).toEqual([
+          expect.objectContaining({
+            ruleId: 'no-restricted-imports',
+            message: expect.stringContaining('Quiet Glass'),
+          }),
+        ]);
       }
     }
-  );
+  });
 
   it('also rejects raw JSX controls in JS sources', async () => {
     const result = await lint(
@@ -176,7 +182,7 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     expect(result.messages.filter(isControl)).toHaveLength(1);
   });
 
-  it.each(['"button"', "{choice ? 'span' : 'button'}", '{`button`}'])(
+  it.each(['"button"', '"input"', "{choice ? 'span' : 'button'}", '{`button`}'])(
     'rejects a Folds layout alias rendered as a standard control with as=%s',
     async (as) => {
       const source = `import { Box as Layout } from 'folds';
@@ -187,21 +193,28 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     }
   );
 
-  it('keeps direct Folds Button and native buttons legal alongside canonical controls', async () => {
-    const source = `import { Box, Button as FoldsButton, Icons, color } from 'folds';
-      import { KitButton } from '../ui/kit/Button';
-      import { Switch } from '../ui/kit/Switch';
-      export { Icons, color, KitButton, Switch };
-      export const Probe = () => <Box as="section">
-        <button type="button">Existing</button>
-        <FoldsButton as="a" href="/notes">Notes</FoldsButton>
-        <FoldsButton as="button" type="button">Open</FoldsButton>
-      </Box>;`;
-    expect((await lint(source, appConsumer)).messages).toEqual([]);
-    const probe = source.replace('<FoldsButton as="button"', '<FoldsButton as="input"');
-    expect((await lint(probe, appConsumer)).messages).toEqual([
+  it('rejects a direct Folds Button even when it renders a button', async () => {
+    const source = `import { Button } from 'folds';
+      export const Probe = () => <form><Button as="button" type="submit">Save</Button></form>;`;
+    expect((await lint(source, appConsumer)).messages).toEqual([
+      expect.objectContaining({ ruleId: 'no-restricted-imports' }),
       expect.objectContaining({ ruleId: 'mindroom/no-raw-folds-element' }),
     ]);
+  });
+
+  it('allows native buttons and kit controls', async () => {
+    const source = `import { Box, Icons, color } from 'folds';
+      import { KitButton } from '../ui/kit/Button';
+      import { Switch } from '../ui/kit/Switch';
+      export { Icons, color, Switch };
+      export const Probe = () => <Box as="section">
+        <form>
+          <button type="button">Existing</button>
+          <KitButton type="submit">Save</KitButton>
+        </form>
+        <a href="/notes">Notes</a>
+      </Box>;`;
+    expect((await lint(source, appConsumer)).messages).toEqual([]);
   });
 
   it.each(['Overlay', 'OverlayBackdrop', 'OverlayCenter'])(

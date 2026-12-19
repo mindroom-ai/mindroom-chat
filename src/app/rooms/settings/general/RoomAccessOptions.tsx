@@ -1,6 +1,8 @@
+import { KitButton } from '../../../ui/kit/Button';
+import { CriticalButtonSpinner } from '../../../ui/kit/CriticalButtonSpinner';
 import { Switch } from '../../../ui/kit/Switch';
 import { useEffect, useState } from 'react';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import { type Room, Visibility } from 'matrix-js-sdk';
@@ -194,16 +196,16 @@ function EncryptionTile({ room }: OptionProps) {
       description={t(`${KEY}.disabledDescription`)}
       after={
         !confirming && (
-          <Button
-            size="300"
-            radii="300"
-            variant="Primary"
+          <KitButton
+            tone="primary"
             fill="Soft"
             disabled={!may.stateEvent(StateEvent.RoomEncryption, me)}
             onClick={() => setConfirming(true)}
           >
-            <Text size="B300">{t(`${KEY}.enable`)}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t(`${KEY}.enable`)}
+            </Text>
+          </KitButton>
         )
       }
     >
@@ -213,26 +215,22 @@ function EncryptionTile({ room }: OptionProps) {
             {t(`${KEY}.areYouSureOnceEnabledEncryptionCannot`)}
           </Text>
           <Box gap="200">
-            <Button
-              size="300"
-              radii="300"
-              variant="Critical"
+            <KitButton
+              fill="Solid"
+              tone="critical"
               disabled={busy}
-              before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
+              before={busy ? <CriticalButtonSpinner size="50" /> : undefined}
               onClick={() => write(StateEvent.RoomEncryption, { algorithm: MEGOLM })}
             >
-              <Text size="B300">{t(`${KEY}.enableE2eEncryption`)}</Text>
-            </Button>
-            <Button
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
-              disabled={busy}
-              onClick={() => setConfirming(false)}
-            >
-              <Text size="B300">{t(`${GENERAL}.roomProfile.cancel`)}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t(`${KEY}.enableE2eEncryption`)}
+              </Text>
+            </KitButton>
+            <KitButton disabled={busy} onClick={() => setConfirming(false)}>
+              <Text as="span" size="B300">
+                {t(`${GENERAL}.roomProfile.cancel`)}
+              </Text>
+            </KitButton>
           </Box>
         </Box>
       )}

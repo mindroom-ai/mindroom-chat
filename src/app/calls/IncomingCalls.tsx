@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { useRoomName } from '../matrix/hooks/useRoomMeta';
@@ -204,29 +205,33 @@ export function RingCard({ room, ring, onAnswer, onDecline, onIgnore, onOpen }: 
         </Box>
       </Box>
       <Box gap="200" justifyContent="End" wrap="Wrap">
-        <Button size="300" radii="Pill" variant="Secondary" fill="None" onClick={onIgnore}>
-          <Text size="B300">{t('sharedUi.callEmbedProvider.ignore')}</Text>
-        </Button>
-        <Button
-          size="300"
-          radii="Pill"
-          variant="Critical"
+        <KitButton pill fill="None" onClick={onIgnore}>
+          <Text as="span" size="B300">
+            {t('sharedUi.callEmbedProvider.ignore')}
+          </Text>
+        </KitButton>
+        <KitButton
+          pill
+          tone="critical"
           fill="Solid"
           before={<Icon size="100" src={Icons.PhoneDown} />}
           onClick={onDecline}
         >
-          <Text size="B300">{t('sharedUi.callEmbedProvider.reject')}</Text>
-        </Button>
-        <Button
-          size="300"
-          radii="Pill"
-          variant="Success"
+          <Text as="span" size="B300">
+            {t('sharedUi.callEmbedProvider.reject')}
+          </Text>
+        </KitButton>
+        <KitButton
+          pill
+          tone="success"
           fill="Solid"
           before={<Icon size="100" src={Icons.Phone} />}
           onClick={onAnswer}
         >
-          <Text size="B300">{t('sharedUi.callEmbedProvider.answer')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('sharedUi.callEmbedProvider.answer')}
+          </Text>
+        </KitButton>
       </Box>
     </Surface>
   );

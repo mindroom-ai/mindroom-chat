@@ -13,10 +13,11 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { ReactEditor } from 'slate-react';
 import { useAtomValue, useStore } from 'jotai';
+import { KitButton } from '../ui/kit/Button';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
-import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { Box, Icon, Icons, RectCords, Text, color, config } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
@@ -1726,12 +1727,7 @@ export function RoomInput({
             {commandProblem.message}
           </Text>
           {commandProblem.allowSendAnyway && (
-            <Button
-              type="button"
-              variant="Secondary"
-              fill="Soft"
-              size="300"
-              radii="300"
+            <KitButton
               disabled={dictation.active}
               onClick={() => {
                 if (commandProblem.document !== editor.children) return;
@@ -1740,8 +1736,10 @@ export function RoomInput({
                 });
               }}
             >
-              <Text size="B300">{t('featureUi.room.commandAutocomplete.sendAnyway')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('featureUi.room.commandAutocomplete.sendAnyway')}
+              </Text>
+            </KitButton>
           )}
         </Box>
       )}

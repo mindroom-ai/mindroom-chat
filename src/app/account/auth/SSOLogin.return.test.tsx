@@ -7,25 +7,16 @@ import { Capacitor } from '@capacitor/core';
 import { createMatrixClient, createMatrixFetchFn } from '../../matrix/client/matrixClientFactory';
 import { useAutoDiscoveryInfo } from '../../matrix/hooks/useAutoDiscoveryInfo';
 import { SSOLogin } from './SSOLogin';
+import { actionByText } from './SSOLogin.test.shared';
 import { claimSsoLogin, SSO_NONCE_PARAM } from './ssoReturn';
 
 // How the sign-in buttons prepare the return that `ssoReturn.ts` checks.
 
 const signInWithApple = vi.fn();
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-  const passThrough =
-    (tag: string) =>
-    ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement(tag, props, children);
-  return {
-    Avatar: passThrough('div'),
-    AvatarImage: () => reactModule.createElement('img'),
-    Box: passThrough('div'),
-    Button: passThrough('button'),
-    Text: passThrough('span'),
-  };
+vi.mock('folds', async (importOriginal) => {
+  const { ssoFoldsStubs } = await import('./SSOLogin.test.shared');
+  return { ...(await importOriginal<typeof import('folds')>()), ...ssoFoldsStubs() };
 });
 
 vi.mock('@capacitor/core', () => ({
@@ -44,11 +35,6 @@ const HOMESERVER = 'https://matrix.example.org';
 const getSsoLoginUrl = vi.fn(
   (_ret: string) => `${HOMESERVER}/_matrix/client/v3/login/sso/redirect`
 );
-
-const buttonByText = (renderer: ReturnType<typeof create>, text: string) =>
-  renderer.root
-    .findAllByType('button')
-    .find((node) => node.findAllByType('span').some((span) => span.children.join('') === text));
 
 const nonceOfReturn = (): string | null => {
   const [returnUrl] = getSsoLoginUrl.mock.calls.at(-1) as unknown as [string];
@@ -84,9 +70,14 @@ describe('SSOLogin return', () => {
     // Rendering alone notes nothing: a return before the press is refused.
     expect(claimSsoLogin('token', nonce)).toBeUndefined();
 
+    const link = actionByText(renderer, 'Continue with SSO');
+    expect(link?.type).toBe('a');
+    expect(link?.props.href).toBe(`${HOMESERVER}/_matrix/client/v3/login/sso/redirect`);
+    const preventDefault = vi.fn();
     await act(async () => {
-      buttonByText(renderer, 'Continue with SSO')?.props.onClick({ preventDefault: vi.fn() });
+      link?.props.onClick({ preventDefault, ctrlKey: true });
     });
+    expect(preventDefault).not.toHaveBeenCalled();
     expect(claimSsoLogin('token', nonce)).toBe(HOMESERVER);
   });
 
@@ -111,7 +102,7 @@ describe('SSOLogin return', () => {
       );
     });
     await act(async () => {
-      await buttonByText(renderer, 'Sign in with Apple')?.props.onClick({
+      await actionByText(renderer, 'Sign in with Apple')?.props.onClick({
         preventDefault: vi.fn(),
       });
     });
@@ -162,7 +153,7 @@ describe('SSOLogin return', () => {
       });
       const nonce = nonceOfReturn();
       await act(async () => {
-        buttonByText(renderer, 'Sign in with Apple')?.props.onClick({
+        actionByText(renderer, 'Sign in with Apple')?.props.onClick({
           preventDefault: vi.fn(),
         });
         await Promise.resolve();

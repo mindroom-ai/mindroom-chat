@@ -10,7 +10,8 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { TourLevel, TourStepId } from '../navigation/tourState';
@@ -241,18 +242,17 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
               {t(`tour.chapters.${step.chapter}`)}
             </Text>
             {canReplay && (
-              <Button
+              <KitButton
                 className={css.Replay}
-                size="300"
-                radii="300"
-                variant="Secondary"
                 fill="None"
                 before={<Icon size="50" src={Icons.Reload} />}
                 data-tour-action="replay"
                 onClick={playAgain}
               >
-                <Text size="B300">{t('tour.dialog.replay')}</Text>
-              </Button>
+                <Text as="span" size="B300">
+                  {t('tour.dialog.replay')}
+                </Text>
+              </KitButton>
             )}
           </div>
           <div className={css.TextGrid}>
@@ -300,44 +300,42 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
 
         <div className={classNames(css.Buttons, phone && css.PhoneButtons)}>
           {index > 0 && (
-            <Button
-              size="400"
-              radii="400"
-              variant="Secondary"
-              fill="Soft"
+            <KitButton
+              className={css.BackButton}
+              size="lg"
               data-tour-action="back"
               onClick={goBack}
             >
-              <Text size="B400">{t('tour.dialog.back')}</Text>
-            </Button>
+              <Text as="span" size="B400">
+                {t('tour.dialog.back')}
+              </Text>
+            </KitButton>
           )}
-          <span className={css.ButtonSpacer} />
           {level === 'quick' && last && (
-            <Button
-              className={css.Shrinkable}
-              size="400"
-              radii="400"
-              variant="Primary"
+            <KitButton
+              size="lg"
+              tone="primary"
               fill="Soft"
               data-tour-action="keepGoing"
               onClick={keepGoing}
             >
-              <Text size="B400" truncate>
+              <Text as="span" size="B400">
                 {t('tour.dialog.keepGoing')}
               </Text>
-            </Button>
+            </KitButton>
           )}
-          <Button
+          <KitButton
             ref={mainRef}
-            size="400"
-            radii="400"
-            variant="Primary"
+            size="lg"
+            tone="primary"
             fill="Solid"
             data-tour-action={last ? 'done' : 'next'}
             onClick={last ? () => close('done') : goOn}
           >
-            <Text size="B400">{t(last ? 'tour.dialog.done' : 'tour.dialog.next')}</Text>
-          </Button>
+            <Text as="span" size="B400">
+              {t(last ? 'tour.dialog.done' : 'tour.dialog.next')}
+            </Text>
+          </KitButton>
         </div>
       </div>
     </Modal500>
