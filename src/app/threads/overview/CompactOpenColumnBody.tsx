@@ -205,21 +205,13 @@ export function CompactOpenColumnBody({
     anchorTo: bodyRef.current && bodyRef.current.scrollTop <= 0 ? 'start' : 'end',
     scrollEndThreshold: 2,
   });
+  const changedTiles = useRef<Element[]>([]);
   const measureTile = useCallback(
     (node: Element | null) => {
       if (node?.isConnected) {
-        const index = virtual.indexFromElement(node);
-        const { options } = virtual;
-        // Reattaching a mounted tile must measure even when scrolling defers new mounts.
-        if (virtual.elementsCache.get(options.getItemKey(index)) === node) {
-          const { onChange } = options;
-          // Like the adapter's measureElement ref, let React finish this commit before rendering.
-          options.onChange = (instance) => onChange(instance, false);
-          try {
-            virtual.resizeItem(index, options.measureElement(node, undefined, virtual));
-          } finally {
-            options.onChange = onChange;
-          }
+        const key = virtual.options.getItemKey(virtual.indexFromElement(node));
+        if (virtual.elementsCache.get(key) === node) {
+          changedTiles.current.push(node);
           return;
         }
       }
@@ -232,6 +224,25 @@ export function CompactOpenColumnBody({
     (node: Element | null) => measureTile(node),
     [measureTile]
   );
+  useLayoutEffect(() => {
+    if (!changedTiles.current.length) return;
+    // The adapter has now applied the structural anchor. In the ref, a native clamp
+    // from the shrunken extent could be mistaken for an intervening scroll.
+    const tiles = changedTiles.current.splice(0);
+    const { options } = virtual;
+    const { onChange } = options;
+    // Re-render before paint without calling flushSync during the commit.
+    options.onChange = (instance) => onChange(instance, false);
+    try {
+      for (const node of tiles) {
+        if (!node.isConnected) continue;
+        const index = virtual.indexFromElement(node);
+        virtual.resizeItem(index, options.measureElement(node, undefined, virtual));
+      }
+    } finally {
+      options.onChange = onChange;
+    }
+  });
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
   const remRef = useRef(rem);

@@ -257,9 +257,13 @@ describe('CompactThreadColumns', () => {
     ).toBe('$old');
   });
 
-  it.each(['gains', 'loses'] as const)(
-    'fits a mounted card that %s a date heading during a scroll, before ResizeObserver',
-    (change) => {
+  it.each([
+    { change: 'gains', position: 'mid-column' },
+    { change: 'loses', position: 'mid-column' },
+    { change: 'gains', position: 'near the bottom' },
+  ])(
+    'fits a mounted card that $change a date heading while scrolling $position, before ResizeObserver',
+    ({ change, position }) => {
       restoreLayout();
       restoreLayout = stubColumnLayout(200);
       vi.stubGlobal(
@@ -313,6 +317,19 @@ describe('CompactThreadColumns', () => {
       const removesFirst = change === 'gains';
       const { container, rerender } = render(board(!removesFirst));
       const body = container.querySelector<HTMLElement>('[data-compact-column-body]')!;
+      const maxScrollTop = () => body.scrollHeight - body.clientHeight;
+      const clamp = (top: number) => Math.max(0, Math.min(top, maxScrollTop()));
+      let offset = body.scrollTop;
+      // Native layout can clamp the offset as soon as the extent shrinks, before scrollTo.
+      Object.defineProperty(body, 'scrollTop', {
+        get() {
+          offset = clamp(offset);
+          return offset;
+        },
+        set(top: number) {
+          offset = clamp(top);
+        },
+      });
       const card = (key: string) =>
         body.querySelector<HTMLElement>(`[data-thread-root-id="${key}"]`)!;
       const rect = (key: string) => card(key).closest(`.${CardTile}`)!.getBoundingClientRect();
@@ -321,7 +338,8 @@ describe('CompactThreadColumns', () => {
       const extent = body.scrollHeight;
       const survivor = card('$survivor');
       act(() => survivor.focus());
-      const scrollTop = rect('$following').top + 5;
+      const followingTop = rect('$following').top;
+      const scrollTop = position === 'near the bottom' ? maxScrollTop() - 45 : followingTop + 5;
       body.scrollTop = scrollTop;
       fireEvent.scroll(body);
       const errors = vi.spyOn(console, 'error');
@@ -331,7 +349,7 @@ describe('CompactThreadColumns', () => {
       const delta = (removesFirst ? -1 : 1) * (heights.get('$first')! + 4);
       expect(body.scrollHeight).toBe(extent + delta);
       expect(body.scrollTop).toBe(scrollTop + delta);
-      expect(rect('$following').top).toBe(-5);
+      expect(rect('$following').top).toBe(followingTop - scrollTop);
       expect(survivor.isConnected).toBe(true);
       expect(document.activeElement).toBe(survivor);
       expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('flushSync was called'));
