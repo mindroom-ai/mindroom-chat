@@ -962,6 +962,7 @@
         "shareCancel": "Annulla richiesta di condivisione",
         "shareAgentError": "Condivisione dello schermo interrotta. Impossibile verificare la connessione per la condivisione con l’agente. Attendi che si unisca e riprova.",
         "shareWithAgent": "Condividi con {{agent}}",
+        "shareWaitingForMedia": "In attesa dell’audio dell’agente e dei controlli di sicurezza dei contenuti multimediali della chiamata.",
         "shareUnavailable": "Per condividere lo schermo servono l’app Mac su macOS 15.2 o successivo, una chiamata privata con l’agente e una finestra supportata.",
         "shareNoWindows": "Apri su questa scrivania una finestra di un’app supportata come TextEdit, poi riprova.",
         "shareUnverified": "Impossibile verificare se la condivisione è sicura. Fai clic fuori dai campi delle password e chiudi le finestre protette, poi riprova.",

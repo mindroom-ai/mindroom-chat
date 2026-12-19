@@ -945,6 +945,7 @@
         "shareCancel": "Paylaşım isteğini iptal et",
         "shareAgentError": "Ekran paylaşımı durduruldu. Aracıyla ekran bağlantısı doğrulanamadı. Aracının katılmasını bekleyip tekrar deneyin.",
         "shareWithAgent": "{{agent}} ile paylaş",
+        "shareWaitingForMedia": "Aracının arama sesi ve medya güvenlik kontrolleri bekleniyor.",
         "shareUnavailable": "Ekran paylaşımı için macOS 15.2 veya sonraki bir sürümde Mac uygulaması, aracıyla özel görüşme ve desteklenen bir pencere gerekir.",
         "shareNoWindows": "Bu masaüstünde TextEdit gibi desteklenen bir uygulamada bir pencere açıp tekrar deneyin.",
         "shareUnverified": "Paylaşımın güvenli olduğu doğrulanamadı. Parola alanlarının dışına tıklayın, korumalı pencereleri kapatıp tekrar deneyin.",
