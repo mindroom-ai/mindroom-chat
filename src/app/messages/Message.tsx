@@ -1415,13 +1415,13 @@ export function Message({
         className={classNames(
           css.MessageOptionsBase,
           readingToolbar ? css.ReadingToolbar : toolbarAnchorClass,
-          obstructedToolbar && css.ObstructedMessageOptions
+          obstructedToolbar && css.ObstructedMessageOptions,
+          floatingToolbar && clearance?.stickyInset !== undefined && css.StickyMessageOptions
         )}
         style={
           readingToolbar
             ? { visibility: identityWidth === undefined ? 'hidden' : undefined }
             : {
-                insetBlockStart: clearance?.offset,
                 visibility: obstructedToolbar && !focusInside ? 'hidden' : undefined,
                 insetInlineStart: clearance?.placement === 'start' ? config.space.S400 : undefined,
                 insetInlineEnd: clearance?.placement === 'start' ? 'auto' : undefined,
@@ -1430,8 +1430,14 @@ export function Message({
       >
         <Menu
           role="none"
+          ownsTriggerPress={false}
           variant="SurfaceVariant"
           className={css.MessageOptionsBar}
+          style={
+            readingToolbar
+              ? undefined
+              : { insetBlockStart: clearance?.stickyInset ?? clearance?.shift }
+          }
           data-message-toolbar=""
         >
           <Box className={css.MessageOptionsRow}>

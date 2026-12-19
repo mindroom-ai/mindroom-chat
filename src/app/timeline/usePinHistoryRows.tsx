@@ -18,7 +18,7 @@ import {
   readImportHistory,
 } from '../matrix/protocol/importHistory';
 import { PinHistoryCard, PinHistoryTime } from '../messages/pins/PinHistoryCard';
-import { DashedTimelineDisclosure } from './MembershipBreak';
+import { TimelineDisclosure } from './TimelineDisclosure';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 
 type History = ReturnType<typeof useImportHistory>;
@@ -103,8 +103,7 @@ function PinBatch({ at, children }: { at: number; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <DashedTimelineDisclosure
-        variant="pins"
+      <TimelineDisclosure
         label={
           <>
             {t('mindroomUi.messages.pinHistory.pinListUpdated')}
@@ -241,7 +240,16 @@ export function usePinHistoryRows({
         </div>
       );
     },
-    [chronological, history, homeServer, ignored, isPinThreadHidden, linkedTimelines, renderMessage, room]
+    [
+      chronological,
+      history,
+      homeServer,
+      ignored,
+      isPinThreadHidden,
+      linkedTimelines,
+      renderMessage,
+      room,
+    ]
   );
   const extraHeight = useCallback(
     (event: MatrixEvent) => {

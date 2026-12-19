@@ -1,5 +1,18 @@
-import { style } from '@vanilla-extract/css';
-import { color } from 'folds';
+import { fallbackVar, globalStyle, style } from '@vanilla-extract/css';
+import { color, config } from 'folds';
+import {
+  compactControlGap,
+  compactControlPadding,
+  inlineControlSize,
+  EditorFrame,
+  tinyFrame,
+} from '../editor/Editor.css';
+import {
+  modelTriggerReach,
+  Trigger as ModelPickerTrigger,
+  TriggerDivider,
+} from '../models/ModelPicker.css';
+import { glassExpanded } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 
 const noSelect = {
@@ -8,8 +21,99 @@ const noSelect = {
   WebkitTouchCallout: 'none',
 } as const;
 
-/** The composer's icon buttons, 32 px with 4 px between them: 44 px tall and 36 px wide to a finger. */
-export const ComposerIconButton = style([touchTarget('2px'), noSelect]);
+/** On touch, icon buttons grow to 44 px tall and extend at most halfway into the gap. */
+export const ComposerIconButton = style([
+  touchTarget(`min(2px, calc(${fallbackVar(compactControlGap, '4px')} / 2))`),
+  noSelect,
+  {
+    selectors: {
+      [`${EditorFrame} &&`]: {
+        inlineSize: inlineControlSize,
+        blockSize: inlineControlSize,
+        borderRadius: '8px',
+        paddingInline: fallbackVar(compactControlPadding, config.space.S100),
+      },
+    },
+  },
+]);
+
+globalStyle(`${EditorFrame} ${ComposerIconButton} > svg`, { maxWidth: '100%' });
+
+// Keep the glass material, but give Send the solid primary fill and contrast of a primary action.
+export const ComposerDesktopSend = style({
+  selectors: {
+    '&&&': { background: color.Primary.Main, color: color.Primary.OnMain },
+    '&&&:is(:hover, :focus-visible):not(:disabled)': { background: color.Primary.MainHover },
+    '&&&:active:not(:disabled)': { background: color.Primary.MainActive },
+  },
+});
+
+// Recording sits beside the editor frame, so controls outside it opt in explicitly.
+export const DesktopTools = style({});
+export const DesktopTool = style({});
+const framedTool = `${EditorFrame}${EditorFrame} button:is(${ComposerIconButton}, ${ModelPickerTrigger})`;
+const optedInTool = `${DesktopTools}${DesktopTools} button${DesktopTool}`;
+// Outrank the opaque glass variant too, without changing the ::after touch target.
+const desktopTool = `:is(${framedTool}, ${optedInTool}):not(${ComposerDesktopSend})`;
+globalStyle(desktopTool, {
+  background: 'transparent',
+  border: 0,
+  boxShadow: 'none',
+  outline: 'none',
+  backdropFilter: 'none',
+  WebkitBackdropFilter: 'none',
+});
+globalStyle(`${desktopTool}::before`, { display: 'none' });
+
+const contrast = '(prefers-contrast: more)';
+const forced = '(forced-colors: active)';
+const hover = '(hover: hover)';
+const stateLine = { boxShadow: `inset 0 0 0 1px ${color.SurfaceVariant.OnContainer}` };
+const systemHighlight = {
+  forcedColorAdjust: 'none',
+  backgroundColor: 'Highlight',
+  color: 'HighlightText',
+} as const;
+globalStyle(`${desktopTool}:hover:not(:disabled)`, {
+  '@media': {
+    [hover]: { backgroundColor: color.SurfaceVariant.ContainerHover },
+    [`${hover} and ${contrast}`]: stateLine,
+    [`${hover} and ${forced}`]: systemHighlight,
+  },
+});
+// The model's expanded glass rule repeats its class six times. Hide formatting is not a popover.
+const open = `[aria-haspopup][aria-expanded="true"]`;
+globalStyle(
+  `${desktopTool}:is(:active, [aria-pressed="true"], ${open}, ${glassExpanded}${glassExpanded}${open}):not(:disabled)`,
+  {
+    backgroundColor: color.SurfaceVariant.ContainerActive,
+    '@media': { [contrast]: stateLine, [forced]: systemHighlight },
+  }
+);
+globalStyle(`${desktopTool}:focus-visible`, {
+  outline: `2px solid ${color.Primary.Main}`,
+  '@media': { [forced]: { outlineColor: 'Highlight' } },
+});
+
+const modelTrigger = `${EditorFrame} button${ModelPickerTrigger}`;
+globalStyle(modelTrigger, {
+  // Its contents still set the width; the block size keeps the controls on the same centerline.
+  blockSize: inlineControlSize,
+  '@container': {
+    [tinyFrame]: {
+      maxInlineSize: '100%',
+      gap: compactControlGap,
+      paddingInline: compactControlPadding,
+      vars: { [modelTriggerReach]: `calc(${compactControlGap} / 2)` },
+    },
+  },
+});
+globalStyle(`${modelTrigger} > :is(svg, img)`, {
+  '@container': { [tinyFrame]: { minInlineSize: 0 } },
+});
+globalStyle(`${EditorFrame} ${TriggerDivider}`, {
+  '@container': { [tinyFrame]: { display: 'none' } },
+});
 
 /** A picker in the composer's row (Home's agent and room): its choice, then a chevron. */
 export const ComposerPickerButton = style([

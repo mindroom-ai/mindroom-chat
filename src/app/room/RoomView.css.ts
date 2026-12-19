@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { config } from 'folds';
 import { Bar, Listed } from '../background-jobs/BackgroundJobsBar.css';
+import { CollapsibleStickyFooter } from '../timeline/CollapsibleMessage.css';
 import { JumpToLatestFloat } from '../timeline/RoomTimeline.css';
 import { Following } from '../timeline/RoomViewFollowing.css';
 import { TypingStrip } from '../timeline/typing/RoomViewTyping.css';
@@ -9,6 +10,7 @@ import {
   DockRow,
   composerGutter,
   footerInset,
+  jumpInset,
   jumpLane,
 } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea, roomArea, shortRoomArea } from '../ui/styles/roomArea.css';
@@ -65,6 +67,11 @@ const trailingFloat = {
   inlineSize: compactJumpLane,
   justifyContent: 'center',
 } as const;
+// Only the trailing arrow shares inline-end with sticky Show less.
+// Leave a gap on each side of the full jump lane, including its coarse hit area at low zoom.
+const trailingStickyFooter = {
+  bottom: `max(${footerInset} + ${config.space.S200}, ${jumpInset} + ${compactJumpLane} + ${config.space.S200} * 2)`,
+};
 const withoutFollowing = `${sharedDock}:not(:has([data-room-following]))`;
 globalStyle(`${withoutFollowing} ${DockRow}`, {
   '@container': { [compactJumpArea]: trailingGrid },
@@ -72,12 +79,18 @@ globalStyle(`${withoutFollowing} ${DockRow}`, {
 globalStyle(`${withoutFollowing} ${JumpToLatestFloat}`, {
   '@container': { [compactJumpArea]: trailingFloat },
 });
+globalStyle(`${withoutFollowing} ${CollapsibleStickyFooter}`, {
+  '@container': { [compactJumpArea]: trailingStickyFooter },
+});
 const withFollowing = `${sharedDock}:has([data-room-following])`;
 globalStyle(`${withFollowing} ${DockRow}`, {
   '@container': { [compactJumpArea]: { '@media': { [shortViewport]: trailingGrid } } },
 });
 globalStyle(`${withFollowing} ${JumpToLatestFloat}`, {
   '@container': { [compactJumpArea]: { '@media': { [shortViewport]: trailingFloat } } },
+});
+globalStyle(`${withFollowing} ${CollapsibleStickyFooter}`, {
+  '@container': { [compactJumpArea]: { '@media': { [shortViewport]: trailingStickyFooter } } },
 });
 
 // Full-width dock bars (background jobs or thread approvals) keep DockRow full width and lift

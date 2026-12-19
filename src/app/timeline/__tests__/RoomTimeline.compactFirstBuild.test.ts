@@ -13,6 +13,7 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import * as refreshTargets from '../../threads/overview/threadOverviewRefreshTargets';
+import { ROOM_OVERVIEW_HEIGHT_FALLBACK } from '../../ui/styles/threadHeaderInset';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
 vi.mock('../../threads/overview/threadIndexRecords', async (importOriginal) => {
@@ -133,7 +134,7 @@ describe("RoomTimeline's first build of the thread records", () => {
     }
   });
 
-  it('restores the filter bar inset on the first commit after remount, then tracks height changes', async () => {
+  it('restores the fallback inset on the first commit after remount, then tracks height changes', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
     const root = makeEvent('$root', { isThreadRoot: true });
@@ -163,7 +164,7 @@ describe("RoomTimeline's first build of the thread records", () => {
       disconnect() {}
     };
     type HostProps = { style?: Record<string, unknown>; children?: React.ReactNode };
-    const heightOf = (props: HostProps) => props.style?.['--room-overview-height'];
+    const heightOf = (props: HostProps) => props.style?.[ROOM_OVERVIEW_HEIGHT_FALLBACK];
     const mountedInsets: unknown[] = [];
     let renderer: ReturnType<typeof create> | undefined;
     try {

@@ -8,7 +8,7 @@ import { createFallbackWaveform } from '../../lib/audioWaveform';
 import { VoiceWaveform } from '../../messages/content/voice/VoiceWaveform';
 import { RecordingCapsule, VoiceRecordingCapsule } from './VoiceRecordingCapsule';
 
-vi.mock('folds', () => {
+vi.mock('folds', async (original) => {
   const Wrapper = ({ children, ...props }: { children?: React.ReactNode }) =>
     React.createElement('div', props, children);
   const Button = ({
@@ -21,6 +21,7 @@ vi.mock('folds', () => {
   }) => React.createElement('button', { ...props, onClick, ref }, children);
 
   return {
+    ...(await original<typeof import('folds')>()),
     Box: Wrapper,
     Icon: (props: Record<string, unknown>) => React.createElement('span', props),
     IconButton: Button,

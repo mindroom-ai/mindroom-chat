@@ -60,6 +60,9 @@ export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | '
 };
 
 const CARD = '[data-thread-root-id]';
+// A different owner means a different measured tile, not the same heading gliding.
+const timeBandMotionKey = (cardKey: string, band: CompactTimeBandId) =>
+  `time-band:${band}:${cardKey}`;
 const SHORT_COLUMN_BUFFER_PX = 512;
 const columnFlickRange = (range: Range, virtual: Virtualizer<HTMLDivElement, Element>) => {
   const height = virtual.scrollRect?.height ?? 0;
@@ -139,6 +142,15 @@ export function CompactOpenColumnBody({
     () => new Map(rootIds.map((key, index) => [key, index + first])),
     [first, rootIds]
   );
+  const offWindow = useMemo(() => {
+    if (!bandBeforeId?.size) return ids;
+    // Like cards, unmounted headings are still in the list if they keep their owning tile.
+    const bandKeys = new Set<string>();
+    for (const [key, band] of bandBeforeId) {
+      if (ids.has(key)) bandKeys.add(timeBandMotionKey(key, band));
+    }
+    return { has: (key: string) => ids.has(key) || bandKeys.has(key) };
+  }, [bandBeforeId, ids]);
   const cardId = useCallback((index: number) => rootIds[index - first], [first, rootIds]);
   const getItemKey = useCallback((index: number) => cardId(index) ?? -1, [cardId]);
   // Mounted tiles still have the previous order's data-index while extracting the next window.
@@ -192,6 +204,48 @@ export function CompactOpenColumnBody({
     // Follow the last screen as it is measured, but show new first cards when already at the top.
     anchorTo: bodyRef.current && bodyRef.current.scrollTop <= 0 ? 'start' : 'end',
     scrollEndThreshold: 2,
+  });
+  const changedTiles = useRef<Element[]>([]);
+  const measureTile = useCallback(
+    (node: Element | null, hasBand = false) => {
+      if (!node?.isConnected) return virtual.measureElement(node);
+      const key = virtual.options.getItemKey(virtual.indexFromElement(node));
+      if (virtual.elementsCache.get(key) === node) {
+        changedTiles.current.push(node);
+        return;
+      }
+      virtual.measureElement(node);
+      // Native scrolling registers fresh tiles without measuring them synchronously.
+      if (hasBand && virtual.isScrolling) changedTiles.current.push(node);
+    },
+    [virtual]
+  );
+  // Changing heading presence reattaches the ref, not the card or its virtual key.
+  const measureTileWithBand = useCallback(
+    (node: Element | null) => measureTile(node, true),
+    [measureTile]
+  );
+  useLayoutEffect(() => {
+    if (!changedTiles.current.length) return;
+    // The adapter has now applied the structural anchor. In the ref, a native clamp
+    // from the shrunken extent could be mistaken for an intervening scroll.
+    const tiles = changedTiles.current.splice(0);
+    const { options } = virtual;
+    const { onChange } = options;
+    // Re-render before paint without calling flushSync during the commit.
+    options.onChange = (instance) => onChange(instance, false);
+    try {
+      for (const node of tiles) {
+        if (!node.isConnected) continue;
+        // Refresh cached starts before comparing them with the offset an earlier resize moved.
+        virtual.calculateRange();
+        const index = virtual.indexFromElement(node);
+        const size = options.measureElement(node, undefined, virtual);
+        if (size !== virtual.measurementsCache[index]?.size) virtual.resizeItem(index, size);
+      }
+    } finally {
+      options.onChange = onChange;
+    }
   });
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
@@ -345,7 +399,7 @@ export function CompactOpenColumnBody({
   const listMotion = useListMotion(
     extentRef,
     rootIds.length <= MOST_ROWS_IN_MOTION ? rootIds.join(',') : undefined,
-    ids,
+    offWindow,
     true
   );
 
@@ -381,9 +435,9 @@ export function CompactOpenColumnBody({
         key={item.key}
         virtualItem={item}
         className={css.CardTile}
-        ref={virtual.measureElement}
+        ref={band ? measureTileWithBand : measureTile}
       >
-        {band && <CompactTimeBandDivider band={band} />}
+        {band && <CompactTimeBandDivider band={band} motionRow={timeBandMotionKey(key, band)} />}
         {key !== undefined
           ? render(key)
           : quietStaleAction && (

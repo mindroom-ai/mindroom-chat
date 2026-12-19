@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { AXE_PATH, axeFindings } from '../helpers/axe';
 import {
   fillPollEditor,
+  openComposerPoll,
   openPollRoom,
   skipIfNoDisposableHomeserver,
   submitPollEditor,
@@ -17,7 +18,7 @@ test('poll creation and results have no serious axe findings in light or dark mo
   test.skip(!existsSync(AXE_PATH), 'axe-core is not installed');
   await page.emulateMedia({ colorScheme: 'light' });
   await openPollRoom(page, 'a11y');
-  await page.getByRole('button', { name: 'Create poll', exact: true }).click();
+  await openComposerPoll(page);
   const dialog = page.getByRole('dialog', { name: 'Create poll' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Add answer' }).click();

@@ -275,11 +275,34 @@ const check = async (
     const breaks = page.locator('[data-turn-break]');
     await expect(breaks).toHaveCount(1);
     const pill = breaks.getByRole('button');
-    await expect(pill).toHaveText('···5 earlier messages···');
+    await expect(pill).toHaveAccessibleName('5 earlier messages');
     await expect(pill).toHaveAttribute('aria-expanded', 'false');
     for (const id of progressIds) await expect(row(id)).toHaveCount(0);
     await expect(row(rootId)).toContainText(QUESTION);
     await pill.scrollIntoViewIfNeeded();
+
+    const geometry = await pill.evaluate((button) => {
+      const capsule = button.firstElementChild!;
+      const divider = button.parentElement!;
+      const before = getComputedStyle(divider, '::before');
+      const after = getComputedStyle(divider, '::after');
+      return {
+        capsuleBorder: getComputedStyle(capsule).borderBlockStart,
+        rails: [before.borderBlockStart, after.borderBlockStart],
+        columnGap: getComputedStyle(divider).columnGap,
+        capsuleHeight: capsule.getBoundingClientRect().height,
+        targetHeight: button.getBoundingClientRect().height,
+      };
+    });
+    expect(geometry.capsuleBorder).toMatch(/^1px solid /);
+    expect(geometry.rails).toEqual([
+      expect.stringMatching(/^1px solid /),
+      expect.stringMatching(/^1px solid /),
+    ]);
+    expect(['normal', '0px']).toContain(geometry.columnGap);
+    expect(geometry.targetHeight).toBeGreaterThan(geometry.capsuleHeight);
+    expect(geometry.targetHeight).toBeGreaterThanOrEqual(options.hasTouch ? 44 : 34);
+
     await shot(page, `${name}-folded`);
 
     // Its pill opens the turn: the five messages show again, under the break.
@@ -297,7 +320,7 @@ const check = async (
 
     // Hide folds it again, from the keyboard too.
     await pill.press('Enter');
-    await expect(pill).toHaveText('···5 earlier messages···');
+    await expect(pill).toHaveAccessibleName('5 earlier messages');
     for (const id of progressIds) await expect(row(id)).toHaveCount(0);
     await expect(answer).toContainText(ANSWER);
   } finally {
@@ -332,7 +355,7 @@ const checkAttachments = async (
     await shot(page, `${name}-attachments-after-reply`);
 
     // Only the earlier run's reply and the note fold; the reply and what came after it show.
-    await expect(breaks.getByRole('button')).toHaveText('···2 earlier messages···');
+    await expect(breaks.getByRole('button')).toHaveAccessibleName('2 earlier messages');
     for (const id of foldedIds) await expect(row(id)).toHaveCount(0);
     await expect(row(summaryId)).toContainText(SUMMARY);
     await expect(row(captionId)).toContainText(CAPTION);
@@ -368,7 +391,7 @@ const checkCards = async (
     // Only the second turn folds, its two notes; its card shows below the break.
     const breaks = page.locator('[data-turn-break]');
     await expect(breaks).toHaveCount(1);
-    await expect(breaks.getByRole('button')).toHaveText('···2 earlier messages···');
+    await expect(breaks.getByRole('button')).toHaveAccessibleName('2 earlier messages');
     for (const id of foldedIds) await expect(row(id)).toHaveCount(0);
     for (const id of shownIds) await expect(row(id)).toBeVisible();
   } finally {
@@ -381,7 +404,7 @@ const DESKTOP: BrowserContextOptions = {
   colorScheme: 'dark',
 };
 const PHONE: BrowserContextOptions = {
-  viewport: { width: 390, height: 844 },
+  viewport: { width: 320, height: 844 },
   hasTouch: true,
   isMobile: true,
   colorScheme: 'dark',

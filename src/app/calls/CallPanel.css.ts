@@ -307,3 +307,9 @@ export const EndControl = style({
     '&&&:active': { background: color.Critical.MainActive },
   },
 });
+
+// A held control stays focusable and hoverable so its reason is still available.
+export const HeldControl = style({
+  opacity: 0.55,
+  cursor: 'not-allowed',
+});

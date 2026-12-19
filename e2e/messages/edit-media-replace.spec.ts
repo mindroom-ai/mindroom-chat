@@ -1,3 +1,4 @@
+import { setComposerFiles } from '../helpers/attachFiles';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createClient, EventType, MatrixEvent, type IEvent } from 'matrix-js-sdk';
@@ -90,9 +91,7 @@ const photo = async (page: Page, name: string, width: number) => {
 
 const sendPhoto = async (page: Page, roomId: string, type: EventType) => {
   const picture = await photo(page, 'before.png', 32);
-  const picker = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-  await (await picker).setFiles(picture);
+  await setComposerFiles(page, picture);
   await expect(page.getByText(picture.name, { exact: true }).first()).toBeVisible();
   await roomInput(page).click();
   const [eventId] = await Promise.all([

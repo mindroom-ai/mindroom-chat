@@ -112,6 +112,7 @@ export const SuggestedOptions = style({
   columnGap: toRem(6),
 });
 const stacked = `${SuggestedOptions}[data-question-stacked]`;
+const sideBySide = `${SuggestedOptions}:not([data-question-stacked])`;
 
 /** The whole slot is clickable, including half of the spacing on either side of the pill. */
 export const Option = style({
@@ -130,11 +131,17 @@ export const Option = style({
     '&:focus-visible': { outline: 'none' },
     '&:disabled': { cursor: 'default' },
     [`${SuggestedOptions} &`]: { width: 'max-content', maxWidth: '100%', flex: '1 1 auto' },
+    [`${sideBySide} &`]: { display: 'grid' },
     [`${stacked} &`]: { flexBasis: '100%' },
   },
 });
 
-export const OptionSlot = style({ display: 'block', paddingBlock: toRem(3) });
+// Pass the inline row's stretch through to the face without filling the slot padding.
+export const OptionSlot = style({
+  display: 'block',
+  paddingBlock: toRem(3),
+  selectors: { [`${sideBySide} &`]: { display: 'grid' } },
+});
 
 export const optionPulse = keyframes({
   '0%': { transform: 'scale(1)' },

@@ -296,7 +296,9 @@ const openRoom = async (page: Page, messages = 0) => {
   });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   await waitForLoggedInShell(page);
-  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+  await expect(
+    page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]')
+  ).toBeVisible();
   return { roomId, userId: session.userId };
 };
 

@@ -760,7 +760,10 @@ test('composer follows the audience and keeps the last post ahead of a more rece
   const editor = composer.locator('[contenteditable="true"]');
   await editor.fill(note);
   const picker = composer.locator('[data-space-composer-picker] button');
+  await expect(picker).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await picker.click();
+  await expect(picker).toHaveAttribute('aria-expanded', 'true');
+  await expect(picker).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.getByRole('searchbox', { name: 'Search destinations' }).fill('cutting');
   await expect(page.getByRole('menuitemradio')).toHaveCount(1);
   await page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true }).click();

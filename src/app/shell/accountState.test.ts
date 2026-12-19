@@ -36,8 +36,6 @@ const KEPT_MODULES: Record<string, string> = {
     "this device's voice message speed and volume, saved in localStorage",
   'src/app/desktop-profiles/desktopProfilesModal.ts':
     'the desktop profile manager is shared across accounts and can be opened while signed out',
-  'src/app/composer/voice/savedVoiceDraft.ts':
-    'tracks restore state by user ID, so a different user never uses the previous restore',
   'src/app/room/threadLayout.ts':
     'how the thread column shows on this device, beside the messages or filling the page, saved in localStorage',
   'src/app/theme/useTheme.ts':
@@ -140,6 +138,10 @@ const keptAtoms = (): Map<object, string> =>
     [
       loaded.drafts.pendingVoiceSendDraftAtom,
       'names the account that recorded it: no other account sends it, its own can retry',
+    ],
+    [
+      loaded.drafts.voiceDraftRestoresAtom,
+      'tracks voice restoration by user ID, so a different user never uses the previous restore',
     ],
     [
       loaded.drafts.threadViewVoiceComposersAtom,
@@ -261,6 +263,23 @@ describe('forgetAccountState', () => {
         ],
       ])
     );
+    const disposeAppDraft = vi.fn(() => store.set(drafts.appThreadDraftsAtom, new Map()));
+    store.set(
+      drafts.appThreadDraftsAtom,
+      new Map([
+        [
+          'app-thread',
+          {
+            client: {} as never,
+            view: 'app-thread',
+            mount: () => () => {},
+            prune: () => {},
+            dispose: disposeAppDraft,
+            getDraftKey: () => 'app-thread',
+          },
+        ],
+      ])
+    );
     const disposePendingUpload = vi.fn();
     pendingUpload.claimPendingUpload(
       store,
@@ -288,6 +307,7 @@ describe('forgetAccountState', () => {
     // The recording the account was making is ended at once, which frees the microphone.
     expect(endRecording).toHaveBeenCalledTimes(1);
     expect(abortDetachedDictation).toHaveBeenCalledTimes(1);
+    expect(disposeAppDraft).toHaveBeenCalledOnce();
     expect(disposePendingUpload).toHaveBeenCalledExactlyOnceWith('dispose');
     expect(store.get(pendingUpload.pendingUploadSendsAtom).size).toBe(0);
     expect(instructionMic.signal.aborted).toBe(true);

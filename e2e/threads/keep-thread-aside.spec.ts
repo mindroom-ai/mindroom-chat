@@ -1,3 +1,4 @@
+import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { expectLoggedInShellStable, loginWithPassword } from '../helpers/auth';
@@ -261,13 +262,11 @@ for (const scope of ['global', 'space'] as const) {
       const reply = a.ids[19]!;
       await replyTo(row(main(page), reply));
       await composer(main(page)).fill('A separate lantern draft');
-      const chooser = page.waitForEvent('filechooser');
-      await main(page).getByRole('button', { name: 'Attach files' }).click();
-      await (
-        await chooser
-      ).setFiles([
-        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Paper notes') },
-      ]);
+      await setComposerFiles(
+        page,
+        [{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Paper notes') }],
+        main(page)
+      );
       await expect(main(page).getByText('notes.txt', { exact: true })).toBeVisible();
       await row(main(page), reply).hover();
       const scrollTop = () => scroller(main(page)).evaluate((element) => element.scrollTop);

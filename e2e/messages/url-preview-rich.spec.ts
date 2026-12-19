@@ -44,8 +44,17 @@ const article = {
   'og:description': 'A map of the footpath and notes on the local wildlife.',
 };
 const status = { 'og:title': 'Trail status', 'og:description': 'North loop is clear.' };
+const hours = {
+  'og:title': 'Visitor center hours and weekend opening times',
+  'og:description': 'Guided walks leave from the front desk.',
+};
 const bareUrl = 'https://bare.example/';
 const bare = { 'og:title': 'Bare page' };
+const textPreviews = new Map([
+  [bareUrl, bare],
+  ['https://status.example/', status],
+  ['https://hours.example/', hours],
+]);
 
 async function mockHomeserver(page: Page) {
   const previews: string[] = [];
@@ -56,9 +65,7 @@ async function mockHomeserver(page: Page) {
     const url = new URL(route.request().url()).searchParams.get('url') ?? '';
     previews.push(url);
     const json = url.includes('youtu.be') ? film : url.includes('x.com') ? post : article;
-    await route.fulfill({
-      json: url === bareUrl ? bare : url === 'https://status.example/' ? status : json,
-    });
+    await route.fulfill({ json: textPreviews.get(url) ?? json });
   });
   await page.route('**/_matrix/**/media/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -147,6 +154,40 @@ for (const [theme, width] of [
     await expect(player.frameLocator('iframe').getByText('Sample player')).toBeVisible();
   });
 }
+
+test('settled preview titles clear the navigation arrows on a narrow row', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await mockHomeserver(page);
+  await page.goto(`${fixture}?text-pair`);
+  const row = page.getByRole('region', { name: 'Trail information' });
+  const first = row.getByRole('link', { name: hours['og:title'] });
+  const last = row.getByRole('link', { name: status['og:title'] });
+  const next = row.getByRole('button', { name: 'More link previews' });
+  const previous = row.getByRole('button', { name: 'Previous link previews' });
+  await expect(next).toBeVisible();
+  await expect(previous).toBeHidden();
+  expect
+    .soft(await first.evaluate((el) => el.getBoundingClientRect().right), 'start title clears Next')
+    .toBeLessThanOrEqual(await next.evaluate((el) => el.getBoundingClientRect().left));
+
+  while (await next.isVisible()) {
+    // Each tap can scroll less than the remaining distance.
+    await row.evaluate((el) => {
+      el.removeAttribute('data-scroll-settled');
+      el.addEventListener('scrollend', () => el.setAttribute('data-scroll-settled', 'true'), {
+        capture: true,
+        once: true,
+      });
+    });
+    await next.click();
+    await expect(row).toHaveAttribute('data-scroll-settled', 'true');
+  }
+  await expect(previous).toBeVisible();
+  expect(
+    await last.evaluate((el) => el.getBoundingClientRect().left),
+    'end title clears Previous'
+  ).toBeGreaterThanOrEqual(await previous.evaluate((el) => el.getBoundingClientRect().right));
+});
 
 test('sizes useful cards, omits title-only previews, and skips requests for code', async ({
   page,

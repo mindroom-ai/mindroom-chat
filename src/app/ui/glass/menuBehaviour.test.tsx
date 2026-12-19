@@ -2,17 +2,15 @@
 import { act, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Menu } from './GlassPrimitives';
 import { useMenuBehaviour } from './menuBehaviour';
+
+vi.unmock('./GlassPrimitives');
 
 // A press on the button of an open menu closes the menu (its focus trap closes it as the press
 // starts), and the click that ends that press must not open it again. A surface that appears later
 // for another reason, as a message's hover toolbar does, was not opened by that button.
-
-function Surface({ label }: { label: string }) {
-  const menu = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
-  return <div ref={menu.ref} role="menu" aria-label={label} />;
-}
 
 type Controls = {
   setMenu: (open: boolean) => void;
@@ -22,7 +20,7 @@ type Controls = {
 
 const controls: Controls = { setMenu: () => {}, setToolbar: () => {}, clicks: 0 };
 
-function Page() {
+function Page({ role = 'menu' }: { role?: 'menu' | 'none' }) {
   const [menu, setMenu] = useState(false);
   const [toolbar, setToolbar] = useState(false);
   controls.setMenu = setMenu;
@@ -38,8 +36,8 @@ function Page() {
       >
         Options
       </button>
-      {menu && <Surface label="Options" />}
-      {toolbar && <Surface label="Toolbar" />}
+      {menu && <Menu role={role} aria-label="Options" />}
+      {toolbar && <Menu aria-label="Toolbar" />}
     </>
   );
 }
@@ -60,7 +58,6 @@ describe('a press on the button of a menu', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    act(() => root.render(<Page />));
   });
 
   afterEach(() => {
@@ -68,7 +65,8 @@ describe('a press on the button of a menu', () => {
     container.remove();
   });
 
-  it('that closes its menu as it starts does not open it again', () => {
+  it.each(['menu', 'none'] as const)('that closes a %s surface does not reopen it', (role) => {
+    act(() => root.render(<Page role={role} />));
     fire('pointerdown');
     fire('click');
     expect(menuShown()).toBe(true);
@@ -81,6 +79,7 @@ describe('a press on the button of a menu', () => {
   });
 
   it('reaches the button when another surface closes during it', () => {
+    act(() => root.render(<Page />));
     fire('pointerdown');
     fire('click');
     act(() => controls.setMenu(false));

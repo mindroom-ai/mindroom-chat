@@ -35,24 +35,22 @@ test.describe('live composer i18n', () => {
 
     await loginWithPassword(page, { homeserver, username, password });
 
-    await openRoomComposer(page, roomId);
-    await expect(composerPlaceholder(page)).toHaveText('Send a message...');
-    await expect(page.getByRole('button', { name: 'Record voice message' })).toBeVisible();
-    // Settle time so fonts/paint finish before the documentation screenshot.
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: 'ui-audit/i18n-composer-en.png' });
-
     const cases = [
-      ['de', 'Nachricht senden...', 'Sprachnachricht aufnehmen'],
-      ['nl', 'Stuur een bericht...', 'Spraakbericht opnemen'],
+      ['en', 'Send a message...', 'More actions', 'Record voice message'],
+      ['de', 'Nachricht senden...', 'Weitere Aktionen', 'Sprachnachricht aufnehmen'],
+      ['nl', 'Stuur een bericht...', 'Meer acties', 'Spraakbericht opnemen'],
     ] as const;
 
-    for (const [lng, expectedPlaceholder, voiceLabel] of cases) {
-      await page.evaluate((language) => localStorage.setItem('i18nextLng', language), lng);
-      await page.reload();
+    for (const [lng, expectedPlaceholder, moreActions, voiceLabel] of cases) {
+      if (lng !== 'en') {
+        await page.evaluate((language) => localStorage.setItem('i18nextLng', language), lng);
+        await page.reload();
+      }
       await openRoomComposer(page, roomId);
       await expect(composerPlaceholder(page)).toHaveText(expectedPlaceholder);
-      await expect(page.getByRole('button', { name: voiceLabel })).toBeVisible();
+      await page.getByRole('button', { name: moreActions, exact: true }).click();
+      await expect(page.getByRole('menuitem', { name: voiceLabel, exact: true })).toBeVisible();
+      // Settle time so fonts/paint finish before the documentation screenshot.
       await page.waitForTimeout(500);
       await page.screenshot({ path: `ui-audit/i18n-composer-${lng}.png` });
     }

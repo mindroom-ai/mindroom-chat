@@ -70,6 +70,7 @@ import {
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
+import { getAiRunInfo, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
@@ -120,6 +121,7 @@ import {
 } from '../../event-store/timeline/timelineRowTypes';
 import { ManualExpansionStateContext } from '../../messages/manualExpansionState';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
+import { CollapsedTurn } from './CollapsedTurn';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from './types';
@@ -1008,11 +1010,15 @@ export const useTimelineMessageFeature = ({
               includeRecentSummaryData: true,
             });
 
-      return (
+      const replyTiming =
+        kind === 'message' && isAgentReply
+          ? getReplyTiming(event.getTs(), content, editedEvent)
+          : undefined;
+      const message = (hidden = false) => (
         <React.Fragment key={eventId}>
           <Message
-            data-message-id={!shelved || shelved.showEventId ? eventId : undefined}
-            data-message-item={shelved || options?.groupTail ? undefined : row.index}
+            data-message-id={!hidden && (!shelved || shelved.showEventId) ? eventId : undefined}
+            data-message-item={hidden || shelved || options?.groupTail ? undefined : row.index}
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
@@ -1081,11 +1087,7 @@ export const useTimelineMessageFeature = ({
               ) : undefined
             }
             resolvedMessageContent={content}
-            replyTiming={
-              kind === 'message' && isAgentReply
-                ? getReplyTiming(event.getTs(), content, editedEvent)
-                : undefined
-            }
+            replyTiming={replyTiming}
             messageLayout={messageLayout}
             messageSpacing={messageSpacing}
             onReplyClick={readOnly ? undefined : handleReplyClick}
@@ -1170,6 +1172,32 @@ export const useTimelineMessageFeature = ({
           )}
         </React.Fragment>
       );
+      const hint = 'io.mindroom.start_collapsed';
+      const disclose = content[hint] === true && readReplyPhase(content) === 'live';
+      // The writer removes the hint on settlement; keep the original parent's message mounted.
+      if (
+        !options &&
+        !historicalActivity &&
+        contentProps.eventType === 'm.room.message' &&
+        isAgentReply &&
+        (disclose || event.getOriginalContent()[hint] === true)
+      ) {
+        return (
+          <CollapsedTurn
+            key={`${eventRoom.roomId}:${eventId}`}
+            roomId={eventRoom.roomId}
+            eventId={eventId}
+            rowIndex={row.index}
+            displayName={contentProps.displayName}
+            timing={replyTiming}
+            toolCount={disclose ? getAiRunInfo(content)?.toolCount : undefined}
+            disclose={disclose}
+          >
+            {message}
+          </CollapsedTurn>
+        );
+      }
+      return message();
     },
     [
       canPinEvent,

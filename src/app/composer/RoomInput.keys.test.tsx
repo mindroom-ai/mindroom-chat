@@ -1,6 +1,6 @@
 import React, { createRef, useEffect } from 'react';
 import { Button } from 'folds';
-import { Provider, createStore } from 'jotai';
+import { Provider, atom, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Node, Transforms, type Descendant } from 'slate';
 import { withHistory } from 'slate-history';
@@ -35,10 +35,12 @@ import {
   composerStateKey,
   createComposerWorkSignal,
   shownConversationViewsAtom,
+  useConversationDraftView,
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import {
+  composerReplyDraftAtom,
   composerUploadItemsAtom,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
@@ -53,6 +55,7 @@ import type { SlashCommand } from './commands/useCommands';
 import type { RoomInputProps } from './RoomInput';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
+import { ComposerActionsMenu } from './ComposerActionsMenu';
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { liveCaptureAtom } from './capture/liveCapture';
@@ -257,12 +260,13 @@ vi.mock('./useRoomInputSendSessionController', async (importOriginal) => {
   };
 });
 vi.mock('./RoomInputReplyPreview', () => ({ RoomInputReplyPreview: () => null }));
-vi.mock('../matrix/send/roomInputUploadPreparation', () => ({
+vi.mock('../matrix/send/roomInputUploadPreparation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/send/roomInputUploadPreparation')>()),
   createRoomUploadItems: vi.fn(),
 }));
 vi.mock('./useRoomInputAttachments', () => ({
   useRoomInputAttachments: ({ roomId }: { roomId: string }) => ({
-    itemsAtom: composerUploadItemsAtom(roomId, undefined),
+    itemsAtom: composerUploadItemsAtom(roomId, useConversationDraftView()),
     access: {
       snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
       remove: (_roomId: string, files: TUploadContent[]) => {
@@ -276,6 +280,7 @@ vi.mock('./useRoomInputAttachments', () => ({
       subscribe: () => () => {},
     },
     board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
+    hasVisibleFiles: () => state.staged.length > 0,
     hasSendableFiles: hasSendableStagedFiles({
       staged: state.staged,
       uploads: state.uploads,
@@ -299,6 +304,7 @@ vi.mock('./useRoomInputUploadTransport', () => ({
   getVoiceMessageContentOptions: () => ({}),
   useRoomInputUploadTransport: () => ({}),
 }));
+vi.mock('./ComposerActionsMenu', () => ({ ComposerActionsMenu: () => null }));
 vi.mock('./useRoomInputVoice', () => ({
   useRoomInputVoice: () => ({
     blocksSubmit: () => false,
@@ -380,7 +386,11 @@ const mountComposer = async (
   {
     editor = { children: document } as never,
     store = createStore(),
-    room = { roomId: '!room:example.org', name: 'Room' } as unknown as Room,
+    room = {
+      roomId: '!room:example.org',
+      name: 'Room',
+      hasEncryptionStateEvent: () => false,
+    } as unknown as Room,
     view,
     draftView,
     ...props
@@ -559,7 +569,7 @@ describe('sending after a thread model pick', () => {
       room,
       threadId: modelThread,
       store,
-      draftView: { composerWork },
+      draftView: { view: 'app-thread', composerWork },
     });
     let finish!: () => void;
     getUserDeviceInfo.mockReturnValueOnce(
@@ -1204,10 +1214,9 @@ describe('sending after a thread model pick', () => {
   );
 });
 
-const findPollButton = () =>
-  renderer?.root
-    .findAllByType(ComposerIconButton)
-    .find((button) => button.props.label === 'Create poll');
+const findPollAction = () =>
+  renderer?.root.findAllByType(ComposerActionsMenu)[0]?.props.onCreatePoll as
+    (() => void) | undefined;
 
 describe('composer', () => {
   it('opens the thread poll editor and hides creation for an unconfirmed root', async () => {
@@ -1218,16 +1227,16 @@ describe('composer', () => {
       findEventById: () => undefined,
     } as unknown as Room;
     await mountComposer([], { store, room, threadId: '$poll-thread:example.org' });
-    const button = findPollButton();
-    expect(button).toBeDefined();
+    const action = findPollAction();
+    expect(action).toBeDefined();
     await act(async () => {
-      button?.props.onPress();
+      action?.();
     });
     expect(
       renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
     ).toHaveLength(1);
     await mountComposer([], { store, room, threadId: '~pending-thread' });
-    expect(findPollButton()).toBeUndefined();
+    expect(findPollAction()).toBeUndefined();
     expect(
       renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
     ).toHaveLength(0);
@@ -1273,7 +1282,7 @@ describe('composer', () => {
       const next = { ...replyDraft, eventId: '$next' };
       store.set(atom, replyDraft);
       await mountComposer([], { store });
-      await act(async () => findPollButton()?.props.onPress());
+      await act(async () => findPollAction()?.());
       const { CreatePollDialog } = await import('./polls/CreatePollDialog');
       const onReplyConsumed = renderer!.root.findByType(CreatePollDialog).props
         .onReplyConsumed as React.ComponentProps<typeof CreatePollDialog>['onReplyConsumed'];
@@ -1710,5 +1719,51 @@ describe('composer', () => {
     await mountComposer(text);
     await pressEnter();
     expect(state.startSendSession).toHaveBeenCalledTimes(1);
+  });
+});
+
+it.each([true, false])('reports only unsafe work for stepping (app draft: %s)', async (durable) => {
+  const store = createStore();
+  const roomId = '!work:example.org';
+  const room = { roomId, name: 'Work' } as Room;
+  const composerWork = createComposerWorkSignal();
+  const view = durable ? 'app-draft' : undefined;
+  await mountComposer([], {
+    room,
+    threadId: '$root',
+    store,
+    view: 'view',
+    draftView: { view, composerWork },
+  });
+  const reply = composerReplyDraftAtom(roomId, view ?? 'view');
+  const files = composerUploadItemsAtom(roomId, view ?? 'view');
+  const file = new File(['notes'], 'notes.txt');
+  const item = {
+    file,
+    originalFile: file,
+    encInfo: undefined,
+    metadata: { markedAsSpoiler: false },
+  };
+  expect(store.get(composerWork)).toBe(false);
+  act(() => {
+    store.set(reply, { userId: '@guest:example.org', eventId: '$reply', body: 'A reply' });
+    expect(store.get(composerWork)).toBe(!durable);
+    store.set(files, { type: 'PUT', item });
+    expect(store.get(composerWork)).toBe(!durable);
+    store.set(files.pendingStaging, 1);
+    expect(store.get(composerWork)).toBe(true);
+    store.set(files.pendingStaging, 0);
+    store.set(files, {
+      type: 'REPLACE',
+      item,
+      replacement: {
+        ...item,
+        compression: { status: 'compressing', progressAtom: atom(0), cancel: vi.fn() },
+      },
+    });
+    expect(store.get(composerWork)).toBe(true);
+    store.set(files, { type: 'RESET' });
+    store.set(reply, undefined);
+    expect(store.get(composerWork)).toBe(false);
   });
 });

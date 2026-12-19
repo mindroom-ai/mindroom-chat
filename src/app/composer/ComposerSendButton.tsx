@@ -16,6 +16,7 @@ type ComposerSendButtonProps = {
   label: string;
   /** No other control beside it, so its touch hit area takes the full 44 px width. */
   alone?: boolean;
+  upArrow?: boolean;
   /** An agent replies in the thread now, so holding the button offers the modes. */
   agentReplying: boolean;
   /** Whether the composer holds content to send (text, staged files, or a voice recording). */
@@ -26,6 +27,8 @@ type ComposerSendButtonProps = {
   defaultMode: MidTurnMode;
   /** Sends the message, with the mode picked from the menu, or the default one for a tap. */
   onSend: (mode?: MidTurnMode) => void | Promise<unknown>;
+  acceptClick?: (clickCount: number) => boolean;
+  restoreFocusAfterMenuSend?: (clickCount: number) => void;
   disabled?: boolean;
 };
 
@@ -77,11 +80,14 @@ const HOVER_CLOSE_MS = 200;
 export function ComposerSendButton({
   label,
   alone,
+  upArrow,
   agentReplying,
   hasContent,
   empty,
   defaultMode,
   onSend,
+  acceptClick,
+  restoreFocusAfterMenuSend,
   disabled,
 }: ComposerSendButtonProps) {
   const { t } = useTranslation();
@@ -94,6 +100,7 @@ export function ComposerSendButton({
   const buttonRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const refocusRef = useRef(false);
+  const afterMenuSend = useRef<() => void>(undefined);
   const canOpen = () => agentReplying && hasContent();
   const canHoverRef = useRef(canOpen);
   canHoverRef.current = () => !conversationHidden && canOpen();
@@ -197,6 +204,11 @@ export function ComposerSendButton({
           focusTrapOptions={{
             initialFocus: false,
             returnFocusOnDeactivate: false,
+            onDeactivate: () => {
+              const restore = afterMenuSend.current;
+              afterMenuSend.current = undefined;
+              restore?.();
+            },
             isKeyForward: arrowKey('arrowdown'),
             isKeyBackward: arrowKey('arrowup'),
             // The lift that ends the hold closes nothing: usePointerLongPress drops its events.
@@ -231,7 +243,10 @@ export function ComposerSendButton({
                   description={t(choice.hint)}
                   icon={choice.icon}
                   directional={choice.mode === 'steer'}
-                  onSelect={() => {
+                  onSelect={({ detail }) => {
+                    if (restoreFocusAfterMenuSend) {
+                      afterMenuSend.current = () => restoreFocusAfterMenuSend(detail);
+                    }
                     setMenu(undefined);
                     void onSend(choice.mode);
                   }}
@@ -262,10 +277,12 @@ export function ComposerSendButton({
           onPointerLeave(evt);
         }}
         label={label}
-        icon={Icons.Send}
-        directional
+        icon={upArrow ? Icons.ArrowTop : Icons.Send}
+        directional={!upArrow}
+        className={upArrow ? css.ComposerDesktopSend : undefined}
         variant="Primary"
-        onPress={() => {
+        onPress={(event) => {
+          if (acceptClick?.(event.detail) === false) return undefined;
           closeHover();
           return onSend();
         }}
@@ -274,6 +291,7 @@ export function ComposerSendButton({
         keepsTextFocus
         aria-haspopup={agentReplying ? 'menu' : undefined}
         aria-expanded={agentReplying ? anchor !== undefined : undefined}
+        data-inline-trailing-action={acceptClick ? '' : undefined}
         tooltipHidden={anchor !== undefined}
       />
     </PopOut>

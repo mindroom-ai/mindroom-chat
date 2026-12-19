@@ -1,3 +1,4 @@
+import { setComposerFiles } from '../helpers/attachFiles';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -230,11 +231,9 @@ test('encrypted HEIC m.image renders inline and opens in viewer for another part
   const sender = await signIn(browser, owner.username);
   await openFullRoom(sender, roomId, owner.userId);
 
-  const chooser = sender.waitForEvent('filechooser');
-  await sender.getByRole('button', { name: 'Attach files', exact: true }).click();
-  await (
-    await chooser
-  ).setFiles([{ name: 'placeholder.heic', mimeType: 'image/heic', buffer: HEIC_BYTES }]);
+  await setComposerFiles(sender, [
+    { name: 'placeholder.heic', mimeType: 'image/heic', buffer: HEIC_BYTES },
+  ]);
   await expect(sender.getByText('placeholder.heic', { exact: true }).first()).toBeVisible();
 
   await sender.locator('[data-editable-name="RoomInput"]').click();

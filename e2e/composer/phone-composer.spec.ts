@@ -23,7 +23,7 @@ import {
 // message", the text box and "Send message". "More actions" opens a menu with Attach files,
 // Create poll, Formatting, and Emoji. Escape gives focus back to "More actions". Every
 // control of the row and of the menu takes at least 44 px to a finger. A desktop (1280 by 800)
-// keeps six buttons under the text box and has no menu. Checked in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
+// keeps its tools on one row under the text box. Checked in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
 // names Playwright's WebKit, in WebKit. Set PHONE_COMPOSER_SHOTS=<directory> to save the composer
 // in light and dark, closed and with the menu open.
 const PASSWORD = 'phone-composer-spec-password';
@@ -44,14 +44,7 @@ const MESSAGES = [
   'The API page needs one more pass before the docs ship; two examples still use the old field.',
 ] as const;
 const PHONE_ROW = ['More actions', 'Record voice message', 'Send message'];
-const DESKTOP_ROW = [
-  'Attach files',
-  'Create poll',
-  'Record voice message',
-  'Formatting',
-  'Emoji',
-  'Send message',
-];
+const DESKTOP_ROW = ['More actions', 'Emoji', 'Formatting', 'Record voice message'];
 const MENU = ['Attach files', 'Create poll', 'Formatting', 'Emoji'];
 
 test.use({
@@ -85,7 +78,7 @@ const openRoom = async (page: Page, world: World) => {
     `/home/${encodeURIComponent(world.roomId)}`
   );
   await expect(page.getByText(MESSAGES[3], { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+  await expect(textBox(page)).toBeVisible();
 };
 
 const button = (scope: Page | Locator, name: string) =>
@@ -113,10 +106,8 @@ const shot = async (page: Page, name: string, extra?: Locator) => {
  */
 const composerRow = async (page: Page, below = false) =>
   textBox(page).evaluate((editable, under) => {
-    // The row is the text box's nearest ancestor that also holds Send; its child holding the text
-    // box is the scrolling column the text takes.
-    let row: Element | null = editable;
-    while (row && !row.querySelector('button[aria-label="Send message"]')) row = row.parentElement;
+    // The editor layout holds the text box's scrolling column and the control slots.
+    const row = editable.closest('[data-editor-layout]');
     if (!row) return { names: [], textWidth: 0 };
     const column = [...row.children].find((child) => child.contains(editable)) ?? editable;
     const text = editable.getBoundingClientRect();
@@ -280,11 +271,11 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
 
 const checkDesktop = async (page: Page, world: World, engine: string) => {
   await openRoom(page, world);
-  // Two rows on a desktop: the six buttons sit under the text box.
+  // Desktop keeps the controls under the text box. Wait for voice recovery to settle.
+  await expect(button(page, 'Record voice message')).toBeEnabled();
   const row = await composerRow(page, true);
   console.log(`${engine} desktop row: ${JSON.stringify(row)}`);
-  expect(row.names, `${engine}: six desktop buttons in order`).toEqual(DESKTOP_ROW);
-  await expect(button(page, 'More actions')).toHaveCount(0);
+  expect(row.names, `${engine}: desktop buttons in order`).toEqual(DESKTOP_ROW);
   await button(page, 'Formatting').click();
   await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
 };

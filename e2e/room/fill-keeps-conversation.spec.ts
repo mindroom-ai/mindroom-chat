@@ -1,3 +1,4 @@
+import { openComposerMenu } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -100,7 +101,10 @@ const startRecording = async (page: Page) => {
   const discard = page
     .locator('[data-room-footer="true"]')
     .getByRole('button', { name: 'Discard voice recording' });
-  await page.getByRole('button', { name: 'Record voice message', exact: true }).click();
+  const name = 'Record voice message';
+  const direct = page.getByRole('button', { name, exact: true });
+  if (await direct.isVisible()) await direct.click();
+  else await (await openComposerMenu(page)).getByRole('menuitem', { name, exact: true }).click();
   const recordingError = page.getByText('Voice Recording Error', { exact: true });
   await expect(discard.or(recordingError).first()).toBeVisible({ timeout: 15_000 });
   test.skip(await recordingError.isVisible(), 'This browser offers no microphone to record from');

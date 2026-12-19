@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { Icon, Icons } from 'folds';
@@ -8,17 +8,6 @@ import enAdditions from '../i18n/locales/additions/en.json';
 import nlAdditions from '../i18n/locales/additions/nl.json';
 import type { MembershipFoldSummary } from './membershipFolds';
 import { MembershipBreak } from './MembershipBreak';
-
-vi.mock('./TurnBreak.css', () => ({
-  TurnBreak: 'TurnBreak',
-  MembershipBreak: 'MembershipBreak',
-  Line: 'Line',
-  Pill: 'Pill',
-  MembershipPill: 'MembershipPill',
-  PillLabel: 'PillLabel',
-  Chevron: 'Chevron',
-  Dots: 'Dots',
-}));
 
 const emptySummary = (overrides: Partial<MembershipFoldSummary> = {}): MembershipFoldSummary => ({
   total: 0,
@@ -32,6 +21,9 @@ const emptySummary = (overrides: Partial<MembershipFoldSummary> = {}): Membershi
   profileChanges: 0,
   ...overrides,
 });
+
+const text = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(text).join('');
 
 describe('MembershipBreak', () => {
   let renderer: ReactTestRenderer | undefined;
@@ -47,7 +39,7 @@ describe('MembershipBreak', () => {
     });
     const wrapper = renderer!.root.findByProps({ 'data-membership-break': true });
     const button = wrapper.findByType('button');
-    const label = button.findByProps({ className: 'PillLabel' }).children.join('');
+    const label = text(button);
     const chevron = button.findByType(Icon);
     return { wrapper, button, label, chevron };
   };
@@ -55,7 +47,6 @@ describe('MembershipBreak', () => {
   it('shows just the bucket label for a single-kind run with no duplicates', () => {
     const { button, label, chevron } = renderBreak(emptySummary({ total: 5, joined: 5 }), false);
     expect(label).toBe('5 joined');
-    expect(button.props.className).toBe('MembershipPill');
     expect(button.props.title).toBeUndefined();
     expect(button.props['aria-expanded']).toBe(false);
     expect(chevron.props['aria-hidden']).toBe(true);
@@ -117,14 +108,14 @@ describe('MembershipBreak', () => {
         </I18nextProvider>
       );
     });
-    expect(renderer!.root.findByProps({ className: 'PillLabel' }).children.join('')).toBe(
+    expect(text(renderer!.root.findByType('button'))).toBe(
       '6 room events · 3 joined, 1 left, 1 banned'
     );
 
     await act(async () => {
       await language.changeLanguage('nl');
     });
-    expect(renderer!.root.findByProps({ className: 'PillLabel' }).children.join('')).toBe(
+    expect(text(renderer!.root.findByType('button'))).toBe(
       '6 kamergebeurtenissen · 3 lid geworden, 1 vertrokken, 1 verbannen'
     );
   });

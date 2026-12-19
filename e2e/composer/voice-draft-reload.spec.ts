@@ -1,3 +1,4 @@
+import { openComposerMenu } from '../helpers/attachFiles';
 import {
   expect,
   test,
@@ -87,11 +88,11 @@ const seed = async (name: string) => {
   const roomId = await createRoom(HOMESERVER, session.accessToken, {
     name: `Field notes ${name}`,
   });
-  await sendRoomMessage(HOMESERVER, session.accessToken, roomId, {
+  const rootId = await sendRoomMessage(HOMESERVER, session.accessToken, roomId, {
     msgtype: 'm.text',
     body: 'I will send the dock report as a voice message after the inspection.',
   });
-  return { session, roomId };
+  return { session, roomId, rootId };
 };
 
 const voiceEvents = async (world: Awaited<ReturnType<typeof seed>>) => {
@@ -132,8 +133,12 @@ const captureJournalCount = (page: Page) =>
     }
   });
 
+const voiceLabel = 'Record voice message';
+const recordVoice = (page: Page) => page.getByRole('button', { name: voiceLabel, exact: true });
+
 const press = async (page: Page, layout: Layout, name: string) => {
   const button = page.getByRole('button', { name, exact: true });
+  if (name === voiceLabel) await expect(button).toBeEnabled();
   if (layout.name === 'phone') await button.tap();
   else await button.click();
 };
@@ -225,9 +230,7 @@ const openVoiceRoom = async (context: BrowserContext, world: Awaited<ReturnType<
     world.roomId
   );
   await page.goto(`/home/${encodeURIComponent(world.roomId)}`);
-  await expect(page.getByRole('button', { name: 'Record voice message' })).toBeEnabled({
-    timeout: 60_000,
-  });
+  await expect(page.locator('[data-editable-name="RoomInput"]')).toBeVisible({ timeout: 60_000 });
   return page;
 };
 
@@ -251,7 +254,14 @@ const recordingSurvivesClosedPage = async (browser: Browser, layout: Layout, lab
     const recovered = next.getByText(/^Recovered recording · 0:0[456]$/);
     await expect(recovered).toBeVisible({ timeout: 60_000 });
     await expect(next.getByRole('button', { name: 'Discard voice recording' })).toBeVisible();
-    await expect(next.getByRole('button', { name: 'Record voice message' })).toBeDisabled();
+    if (layout.name === 'phone') {
+      await expect(recordVoice(next)).toBeDisabled();
+    } else {
+      await expect(recordVoice(next)).toHaveCount(0);
+      const menu = await openComposerMenu(next);
+      await expect(menu.getByRole('menuitem', { name: voiceLabel, exact: true })).toBeDisabled();
+      await next.keyboard.press('Escape');
+    }
     await press(next, layout, 'Send message');
     await expect.poll(() => voiceMessages(world), { timeout: 45_000 }).toBe(1);
     await expect(recovered).toHaveCount(0);
@@ -278,9 +288,7 @@ const recordingSurvivesClosedPage = async (browser: Browser, layout: Layout, lab
     expect(duration).toBeLessThan(7.5);
 
     await next.reload();
-    await expect(next.getByRole('button', { name: 'Record voice message' })).toBeEnabled({
-      timeout: 60_000,
-    });
+    await expect(recordVoice(next)).toBeEnabled({ timeout: 60_000 });
     await expect(next.getByText(/Recovered recording/)).toHaveCount(0);
     await expect(next.getByText('Voice send failed', { exact: true })).toHaveCount(0);
     expect(await voiceMessages(world)).toBe(1);
@@ -296,6 +304,203 @@ test.beforeEach(async () => {
 const TITLE = 'a voice message whose send failed is still saved after a reload';
 const CLOSED = 'a recording survives closing the page without stopping';
 const desktop = LAYOUTS[0]!;
+
+for (const first of ['Send message', voiceLabel] as const) {
+  test(`a rapid second touch cannot activate the action replacing ${first}`, async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const recordFirst = first === voiceLabel;
+    const world = await seed(recordFirst ? 'repeat_record' : 'repeat_send');
+    const context = await browser.newContext({
+      ...desktop.options,
+      hasTouch: true,
+      serviceWorkers: 'block',
+    });
+    await context.addInitScript(toneMicrophone);
+    await context.grantPermissions(['microphone']);
+    try {
+      const page = await openVoiceRoom(context, world);
+      const record = recordVoice(page);
+      const send = page.getByRole('button', { name: 'Send message', exact: true });
+      const discard = page.getByRole('button', { name: 'Discard voice recording', exact: true });
+      if (!recordFirst)
+        await page.locator('[data-editable-name="RoomInput"]').fill('The forecast is clear.');
+      const initial = recordFirst ? record : send;
+      await expect(initial).toBeEnabled();
+      await page.evaluate(() => {
+        const clicks: Array<[string | null, number]> = [];
+        document.addEventListener(
+          'click',
+          (event) => {
+            if (!(event.target instanceof Element)) return;
+            clicks.push([
+              event.target.closest('button')?.getAttribute('aria-label') ?? null,
+              event.detail,
+            ]);
+            document.body.dataset.trailingClicks = JSON.stringify(clicks);
+          },
+          true
+        );
+      });
+      const { x, y, width, height } = (await initial.boundingBox())!;
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await expect(page.locator('body')).toHaveAttribute(
+        'data-trailing-clicks',
+        JSON.stringify([
+          [first, 1],
+          [recordFirst ? 'Send message' : voiceLabel, 2],
+        ])
+      );
+
+      if (recordFirst) {
+        await expect(page.getByText('0:01', { exact: true })).toBeVisible();
+        await expect(discard).toBeVisible();
+        expect(await voiceMessages(world)).toBe(0);
+        await send.click();
+        await expect.poll(() => voiceMessages(world)).toBe(1);
+      } else {
+        await expect(page.getByText('The forecast is clear.', { exact: true })).toBeVisible();
+        await expect(discard).toHaveCount(0);
+      }
+      await expect(record).toBeEnabled();
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test('tablet Record and Send keep the thread without waking an idle editor', async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const world = await seed('tablet_inline_focus');
+  const context = await browser.newContext({
+    viewport: { width: 1180, height: 820 },
+    isMobile: true,
+    hasTouch: true,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    serviceWorkers: 'block',
+  });
+  await context.addInitScript(toneMicrophone);
+  await context.addInitScript(() =>
+    localStorage.setItem('mindroom.threadColumn.layout', '"beside"')
+  );
+  await context.grantPermissions(['microphone']);
+  try {
+    const page = await openVoiceRoom(context, world);
+    await page.goto(
+      `/home/${encodeURIComponent(world.roomId)}?threadId=${encodeURIComponent(world.rootId)}`
+    );
+    const column = page.getByTestId('thread-column');
+    await expect(column.getByRole('separator')).toBeVisible({ timeout: 30_000 });
+    expect(
+      await page.evaluate(() => ({
+        tablet: /Android.*Tablet/.test(navigator.userAgent),
+        coarse: matchMedia('(pointer: coarse)').matches,
+      }))
+    ).toEqual({ tablet: true, coarse: true });
+    const footer = column.locator('[data-footer-of="thread"]');
+    const editor = footer.locator('[data-editable-name="RoomInput"]');
+    const roomFooter = page.locator('[data-footer-of="room"]');
+    const room = roomFooter.locator('[data-editable-name="RoomInput"]');
+    const idleAnchor = roomFooter.getByRole('button', { name: 'More actions', exact: true });
+    const more = footer.getByRole('button', { name: 'More actions', exact: true });
+    const record = footer.getByRole('button', { name: voiceLabel, exact: true });
+    const discard = column.getByRole('button', { name: 'Discard voice recording', exact: true });
+    const send = footer.getByRole('button', { name: 'Send message', exact: true });
+    const roomDraft = 'Room draft: blue notebook.';
+    await room.tap();
+    await page.keyboard.type(roomDraft);
+    await expect(room).toHaveText(roomDraft);
+
+    // Desktop Chromium cannot display Android's IME. Check even transient editable focus changes.
+    await editor.evaluate((element) => {
+      for (const type of ['focusin', 'focusout']) {
+        element.addEventListener(type, () => element.setAttribute(`data-test-${type}`, 'true'));
+      }
+    });
+    const resetFocusEvents = () =>
+      editor.evaluate((element) => {
+        element.removeAttribute('data-test-focusin');
+        element.removeAttribute('data-test-focusout');
+      });
+    const expectIdle = async () => {
+      await expect.soft(more).toBeFocused({ timeout: 1_000 });
+      expect.soft(await editor.getAttribute('data-test-focusin')).toBeNull();
+    };
+    const startIdle = async () => {
+      // Settle any Slate selection work from the preceding edit before testing an idle tap.
+      await expect
+        .poll(() =>
+          idleAnchor.evaluate(async (button) => {
+            button.focus();
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+            return document.activeElement === button;
+          })
+        )
+        .toBe(true);
+    };
+
+    for (const mode of ['inline idle', 'menu idle', 'inline editing'] as const) {
+      await test.step(`Record ${mode}`, async () => {
+        await expect(record).toBeEnabled();
+        if (mode === 'inline editing') {
+          await editor.tap();
+          await expect(editor).toBeFocused();
+        } else await startIdle();
+        await resetFocusEvents();
+        if (mode === 'menu idle') {
+          await more.tap();
+          await page.getByRole('menuitem', { name: voiceLabel, exact: true }).tap();
+        } else await record.tap();
+        if (mode === 'inline editing') {
+          await expect.soft(editor).toBeFocused();
+          expect.soft(await editor.getAttribute('data-test-focusout')).toBeNull();
+        } else await expectIdle();
+        await expect(column.getByText(/^0:(?:0[1-9]|[1-5]\d)$/)).toBeVisible();
+        if (mode !== 'inline editing') await expectIdle();
+        if (mode === 'inline idle') {
+          const pause = footer.getByRole('button', { name: 'Pause voice recording', exact: true });
+          await expect(pause).toBeEnabled();
+          const { x, y, width } = (await pause.boundingBox())!;
+          // Tap above the visible button, inside the extended touch target.
+          await page.touchscreen.tap(x + width / 2, y - 2);
+          const resume = footer.getByRole('button', {
+            name: 'Resume voice recording',
+            exact: true,
+          });
+          await expect(resume).toHaveAttribute('aria-pressed', 'true');
+        }
+        await discard.tap();
+        await expect(discard).toHaveCount(0);
+      });
+    }
+
+    await editor.tap();
+    await page.keyboard.type('Bring the chart.');
+    await expect(send).toBeEnabled();
+    await startIdle();
+    await resetFocusEvents();
+    await send.tap();
+    await expect(column.getByText('Bring the chart.', { exact: true })).toBeVisible();
+    await expect(editor).not.toBeFocused();
+    expect(await editor.getAttribute('data-test-focusin')).toBeNull();
+    await page.keyboard.type('Bring the compass.');
+    await expect(editor).toHaveText('Bring the compass.');
+    await resetFocusEvents();
+    await send.tap();
+    await expect(editor).toBeFocused();
+    await expect(editor).not.toHaveAttribute('data-test-focusout', 'true');
+    await expect(column.getByText('Bring the compass.', { exact: true })).toBeVisible();
+    await expect(room).toHaveText(roomDraft);
+    expect(await voiceMessages(world)).toBe(0);
+  } finally {
+    await context.close();
+  }
+});
 
 for (const confirm of [false, true]) {
   test(`a ${confirm ? 'long' : 'short'} discarded recording does not recover after reload`, async ({
@@ -331,11 +536,10 @@ for (const confirm of [false, true]) {
         await press(page, desktop, 'Discard');
       }
       await expect(prompt).toHaveCount(0);
-      const mic = page.getByRole('button', { name: 'Record voice message' });
-      await expect(mic).toBeEnabled();
+      await expect(recordVoice(page)).toBeEnabled();
       await expect.poll(() => captureJournalCount(page)).toBe(0);
       await page.reload();
-      await expect(mic).toBeEnabled({ timeout: 60_000 });
+      await expect(recordVoice(page)).toBeEnabled({ timeout: 60_000 });
       await expect(page.getByText(/Recovered recording/)).toHaveCount(0);
       expect(await voiceMessages(world)).toBe(0);
     } finally {

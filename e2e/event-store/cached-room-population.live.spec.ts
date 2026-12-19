@@ -36,7 +36,9 @@ for (const serverInfoCached of [true, false]) {
     const roomPath = `/home/${encodeURIComponent(roomId)}`;
     // Avoid depending on which rooms the shared account's sidebar has mounted.
     await page.goto(roomPath);
-    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+    await expect(
+      page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]')
+    ).toBeVisible();
     const rootIds: string[] = [];
     const replyIds: string[] = [];
     for (const label of ['First cached thread', 'Second cached thread', 'Newest cached thread']) {

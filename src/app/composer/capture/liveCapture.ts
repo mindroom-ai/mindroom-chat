@@ -150,7 +150,7 @@ export const beginLiveCapture = async <K extends LiveCaptureKind>(
 };
 
 /**
- * Installs an already-paused recovered capture into the live slot without starting the microphone.
+ * Installs a recovered capture into the live slot without starting the microphone.
  * Returns false if another live capture already occupies the slot or the session is already idle.
  */
 export const restoreLiveCapture = (store: JotaiStore, entry: LiveCapture): boolean => {
@@ -160,6 +160,11 @@ export const restoreLiveCapture = (store: JotaiStore, entry: LiveCapture): boole
   store.set(liveCaptureAtom, entry);
   watchLiveCapture(store, entry);
   return true;
+};
+
+/** Returns detached dictation to its live owner, releasing its journal if the slot is occupied. */
+export const restoreDictationCapture = (store: JotaiStore, session: DictationSession): void => {
+  if (!restoreLiveCapture(store, { kind: 'dictation', session })) session.reset();
 };
 
 /**

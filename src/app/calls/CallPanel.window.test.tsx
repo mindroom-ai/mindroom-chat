@@ -859,6 +859,32 @@ describe('the control bar', () => {
     expect(screen.getByText('Screen sharing stopped.')).toBeTruthy();
   });
 
+  it('explains why agent sharing is held and requires a fresh click when ready', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = { ...calls.state!, copilotWaiting: true };
+    const { rerender } = renderPanel();
+    const control = screen.getByRole('button', { name: 'Share with @mindroom_helper:panel.test' });
+    control.focus();
+    expect(document.activeElement).toBe(control);
+    expect(control.getAttribute('aria-disabled')).toBe('true');
+    const heldStyle = control.className;
+    expect(control.getAttribute('aria-description')).toBe(
+      'Waiting for the agent’s call audio and media security checks.'
+    );
+    fireEvent.click(control);
+    expect(setScreenShare).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Screen sharing needs the Mac app/)).toBeNull();
+    calls.state = { ...calls.state, copilotWaiting: false };
+    rerender(panel());
+    expect(document.activeElement).toBe(control);
+    expect(control.getAttribute('aria-disabled')).toBeNull();
+    expect(control.getAttribute('aria-description')).toBeNull();
+    expect(control.className).not.toBe(heldStyle);
+    expect(setScreenShare).not.toHaveBeenCalled();
+    fireEvent.click(control);
+    expect(setScreenShare).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
   it('offers the camera and screen sharing in an agent call too', () => {
     agentCall({ roomId: room.roomId });
     renderPanel();
