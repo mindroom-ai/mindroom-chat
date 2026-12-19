@@ -158,15 +158,8 @@ export const settleUploadDraft = (
   if (!pastes.length) publish();
   else {
     const userId = mx.getUserId() ?? '';
-    const trackWrite = (delta: number) =>
-      store.set(pendingUploadRecoveryWritesAtom, (current) => {
-        const next = new Map(current);
-        const count = (next.get(key) ?? 0) + delta;
-        if (count) next.set(key, count);
-        else next.delete(key);
-        return next;
-      });
-    trackWrite(1);
+    const write = { key, files: items.map(({ file }) => file) };
+    store.set(pendingUploadRecoveryWritesAtom, (writes) => [...writes, write]);
     const movePastes = async () => {
       const texts = await readKeptPasteTexts(
         userId,
@@ -184,7 +177,11 @@ export const settleUploadDraft = (
       if (mayRecover()) await keepPasteTexts(userId, key, texts, mayRecover);
       publish();
     };
-    void movePastes().finally(() => trackWrite(-1));
+    void movePastes().finally(() =>
+      store.set(pendingUploadRecoveryWritesAtom, (writes) =>
+        writes.filter((entry) => entry !== write)
+      )
+    );
   }
   return { caption, moved };
 };

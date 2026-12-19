@@ -731,7 +731,7 @@ export const useRoomInputAttachments = ({
       view
     );
     const ready = atom((get) => {
-      if (get(pendingUploadRecoveryWritesAtom).has(draftKey)) return false;
+      if (get(pendingUploadRecoveryWritesAtom).some(({ key }) => key === draftKey)) return false;
       if (get(blockedCaption).length) return get(eligibility) === 'empty';
       return get(parked).length > 0 && (!durable || get(eligibility) === 'empty');
     });

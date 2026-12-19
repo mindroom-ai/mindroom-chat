@@ -149,7 +149,7 @@ const keptAtoms = (): Map<object, string> =>
     ],
     [
       loaded.pendingUpload.pendingUploadRecoveryWritesAtom,
-      'counts unsettled paste recovery by account draft key, each taken out as its write settles',
+      'tracks paste recovery claims by account draft key, each taken out as its write settles',
     ],
     [
       loaded.liveCapture.liveCaptureCapsulesShownAtom,

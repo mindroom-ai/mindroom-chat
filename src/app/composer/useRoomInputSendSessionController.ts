@@ -19,7 +19,7 @@ import {
   restoreEditorContent,
 } from '../editor/utils';
 import {
-  belongsToAdoptedDraft,
+  adoptedCaptionOf,
   composerOfferAtom,
   getRoomInputDraftKey,
   IReplyDraft,
@@ -1372,19 +1372,18 @@ export const useRoomInputSendSessionController = ({
       const heldFiles = new Set(
         [...sends.slots].flatMap((busy) => busy.session?.orderedFiles ?? [])
       );
-      const targetKey =
-        stagedDraftKey ??
-        getRoomInputDraftKey(
+      let targetKey = stagedDraftKey;
+      const candidateItems = (batch?.fileItems ?? staged).filter((item) => {
+        if ((!pending && !isUploadItemReady(item)) || heldFiles.has(item.file)) return false;
+        const adopted = adoptedCaptionOf.get(item);
+        if (!adopted) return true;
+        targetKey ??= getRoomInputDraftKey(
           mx.getUserId() ?? '',
           targetComposerContext.roomId,
           targetComposerContext.threadId
         );
-      const candidateItems = (batch?.fileItems ?? staged).filter(
-        (item) =>
-          (pending || isUploadItemReady(item)) &&
-          !heldFiles.has(item.file) &&
-          belongsToAdoptedDraft(item, targetKey)
-      );
+        return adopted.draftKey === targetKey;
+      });
       const isDroppedTooLarge = (fileItem: TUploadItem) =>
         !pending &&
         !completeWithinCall &&

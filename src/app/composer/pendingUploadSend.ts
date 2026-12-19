@@ -41,13 +41,20 @@ export type PendingUploadSend = {
 };
 
 export const pendingUploadSendsAtom = atom<ReadonlyMap<string, PendingUploadSend>>(new Map());
-/** Paste recovery still owns unsaved work after the pending row is gone. Counts per draft. */
-export const pendingUploadRecoveryWritesAtom = atom<ReadonlyMap<string, number>>(new Map());
+/** Paste recovery owns the remaining files until it publishes the caption or gives it up. */
+export const pendingUploadRecoveryWritesAtom = atom<
+  readonly { key: string; files: readonly TUploadContent[] }[]
+>([]);
 export const hasPendingUploadWork = (store: ReturnType<typeof createStore>): boolean =>
-  store.get(pendingUploadSendsAtom).size > 0 || store.get(pendingUploadRecoveryWritesAtom).size > 0;
+  store.get(pendingUploadSendsAtom).size > 0 ||
+  store.get(pendingUploadRecoveryWritesAtom).length > 0;
 export const claimedUploadFilesAtom = atom((get) => {
   const sends = get(pendingUploadSendsAtom).values();
-  return new Set([...sends].flatMap(({ items }) => items.map(({ file }) => file)));
+  const writes = get(pendingUploadRecoveryWritesAtom);
+  return new Set([
+    ...[...sends].flatMap(({ items }) => items.map(({ file }) => file)),
+    ...writes.flatMap(({ files }) => files),
+  ]);
 });
 
 export const claimPendingUpload = (

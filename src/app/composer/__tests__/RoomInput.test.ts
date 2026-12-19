@@ -2017,6 +2017,59 @@ describe('RoomInput', () => {
     expect(getRoomInputPasteMarkerFileNames(reloaded.get(draft))).toEqual(new Set([name]));
   });
 
+  it.each(['Send', 'Enter'])(
+    'keeps a recovered paste with its caption during a retry write (%s)',
+    async (via) => {
+      const { store, key, second, draft, owner, send, deferRetry } = await recoveredCompact({
+        paste: true,
+      });
+      const name = second.file.name;
+      const markers = () => getRoomInputPasteMarkerFileNames(store.get(draft));
+      await act(async () => vi.waitFor(() => expect(markers()).toEqual(new Set([name]))));
+      const output = { ...editorOutputState };
+      const rejectRetry = await deferRetry();
+      const requests = ['first.txt', name, name];
+      expect(sentBodies()).toEqual(requests);
+
+      const writeMayFinish = createDeferred<void>();
+      const keepPasteTexts = keptPastes.keepPasteTexts;
+      const write = vi.spyOn(keptPastes, 'keepPasteTexts');
+      write.mockImplementationOnce(async (...args) => {
+        await writeMayFinish.promise;
+        await keepPasteTexts(...args);
+      });
+      try {
+        await rejectRetry('Paste retry rejected');
+        await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+        expect(store.get(pendingUploadSendsAtom).has(key)).toBe(false);
+        expect(store.get(draft)).toEqual([]);
+        // Slate already reset the editor. Keep the synthetic serializer in sync with that reset.
+        Object.assign(editorOutputState, { plainText: '', customHtml: '', emptyEditor: true });
+        if (via === 'Enter') {
+          const preventDefault = vi.fn();
+          await act(async () => {
+            owner.root.findByType(CustomEditor).props.onKeyDown({ key: 'Enter', preventDefault });
+          });
+          expect(preventDefault).toHaveBeenCalled();
+        } else {
+          const button = owner.root
+            .findAllByProps({ 'aria-label': 'Send message' })
+            .find((node) => node.type === 'button');
+          if (button && !button.props.disabled) await act(async () => button.props.onClick());
+        }
+        expect(sentBodies()).toEqual(requests);
+      } finally {
+        await act(async () => writeMayFinish.resolve());
+        write.mockRestore();
+      }
+
+      await act(async () => vi.waitFor(() => expect(markers()).toEqual(new Set([name]))));
+      Object.assign(editorOutputState, output);
+      await act(async () => send(owner));
+      expect(sentBodies()).toEqual([...requests, name, output.plainText]);
+    }
+  );
+
   it('checks caption ownership again after asynchronous paste settlement', async () => {
     const { sibling, reject, caption } = await recoveredCompact({ hold: true });
     const { enter } = await sibling();
