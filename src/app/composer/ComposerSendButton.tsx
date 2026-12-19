@@ -286,7 +286,7 @@ export function ComposerSendButton({
           closeHover();
           return onSend();
         }}
-        alone={alone}
+        layout={alone ? 'alone' : 'row'}
         disabled={disabled}
         keepsTextFocus
         aria-haspopup={agentReplying ? 'menu' : undefined}
