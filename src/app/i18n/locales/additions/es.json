@@ -963,6 +963,7 @@
         "shareAgentError": "Se dejó de compartir la pantalla. No se pudo verificar la conexión para compartir la pantalla con el agente. Espera a que se una y vuelve a intentarlo.",
         "shareLiveUnconfirmed": "El agente no confirmó la vista en directo. Usa un perfil de GPT-Live 1.2 con vídeo nativo activado o elige «Share stills» para compartir imágenes fijas.",
         "shareWithAgent": "Compartir con {{agent}}",
+        "shareWaitingForMedia": "Esperando el audio del agente en la llamada y las comprobaciones de seguridad de los medios.",
         "shareUnavailable": "Se necesitan la app de Mac en macOS 15.2 o posterior, una llamada privada con el agente y una ventana compatible.",
         "shareNoWindows": "Abre una ventana de una app compatible como TextEdit en este escritorio y vuelve a intentarlo.",
         "shareUnverified": "No se pudo verificar si es seguro compartir. Haz clic fuera de los campos de contraseña, cierra las ventanas protegidas y vuelve a intentarlo.",

@@ -47,31 +47,47 @@ const pickerFailure = (code: string | boolean) => {
   return code === 'no-windows' || code === 'unverified' ? code : 'unavailable';
 };
 
-type Options = {
+type Audience = {
   mx: MatrixClient;
   room: Room;
   session: MatrixRTCSession;
   media: MediaRoom;
   agent: string;
+  pinnedDevice?: string;
+  mediaReadiness: (peer?: RemoteParticipant) => boolean | 'waiting';
+};
+
+type Options = Audience & {
   capture: CopilotCaptureBridge;
   encrypted: boolean;
-  ready: (peer: RemoteParticipant) => boolean;
+  pinScreenPeer: (device: string) => void;
   publishing: () => void;
   started: (binding: LiveShare) => void;
   ended: (reason?: CopilotStatus) => void;
 };
 
 /** Never infer the intended audience from display names, SFU metadata or folded call tiles. */
-function binding({ mx, room, session, media, agent, ready }: Options) {
+export function agentShareBinding({
+  mx,
+  room,
+  session,
+  media,
+  agent,
+  pinnedDevice,
+  mediaReadiness,
+}: Audience) {
   const me = mx.getSafeUserId();
   const device = mx.getDeviceId();
   const members = activeMemberships(session);
   const own = members.find((m) => m.userId === me && m.deviceId === device);
   const peer = members.find((m) => m.userId === agent);
-  const remote = peer && media.remoteParticipants.get(membershipIdentity(peer));
   const event = room.currentState.getStateEvents(StateEvent.MindroomAgentCall, '');
   const call = event?.getContent();
   const rules = room.currentState.getStateEvents(StateEvent.RoomJoinRules, '')?.getContent();
+  const agentMembership = room.getMember(agent)?.membership;
+  const joined = room.getJoinedMemberCount();
+  const awaitingInvite =
+    agentMembership === 'invite' && joined === 1 && room.getInvitedMemberCount() === 1;
   if (
     document.hidden ||
     !mx.clientRunning ||
@@ -84,23 +100,32 @@ function binding({ mx, room, session, media, agent, ready }: Options) {
     call.agent_user_id !== agent ||
     call.version !== 1 ||
     room.getMyMembership() !== 'join' ||
-    room.getMember(agent)?.membership !== 'join' ||
-    room.getJoinedMemberCount() !== 2 ||
+    (!awaitingInvite && (agentMembership !== 'join' || joined !== 2)) ||
     !session.isJoined() ||
-    members.length !== 2 ||
     !device ||
-    !own ||
-    !peer?.deviceId ||
-    own.screenOnly ||
-    peer.screenOnly ||
+    members.length !== Number(!!own) + Number(!!peer) ||
+    own?.screenOnly ||
+    (peer && (!peer.deviceId || peer.deviceId !== pinnedDevice || peer.screenOnly)) ||
     me === agent ||
     media.state !== ConnectionState.Connected ||
-    media.localParticipant.identity !== membershipIdentity(own) ||
-    media.remoteParticipants.size !== 1 ||
-    remote?.identity !== membershipIdentity(peer) ||
-    !ready(remote)
+    media.localParticipant.identity !== membershipIdentity({ userId: me, deviceId: device }) ||
+    media.remoteParticipants.size > 1
   )
     return undefined;
+
+  const [identity, remote] = media.remoteParticipants.entries().next().value ?? [];
+  if (identity !== undefined) {
+    const expected = membershipIdentity({ userId: agent, deviceId: pinnedDevice ?? '' });
+    // Before the Matrix echo, a plausible SFU identity can only keep the picker waiting.
+    const plausible =
+      pinnedDevice === undefined
+        ? identity.startsWith(expected) && identity.length > expected.length
+        : identity === expected;
+    if (!plausible || remote?.identity !== identity) return undefined;
+  }
+  const readiness = mediaReadiness(remote);
+  if (!readiness) return undefined;
+  if (awaitingInvite || readiness === 'waiting' || !own || !peer || !remote) return 'waiting';
   return {
     device,
     peer,
@@ -141,9 +166,11 @@ export class CopilotShare {
     }
     const pub = this.publication;
     try {
+      const pair = agentShareBinding(this.options);
       if (
-        this.stamp &&
-        binding(this.options)?.stamp === this.stamp &&
+        pair &&
+        pair !== 'waiting' &&
+        pair.stamp === this.stamp &&
         (!pub ||
           (pub.isEncrypted === this.options.encrypted &&
             !pub.isMuted &&
@@ -181,8 +208,10 @@ export class CopilotShare {
   async start() {
     const { mx, room, media, agent, capture, encrypted } = this.options;
     try {
-      const pair = binding(this.options);
+      const pair = agentShareBinding(this.options);
+      if (pair === 'waiting') return this.stop();
       if (!pair || media.localParticipant.isScreenShareEnabled) return this.lost();
+      this.options.pinScreenPeer(pair.peer.deviceId);
       this.stamp = pair.stamp;
       mx.on(ClientEvent.Sync, this.check);
       room.on(RoomStateEvent.Events, this.check);

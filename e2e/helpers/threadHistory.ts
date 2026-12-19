@@ -1,4 +1,4 @@
-import type { Page, Request, Route } from '@playwright/test';
+import type { Locator, Page, Request, Route } from '@playwright/test';
 
 export const threadPath = (roomId: string, rootId: string, eventId?: string) =>
   `/home/${encodeURIComponent(roomId)}${eventId ? `/${encodeURIComponent(eventId)}` : ''}?threadId=${encodeURIComponent(rootId)}`;
@@ -83,3 +83,15 @@ export const scrollBox = (page: Page) =>
   page
     .locator('[data-thread-header-scroller]')
     .filter({ has: page.locator('[data-thread-count]') });
+
+export const gapToLatest = (box: Locator) =>
+  box.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+
+export const distanceFromReadableTop = (reply: Locator) =>
+  reply.evaluate((row) => {
+    const scroller = row.closest<HTMLElement>('[data-thread-header-scroller]')!;
+    const paddedTop =
+      scroller.getBoundingClientRect().top +
+      (Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0);
+    return Math.abs(row.getBoundingClientRect().top - paddedTop);
+  });

@@ -350,6 +350,8 @@ const setup = ({
     getUserId: () => ME,
     getDeviceId: () => DEVICE,
     getSyncState: () => 'SYNCING',
+    on: vi.fn(),
+    off: vi.fn(),
     sendStateEvent: vi.fn(async () => ({ event_id: '$state' })),
     getOpenIdToken: vi.fn(async () => ({
       access_token: 'openid',
@@ -3284,7 +3286,7 @@ describe('agent-only screen publishing', () => {
     Reflect.deleteProperty(HTMLCanvasElement.prototype, 'captureStream');
   });
 
-  async function fixture(encrypted = true, liveDesktop?: LiveDesktopBridge) {
+  async function fixture(encrypted = true, liveDesktop?: LiveDesktopBridge, peerAtJoin = true) {
     const { call, mx, session, room } = setup({ encrypted, agentUserId: OTHER });
     const events = new EventEmitter();
     const signed = vi.fn(async () => ({ signedByOwner: true }));
@@ -3362,7 +3364,7 @@ describe('agent-only screen publishing', () => {
       isEncrypted: encrypted,
     });
     const pair = [membership(ME, DEVICE), membership(OTHER, OTHER_DEVICE)];
-    session.setMemberships(pair);
+    if (peerAtJoin) session.setMemberships(pair);
     const track = Object.assign(inputTrack('safe-video'), { stop: vi.fn(), requestFrame: vi.fn() });
     const ctx = { drawImage: vi.fn(), fillRect: vi.fn() };
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
@@ -3440,12 +3442,143 @@ describe('agent-only screen publishing', () => {
     };
   }
 
-  it('never downgrades an encrypted call without a frame key or opens a generic picker', async () => {
-    const { call, media, capture } = await fixture();
+  it('waits for the pinned peer, an encrypted publication and the installed local key before a fresh click', async () => {
+    const { call, session, media, pair, participant, capture, ack } = await fixture();
+    const observed = vi.fn(() => call.getState().copilotWaiting);
+    const unsubscribe = call.subscribe(observed);
+    media.remoteParticipants.delete(OTHER_IDENTITY);
+    session.setMemberships(pair.slice(0, 1));
+    expect(observed).toHaveLastReturnedWith(true);
     await call.setScreenShare(true);
-    expect(media.localParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
+    expect(call.getState().copilotStatus).toBeUndefined();
     expect(capture.start).not.toHaveBeenCalled();
+
+    const audio = [...participant.trackPublications];
+    participant.trackPublications.clear();
+    media.remoteParticipants.set(OTHER_IDENTITY, participant);
+    media.emit('ParticipantConnected', participant);
+    session.setMemberships(pair);
+    const installed = pending();
+    Object.assign(defined(media.options.encryption?.keyProvider, 'key provider'), {
+      setParticipantKey: () => installed.promise,
+    });
+    emitKey(session, 7, 0, joinedAs(session), OWN_IDENTITY);
+    for (const [sid, pub] of audio) participant.trackPublications.set(sid, pub);
+    media.emit('TrackPublished', audio[0]?.[1], participant);
+    expect(call.getState().copilotWaiting).toBe(true);
+    installed.resolve();
+    await settle();
+    expect(observed).toHaveLastReturnedWith(false);
+    expect(capture.start).not.toHaveBeenCalled();
+
+    participant.trackPublications.clear();
+    media.emit('TrackUnpublished', audio[0]?.[1], participant);
+    expect(observed).toHaveLastReturnedWith(true);
+    media.emit('Reconnecting');
+    expect(call.getState()).toMatchObject({ phase: 'reconnecting', copilotWaiting: false });
+    media.emit('Reconnected');
+    expect(call.getState()).toMatchObject({ phase: 'connected', copilotWaiting: true });
+    for (const [sid, pub] of audio) participant.trackPublications.set(sid, pub);
+    media.emit('TrackPublished', audio[0]?.[1], participant);
+    expect(observed).toHaveLastReturnedWith(false);
+    await call.setScreenShare(true);
+    ack();
+    await settle();
+    expect(call.getState().screenShare).toBe(true);
+    expect(capture.start).toHaveBeenCalledExactlyOnceWith({ agentId: OTHER, mediaE2EE: true });
+    expect(media.localParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
+    unsubscribe();
+    await call.leave();
+  });
+
+  it('holds an early LiveKit agent through invitation and RTC echoes, but not rejection', async () => {
+    const { call, session, media, pair, participant, capture, roomEvents } = await fixture(
+      false,
+      undefined,
+      false
+    );
+    let membership = 'invite';
+    let joined = 1;
+    let invited = 1;
+    Object.assign(call.room, {
+      getMember: () => ({ membership }),
+      getJoinedMemberCount: () => joined,
+      getInvitedMemberCount: () => invited,
+    });
+    media.remoteParticipants.clear();
+    session.setMemberships(pair.slice(0, 1));
+    expect(call.getState().copilotWaiting).toBe(true);
+    media.remoteParticipants.set(OTHER_IDENTITY, participant);
+    media.emit('ParticipantConnected', participant);
+    expect(call.getState().copilotWaiting).toBe(true);
+    await call.setScreenShare(true);
+    expect(capture.start).not.toHaveBeenCalled();
+    expect(call.getState().copilotStatus).toBeUndefined();
+    invited = 2;
+    roomEvents.emit('RoomState.members');
+    expect(call.getState().copilotWaiting).toBe(false);
+    invited = 0;
+    membership = 'leave';
+    roomEvents.emit('RoomState.members');
+    expect(call.getState().copilotWaiting).toBe(false);
+    membership = 'invite';
+    invited = 1;
+    session.setMemberships(pair);
+    expect(call.getState().copilotWaiting).toBe(true);
+    await call.setScreenShare(true);
+    expect(capture.start).not.toHaveBeenCalled();
+    membership = 'join';
+    joined = 2;
+    roomEvents.emit('RoomState.members');
+    expect(call.getState().copilotWaiting).toBe(false);
+    expect(capture.start).not.toHaveBeenCalled();
+    await call.setScreenShare(true);
+    expect(capture.start).toHaveBeenCalledExactlyOnceWith({ agentId: OTHER, mediaE2EE: false });
+    await call.leave();
+  });
+
+  it.each([
+    [false, CAROL_IDENTITY, false],
+    [false, `${OTHER}:`, false],
+    [true, `${OTHER}:TABLET`, false],
+    [true, OTHER_IDENTITY, true],
+  ] as const)(
+    'rejects conflicting LiveKit evidence before RTC echoes (pinned: %s, identity: %s, E2EE: %s)',
+    async (pinned, identity, encrypted) => {
+      const { call, session, media, pair, capture } = await fixture(false, undefined, pinned);
+      media.remoteParticipants.clear();
+      session.setMemberships(pair.slice(0, 1));
+      expect(call.getState().copilotWaiting).toBe(true);
+      const { participant } = remoteDevice(media, identity, encrypted);
+      media.emit('ParticipantConnected', participant);
+      expect(call.getState().copilotWaiting).toBe(false);
+      await call.setScreenShare(true);
+      expect(call.getState().copilotStatus).toBe('unavailable');
+      expect(capture.start).not.toHaveBeenCalled();
+      await call.leave();
+    }
+  );
+
+  it('does not call mixed encryption or a device that already left a startup delay', async () => {
+    const { call, session, media, pair, participant, capture, roomEvents, rules } = await fixture();
+    session.setMemberships(pair);
+    expect(call.getState().copilotWaiting).toBe(true);
+    participant.trackPublications.set('wrong', { isEncrypted: false });
+    media.emit('ParticipantEncryptionStatusChanged', false, participant);
+    expect(call.getState().copilotWaiting).toBe(false);
+    participant.trackPublications.delete('wrong');
+    media.emit('TrackUnpublished', { isEncrypted: false }, participant);
+    expect(call.getState().copilotWaiting).toBe(true);
+    rules.mockReturnValueOnce({ join_rule: 'public' });
+    roomEvents.emit('RoomState.events');
+    expect(call.getState().copilotWaiting).toBe(false);
+    session.setMemberships([...pair, membership(ME, 'TABLET')]);
+    session.setMemberships(pair);
+    await installShareKey(session);
+    expect(call.getState().copilotWaiting).toBe(false);
+    await call.setScreenShare(true);
     expect(call.getState().copilotStatus).toBe('unavailable');
+    expect(capture.start).not.toHaveBeenCalled();
     await call.leave();
   });
 

@@ -929,6 +929,7 @@
         "shareAgentError": "屏幕共享已停止。无法验证与智能体的屏幕共享连接。请等待智能体加入后再试。",
         "shareLiveUnconfirmed": "智能体未确认实时查看。请使用已启用原生视频的 GPT-Live 1.2 配置，或选择“Share stills”分享静态图片。",
         "shareWithAgent": "与 {{agent}} 共享",
+        "shareWaitingForMedia": "正在等待智能体的通话音频和媒体安全检查。",
         "shareUnavailable": "共享屏幕需要使用 macOS 15.2 或更高版本的 Mac 应用、与智能体进行私人通话，并选择受支持的窗口。",
         "shareNoWindows": "请在当前桌面上打开受支持的应用（如“文本编辑”）的窗口，然后再试。",
         "shareUnverified": "无法确认共享是否安全。请点按密码输入框外的区域并关闭受保护的窗口，然后再试。",

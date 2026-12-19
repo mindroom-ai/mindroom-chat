@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -18,7 +18,13 @@ import {
   threadRelation,
   type MatrixSession,
 } from '../helpers/matrix';
-import { scrollBox, settlePaint, trackReads } from '../helpers/threadHistory';
+import {
+  distanceFromReadableTop,
+  gapToLatest,
+  scrollBox,
+  settlePaint,
+  trackReads,
+} from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // An unread thread taller than the screen, opened from a link (a full page load, as from a
@@ -400,18 +406,6 @@ const finishingContent = (replyId: string, content: { body: string }) => ({
   },
   'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
 });
-
-const gapToLatest = (box: Locator) =>
-  box.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
-
-const distanceFromReadableTop = (reply: Locator) =>
-  reply.evaluate((row) => {
-    const scroller = row.closest<HTMLElement>('[data-thread-header-scroller]')!;
-    const paddedTop =
-      scroller.getBoundingClientRect().top +
-      (Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0);
-    return Math.abs(row.getBoundingClientRect().top - paddedTop);
-  });
 
 const setLandingTheme = (page: Page) =>
   page.addInitScript((themeId) => {

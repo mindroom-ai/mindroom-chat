@@ -107,6 +107,8 @@ import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
+import { UnreadActions } from './roomTimelineUnread';
+import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
@@ -1220,6 +1222,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
+  const isOpeningRowHidden = useCallback(
+    (event: MatrixEvent, id = event.getId() ?? '') =>
+      threadHiddenIds.has(id) ||
+      closedBreakKeys.has(id) ||
+      ignoredUsersSet.has(event.getSender() ?? '') ||
+      isHiddenBeforeTurnFolds(event) ||
+      isTurnQuietMarker(event),
+    [threadHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
+  );
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
@@ -1235,12 +1246,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadState.thread,
         viewerId,
         scroller,
-        (event, id) =>
-          threadHiddenIds.has(id) ||
-          closedBreakKeys.has(id) ||
-          ignoredUsersSet.has(event.getSender() ?? '') ||
-          isHiddenBeforeTurnFolds(event) ||
-          isTurnQuietMarker(event)
+        isOpeningRowHidden
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
@@ -1454,6 +1460,25 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       load: threadPagination.paginateBackForFind,
     },
   });
+  const unreadJump = useThreadJumpToUnread({
+    visit: `${visit}|${viewMode}`,
+    room,
+    threadId,
+    thread: threadState.thread,
+    viewerId,
+    bare: visitOpensAtLatest && !forkAt,
+    ready: !hideOpeningThreadRows && threadTailLoaded,
+    findOpen: find.open,
+    replies: ownReplies,
+    revision: dataRevision + session.snapshot.timelineRevision,
+    isHidden: isOpeningRowHidden,
+    scrollElement,
+    range: virtualizer.range,
+    indexOf: (id) => (threadEventIndexMap.get(id) ?? -1) + threadLeadingOffset,
+    hasOlder: showThreadLoadOlder,
+    loadOlder: threadPagination.paginateBackForFind,
+    targets: session.targets,
+  });
   useThreadAutoPaginateBack({
     scrollElement,
     virtualizerRef,
@@ -1662,9 +1687,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           />
         )
       }
+      unreadActions={
+        unreadJump.shown && <UnreadActions onJumpToUnread={() => void unreadJump.jump()} />
+      }
       onJumpToLatest={() => {
+        unreadJump.dismiss();
         const target = session.targets.getPending();
-        if (target?.restoreOffset !== undefined) session.targets.discard(target.requestId);
+        if (target?.restoreOffset !== undefined || target?.align === 'start')
+          session.targets.discard(target.requestId);
         readingPlace.current?.finish();
         handleJumpToLatestTap();
       }}

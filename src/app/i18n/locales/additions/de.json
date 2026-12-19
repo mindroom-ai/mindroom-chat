@@ -946,6 +946,7 @@
         "shareAgentError": "Bildschirmfreigabe beendet. Die Bildschirmverbindung zum Agenten konnte nicht bestätigt werden. Warte, bis der Agent beitritt, und versuche es erneut.",
         "shareLiveUnconfirmed": "Der Agent hat die Live-Ansicht nicht bestätigt. Verwende ein GPT-Live-1.2-Profil mit aktiviertem nativem Video oder wähle „Share stills“, um Standbilder zu teilen.",
         "shareWithAgent": "Mit {{agent}} teilen",
+        "shareWaitingForMedia": "Warte auf den Ton des Agenten und die Sicherheitsprüfungen für die Anrufmedien.",
         "shareUnavailable": "Für die Bildschirmfreigabe benötigst du die Mac-App ab macOS 15.2, einen privaten Anruf mit dem Agenten und ein unterstütztes Fenster.",
         "shareNoWindows": "Öffne auf diesem Schreibtisch ein Fenster in einer unterstützten App wie TextEdit und versuche es erneut.",
         "shareUnverified": "Die Sicherheit der Freigabe konnte nicht bestätigt werden. Klicke außerhalb von Passwortfeldern, schließe geschützte Fenster und versuche es erneut.",
